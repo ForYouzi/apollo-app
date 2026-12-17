@@ -5,7 +5,7 @@ set -euo pipefail
 
 [[ $(uname -s) == Linux ]] || { echo 'This installer is for Linux.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
-cargo build --release
+cargo build --release --locked
 
 # The window's app id (Wayland app_id, X11 WM_CLASS) is APP_ID: the entry is named after it
 # and claims it, so the running window groups under this launcher and its icon.

@@ -81,7 +81,7 @@ static VAR_PATH: LazyLock<Regex> =
 
 /// Windows UNC paths (`\\server\share\x`), which SonicTerm doesn't link.
 static UNC_PATH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?<![\w\\])\\\\[\w.\-]+\\[\w\-.~:\\@!$&+;=%]+(?<![,.:])").expect("unc path pattern"));
+    LazyLock::new(|| Regex::new(r"(?<![\w\\])\\\\[\w.\-]+\\[\w\-.~:\\@!$&+;=%#]+(?<![,.:])").expect("unc path pattern"));
 
 /// Where a link's text is looked up: the terminal's folder and home, and which
 /// path grammar its text uses.
@@ -89,6 +89,7 @@ static UNC_PATH: LazyLock<Regex> =
 pub struct Ctx {
     pub cwd: Option<PathBuf>,
     pub home: Option<PathBuf>,
+    #[cfg(test)]
     pub style: PathStyle,
     /// Environment variables for `$NAME/…` paths.
     pub env: fn(&str) -> Option<std::ffi::OsString>,
@@ -96,13 +97,19 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new(cwd: Option<PathBuf>) -> Self {
-        Self { cwd, home: std::env::home_dir(), style: PathStyle::native(), env: |name| std::env::var_os(name) }
+        Self {
+            cwd,
+            home: std::env::home_dir(),
+            #[cfg(test)]
+            style: PathStyle::native(),
+            env: |name| std::env::var_os(name),
+        }
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Picked {
-    Link(Target),
+pub enum Picked<T = Target> {
+    Link(T),
     /// A live terminal's address.
     Terminal(String),
 }
@@ -112,6 +119,7 @@ pub enum Picked {
 /// a path SonicTerm finds, in its order, that exists; then `$NAME/…`, a markdown
 /// link's `(path)` and `\\server\share\…` paths that exist. In lines joined back
 /// together only a file that exists proves the join right.
+#[cfg(test)]
 pub fn pick(
     text: &str,
     at: usize,
@@ -119,21 +127,34 @@ pub fn pick(
     ctx: &Ctx,
     address: impl Fn(&str) -> Option<String>,
 ) -> Option<(Range<usize>, Picked)> {
+    pick_with(text, at, joined, ctx.style, address, |candidate| candidate.resolve_native(ctx).for_scan(joined)?.native)
+}
+
+/// The same scan collects guest probes, replays their results, or checks native files.
+pub fn pick_with<T>(
+    text: &str,
+    at: usize,
+    joined: bool,
+    style: PathStyle,
+    address: impl Fn(&str) -> Option<String>,
+    mut resolve: impl FnMut(Candidate) -> Option<T>,
+) -> Option<(Range<usize>, Picked<T>)> {
     if !text.is_char_boundary(at) || at >= text.len() {
         return None;
     }
     // A URL owns its whole span, closing brackets included, even when it leads nowhere.
     if let Some(range) = url_spans(text).into_iter().find(|r| r.contains(&at)) {
-        let target = url_target(&text[range.clone()])?;
+        let raw = &text[range.clone()];
+        let file = handler_file_uri(raw).is_some();
         // A `file:` URL's trimmed tail counts: `file:///tmp/..` must not open `/tmp/`.
         let tail = text[range.end..].find(|c: char| c.is_whitespace() || "\"'`)]}>".contains(c)).map_or(text.len(), |i| range.end + i);
-        if matches!(target, Target::File(_)) && dot_segment(&text[range.start..tail]) {
+        if file && dot_segment(&text[range.start..tail]) {
             return None;
         }
-        if joined && !matches!(&target, Target::File(p) if p.exists()) {
+        if joined && !file {
             return None;
         }
-        return Some((range, Picked::Link(target)));
+        return Some((range, Picked::Link(resolve(Candidate::Link(raw.into(), joined))?)));
     }
     if !joined
         && let Some(range) = word(text, at)
@@ -142,21 +163,34 @@ pub fn pick(
         return Some((range, Picked::Terminal(found)));
     }
     let col = text[..at].chars().count();
-    if let Some((range, path)) = first_existing(url_scan::target_candidates_at_char_col_for_style(text, col, ctx.style, true), ctx) {
-        return Some((range, Picked::Link(Target::File(path))));
+    let found = url_scan::target_candidates_at_char_col_for_style(text, col, style, true);
+    if let Some((range, path)) = first_existing(found, &mut resolve) {
+        return Some((range, Picked::Link(path)));
     }
-    fallbacks(text, at)
-        .into_iter()
-        .find_map(|(range, kind)| kind.resolve(&text[range.clone()], ctx).map(|p| (range, Picked::Link(Target::File(p)))))
+    fallbacks(text, at).into_iter().find_map(|(range, kind)| {
+        resolve(Candidate::Fallback(text[range.clone()].into(), kind)).map(|link| (range, Picked::Link(link)))
+    })
 }
 
 /// The first candidate naming a file that exists, skipping any whose literal
 /// (`missing_before`) exists: SonicTerm offers those only as a second reading.
-fn first_existing(found: Vec<url_scan::TargetMatch>, ctx: &Ctx) -> Option<(Range<usize>, PathBuf)> {
-    found
-        .into_iter()
-        .filter(|m| !m.missing_before.iter().any(|t| typed(t, ctx).is_some()))
-        .find_map(|m| typed(&m.target, ctx).map(|path| (m.start..m.end, path)))
+fn first_existing<T>(found: Vec<url_scan::TargetMatch>, mut resolve: impl FnMut(Candidate) -> Option<T>) -> Option<(Range<usize>, T)> {
+    let mut typed = |target: DetectedTarget| {
+        let path = match target {
+            DetectedTarget::Uri(_) => return None,
+            DetectedTarget::PathCandidate(path) | DetectedTarget::BareName(path) => path,
+            DetectedTarget::SourceReference(source) => source.path,
+        };
+        resolve(Candidate::Path(path))
+    };
+    for m in found {
+        if !m.missing_before.into_iter().any(|t| typed(t).is_some())
+            && let Some(path) = typed(m.target)
+        {
+            return Some((m.start..m.end, path));
+        }
+    }
+    None
 }
 
 /// Every URL in `text`: SonicTerm's and Apollo's other schemes. A closing `)` or
@@ -200,21 +234,52 @@ fn dot_segment(url: &str) -> bool {
     })
 }
 
-/// What a URL opens: a `file:` URL names a file (`None` if it can't), others open as they are.
-fn url_target(url: &str) -> Option<Target> {
-    if url.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
-        return file_url_file(url);
-    }
-    Some(Target::Url(url.to_owned()))
+/// A query key retains the lookup semantics, not just the displayed text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Candidate {
+    /// OSC 8 or a URL. A joined URL needs an existing file to prove the join.
+    Link(String, bool),
+    Path(String),
+    Fallback(String, Fallback),
+    /// Only mod rules may handle an unresolved spelling.
+    Missing(String),
 }
 
-/// The file a SonicTerm path names, if it exists here: a bare name only in the terminal's folder.
-fn typed(target: &DetectedTarget, ctx: &Ctx) -> Option<PathBuf> {
-    match target {
-        DetectedTarget::Uri(_) => None,
-        DetectedTarget::PathCandidate(path) => existing(path, ctx),
-        DetectedTarget::BareName(name) => existing(ctx.cwd.as_ref()?.join(name).to_str()?, ctx),
-        DetectedTarget::SourceReference(source) => existing(&source.path, ctx),
+impl Candidate {
+    fn native(&self, ctx: &Ctx) -> Option<Target> {
+        match self {
+            Self::Link(raw, joined) => {
+                let target = resolve(raw, ctx.cwd.as_deref())?;
+                if *joined && !matches!(&target, Target::File(p) if !network_path(p) && p.exists()) {
+                    return None;
+                }
+                Some(target)
+            }
+            Self::Path(path) => existing(path, ctx).map(Target::File),
+            Self::Fallback(raw, kind) => kind.resolve(raw, ctx).map(Target::File),
+            Self::Missing(_) => None,
+        }
+    }
+
+    pub fn resolve_native(&self, ctx: &Ctx) -> Resolution {
+        Resolution { native: self.native(ctx), guest: false, guest_file: None }
+    }
+
+    pub fn resolve_guest(&self, cwd: Option<&Path>, paths: impl Fn(&Path) -> Result<(PathBuf, PathBuf), String>) -> Resolution {
+        let raw = match self {
+            Self::Link(raw, _) if has_scheme(raw) => return resolve_guest_url(raw, paths),
+            Self::Link(raw, _) | Self::Path(raw) | Self::Fallback(raw, _) => raw.as_str(),
+            Self::Missing(_) => return Resolution::guest(None),
+        };
+        let probe = |text: &str| {
+            let full = expand_file(text, cwd, true)?;
+            guest_file(&full, &paths)
+        };
+        let file = probe(raw).or_else(|| {
+            let bare = without_suffix(raw);
+            (bare != raw).then(|| probe(bare)).flatten()
+        });
+        Resolution::guest(file)
     }
 }
 
@@ -225,6 +290,9 @@ fn existing(path: &str, ctx: &Ctx) -> Option<PathBuf> {
         None => PathBuf::from(path),
     };
     let full = if p.is_absolute() { p } else { ctx.cwd.as_ref()?.join(p) };
+    if network_path(&full) {
+        return network_target(&full);
+    }
     // Windows ignores a trailing period when checking whether a path exists.
     if !(cfg!(windows) && full.extension().is_some_and(|ext| ext.is_empty())) && full.exists() {
         return Some(full);
@@ -235,8 +303,8 @@ fn existing(path: &str, ctx: &Ctx) -> Option<PathBuf> {
     existing(head, ctx)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Fallback {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fallback {
     Var,
     Markdown,
     Unc,
@@ -264,7 +332,9 @@ impl Fallback {
             };
             // A relative variable (`DIR=src`) is relative to the terminal's folder.
             let base = if base.is_absolute() { base } else { ctx.cwd.as_ref()?.join(base) };
-            Some(base.join(rest)).filter(|p| p.exists())
+            let path = base.join(rest);
+            if network_path(&path) { return network_target(&path); }
+            path.exists().then_some(path)
         };
         expand(text).or_else(|| expand(bare))
     }
@@ -408,33 +478,34 @@ pub fn resolve(link: &str, cwd: Option<&Path>) -> Option<Target> {
     if link.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
         return file_url_file(link);
     }
-    let scheme = link.split_once(':').is_some_and(|(s, _)| {
-        s.len() > 1 && s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
-    });
-    if scheme {
+    if has_scheme(link) {
         return Some(Target::Url(link.to_owned()));
     }
-    let home = std::env::home_dir();
-    let expanded = if let Some(rest) = link.strip_prefix("~/") {
-        home?.join(rest)
-    } else if let Some(var) = link.strip_prefix('$') {
-        let (name, rest) = var.split_once('/').unwrap_or((var, ""));
-        let base = match name {
-            "PWD" => cwd?.to_path_buf(),
-            "HOME" => home?,
-            _ => PathBuf::from(std::env::var_os(name)?),
-        };
-        base.join(rest)
-    } else {
-        PathBuf::from(link)
-    };
-    let full = if expanded.is_absolute() { expanded } else { cwd?.join(expanded) };
+    let full = expand_file(link, cwd, false)?;
+    if network_path(&full) {
+        return network_target(&full).map(Target::File);
+    }
     // Windows ignores a trailing period when checking whether a path exists.
     if !(cfg!(windows) && full.extension().is_some_and(|ext| ext.is_empty())) && full.exists() {
         return Some(Target::File(full));
     }
     let bare = without_suffix(full.to_str()?);
     Path::new(bare).exists().then(|| Target::File(PathBuf::from(bare)))
+}
+
+fn expand_file(link: &str, cwd: Option<&Path>, guest: bool) -> Option<PathBuf> {
+    let home = if guest { crate::wsl::home() } else { std::env::home_dir() };
+    let expanded = if let Some(rest) = link.strip_prefix("~/") {
+        join_file_path(&home?, rest, guest)
+    } else if let Some(var) = link.strip_prefix('$') {
+        let (name, rest) = var.split_once('/').unwrap_or((var, ""));
+        let base = link_variable(name, cwd, home.as_deref(), guest)?;
+        join_file_path(&base, rest, guest)
+    } else {
+        PathBuf::from(link)
+    };
+    let abs = expanded.is_absolute() || (guest && expanded.to_string_lossy().starts_with('/'));
+    Some(if abs { expanded } else if guest { join_file_path(cwd?, expanded.to_str()?, true) } else { cwd?.join(expanded) })
 }
 
 /// The file a `file:` URL names (`None` if it can't name one). When that file
@@ -513,6 +584,91 @@ fn place(raw: &str, bare: &str) -> Option<(u32, Option<u32>)> {
     Some((line, column))
 }
 
+/// The opener takes the translated path. Handlers must never probe that path or
+/// reinterpret a missing guest link in the host namespace.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolution {
+    native: Option<Target>,
+    guest: bool,
+    guest_file: Option<PathBuf>,
+}
+
+impl Resolution {
+    fn guest(file: Option<(PathBuf, PathBuf)>) -> Self {
+        let (host, guest_file) = file.unzip();
+        Self { native: host.map(Target::File), guest: true, guest_file }
+    }
+
+    pub fn for_scan(self, joined: bool) -> Option<Self> {
+        // A native network path is not probed on hover, so it cannot prove a
+        // join. WSL file targets have already been verified on the worker.
+        if joined && !self.guest && matches!(&self.native, Some(Target::File(p)) if network_path(p)) {
+            return None;
+        }
+        self.native.is_some().then_some(self)
+    }
+
+    pub fn for_handlers(self, raw: &str) -> Resolved<'_> {
+        let mut link = resolved(raw, self.native);
+        link.guest = self.guest;
+        link.guest_file = self.guest_file;
+        link
+    }
+}
+
+fn guest_file(path: &Path, paths: impl FnOnce(&Path) -> Result<(PathBuf, PathBuf), String>) -> Option<(PathBuf, PathBuf)> {
+    let text = path.to_str()?;
+    if !text.starts_with('/') || text.starts_with("//") || text.contains('\\') {
+        return None;
+    }
+    let (host, guest) = paths(path).ok()?;
+    // Only the selected distro's own share may be checked over UNC.
+    if network_path(&host) && !crate::wsl::active().is_some_and(|d| crate::wsl::guest_path(&host, d).is_some()) {
+        return None;
+    }
+    host.exists().then_some((host, guest))
+}
+
+fn resolve_guest_url(link: &str, paths: impl Fn(&Path) -> Result<(PathBuf, PathBuf), String>) -> Resolution {
+    let Some((host, spelling)) = handler_file_uri(link) else {
+        return Resolution { native: Some(Target::Url(link.to_owned())), guest: true, guest_file: None };
+    };
+    let lookup = |path: &str| {
+        let lower = path.to_ascii_lowercase();
+        if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) || lower.contains("%2f") || lower.contains("%5c") {
+            return None;
+        }
+        // Literal .. must be resolved inside WSL, not normalized by Windows.
+        if path.split('/').any(|part| part.contains('%') && dot_segment(part)) {
+            return None;
+        }
+        let decoded = String::from_utf8(percent_decode(path)?).ok()?;
+        guest_file(Path::new(&decoded), &paths)
+    };
+    let file = lookup(spelling).or_else(|| {
+        let bare = without_place(spelling);
+        (bare != spelling).then(|| lookup(bare)).flatten()
+    });
+    Resolution::guest(file)
+}
+
+fn link_variable(name: &str, cwd: Option<&Path>, home: Option<&Path>, guest: bool) -> Option<PathBuf> {
+    match name {
+        "PWD" => cwd.map(Path::to_path_buf),
+        "HOME" => home.map(Path::to_path_buf),
+        _ if guest => None,
+        _ => std::env::var_os(name).map(PathBuf::from),
+    }
+}
+
+fn join_file_path(base: &Path, rest: &str, guest: bool) -> PathBuf {
+    if guest && base.to_string_lossy().starts_with('/') {
+        PathBuf::from(format!("{}/{}", base.to_string_lossy().trim_end_matches('/'), rest))
+    } else {
+        base.join(rest)
+    }
+}
+
 fn is_number(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
@@ -522,6 +678,8 @@ pub struct Resolved<'a> {
     raw: &'a str,
     spelling: &'a str,
     pub native: Option<Target>,
+    guest: bool,
+    guest_file: Option<PathBuf>,
 }
 
 /// A link's text with what Apollo already found it opens (`pick` or `resolve`).
@@ -532,7 +690,7 @@ pub fn resolved(raw: &str, native: Option<Target>) -> Resolved<'_> {
     let literal = matches!(&native, Some(Target::File(p)) if p.file_name().and_then(|n| n.to_str())
         .is_some_and(|n| raw.rsplit(['/', '\\']).next() == Some(n)));
     let spelling = if literal || has_scheme(raw) { raw } else { without_suffix(raw) };
-    Resolved { raw, spelling, native }
+    Resolved { raw, spelling, native, guest: false, guest_file: None }
 }
 
 /// File rules see all file URIs. Only an empty authority or localhost
@@ -571,6 +729,11 @@ fn uri_path(path: &str) -> PathBuf {
         return PathBuf::from(path[1..].replace('/', "\\"));
     }
     PathBuf::from(path)
+}
+
+/// Never ask the network whether a diagnostic suffix is part of the filename.
+fn network_target(path: &Path) -> Option<PathBuf> {
+    Some(PathBuf::from(without_suffix(path.to_str()?)))
 }
 
 /// A path the system reaches over the network or through a device (`\\host\share`,
@@ -642,7 +805,7 @@ pub struct Click {
 
 impl Resolved<'_> {
     pub fn click(self, remote: bool, active: &Handlers) -> Option<Click> {
-        let Self { raw, spelling, native } = self;
+        let Self { raw, spelling, native, guest, guest_file } = self;
         if active.is_empty() {
             return native.map(native_click);
         }
@@ -676,6 +839,8 @@ impl Resolved<'_> {
                     let url_file;
                     let path = if remote {
                         None
+                    } else if guest {
+                        guest_file.as_deref()
                     } else {
                         match &native {
                             // Apollo opens a local `file:` URL's folder even when the file is gone.
@@ -773,6 +938,77 @@ mod tests {
 
     fn native_target(link: &str, cwd: Option<&Path>) -> Option<Target> {
         resolve(link, cwd)
+    }
+
+    #[test]
+    fn guest_file_urls_convert_decoded_paths_before_opening() {
+        let file = std::env::temp_dir().join(format!("herdr-guest-url-{}", std::process::id()));
+        std::fs::write(&file, "").unwrap();
+        let active = vec![("viewer".into(), rules(json!([{"kind":"file", "pattern":r"\.txt$"}])))];
+        let raw = "FiLe://LOCALHOST/home/test/sub/../a%20b%23.txt";
+        let resolve = |raw| resolve_guest_url(raw, |path| {
+            assert_eq!(path, Path::new("/home/test/sub/../a b#.txt"));
+            Ok((file.clone(), PathBuf::from("/home/test/a b#.txt")))
+        });
+        let hit = resolve(raw).for_handlers(raw).click(false, &active).unwrap();
+        assert_eq!(hit.native, Some(Target::File(file.clone())));
+        assert_eq!(hit.handlers[0].1, json!({"kind":"file", "raw":raw, "path":"/home/test/a b#.txt"}));
+        std::fs::remove_file(&file).unwrap();
+        let hit = resolve(raw).for_handlers(raw).click(false, &active).unwrap();
+        assert_eq!(hit.native, None);
+        assert_eq!(hit.handlers[0].1, json!({"kind":"file", "raw":raw, "path":null}));
+        let missing = resolve_guest_url("file:///C:/notes.txt", |path| {
+            assert_eq!(path.as_os_str(), "/C:/notes.txt");
+            Err("not in the guest".into())
+        });
+        assert_eq!(missing.native, None);
+        assert_eq!(resolve_guest_url("file:///home/test/missing", |_| Err("unavailable".into())).native, None);
+        assert_eq!(resolve_guest_url("https://example.com", |_| panic!("not a file")).native, Some(Target::Url("https://example.com".into())));
+    }
+
+    #[test]
+    fn guest_source_references_keep_the_guest_path_and_native_reveal_target() {
+        let f = Fixture::new("guest-source", &["src/main.rs"]);
+        let active = vec![("editor".into(), rules(json!([{"kind":"file", "pattern":r"\.rs$"}])))];
+        let raw = "src/main.rs:42:7";
+        let host = f.at("src/main.rs");
+        let guest = Path::new("/work/src/main.rs");
+        let (span, Picked::Link(link)) = pick_with(raw, 4, false, PathStyle::Posix, |_| None, |candidate| {
+            candidate.resolve_guest(Some(Path::new("/work")), |path| {
+                if path != guest { return Err("missing".into()); }
+                Ok((host.clone(), guest.to_path_buf()))
+            }).for_scan(false)
+        }).unwrap() else { panic!("no guest file") };
+        let hit = link.for_handlers(&raw[span]).click(false, &active).unwrap();
+        assert_eq!(hit.native, Some(Target::File(host)));
+        assert_eq!(hit.handlers[0].1, json!({"kind":"file", "raw":raw, "path":"/work/src/main.rs", "line":42, "column":7}));
+    }
+
+    #[test]
+    fn guest_file_urls_never_probe_foreign_hosts_or_hidden_separators() {
+        for raw in ["file://server/share/x", "file:////server/share/x", "file:///tmp/a%2Fb", "file:///tmp/a%5Cb", "file:///tmp/%2e%2e/x"] {
+            let link = resolve_guest_url(raw, |_| panic!("invalid guest path: {raw}"));
+            assert_eq!(link.native, None, "{raw}");
+        }
+    }
+
+    #[test]
+    fn guest_link_variables_never_read_host_environment() {
+        let home = Path::new("/home/guest");
+        let cwd = Path::new("/work");
+        assert_eq!(link_variable("HOME", Some(cwd), Some(home), true), Some(home.to_path_buf()));
+        assert_eq!(link_variable("PWD", Some(cwd), Some(home), true), Some(cwd.to_path_buf()));
+        assert_eq!(link_variable("HOME", Some(cwd), None, true), None);
+        assert_eq!(link_variable("PATH", Some(cwd), Some(home), true), None);
+        assert_eq!(link_variable("PATH", None, None, false), std::env::var_os("PATH").map(PathBuf::from));
+    }
+
+    #[test]
+    fn guest_file_joins_keep_posix_separators_on_every_host() {
+        assert_eq!(join_file_path(Path::new("/home/alice"), "src/main.rs", true), PathBuf::from("/home/alice/src/main.rs"));
+        assert_eq!(join_file_path(Path::new("/"), "src/main.rs", true), PathBuf::from("/src/main.rs"));
+        assert_eq!(join_file_path(Path::new(r"C:\Users\alice"), "src/main.rs", true), Path::new(r"C:\Users\alice").join("src/main.rs"));
+        assert_eq!(join_file_path(Path::new("/home/alice"), "src/main.rs", false), Path::new("/home/alice").join("src/main.rs"));
     }
 
     fn rules(value: Value) -> std::rc::Rc<[Rule]> {
@@ -1041,6 +1277,28 @@ mod tests {
         assert!(network_path(Path::new(r"\\host\share\x.png")));
         assert!(network_path(Path::new(r"\\?\UNC\host\share\x.png")));
         assert!(network_path(Path::new(r"\\.\device\x")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unc_locations_keep_coordinates_but_cannot_prove_a_join() {
+        let ctx = Ctx::new(None);
+        let active = vec![("editor".into(), rules(json!([{"kind":"file", "pattern":r"\.rs$"}])))];
+        let path = r"\\host\share\a.rs";
+        let expected = Target::File(path.into());
+        for suffix in [":42:7", "#L42"] {
+            let text = format!("{path}{suffix}");
+            let (span, Picked::Link(target)) = pick(&text, 2, false, &ctx, |_| None).unwrap() else { panic!("no link") };
+            assert_eq!(&text[span.clone()], text, "UNC source suffix was truncated");
+            assert_eq!(target, expected);
+            assert_eq!(resolve(&text, None), Some(expected.clone()));
+            let click = resolved(&text[span], Some(target)).click(false, &active).unwrap();
+            let payload = &click.handlers[0].1;
+            assert_eq!(payload["line"], 42);
+            if suffix == ":42:7" { assert_eq!(payload["column"], 7); }
+            assert_eq!(payload["path"], Value::Null);
+        }
+        assert!(pick(path, 2, true, &ctx, |_| None).is_none());
     }
 
     #[test]
@@ -1493,7 +1751,7 @@ mod tests {
         let mut reordered = found.clone();
         reordered.sort_by_key(|m| m.missing_before.is_empty());
         assert!(!reordered[0].missing_before.is_empty());
-        assert_eq!(first_existing(reordered, &f.ctx).map(|(r, _)| &text[r]), Some(text));
+        assert_eq!(first_existing(reordered, |candidate| candidate.native(&f.ctx)).map(|(r, _)| &text[r]), Some(text));
     }
 
     #[test]

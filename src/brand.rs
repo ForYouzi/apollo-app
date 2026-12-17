@@ -9,8 +9,7 @@ macro_rules! name {
     };
 }
 pub(crate) use name;
-/// Read by scripts/brand-plist for the macOS Info.plist, not by the app.
-#[allow(dead_code)]
+/// Shared by system notifications and scripts/brand-plist for the macOS Info.plist.
 pub const BUNDLE_ID: &str = "com.foryouzi.apollo";
 pub const APP_ID: &str = "apollo-app";
 pub const BUNDLE: &str = "Apollo.app";
@@ -27,6 +26,7 @@ mod tests {
     fn brand_names() {
         assert_eq!((NAME, BUNDLE_ID, APP_ID, BUNDLE, EXECUTABLE), ("Apollo", "com.foryouzi.apollo", "apollo-app", "Apollo.app", "Apollo"));
         assert_eq!(name!(), NAME);
+        assert!(include_str!("main.rs").contains("cx.set_app_identity(brand::BUNDLE_ID, brand::NAME)"));
         assert_eq!(RELEASES_PAGE, format!("https://github.com/{GITHUB_REPO}/releases"));
         assert!(crate::HELP.starts_with("herdr-app: the Apollo desktop app. With no arguments"), "{}", crate::HELP);
     }
@@ -414,7 +414,7 @@ if [[ $os == windows ]]; then
         // `"…\nHerdr"`: the escape's `n` is a word character, so \b alone misses it.
         let visible = fancy_regex::Regex::new(r"(?:\\n|\b)Herdr\b").unwrap();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut files: Vec<std::path::PathBuf> = ["setup.rs", "main.rs", "macos.rs", "window.rs", "control.rs", "terminal.rs", "keys.rs"]
+        let mut files: Vec<std::path::PathBuf> = ["alert.rs", "setup.rs", "main.rs", "macos.rs", "window.rs", "control.rs", "terminal.rs", "keys.rs"]
             .iter()
             .map(|f| root.join("src").join(f))
             .collect();
@@ -444,7 +444,11 @@ if [[ $os == windows ]]; then
                     continue;
                 }
                 let code = if shell || prose { line } else { line.split("//").next().unwrap_or(line) };
-                let code = internal.replace_all(code, "");
+                // The external sign-in service is Herdr Cloud, not an Apollo product.
+                let code = if path.ends_with("machine-add/herd.js") || path.ends_with("settings/pages/herd.js") {
+                    code.replace("Herdr Cloud", "")
+                } else { code.to_owned() };
+                let code = internal.replace_all(&code, "");
                 assert!(!visible.is_match(code.as_ref()).unwrap(), "{}:{} still shows Herdr: {line}", path.display(), n + 1);
             }
         }

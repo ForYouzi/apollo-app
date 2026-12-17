@@ -8,13 +8,15 @@
 //! a little after it opens and every hour; a build from source checks only when
 //! `HERDR_RELEASES_URL` points at a test server. A newer core of the same generation
 //! is offered, unless a package manager owns it. Within a generation a newer core
-//! only adds.
+//! only adds. Auto and Notify both check without downloading the app; Off waits
+//! for a manual check. HERDR_APP_NO_UPDATE also disables manual checks and core updates.
 
 use std::path::PathBuf;
-use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::sync::{Condvar, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::settings::UpdateMode;
 
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// After a failed check (offline, a damaged file).
@@ -48,19 +50,54 @@ pub struct CoreInfo {
     pub error: Option<String>,
 }
 
-static LATEST: Mutex<Option<AppRelease>> = Mutex::new(None);
 static CORE: Mutex<CoreInfo> = Mutex::new(CoreInfo { version: None, managed: None, ready: None, updating: false, error: None });
-/// When the last check succeeded (unix seconds); a failed check clears it.
-static CHECKED: Mutex<Option<u64>> = Mutex::new(None);
-/// "Check now" wakes the checker early.
-static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
-/// The checker runs (a release, or pointed at a test server), and is looking right now.
-static RUNNING: AtomicBool = AtomicBool::new(false);
-static CHECKING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Default)]
+struct State {
+    mode: UpdateMode,
+    checks: bool,
+    checking: bool,
+    checked: Option<u64>,
+    check_failed: bool,
+    refresh: bool,
+    manual_check: bool,
+    latest: Option<AppRelease>,
+}
+
+#[derive(Default)]
+struct Updater {
+    state: Mutex<State>,
+    wake: Condvar,
+}
+
+static UPDATER: LazyLock<Updater> = LazyLock::new(Updater::default);
+
+static OFF_BY_ENV: LazyLock<bool> = LazyLock::new(|| {
+    env_disables_updates(std::env::var_os("HERDR_APP_NO_UPDATE").as_deref())
+});
+
+fn env_disables_updates(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| {
+        let value = value.to_string_lossy();
+        !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+    })
+}
+
+pub fn disabled_by_env() -> bool {
+    *OFF_BY_ENV
+}
+
+pub fn background_updates_allowed() -> bool {
+    !disabled_by_env() && UPDATER.state().mode != UpdateMode::Off
+}
+
+pub fn set_mode(mode: UpdateMode) {
+    UPDATER.set_mode(mode);
+}
 
 /// A newer Apollo than this one, if the last check found one.
 pub fn latest() -> Option<AppRelease> {
-    newer_release(LATEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone(), env!("CARGO_PKG_VERSION"))
+    UPDATER.state().latest.clone()
 }
 
 /// What `app.update` opens: the newer release's page, else the Releases page.
@@ -120,42 +157,19 @@ fn plan(release: bool, releases_url: bool, github_url: bool) -> Vec<Product> {
 }
 
 /// For the settings screen: both programs, what's out, when we last looked.
-/// `app.ready` and `app.updates` stay for mods written for Herdr: nothing is ever
-/// downloaded, so they are always null and false.
 pub fn status() -> serde_json::Value {
-    let latest = latest();
-    serde_json::json!({
-        "app": {
-            "version": env!("CARGO_PKG_VERSION"),
-            "latest": latest.as_ref().map(|r| &r.version),
-            "url": latest.as_ref().map_or(crate::brand::RELEASES_PAGE, |r| r.url.as_str()),
-            "ready": null,
-            "updates": false,
-        },
-        "notes": crate::update_notes::notes(None),
-        "core": core(),
-        "checked": *CHECKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
-        "checks": RUNNING.load(Ordering::Relaxed),
-        "checking": CHECKING.load(Ordering::Relaxed),
-    })
+    UPDATER.status()
 }
 
-pub fn check_now() {
-    if RUNNING.load(Ordering::Relaxed) {
-        CHECKING.store(true, Ordering::Relaxed);
-    }
-    *WAKE.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
-    WAKE.1.notify_all();
-}
-
-fn sleep(d: Duration) {
-    let woken = WAKE.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (mut woken, _) = WAKE.1.wait_timeout_while(woken, d, |w| !*w).unwrap_or_else(std::sync::PoisonError::into_inner);
-    *woken = false;
+pub fn check_now() -> Result<(), &'static str> {
+    UPDATER.check_now()
 }
 
 /// Starts checking in the background: the latest Apollo release and herdr-core.
 pub fn start() {
+    if disabled_by_env() {
+        return;
+    }
     let products = plan(
         option_env!("APOLLO_RELEASE").is_some(),
         std::env::var_os("HERDR_RELEASES_URL").is_some(),
@@ -165,41 +179,119 @@ pub fn start() {
         tracing::info!("a build from source: no updates");
         return;
     }
-    RUNNING.store(true, Ordering::Relaxed);
-    CHECKING.store(true, Ordering::Relaxed);
+    {
+        let mut state = UPDATER.state();
+        state.checks = true;
+        state.refresh = false;
+    }
     std::thread::spawn(move || {
-        sleep(Duration::from_secs(10));
+        let mut deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            CHECKING.store(true, Ordering::Relaxed);
-            let succeeded = check_pass(&products, &github(), &releases(), &CORE);
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            *CHECKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = checked_at(succeeded, now);
-            CHECKING.store(false, Ordering::Relaxed);
-            sleep(if succeeded { EVERY } else { RETRY });
+            let manual = UPDATER.wait_for_check(deadline);
+            let succeeded = UPDATER.check_pass(&products, &github(), &releases(), &CORE, manual);
+            deadline = Instant::now() + if succeeded { EVERY } else { RETRY };
         }
     });
 }
 
-/// One check of `products`: what the hourly check and "Check now" run.
-/// False if any part failed (offline, a damaged answer).
-fn check_pass(products: &[Product], github: &str, releases: &str, core: &Mutex<CoreInfo>) -> bool {
-    let mut succeeded = true;
-    if products.contains(&Product::App) {
-        match latest_app_from(github) {
-            Ok(found) => *LATEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = found,
-            Err(e) => {
-                tracing::warn!("{} release check: {e}", crate::brand::NAME);
-                succeeded = false;
-            }
+impl Updater {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn status(&self) -> serde_json::Value {
+        let state = self.state().clone();
+        let version = state.latest.as_ref().map(|r| &r.version);
+        serde_json::json!({
+            "app": {
+                "version": env!("CARGO_PKG_VERSION"),
+                "latest": version,
+                "available": version,
+                "url": state.latest.as_ref().map_or(crate::brand::RELEASES_PAGE, |r| r.url.as_str()),
+                // Compatibility with Herdr mods: Apollo never stages an app update.
+                "ready": null,
+                "updates": false,
+                "downloading": false,
+                "error": null,
+            },
+            "notes": crate::update_notes::notes(None),
+            "core": core(),
+            "mode": state.mode,
+            "off_because": disabled_by_env().then_some("HERDR_APP_NO_UPDATE"),
+            "checked": state.checked,
+            "check_failed": state.check_failed,
+            "checks": state.checks,
+            "checking": state.checking || state.manual_check,
+        })
+    }
+
+    fn set_mode(&self, mode: UpdateMode) {
+        let mut state = self.state();
+        if state.mode != mode {
+            state.mode = mode;
+            state.refresh = mode != UpdateMode::Off;
+            self.wake.notify_one();
         }
     }
-    if products.contains(&Product::Core)
-        && let Err(e) = check_core(releases, core)
-    {
-        tracing::warn!("core update check: {e}");
-        succeeded = false;
+
+    fn check_now(&self) -> Result<(), &'static str> {
+        let mut state = self.state();
+        if !state.checks {
+            return Err("this build does not check for updates");
+        }
+        if !state.checking {
+            state.manual_check = true;
+            self.wake.notify_one();
+        }
+        Ok(())
     }
-    succeeded
+
+    /// Wait for a check, returning whether it was requested manually (allowed even in Off).
+    fn wait_for_check(&self, deadline: Instant) -> bool {
+        let mut state = self.state();
+        loop {
+            if state.manual_check || (state.mode != UpdateMode::Off && (state.refresh || Instant::now() >= deadline)) {
+                let manual = std::mem::take(&mut state.manual_check);
+                state.refresh = false;
+                state.checking = true;
+                return manual;
+            }
+            state = if state.mode == UpdateMode::Off {
+                self.wake.wait(state).unwrap_or_else(std::sync::PoisonError::into_inner)
+            } else {
+                self.wake.wait_timeout(state, deadline.saturating_duration_since(Instant::now())).unwrap_or_else(std::sync::PoisonError::into_inner).0
+            };
+        }
+    }
+
+    /// Recheck the mode between requests in case the user turned checks off mid-pass.
+    fn check_pass(&self, products: &[Product], github: &str, releases: &str, core: &Mutex<CoreInfo>, manual: bool) -> bool {
+        let allowed = || manual || self.state().mode != UpdateMode::Off;
+        let mut succeeded = true;
+        if products.contains(&Product::App) && allowed() {
+            match latest_app_from(github) {
+                Ok(found) => self.state().latest = newer_release(found, env!("CARGO_PKG_VERSION")),
+                Err(e) => {
+                    tracing::warn!("{} release check: {e}", crate::brand::NAME);
+                    succeeded = false;
+                }
+            }
+        }
+        if products.contains(&Product::Core) && allowed()
+            && let Err(e) = check_core(releases, core)
+        {
+            tracing::warn!("core update check: {e}");
+            succeeded = false;
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let mut state = self.state();
+        if manual || state.mode != UpdateMode::Off {
+            state.checked = checked_at(succeeded, now);
+            state.check_failed = !succeeded;
+        }
+        state.checking = false;
+        succeeded
+    }
 }
 
 fn checked_at(succeeded: bool, now: u64) -> Option<u64> {
@@ -255,6 +347,9 @@ fn latest_core_from(releases: &str) -> Result<CoreRelease, String> {
 
 /// `hc update` (terminals keep running; the app reconnects when the core restarts).
 pub fn update_core() {
+    if disabled_by_env() {
+        return;
+    }
     {
         let mut c = CORE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if c.updating || c.managed.is_some() {
@@ -279,6 +374,35 @@ pub fn update_core() {
             }
         }
     });
+}
+
+/// Plain restart (including WSL settings changes): reopen this exact executable after exit.
+pub fn relaunch() -> bool {
+    match relaunch_command().and_then(|mut cmd| cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()) {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!("cannot reopen the app: {e}");
+            false
+        }
+    }
+}
+
+#[cfg(windows)]
+fn relaunch_command() -> std::io::Result<Command> {
+    let exe = std::env::current_exe()?.to_string_lossy().replace('\'', "''");
+    let script = format!("Wait-Process -Id {} -ErrorAction SilentlyContinue; Start-Process '{exe}'", std::process::id());
+    let mut cmd = crate::spawn::command("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+    Ok(cmd)
+}
+
+#[cfg(unix)]
+fn relaunch_command() -> std::io::Result<Command> {
+    let mut cmd = crate::spawn::detached_command("sh");
+    cmd.args(["-c", r#"while kill -0 "$0" 2>/dev/null; do sleep 0.1; done; exec "$1""#])
+        .arg(std::process::id().to_string())
+        .arg(std::env::current_exe()?);
+    Ok(cmd)
 }
 
 /// curl and tar: on Windows its own (System32), since Git's tar, often first
@@ -328,19 +452,66 @@ pub(crate) fn newer(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use std::process::Command;
 
     #[test]
     fn apollo_never_updates_itself() {
         let s = status();
-        for k in ["notes", "core", "checked", "checks", "checking"] {
+        for k in ["notes", "core", "checked", "checks", "checking", "check_failed", "mode", "off_because"] {
             assert!(s.get(k).is_some(), "{k}");
         }
         assert_eq!(s["app"]["updates"], false);
+        assert_eq!(s["app"]["downloading"], false);
+        assert_eq!(s["app"].get("error"), Some(&serde_json::Value::Null));
+        assert_eq!(s["off_because"], serde_json::json!(disabled_by_env().then_some("HERDR_APP_NO_UPDATE")));
         assert_eq!(s["app"]["ready"], serde_json::Value::Null);
         assert_eq!(s["app"]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(s["app"]["url"], crate::brand::RELEASES_PAGE);
+    }
+
+    #[test]
+    fn no_update_env_matches_package_manager_values() {
+        use std::ffi::OsStr;
+
+        assert!(!env_disables_updates(None));
+        for value in ["", "0", "false", "False", "FALSE"] {
+            assert!(!env_disables_updates(Some(OsStr::new(value))), "{value:?}");
+        }
+        for value in ["1", "true", "yes", "homebrew", "no"] {
+            assert!(env_disables_updates(Some(OsStr::new(value))), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn off_ignores_deadlines_and_enabling_either_mode_wakes_the_checker() {
+        use std::sync::{Arc, mpsc};
+        let updater = Arc::new(Updater::default());
+        assert_eq!(updater.check_now(), Err("this build does not check for updates"));
+        updater.state().checks = true;
+        for mode in [UpdateMode::Notify, UpdateMode::Auto] {
+            updater.set_mode(UpdateMode::Off);
+            let (sent, received) = mpsc::channel();
+            let worker = updater.clone();
+            let check = std::thread::spawn(move || sent.send(worker.wait_for_check(Instant::now())).unwrap());
+            assert_eq!(received.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout));
+            updater.set_mode(mode);
+            assert_eq!(received.recv_timeout(Duration::from_secs(5)), Ok(false));
+            check.join().unwrap();
+            let status = updater.status();
+            assert_eq!(status["mode"], serde_json::json!(mode));
+            assert_eq!(status["checking"], true);
+            assert_eq!(status["app"]["updates"], false);
+            assert!(updater.check_pass(&[], "", "", &CORE, false));
+        }
+    }
+
+    #[test]
+    fn plain_restart_targets_the_current_executable() {
+        let command = relaunch_command().unwrap();
+        let exe = std::env::current_exe().unwrap();
+        #[cfg(unix)]
+        assert_eq!(command.get_args().last(), Some(exe.as_os_str()));
+        #[cfg(windows)]
+        assert!(command.get_args().last().unwrap().to_string_lossy().ends_with(&format!("Start-Process '{}'", exe.to_string_lossy().replace('\'', "''"))));
     }
 
     #[test]
@@ -476,13 +647,18 @@ mod tests {
 
         let products = plan(true, true, true);
         let core = Mutex::new(CoreInfo { version: Some("0.0.1".into()), ..Default::default() });
+        let updater = std::sync::Arc::new(Updater::default());
+        updater.state().checks = true;
+        updater.set_mode(UpdateMode::Off);
+        let worker = updater.clone();
         let checker = std::thread::spawn(move || {
             let woke = std::time::Instant::now();
-            sleep(Duration::from_secs(20));
+            let manual = worker.wait_for_check(Instant::now() + Duration::from_secs(20));
+            assert!(manual);
             let woke = woke.elapsed();
-            (woke, check_pass(&products, &url, &url, &core), core.into_inner().unwrap().ready)
+            (woke, worker.check_pass(&products, &url, &url, &core, manual), core.into_inner().unwrap().ready)
         });
-        check_now();
+        updater.check_now().unwrap();
         let (woke, succeeded, ready) = checker.join().unwrap();
         stop();
 
@@ -492,9 +668,14 @@ mod tests {
         assert!(!seen.iter().any(|p| p.starts_with("/app/")));
         assert!(succeeded);
         assert_eq!(ready.as_deref(), Some("99.0.0"));
-        assert_eq!(latest().map(|r| r.version).as_deref(), Some("99.0.0"));
-        assert_eq!(status()["app"]["latest"], "99.0.0");
-        *LATEST.lock().unwrap() = None;
+        assert_eq!(updater.state().latest.as_ref().map(|r| r.version.as_str()), Some("99.0.0"));
+        let s = updater.status();
+        assert_eq!(s["mode"], "off");
+        assert_eq!(s["checking"], false);
+        assert_eq!(s["check_failed"], false);
+        assert_eq!(s["app"]["latest"], "99.0.0");
+        assert_eq!(s["app"]["available"], s["app"]["latest"]);
+        assert_eq!(s["app"]["updates"], false);
     }
 
     #[cfg(unix)]
@@ -543,11 +724,15 @@ mod tests {
         assert!(failed.is_err(), "an unreachable GitHub must fail: {failed:?}");
         // The whole pass fails, so the checker retries sooner and Settings says so.
         let core = Mutex::new(CoreInfo::default());
-        let pass = check_pass(&[Product::App], &down, &down, &core);
+        let updater = Updater::default();
+        let pass = updater.check_pass(&[Product::App], &down, &down, &core, false);
+        assert_eq!(updater.status()["check_failed"], true);
         assert!(!pass, "a failed GitHub lookup must fail the check");
         checked = checked_at(pass, 200);
         assert_eq!(checked, None);
         let (url, _, stop) = serve(vec![(Box::leak(endpoint.into_boxed_str()), body)]);
+        assert!(updater.check_pass(&[Product::App], &url, &url, &core, false));
+        assert_eq!(updater.status()["check_failed"], false);
         let recovered = latest_app_from(&url);
         stop();
         assert_eq!(recovered.map(|r| r.map(|r| r.version)), Ok(Some(env!("CARGO_PKG_VERSION").to_owned())));

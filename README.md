@@ -27,7 +27,7 @@
 - **Spaces, tabs and panes.** Keep each project in its own space, and split terminals side by side.
 - **See which agent needs you.** Agents show as working, blocked or done, across every space.
 - **Terminals outlive the window.** [herdr-core](https://github.com/herdrdev/herdr-core) runs them; close the window and come back later, even over SSH.
-- **Clickable everything.** URLs and file paths in terminal output open or reveal with one click, even when a program wraps them.
+- **Clickable everything.** Ctrl-click (Cmd-click on macOS) to open a URL or reveal a file in its folder, even when a program wraps the link.
 - **Make it yours.** Layouts, themes and JavaScript mods change the whole window, not just its colors.
 
 ## A closer look
@@ -50,6 +50,10 @@
 ## Get started
 
 Download the [latest release](https://github.com/ForYouzi/apollo-app/releases/latest) for your platform and open it. Apollo shares Herdr's settings in `~/.config/herdr-app`, so an existing Herdr setup just works. See [Install](wiki/Install.md) for first-launch steps.
+
+After a reboot or core crash, kept panes return in their last folders. Programs that tell the terminal how to resume them ([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume)) start again there; other panes get a fresh shell.
+
+Apollo never updates itself. See [Updates](wiki/Install.md#updates) for release notifications and separate herdr-core updates.
 
 ## Documentation
 
