@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: macos-aarch64, runner: macos-15, arch: arm64 }
+          - { platform: macos-aarch64, runner: macos-26, arch: arm64 }
           - { platform: macos-x86_64, runner: macos-15-intel, arch: x86_64 }
           - { platform: windows-x86_64, runner: windows-2022, arch: x86_64 }
     runs-on: ${{ matrix.runner }}
