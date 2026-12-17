@@ -156,6 +156,10 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.herdr-shell.opt-level=0' \
             "${only[@]}" "${threads[@]}"
+      # Win64 QuickJS typed-array lengths regressed only with optimized dependencies.
+      - name: Test the optimized Windows mod runtime
+        if: runner.os == 'Windows'
+        run: cargo test --release --locked -p herdr-app --test kitchen_sink
       - name: Test Windows installer and uninstaller
         if: runner.os == 'Windows'
         shell: powershell
