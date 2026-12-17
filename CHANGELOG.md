@@ -1,5 +1,29 @@
 # Apollo changelog
 
+## [0.0.12] - 2026-12-17
+<!-- spotlight -->
+
+Takes Herdr 0.1.21 and later changes through 3b155aa. See the Herdr 0.1.19, 0.1.20 and 0.1.21 entries below. (#48)
+
+### New
+- **The default layout follows the running program’s colors.** Pane headers show the folder and branch. Click a hidden-tab count to switch tabs. Settings → Look controls pane gaps, space marks, the sidebar button and how helpers start.
+- **Run terminals in WSL.** Choose a distribution in Settings → Machines and restart Apollo. Local terminals, agents and files use Linux while the app stays on Windows.
+<!-- only windows -->
+- **Choose in-app or system notifications** in Settings → Alerts. Send a test notification there to check delivery.
+- **Your herd** lets you invite another device or join with a code when `HERDR_HERD=1` is set. SSH remains available.
+- **Right-to-left terminal text** is available with `"terminal_rtl": true` in settings.json.
+- **Settings → Updates** lets you turn off background checks and check manually. Apollo still opens GitHub Releases for downloads and never installs itself. Update herdr-core separately.
+- **For mods and scripts:** read terminal rows, select exact ranges with `terminal.select`, send a key with `terminal.send_key`, add layout options and handle system notification clicks.
+- **Windows source installs** now appear in Installed apps. Portable zip installs stay portable.
+<!-- only windows -->
+
+### Fixed
+- Starting a terminal no longer holds up the window. When output scrolls, Apollo reuses unchanged rows. Kitty images stay visible during synchronized output.
+- Scrolling and typing no longer freeze when terminals or mods draw rapidly on macOS.
+<!-- only macos -->
+- WSL worktree errors show the underlying problem. WSL file links pass Linux paths to mods and reveal files in Windows. Network paths with line and column suffixes keep those coordinates for link handlers.
+<!-- only windows -->
+
 ## [0.0.11] - 2026-11-24
 
 Takes Herdr's later changes up to a2e8e3f: agents from the + menu open in unnamed tabs, so the tab bar follows the running agent and shows the shell again after it exits. (#45)
