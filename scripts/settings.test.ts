@@ -95,11 +95,12 @@ const status = {
 };
 let otherLayouts: Record<string, { title?: string }> = {};
 const makeElement = () => record ? recordElement() : element;
+let activeOptions: Record<string, string> = {};
 let unavailable: Record<string, unknown> = {};
 let herdHc: ((args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) | undefined;
 mock.module("gpui-kit", () => ({ View: class {}, div: makeElement, svg: makeElement, image: makeElement, PathBuilder: {} }));
 mock.module("gpui-base", () => ({
-  h_flex: makeElement, v_flex: makeElement, TextView: {}, Popup: { new: makeElement },
+  h_flex: makeElement, v_flex: makeElement, TextView: {}, Popup: { new: (id: string, trigger: Rendered) => makeElement().id(id).child(trigger) },
   Scrollbar: { new: makeElement, vertical: makeElement },
   ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement },
 }));
@@ -122,7 +123,7 @@ mock.module("herdr", () => ({
     commands.push(cmd);
     if (cmd === "layout.switch") shown.name = args.name;
   },
-  layoutOptions: () => ({}),
+  layoutOptions: () => activeOptions,
   unavailableLayoutOptions: () => unavailable,
   shared: (key: string) => key === "herd.enabled" ? herdEnabled : shown.name,
   home: () => "/home", appHome: () => "/home", setShared: () => {},
@@ -231,6 +232,10 @@ test("shared auto and notify both show Notify only; Off keeps manual checks", as
       const tree = view.updates({});
       expect(control(tree, "st-updates-Automatic")).toBeUndefined();
       expect(control(tree, "st-check-updates")?.click).toBeFunction();
+      if (mode === "auto") {
+        expect(disk.writes).toBe(0);
+        expect(disk.raw).toBe('{"updates":"auto","other":true}');
+      }
       const next = mode === "off" ? "Notify only" : "Off";
       await settled(cx => control(tree, `st-updates-${next}`)!.click!(null, cx));
       expect(JSON.parse(disk.raw!)).toEqual({ updates: mode === "off" ? "notify" : "off", other: true });
@@ -339,6 +344,33 @@ function layoutChoice(view: InstanceType<typeof Settings>) {
   view.toggle = () => element;
   return captureChoice(view, () => view.layoutOptionRows({}));
 }
+
+test("the shipped layout shows its defaults and keeps saved choices", async () => {
+  const main = await Bun.file(new URL("../defaults/layouts/main.json", import.meta.url)).json();
+  const saved = { pane_gaps: "8", sidebar_button: "hide", space_marks: "letter", helpers: "folded" };
+  resetDisk(JSON.stringify({ layouts: { main: saved } }));
+  shown.name = "main";
+  otherLayouts = { main };
+  try {
+    const view = new Settings();
+    const selected: Record<string, string> = {};
+    view.layoutOptionPicker = (_t, id, _choices, value) => {
+      selected[id.slice("st-opt-".length)] = value;
+      return element;
+    };
+    view.layoutOptionRows({});
+    expect(selected).toMatchObject({ pane_gaps: "off", sidebar_button: "rail", space_marks: "color", helpers: "show" });
+    await view.load();
+    activeOptions = view.person.layouts.main;
+    view.layoutOptionRows({});
+    expect(selected).toMatchObject(saved);
+    expect(disk.writes).toBe(0);
+  } finally {
+    otherLayouts = {};
+    activeOptions = {};
+    resetDisk(null);
+  }
+});
 
 test("the Layout card follows a pick and brings its options with it", () => {
   resetDisk(null);
@@ -472,6 +504,29 @@ test("Settings surfaces distro list failures and recovers without losing the sel
     expect(view.wslListError).toBeNull();
     expect(view.wslDistros).toEqual(["Ubuntu", "日本語"]);
   } finally {
+    platform = "linux";
+  }
+});
+
+test("WSL is Windows-only and starts on the Windows host", () => {
+  const view = new Settings();
+  view.person = {};
+  view.wslDistros = ["Ubuntu"];
+  view.machineList = [];
+  record = true;
+  try {
+    platform = "windows";
+    const tree = view.machines({});
+    expect([...renderedItems(control(tree, "st-wsl-button")!)]).toContain("Windows");
+    expect(control(tree, "st-wsl-restart")).toBeUndefined();
+    view.person.wsl = "Ubuntu";
+    for (platform of ["linux", "macos"]) {
+      const other = view.machines({});
+      expect(control(other, "st-wsl-button")).toBeUndefined();
+      expect(control(other, "st-wsl-restart")).toBeUndefined();
+    }
+  } finally {
+    record = false;
     platform = "linux";
   }
 });

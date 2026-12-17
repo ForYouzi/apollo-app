@@ -81,7 +81,7 @@ static VAR_PATH: LazyLock<Regex> =
 
 /// Windows UNC paths (`\\server\share\x`), which SonicTerm doesn't link.
 static UNC_PATH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?<![\w\\])\\\\[\w.\-]+\\[\w\-.~:\\@!$&+;=%]+(?<![,.:])").expect("unc path pattern"));
+    LazyLock::new(|| Regex::new(r"(?<![\w\\])\\\\[\w.\-]+\\[\w\-.~:\\@!$&+;=%#]+(?<![,.:])").expect("unc path pattern"));
 
 /// Where a link's text is looked up: the terminal's folder and home, and which
 /// path grammar its text uses.
@@ -89,6 +89,7 @@ static UNC_PATH: LazyLock<Regex> =
 pub struct Ctx {
     pub cwd: Option<PathBuf>,
     pub home: Option<PathBuf>,
+    #[cfg(test)]
     pub style: PathStyle,
     /// Environment variables for `$NAME/…` paths.
     pub env: fn(&str) -> Option<std::ffi::OsString>,
@@ -96,7 +97,13 @@ pub struct Ctx {
 
 impl Ctx {
     pub fn new(cwd: Option<PathBuf>) -> Self {
-        Self { cwd, home: std::env::home_dir(), style: PathStyle::native(), env: |name| std::env::var_os(name) }
+        Self {
+            cwd,
+            home: std::env::home_dir(),
+            #[cfg(test)]
+            style: PathStyle::native(),
+            env: |name| std::env::var_os(name),
+        }
     }
 }
 
@@ -120,7 +127,7 @@ pub fn pick(
     ctx: &Ctx,
     address: impl Fn(&str) -> Option<String>,
 ) -> Option<(Range<usize>, Picked)> {
-    pick_with(text, at, joined, ctx.style, address, |candidate| candidate.native(ctx))
+    pick_with(text, at, joined, ctx.style, address, |candidate| candidate.resolve_native(ctx).for_scan(joined)?.native)
 }
 
 /// The same scan collects guest probes, replays their results, or checks native files.
@@ -283,8 +290,11 @@ fn existing(path: &str, ctx: &Ctx) -> Option<PathBuf> {
         None => PathBuf::from(path),
     };
     let full = if p.is_absolute() { p } else { ctx.cwd.as_ref()?.join(p) };
+    if network_path(&full) {
+        return network_target(&full);
+    }
     // Windows ignores a trailing period when checking whether a path exists.
-    if !(cfg!(windows) && full.extension().is_some_and(|ext| ext.is_empty())) && (network_path(&full) || full.exists()) {
+    if !(cfg!(windows) && full.extension().is_some_and(|ext| ext.is_empty())) && full.exists() {
         return Some(full);
     }
     // `path#L42` or `#L5-L12`: an anchor naming lines in the file.
@@ -322,7 +332,9 @@ impl Fallback {
             };
             // A relative variable (`DIR=src`) is relative to the terminal's folder.
             let base = if base.is_absolute() { base } else { ctx.cwd.as_ref()?.join(base) };
-            Some(base.join(rest)).filter(|p| network_path(p) || p.exists())
+            let path = base.join(rest);
+            if network_path(&path) { return network_target(&path); }
+            path.exists().then_some(path)
         };
         expand(text).or_else(|| expand(bare))
     }
@@ -471,7 +483,7 @@ pub fn resolve(link: &str, cwd: Option<&Path>) -> Option<Target> {
     }
     let full = expand_file(link, cwd, false)?;
     if network_path(&full) {
-        return Some(Target::File(full));
+        return network_target(&full).map(Target::File);
     }
     // Windows ignores a trailing period when checking whether a path exists.
     if !(cfg!(windows) && full.extension().is_some_and(|ext| ext.is_empty())) && full.exists() {
@@ -587,7 +599,12 @@ impl Resolution {
         Self { native: host.map(Target::File), guest: true, guest_file }
     }
 
-    pub fn native_only(self) -> Option<Self> {
+    pub fn for_scan(self, joined: bool) -> Option<Self> {
+        // A native network path is not probed on hover, so it cannot prove a
+        // join. WSL file targets have already been verified on the worker.
+        if joined && !self.guest && matches!(&self.native, Some(Target::File(p)) if network_path(p)) {
+            return None;
+        }
         self.native.is_some().then_some(self)
     }
 
@@ -712,6 +729,11 @@ fn uri_path(path: &str) -> PathBuf {
         return PathBuf::from(path[1..].replace('/', "\\"));
     }
     PathBuf::from(path)
+}
+
+/// Never ask the network whether a diagnostic suffix is part of the filename.
+fn network_target(path: &Path) -> Option<PathBuf> {
+    Some(PathBuf::from(without_suffix(path.to_str()?)))
 }
 
 /// A path the system reaches over the network or through a device (`\\host\share`,
@@ -955,7 +977,7 @@ mod tests {
             candidate.resolve_guest(Some(Path::new("/work")), |path| {
                 if path != guest { return Err("missing".into()); }
                 Ok((host.clone(), guest.to_path_buf()))
-            }).native_only()
+            }).for_scan(false)
         }).unwrap() else { panic!("no guest file") };
         let hit = link.for_handlers(&raw[span]).click(false, &active).unwrap();
         assert_eq!(hit.native, Some(Target::File(host)));
@@ -1255,6 +1277,28 @@ mod tests {
         assert!(network_path(Path::new(r"\\host\share\x.png")));
         assert!(network_path(Path::new(r"\\?\UNC\host\share\x.png")));
         assert!(network_path(Path::new(r"\\.\device\x")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unc_locations_keep_coordinates_but_cannot_prove_a_join() {
+        let ctx = Ctx::new(None);
+        let active = vec![("editor".into(), rules(json!([{"kind":"file", "pattern":r"\.rs$"}])))];
+        let path = r"\\host\share\a.rs";
+        let expected = Target::File(path.into());
+        for suffix in [":42:7", "#L42"] {
+            let text = format!("{path}{suffix}");
+            let (span, Picked::Link(target)) = pick(&text, 2, false, &ctx, |_| None).unwrap() else { panic!("no link") };
+            assert_eq!(&text[span.clone()], text, "UNC source suffix was truncated");
+            assert_eq!(target, expected);
+            assert_eq!(resolve(&text, None), Some(expected.clone()));
+            let click = resolved(&text[span], Some(target)).click(false, &active).unwrap();
+            let payload = &click.handlers[0].1;
+            assert_eq!(payload["line"], 42);
+            if suffix == ":42:7" { assert_eq!(payload["column"], 7); }
+            assert_eq!(payload["path"], Value::Null);
+        }
+        assert!(pick(path, 2, true, &ctx, |_| None).is_none());
     }
 
     #[test]

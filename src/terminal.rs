@@ -1507,7 +1507,7 @@ impl TerminalView {
                 return Some(range);
             }
             let (range, picked) = links::pick_with(text, at, scan == LinkScan::Joined, style,
-                |word| crate::mods::terminal_address(word, &self.address), |path| resolve(path)?.native_only())?;
+                |word| crate::mods::terminal_address(word, &self.address), |path| resolve(path)?.for_scan(scan == LinkScan::Joined))?;
             target = Some(match picked {
                 links::Picked::Link(link) => LinkTarget::External(link.for_handlers(&text[range.clone()]).click(remote, &active)?),
                 links::Picked::Terminal(address) => LinkTarget::Terminal(address),

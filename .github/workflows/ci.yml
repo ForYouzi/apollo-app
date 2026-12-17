@@ -202,7 +202,7 @@ jobs:
       - name: Check documentation
         if: matrix.platform == 'linux-x86_64'
         run: |
-          bun test scripts/docs.test.ts
+          bun test scripts/docs.test.ts scripts/mac-notarize.test.ts scripts/notes-media.test.ts
           bun scripts/docs.ts check
 
   # Keep the required check name stable while requiring every platform and the dependency check.
