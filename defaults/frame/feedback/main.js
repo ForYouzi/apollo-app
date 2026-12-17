@@ -92,10 +92,10 @@ export default class Feedback extends View {
       })
       .on_key_down((e, cx) => { if (e.key === "escape") { this.close(); cx.stop_propagation(); } })
       // The title drags the window; everything below keeps its presses (selecting text).
-      .child(div().flex_none().px(24).py(18).cursor_grab().text_size(19).font_semibold().text_color(t.foreground).child("Send feedback"))
-      .when(!preview.available, (el) => el.child(div().flex_none().px(24).pb(12).text_size(13).text_color(t.accent).child("This build was made from source and doesn't send feedback. Use a release build.")))
+      .child(div().flex_none().px(24).py(18).cursor_grab().text_size(19).font_semibold().text_color(t.foreground).child("Feedback draft"))
+      .when(!preview.available, (el) => el.child(div().flex_none().px(24).pb(12).text_size(13).text_color(t.accent).child("Apollo does not send feedback.")))
       .child(v_flex().id("feedback-body").on_mouse_down("left", (_e, cx) => cx.stop_propagation()).flex_1().flex_shrink(1).min_h(0).overflow_y_scrollbar().px(24).gap(10)
-        .when(props()?.from === "agent", (el) => el.child(div().p(10).rounded(7).bg(t.raised).text_color(t.accent).text_size(14).child("Drafted by an agent: read it before sending")))
+        .when(props()?.from === "agent", (el) => el.child(div().p(10).rounded(7).bg(t.raised).text_color(t.accent).text_size(14).child("Drafted by an agent")))
         .when(this.sent, (el) => el.child(div().py(20).text_size(16).text_color(t.foreground).child("Sent. Thanks for helping us improve Apollo.")))
         .when(!this.sent, (el) => el
           .child(label("Your message (up to 4000 characters). Paste or drop screenshots, up to 3."))
@@ -103,12 +103,12 @@ export default class Feedback extends View {
           .child(this.shots_row(t))
           .child(label("Email: only if you want a reply"))
           .child(field(Input.new(this.email)).h(40))
-          .child(label("What we send: exactly this JSON, plus the screenshots above. No logs or install ID."))
+          .child(label("Draft preview:"))
           .child(v_flex().w_full().p(10).rounded(7).border_1().border_color(t.border).bg(t.background)
             .children(JSON.stringify(body, null, 2).split("\n").map((line) => div().text_size(11).line_height("15px").text_color(t.dim).child(line))))))
       .when(Boolean(this.error), (el) => el.child(div().flex_none().px(24).pt(10).text_size(13).text_color(t.accent).child(this.error)))
       .child(h_flex().flex_none().px(24).py(16).gap(10).justify_end().on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(this.button(t, "feedback-cancel", this.sent ? "Done" : "Cancel", () => this.close()))
-        .when(!this.sent, (el) => el.child(this.button(t, "feedback-send", this.sending ? "Sending…" : "Send", (_e, cx) => this.send(body, cx), true, disabled))));
+        .when(preview.available && !this.sent, (el) => el.child(this.button(t, "feedback-send", this.sending ? "Sending…" : "Send", (_e, cx) => this.send(body, cx), true, disabled))));
   }
 }

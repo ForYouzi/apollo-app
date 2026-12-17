@@ -9,7 +9,11 @@ New tabs start in the focused terminal's folder.
 
 The window arranges terminals; [herdr-core](https://github.com/herdrdev/herdr-core) runs them.
 Closing the window leaves them running; closing a pane or tab ends its terminals.
-After a reboot or core crash, kept panes get fresh shells in their last folders, not their old programs.
+After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
+
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. **Settings → Look** controls pane gaps, space marks, the sidebar button and whether helpers start folded.
+
+On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
 ## Agents
 
@@ -22,6 +26,8 @@ Agents that report status show as:
 | **Blocked** | waiting for you |
 | **Done** | finished while you were looking elsewhere |
 | **Idle** | not working, or a finished agent you have looked at |
+
+Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
 
 Click an agent to see it. A worker without a pane opens in **peek**, over your tab. Keep it as a tab if you want it beside your other work.
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.

@@ -32,9 +32,11 @@ Remote connections use SSH through the core.
 Apollo never updates itself, in release builds or source builds. Download new versions from [Apollo's releases](https://github.com/ForYouzi/apollo-app/releases); each release lists SHA-256 checksums in `SHA256SUMS`.
 A checksum published beside the download detects a damaged file; it is not an independent signature.
 
-herdr-core keeps updating. Release builds check `https://releases.herdr.dev` for a newer core of the same generation, and Settings → Updates installs it with the core's own updater (`hc update`). A core a package manager owns is left to that package manager.
+Release builds check GitHub for newer Apollo releases. The shared `updates` modes `"auto"` and `"notify"` both check hourly and only notify you. `"off"` leaves manual checks available. `HERDR_APP_NO_UPDATE=1` disables in-app checks and updates, including herdr-core updates. On macOS, Finder and Dock launches don't inherit shell environment variables; use `"updates": "off"` in `settings.json` to disable background checks.
 
-Apollo's published macOS builds are ad hoc signed and not notarized (the release workflow has no Developer ID certificate; `scripts/package` signs with one only when `APPLE_CERTIFICATE_P12` is set). Windows builds are not signed.
+herdr-core updates separately. Release builds check `https://releases.herdr.dev` for a newer core of the same generation, and Settings → Updates installs it with the core's own updater (`hc update`). A core a package manager owns is left to that package manager.
+
+The [release notes](https://github.com/ForYouzi/apollo-app/releases) say whether the macOS builds are ad-hoc signed, signed with a Developer ID, or also notarized. Windows builds are not signed.
 Do not assume a download is notarized or certificate-signed.
 
 ## Telemetry

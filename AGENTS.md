@@ -24,9 +24,12 @@ editing the icon. Internal herdr names stay on purpose: the
 command there is `apollo-app`), the settings home `~/.config/herdr-app`, herdr-core,
 and the `HERDR_*` environment variables, so Apollo shares a Herdr setup.
 
-Apollo never updates itself (`src/update.rs`); new versions are on the
-GitHub Releases page. Only herdr-core is checked and updated, and only in
-release builds (`APOLLO_RELEASE` set at build time). Never set
+Apollo never updates itself (`src/update.rs`). Release builds (`APOLLO_RELEASE`
+set at build time) check GitHub for new Apollo releases. `app.download_update`
+and `app.update` only open the GitHub Releases page. `app.restart` just
+relaunches Apollo. The shared `updates` modes `auto` and `notify` both notify
+only; `off` leaves manual checks. Only herdr-core can be updated in place.
+`HERDR_APP_NO_UPDATE=1` disables checks and updates. Never set
 `HERDR_APP_RELEASE`: it would turn on Herdr's telemetry and feedback
 endpoints. The release workflow fails if a script sets it.
 
@@ -34,6 +37,11 @@ endpoints. The release workflow fails if a script sets it.
 
 Preserve compatibility with installed user data: Apollo reads and writes
 the same `~/.config/herdr-app` as Herdr and talks to the same herdr-core.
+
+The mod API (`gpui-kit.d.ts` and `defaults/herdr.d.ts`) is locked in `api/`
+and `api/released/`. Run `just api-update` after additions so they appear in
+the PR diff. Breaking changes fail the TypeScript compatibility check and
+need the maintainer's approval before `just api-bless`.
 
 ## The app's core stays small
 
@@ -81,10 +89,12 @@ platform and keep the other platforms' behavior unchanged (and tested).
 Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
 `.github/workflows/ci.yml`; set `ZIG` if `zig` is not on PATH).
 
-- `just build`, `just test`, `just check`.
+- `just build`, `just test`, `just check`. The full test recipes (including
+  `just pre-release`) are for humans, not agent sessions.
 - In agent sessions run `cargo test --locked --bins` plus the non-screenshot
-  `--test` targets. Never run `shot_pixels` (or a bare `cargo test`, which
-  includes it) in an agent session: it opens windows.
+  `--test` targets. For the mod runtime in `crates/herdr-shell`, run
+  `cargo test --locked -p herdr-shell --lib`. Never run `shot_pixels` (or a
+  bare `cargo test`, which includes it) in an agent session: it opens windows.
 - `bun test scripts/docs.test.ts` and `bun scripts/docs.ts check` check the
   docs; `just docs-generate` refreshes `wiki/Commands.md` from `src/commands.rs`.
 - When dependencies or bundled assets change, run `just notices`.
@@ -122,9 +132,18 @@ under their Herdr versions; the release's own entry says it took Herdr
 
 Bump `version` in Cargo.toml, add its `## [x.y.z] - YYYY-MM-DD` section
 (`### New` / `### Fixed`) at the top of CHANGELOG.md (a test checks the top
-entry matches Cargo.toml; Apollo shows it as What's New), then push the tag
+entry matches Cargo.toml; Apollo shows it as What's New). Run `just api-bless`
+and commit the updated `api/released/` compatibility floor with the release.
+For a manual release on Unix, run `just pre-release` before tagging; it fails if `api/released/`
+is behind `api/` or the API changes are uncommitted. Then push the tag
 `v<version>` on a `main` commit whose ci passed. Only that tag push runs
 `.github/workflows/release.yml`: it checks the tag matches Cargo.toml and is
 on `main`, waits for that commit's ci, builds zips for macOS Apple silicon,
 macOS Intel and Windows, and publishes them with `SHA256SUMS` to the GitHub
 release (a tag with a `-`, like `v0.0.3-rc.1`, is a prerelease).
+
+Put `<!-- spotlight -->` below a version heading to open What's New once.
+Limit it to platforms with a space-separated list (`macos`, `linux`, `windows`).
+Put `<!-- only windows -->` immediately after an item, before its media, to
+show both only on Windows in What's New and Settings → Updates. `only`
+accepts the same platform list as `spotlight`.

@@ -13,7 +13,7 @@ just test
 just install
 ```
 
-Install [just](https://github.com/casey/just) to use these recipes.
+Install [just](https://github.com/casey/just) to use these recipes and [Bun](https://bun.sh) to run the script and API tests. `just test` installs the locked script dependencies.
 The platform installer builds a release and adds the app to your desktop.
 On Linux it links to this checkout, so keep the checkout in place.
 Quit and reopen Apollo to use the new build.

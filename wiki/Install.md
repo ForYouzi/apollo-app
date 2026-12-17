@@ -28,12 +28,14 @@ Unzip the `apollo-app` folder anywhere; `apollo-app.exe` opens the app.
 Adding the folder to your PATH gives you the `apollo-app` command. On Windows the command is `apollo-app`: type it where the docs say `herdr-app`.
 To upgrade, quit Apollo and replace the whole `apollo-app` folder; unzipping over it would keep files an older release had, such as `herdr-app.exe`.
 
+If you installed Apollo from source with `just install`, uninstall it from **Settings → Apps → Installed apps**. This keeps your settings, mods and herdr-core. The zip doesn't register an uninstaller; quit Apollo and delete the extracted folder instead.
+
 ### Without a GPU
 
 On a machine without a GPU (a VM, Remote Desktop, or the Microsoft Basic Render Driver), Apollo draws the cheaper way meant for a CPU:
 
 - about 30 frames a second
-- no antialiasing passes for shapes, and simple shadows
+- antialiased path tiles without a separate MSAA pass, and simple shadows
 - an opaque window instead of `window_blur` (what a theme leaves transparent shows black)
 - grayscale text with no contrast boost instead of ClearType, whose colored edges blur over Remote Desktop
 
@@ -47,8 +49,14 @@ Apollo shares Herdr's settings home, `~/.config/herdr-app`, and its core, so it 
 
 ## Updates
 
-Apollo never updates itself. Release builds check GitHub for a newer Apollo every hour. When one is out, "Apollo x.y.z is out" appears in the corner and in **Settings → Updates**; Download opens the release page.
-Release builds keep herdr-core up to date; **Settings → Updates** shows what is available. Your terminals keep running in the core.
-What's New opens after you install a new version; open it again from the command palette.
+Apollo never downloads or installs itself. In release builds, **Settings → Updates** controls checks for new Apollo releases on GitHub and for herdr-core:
+
+- `"auto"` (default) and `"notify"` both check hourly and notify you. Download opens [Apollo's releases](https://github.com/ForYouzi/apollo-app/releases).
+- `"off"` checks only when you choose **Check now**. Set `"updates": "off"` in `settings.json` to use this mode.
+
+`HERDR_APP_NO_UPDATE=1` disables in-app checks and updates. On macOS, Finder and Dock launches don't inherit shell environment variables.
+
+Update herdr-core separately in **Settings → Updates** or through its package manager. Terminals keep running in the core.
+What's New opens after select updates; open it again from the command palette.
 
 [Home](Home)
