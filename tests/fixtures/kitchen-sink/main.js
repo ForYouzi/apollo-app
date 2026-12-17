@@ -413,8 +413,8 @@ export default class KitchenSink extends View {
     void randomUUID();
     webcrypto.getRandomValues(new Uint8Array(4));
     void webcrypto.randomUUID();
-    void inflateSync(deflateSync("hello"));
-    void gunzipSync(gzipSync("hello"));
+    if (inflateSync(deflateSync("hello")).toString("utf8") !== "hello") throw new Error("zlib round-trip failed");
+    if (gunzipSync(gzipSync("hello")).toString("utf8") !== "hello") throw new Error("gzip round-trip failed");
     consoleMod.debug("ks-debug");
     console.log("ks-log");
     console.info("ks-info");

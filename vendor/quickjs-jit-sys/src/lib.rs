@@ -59,6 +59,9 @@ pub const JIT_BINDGEN_BINDINGS: Option<&str> = None;
 #[cfg(not(feature = "bindgen"))]
 include!(concat!("bindings/", bindings_env!("TARGET"), ".rs"));
 
+// QuickJS reads and writes size_t through pointers, including typed-array lengths.
+const _: () = assert!(core::mem::size_of::<size_t>() == core::mem::size_of::<usize>());
+
 #[cfg(target_pointer_width = "64")]
 include!("inlines/ptr_64.rs");
 
