@@ -18,6 +18,8 @@ Takes Herdr 0.1.21 and later changes through 3b155aa. See the Herdr 0.1.19, 0.1.
 <!-- only windows -->
 
 ### Fixed
+- Windows mods now read the full contents of typed arrays, including compressed data passed to `inflateSync` and `gunzipSync`.
+<!-- only windows -->
 - Starting a terminal no longer holds up the window. When output scrolls, Apollo reuses unchanged rows. Kitty images stay visible during synchronized output.
 - Scrolling and typing no longer freeze when terminals or mods draw rapidly on macOS.
 <!-- only macos -->
