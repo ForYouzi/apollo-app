@@ -23,11 +23,12 @@ const source = await readFile(new URL("../defaults/mods/picker/main.js", import.
 const element = () => new Element();
 const commands: unknown[][] = [];
 let testSpaces: any[] = [];
+let testPanes: any[] = [];
 let closed = 0;
 const values: Record<string, any> = {
   View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
   Input: { new: element }, InputState: { new: () => ({ handlers: {} as Record<string, any>, on(name: string, handler: any) { this.handlers[name] = handler; }, focus() {} }) },
-  agents: () => [], spaces: () => testSpaces, terminals: () => [], theme: () => ({ hover: "hover" }),
+  agents: () => [], spaces: () => testSpaces, panes: () => testPanes, terminals: () => [], theme: () => ({ hover: "hover" }),
   settings: () => ({ zoom: 1.2 }), props: () => ({}), shared: () => ({}),
   setShared() {}, closeOverlay() { closed++; }, openOverlay() {}, run(...args: unknown[]) { commands.push(args); }, hc() {},
 };
@@ -35,6 +36,7 @@ const Picker = new Function(...Object.keys(values), source.replace(/^import .*;\
 const cx = { notify() {}, stop_propagation() {}, timer: { after() {} }, focus_handle() {}, spawn() {} };
 function picker(machines = 12) {
   testSpaces = [];
+  testPanes = [];
   closed = 0;
   const view = new Picker();
   view.init({}, cx);
@@ -215,4 +217,47 @@ test("picker heads use the complete emoji in the colored avatar and keep the spa
   const plain = head("plain")!;
   expect(plain.nodes[0].nodes).toEqual(["P"]);
   expect(plain.nodes[0].calls.bg).toBeDefined();
+});
+
+const text = (node: any): string => typeof node === "string" ? node : (node?.nodes ?? []).map(text).join("|");
+
+test("picker names a tab as the tab bar does", () => {
+  const claude = { name: "Claude Code", key: "claude", agent: true };
+  const zsh = { name: "zsh", key: "zsh", shell: true };
+  const shown = (tab: any, ...tabPanes: any[]) => {
+    const view = picker(0);
+    testSpaces = [{ id: "s", name: "space", status: "working", tabs: [{ id: "t", ...tab }] }];
+    testPanes = [{ tab: "other", terminal: "t8", title: "elsewhere", name: "elsewhere", program: claude }, ...tabPanes.map(p => ({ tab: "t", terminal: "t9", name: null, ...p }))];
+    return text(find(view.render(), "pk-t"));
+  };
+  const auto = { name: "1", named: false };
+  expect(shown(auto, { title: "\u2733 Fix the login", program: claude })).toContain("|Fix the login|");
+  expect(shown(auto, { title: "zsh", program: zsh }, { title: "\u2733 Fix the login", program: claude })).toContain("|Fix the login|");
+  expect(shown(auto, { title: "\u2733 Fix the login", name: "api", program: claude })).toContain("|api|");
+  expect(shown(auto, { title: "t9", program: claude })).toContain("|Claude Code|");
+  expect(shown(auto, { title: "~/code", program: zsh })).toContain("|zsh|");
+  expect(shown(auto)).toContain("|Terminal|");
+  expect(shown({ name: "release", named: true }, { title: "\u2733 Fix the login", name: "api", program: claude })).toContain("|release|");
+});
+
+test("picker finds a tab by the name it shows and by its number", () => {
+  for (const query of ["fix the", "2"]) {
+    const view = picker(0);
+    testSpaces = [{ id: "s", name: "space", status: "working", tabs: [{ id: "a", name: "1", named: false }, { id: "b", name: "2", named: false }] }];
+    testPanes = [{ tab: "b", terminal: "t9", name: null, title: "Fix the login", program: { name: "Claude Code", key: "claude", agent: true } }];
+    commands.length = 0;
+    view.input.value = () => query;
+    view.input.handlers.change({}, cx);
+    expect(find(view.render(), "pk-a")).toBeUndefined();
+    view.input.handlers.submit({}, cx);
+    expect(commands).toEqual([["tab.select", { id: "b" }]]);
+  }
+});
+
+test("picker lines up the names of tabs and new rows", () => {
+  const view = picker(1);
+  testSpaces = [{ id: "s", name: "space", status: "working", tabs: [{ id: "t", name: "1", named: false }] }];
+  const tree = view.render();
+  const gaps = ["pk-t", "pk-new", "pk-space-here", "pk-space-machine-0"].map(id => find(tree, id).calls.gap[0]);
+  expect(new Set(gaps).size).toBe(1);
 });

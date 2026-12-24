@@ -528,7 +528,10 @@ impl Core {
     /// Starts a program in a new core terminal and returns its address (`tN`).
     /// Starts a terminal, here or on another machine (`on`: its name in `hc machine ls`).
     pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
-        let env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+        // A core started inside tmux or screen passes their variables to every terminal, and
+        // programs then think they run in one: Claude Code stops showing images. The core
+        // can't unset a variable; programs take an empty one as unset.
+        let env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr", "TMUX": "", "TMUX_PANE": "", "STY": ""});
         let mut params = json!({"argv": argv, "cwd": cwd, "env": env, "labels": labels, "on": on, "keep": true, "display": display});
         // Released cores ignore unknown parameters, including when forwarding to another machine.
         if let Some((cols, rows)) = size {
@@ -857,7 +860,7 @@ mod tests {
     }
 
     #[test]
-    fn run_sends_initial_size_and_display_together() {
+    fn run_sends_size_display_and_no_outer_multiplexer() {
         let (writer, frames) = mpsc::channel();
         let (_lost_tx, lost) = async_channel::bounded(1);
         let child = std::process::Command::new(std::env::current_exe().unwrap()).arg("--help").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
@@ -874,6 +877,10 @@ mod tests {
             assert_eq!(request["method"], "terminal.run");
             assert_eq!(request["params"]["size"], json!({"cols": 80, "rows": 24}));
             assert_eq!(request["params"]["display"], expected);
+            // Empty, not missing: a core started inside tmux or screen would pass its own on (#55).
+            for name in ["TMUX", "TMUX_PANE", "STY"] {
+                assert_eq!(request["params"]["env"][name], "", "{name}");
+            }
             routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()).unwrap()
                 .send(Ok(json!({"address": "t1"}))).unwrap();
         });
