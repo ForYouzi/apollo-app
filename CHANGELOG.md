@@ -1,5 +1,16 @@
 # Apollo changelog
 
+## [0.1.0] - 2026-12-24
+
+Takes Herdr's later changes through 3178841. (#53)
+
+### Fixed
+- **Claude Code shows image thumbnails.** When herdr-core had been started inside tmux or screen, programs in Apollo thought they ran there too, and Claude Code hid its images. Open a new tab to see them: running terminals keep what they started with. Thumbnails are a Claude Code setting; if they stay off, start it with `CLAUDE_CODE_IMAGE_THUMBNAILS=1`. (#55)
+- **Go to shows each tab's name.** A tab nobody named shows its pane's name or what its agent is doing, as the default tab bar does, instead of a number. Typing finds a tab by that name or by its number. (#54)
+- **Git graphs draw as connected lines.** Apollo now draws the branch-drawing characters (U+F5D0 to U+F60D) itself, so graphs that use them no longer depend on your font.
+- **A new terminal starts at its pane's real size.** A pane whose terminal has another size now says "Terminal size differs from this pane".
+- A pulsing background on an empty block in a mod animates without redrawing the mod.
+
 ## [0.0.12] - 2026-12-17
 <!-- spotlight -->
 
