@@ -113,6 +113,12 @@ the repository's secrets of the same names; the release notes say which
 signing a release got. `scripts/install-macos` writes `~/Applications/Apollo.app`;
 don't run it in agent sessions.
 
+## Documentation
+
+`wiki/` is the only documentation, and it describes the current version only:
+no history, no changelog, no plans. What a release changed is in its merged pull
+requests, which GitHub lists on the release.
+
 ## Contributing
 
 Work on a branch and open a pull request into `main`; CI must pass.
@@ -126,13 +132,12 @@ Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 `git merge upstream/master` (pick its newest commit whose ci passed if the
 tip is red), resolve conflicts keeping what Apollo keeps from Herdr (above),
 and land it through a pull request with a **merge commit**, never a squash,
-so the next merge only sees new upstream commits. Its CHANGELOG entries stay
-under their Herdr versions; the release's own entry says it took Herdr
-`x.y.z`. Only then bump and tag.
+so the next merge only sees new upstream commits. Apollo has no changelog: when
+Git reports Herdr's `CHANGELOG.md`, `defaults/frame/whatsnew/`,
+`scripts/notes-media*` or `scripts/notes-clips/` as changed there and deleted
+here, keep them deleted. Only then bump and tag.
 
-Bump `version` in Cargo.toml, add its `## [x.y.z] - YYYY-MM-DD` section
-(`### New` / `### Fixed`) at the top of CHANGELOG.md (a test checks the top
-entry matches Cargo.toml; Apollo shows it as What's New). Run `just api-bless`
+Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.
 For a manual release on Unix, run `just pre-release` before tagging; it fails if `api/released/`
 is behind `api/` or the API changes are uncommitted. Then push the tag
@@ -141,9 +146,3 @@ is behind `api/` or the API changes are uncommitted. Then push the tag
 on `main`, waits for that commit's ci, builds zips for macOS Apple silicon,
 macOS Intel and Windows, and publishes them with `SHA256SUMS` to the GitHub
 release (a tag with a `-`, like `v0.0.3-rc.1`, is a prerelease).
-
-Put `<!-- spotlight -->` below a version heading to open What's New once.
-Limit it to platforms with a space-separated list (`macos`, `linux`, `windows`).
-Put `<!-- only windows -->` immediately after an item, before its media, to
-show both only on Windows in What's New and Settings → Updates. `only`
-accepts the same platform list as `spotlight`.

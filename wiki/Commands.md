@@ -527,7 +527,7 @@ No arguments.
 
 ## `app.whats_new`
 
-Show what this release brought (it opens once by itself for spotlight releases).
+Open the GitHub Releases page, which lists what each release changed.
 
 No arguments.
 

@@ -77,7 +77,6 @@ export const updatesPage = {
       ])))
       .child(this.group(t, "Apollo", [
         this.row(t, version("Apollo", a.version), app, h_flex().max_w_full().flex_wrap().gap(8)
-          .child(this.button(t, "st-whats-new", "What's new", () => run("app.whats_new")))
           .child(this.button(t, "st-app-update", a.latest ? "Download" : "GitHub Releases", () => run("app.update"), a.latest ? "primary" : "secondary"))),
       ]))
       .child(this.group(t, "herdr-core", [

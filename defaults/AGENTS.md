@@ -1040,25 +1040,10 @@ What's about the user, never a look:
   A core update error can be dismissed with its × or `overlay.close {id:"core-update-error"}`
   until the error changes or the update recovers.
   Settings → Updates keeps app and core actions together;
-  its What's new button opens this version's notes.
-  Rare spotlight releases open What’s new after restart, once; otherwise a
-  quiet Updated pill lasts for that launch. Source builds skip checks by default.
-  Notes come from the bundled root `CHANGELOG.md` only (Apollo ignores
-  `update-notes-cache.md`, release notes another app may cache there). `update-notes.json` records the last
-  successful app version and presented spotlights; `update-notes-media/` caches HTTPS images (including animated WebP clips),
-  referenced below its item in the changelog as `![label](https://...)`.
-  Each version uses `### New` with `- **Headline.** detail` highlights and
-  `### Fixed` with short bullet items. Unsectioned bullets are plain items.
-  Notes expose `items` with `headline`, `detail`, `fixed`, and cached `media`
-  objects (`path`, pixel `width`, pixel `height`). Highlights use matching cards:
-  edge-to-edge media at its original aspect ratio, then headline and detail.
-  For local release-media previews only, launch with
-  `HERDR_NOTES_MEDIA_DIR=/var/tmp/herdr-notes-media`: URLs under
-  `https://media.herdr.dev/<version>/<scene>.webp` use that directory's
-  `<version>/<scene>.webp` instead of downloading. Without the variable,
-  media uses the normal HTTPS cache.
-  Mods use `updates().notes` and `presentUpdateNotes([version])` only
-  for spotlight entries actually shown expanded, not collapsed headlines.
+  GitHub Releases, `app.whats_new` and the menu's What's New open the Releases page, which
+  lists what each release changed. After an update a quiet Updated pill lasts for that launch;
+  `update-notes.json` records the last version that ran. `updates().notes` is always empty
+  and `presentUpdateNotes` does nothing: both stay for older mods.
   macOS releases support Apple silicon and Intel.
   Keep signed macOS bundles unchanged: don't edit their Info.plist or
   re-sign them. On launch, an installed macOS bundle creates or repairs its

@@ -47,6 +47,6 @@ Draws are window render calls. Render-to-paint elapsed time stops before scene f
 
 ## Releases
 
-See "Releases" in [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases): merge Herdr's latest `upstream/master` first, then bump `Cargo.toml` and `CHANGELOG.md` and push the `v<version>` tag.
+See "Releases" in [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases): merge Herdr's latest `upstream/master` first, then bump `Cargo.toml` and push the `v<version>` tag.
 
 [Home](Home)

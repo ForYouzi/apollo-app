@@ -999,8 +999,6 @@ impl AppWindow {
         crate::update_notes::started(first_install);
         if first_install {
             cx.defer_in(window, |this, window, cx| this.open_welcome(window, cx));
-        } else if !crate::update_notes::spotlights().is_empty() {
-            cx.defer_in(window, |this, window, cx| this.open_whats_new(false, window, cx));
         } else {
             w.update_success = crate::update_notes::changed();
         }
@@ -1027,20 +1025,6 @@ impl AppWindow {
             theme: settings::get().theme.clone(),
             welcome: mods::shared("frame.welcomed").and_then(|v| v.as_str().map(str::to_owned)),
         });
-    }
-
-    /// After an update: unseen spotlights. Asked for: the pending range, or this version's notes.
-    fn open_whats_new(&mut self, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let notes = if asked { crate::update_notes::notes(None) } else { crate::update_notes::spotlights() };
-        if notes.is_empty() {
-            self.run("app.settings", json!({ "section": "updates" }), window, cx);
-            return;
-        }
-        let viewport = window.viewport_size();
-        let width = 880.0_f32.min((f32::from(viewport.width) / settings::zoom() - 24.0).max(1.0));
-        let height = 760.0_f32.min((f32::from(viewport.height) / settings::zoom() - 24.0).max(1.0));
-        let spec = json!({ "mod": "frame-whatsnew", "kind": "window", "width": width, "height": height, "props": { "notes": notes } });
-        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
 
     fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -4216,7 +4200,7 @@ impl AppWindow {
                 return;
             }
             "app.whats_new" => {
-                self.open_whats_new(true, window, cx);
+                crate::update::open_download(&crate::links::SystemOpener, None);
                 return;
             }
             "app.palette" => {

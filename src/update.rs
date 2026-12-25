@@ -214,7 +214,8 @@ impl Updater {
                 "downloading": false,
                 "error": null,
             },
-            "notes": crate::update_notes::notes(None),
+            // Compatibility with Herdr mods: what changed is on the Releases page.
+            "notes": [],
             "core": core(),
             "mode": state.mode,
             "off_because": disabled_by_env().then_some("HERDR_APP_NO_UPDATE"),

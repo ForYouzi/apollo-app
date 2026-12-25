@@ -38,7 +38,7 @@ mod tests {
         assert!(include_bytes!("../assets/icons/apollo-app.ico").starts_with(&[0, 0, 1, 0]));
     }
 
-    /// welcome, whatsnew and workspace-chrome show `frame/welcome/herdr.png` (the name
+    /// welcome and workspace-chrome show `frame/welcome/herdr.png` (the name
     /// stays so user mods keep working): it is the Apollo icon at 160x160, not the ram.
     #[test]
     fn shipped_welcome_image_is_the_apollo_icon() {
