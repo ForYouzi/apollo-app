@@ -1007,6 +1007,23 @@ impl TerminalView {
         }
     }
 
+    /// Text a mod puts into the program's input, as one paste. Never as keys: a program
+    /// that takes no pastes would read each line as typed and run it.
+    pub fn paste_text(&mut self, text: &str) -> Result<(), String> {
+        let bytes = {
+            let grid = self.grid.borrow();
+            if grid.channel.is_none() {
+                return Err("the terminal is not connected".into());
+            }
+            if !grid.vt.takes_pastes() {
+                return Err("the program in that terminal does not accept pasted text right now".into());
+            }
+            grid.vt.paste_bytes(&plain_text(text))
+        };
+        self.send(&bytes);
+        Ok(())
+    }
+
     /// Ctrl+V: a remote image, clipboard text on Windows, or the key itself.
     pub fn paste_image(&mut self, cx: &mut Context<Self>) {
         if self.send_image(cx) {
@@ -1842,6 +1859,11 @@ fn image_file(item: &ClipboardItem) -> Option<std::path::PathBuf> {
     let path = std::env::temp_dir().join(format!("herdr-paste-{stamp}.{ext}"));
     std::fs::write(&path, bytes).ok()?;
     Some(path)
+}
+
+/// Text without control characters, so nothing in it can end the paste or act as a key.
+fn plain_text(text: &str) -> String {
+    text.replace("\r\n", "\n").chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect()
 }
 
 fn paste_image_bytes(format: ImageFormat, bytes: &[u8]) -> Option<(ImageFormat, std::borrow::Cow<'_, [u8]>)> {
@@ -6805,6 +6827,11 @@ mod tests {
         sorted.sort_unstable();
         assert_eq!(sorted, (0..visual.len()).collect::<Vec<_>>(), "every cell goes to the shaper once");
         assert_eq!(super::bidi_shaping_order(&visual, 2..4, None), vec![2, 3]);
+    }
+
+    #[test]
+    fn text_from_a_mod_cannot_end_its_paste_or_press_a_key() {
+        assert_eq!(super::plain_text("a\r\n\tb\u{1b}[201~\u{1b}\u{1b}[201~[201~\u{9b}201~\r\u{3}é👍"), "a\n\tb[201~[201~[201~201~é👍");
     }
 
     #[test]

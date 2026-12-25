@@ -15,6 +15,7 @@ use std::rc::Weak;
 use gpui::ScrollStrategy;
 use gpui_base::NumberStep;
 use gpui_base::{ScrollbarHandle, VirtualListScrollHandle};
+use crate::entities::{ListScrollHandle, ListScrollRequest};
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_base::slider::{SliderScale, SliderValue};
 use rquickjs::{
@@ -424,6 +425,16 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                 .ok_or_else(|| needs_call(&ctx, "set_soft_wrap()"))
             },
         ),
+    )?;
+
+    let submit_runtime = runtime.clone();
+    globals.set(
+        "__textarea_set_submit_on_enter",
+        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle, submit: bool| -> JsResult<()> {
+            let state = live_textarea(&ctx, &submit_runtime, handle)?;
+            scope::with_current(|_, cx| state.update(cx, |state, cx| state.set_submit_on_enter(submit, cx)))
+                .ok_or_else(|| needs_call(&ctx, "set_submit_on_enter()"))
+        }),
     )?;
 
     let discard_textarea = runtime.clone();
@@ -1353,6 +1364,40 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
         }),
     )?;
 
+    // HERDR: a `list`'s position. Requests wait for its next frame, when its rows are known.
+    let create_list_scroll = runtime.clone();
+    globals.set(
+        "__list_scroll_new",
+        Func::from(move |ctx: Ctx<'_>, item_height: f64| -> JsResult<EntityHandle> {
+            refuse_creation_in_render(&ctx, "ListScrollHandle.new()")?;
+            alive(&ctx, &create_list_scroll)?
+                .entities()
+                .create_list_scroll((item_height > 0.).then_some(item_height as f32), scope::current_application_generation())
+                .map_err(|_| entity_limit_reached(&ctx))
+        }),
+    )?;
+    let list_scroll_top = runtime.clone();
+    globals.set(
+        "__list_scroll_top",
+        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle| -> JsResult<Vec<f64>> {
+            let scroll = live_list_scroll(&ctx, &list_scroll_top, handle)?;
+            if let Some(ListScrollRequest::Top { index, offset }) = scroll.request.get() {
+                return Ok(vec![index as f64, offset.into()]);
+            }
+            let top = scroll.state.borrow().as_ref().map(|state| state.logical_scroll_top()).unwrap_or_default();
+            Ok(vec![top.item_ix as f64, crate::value::script_px(top.offset_in_item, crate::value::pixel_scale())])
+        }),
+    )?;
+    let list_scroll_request = runtime.clone();
+    globals.set(
+        "__list_scroll_request",
+        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle, index: usize, offset: f64, reveal: bool| -> JsResult<()> {
+            let request = if reveal { ListScrollRequest::Reveal(index) } else { ListScrollRequest::Top { index, offset: offset as f32 } };
+            live_list_scroll(&ctx, &list_scroll_request, handle)?.request.set(Some(request));
+            Ok(())
+        }),
+    )?;
+
     // HERDR: where a scroll area is, read back by the script. Either kind of
     // handle; pairs of scalars, shaped into objects by the prelude. Offsets
     // count up from the start (GPUI's count down), in the pixels a script
@@ -1857,6 +1902,13 @@ fn live_virtual_scroll(
     alive(ctx, runtime)?
         .entities()
         .virtual_scroll(handle)
+        .ok_or_else(|| Exception::throw_type(ctx, "this scroll handle has been released"))
+}
+
+fn live_list_scroll(ctx: &Ctx<'_>, runtime: &Weak<ShellRuntime>, handle: EntityHandle) -> JsResult<ListScrollHandle> {
+    alive(ctx, runtime)?
+        .entities()
+        .list_scroll(handle)
         .ok_or_else(|| Exception::throw_type(ctx, "this scroll handle has been released"))
 }
 

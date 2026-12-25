@@ -1182,6 +1182,7 @@ pub(crate) mod exports {
         "v_virtual_list",
         "h_virtual_list",
         "VirtualListScrollHandle",
+        "ListScrollHandle",
         "ScrollHandle",
         // Text editing.
         "Input",
@@ -1192,6 +1193,7 @@ pub(crate) mod exports {
         "EditorState",
         "Textarea",
         "TextView",
+        "SelectableText",
         "TextareaState",
         "SliderState",
         "Slider",
@@ -5945,7 +5947,7 @@ globalThis.__gpui = (() => {
   methods.track_scroll = function (handle) {
     if (typeof handle?.__handle !== "number") {
       throw new TypeError(
-        "track_scroll(handle) expects a ScrollHandle or VirtualListScrollHandle",
+        "track_scroll(handle) expects a ScrollHandle, VirtualListScrollHandle or ListScrollHandle",
       );
     }
     __apply(this.__id, "track_scroll", [handle.__handle]);
@@ -6444,6 +6446,7 @@ globalThis.__gpui = (() => {
         oneBased(max_rows, "set_auto_grow(min_rows, max_rows) max_rows"),
       ),
     set_soft_wrap: (wrap) => __textarea_set_soft_wrap(handle, Boolean(wrap)),
+    set_submit_on_enter: (submit) => __textarea_set_submit_on_enter(handle, Boolean(submit)),
     focus: () => __textarea_focus(handle),
     blur: () => __textarea_blur(handle),
     release: () => __textarea_release(handle),
@@ -6821,6 +6824,27 @@ globalThis.__gpui = (() => {
     ...scrollPosition(handle),
     release: () => __virtual_scroll_release(handle),
   });
+
+  // HERDR: a `list`'s position.
+  const listScrollHandle = (handle) => {
+    const row = (name, index) => {
+      if (!Number.isInteger(index) || index < 0) throw new TypeError(`${name}(index) needs a whole, non-negative index`);
+      return index;
+    };
+    return {
+      __handle: handle,
+      top: () => {
+        const [index, offset] = __list_scroll_top(handle);
+        return { index, offset };
+      },
+      scroll_to: (index, offset = 0) => {
+        if (!(Number.isFinite(offset) && offset >= 0)) throw new TypeError("scroll_to(index, offset) needs a non-negative offset");
+        __list_scroll_request(handle, row("scroll_to", index), offset, false);
+      },
+      scroll_to_item: (index) => __list_scroll_request(handle, row("scroll_to_item", index), 0, true),
+      release: () => __scroll_release(handle),
+    };
+  };
 
   let deferInit = false;
   globalThis.__construct = (Class) => {
@@ -7311,6 +7335,7 @@ globalThis.__gpui = (() => {
     uniform_list: lazyList(__uniform_list, "uniform_list", false),
     ScrollHandle: { new: () => scrollHandle(__scroll_new()) },
     VirtualListScrollHandle: { new: () => virtualScrollHandle(__virtual_scroll_new()) },
+    ListScrollHandle: { new: (options) => listScrollHandle(__list_scroll_new(Number(options?.item_height) || 0)) },
     Scrollbar: {
       new: (id) => element(__scrollbar(String(id))),
       // `horizontal` and `vertical` are `new` plus the orientation the group
@@ -7366,6 +7391,12 @@ globalThis.__gpui = (() => {
     TextView: {
       html: (id, text) => element(__text_view(String(id), String(text), "html")),
       markdown: (id, text) => element(__text_view(String(id), String(text), "markdown")),
+    },
+    SelectableText: {
+      new: (id, text, runs, order = 0) => {
+        if (!Number.isSafeInteger(order) || order < 0) throw new TypeError("SelectableText's order is a whole, non-negative number");
+        return element(__selectable_text(String(id), String(text), JSON.stringify(runs ?? []), order));
+      },
     },
     CalendarState: { new: () => calendarState(__calendar_state_new()) },
     SliderState: {
@@ -7618,6 +7649,16 @@ impl ShellRuntime {
                             format,
                             policy: crate::scope::policy(),
                         },
+                    )))
+                }),
+            )?;
+            let selectable_text_runtime = runtime.clone();
+            globals.set(
+                "__selectable_text",
+                Func::from(move |ctx: Ctx<'_>, id: String, text: String, runs: String, order: f64| -> JsResult<SpecId> {
+                    let runs = crate::syntax::text_runs(&text, &runs).map_err(|error| Exception::throw_type(&ctx, &error))?;
+                    Ok(upgrade(&selectable_text_runtime, &ctx)?.push_node(Component::SelectableText(
+                        crate::spec::SelectableTextSpec { id: id.into(), text: text.into(), order: order as u64, runs },
                     )))
                 }),
             )?;

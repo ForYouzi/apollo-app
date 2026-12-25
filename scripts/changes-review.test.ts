@@ -1,0 +1,87 @@
+import { describe, expect, test } from "bun:test";
+import { newFile, parseDiff } from "../defaults/mods/changes/diff.js";
+import { agentsFor, isViewed, lineId, message, newComment, placeComments, prune, readReview, reviewKey, wasViewed } from "../defaults/mods/changes/review.js";
+
+const diff = (body: string, start = 10) => parseDiff(`diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -${start},9 +${start},9 @@\n${body}`)[0];
+const lines = (file: any) => file.hunks.flatMap((h: any) => h.lines);
+const at = (file: any, text: string) => lines(file).find((l: any) => l.text === text);
+
+test("a review belongs to one repository on one machine", () => {
+  expect(new Set([reviewKey(null, "/r"), reviewKey("vps", "/r"), reviewKey(null, "/r2")]).size).toBe(3);
+});
+
+test("what was saved is read back; anything else is an empty review", () => {
+  for (const bad of [undefined, null, "x", 3, [], { viewed: 3, comments: "x" }, { comments: [null, { id: 1 }] }]) expect(readReview(bad)).toEqual({ viewed: {}, comments: [] });
+  const file = diff(" a\n+b\n c\n d\n"), saved = { viewed: { "a.rs": file.hash }, comments: [newComment(file, at(file, "b"), "why?", "c1")] };
+  expect(readReview(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+});
+
+test("a viewed file is not viewed any more once its diff changes", () => {
+  const file = diff(" a\n+b\n c\n"), edited = diff(" a\n+B\n c\n"), review = { viewed: { "a.rs": file.hash }, comments: [] };
+  expect([isViewed(review, file), wasViewed(review, file)]).toEqual([true, false]);
+  expect([isViewed(review, edited), wasViewed(review, edited)]).toEqual([false, true]);
+  expect([isViewed(review, newFile("n", "a")), wasViewed(review, newFile("n", "a"))]).toEqual([false, false]);
+});
+
+describe("comments stay on their line", () => {
+  const file = diff(" a\n-old\n+new\n }\n x\n }\n");
+  const place = (files: any[], comments: any[]) => placeComments(files, comments).get("a.rs");
+  test("added, removed and unchanged lines", () => {
+    const comments = ["new", "old", "x"].map((t, i) => newComment(file, at(file, t), t, `c${i}`));
+    expect(comments.map((c) => [c.side, c.line])).toEqual([["n", 11], ["o", 11], ["n", 13]]);
+    const placed = place([file], comments);
+    for (const [i, t] of ["new", "old", "x"].entries()) expect(placed.get(lineId(at(file, t)))).toEqual([{ comment: comments[i], line: at(file, t), changed: false }]);
+  });
+  test("follows a line that moved, choosing the nearest of several alike", () => {
+    const last = lines(file).at(-1), moved = diff(" a\n+1\n+2\n-old\n+new\n }\n x\n }\n");
+    const placed = place([moved], [newComment(file, last, "?", "c")]);
+    expect([...placed.keys()]).toEqual([lineId(lines(moved).at(-1))]);
+  });
+  test("says so when the line's text is gone, and stays near it", () => {
+    const edited = diff(" a\n-old\n+newer\n }\n x\n }\n"), placed = place([edited], [newComment(file, at(file, "new"), "?", "c")]);
+    expect(placed.get(lineId(at(edited, "newer")))).toMatchObject([{ changed: true }]);
+  });
+  test("a comment on code outside the diff is not called changed while that code is hidden", () => {
+    const hidden = newComment(file, { kind: " ", old: 400, next: 400, text: "far" }, "?", "c");
+    const [[found]] = [...place([file], [hidden]).values()];
+    expect(found.changed).toBe(false);
+    const open = { ...file, full: Array.from({ length: 400 }, (_, i) => i === 399 ? "far" : "") };
+    expect([...place([open], [hidden]).keys()]).toEqual(["n400"]);
+  });
+  test("one without lines, or gone from the changes, is still listed", () => {
+    const binary = { ...file, hunks: [], binary: true }, comment = newComment(file, at(file, "new"), "?", "c");
+    expect(place([binary], [comment]).get("")).toMatchObject([{ comment, changed: true }]);
+    expect(placeComments([], [comment]).get("a.rs").get("")).toMatchObject([{ comment, changed: true }]);
+  });
+});
+
+test("marks and given comments of files that are no longer changed are dropped; unsent ones stay", () => {
+  const file = diff(" a\n+b\n c\n"), mine = newComment(file, at(file, "b"), "mine", "c1");
+  const review = { viewed: { "a.rs": file.hash }, comments: [mine, { ...mine, id: "c2", given: { to: "Claude", at: 5 } }] };
+  expect(prune(review, [file])).toBe(review);
+  expect(prune(review, [])).toEqual({ viewed: {}, comments: [mine] });
+});
+
+test("the agent gets the place, the code and the words, in reading order", () => {
+  const file = diff(" a\n-old\n+new\n }\n"), other = newFile("tests/b.rs", "\tone\n");
+  const comments = [newComment(other, lines(other)[0], "Rename\nthis", "c1"), newComment(file, at(file, "new"), " Check it. ", "c2"), newComment(file, at(file, "old"), "Why?", "c3")];
+  expect(message(comments)).toBe("Please address these review comments on the uncommitted changes:\n\na.rs:11 (removed line)\n> old\nWhy?\n\na.rs:11\n> new\nCheck it.\n\ntests/b.rs:1\n> one\nRename\nthis");
+  expect(message([newComment(file, at(file, "new"), "x", "c")])).toStartWith("Please address this review comment");
+});
+
+describe("agents that can take comments", () => {
+  const agent = (address: string, more = {}) => ({ address, status: "idle", focused: false, seq: 1, title: "t", program: { name: "Claude" }, ...more });
+  const folders: Record<string, string> = { t1: "/r", t2: "/r/src", t3: "/r2", "vps/t1": "/r", t4: "/r/inner/x" };
+  const terminals = Object.entries(folders).map(([address, cwd]) => ({ address, cwd }));
+  const found = (list: any[], on: string | null = null, root = "/r") => agentsFor(list, terminals, { on, root }).map((a: any) => a.address);
+  test("only those in this repository on this machine", () => {
+    expect(found([agent("t1"), agent("t2"), agent("t3"), agent("vps/t1"), agent("t9")])).toEqual(["t1", "t2"]);
+    expect(found([agent("t1"), agent("vps/t1")], "vps")).toEqual(["vps/t1"]);
+  });
+  test("the focused one first, then the one that changed last", () => {
+    expect(found([agent("t1", { seq: 2 }), agent("t2", { seq: 9 }), agent("t4", { focused: true })])).toEqual(["t4", "t2", "t1"]);
+  });
+  test("Windows folders match whatever their case and slashes", () => {
+    expect(agentsFor([agent("w")], [{ address: "w", cwd: "C:\\Work\\App\\src" }], { on: null, root: "c:/work/app" }).length).toBe(1);
+  });
+});

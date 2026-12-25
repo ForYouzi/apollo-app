@@ -59,6 +59,8 @@ import {
   h_virtual_list,
   ScrollHandle,
   VirtualListScrollHandle,
+  ListScrollHandle,
+  SelectableText,
   InputState,
   Input,
   NumberInput,
@@ -99,6 +101,8 @@ import {
   appHome,
   checking,
   readTextFile,
+  highlightCode,
+  pasteText,
   writeTextFile,
   knownAgents,
   pickFolder,
@@ -240,6 +244,11 @@ export default class KitchenSink extends View {
     this.vListHandle = VirtualListScrollHandle.new();
     this.vListHandle.scroll_to_item(1, "top");
     this.vListHandle.scroll_to_bottom();
+    this.listHandle = ListScrollHandle.new({ item_height: 18 });
+    this.listHandle.scroll_to(1, 2);
+    this.listHandle.scroll_to_item(0);
+    this.listHandle.top();
+    ListScrollHandle.new().release();
     this.scrollHandle.scroll_to_item(0);
 
     // Retained input states
@@ -285,6 +294,7 @@ export default class KitchenSink extends View {
     this.textarea.set_rows(3);
     this.textarea.set_auto_grow(2, 6);
     this.textarea.set_soft_wrap(true);
+    this.textarea.set_submit_on_enter(false);
     this.textarea.set_selected_range({ start: 0, end: 0 });
     this.textarea.selected_range();
     this.textarea.replace("a");
@@ -490,6 +500,8 @@ export default class KitchenSink extends View {
       await exec("echo", ["ok"], { cwd: "/fixture/project", timeout: 5000 });
       await hc(["version"]);
       await readTextFile("/fixture/app/settings.json");
+      await highlightCode("rs", ["fn main() {}"]);
+      await pasteText("t1", "hello");
       await writeTextFile("/fixture/app/ks.txt", "ok", null);
       await knownAgents();
       await pickFolder({ prompt: "Pick" });
@@ -935,7 +947,8 @@ export default class KitchenSink extends View {
               .on_link_click((_url, cx) => cx.notify())
               .on_selection_change((_sel, cx) => cx.notify()),
           )
-          .child(TextView.html("ks-html", "<span>html</span>").scrollable(false)),
+          .child(TextView.html("ks-html", "<span>html</span>").scrollable(false))
+          .child(SelectableText.new("ks-code", "let x", [[0, 3, { color: "#334155", background: "#33415520", underline: "#334155" }]], 1)),
       )
       // Accordion, Collapsible, Popover, HoverCard, Select, Combobox, DatePicker
       .child(
@@ -1111,6 +1124,7 @@ export default class KitchenSink extends View {
           .gap(4)
           .child(
             list("ks-list", 3, (i) => `l-${i}`, (i) => div().h(18).child(`L${i}`))
+              .track_scroll(this.listHandle)
               .w(100)
               .h(60)
               .on_item_click((_key, cx) => cx.notify())

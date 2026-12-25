@@ -1,15 +1,9 @@
 import { test, expect } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { chunkPath, newFile, order, parseFile, splitDiff, tidy } from "../defaults/mods/changes/diff.js";
 
-const source = await readFile(new URL("../defaults/mods/changes/main.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../defaults/mods/changes/repo.js", import.meta.url), "utf8");
 const filesSource = await readFile(new URL("../defaults/mods/files/main.js", import.meta.url), "utf8");
-const rowsSource = source.slice(source.indexOf("const untab ="), source.indexOf("\nexport default class"));
-const diffRows = new Function(`${rowsSource}; return diffRows;`)();
-
-test("Changes keeps tab indentation, to the next 4-column stop", () => {
-  const rows = diffRows(["@@ -1,2 +1,2 @@", "-\tif x {", "+\t\tif x {", " a\tb", "+    spaces"]);
-  expect(rows.map((r: { text: string }) => r.text)).toEqual(["@@ -1,2 +1,2 @@", "    if x {", "        if x {", "a   b", "    spaces"]);
-});
 
 // A timer turn runs every promise continuation that is ready.
 const settled = () => new Promise(resolve => setTimeout(resolve));
@@ -27,8 +21,8 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
   let now = 1;
   const sleepers: { at: number, wake: () => void }[] = [];
   const watches = new Set<(paths: string[]) => void>();
-  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date",
-    source.replace(/^import .*;\n/gm, "").replace("export default class", "return class"))(
+  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "splitDiff", "tidy",
+    source.replace(/^import .*;\n/gm, "").replace("export default class", "return class").replace("export class Repo", "return class Repo").replace("export function", "function"))(
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
     () => [{ active: true, folder: at.cwd, machine: null }], () => [], () => null,
@@ -57,9 +51,9 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
       const promise = new Promise<string[]>(resolve => { deliver = resolve; watches.add(resolve); });
       return Object.assign(promise, { cancel() { watches.delete(deliver); deliver([]); } });
     },
-    () => ({ active: at.active }), vm, { now: () => now },
+    () => ({ active: at.active }), vm, { now: () => now }, chunkPath, newFile, order, parseFile, splitDiff, tidy,
   );
-  const Changes = define(source), view = new Changes();
+  const Repo = define(source), view = new Repo(() => ({ cwd: at.cwd, on: null }), () => {});
   const ticks: ((cx: unknown) => void)[] = [];
   const cx = {
     focus_handle: () => ({}),
@@ -85,7 +79,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
     now = until;
     await settled();
   };
-  view.init({}, cx);
+  view.start(cx);
   const files = both ? new (define(filesSource))() : null;
   files?.init({}, cx);
   await settled();
@@ -104,21 +98,13 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
     wait,
     poll: async () => { for (const tick of ticks) tick(cx); await settled(); await wait(50); },
     paths: () => view.files.map((f: { path: string }) => f.path),
-    preview: () => view.rows.map((r: { text: string }) => r.text),
+    preview: () => view.files.flatMap((f: any) => f.hunks.flatMap((h: any) => h.lines.map((l: any) => l.text))),
   };
 }
 
-test.each([
-  ["Bengali spacing marks", "বাংলা ".repeat(8) + "END", 51],
-  ["tab-indented CJK glyphs", "\t" + "界".repeat(20) + "END", 47],
-])("Changes leaves horizontal room for %s", async (_name, text, columns) => {
-  const h = await panel({}, { "/repo-a/a.txt": [{ text }] });
-  expect(h.view.longest).toBeGreaterThanOrEqual(columns);
-});
-
 test("Changes follows a space switch while the last repo's preview never finishes", async () => {
   const h = await panel({}, { "/repo-a/a.txt": [{ text: "", wait: never }] });
-  expect(h.paths()).toEqual(["a.txt"]);
+  expect(h.view.loading).toBe(true);
   await h.show("/repo-b");
   expect(h.paths()).toEqual(["b.txt"]);
   await h.show("/plain");
@@ -160,10 +146,10 @@ test("Changes keeps the newer preview when one from an earlier visit to the repo
   const h = await panel({}, { "/repo-a/a.txt": [{ text: "old\n", wait: first.wait }, { text: "new\n" }] });
   await h.show("/repo-b");
   await h.show("/repo-a");
-  expect(h.preview()).toEqual(["@@ -0,0 +1,1 @@", "new"]);
+  expect(h.preview()).toEqual(["new"]);
   first.release();
   await settled();
-  expect(h.preview()).toEqual(["@@ -0,0 +1,1 @@", "new"]);
+  expect(h.preview()).toEqual(["new"]);
 });
 
 test("Files and Changes use one status and both catch edits during it", async () => {

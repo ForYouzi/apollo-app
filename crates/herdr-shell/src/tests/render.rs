@@ -11413,6 +11413,57 @@ fn a_list_measures_each_item_and_follows_the_scroll(cx: &mut TestAppContext) {
     );
 }
 
+/// HERDR: a list whose script moves it, and whose rows change under it. Each command runs from a
+/// click on its own strip under the list, then reports the position it reads back.
+fn moved_list_source() -> &'static str {
+    r#"
+import { div, View, list } from "gpui-kit";
+import { v_flex, ListScrollHandle } from "gpui-base";
+
+export default class Rows extends View {
+  init() {
+    this.count = 500;
+    this.handle = ListScrollHandle.new({ item_height: 30 });
+    this.handle.scroll_to(100, 5);
+    this.asked = this.handle.top();
+  }
+
+  render() {
+    const step = (id, act) => div().id(id).h(20).w_full().on_click((_e, cx) => { act(); cx.notify(); }).child(id);
+    const { index, offset } = this.handle.top();
+    return v_flex().w(300).h(400)
+      .child(v_flex().h(200).child(
+        list("rows", this.count, (index) => String(index), (index) => div().h(index % 2 === 0 ? 20 : 40).child(`row ${index}`))
+          .track_scroll(this.handle)))
+      .child(step("grow", () => { this.count = 600; }))
+      .child(step("insert", () => { this.count += 3; const at = this.handle.top(); this.handle.scroll_to(at.index + 3, at.offset); }))
+      .child(step("reveal", () => this.handle.scroll_to_item(120)))
+      .child(`asked ${this.asked.index}+${this.asked.offset} at ${index}+${offset}`);
+  }
+}
+"#
+}
+
+#[gpui::test]
+fn a_list_goes_where_its_script_asks_and_stays_there_when_rows_change(cx: &mut TestAppContext) {
+    let (_runtime, _window, view, mut context) = mount_list_source(cx, moved_list_source());
+    let mut expect = |context: &mut VisualTestContext, press: Option<f32>, at: &str| {
+        if let Some(y) = press {
+            context.simulate_click(point(px(150.), px(y)), Modifiers::default());
+            context.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        redraw_and_read(context, &view);
+        let tree = redraw_and_read(context, &view);
+        assert!(tree.contains(at), "expected `{at}` in {tree}");
+    };
+    // Asked for in init(), before the list had any rows.
+    expect(&mut context, None, "asked 100+5 at 100+5");
+    expect(&mut context, Some(210.), "at 100+5");
+    expect(&mut context, Some(230.), "at 103+5");
+    // Rows 114..=120 fill the box. Those never drawn count as `item_height`, hence the 10px more.
+    expect(&mut context, Some(250.), "at 114+10");
+}
+
 #[gpui::test]
 fn a_list_reports_which_item_was_clicked(cx: &mut TestAppContext) {
     // Alternating heights: row 0 covers 0..20, row 1 covers 20..60, row 2

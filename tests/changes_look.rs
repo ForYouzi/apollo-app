@@ -1,0 +1,297 @@
+//! Draws the shipped Changes panel with real fonts and real git, without a window, and measures a
+//! frame of a long diff. `CHANGES_LOOK=<folder>` keeps the pictures. macOS only: the other
+//! platforms have no headless renderer on a build machine.
+#[cfg(not(target_os = "macos"))]
+fn main() {}
+
+#[cfg(target_os = "macos")]
+fn main() { look::main() }
+
+#[cfg(target_os = "macos")]
+mod look {
+    use gpui::{prelude::*, *};
+    use herdr_shell::{HostModule, HostObject, HostValue, ShellRuntime, policy::Policy};
+    use serde_json::{Value, json};
+    use std::{cell::RefCell, collections::BTreeMap, path::{Path, PathBuf}, process::Command, rc::Rc, sync::Arc, time::{Duration, Instant}};
+
+    struct Rooted(Entity<herdr_shell::ShellRoot>, bool);
+    impl Render for Rooted {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement { div().size_full().bg(rgb(if self.1 { 0xffffff } else { 0x141617 })).child(self.0.clone()) }
+    }
+
+    fn to_host(v: &Value) -> HostValue {
+        match v {
+            Value::Null => HostValue::Null,
+            Value::Bool(b) => HostValue::Bool(*b),
+            Value::Number(n) => HostValue::Number(n.as_f64().unwrap()),
+            Value::String(s) => HostValue::Str(s.clone()),
+            Value::Array(a) => HostValue::Array(a.iter().map(to_host).collect()),
+            Value::Object(o) => HostValue::Object(o.iter().map(|(k, v)| (k.clone(), to_host(v))).collect()),
+        }
+    }
+    fn from_host(v: &HostValue) -> Value {
+        match v {
+            HostValue::Null => Value::Null,
+            HostValue::Bool(b) => json!(b),
+            HostValue::Number(n) => json!(n),
+            HostValue::Str(s) => json!(s),
+            HostValue::Array(a) => Value::Array(a.iter().map(from_host).collect()),
+            HostValue::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), from_host(v))).collect()),
+        }
+    }
+
+    fn theme(light: bool) -> Value {
+        let mut colors = if light {
+            json!({"background":"#ffffff","surface":"#f6f8fa","raised":"#f1f3f5","hover":"#e8eaed","selected":"#dfe3e8","border":"#d0d7de","input":"#d0d7de","foreground":"#1f2328","muted":"#59636e","dim":"#818b98","accent":"#0969da","accent_foreground":"#ffffff","solid":"#1f2328","solid_foreground":"#ffffff","blocked":"#9a6700","selection":"#b6d7ff"})
+        } else {
+            json!({"background":"#141617","surface":"#1d2021","raised":"#1c1f20","hover":"#32302f","selected":"#3c3836","border":"#3c3836","input":"#504945","foreground":"#cfbc97","muted":"#d5c4a1","dim":"#928374","accent":"#fabd2f","accent_foreground":"#141617","solid":"#fabd2f","solid_foreground":"#141617","blocked":"#fb4934","selection":"#3c3836"})
+        };
+        let ansi: [&str; 8] = if light { ["#24292f","#cf222e","#116329","#4d2d00","#0969da","#8250df","#1b7c83","#6e7781"] } else { ["#1d2021","#fb4934","#b8bb26","#fabd2f","#83a598","#d3869b","#8ec07c","#d5c4a1"] };
+        for (i, color) in ansi.iter().enumerate() { colors[format!("ansi{i}")] = json!(color); }
+        colors
+    }
+
+    type Shared = Rc<RefCell<BTreeMap<String, Value>>>;
+    pub struct Host { shared: Shared, runs: Rc<RefCell<Vec<Value>>>, pasted: Rc<RefCell<Vec<String>>>, edited: async_channel::Sender<()> }
+
+    /// The host functions the panel uses, answered by the real git and files of `repo`.
+    fn herdr(repo: &Path, light: bool, props: Value) -> (HostModule, Host) {
+        let (edited, edits) = async_channel::unbounded::<()>();
+        let host = Host { shared: Shared::default(), runs: Rc::default(), pasted: Rc::default(), edited };
+        let folder = repo.to_str().unwrap().to_owned();
+        let agent = json!({"address":"t1","status":"idle","focused":true,"seq":1,"title":"Fix the totals","tab_name":"Build","pane_name":null,"app":"claude-code","program":{"name":"Claude"}});
+        let values = [
+            ("props", props), ("theme", theme(light)),
+            ("settings", json!({"font_size":13,"font_family":"JetBrains Mono","ui_font_family":"Geist","zoom":1})),
+            ("window", json!({"active":true})), ("panes", json!([{"pane":"p1","terminal":"t1","cwd":folder}])),
+            ("spaces", json!([{"id":"s1","active":true,"folder":folder,"machine":null}])),
+            ("focused", json!({"pane":"p1","terminal":"t1","cwd":folder})), ("agents", json!([agent])),
+            ("terminals", json!([{"address":"t1","cwd":folder}])), ("terminalRows", json!({"total":1,"rows":[]})),
+        ];
+        let mut module = HostModule::new("herdr");
+        for (name, value) in values { module = module.function(name, move |_| Ok(to_host(&value))); }
+        let (read, write) = (host.shared.clone(), host.shared.clone());
+        let (runs, pasted) = (host.runs.clone(), host.pasted.clone());
+        let module = module
+            .function("shared", move |a| Ok(read.borrow().get(a.string(0)?).map(to_host).unwrap_or(HostValue::Null)))
+            .function("setShared", move |a| { write.borrow_mut().insert(a.string(0)?.into(), from_host(a.value(1)?)); Ok(HostValue::Null) })
+            .function("run", move |a| { runs.borrow_mut().push(json!([a.string(0)?, a.get(1).map(from_host)])); Ok(HostValue::Null) })
+            .async_function("pasteText", move |a| { pasted.borrow_mut().push(a.string(1)?.into()); Ok(std::future::ready(Ok(HostValue::Null))) })
+            .async_function("nextCommand", |_| Ok(std::future::pending()))
+            .async_function("watchFolder", move |_| {
+                let edits = edits.clone();
+                Ok(async move { let _ = edits.recv().await; Ok(HostValue::Array(vec!["edited".into()])) })
+            })
+            .async_function("exec", |a| {
+                let strings = |v: &HostValue| v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_owned()).collect::<Vec<_>>();
+                let out = Command::new(a.string(0)?).args(strings(a.value(1)?)).current_dir(a.value(2)?.get("cwd").unwrap().as_str().unwrap()).output().unwrap();
+                let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+                Ok(std::future::ready(Ok(HostObject::new().field("code", f64::from(out.status.code().unwrap())).field("stdout", text(&out.stdout)).field("stderr", text(&out.stderr)).into())))
+            })
+            .async_function("readTextFile", |a| Ok(std::future::ready(Ok(std::fs::read_to_string(a.string(0)?).map(HostValue::from).unwrap_or(HostValue::Null)))))
+            .async_function("highlightCode", |a| {
+                let texts = a.value(1)?.as_array().unwrap().iter().map(|text| {
+                    HostValue::Array(herdr_shell::highlight(a.string(0).unwrap(), text.as_str().unwrap()).into_iter().map(|(s, e, name)| to_host(&json!([s, e, name]))).collect())
+                }).collect();
+                Ok(std::future::ready(Ok(HostValue::Array(texts))))
+            });
+        (module, host)
+    }
+
+    fn git(repo: &Path, args: &[&str]) {
+        let out = Command::new("git").current_dir(repo).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn write(repo: &Path, path: &str, text: &str) {
+        let path = repo.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn reviewed(dir: &Path) -> PathBuf {
+        let repo = dir.join("shop");
+        let filler = |from: usize, to: usize| (from..to).map(|i| format!("    log::trace!(\"step {i}\");\n")).collect::<String>();
+        let before = format!("use crate::money::Amount;\n\n/// Adds up an order.\npub fn total(order: &Order) -> Amount {{\n    let price = order.lines.iter().map(|line| line.price * line.count).sum::<Amount>();\n    let tax = price * order.region.tax_rate();\n    price + tax\n}}\n\nfn steps() {{\n{}    done(\"ok\");\n}}\n", filler(1, 41));
+        write(&repo, "src/orders/total.rs", &before);
+        write(&repo, "web/cart.ts", "export function label(count: number) {\n  return `${count} items in your cart`;\n}\n");
+        write(&repo, "tests/total.rs", "#[test]\nfn adds_tax() {\n    assert_eq!(total(&order()), 120);\n}\n");
+        write(&repo, "Cargo.lock", "[[package]]\nname = \"shop\"\nversion = \"1.0.0\"\n");
+        write(&repo, "logo.png", "\u{0}png");
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "start"]);
+        write(&repo, "src/orders/total.rs", &before.replace("sum::<Amount>();\n", "sum::<Amount>();\n    // Discounts come off before tax, the way the 2027 rules ask for, and never bring the price below zero: 折扣在计税之前扣除。\n    let price = (price - order.discount.unwrap_or_default()).max(Amount::ZERO);\n").replace("order.region.tax_rate()", "order.region.tax_rate_on(order.date)").replace("done(\"ok\")", "done(\"finished\")"));
+        write(&repo, "web/cart.ts", "export function label(count: number) {\n  return count === 1 ? \"1 item in your cart\" : `${count} items in your cart`;\n}\n");
+        write(&repo, "tests/total.rs", "#[test]\nfn adds_tax() {\n    assert_eq!(total(&order()), 121);\n}\n\n#[test]\nfn discount_never_goes_below_zero() {\n    assert_eq!(total(&order().discount(1_000)), 0);\n}\n");
+        write(&repo, "Cargo.lock", "[[package]]\nname = \"shop\"\nversion = \"1.1.0\"\n");
+        write(&repo, "logo.png", "\u{0}png2");
+        write(&repo, "docs/notes.md", "# Discounts\n\nTaken off **before** tax. See `total`.\n");
+        repo
+    }
+
+    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host }
+    impl Panel {
+        fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
+            let mods = repo.parent().unwrap().join("app");
+            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_platform(true).text_system(), Arc::new(herdr_shell::AppAssets::new(mods.clone())), gpui_platform::current_headless_renderer);
+            cx.update(herdr_shell::init);
+            cx.update(|cx| cx.text_system().add_fonts(["Geist.ttf", "JetBrainsMono-Variable.ttf"].map(|name| std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts").join(name)).unwrap().into()).to_vec())).unwrap();
+            let (module, host) = herdr(repo, light, props);
+            herdr_shell::policy::set_default(Policy::new().with_host_module(module).unwrap());
+            let runtime = ShellRuntime::new_isolated().unwrap();
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let root = runtime.try_load(mods.join("mods/changes"), window, cx).unwrap();
+                cx.new(|_| Rooted(root, light))
+            }).unwrap().into();
+            let mut panel = Self { cx, window, host };
+            panel.settle();
+            panel
+        }
+        fn draw(&mut self) -> Duration {
+            let at = Instant::now();
+            self.cx.update_window(self.window, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            at.elapsed()
+        }
+        fn settle(&mut self) {
+            for _ in 0..60 { self.cx.advance_clock(Duration::from_millis(25)); self.cx.run_until_parked(); self.draw(); }
+        }
+        fn send(&mut self, event: impl InputEvent) {
+            let input = event.to_platform_input();
+            self.cx.update_window(self.window, |_, window, cx| { window.dispatch_event(input, cx); }).unwrap();
+            self.cx.run_until_parked();
+            self.draw();
+        }
+        fn press(&mut self, x: f32, y: f32, to: Option<(f32, f32)>) {
+            let (position, end) = (point(px(x), px(y)), to.map_or(point(px(x), px(y)), |(x, y)| point(px(x), px(y))));
+            self.send(MouseMoveEvent { position, ..Default::default() });
+            self.send(MouseDownEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() });
+            if to.is_some() { self.send(MouseMoveEvent { position: end, pressed_button: Some(MouseButton::Left), ..Default::default() }); }
+            self.send(MouseUpEvent { position: end, button: MouseButton::Left, click_count: 1, ..Default::default() });
+            self.settle();
+        }
+        fn keys(&mut self, keys: &'static str) {
+            for key in keys.split(' ') {
+                let key = Keystroke::parse(key).unwrap().with_simulated_ime();
+                self.cx.update_window(self.window, |_, window, cx| { window.dispatch_keystroke(key, cx); }).unwrap();
+                self.cx.run_until_parked();
+                self.draw();
+            }
+            self.settle();
+        }
+        /// Scrolls, and says how long that took to show.
+        fn wheel(&mut self, y: f32) -> Duration {
+            let input = ScrollWheelEvent { position: point(px(350.), px(300.)), delta: ScrollDelta::Pixels(point(px(0.), px(y))), ..Default::default() }.to_platform_input();
+            // The scroll may already be drawn when the event returns, so time both.
+            let at = Instant::now();
+            self.cx.update_window(self.window, |_, window, cx| { window.dispatch_event(input, cx); }).unwrap();
+            self.draw();
+            at.elapsed()
+        }
+        fn picture(&mut self, name: &str) {
+            let Ok(dir) = std::env::var("CHANGES_LOOK") else { return };
+            self.draw();
+            let image = self.cx.update_window(self.window, |_, window, _| window.render_to_image().unwrap()).unwrap();
+            image.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        }
+        fn review(&self) -> Value { self.host.shared.borrow().iter().find(|(key, _)| key.starts_with("changes.review")).map(|(_, v)| v.clone()).unwrap_or(Value::Null) }
+    }
+
+    pub fn main() {
+        let dir = std::env::temp_dir().join(format!("apollo-changes-look-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        // A copy: loading a mod writes its type files beside it.
+        for name in ["changes", "files"] {
+            let (from, to) = (Path::new(env!("CARGO_MANIFEST_DIR")).join("defaults/mods").join(name), dir.join("app/mods").join(name));
+            std::fs::create_dir_all(&to).unwrap();
+            for file in std::fs::read_dir(from).unwrap().flatten() { std::fs::copy(file.path(), to.join(file.file_name())).unwrap(); }
+        }
+        let repo = reviewed(&dir);
+
+        for (name, light, width) in [("side-dark", false, 360.), ("side-light", true, 360.), ("narrow", false, 184.)] {
+            let mut panel = Panel::open(&repo, light, json!({"bare":true}), width, 760.);
+            panel.picture(name);
+        }
+
+        // Click a line, write, add; drag to select without opening the box; give to the agent.
+        let mut panel = Panel::open(&repo, false, json!({"bare":true}), 360., 760.);
+        panel.press(160., 190., None);
+        panel.keys("w h y ?");
+        panel.picture("writing");
+        panel.keys("enter");
+        let comments = panel.review()["comments"].clone();
+        assert_eq!(comments.as_array().map(Vec::len), Some(1), "one comment is saved: {comments}");
+        assert_eq!(comments[0]["body"], "why?");
+        panel.press(75., 316., Some((250., 392.)));
+        let selected = panel.cx.update_window(panel.window, |_, window, cx| gpui_base::TextSelection::selected_text(window, cx)).unwrap();
+        assert!(selected.contains("region.tax_rate();\n    // Discounts"), "a drag selects code across lines, without numbers or signs: {selected:?}");
+        assert_eq!(panel.review()["comments"].as_array().unwrap().len(), 1);
+        panel.picture("commented");
+        panel.keys("cmd-enter");
+        assert_eq!(panel.host.pasted.borrow().len(), 1, "given once: {:?}", panel.host.runs.borrow());
+        assert!(panel.host.pasted.borrow()[0].contains("> ") && panel.host.pasted.borrow()[0].ends_with("why?"));
+        assert_eq!(panel.review()["comments"][0]["given"]["to"], "Claude");
+        panel.picture("given");
+        panel.keys("v");
+        assert_eq!(panel.review()["viewed"].as_object().unwrap().len(), 1);
+        panel.picture("viewed");
+        panel.keys("w");
+        panel.picture("unwrapped");
+        drop(panel);
+
+        // The agent edits the file being read: the line at the top stays there, and the file is not viewed any more.
+        let mut panel = Panel::open(&repo, false, json!({"bare":true}), 360., 400.);
+        panel.press(160., 125., None); // Line 3; the panel has the keyboard now.
+        panel.keys("escape v v");
+        panel.wheel(-120.);
+        let top = |panel: &mut Panel| { panel.keys("c"); panel.keys("x enter"); panel.review()["comments"].as_array().unwrap().last().unwrap().clone() };
+        let before = top(&mut panel);
+        let total = std::fs::read_to_string(repo.join("src/orders/total.rs")).unwrap();
+        write(&repo, "src/orders/total.rs", &total.replace("use crate::money::Amount;\n", "use crate::money::Amount;\nuse crate::rules;\nuse crate::dates;\n"));
+        panel.host.edited.try_send(()).unwrap();
+        panel.settle();
+        panel.keys("c");
+        panel.keys("y enter");
+        let comments = panel.review()["comments"].clone();
+        assert_eq!(comments[1]["text"], before["text"], "the same line has the cursor: {comments}");
+        assert_eq!(comments[1]["line"].as_f64().unwrap(), before["line"].as_f64().unwrap() + 2., "two lines further down the file: {comments}");
+        panel.picture("edited");
+        write(&repo, "src/orders/total.rs", &total);
+        // The wide view opens in a tab, once.
+        panel.keys("o");
+        assert_eq!(panel.host.runs.borrow().last().unwrap()[1]["props"], json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}));
+        panel.keys("escape");
+        assert_eq!(*panel.host.runs.borrow().last().unwrap(), json!(["pane.focus", {"terminal": "t1"}]));
+        drop(panel);
+
+        for (name, light) in [("wide-dark", false), ("wide-light", true)] {
+            let mut panel = Panel::open(&repo, light, json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}), 1300., 800.);
+            panel.picture(name);
+        }
+
+        // A long diff: every line changed, half of them wrapping.
+        let long = dir.join("long");
+        let text = |word: &str| (0..2600).map(|i| format!("    let {word}_{i} = compute_the_thing(first_argument, \"text {i}\"{});\n", ", another_value".repeat(i % 5))).collect::<String>();
+        write(&long, "src/big.rs", &text("before"));
+        git(&long, &["init", "-q"]);
+        git(&long, &["add", "-A"]);
+        git(&long, &["commit", "-qm", "start"]);
+        write(&long, "src/big.rs", &text("after"));
+        for (name, props, width) in [("side", json!({"bare":true}), 360.), ("wide", json!({"root": long.to_str().unwrap(), "wide": true}), 1300.)] {
+            let opening = Instant::now();
+            let mut panel = Panel::open(&long, false, props, width, 900.);
+            let opening = opening.elapsed();
+            panel.press(width * 0.6, 86., None); // Too big to start open: unfold it.
+            let mut times = Vec::new();
+            for _ in 0..200 { times.push(panel.wheel(-190.)); }
+            assert_eq!(panel.review(), Value::Null);
+            panel.picture(&format!("long-{name}"));
+            times.sort();
+            let (median, slow) = (times[100], times[190]);
+            eprintln!("changes panel, 5,200 lines, {name}: opened in {opening:?}, a frame takes {median:?}, 1 in 20 over {slow:?}");
+            if !cfg!(debug_assertions) { assert!(slow < Duration::from_millis(16), "{name}: {slow:?}"); }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

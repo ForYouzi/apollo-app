@@ -175,6 +175,29 @@ enum Record {
         layout_scale: Cell<f32>,
         application: Option<Rc<ApplicationGeneration>>,
     },
+    /// HERDR: the position of a `list`, which measures its own rows.
+    ListScroll {
+        handle: ListScrollHandle,
+        application: Option<Rc<ApplicationGeneration>>,
+    },
+}
+
+/// HERDR: where a `list` is, and where the script asked it to go in its next frame.
+#[derive(Clone, Default)]
+pub(crate) struct ListScrollHandle {
+    /// The list drawn with this handle; None before its first frame.
+    pub(crate) state: Rc<RefCell<Option<gpui::ListState>>>,
+    pub(crate) request: Rc<Cell<Option<ListScrollRequest>>>,
+    /// A guess at a row's height for rows not drawn yet, in the script's pixels.
+    pub(crate) item_height: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ListScrollRequest {
+    /// This row at the top, scrolled past its first `offset` script pixels.
+    Top { index: usize, offset: f32 },
+    /// As little as needed to show this row whole.
+    Reveal(usize),
 }
 
 /// A plain scroll area's position and a request consumed during its next layout.
@@ -328,6 +351,7 @@ impl EntityStore {
             Record::Dock { .. } => Some("DockArea"),
             Record::Scroll { .. } => Some("ScrollHandle"),
             Record::VirtualScroll { .. } => Some("VirtualListScrollHandle"),
+            Record::ListScroll { .. } => Some("ListScrollHandle"),
         }
     }
 
@@ -826,6 +850,21 @@ impl EntityStore {
         })
     }
 
+    pub(crate) fn create_list_scroll(
+        &mut self,
+        item_height: Option<f32>,
+        application: Option<Rc<ApplicationGeneration>>,
+    ) -> Result<EntityHandle, EntityLimitError> {
+        self.push(Record::ListScroll { handle: ListScrollHandle { item_height, ..Default::default() }, application })
+    }
+
+    pub(crate) fn list_scroll(&self, handle: EntityHandle) -> Option<ListScrollHandle> {
+        match self.record(handle) {
+            Some(Record::ListScroll { handle, .. }) => Some(handle.clone()),
+            _ => None,
+        }
+    }
+
     /// The scroll position behind a handle, if it is still live and belongs
     /// here.
     pub fn virtual_scroll(&self, handle: EntityHandle) -> Option<VirtualListScrollHandle> {
@@ -1087,6 +1126,9 @@ impl EntityStore {
                     application: owner, ..
                 }
                 | Record::VirtualScroll {
+                    application: owner, ..
+                }
+                | Record::ListScroll {
                     application: owner, ..
                 }
                 | Record::Dock {
