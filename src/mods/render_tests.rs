@@ -384,8 +384,8 @@ fn code_in_a_diff_can_be_read_in_every_shipped_theme(cx: &mut TestAppContext) {
             for (const { name, colors: t } of themes()) {
               const under = contrast(t.foreground, t.background) >= 4.5 ? t.background : t.surface, all = paint(t, under);
               for (const kind of ["+", "-"]) for (const [part, names] of [["line", all[kind].names], ["word", all[kind].wordNames]]) {
-                const on = over(all[kind][part], under);
-                if (over(all[kind][part], under) === under) bad.push(`${name} ${kind}${part} has no tint`);
+                const line = over(all[kind].line, under), on = part === "line" ? line : over(all[kind].word, line);
+                if (on === (part === "line" ? under : line)) bad.push(`${name} ${kind}${part} has no tint`);
                 for (const [what, color] of Object.entries({ text: t.foreground, ...names })) {
                   const got = contrast(color, on);
                   if (got < 4.45) bad.push(`${name} ${kind}${part} ${what} ${got.toFixed(2)}`);

@@ -134,7 +134,10 @@ mod look {
     impl Panel {
         fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
             let mods = repo.parent().unwrap().join("app");
-            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_platform(true).text_system(), Arc::new(herdr_shell::AppAssets::new(mods.clone())), gpui_platform::current_headless_renderer);
+            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_platform(true).text_system(), Arc::new(herdr_shell::AppAssets::new(mods.clone())), || {
+                // Only pictures need the GPU, which Intel build machines lack.
+                if std::env::var_os("CHANGES_LOOK").is_some() { gpui_platform::current_headless_renderer() } else { Ok(None) }
+            });
             cx.update(herdr_shell::init);
             cx.update(|cx| cx.text_system().add_fonts(["Geist.ttf", "JetBrainsMono-Variable.ttf"].map(|name| std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts").join(name)).unwrap().into()).to_vec())).unwrap();
             let (module, host) = herdr(repo, light, props);
@@ -238,12 +241,18 @@ mod look {
         panel.picture("viewed");
         panel.keys("w");
         panel.picture("unwrapped");
+        panel.send(ScrollWheelEvent { position: point(px(150.), px(300.)), delta: ScrollDelta::Pixels(point(px(-120.), px(0.))), ..Default::default() });
+        panel.settle();
+        panel.picture("sideways");
+        // The tick box of a file works there too, scrolled sideways or not.
+        panel.press(342., 108., None);
+        assert_eq!(panel.review()["viewed"].as_object().unwrap().len(), 2, "{}", panel.review());
         drop(panel);
 
         // The agent edits the file being read: the line at the top stays there, and the file is not viewed any more.
         let mut panel = Panel::open(&repo, false, json!({"bare":true}), 360., 400.);
         panel.press(160., 125., None); // Line 3; the panel has the keyboard now.
-        panel.keys("escape v v");
+        panel.keys("escape");
         panel.wheel(-120.);
         let top = |panel: &mut Panel| { panel.keys("c"); panel.keys("x enter"); panel.review()["comments"].as_array().unwrap().last().unwrap().clone() };
         let before = top(&mut panel);

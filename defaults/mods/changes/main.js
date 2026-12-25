@@ -2,18 +2,20 @@
 // that go to the agent working there. diff.js reads and marks the diff, review.js keeps the
 // comments and viewed files, repo.js talks to git, paint.js picks the colors.
 import { View, div, list, svg } from "gpui-kit";
-import { v_flex, h_flex, Input, InputState, ListScrollHandle, Scrollbar, SelectableText, Textarea, TextareaState } from "gpui-base";
+import { v_flex, h_flex, Input, InputState, ListScrollHandle, Scrollbar, ScrollHandle, SelectableText, Textarea, TextareaState } from "gpui-base";
 import { agents, focused, highlightCode, nextCommand, panes, pasteText, props, run, settings, setShared, shared, terminalRows, terminals, theme } from "herdr";
 import { buildRows, codeSides, colorFull, colorLines, follow, language, markWords, mergeRuns } from "./diff.js";
 import { agentsFor, isViewed, lineId, message, newComment, placeComments, prune, readReview, reviewKey, wasViewed } from "./review.js";
-import { contrast, paint } from "./paint.js";
+import { contrast, over, paint } from "./paint.js";
 import { location, Repo } from "./repo.js";
 
 const BIG = 1500; // Changed lines a file may have before it starts folded.
 const CUT = 4000; // Characters shown of one line.
-const WRAP = "changes.wrap";
+const WRAP = "changes.wrap", KNOWN = "changes.known"; // Known: someone here has commented before.
 const VIEWED = 34; // The part of a file's row, at its right end, that marks it viewed.
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/gu;
+const columns = (text) => text.length + (text.match(WIDE)?.length ?? 0);
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 const nameOf = (agent) => agent.pane_name || agent.program?.name || agent.app || "the agent";
 
@@ -30,6 +32,7 @@ export default class Changes extends View {
     this.review = readReview(null); this.at = null; this.target = null; this.note = null; this.width = 0; this.message = "";
     this.handle = cx.focus_handle();
     this.scroll = ListScrollHandle.new({ item_height: 20 });
+    this.sideways = ScrollHandle.new(); this.codeWidth = 0;
     this.words = TextareaState.new({ placeholder: "What should change?", rows: 3 });
     this.words.on("submit", (_e, cx) => this.keep(cx));
     this.input = InputState.new({ placeholder: "Commit message" });
@@ -72,7 +75,7 @@ export default class Changes extends View {
     const key = this.key, saved = key ? shared(key) : null, text = JSON.stringify(saved ?? null);
     if (key !== this.shownKey) {
       this.shownKey = key;
-      this.rows = []; this.index = new Map(); this.folds.clear(); this.at = null; this.note = null; this.choosing = false;
+      this.rows = []; this.index = new Map(); this.folds.clear(); this.at = null; this.note = this.hint = null; this.choosing = false;
       this.closeWords();
       this.scroll.scroll_to(0);
       this.stale = true;
@@ -101,7 +104,7 @@ export default class Changes extends View {
     let highest = 0, longest = 0;
     for (const { line } of this.rows) if (line) {
       highest = Math.max(highest, line.next ?? line.old);
-      longest = Math.max(longest, line.text.length);
+      if (!this.wrap) longest = Math.max(longest, columns(line.text));
     }
     this.digits = Math.max(2, String(highest).length); this.longest = Math.min(longest, CUT + 20);
     if (!before.length) return;
@@ -140,7 +143,12 @@ export default class Changes extends View {
 
   current() { return this.rows[Math.min(this.scroll.top().index, this.rows.length - 1)]?.file; }
 
+  // Whether the first row on screen is a file's own.
+  get atHeader() { const top = this.scroll.top(); return this.rows[top.index]?.type === "file" && top.offset < 4; }
+
   // ---- What a person does
+
+  toggleWrap() { setShared(WRAP, !this.wrap); this.stale = true; }
 
   // Puts the cursor on a row and shows it. A jump leaves some code above it.
   go(i, cx, jump = false) {
@@ -181,8 +189,12 @@ export default class Changes extends View {
       const { [file.path]: _, ...rest } = review.viewed;
       return { ...review, viewed: viewed ? rest : { ...rest, [file.path]: file.hash } };
     });
-    // Its rows fold away: the next file moves up to where you are.
-    if (!viewed && this.current() === file) { this.scroll.scroll_to(header); this.at = `f:${file.path}`; }
+    // On to the next file nobody ticked yet; its header takes the place of the code that folds away.
+    if (!viewed) {
+      const { files } = this.repo, i = files.indexOf(file), next = [...files.slice(i + 1), ...files.slice(0, i)].find((f) => !isViewed(this.review, f)) ?? file;
+      this.at = `f:${next.path}`;
+      this.scroll.scroll_to(files.indexOf(next) > i ? header + 1 : this.index.get(this.at) ?? header);
+    }
     this.color(cx);
     cx.notify();
   }
@@ -199,7 +211,7 @@ export default class Changes extends View {
 
   act(row, cx) {
     if (!row) return;
-    this.at = row.key;
+    this.at = row.key; this.hint = null;
     if (row.type === "file") this.fold(row.file, cx);
     else if (row.type === "gap") this.open(row, cx);
     else if (row.type === "line" || row.type === "comment") this.write(row, cx);
@@ -216,7 +228,7 @@ export default class Changes extends View {
     this.words.set_auto_grow(3, 6);
     this.words.set_value(this.drafts.get(this.target.id) ?? row.comment?.body ?? "");
     this.typeIn(this.words);
-    this.note = null;
+    this.note = this.hint = null;
     cx.notify();
   }
 
@@ -236,6 +248,7 @@ export default class Changes extends View {
   keep(cx) {
     const { target } = this, body = this.words.value().trim();
     if (!target) return;
+    if (body) setShared(KNOWN, true);
     if (body) this.save((review) => {
       if (target.comment) return { ...review, comments: review.comments.map((c) => { const { given, ...rest } = c; return c.id === target.comment.id ? { ...rest, body } : c; }) };
       const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
@@ -264,7 +277,7 @@ export default class Changes extends View {
     this.choosing = false;
     if (!unsent.length || this.giving) return;
     if (agent.status === "blocked") { this.note = `${name} is waiting for an answer. Answer it first.`; cx.notify(); return; }
-    this.giving = true; this.note = null;
+    this.giving = true; this.note = this.hint = null;
     run("agent.focus", { terminal: agent.address });
     cx.spawn(async (cx) => {
       try {
@@ -274,6 +287,7 @@ export default class Changes extends View {
         const ids = new Set(unsent.map((c) => c.id)), given = { to: name, at: Date.now() };
         const review = readReview(shared(key));
         setShared(key, { ...review, comments: review.comments.map((c) => ids.has(c.id) ? { ...c, given } : c) });
+        this.hint = `Now in ${name}'s message box. Press Enter there to send.`;
       } catch (e) { this.note = `${name} did not get the comments: ${e.message ?? e}`; }
       finally { this.giving = false; this.stale = true; cx.notify(); }
     });
@@ -322,6 +336,7 @@ export default class Changes extends View {
       return;
     }
     if (this.typing) return;
+    this.hint = null;
     const row = this.rows[this.cursor], done = () => { cx.stop_propagation(); cx.notify(); };
     if (key === "enter") { if (held) this.hand(cx); else this.act(row, cx); return done(); }
     if (held || m.alt || !row) return;
@@ -332,7 +347,7 @@ export default class Changes extends View {
       this.go(this.find(step, m.shift ? (r) => r.type === "file" : (r, i) => this.startsChange(r, i)), cx, true);
     } else if (key === "v") this.view(row.file, cx);
     else if (key === "c") { if (row.type === "line" || row.type === "comment") this.write(row, cx); }
-    else if (key === "w") setShared(WRAP, !this.wrap);
+    else if (key === "w") this.toggleWrap();
     else if (key === "o") this.widen();
     else return;
     done();
@@ -358,24 +373,31 @@ export default class Changes extends View {
     const row = this.rows[i];
     if (!row) return div();
     const { t, colors, size } = d, here = row.key === this.at;
+    // With wrapping off only the code moves sideways; everything else stays in view.
+    const still = (el) => this.wrap || !this.codeWidth ? el.w_full() : el.w(this.codeWidth).ml(this.sideways.offset().x);
     const mark = (el) => el.relative().when(here, (el) => el.child(div().absolute().top(0).left(0).w(3).h_full().bg(t.accent)));
-    if (row.type === "file") return mark(this.fileRow(row.file, d).w(this.wrap || !this.width ? "100%" : this.width));
+    if (row.type === "file") return still(mark(this.fileRow(row.file, d)));
     if (row.type === "gap") {
       const n = row.to === null ? null : row.to - row.from + 1;
-      return mark(h_flex().w_full().h(size + 12).pl(d.gutter + 14).items_center().text_color(t.muted).text_size(size - 1).font_family(d.ui)
-        .child(div().truncate().child(n === null ? "↕ Show the rest of the file" : `↕ Show ${count(n, "unchanged line")}`)));
+      return still(mark(h_flex().h(size + 12).pl(d.gutter + 14).items_center().text_color(t.muted).text_size(size - 1).font_family(d.ui)
+        .child(div().truncate().child(n === null ? "↕ Show the rest of the file" : `↕ Show ${count(n, "unchanged line")}`))));
     }
-    if (row.type === "note") return mark(div().w_full().pl(d.gutter + 14).pr(12).py(4).text_color(t.muted).text_size(size - 1).font_family(d.ui).child(row.text));
-    if (row.type === "comment") return mark(this.commentRow(row, d));
+    if (row.type === "note") return still(mark(div().pl(d.gutter + 14).pr(12).py(4).text_color(t.muted).text_size(size - 1).font_family(d.ui).child(row.text)));
+    if (row.type === "comment") return still(mark(this.commentRow(row, d)));
     const { line } = row, added = line.kind === "+", removed = line.kind === "-", text = line.text.length > CUT ? `${line.text.slice(0, CUT)}… (line cut)` : line.text;
     const code = SelectableText.new(`t:${row.key}`, text || " ", this.runs(row, colors), i);
-    return mark(h_flex().w_full().items_start().when(added || removed, (el) => el.bg(colors[line.kind].line)))
-      .when(d.gutter > 0, (el) => el.child(div().w(d.gutter).flex_none().self_stretch().relative().overflow_hidden().text_color(t.muted)
-        .child(div().w_full().text_right().child(String(line.next ?? line.old)))
-        // One arrow for every line the text could wrap to; the row's own height cuts off the rest.
-        .when(this.wrap && text.length > 16, (el) => el.child(div().absolute().top(d.line).left(0).w_full().text_right().text_color(t.dim).child("↪\n".repeat(Math.min(400, Math.ceil(text.length / 8))))))))
-      .child(div().w(d.sign).flex_none().text_center().child(added ? "+" : removed ? "−" : " "))
-      .child(this.wrap ? code.flex_1().min_w(0).pr(8) : code.flex_1().whitespace_nowrap());
+    // One arrow for every line the text could wrap to; the row's own height cuts off the rest.
+    const arrows = (el) => el.when(this.wrap && text.length > 4, (el) => el.child(div().absolute().top(d.line).left(0).w_full().when(d.gutter > 0, (el) => el.text_right()).when(d.gutter === 0, (el) => el.text_center().text_size(size - 3).line_height(d.line / (size - 3))).text_color(t.muted).child("↪\n".repeat(Math.min(400, Math.ceil(text.length / 4))))));
+    return mark(h_flex().w_full().items_start().hover((s) => s.bg(t.hover)).when(added || removed, (el) => el.bg(colors[line.kind].line)))
+      .when(d.gutter > 0, (el) => el.child(arrows(div().w(d.gutter).flex_none().self_stretch().relative().overflow_hidden().text_color(t.muted)
+        .child(div().w_full().text_right().child(String(line.next ?? line.old))))))
+      .child((d.gutter > 0 ? (el) => el : arrows)(div().w(d.sign).flex_none().self_stretch().relative().overflow_hidden().child(div().w_full().text_center().child(added ? "+" : removed ? "−" : " "))))
+      .child(this.wrap ? code.flex_1().min_w(0).pr(8) : code.flex_1().whitespace_nowrap())
+      .when(!this.wrap && this.codeWidth > 0, (el) => {
+        const edge = this.sideways.offset().x + this.codeWidth;
+        return d.gutter + d.sign + columns(text) * size * 0.6 < edge ? el
+          : el.child(div().absolute().top(0).left(edge - 16).w(16).h_full().text_center().bg(over(colors[line.kind].line ?? d.under, d.under)).text_color(t.foreground).child("›"));
+      });
   }
 
   fileRow(file, { t, size }) {
@@ -385,8 +407,8 @@ export default class Changes extends View {
       .child(svg(`mods/files/chevron-${this.folded(file) ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.muted))
       .child(div().w(12).flex_none().text_color(color).child(file.status))
       .child(h_flex().flex_1().min_w(0)
-        .child(div().min_w(0).flex_shrink(1).truncate().text_color(t.muted).child(parts.length ? `${parts.join("/")}/` : ""))
-        .child(div().max_w("100%").flex_none().truncate().font_medium().child(name)))
+        .child(div().max_w("100%").flex_none().truncate().font_medium().child(name))
+        .child(div().min_w(0).flex_shrink(1).pl(8).truncate().text_color(t.muted).child(parts.join("/"))))
       .when(comments > 0 && this.width > 260, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(count(comments, "comment"))))
       .when(wasViewed(this.review, file), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child("Changed")))
       .when(this.width > 220, (el) => el
@@ -401,9 +423,9 @@ export default class Changes extends View {
 
   commentRow({ comment, changed }, { t, gutter, sign, ui }) {
     const { given } = comment;
-    return div().w_full().pl(Math.min(gutter + sign, 60)).pr(10).py(5).child(
+    return div().pl(Math.min(gutter + sign, 60)).pr(10).py(5).child(
       v_flex().w_full().px(10).py(7).gap(3).rounded(8).bg(t.raised).border_1().border_color(given ? t.border : t.accent).font_family(ui).text_size(13).line_height(1.4)
-        .child(div().text_size(11).text_color(t.muted).child([given ? `Given to ${given.to}, ${clock(given.at)}` : "Not given yet", ...changed ? ["Line changed since"] : []].join(" · ")))
+        .child(h_flex().w_full().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : "Not given yet", ...changed ? ["Line changed since"] : []].join(" · "))).child(div().flex_none().underline().child("Edit")))
         .child(div().w_full().child(comment.body)));
   }
 
@@ -411,12 +433,17 @@ export default class Changes extends View {
   bar(d) {
     const { t } = d, file = this.current();
     if (!file) return div();
-    const at = this.repo.files.indexOf(file), parts = file.path.split("/"), name = parts.pop();
+    // While the file's own row is right below, its name and box are there already.
+    const at = this.repo.files.indexOf(file), below = this.atHeader, parts = file.path.split("/"), name = parts.pop();
     return h_flex().w_full().h(28).pl(12).pr(12).gap(8).items_center().text_size(12)
       .child(div().flex_none().text_color(t.muted).child(at < 0 ? "–" : `${at + 1} of ${this.repo.files.length}`))
-      .child(h_flex().flex_1().min_w(0).child(div().max_w("100%").flex_none().truncate().child(name)).child(div().min_w(0).flex_shrink(1).pl(6).truncate().text_color(t.muted).child(parts.join("/"))))
-      .when(Boolean(file.hash) && this.width > 240, (el) => el.child(div().flex_none().text_color(t.muted).child("Viewed")))
-      .when(Boolean(file.hash), (el) => el.child(this.check(isViewed(this.review, file), t)));
+      .when(below, (el) => {
+        const left = this.repo.files.filter((f) => !isViewed(this.review, f)).length;
+        return el.child(div().flex_1()).child(div().flex_none().text_color(t.muted).child(left ? `${left} left to view` : "All viewed"));
+      })
+      .when(!below, (el) => el.child(h_flex().flex_1().min_w(0).child(div().max_w("100%").flex_none().truncate().child(name)).child(div().min_w(0).flex_shrink(1).pl(6).truncate().text_color(t.muted).child(parts.join("/")))))
+      .when(!below && Boolean(file.hash) && this.width > 240, (el) => el.child(div().flex_none().text_color(t.muted).child("Viewed")))
+      .when(!below && Boolean(file.hash), (el) => el.child(this.check(isViewed(this.review, file), t)));
   }
 
   button(id, label, t, act, { solid = false, on = false, off = false } = {}) {
@@ -429,11 +456,11 @@ export default class Changes extends View {
     const { files } = this.repo, viewed = files.filter((f) => isViewed(this.review, f)).length, sum = (k) => files.reduce((n, f) => n + f[k], 0);
     return h_flex().h(bare ? 32 : 42).flex_none().pl(14).pr(8).gap(8).items_center().when(!bare, (el) => el.border_b(1).border_color(t.border))
       .child(div().flex_none().text_size(12.5).font_medium().child("Changes"))
-      .when(files.length > 0 && this.width > 200, (el) => el.child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(`${viewed}/${files.length}${this.width > 330 ? " viewed" : ""}`)))
+      .when(files.length > 0 && this.width > 200, (el) => el.child(div().min_w(0).truncate().text_size(11).text_color(t.muted).child(`${viewed}/${files.length}${this.width > 400 ? " viewed" : ""}`)))
       .child(div().flex_1())
       .when(files.length > 0 && this.width > 290, (el) => el.child(div().text_size(11).text_color(t.ansi2).child(`+${sum("add")}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${sum("del")}`)))
       .when(files.length > 0, (el) => el
-        .child(this.button("wrap", "Wrap", t, () => setShared(WRAP, !this.wrap), { on: this.wrap }).h(24).px(8))
+        .child(this.button("wrap", this.wrap ? "Wrap ✓" : "Wrap", t, () => this.toggleWrap(), { on: this.wrap }).h(24).px(8))
         .when(!this.wide, (el) => el.child(this.button("widen", "Open wide", t, () => this.widen()).h(24).px(8).when(this.width <= 250, (el) => el.hidden()))));
   }
 
@@ -459,7 +486,7 @@ export default class Changes extends View {
         .child(div().truncate().text_size(11).text_color(t.muted).child(`Comment on line ${line} of ${target.path.split("/").pop()}`))
         .child(field("comment-words", this.words, Textarea.new(this.words).w_full().text_size(13).text_color(t.foreground)).py(6))
         .child(h_flex().gap(8).items_center()
-          .child(this.button("comment-add", target.comment ? "Save" : "Add comment", t, (cx) => this.keep(cx), { solid: true }))
+          .child(this.button("comment-add", target.comment?.given ? "Give again" : target.comment ? "Save" : "Add comment", t, (cx) => this.keep(cx), { solid: true }))
           .child(this.button("comment-close", "Close", t, (cx) => { this.leaveWords(); this.handle.focus(); cx.notify(); }))
           .child(div().flex_1())
           .when(Boolean(target.comment), (el) => el.child(this.button("comment-delete", "Delete", t, (cx) => this.remove(cx)))));
@@ -471,12 +498,13 @@ export default class Changes extends View {
         .when(this.choosing, (el) => el.children(found.map((a) => h_flex().id(`give-${a.address}`).h(28).px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.give(a, cx))
           .child(div().flex_none().child(nameOf(a))).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(a.title || a.tab_name || "")))))
         .child(h_flex().gap(8).items_center()
-          .child(this.button("give", this.giving ? "Giving…" : !found.length ? `Copy ${count(unsent.length, "comment")}` : found.length === 1 ? `Give ${unsent.length} to ${nameOf(found[0])}` : `Give ${unsent.length} to…`, t, (cx) => this.hand(cx), { solid: true, off: this.giving }).min_w(0).flex_shrink(1))
+          .child(this.button("give", this.giving ? "Giving…" : !found.length ? `Copy ${count(unsent.length, "comment")}` : `Give ${this.width > 300 ? count(unsent.length, "comment") : unsent.length} to ${found.length === 1 ? nameOf(found[0]) : "…"}`, t, (cx) => this.hand(cx), { solid: true, off: this.giving }).min_w(0).flex_shrink(1))
           .child(div().flex_1())
           .when(!this.committing && !this.message.trim(), (el) => el.child(this.button("commit-open", "Commit…", t, (cx) => { this.committing = true; this.typeIn(this.input); cx.notify(); })))))
       .when(!unsent.length || this.committing || Boolean(this.message.trim()), (el) => el.child(h_flex().gap(8)
         .child(field("commit-message", this.input, Input.new(this.input).h_full().text_size(12).text_color(t.foreground)).h(32))
         .child(this.button("commit", repo.busy ? "Committing…" : "Commit", t, (cx) => this.commit(cx), { solid: true, off: !ready }).h(32))))
+      .when(this.rows.length > 0 && !this.review.comments.length && shared(KNOWN) !== true, (el) => el.child(div().truncate().text_size(11).text_color(t.muted).child("Click a line to comment on it")))
       .when(repo.conflicts, (el) => el.child(div().text_size(11).text_color(t.muted).child("Resolve the conflicts before committing.")));
   }
 
@@ -485,7 +513,8 @@ export default class Changes extends View {
   reviewArea(d) {
     const { t } = d, zoom = settings().zoom || 1, n = this.rows.length;
     const rows = list("changes-diff", n, (i) => this.rows[i]?.key ?? String(i), (i) => this.row(i, d)).track_scroll(this.scroll).on_item_click((key) => { this.clicked = key; }).size_full();
-    return v_flex().flex_1().min_h(0).min_w(0)
+    return v_flex().id("changes-review").flex_1().min_h(0).min_w(0)
+      .on_size_change(({ width }, cx) => { const now = Math.round(width / zoom); if (now !== this.codeWidth) { this.codeWidth = now; cx.notify(); } })
       .on_mouse_down("left", (e) => { this.press = e.position; this.clicked = null; this.handle.focus(); })
       .on_mouse_up("left", (e, cx) => {
         const key = this.clicked, from = this.press;
@@ -494,15 +523,15 @@ export default class Changes extends View {
         const right = (e.bounds.width - e.local_position.x) / zoom;
         if (key === "bar") {
           const file = this.current();
-          if (right < VIEWED) this.view(file, cx); else if (file) this.go(this.index.get(`f:${file.path}`), cx, true);
+          if (right < VIEWED && !this.atHeader) this.view(file, cx); else if (file) this.go(this.index.get(`f:${file.path}`), cx, true);
           return;
         }
         const row = this.rows[this.index.get(key)];
-        if (row?.type === "file" && right < VIEWED && this.wrap) this.view(row.file, cx); else this.act(row, cx);
+        if (row?.type === "file" && right < VIEWED) this.view(row.file, cx); else this.act(row, cx);
       })
       .child(div().h(28).flex_none().border_t(1).border_b(1).border_color(t.border).child(list("changes-bar", 1, () => "bar", () => this.bar(d)).on_item_click((key) => { this.clicked = key; }).size_full()))
       .child(div().flex_1().min_h(0).relative().bg(d.under).font_family(d.font).text_size(d.size).line_height(d.line / d.size)
-        .child(this.wrap ? rows : div().id("changes-diff-x").size_full().overflow_x_scrollbar().child(div().h_full().w_full().min_w(this.longest * d.size * 0.62 + d.gutter + d.sign + 24).child(rows)))
+        .child(this.wrap ? rows : div().id("changes-diff-x").size_full().overflow_x_scrollbar().track_scroll(this.sideways).child(div().h_full().w_full().min_w(this.longest * d.size * 0.62 + d.gutter + d.sign + 24).child(rows)))
         .child(Scrollbar.vertical("changes-diff").absolute().inset_0()));
   }
 
@@ -525,6 +554,7 @@ export default class Changes extends View {
         ? h_flex().flex_1().min_h(0).items_stretch().when(this.wide && this.width >= 720, (el) => el.child(this.fileList(t))).child(this.reviewArea(d))
         : div().flex_1().p(14).text_color(t.muted).child(error || (loading ? "Loading changes…" : root ? "No uncommitted changes" : "No folder")))
       .when(Boolean(error) && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size(11).text_color(t.ansi1).child(error)))
+      .when(Boolean(this.hint), (el) => el.child(div().px(14).pb(8).text_size(12).text_color(t.foreground).child(this.hint)))
       .when(Boolean(this.note), (el) => el.child(div().px(14).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
       .when(Boolean(root), (el) => el.child(this.footer(t)));
   }

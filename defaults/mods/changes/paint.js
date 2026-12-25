@@ -47,8 +47,9 @@ export function paint(theme, background) {
   const under = over(background, "#000000"), text = over(theme.foreground, under);
   const names = (on) => Object.fromEntries(Object.entries(NAMES).filter(([, from]) => theme[from]).map(([name, from]) => [name, readable(over(theme[from], on), on, text)]));
   const changed = (color) => {
-    const line = tint(color, 0.14, under, text), word = tint(color, 0.32, under, text);
-    return { line, word, mark: color.slice(0, 7), names: names(over(line, under)), wordNames: names(over(word, under)), text };
+    // The words' tint is drawn on top of the line's.
+    const line = tint(color, 0.14, under, text), on = over(line, under), word = tint(color, 0.28, on, text);
+    return { line, word, mark: color.slice(0, 7), names: names(on), wordNames: names(over(word, on)), text };
   };
   return { " ": { names: names(under), text }, "+": changed(theme.ansi2), "-": changed(theme.ansi1) };
 }
