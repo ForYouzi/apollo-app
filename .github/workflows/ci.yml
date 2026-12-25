@@ -165,10 +165,6 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.herdr-shell.opt-level=0' \
             --bins
-      # Win64 QuickJS typed-array lengths regressed only with optimized dependencies.
-      - name: Test the optimized Windows mod runtime
-        if: runner.os == 'Windows'
-        run: cargo test --release --locked -p herdr-app --test kitchen_sink
       - name: Test Windows installer and uninstaller
         if: runner.os == 'Windows'
         shell: powershell
@@ -218,11 +214,56 @@ jobs:
           bun test scripts/docs.test.ts scripts/mac-notarize.test.ts
           bun scripts/docs.ts check
 
+  # Win64 QuickJS typed-array lengths regressed only with optimized dependencies.
+  # Its own job and cache: the optimized build took over half the Windows job
+  # above, whose cache is saved before it and has no room for it.
+  windows-optimized:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Seed Zig packages
+        run: scripts/zig-seed
+      - name: Restore build cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cache-paths
+          key: ci-v2-windows-optimized-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', '.github/workflows/ci.yml') }}
+          restore-keys: ci-v2-windows-optimized-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
+      - name: Windows build dependencies
+        run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+      - name: Keep unchanged sources fresh
+        run: scripts/ci-sources restore
+      - name: Test the optimized Windows mod runtime
+        run: cargo test --release --locked -p herdr-app --test kitchen_sink
+      - name: Note the sources the cache was built from
+        if: env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: scripts/ci-sources record
+      - name: Save build cache
+        if: env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cache-paths
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
   # Keep the required check name stable while requiring every platform and the dependency check.
   test:
-    needs: [platform-tests, dependencies]
+    needs: [platform-tests, windows-optimized, dependencies]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: '[ "${{ needs.platform-tests.result }}" = success ] && [ "${{ needs.dependencies.result }}" = success ]'
+      - run: '[ "${{ needs.platform-tests.result }}" = success ] && [ "${{ needs.windows-optimized.result }}" = success ] && [ "${{ needs.dependencies.result }}" = success ]'
