@@ -65,6 +65,9 @@ pub trait System {
 /// What the core was told to start again for a process, by its id: one terminal can hold
 /// several (one in the background). `command` None: nothing any more.
 pub struct Told {
+    address: String,
+    /// The terminal's last report: the core starts that one again.
+    latest: bool,
     started: SystemTime,
     device: (u32, u32),
     token: String,
@@ -261,7 +264,8 @@ struct Session {
     /// The process that holds it: the one in front, or the program an npm wrapper started.
     pid: u32,
     process: Process,
-    id: String,
+    /// None: its files name two, and nothing tells which is shown.
+    id: Option<String>,
     cwd: Option<String>,
     /// It has a message. One without can't be resumed: the agent just starts again.
     started: bool,
@@ -288,27 +292,29 @@ fn claude_session(dir: &Path, pid: u32, process: Process) -> Option<Session> {
         // One that can't be read isn't an empty conversation: say nothing rather than start anew.
         started |= has_message(&project.ok()?.path().join(format!("{id}.jsonl")), "user")?;
     }
-    Some(Session { pid, process, id, cwd: file["cwd"].as_str().map(str::to_owned), started })
+    Some(Session { pid, process, id: Some(id), cwd: file["cwd"].as_str().map(str::to_owned), started })
 }
 
 fn copilot_session(holders: Vec<(u32, Process)>, home: &Path) -> Option<(Session, Option<String>)> {
-    let mut found: Option<(SystemTime, PathBuf, u32, Process, Option<String>)> = None;
+    let mut locks = Vec::new();
     for (pid, process) in holders {
         let (dir, moved) = folder(&process, "COPILOT_HOME", ".copilot", home)?;
-        // Switching conversations can leave the old lock: the newest is the one shown.
-        let newest = std::fs::read_dir(dir.join("session-state")).into_iter().flatten().flatten()
-            .filter_map(|session| Some((written(&session.path().join(format!("inuse.{pid}.lock")), &process)?, session.path())))
-            .max();
-        if let Some((at, path)) = newest
-            && found.as_ref().is_none_or(|(best, ..)| at > *best)
-        {
-            found = Some((at, path, pid, process, moved));
+        for session in std::fs::read_dir(dir.join("session-state")).into_iter().flatten().flatten() {
+            let path = session.path();
+            if let Some(at) = written(&path.join(format!("inuse.{pid}.lock")), &process) {
+                locks.push((at, path, pid, process.clone(), moved.clone()));
+            }
         }
     }
-    let (_, path, pid, process, moved) = found?;
+    // Switching conversations can leave the old lock: the newest is the one shown.
+    locks.sort_by_key(|(at, ..)| *at);
+    let (at, path, pid, process, moved) = locks.pop()?;
+    if locks.last().is_some_and(|(other, ..)| *other == at) {
+        return Some((Session { pid, process, id: None, cwd: None, started: false }, moved));
+    }
     let id = path.file_name()?.to_str().filter(|id| is_id(id))?.to_owned();
     let started = has_message(&path.join("events.jsonl"), "user.message")?;
-    Some((Session { pid, process, id, cwd: None, started }, moved))
+    Some((Session { pid, process, id: Some(id), cwd: None, started }, moved))
 }
 
 /// The conversation in front, and how to start it again (None: it can't come back as it is).
@@ -331,6 +337,7 @@ fn conversation(pane: &Pane, children: &dyn Fn(u32) -> Vec<u32>, home: &Path, sy
         }
     };
     let command = || {
+        let id = session.id.as_ref()?;
         let (_, at) = program(&session.process.argv)?;
         // `env` starts it with the folder a one-time variable gave it.
         let mut argv: Vec<String> = moved.into_iter().flat_map(|v| ["env".to_owned(), v]).collect();
@@ -338,8 +345,8 @@ fn conversation(pane: &Pane, children: &dyn Fn(u32) -> Vec<u32>, home: &Path, sy
         argv.extend(kept(agent, &session.process.argv[at + 1..])?);
         match agent {
             _ if !session.started => {}
-            Agent::Claude => argv.extend(["--resume".into(), session.id.clone()]),
-            Agent::Copilot => argv.push(format!("--resume={}", session.id)),
+            Agent::Claude => argv.extend(["--resume".into(), id.clone()]),
+            Agent::Copilot => argv.push(format!("--resume={id}")),
         }
         let cwd = session.cwd.clone().or_else(|| system.cwd(session.pid)).filter(|d| Path::new(d).is_absolute())?;
         (argv.len() <= MOST_ARGS && argv.iter().chain([&cwd]).all(|a| !a.chars().any(char::is_control))).then_some((argv, cwd))
@@ -390,9 +397,19 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, now: &dyn Fn() -> u64, childr
         if command.is_some() && frame(session.pid, command.as_ref(), token, now()).is_none() {
             command = None;
         }
-        // Nothing to say: it can't come back as it is, and the core doesn't think so.
-        if told.get(&session.pid).map_or(command.is_none(), |t| t.command == command && (command.is_none() || now() < t.at + AGAIN)) { continue }
-        let mut next = Told { started: session.process.started, device: session.process.device, token: token.clone(), command, at: 0 };
+        // The core starts the terminal's last report again: that must be the agent in front,
+        // also when another was in between. If this one can't come back, none does.
+        for (pid, other) in told.iter_mut().filter(|(pid, t)| **pid != session.pid && t.address == pane.address) {
+            other.latest = false;
+            if command.is_none() && let Some(before) = other.command.take()
+                && !send(*pid, other)
+            {
+                other.command = Some(before);
+            }
+        }
+        // Nothing to say: the core has this one, or never had it and can't.
+        if told.get(&session.pid).map_or(command.is_none(), |t| t.command == command && (command.is_none() || (t.latest && now() < t.at + AGAIN))) { continue }
+        let mut next = Told { address: pane.address.clone(), latest: true, started: session.process.started, device: session.process.device, token: token.clone(), command, at: 0 };
         if send(session.pid, &mut next) {
             told.insert(session.pid, next);
         }
@@ -924,6 +941,42 @@ mod tests {
         cleared.sort();
         assert_eq!(cleared, [(20, true), (30, true)]);
         assert!(told.is_empty());
+    }
+
+    #[test]
+    fn the_agent_in_front_is_always_the_last_reported() {
+        let (home, mut told) = (home("front"), HashMap::new());
+        claude(&home.join(".claude"), 20, ID, true);
+        claude(&home.join(".claude"), 30, OTHER, true);
+        let mut system = running(&["claude"]).with(30, process(10, &["claude"]));
+        let seen = |system: &Fake| system.written.borrow_mut().drain(..).map(|(pid, _, frame)| (pid, frame.contains(":clear=1:"))).collect::<Vec<_>>();
+        let mut show = |system: &Fake, address: &str, front| tend(&[Pane { address: address.into(), root: 10, front }], true, &home, &|| NOW, &|_| vec![], system, &mut told);
+        for front in [20, 30, 30, 20, 20] { show(&system, "t1", front); }
+        assert_eq!(seen(&system), [(20, false), (30, false), (20, false)], "back to one put aside says so again");
+        system.processes.get_mut(&30).unwrap().argv.push("--new-option".into());
+        for _ in 0..2 { show(&system, "t1", 30); }
+        assert_eq!(seen(&system), [(20, true), (30, true)], "one that can't come back leaves no other to come instead");
+        show(&system, "t1", 20);
+        assert_eq!(seen(&system), [(20, false)]);
+        system.processes.get_mut(&30).unwrap().argv.pop();
+        show(&system, "t2", 30);
+        show(&system, "t1", 20);
+        assert_eq!(seen(&system), [(30, false)], "another terminal's agent changes nothing here");
+    }
+
+    #[test]
+    fn two_locks_as_new_as_each_other_are_not_a_guess() {
+        let (home, mut told) = (home("tie"), HashMap::new());
+        copilot(&home, 20, OTHER, 2000, true);
+        let system = running(&["copilot"]);
+        system.tend(&home, true, NOW, &mut told);
+        assert_eq!(system.sent(), [command(&["copilot", &format!("--resume={OTHER}")])]);
+        copilot(&home, 20, ID, 2000, true);
+        for _ in 0..2 { system.tend(&home, true, NOW, &mut told); }
+        assert_eq!(system.sent(), [(vec![], String::new())], "what was told may be the old one");
+        copilot(&home, 20, OTHER, 2001, true);
+        system.tend(&home, true, NOW, &mut told);
+        assert_eq!(system.sent(), [command(&["copilot", &format!("--resume={OTHER}")])]);
     }
 
     #[test]
