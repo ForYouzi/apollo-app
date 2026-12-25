@@ -139,6 +139,16 @@ mod look {
                 if std::env::var_os("CHANGES_LOOK").is_some() { gpui_platform::current_headless_renderer() } else { Ok(None) }
             });
             cx.update(herdr_shell::init);
+            // As the app does (`mods::apply_theme`), for what the panel does not color itself.
+            cx.update(|cx| {
+                let colors = theme(light);
+                let color = |name: &str| Hsla::from(Rgba::try_from(colors[name].as_str().unwrap()).unwrap());
+                let theme = gpui_base::Theme::global_mut(cx);
+                theme.appearance = if light { gpui_base::ThemeAppearance::Light } else { gpui_base::ThemeAppearance::Dark };
+                let tokens = &mut theme.tokens.colors;
+                (tokens.background, tokens.foreground, tokens.muted_foreground) = (color("background"), color("foreground"), color("muted"));
+                (tokens.border, tokens.selection, tokens.muted) = (color("border"), color("selection"), color("raised"));
+            });
             cx.update(|cx| cx.text_system().add_fonts(["Geist.ttf", "JetBrainsMono-Variable.ttf"].map(|name| std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts").join(name)).unwrap().into()).to_vec())).unwrap();
             let (module, host) = herdr(repo, light, props);
             herdr_shell::policy::set_default(Policy::new().with_host_module(module).unwrap());
@@ -245,7 +255,7 @@ mod look {
         panel.settle();
         panel.picture("sideways");
         // The tick box of a file works there too, scrolled sideways or not.
-        panel.press(342., 108., None);
+        panel.press(336., 108., None);
         assert_eq!(panel.review()["viewed"].as_object().unwrap().len(), 2, "{}", panel.review());
         drop(panel);
 
@@ -278,6 +288,9 @@ mod look {
             let mut panel = Panel::open(&repo, light, json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}), 1300., 800.);
             panel.picture(name);
         }
+
+        // The README's picture (assets/screenshots/changes.png).
+        Panel::open(&repo, false, json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}), 800., 442.).picture("readme");
 
         // A long diff: every line changed, half of them wrapping.
         let long = dir.join("long");

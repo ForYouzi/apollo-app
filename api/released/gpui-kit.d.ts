@@ -1075,12 +1075,12 @@ declare module "gpui-kit" {
      * the id it was built with — which is the same place a `Scrollbar` named
      * after that id looks, so the bar works either way.
      *
-     * `list` and `uniform_list` always keep their own position: a handle
-     * passed to them is ignored (the app logs a warning), so pair a
-     * `Scrollbar` of the same name instead. `v_virtual_list` and
-     * `h_virtual_list` use the handle.
+     * HERDR: `list` takes a `ListScrollHandle`. `uniform_list` always keeps its
+     * own position: a handle passed to it is ignored (the app logs a warning),
+     * so pair a `Scrollbar` of the same name instead. `v_virtual_list` and
+     * `h_virtual_list` use a `VirtualListScrollHandle`.
      */
-    track_scroll<Self extends Element>(this: Self, handle: import("gpui-base").VirtualListScrollHandle | import("gpui-base").ScrollHandle): Self;
+    track_scroll<Self extends Element>(this: Self, handle: import("gpui-base").VirtualListScrollHandle | import("gpui-base").ListScrollHandle | import("gpui-base").ScrollHandle): Self;
     /**
      * Which item a virtual list measures to infer its size across the axis it
      * scrolls: a vertical list takes its width from this item, a horizontal
@@ -20800,6 +20800,22 @@ declare module "gpui-base" {
     html(id: string, html: string): TextViewElement;
     markdown(id: string, markdown: string): TextViewElement;
   };
+  /** HERDR: how a part of a `SelectableText` is drawn. */
+  export interface TextRunStyle {
+    color?: Color;
+    background?: Color;
+    underline?: Color;
+  }
+  /**
+   * HERDR: plain text that wraps, can be selected and copied, and whose parts have their own
+   * colors. Runs are `[start, end, style]` in UTF-16 offsets, in order and apart, or it throws.
+   * Unlike most elements it may be made in a list's row renderer: `id` names it across frames.
+   * `whitespace_nowrap()` on it, or around it, keeps it on one line. When one selection covers
+   * several, they are copied by `order`: in a list, pass the row's index.
+   */
+  export const SelectableText: {
+    new: (id: string, text: string, runs?: [number, number, TextRunStyle][], order?: number) => Element;
+  };
   /**
    * A tab list. It holds no selection of its own — each `Tab` is told whether
    * it is selected, and reports activation through `on_click`, so the script
@@ -21443,6 +21459,27 @@ declare module "gpui-base" {
     new: () => VirtualListScrollHandle;
   };
 
+  /**
+   * HERDR: where a `list` is. Create it in `init()` and hand it to the list with
+   * `track_scroll`. Requests wait for the list's next frame, so they may name rows that
+   * frame adds; ask for one with `cx.notify()`.
+   */
+  export interface ListScrollHandle {
+    /** The first row on screen, and how many of its pixels are scrolled past. */
+    top(): { index: number; offset: number };
+    /** Puts row `index` at the top, scrolled past its first `offset` pixels. */
+    scroll_to(index: number, offset?: number): void;
+    /** Moves as little as needed to show row `index` whole. */
+    scroll_to_item(index: number): void;
+    /** Releases the handle. Using it afterwards throws. */
+    release(): boolean;
+  }
+
+  export const ListScrollHandle: {
+    /** `item_height`: a usual row's height, so the scrollbar fits before every row was drawn. */
+    new: (options?: { item_height?: number }) => ListScrollHandle;
+  };
+
   /** Payload emitted by retained text state. Submit events carry key modifiers. */
   export interface InputEvent {
     readonly secondary?: boolean;
@@ -21555,6 +21592,8 @@ declare module "gpui-base" {
     set_auto_grow(min_rows: number, max_rows: number): void;
     /** Wraps long lines instead of scrolling sideways. Default is on. */
     set_soft_wrap(wrap: boolean): void;
+    /** Enter only emits `submit`, and Shift+Enter starts a new line. Off, both start one. */
+    set_submit_on_enter(submit: boolean): void;
     /** Moves the keyboard onto the textarea. */
     focus(): void;
     /**
