@@ -411,7 +411,7 @@ pub struct Person {
     /// Copy a mouse selection to the clipboard when the button is released.
     #[serde(skip_serializing_if = "is_true")]
     pub copy_on_select: bool,
-    /// Bring Claude Code and Copilot back in their conversations after a restart (resume.rs).
+    /// Bring Claude Code back in its conversation after a restart (resume.rs).
     #[serde(skip_serializing_if = "is_true")]
     pub restore_agents: bool,
     /// A draggable scroll position thumb at a terminal pane's right edge.

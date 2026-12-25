@@ -11,7 +11,9 @@
 关闭窗口后终端继续运行；关闭窗格或标签页会结束其中的终端。
 重启电脑或 core 崩溃后，保留的窗格会回到各自最后所在的文件夹。通过 [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) 报告了如何恢复的程序会在那里重新启动；其他窗格得到一个新的 shell。
 
-在 macOS 和 Linux 上，Claude Code 和 Copilot 会回到同一个对话。Apollo 在窗口打开时，替本机上的这些智能体报告如何恢复。智能体会保留启动时的选项，它的第一条消息不会再次发送。如果 Apollo 无法原样带回所有内容，该窗格会得到一个 shell：例如遇到不认识的选项、带换行的值或过长的命令。此功能需要 herdr-core 0.1.23 或更高版本：先在 **Settings → Updates** 中更新，再在新终端中打开智能体。在 settings.json 中设置 `"restore_agents": false` 可以关闭它。
+Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢复；对于本机上的 Claude Code，Apollo 在窗口打开时替它报告。Claude Code 会保留启动时的选项，它的第一条消息不会再次发送。如果 Apollo 无法原样带回所有内容，该窗格会得到一个 shell：例如遇到不认识的选项、带换行的值或过长的命令。此功能需要 herdr-core 0.1.23 或更高版本：先在 **Settings → Updates** 中更新，再在新终端中打开智能体。在 settings.json 中设置 `"restore_agents": false` 可以关闭 Apollo 负责的部分。
+
+在 Windows 上，herdr-core 以管理员身份运行时，两者都不会恢复。在 WSL 中，或设置了 `CLAUDE_CONFIG_DIR` 时，Claude Code 不会恢复。
 
 在默认布局中，点击隐藏标签页的数量，可以查看该侧边缘之外的标签页。**Settings → Look** 控制窗格间距、空间标记、侧边栏按钮，以及辅助智能体是否默认折叠。
 

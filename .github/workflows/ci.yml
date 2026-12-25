@@ -156,6 +156,15 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.herdr-shell.opt-level=0' \
             "${only[@]}" "${threads[@]}"
+      # A real herdr-core, crashed. By hand on a Mac: the test's comment says how.
+      - name: Claude Code comes back after a crash
+        if: runner.os != 'macOS'
+        timeout-minutes: 10
+        run: |
+          scripts/test-resume cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --bins
       # Win64 QuickJS typed-array lengths regressed only with optimized dependencies.
       - name: Test the optimized Windows mod runtime
         if: runner.os == 'Windows'

@@ -143,14 +143,15 @@ the highlighted line shows where it will land.
   terminal (core crash, reboot, logout) returns in its last folder with the
   same address. Programs that provide resume instructions (OSC 7577) start
   again there; other panes get a fresh shell. Splits and mod panes stay.
-  On macOS and Linux the app provides them for Claude Code and Copilot in its
-  local terminals, so they come back in the same conversation. They come back with
-  the options they were started with, never with a first message; one without
-  messages starts new. When the app can't carry everything over exactly, the pane
-  gets a shell instead: an option it doesn't know (`src/resume.rs` lists the known
-  ones), one with line breaks, a very long command (about 6 KB or 64 arguments), or a
-  relative `CLAUDE_CONFIG_DIR` or `COPILOT_HOME`. This needs herdr-core 0.1.23, a terminal opened on it, and the window
-  open while the agent runs. `"restore_agents": false` in settings.json turns it off
+  Copilot reports its own. The app reports for Claude Code in its local terminals,
+  so it comes back in the same conversation, with the options it was started with,
+  never with a first message; one without messages starts new. When the app can't
+  carry everything over exactly, the pane gets a shell instead: an option it doesn't
+  know (`src/resume.rs` lists the known ones), one with line breaks, a very long
+  command (about 6 KB or 64 arguments), or a relative `CLAUDE_CONFIG_DIR` (on Windows,
+  any). This needs herdr-core 0.1.23, a terminal opened on it, and the window open while
+  Claude Code runs; not in WSL, nor on Windows as administrator. `"restore_agents":
+  false` in settings.json turns off the app's part, not Copilot's,
   and takes back what this window reported.
   An exited or killed terminal is closed, not restarted.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
@@ -1073,8 +1074,8 @@ What's about the user, never a look:
   `p` writes Linux primary selection. `s` is ignored; cut buffers `0`–`7`
   are treated as the system clipboard.
   Clipboard reads (`?`) are never allowed.
-- `restore_agents`: bring Claude Code and Copilot back in their conversations after
-  a reboot or core crash (default `true`; macOS and Linux, herdr-core 0.1.23).
+- `restore_agents`: bring Claude Code back in its conversation after a reboot or
+  core crash (default `true`; herdr-core 0.1.23). Copilot does so by itself.
 - `copy_on_select`: copy a mouse selection to the clipboard on release (default
   `true`). Set `false` to leave the clipboard untouched while keeping the selection
   visible; `terminal.copy` (Cmd+C/Ctrl+Shift+C) still copies it. Where Linux
