@@ -87,10 +87,6 @@ pub fn disabled_by_env() -> bool {
     *OFF_BY_ENV
 }
 
-pub fn background_updates_allowed() -> bool {
-    !disabled_by_env() && UPDATER.state().mode != UpdateMode::Off
-}
-
 pub fn set_mode(mode: UpdateMode) {
     UPDATER.set_mode(mode);
 }
@@ -415,6 +411,8 @@ pub fn system(name: &str) -> PathBuf {
     }
 }
 
+/// Tells the shipped pictures from Herdr's.
+#[cfg(test)]
 pub(crate) fn sha256(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()

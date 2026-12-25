@@ -235,7 +235,8 @@ fn is_from(path: &Path, process: &Process) -> bool {
 fn has_message(path: &Path, mark: &str) -> Option<bool> {
     let mut file = match open(path) {
         Ok(file) => file,
-        Err(e) => return (e.kind() == std::io::ErrorKind::NotFound).then_some(false),
+        // A file beside the folders it is looked for in (.DS_Store) has none either.
+        Err(e) => return matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory).then_some(false),
     };
     // Long ones are read only up to their first message.
     let (mut text, mut chunk) = (Vec::new(), [0; 64 << 10]);
@@ -653,6 +654,7 @@ mod tests {
         let dir = crate::test_tmp().join(format!("apollo-resume-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         for folder in [".claude/sessions", ".claude/projects/-work", ".claude/projects/-other", ".copilot/session-state"] { std::fs::create_dir_all(dir.join(folder)).unwrap(); }
+        for file in [".claude/projects/.DS_Store", ".copilot/session-state/.DS_Store"] { std::fs::write(dir.join(file), "").unwrap(); }
         Home(dir)
     }
 
