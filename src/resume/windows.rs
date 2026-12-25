@@ -204,13 +204,15 @@ pub fn on((console, _): (u32, u32)) -> Option<Vec<Process>> {
 }
 
 pub fn write(pid: u32, started: SystemTime, (console, _): (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
-    let exe = std::env::current_exe()?;
-    // The tests are another program, beside the app's folder.
-    #[cfg(test)]
-    let exe = exe.parent().and_then(|deps| deps.parent()).ok_or(ErrorKind::NotFound)?.join("herdr-app.exe");
     let started = started.duration_since(UNIX_EPOCH).map_err(Error::other)?.as_nanos() as u64 / 100 + TO_1970;
-    let mut child = std::process::Command::new(exe)
-        .args([REPORT, &pid.to_string(), &started.to_string(), &console.to_string()])
+    let args = [pid.to_string(), started.to_string(), console.to_string()];
+    let mut helper = std::process::Command::new(std::env::current_exe()?);
+    #[cfg(not(test))]
+    helper.arg(REPORT).args(args);
+    // The tests are another program: one of them is the helper there.
+    #[cfg(test)]
+    helper.args(["--exact", "resume::windows::the_helper", "--ignored"]).env(REPORT, args.join(" "));
+    let mut child = helper
         .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
         .creation_flags(DETACHED_PROCESS)
         .spawn()?;
@@ -278,4 +280,12 @@ pub fn helper(args: &[String]) -> i32 {
         Ok(n) if n == bytes.len() => 0,
         _ => 8,
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "what the other tests start to write a report"]
+fn the_helper() {
+    let args = std::env::var(REPORT).expect("started by `write`");
+    std::process::exit(helper(&args.split(' ').map(str::to_owned).collect::<Vec<_>>()));
 }
