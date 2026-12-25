@@ -454,17 +454,16 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, now: &dyn Fn() -> u64, system
         let wraps = matches!(program(&front.argv), Some((Agent::Copilot, at)) if at > 0);
         let shown = |pid: u32| pid == pane.front || (wraps && here.iter().any(|p| p.pid == pid && p.parent == pane.front));
         t.front = match conversation(pane, home, system) {
-            // As it is now: with a token, on this terminal and not a tmux or ssh inside, and
-            // short enough for the core. What it was once only takes a command back.
-            Some((session, command)) => {
-                let p = &session.process;
-                let token = p.env.get(TOKEN).filter(|t| is_token(t) && p.device == root.device);
-                command.filter(|c| token.is_some_and(|t| frame(p.pid, Some(c), t, now()).is_some())).map(|c| ((p.pid, p.started), c))
-            }
-            // Its files can't be read just now: the same process still has what it had.
-            None => t.front.take().filter(|((pid, started), _)| shown(*pid) && here.iter().any(|p| p.pid == *pid && p.started == *started)),
+            Some((session, command)) => command.map(|c| ((session.process.pid, session.process.started), c)),
+            // Its files can't be read just now: it still has what it had.
+            None => t.front.take().filter(|((pid, _), _)| shown(*pid)),
         }
-        .filter(|((pid, started), _)| t.agents.get(pid).is_some_and(|(at, _)| at == started));
+        // Either way only for an agent listed on this terminal now (not in a tmux or ssh
+        // inside) with a token, and that fits. What it was once only takes a command back.
+        .filter(|((pid, started), c)| {
+            let token = here.iter().find(|p| (p.pid, p.started) == (*pid, *started) && program(&p.argv).is_some()).and_then(|p| p.env.get(TOKEN)).filter(|t| is_token(t));
+            token.is_some_and(|t| frame(*pid, Some(c), t, now()).is_some())
+        });
         tell(&pane.address, t, now, system);
     }
     for t in told.0.values_mut() { over(t) }
@@ -1187,6 +1186,36 @@ mod tests {
             claude(&home.join(".claude"), 20, OTHER, true);
             system.pass(&home, true, 20, &mut told);
             assert_eq!(system.back(), None, "{what}");
+        }
+        // One that became an agent after the terminal was listed waits for the next pass.
+        let home = two("became");
+        let system = running(&["claude"]);
+        struct Late<'a>(&'a Fake);
+        impl System for Late<'_> {
+            fn process(&self, pid: u32) -> Option<Process> { self.0.process(pid) }
+            fn gone(&self, pid: u32, started: SystemTime) -> bool { self.0.gone(pid, started) }
+            fn cwd(&self, pid: u32) -> Option<String> { self.0.cwd(pid) }
+            fn on(&self, device: (u32, u32)) -> Option<Vec<Process>> {
+                let mut all = self.0.on(device)?;
+                all.iter_mut().for_each(|p| p.argv = vec!["sh".into()]);
+                Some(all)
+            }
+            fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()> { self.0.write(pid, started, device, bytes) }
+        }
+        tend(&[Pane { address: "t1".into(), root: 10, front: 20 }], true, &home, &|| NOW, &Late(&system), &mut Told::default());
+        assert_eq!((system.back(), system.writes.get()), (None, 0));
+        // Nor to keep the one it had, while its session can't be read.
+        for (what, change) in [("no token", (|p| p.env.clear()) as fn(&mut Process)), ("another terminal", |p| p.device = (16, 9))] {
+            let (home, mut told) = (two("kept"), Told::default());
+            let mut system = running(&["claude"]);
+            system.pass(&home, true, 20, &mut told);
+            system = system.set(change);
+            std::fs::remove_file(home.join(".claude/sessions/20.json")).unwrap();
+            for later in [1, AGAIN, 2 * AGAIN] {
+                system.clock.set(NOW + later);
+                system.pass(&home, true, 20, &mut told);
+                assert_eq!(system.back(), None, "{what}, {later} s later");
+            }
         }
     }
 
