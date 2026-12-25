@@ -59,4 +59,4 @@ Apollo never downloads or installs itself. In release builds, **Settings → Upd
 Update herdr-core separately in **Settings → Updates** or through its package manager. Terminals keep running in the core.
 What's New in the menu and the command palette opens the GitHub Releases page.
 
-[Home](Home)
+[Home](Home) · [简体中文](Install-zh-CN)

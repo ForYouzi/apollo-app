@@ -664,4 +664,4 @@ Maximize the window, or back.
 
 No arguments.
 
-[Home](Home)
+[Home](Home) · [简体中文](Commands-zh-CN)

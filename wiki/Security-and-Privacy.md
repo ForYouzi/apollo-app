@@ -15,7 +15,7 @@ The default app home is `~/.config/herdr-app`, including on macOS and Windows (u
 `XDG_CONFIG_HOME` changes the config root. `HERDR_APP_HOME` selects an app home directly and takes precedence.
 
 This folder holds your settings, keys, layouts, mods, generated agent guide and API types.
-It also holds mod data, shared state, window positions, this screen's focus and zoom, update notes and cached media, and telemetry while enabled.
+It also holds mod data, shared state, window positions, this screen's focus and zoom, the last version that ran, and telemetry while enabled.
 Mods may store sensitive data here. Apollo does not encrypt this folder.
 The [installed guide's file map](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#the-files) explains the files.
 
@@ -63,4 +63,4 @@ For one run, set `DO_NOT_TRACK=1` or `HERDR_TELEMETRY=0`. CI environments disabl
 Telemetry being off does not stop update checks, mod network requests or feedback you choose to send.
 Feedback is drafted for you to review and send, not sent silently.
 
-[Home](Home)
+[Home](Home) · [简体中文](Security-and-Privacy-zh-CN)

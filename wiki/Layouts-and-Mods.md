@@ -27,4 +27,4 @@ The check loads a mod and renders it once. It does not replace looking at the re
 Mods can run programs, read files and use the network. Only install code you trust.
 See [security and privacy](Security-and-Privacy).
 
-[Home](Home)
+[Home](Home) · [简体中文](Layouts-and-Mods-zh-CN)

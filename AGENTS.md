@@ -96,7 +96,7 @@ Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
   `cargo test --locked -p herdr-shell --lib`. Never run `shot_pixels` (or a
   bare `cargo test`, which includes it) in an agent session: it opens windows.
 - `bun test scripts/docs.test.ts` and `bun scripts/docs.ts check` check the
-  docs; `just docs-generate` refreshes `wiki/Commands.md` from `src/commands.rs`.
+  docs; `just docs-generate` refreshes `wiki/Commands*.md` from `src/commands.rs`.
 - When dependencies or bundled assets change, run `just notices`.
 
 Never launch the app in an agent session: no `cargo run`, no bare
@@ -118,6 +118,12 @@ don't run it in agent sessions.
 `wiki/` is the only documentation, and it describes the current version only:
 no history, no changelog, no plans. What a release changed is in its merged pull
 requests, which GitHub lists on the release.
+
+Each page has an English `<Page>.md` and a Simplified Chinese `<Page>-zh-CN.md`
+with the same headings and facts, linked to each other and listed in
+`wiki/_Sidebar.md`. Change both in the same commit. The Chinese text of a command
+description is in `scripts/commands-zh-CN.json`; `bun scripts/docs.ts check`
+fails when one is missing.
 
 ## Contributing
 
