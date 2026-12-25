@@ -62,12 +62,11 @@ pub trait System {
     fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()>;
 }
 
-/// What the core was told to start again for a process, by its id: one terminal can hold
-/// several (one in the background). `command` None: nothing any more.
+/// What the core was told to start again for a process, by its id. `command` None: nothing
+/// any more. Of a terminal's agents only the one in front has a command: the core would
+/// choose among several by its own rules (one that started another goes first).
 pub struct Told {
     address: String,
-    /// The terminal's last report: the core starts that one again.
-    latest: bool,
     started: SystemTime,
     device: (u32, u32),
     token: String,
@@ -389,27 +388,30 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, now: &dyn Fn() -> u64, childr
         });
         return;
     }
+    // Takes back a terminal's other reports. One that can't be written now is tried again.
+    let withdraw = |told: &mut HashMap<u32, Told>, address: &str, other: &dyn Fn(u32) -> bool| {
+        for (pid, t) in told.iter_mut().filter(|(pid, t)| t.address == address && other(**pid)) {
+            if let Some(command) = t.command.take()
+                && !send(*pid, t)
+            {
+                t.command = Some(command);
+            }
+        }
+    };
     for pane in panes {
+        // Before anything can fail: whatever is in front now, no other agent may come instead.
+        withdraw(told, &pane.address, &|pid| pid != pane.front && system.process(pid).is_none_or(|p| p.parent != pane.front));
         let Some((session, mut command)) = conversation(pane, children, home, system) else { continue };
+        withdraw(told, &pane.address, &|pid| pid != session.pid);
         let Some(token) = session.process.env.get(TOKEN).filter(|t| is_token(t)) else { continue };
         // The agent must be on this pane's own terminal: a tmux or ssh inside has another.
         if system.process(pane.root).is_none_or(|root| root.device != session.process.device) { continue }
         if command.is_some() && frame(session.pid, command.as_ref(), token, now()).is_none() {
             command = None;
         }
-        // The core starts the terminal's last report again: that must be the agent in front,
-        // also when another was in between. If this one can't come back, none does.
-        for (pid, other) in told.iter_mut().filter(|(pid, t)| **pid != session.pid && t.address == pane.address) {
-            other.latest = false;
-            if command.is_none() && let Some(before) = other.command.take()
-                && !send(*pid, other)
-            {
-                other.command = Some(before);
-            }
-        }
-        // Nothing to say: the core has this one, or never had it and can't.
-        if told.get(&session.pid).map_or(command.is_none(), |t| t.command == command && (command.is_none() || (t.latest && now() < t.at + AGAIN))) { continue }
-        let mut next = Told { address: pane.address.clone(), latest: true, started: session.process.started, device: session.process.device, token: token.clone(), command, at: 0 };
+        // Nothing to say: the core has it, or never had it and it can't come back as it is.
+        if told.get(&session.pid).map_or(command.is_none(), |t| t.command == command && (command.is_none() || now() < t.at + AGAIN)) { continue }
+        let mut next = Told { address: pane.address.clone(), started: session.process.started, device: session.process.device, token: token.clone(), command, at: 0 };
         if send(session.pid, &mut next) {
             told.insert(session.pid, next);
         }
@@ -927,41 +929,87 @@ mod tests {
         assert_eq!(has_message(&home.join("missing"), "user"), Some(false));
     }
 
-    #[test]
-    fn two_agents_in_one_terminal_are_both_taken_back() {
-        let (home, mut told) = (home("two"), HashMap::new());
-        claude(&home.join(".claude"), 20, ID, true);
-        claude(&home.join(".claude"), 30, OTHER, true);
-        let system = running(&["claude"]).with(30, process(10, &["claude"]));
-        let panes = |front| [Pane { address: "t1".into(), root: 10, front }];
-        for front in [20, 30] { tend(&panes(front), true, &home, &|| NOW, &|_| vec![], &system, &mut told); }
-        system.written.borrow_mut().clear();
-        tend(&panes(30), false, &home, &|| NOW, &|_| vec![], &system, &mut told);
-        let mut cleared: Vec<_> = system.written.borrow().iter().map(|(pid, _, frame)| (*pid, frame.contains(":clear=1:"))).collect();
-        cleared.sort();
-        assert_eq!(cleared, [(20, true), (30, true)]);
-        assert!(told.is_empty());
+    /// Which reports went out, by process: true for a command, false for one taken back.
+    fn log(system: &Fake) -> Vec<(u32, bool)> {
+        system.written.borrow_mut().drain(..).map(|(pid, _, frame)| (pid, !frame.contains(":clear=1:"))).collect()
+    }
+
+    fn show(system: &Fake, home: &Path, address: &str, front: u32, told: &mut HashMap<u32, Told>) {
+        let children = |pid| system.processes.iter().filter(|(_, p)| p.parent == pid).map(|(pid, _)| *pid).collect();
+        tend(&[Pane { address: address.into(), root: 10, front }], true, home, &|| NOW, &children, system, told);
+        let live = told.values().filter(|t| t.address == address && t.command.is_some()).count();
+        assert!(live <= 1, "the core never has to choose");
     }
 
     #[test]
-    fn the_agent_in_front_is_always_the_last_reported() {
+    fn only_the_agent_in_front_can_come_back() {
         let (home, mut told) = (home("front"), HashMap::new());
         claude(&home.join(".claude"), 20, ID, true);
         claude(&home.join(".claude"), 30, OTHER, true);
-        let mut system = running(&["claude"]).with(30, process(10, &["claude"]));
-        let seen = |system: &Fake| system.written.borrow_mut().drain(..).map(|(pid, _, frame)| (pid, frame.contains(":clear=1:"))).collect::<Vec<_>>();
-        let mut show = |system: &Fake, address: &str, front| tend(&[Pane { address: address.into(), root: 10, front }], true, &home, &|| NOW, &|_| vec![], system, &mut told);
-        for front in [20, 30, 30, 20, 20] { show(&system, "t1", front); }
-        assert_eq!(seen(&system), [(20, false), (30, false), (20, false)], "back to one put aside says so again");
-        system.processes.get_mut(&30).unwrap().argv.push("--new-option".into());
-        for _ in 0..2 { show(&system, "t1", 30); }
-        assert_eq!(seen(&system), [(20, true), (30, true)], "one that can't come back leaves no other to come instead");
-        show(&system, "t1", 20);
-        assert_eq!(seen(&system), [(20, false)]);
-        system.processes.get_mut(&30).unwrap().argv.pop();
-        show(&system, "t2", 30);
-        show(&system, "t1", 20);
-        assert_eq!(seen(&system), [(30, false)], "another terminal's agent changes nothing here");
+        // 30 beside 20, then started by it: the core would put 20 first.
+        for parent in [10, 20] {
+            told.clear();
+            let system = running(&["claude"]).with(30, process(parent, &["claude"]));
+            for front in [20, 30, 30, 20, 20] { show(&system, &home, "t1", front, &mut told); }
+            assert_eq!(log(&system), [(20, true), (20, false), (30, true), (30, false), (20, true)], "parent {parent}");
+            show(&system, &home, "t2", 30, &mut told);
+            show(&system, &home, "t1", 20, &mut told);
+            assert_eq!(log(&system), [(30, true)], "another terminal's agent changes nothing here");
+        }
+    }
+
+    #[test]
+    fn an_agent_that_cannot_be_told_about_leaves_no_other_to_come_instead() {
+        let home = home("instead");
+        claude(&home.join(".claude"), 20, ID, true);
+        claude(&home.join(".claude"), 30, OTHER, true);
+        let changes: [(&str, fn(&mut Process)); 5] = [
+            ("an unknown option", |p| p.argv.push("--new-option".into())),
+            ("a relative folder", |p| { p.env.insert("CLAUDE_CONFIG_DIR".into(), "relative".into()); }),
+            ("no session", |p| p.started = SystemTime::now() + Duration::from_secs(60)),
+            ("no token", |p| p.env.clear()),
+            ("another terminal", |p| p.device = (16, 9)),
+        ];
+        for (what, change) in changes {
+            let mut told = HashMap::new();
+            let mut other = process(10, &["claude"]);
+            change(&mut other);
+            let system = running(&["claude"]).with(30, other);
+            for front in [20, 30, 30] { show(&system, &home, "t1", front, &mut told); }
+            assert_eq!(log(&system), [(20, true), (20, false)], "{what}");
+            show(&system, &home, "t1", 20, &mut told);
+            assert_eq!(log(&system), [(20, true)], "{what}, and back");
+        }
+    }
+
+    #[test]
+    fn a_session_that_cannot_be_read_for_a_moment_keeps_its_report() {
+        let (home, mut told) = (home("moment"), HashMap::new());
+        claude(&home.join(".claude"), 20, ID, true);
+        copilot(&home, 21, ID, 2000, true);
+        for system in [running(&["claude"]), running(&["node", "/bin/copilot"]).with(21, process(20, &["copilot"]))] {
+            told.clear();
+            show(&system, &home, "t1", 20, &mut told);
+            let away = home.join("away");
+            for name in [".claude", ".copilot"] { std::fs::rename(home.join(name), away.with_extension(&name[1..])).unwrap(); }
+            show(&system, &home, "t1", 20, &mut told);
+            for name in [".claude", ".copilot"] { std::fs::rename(away.with_extension(&name[1..]), home.join(name)).unwrap(); }
+            show(&system, &home, "t1", 20, &mut told);
+            assert_eq!(log(&system).len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_withdrawal_that_fails_is_tried_again() {
+        let (home, mut told) = (home("withdraw"), HashMap::new());
+        claude(&home.join(".claude"), 20, ID, true);
+        let mut system = running(&["claude"]).with(30, process(10, &["claude", "--new-option"]));
+        show(&system, &home, "t1", 20, &mut told);
+        system.fails = true;
+        show(&system, &home, "t1", 30, &mut told);
+        system.fails = false;
+        show(&system, &home, "t1", 30, &mut told);
+        assert_eq!(log(&system), [(20, true), (20, false)]);
     }
 
     #[test]
@@ -977,6 +1025,17 @@ mod tests {
         copilot(&home, 20, OTHER, 2001, true);
         system.tend(&home, true, NOW, &mut told);
         assert_eq!(system.sent(), [command(&["copilot", &format!("--resume={OTHER}")])]);
+
+        // Between an npm wrapper and its program, even when the one found has no token.
+        let mut wrapper = process(10, &["node", "/bin/copilot"]);
+        wrapper.env.clear();
+        let system = running(&["copilot"]).with(20, wrapper).with(21, process(20, &["copilot"]));
+        let mut told = HashMap::new();
+        copilot(&home, 21, ID, 3000, true);
+        show(&system, &home, "t1", 20, &mut told);
+        copilot(&home, 20, OTHER, 3000, true);
+        for _ in 0..2 { show(&system, &home, "t1", 20, &mut told); }
+        assert_eq!(log(&system), [(21, true), (21, false)]);
     }
 
     #[test]
