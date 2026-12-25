@@ -21,4 +21,4 @@ Apollo writes `~/.config/herdr-app/AGENTS.md` on every start: the installed guid
 
 Herdr clients share which agents a person has seen, and which are pinned, through terminal labels; see [Labels](Labels).
 
-[Home](Home)
+[Home](Home) · [简体中文](For-Agents-zh-CN)

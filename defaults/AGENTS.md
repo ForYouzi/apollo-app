@@ -143,6 +143,16 @@ the highlighted line shows where it will land.
   terminal (core crash, reboot, logout) returns in its last folder with the
   same address. Programs that provide resume instructions (OSC 7577) start
   again there; other panes get a fresh shell. Splits and mod panes stay.
+  Copilot reports its own. The app reports for Claude Code in its local terminals,
+  so it comes back in the same conversation, with the options it was started with,
+  never with a first message; one without messages starts new. When the app can't
+  carry everything over exactly, the pane gets a shell instead: an option it doesn't
+  know (`src/resume.rs` lists the known ones), one with line breaks, a very long
+  command (about 6 KB or 64 arguments), or a relative `CLAUDE_CONFIG_DIR` (on Windows,
+  any). This needs herdr-core 0.1.23, a terminal opened on it, and the window open while
+  Claude Code runs; not in WSL, nor on Windows as administrator. `"restore_agents":
+  false` in settings.json turns off the app's part, not Copilot's,
+  and takes back what this window reported.
   An exited or killed terminal is closed, not restarted.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
 - Every terminal is a core terminal. Apollo labels the ones it starts with
@@ -1032,25 +1042,10 @@ What's about the user, never a look:
   A core update error can be dismissed with its × or `overlay.close {id:"core-update-error"}`
   until the error changes or the update recovers.
   Settings → Updates keeps app and core actions together;
-  its What's new button opens this version's notes.
-  Rare spotlight releases open What’s new after restart, once; otherwise a
-  quiet Updated pill lasts for that launch. Source builds skip checks by default.
-  Notes come from the bundled root `CHANGELOG.md` only (Apollo ignores
-  `update-notes-cache.md`, release notes another app may cache there). `update-notes.json` records the last
-  successful app version and presented spotlights; `update-notes-media/` caches HTTPS images (including animated WebP clips),
-  referenced below its item in the changelog as `![label](https://...)`.
-  Each version uses `### New` with `- **Headline.** detail` highlights and
-  `### Fixed` with short bullet items. Unsectioned bullets are plain items.
-  Notes expose `items` with `headline`, `detail`, `fixed`, and cached `media`
-  objects (`path`, pixel `width`, pixel `height`). Highlights use matching cards:
-  edge-to-edge media at its original aspect ratio, then headline and detail.
-  For local release-media previews only, launch with
-  `HERDR_NOTES_MEDIA_DIR=/var/tmp/herdr-notes-media`: URLs under
-  `https://media.herdr.dev/<version>/<scene>.webp` use that directory's
-  `<version>/<scene>.webp` instead of downloading. Without the variable,
-  media uses the normal HTTPS cache.
-  Mods use `updates().notes` and `presentUpdateNotes([version])` only
-  for spotlight entries actually shown expanded, not collapsed headlines.
+  GitHub Releases, `app.whats_new` and the menu's What's New open the Releases page, which
+  lists what each release changed. After an update a quiet Updated pill lasts for that launch;
+  `update-notes.json` records the last version that ran. `updates().notes` is always empty
+  and `presentUpdateNotes` does nothing: both stay for older mods.
   macOS releases support Apple silicon and Intel.
   Keep signed macOS bundles unchanged: don't edit their Info.plist or
   re-sign them. On launch, an installed macOS bundle creates or repairs its
@@ -1079,6 +1074,8 @@ What's about the user, never a look:
   `p` writes Linux primary selection. `s` is ignored; cut buffers `0`–`7`
   are treated as the system clipboard.
   Clipboard reads (`?`) are never allowed.
+- `restore_agents`: bring Claude Code back in its conversation after a reboot or
+  core crash (default `true`; herdr-core 0.1.23). Copilot does so by itself.
 - `copy_on_select`: copy a mouse selection to the clipboard on release (default
   `true`). Set `false` to leave the clipboard untouched while keeping the selection
   visible; `terminal.copy` (Cmd+C/Ctrl+Shift+C) still copies it. Where Linux

@@ -87,10 +87,6 @@ pub fn disabled_by_env() -> bool {
     *OFF_BY_ENV
 }
 
-pub fn background_updates_allowed() -> bool {
-    !disabled_by_env() && UPDATER.state().mode != UpdateMode::Off
-}
-
 pub fn set_mode(mode: UpdateMode) {
     UPDATER.set_mode(mode);
 }
@@ -214,7 +210,8 @@ impl Updater {
                 "downloading": false,
                 "error": null,
             },
-            "notes": crate::update_notes::notes(None),
+            // Compatibility with Herdr mods: what changed is on the Releases page.
+            "notes": [],
             "core": core(),
             "mode": state.mode,
             "off_because": disabled_by_env().then_some("HERDR_APP_NO_UPDATE"),
@@ -414,6 +411,8 @@ pub fn system(name: &str) -> PathBuf {
     }
 }
 
+/// Tells the shipped pictures from Herdr's.
+#[cfg(test)]
 pub(crate) fn sha256(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
@@ -459,6 +458,7 @@ mod tests {
         for k in ["notes", "core", "checked", "checks", "checking", "check_failed", "mode", "off_because"] {
             assert!(s.get(k).is_some(), "{k}");
         }
+        assert_eq!(s["notes"], serde_json::json!([]), "older mods read them; what changed is on the Releases page");
         assert_eq!(s["app"]["updates"], false);
         assert_eq!(s["app"]["downloading"], false);
         assert_eq!(s["app"].get("error"), Some(&serde_json::Value::Null));

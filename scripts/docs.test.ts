@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkExample, checkMarkdown, commandPage, type Reference } from "./docs";
+import { checkExample, checkLanguages, checkMarkdown, checkTranslations, commandPage, type Reference } from "./docs";
 
 const ref: Reference = {
   help: "Usage:\n  herdr-app status\n  herdr-app ls\n  herdr-app do <command> [args]\n  herdr-app commands\n  herdr-app --skill\n  herdr-app --version\n",
@@ -50,3 +50,24 @@ test("command reference comes from the catalog", () => {
   expect(checkMarkdown("wiki/Commands.md", page, ref)).toEqual([]);
 });
 
+test("the Chinese command reference needs the Chinese text of every description", () => {
+  const translated = { "Split a pane.": "拆分一个窗格。" };
+  const page = commandPage(ref.commands, translated);
+  expect(page).toContain("## `pane.split`\n\n拆分一个窗格。");
+  expect(page).toContain("| `direction` | 是 |");
+  expect(checkMarkdown("wiki/Commands-zh-CN.md", page, ref)).toEqual([]);
+  expect(checkTranslations(ref.commands, translated)).toEqual([]);
+  expect(checkTranslations(ref.commands, { "Old text.": "旧。" })).toEqual([
+    "scripts/commands-zh-CN.json: no Chinese for pane.split: Split a pane.",
+    "scripts/commands-zh-CN.json: no command says: Old text.",
+  ]);
+});
+
+test("every wiki page has both languages", () => {
+  const good = { "_Sidebar.md": "[A](A) [甲](A-zh-CN)", "A.md": "# A\n## B\n[中](A-zh-CN)", "A-zh-CN.md": "# 甲\n## 乙\n[En](A)" };
+  expect(checkLanguages(good)).toEqual([]);
+  expect(checkLanguages({ ...good, "_Sidebar.md": "[A](A)" })).toEqual(["wiki/_Sidebar.md: list A-zh-CN once"]);
+  expect(checkLanguages({ ...good, "A-zh-CN.md": "# 甲\n[En](A)" })).toEqual(["wiki/A.md: headings differ from A-zh-CN.md"]);
+  expect(checkLanguages({ ...good, "A-zh-CN.md": "# 甲\n## 乙" })).toEqual(["wiki/A-zh-CN.md: no link to A"]);
+  expect(checkLanguages({ "_Sidebar.md": "[A](A)", "A.md": "# A" })).toEqual(["wiki/A.md: no A-zh-CN.md"]);
+});

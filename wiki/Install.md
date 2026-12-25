@@ -57,6 +57,6 @@ Apollo never downloads or installs itself. In release builds, **Settings → Upd
 `HERDR_APP_NO_UPDATE=1` disables in-app checks and updates. On macOS, Finder and Dock launches don't inherit shell environment variables.
 
 Update herdr-core separately in **Settings → Updates** or through its package manager. Terminals keep running in the core.
-What's New opens after select updates; open it again from the command palette.
+What's New in the menu and the command palette opens the GitHub Releases page.
 
-[Home](Home)
+[Home](Home) · [简体中文](Install-zh-CN)

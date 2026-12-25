@@ -22,8 +22,9 @@ Quit and reopen Apollo to use the new build.
 
 The `wiki/` folder is the documentation. A push to `main` publishes it to the [GitHub wiki](https://github.com/ForYouzi/apollo-app/wiki).
 Pages link to each other by bare page name, such as `[Usage](Usage)`.
+Every page has an English version (`Usage.md`) and a Simplified Chinese one (`Usage-zh-CN.md`). Change both together, and list each once in the sidebar.
 
-Checks need [Bun](https://bun.sh): `just docs-check` checks the generated [Commands](Commands) page and every CLI example in `README.md` and `wiki/`; `just docs-generate` refreshes [Commands](Commands) from `src/commands.rs`.
+Checks need [Bun](https://bun.sh): `just docs-check` checks the generated [Commands](Commands) page, both languages of every page, and every CLI example in `README.md` and `wiki/`; `just docs-generate` refreshes [Commands](Commands) from `src/commands.rs`, with the Chinese text from `scripts/commands-zh-CN.json`.
 
 ## Benchmarks
 
@@ -47,6 +48,6 @@ Draws are window render calls. Render-to-paint elapsed time stops before scene f
 
 ## Releases
 
-See "Releases" in [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases): merge Herdr's latest `upstream/master` first, then bump `Cargo.toml` and `CHANGELOG.md` and push the `v<version>` tag.
+See "Releases" in [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases): merge Herdr's latest `upstream/master` first, then bump `Cargo.toml` and push the `v<version>` tag.
 
-[Home](Home)
+[Home](Home) · [简体中文](Building-zh-CN)

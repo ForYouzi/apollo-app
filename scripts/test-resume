@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# The whole way round, in CI: a stand-in for Claude Code in a terminal of a real herdr-core,
+# whose crash it must come back from in its conversation (src/resume.rs).
+#
+# usage: CI=1 scripts/test-resume cargo test <what the suite was built with>
+#
+# It installs the stand-in with `npm install -g`, over a real Claude Code: not for your own
+# computer. There, run the ignored test it names by hand.
+set -euo pipefail
+[[ -n "${CI:-}" ]] || { echo "test-resume: this replaces an installed Claude Code; CI only" >&2; exit 2; }
+
+VERSION=0.1.23
+case "$(uname -s)" in
+  Linux) file=herdr-core-linux-x86_64.tar.gz sha=c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d ;;
+  MINGW* | MSYS*) file=herdr-core-windows-x86_64.zip sha=453e31fdb4827b087ae0e8e596e73882fe66be0d6c9e9d27afe4a90f8b31d723 ;;
+  *) echo "test-resume: not for $(uname -s)" >&2; exit 2 ;;
+esac
+dir=$(mktemp -d)
+export HC_SESSION="test-resume-$$"
+mkdir "$dir/core" "$dir/package"
+curl -sSfL --retry 3 -o "$dir/$file" "https://releases.herdr.dev/core/$VERSION/$file"
+echo "$sha  $dir/$file" | sha256sum -c -
+if [[ "$file" == *.zip ]]; then
+  /c/Windows/System32/tar.exe -xf "$(cygpath -w "$dir/$file")" -C "$(cygpath -w "$dir/core")"
+  cp "$dir/core/herdr-core.exe" "$dir/core/hc.exe"
+else
+  tar xzf "$dir/$file" -C "$dir/core"
+  ln -s "$(find "$dir/core" -name herdr-core -type f)" "$dir/core/hc"
+  export XDG_STATE_HOME="$dir/state"
+  mkdir -m 700 "$XDG_STATE_HOME"
+fi
+export PATH="$dir/core:$PATH"
+trap 'hc server stop >/dev/null 2>&1 || true; npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true; rm -rf "$dir" || true' EXIT
+
+# The core brings nothing back for an administrator, which CI's Windows user is.
+if [[ "$file" == *.zip ]]; then
+  powershell -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/unelevated.ps1" "$(cygpath -w "$dir/core/hc.exe") server start"
+  for _ in $(seq 60); do hc server status >/dev/null 2>&1 && break; sleep 0.5; done
+fi
+
+cat >"$dir/package/package.json" <<'JSON'
+{ "name": "@anthropic-ai/claude-code", "version": "0.0.0", "bin": { "claude": "cli.js" } }
+JSON
+# The files Apollo reads, as Claude Code keeps them, with a message in the conversation.
+cat >"$dir/package/cli.js" <<'JS'
+#!/usr/bin/env node
+const fs = require("fs"), path = require("path"), { randomUUID } = require("crypto");
+const at = process.argv.indexOf("--resume");
+const id = at > 0 ? process.argv[at + 1] : randomUUID();
+const home = path.join(require("os").homedir(), ".claude");
+const [sessions, project] = [path.join(home, "sessions"), path.join(home, "projects", "stand-in")];
+for (const dir of [sessions, project]) fs.mkdirSync(dir, { recursive: true });
+fs.appendFileSync(path.join(project, `${id}.jsonl`), '{"type":"user"}\n');
+fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id, cwd: process.cwd(), kind: "interactive" }));
+console.log(`stand-in ${id}`);
+setInterval(() => {}, 1000);
+JS
+(cd "$dir/package" && npm pack --silent >/dev/null && npm install -g --silent ./*.tgz)
+
+export RESUME_LIVE='claude --model opus --permission-mode plan "the first message"'
+"$@" claude_returns_to_its_conversation -- --ignored --nocapture --test-threads 1

@@ -11,6 +11,10 @@ The window arranges terminals; [herdr-core](https://github.com/herdrdev/herdr-co
 Closing the window leaves them running; closing a pane or tab ends its terminals.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 
+Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo reports it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. This needs herdr-core 0.1.23 or later: update it in **Settings → Updates**, then open the agent in a new terminal. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
+
+On Windows, neither comes back while herdr-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
+
 In the default layout, click a hidden-tab count to see the tabs beyond that edge. **Settings → Look** controls pane gaps, space marks, the sidebar button and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
@@ -64,4 +68,4 @@ Spaces on that machine run their terminals there, not on your computer.
 Each machine keeps its spaces, tabs and splits in its core. Connected screens share that structure and the live terminals, but keep their own focus and zoom.
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.
 
-[Home](Home)
+[Home](Home) · [简体中文](Usage-zh-CN)

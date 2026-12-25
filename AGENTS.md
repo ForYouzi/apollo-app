@@ -96,7 +96,7 @@ Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
   `cargo test --locked -p herdr-shell --lib`. Never run `shot_pixels` (or a
   bare `cargo test`, which includes it) in an agent session: it opens windows.
 - `bun test scripts/docs.test.ts` and `bun scripts/docs.ts check` check the
-  docs; `just docs-generate` refreshes `wiki/Commands.md` from `src/commands.rs`.
+  docs; `just docs-generate` refreshes `wiki/Commands*.md` from `src/commands.rs`.
 - When dependencies or bundled assets change, run `just notices`.
 
 Never launch the app in an agent session: no `cargo run`, no bare
@@ -113,6 +113,18 @@ the repository's secrets of the same names; the release notes say which
 signing a release got. `scripts/install-macos` writes `~/Applications/Apollo.app`;
 don't run it in agent sessions.
 
+## Documentation
+
+`wiki/` is the only documentation, and it describes the current version only:
+no history, no changelog, no plans. What a release changed is in its merged pull
+requests, which GitHub lists on the release.
+
+Each page has an English `<Page>.md` and a Simplified Chinese `<Page>-zh-CN.md`
+with the same headings and facts, linked to each other and listed in
+`wiki/_Sidebar.md`. Change both in the same commit. The Chinese text of a command
+description is in `scripts/commands-zh-CN.json`; `bun scripts/docs.ts check`
+fails when one is missing.
+
 ## Contributing
 
 Work on a branch and open a pull request into `main`; CI must pass.
@@ -126,13 +138,12 @@ Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 `git merge upstream/master` (pick its newest commit whose ci passed if the
 tip is red), resolve conflicts keeping what Apollo keeps from Herdr (above),
 and land it through a pull request with a **merge commit**, never a squash,
-so the next merge only sees new upstream commits. Its CHANGELOG entries stay
-under their Herdr versions; the release's own entry says it took Herdr
-`x.y.z`. Only then bump and tag.
+so the next merge only sees new upstream commits. Apollo has no changelog: when
+Git reports Herdr's `CHANGELOG.md`, `defaults/frame/whatsnew/`,
+`scripts/notes-media*` or `scripts/notes-clips/` as changed there and deleted
+here, keep them deleted. Only then bump and tag.
 
-Bump `version` in Cargo.toml, add its `## [x.y.z] - YYYY-MM-DD` section
-(`### New` / `### Fixed`) at the top of CHANGELOG.md (a test checks the top
-entry matches Cargo.toml; Apollo shows it as What's New). Run `just api-bless`
+Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.
 For a manual release on Unix, run `just pre-release` before tagging; it fails if `api/released/`
 is behind `api/` or the API changes are uncommitted. Then push the tag
@@ -141,9 +152,3 @@ is behind `api/` or the API changes are uncommitted. Then push the tag
 on `main`, waits for that commit's ci, builds zips for macOS Apple silicon,
 macOS Intel and Windows, and publishes them with `SHA256SUMS` to the GitHub
 release (a tag with a `-`, like `v0.0.3-rc.1`, is a prerelease).
-
-Put `<!-- spotlight -->` below a version heading to open What's New once.
-Limit it to platforms with a space-separated list (`macos`, `linux`, `windows`).
-Put `<!-- only windows -->` immediately after an item, before its media, to
-show both only on Windows in What's New and Settings → Updates. `only`
-accepts the same platform list as `spotlight`.

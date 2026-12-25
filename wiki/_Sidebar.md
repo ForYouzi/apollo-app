@@ -16,3 +16,22 @@
 
 - [Building](Building)
 - [Home](Home)
+
+**用户指南**
+
+- [安装](Install-zh-CN)
+- [使用](Usage-zh-CN)
+- [自定义](Customize-zh-CN)
+- [布局与 Mod](Layouts-and-Mods-zh-CN)
+- [安全与隐私](Security-and-Privacy-zh-CN)
+
+**参考**
+
+- [命令](Commands-zh-CN)
+- [给智能体](For-Agents-zh-CN)
+- [标签（Label）](Labels-zh-CN)
+
+**构建与贡献**
+
+- [构建](Building-zh-CN)
+- [首页](Home-zh-CN)

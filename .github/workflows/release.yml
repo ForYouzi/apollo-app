@@ -120,4 +120,4 @@ jobs:
           if [[ $NOTARIZED == true ]]; then mac="macOS builds are signed with a Developer ID and notarized."
           elif [[ $SIGNED == true ]]; then mac="macOS builds are signed with a Developer ID but not notarized; see https://github.com/ForYouzi/apollo-app/wiki/Install for first launch."
           else mac="macOS builds are ad-hoc signed; see https://github.com/ForYouzi/apollo-app/wiki/Install for first launch."; fi
-          gh release create "$GITHUB_REF_NAME" dist/apollo-app-*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag "$kind" --title "Apollo ${GITHUB_REF_NAME#v}" --notes "Apollo ${GITHUB_REF_NAME#v}. $mac"
+          gh release create "$GITHUB_REF_NAME" dist/apollo-app-*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag "$kind" --title "Apollo ${GITHUB_REF_NAME#v}" --generate-notes --notes "Apollo ${GITHUB_REF_NAME#v}. $mac"

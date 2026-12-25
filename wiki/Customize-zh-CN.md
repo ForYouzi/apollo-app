@@ -1,0 +1,25 @@
+# 自定义
+
+打开命令面板，按名称查找操作。Ctrl+Shift+P 显示每个命令及其按键（macOS 上是 Cmd+Shift+P）。
+打开 **Settings** 更改字体、颜色、声音和其他偏好。
+
+**Settings → Look** 还可以调整终端行高、单元格宽度和滚动速度。默认都是 100%；布局可以用 `terminal_line_height`（0.8–2）、`terminal_cell_width`（0.8–2）和 `terminal_scroll_speed`（0.1–5）覆盖它们。
+
+要显示从右到左的终端文字，在 `settings.json` 中设置 `"terminal_rtl": true`。默认关闭。
+
+## 布局与主题
+
+**布局**（layout）决定窗口的排列。内置布局有 Apollo、Terminals 和 Apollo 98。每个布局各自保留浅色和深色主题。
+
+**Mod** 是小型 JavaScript 程序，负责绘制窗口的面板、菜单和对话框。见[布局与 Mod](Layouts-and-Mods-zh-CN)。
+
+更改内置布局或 mod 的结构或代码之前，先复制一份。你的副本始终归你；Apollo 启动时会更新内置的那些。
+保存个人布局、mod 或按键文件后，窗口会重新加载它。
+如果改坏了，窗口会保留上一个可用的版本并报告错误。
+
+## 按键
+
+在 `keys.json` 中更改任意按键；格式见 mod 指南的[按键一节](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#keys-keysjson)，其中包括用 JSON 对象写出带名称和类型的命令参数。
+[命令参考](Commands-zh-CN)列出了可以绑定的每个命令。
+
+[首页](Home-zh-CN) · [English](Customize)

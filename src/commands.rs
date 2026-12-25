@@ -93,7 +93,7 @@ pub const COMMANDS: &[Command] = &[
     // The app.
     cmd("app.help", &[], "Toggle the keys dialog."),
     cmd("app.welcome", &[], "Show the welcome again."),
-    cmd("app.whats_new", &[], "Show what this release brought (it opens once by itself for spotlight releases)."),
+    cmd("app.whats_new", &[], "Open the GitHub Releases page, which lists what each release changed."),
     cmd("app.feedback", &[opt("message"), opt("from")], "Draft feedback for the person to review and send (from: person or agent)."),
     cmd("app.palette", &[], "Toggle the command palette: every command by name, with its key; calling again closes it."),
     cmd("app.settings", &[opt("section")], "Open Settings. Sections are look, machines, alerts, updates, privacy, and keyboard (macOS only)."),

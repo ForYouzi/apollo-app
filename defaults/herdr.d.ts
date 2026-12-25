@@ -419,7 +419,7 @@ export function updates(): {
   checking: boolean;
 };
 
-/** Record only spotlight versions actually shown expanded, never collapsed headlines. */
+/** For older mods: does nothing. What changed is on the GitHub Releases page, and `updates().notes` is empty. */
 export function presentUpdateNotes(versions: string[]): null;
 
 /** Usage reporting status for older mods. Apollo collects and sends nothing (`off_because`:

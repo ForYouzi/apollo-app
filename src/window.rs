@@ -583,6 +583,9 @@ pub struct AppWindow {
     born: RefCell<HashMap<String, Instant>>,
     /// Connection epoch: ignore replies from an old connection.
     core_generation: u64,
+    /// What the core knows about bringing agents back. None while a pass runs.
+    agents_told: Option<crate::resume::Told>,
+    agents_told_at: Option<Instant>,
     /// Launch labels keep a terminal list event from placing a pane before its run reply.
     pending_launches: HashSet<String>,
     launch_view: LaunchView,
@@ -710,6 +713,8 @@ impl AppWindow {
             folders_checked: HashMap::new(),
             born: RefCell::new(HashMap::new()),
             core_generation: 0,
+            agents_told: Some(Default::default()),
+            agents_told_at: None,
             pending_launches: HashSet::new(),
             launch_view: LaunchView::default(),
             navigation_revision: 0,
@@ -937,6 +942,7 @@ impl AppWindow {
                         Some(v) => this.terminals_listed(v, window, cx),
                         None => this.tend_terminals(false, window, cx),
                     }
+                    this.tend_agents(cx);
                     if changed { this.sync(window, cx); }
                     this.fit_hidden_tabs(window, cx);
                     this.flush_documents(refresh, window, cx);
@@ -993,8 +999,6 @@ impl AppWindow {
         crate::update_notes::started(first_install);
         if first_install {
             cx.defer_in(window, |this, window, cx| this.open_welcome(window, cx));
-        } else if !crate::update_notes::spotlights().is_empty() {
-            cx.defer_in(window, |this, window, cx| this.open_whats_new(false, window, cx));
         } else {
             w.update_success = crate::update_notes::changed();
         }
@@ -1021,20 +1025,6 @@ impl AppWindow {
             theme: settings::get().theme.clone(),
             welcome: mods::shared("frame.welcomed").and_then(|v| v.as_str().map(str::to_owned)),
         });
-    }
-
-    /// After an update: unseen spotlights. Asked for: the pending range, or this version's notes.
-    fn open_whats_new(&mut self, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let notes = if asked { crate::update_notes::notes(None) } else { crate::update_notes::spotlights() };
-        if notes.is_empty() {
-            self.run("app.settings", json!({ "section": "updates" }), window, cx);
-            return;
-        }
-        let viewport = window.viewport_size();
-        let width = 880.0_f32.min((f32::from(viewport.width) / settings::zoom() - 24.0).max(1.0));
-        let height = 760.0_f32.min((f32::from(viewport.height) / settings::zoom() - 24.0).max(1.0));
-        let spec = json!({ "mod": "frame-whatsnew", "kind": "window", "width": width, "height": height, "props": { "notes": notes } });
-        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
 
     fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2617,6 +2607,23 @@ impl AppWindow {
         }
     }
 
+    /// Every few seconds: tells the core how to bring the agents in this window's terminals
+    /// back in their conversations (resume.rs). An agent switches conversations on its own.
+    fn tend_agents(&mut self, cx: &mut Context<Self>) {
+        if self.draining || self.agents_told_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) { return; }
+        let Some(mut told) = self.agents_told.take() else { return }; // a pass is running
+        self.agents_told_at = Some(Instant::now());
+        let panes: Vec<_> = self.live.values().filter_map(crate::resume::pane).collect();
+        let (on, home) = (settings::get().restore_agents, mods::home());
+        cx.spawn(async move |this, cx| {
+            let told = cx.background_executor().spawn(async move {
+                crate::resume::tend(&panes, on, &home, &|| model::now_ms() / 1000, &crate::resume::Here, &mut told);
+                told
+            }).await;
+            let _ = this.update(cx, |this, _| this.agents_told = Some(told));
+        }).detach();
+    }
+
     /// Every tick, with or without news from the core: where the terminals go
     /// (a layout that arrived late can place one now), what they mean now (a
     /// finished agent you're looking at is no longer news), their folders, their
@@ -4193,7 +4200,7 @@ impl AppWindow {
                 return;
             }
             "app.whats_new" => {
-                self.open_whats_new(true, window, cx);
+                crate::update::open_download(&crate::links::SystemOpener, None);
                 return;
             }
             "app.palette" => {

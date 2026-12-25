@@ -1,5 +1,7 @@
 # Apollo Wiki
 
+[简体中文](Home-zh-CN)
+
 Apollo is a desktop app for terminals and coding agents, a fork of [herdr-app](https://github.com/herdrdev/herdr-app).
 **Start with [Install](Install)**, then [Usage](Usage).
 

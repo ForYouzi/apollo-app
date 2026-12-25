@@ -436,7 +436,9 @@ struct Budgets {
 impl Default for Budgets {
     fn default() -> Self {
         Self {
-            render: Duration::from_millis(50),
+            // The engine runs several times slower in a build for tests, on a busy CI machine
+            // too slow for a long list. What people run has the tight one.
+            render: Duration::from_millis(if cfg!(debug_assertions) { 250 } else { 50 }),
             event: Duration::from_millis(500),
             detached: Duration::from_secs(5),
         }
