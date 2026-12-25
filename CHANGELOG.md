@@ -1,5 +1,11 @@
 # Apollo changelog
 
+## [0.1.1] - 2026-12-24
+
+### New
+- **Claude Code and Copilot come back in their conversations.** After a reboot or a core crash, a pane that ran one starts it again in the same conversation, with the options you started it with. Your first message is not sent again. This works on macOS and Linux for agents on this computer. It needs herdr-core 0.1.23: update it in Settings → Updates, then start the agent in a new terminal and keep Apollo open while it runs. Space, tab and pane names come back as before. Set `"restore_agents": false` in settings.json to turn it off. (#38)
+<!-- only macos linux -->
+
 ## [0.1.0] - 2026-12-24
 
 Takes Herdr's later changes through 3178841. (#53)
