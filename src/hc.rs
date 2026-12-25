@@ -364,6 +364,9 @@ fn read_hello(stdin: &mut impl Write, stdout: &mut impl BufRead) -> Result<Value
     serde_json::from_str(&line).context("bad hello reply from core")
 }
 
+/// Exits 40, plus 1 when the core's environment has tmux's variables and 2 when it has screen's.
+const MULTIPLEXER_PROBE: &str = r#"n=40; [ -n "$TMUX" ] && n=41; [ -n "$STY" ] && n=$((n+2)); exit $n"#;
+
 impl Core {
     /// Connects to the user's core (starting it if needed) and switches to framed mode.
     pub fn connect() -> Result<Arc<Core>> {
@@ -525,13 +528,28 @@ impl Core {
         }
     }
 
+    /// The variables of a tmux or screen the core was started in. It passes them to every
+    /// terminal, and programs then think they run in one: Claude Code stops showing images.
+    /// `env` can only empty a variable, which some programs still take as set (Helix would
+    /// use tmux's clipboard), so a core without them is left alone.
+    fn inherited_multiplexer(&self, on: Option<&str>) -> &'static [&'static str] {
+        let probe = json!({"argv": ["sh", "-c", MULTIPLEXER_PROBE], "on": on, "timeout": 2});
+        let code = self.call_timeout("machine.exec", probe, Duration::from_secs(3)).ok().and_then(|r| r["code"].as_i64());
+        match code {
+            Some(41) => &["TMUX", "TMUX_PANE"],
+            Some(42) => &["STY"],
+            Some(43) => &["TMUX", "TMUX_PANE", "STY"],
+            _ => &[],
+        }
+    }
+
     /// Starts a program in a new core terminal and returns its address (`tN`).
     /// Starts a terminal, here or on another machine (`on`: its name in `hc machine ls`).
     pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
-        // A core started inside tmux or screen passes their variables to every terminal, and
-        // programs then think they run in one: Claude Code stops showing images. The core
-        // can't unset a variable; programs take an empty one as unset.
-        let env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr", "TMUX": "", "TMUX_PANE": "", "STY": ""});
+        let mut env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+        for name in self.inherited_multiplexer(on) {
+            env[*name] = "".into();
+        }
         let mut params = json!({"argv": argv, "cwd": cwd, "env": env, "labels": labels, "on": on, "keep": true, "display": display});
         // Released cores ignore unknown parameters, including when forwarding to another machine.
         if let Some((cols, rows)) = size {
@@ -860,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn run_sends_size_display_and_no_outer_multiplexer() {
+    fn run_sends_initial_size_and_display_together() {
         let (writer, frames) = mpsc::channel();
         let (_lost_tx, lost) = async_channel::bounded(1);
         let child = std::process::Command::new(std::env::current_exe().unwrap()).arg("--help").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
@@ -872,20 +890,61 @@ mod tests {
         let display = json!({"fg": "#25272c", "bg": "#ffffff", "cursor": "#25272c", "cell": [9, 18]});
         let expected = display.clone();
         let peer = std::thread::spawn(move || {
-            let frame = frames.recv().unwrap();
-            let request: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
+            let next = || serde_json::from_slice::<Value>(&frames.recv().unwrap()[HEADER..]).unwrap();
+            let probe = next();
+            assert_eq!(probe["method"], "machine.exec");
+            routes.lock().unwrap().replies.remove(&probe["id"].as_u64().unwrap()).unwrap().send(Ok(json!({"code": 40}))).unwrap();
+            let request = next();
             assert_eq!(request["method"], "terminal.run");
             assert_eq!(request["params"]["size"], json!({"cols": 80, "rows": 24}));
             assert_eq!(request["params"]["display"], expected);
-            // Empty, not missing: a core started inside tmux or screen would pass its own on (#55).
-            for name in ["TMUX", "TMUX_PANE", "STY"] {
-                assert_eq!(request["params"]["env"][name], "", "{name}");
-            }
             routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()).unwrap()
                 .send(Ok(json!({"address": "t1"}))).unwrap();
         });
         assert_eq!(core.run(vec![], None, json!({}), None, Some((80, 24)), display).unwrap(), "t1");
         peer.join().unwrap();
+    }
+
+    #[test]
+    fn terminals_lose_only_the_multiplexer_their_core_runs_in() {
+        for (reply, emptied) in [
+            (Ok(json!({"code": 40})), &[][..]),
+            (Ok(json!({"code": 41})), &["TMUX", "TMUX_PANE"][..]),
+            (Ok(json!({"code": 42})), &["STY"][..]),
+            (Ok(json!({"code": 43})), &["TMUX", "TMUX_PANE", "STY"][..]),
+            // A shell's own error, a timeout, and a machine without sh say nothing.
+            (Ok(json!({"code": 2})), &[][..]),
+            (Ok(json!({"code": null, "timed_out": true})), &[][..]),
+            (Err(json!({"code": -32000, "message": "spawn_failed"})), &[][..]),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            let answer = reply.clone();
+            let core = with_test_rpc(move |request| {
+                tx.send(request.clone()).unwrap();
+                Some(if request["method"] == "machine.exec" { answer.clone() } else { Ok(json!({"address": "t1"})) })
+            });
+            assert_eq!(core.run(vec![], None, json!({}), Some("box"), None, json!({})).unwrap(), "t1");
+            let sent: Vec<Value> = rx.try_iter().collect();
+            assert_eq!(sent.iter().map(|r| (&r["method"], &r["params"]["on"])).collect::<Vec<_>>(),
+                [(&json!("machine.exec"), &json!("box")), (&json!("terminal.run"), &json!("box"))]);
+            for name in ["TMUX", "TMUX_PANE", "STY"] {
+                let expected = emptied.contains(&name).then(|| json!(""));
+                assert_eq!(sent[1]["params"]["env"].get(name), expected.as_ref(), "{name} after {reply:?}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_multiplexer_probe_reads_tmux_and_screen() {
+        for (vars, code) in [
+            (&[][..], 40), (&[("TMUX", "")][..], 40), (&[("TMUX_PANE", "%0")][..], 40),
+            (&[("TMUX", "/tmp/a b,1,0")][..], 41), (&[("STY", "1.x")][..], 42), (&[("TMUX", "x"), ("STY", "1.x")][..], 43),
+        ] {
+            let mut sh = std::process::Command::new("sh");
+            sh.args(["-c", MULTIPLEXER_PROBE]).env_remove("TMUX").env_remove("TMUX_PANE").env_remove("STY").envs(vars.iter().copied());
+            assert_eq!(sh.status().unwrap().code(), Some(code), "{vars:?}");
+        }
     }
 
     #[test]

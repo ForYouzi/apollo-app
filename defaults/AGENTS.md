@@ -896,9 +896,9 @@ The main ones:
   Shift+click with a selection moves its end to the clicked cell, keeping its start.
   Terminals display Kitty graphics, including Unicode placeholder images used by
   programs such as yazi; partial images and scrolling follow the placeholder cells.
-  Terminals the app opens start with `TMUX`, `TMUX_PANE` and `STY` empty: a core started
-  inside tmux or screen would pass its own on, and programs such as Claude Code would
-  then hide their images. Terminals opened before keep what they started with.
+  A core started inside tmux or screen passes `TMUX`, `TMUX_PANE` or `STY` to its
+  terminals, and programs such as Claude Code then hide their images. The app empties
+  those the core has in terminals it opens; ones already running keep what they started with.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
