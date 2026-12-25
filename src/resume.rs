@@ -76,10 +76,10 @@ struct Terminal {
     device: (u32, u32),
     /// Every agent on it with a token, till it is over: when it started, and the token.
     agents: BTreeMap<u32, (SystemTime, String)>,
-    /// The one to start again.
-    front: Option<(u32, Command)>,
+    /// The one to start again, by process and start time.
+    front: Option<((u32, SystemTime), Command)>,
     /// The agents and the one in front as last told, and when.
-    said: Option<(Vec<(u32, SystemTime)>, Option<(u32, Command)>, u64)>,
+    said: Option<(Vec<(u32, SystemTime)>, Option<((u32, SystemTime), Command)>, u64)>,
 }
 
 /// By address.
@@ -242,11 +242,19 @@ fn open(path: &Path) -> std::io::Result<std::fs::File> {
 /// Linux counts start times from a boot time in whole seconds.
 const SLACK: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 1 } else { 0 });
 
+/// Whether nothing is there. Any other error leaves it open.
+fn is_absent(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+}
+
 /// When a file was written, if the running process wrote it: one an earlier process with
 /// its id left behind is older than it.
-fn written(path: &Path, process: &Process) -> Option<SystemTime> {
-    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
-    meta.modified().ok().filter(|at| *at + SLACK >= process.started)
+fn written(path: &Path, process: &Process) -> std::io::Result<Option<SystemTime>> {
+    let meta = match std::fs::metadata(path) {
+        Err(e) if is_absent(&e) => return Ok(None),
+        meta => meta?,
+    };
+    Ok(Some(meta.modified()?).filter(|at| meta.is_file() && *at + SLACK >= process.started))
 }
 
 /// Whether a conversation's file has a record of this type: a message of the person's.
@@ -260,7 +268,7 @@ fn has_message(path: &Path, kind: &str) -> Option<bool> {
     let file = match open(path) {
         Ok(file) => file,
         // A file beside the folders it is looked for in (.DS_Store) has none either.
-        Err(e) => return matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory).then_some(false),
+        Err(e) => return is_absent(&e).then_some(false),
     };
     for line in std::io::BufReader::new(file).split(b'\n') {
         // The last line can be half written.
@@ -294,7 +302,7 @@ fn folder(process: &Process, name: &str, usual: &str, home: &Path) -> Option<(Pa
 fn claude_session(dir: &Path, pid: u32, process: Process) -> Option<Session> {
     let path = dir.join("sessions").join(format!("{pid}.json"));
     let file: Value = serde_json::from_reader(open(&path).ok()?.take(1 << 20)).ok()?;
-    if written(&path, &process).is_none() || file["pid"].as_u64() != Some(pid.into()) || file["kind"].as_str().is_some_and(|k| k != "interactive") || file["spare"] == true {
+    if written(&path, &process).ok()?.is_none() || file["pid"].as_u64() != Some(pid.into()) || file["kind"].as_str().is_some_and(|k| k != "interactive") || file["spare"] == true {
         return None;
     }
     let id = file["sessionId"].as_str().filter(|id| is_id(id))?.to_owned();
@@ -311,9 +319,14 @@ fn copilot_session(holders: Vec<Process>, home: &Path) -> Option<(Session, Optio
     for process in holders {
         let pid = process.pid;
         let (dir, moved) = folder(&process, "COPILOT_HOME", ".copilot", home)?;
-        for session in std::fs::read_dir(dir.join("session-state")).into_iter().flatten().flatten() {
-            let path = session.path();
-            if let Some(at) = written(&path.join(format!("inuse.{pid}.lock")), &process) {
+        let sessions = match std::fs::read_dir(dir.join("session-state")) {
+            Err(e) if is_absent(&e) => continue,
+            sessions => sessions.ok()?,
+        };
+        // One that can't be read may hold the newest: not a reason to choose an older.
+        for session in sessions {
+            let path = session.ok()?.path();
+            if let Some(at) = written(&path.join(format!("inuse.{pid}.lock")), &process).ok()? {
                 locks.push((at, path, pid, process.clone(), moved.clone()));
             }
         }
@@ -393,9 +406,9 @@ fn tell(address: &str, t: &mut Terminal, now: &dyn Fn() -> u64, system: &dyn Sys
     if t.said.as_ref().is_some_and(|(a, front, before)| *a == agents && *front == t.front && at < before + AGAIN) || t.agents.is_empty() {
         return;
     }
-    let others = t.agents.iter().filter(|(pid, _)| t.front.as_ref().is_none_or(|(front, _)| front != *pid));
+    let others = t.agents.iter().filter(|(pid, _)| t.front.as_ref().is_none_or(|((front, _), _)| front != *pid));
     let clears = others.map(|(pid, (_, token))| frame(*pid, None, token, at));
-    let report = t.front.iter().map(|(pid, command)| frame(*pid, Some(command), &t.agents[pid].1, at));
+    let report = t.front.iter().map(|((pid, _), command)| frame(*pid, Some(command), &t.agents[pid].1, at));
     // In one write: the core never has a part of it for long.
     let Some(frames) = clears.chain(report).collect::<Option<Vec<_>>>() else { return };
     t.said = match system.write(t.root.0, t.root.1, t.device, &frames.concat()) {
@@ -441,11 +454,17 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, now: &dyn Fn() -> u64, system
         let wraps = matches!(program(&front.argv), Some((Agent::Copilot, at)) if at > 0);
         let shown = |pid: u32| pid == pane.front || (wraps && here.iter().any(|p| p.pid == pid && p.parent == pane.front));
         t.front = match conversation(pane, home, system) {
-            // On this terminal, not a tmux or ssh inside, and short enough for the core.
-            Some((session, command)) => command.map(|c| (session.pid, c)).filter(|(pid, c)| t.agents.get(pid).is_some_and(|(_, token)| frame(*pid, Some(c), token, now()).is_some())),
-            // Its files can't be read just now: it still has what it had.
-            None => t.front.take().filter(|(pid, _)| shown(*pid) && t.agents.contains_key(pid)),
-        };
+            // As it is now: with a token, on this terminal and not a tmux or ssh inside, and
+            // short enough for the core. What it was once only takes a command back.
+            Some((session, command)) => {
+                let p = &session.process;
+                let token = p.env.get(TOKEN).filter(|t| is_token(t) && p.device == root.device);
+                command.filter(|c| token.is_some_and(|t| frame(p.pid, Some(c), t, now()).is_some())).map(|c| ((p.pid, p.started), c))
+            }
+            // Its files can't be read just now: the same process still has what it had.
+            None => t.front.take().filter(|((pid, started), _)| shown(*pid) && here.iter().any(|p| p.pid == *pid && p.started == *started)),
+        }
+        .filter(|((pid, started), _)| t.agents.get(pid).is_some_and(|(at, _)| at == started));
         tell(&pane.address, t, now, system);
     }
     for t in told.0.values_mut() { over(t) }
@@ -939,7 +958,7 @@ mod tests {
         assert_eq!((late(&["claude"]), late(&["copilot"]), running(&["copilot"]).once(&home)), (None, None, None));
         copilot(&home, 20, ID, 1000, true);
         let lock = home.join(format!(".copilot/session-state/{ID}/inuse.20.lock"));
-        let at = |started| { let mut p = process(1, 0, &[]); p.started = UNIX_EPOCH + started; written(&lock, &p).is_some() };
+        let at = |started| { let mut p = process(1, 0, &[]); p.started = UNIX_EPOCH + started; written(&lock, &p).unwrap().is_some() };
         assert!(at(Duration::from_secs(1000)));
         assert_eq!(at(Duration::from_millis(1000_500)), cfg!(target_os = "linux"), "only Linux rounds start times");
         assert!(!at(Duration::from_secs(1002)));
@@ -1142,6 +1161,53 @@ mod tests {
                 assert_eq!(system.back(), before);
             }
             for name in [".claude", ".copilot"] { std::fs::rename(away.with_extension(&name[1..]), home.join(name)).unwrap(); }
+        }
+    }
+
+    #[test]
+    fn a_later_process_with_the_same_id_has_nothing_of_the_earlier_one() {
+        let (home, mut told) = (two("reused"), Told::default());
+        let mut system = running(&["claude"]);
+        system.pass(&home, true, 20, &mut told);
+        assert_eq!(system.back(), resume(ID));
+        // Its own session file isn't there yet, only the earlier one's.
+        system = system.set(|p| p.started = SystemTime::now() + Duration::from_secs(60));
+        system.core.borrow_mut().clear();
+        system.pass(&home, true, 20, &mut told);
+        assert_eq!(system.back(), None);
+    }
+
+    #[test]
+    fn an_agent_must_still_be_one_to_get_a_new_command() {
+        for (what, change) in [("no token", (|p| p.env.clear()) as fn(&mut Process)), ("another terminal", |p| p.device = (16, 9))] {
+            let (home, mut told) = (two("still"), Told::default());
+            let mut system = running(&["claude"]);
+            system.pass(&home, true, 20, &mut told);
+            system = system.set(change);
+            claude(&home.join(".claude"), 20, OTHER, true);
+            system.pass(&home, true, 20, &mut told);
+            assert_eq!(system.back(), None, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_newer_copilot_lock_that_cannot_be_read_is_no_reason_for_an_older() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 { return; } // reads everything
+        let home = home("locked");
+        copilot(&home, 20, OTHER, 2000, true);
+        copilot(&home, 20, ID, 3000, true);
+        let newest = command(&["copilot", &format!("--resume={ID}")]);
+        let (system, mut told) = (running(&["copilot"]), Told::default());
+        system.pass(&home, true, 20, &mut told);
+        assert_eq!(system.back(), newest);
+        let mode = |dir: &str, mode| std::fs::set_permissions(home.join(".copilot/session-state").join(dir), std::fs::Permissions::from_mode(mode)).unwrap();
+        for dir in [ID, ""] {
+            mode(dir, 0o000);
+            system.pass(&home, true, 20, &mut told);
+            let fresh = running(&["copilot"]).once(&home);
+            mode(dir, 0o700);
+            assert_eq!((system.back(), fresh), (newest.clone(), None), "{dir:?}: kept, and never guessed");
         }
     }
 
