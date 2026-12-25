@@ -146,9 +146,10 @@ the highlighted line shows where it will land.
   On macOS and Linux the app provides them for Claude Code and Copilot in its
   local terminals, so they come back in the same conversation. They come back with
   the options they were started with, never with a first message; one without
-  messages starts new. With an option the app doesn't know, or one that only makes
-  sense once (`--print`), the pane gets a shell instead: `src/resume.rs` lists the
-  known ones. This needs herdr-core 0.1.23, a terminal opened on it, and the window
+  messages starts new. When the app can't carry everything over exactly, the pane
+  gets a shell instead: an option it doesn't know (`src/resume.rs` lists the known
+  ones), one with line breaks, a very long command (about 6 KB or 64 arguments), or a
+  relative `CLAUDE_CONFIG_DIR` or `COPILOT_HOME`. This needs herdr-core 0.1.23, a terminal opened on it, and the window
   open while the agent runs. `"restore_agents": false` in settings.json turns it off
   and takes back what this window reported.
   An exited or killed terminal is closed, not restarted.

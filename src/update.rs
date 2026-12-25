@@ -458,6 +458,7 @@ mod tests {
         for k in ["notes", "core", "checked", "checks", "checking", "check_failed", "mode", "off_because"] {
             assert!(s.get(k).is_some(), "{k}");
         }
+        assert_eq!(s["notes"], serde_json::json!([]), "older mods read them; what changed is on the Releases page");
         assert_eq!(s["app"]["updates"], false);
         assert_eq!(s["app"]["downloading"], false);
         assert_eq!(s["app"].get("error"), Some(&serde_json::Value::Null));

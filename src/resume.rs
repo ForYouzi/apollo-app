@@ -17,7 +17,7 @@ use base64::Engine as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -62,9 +62,9 @@ pub trait System {
     fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()>;
 }
 
-/// What the core was told to start again for a terminal. None: nothing any more.
+/// What the core was told to start again for a process, by its id: one terminal can hold
+/// several (one in the background). `command` None: nothing any more.
 pub struct Told {
-    pid: u32,
     started: SystemTime,
     device: (u32, u32),
     token: String,
@@ -225,31 +225,36 @@ fn open(path: &Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
-/// A file the running process wrote, not one an earlier process with its id left behind.
-/// A second's slack: Linux tells start times to the second.
-fn is_from(path: &Path, process: &Process) -> bool {
-    std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|at| at + Duration::from_secs(1) >= process.started)
+/// Linux counts start times from a boot time in whole seconds.
+const SLACK: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 1 } else { 0 });
+
+/// When a file was written, if the running process wrote it: one an earlier process with
+/// its id left behind is older than it.
+fn written(path: &Path, process: &Process) -> Option<SystemTime> {
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    meta.modified().ok().filter(|at| *at + SLACK >= process.started)
 }
 
-/// Whether a conversation's file has a message. None: it can't be read.
-fn has_message(path: &Path, mark: &str) -> Option<bool> {
-    let mut file = match open(path) {
+/// Whether a conversation's file has a record of this type: a message of the person's.
+/// None: it can't be read. A long one is read only up to its first.
+fn has_message(path: &Path, kind: &str) -> Option<bool> {
+    #[derive(serde::Deserialize)]
+    struct Record {
+        #[serde(rename = "type")]
+        kind: String,
+    }
+    let file = match open(path) {
         Ok(file) => file,
         // A file beside the folders it is looked for in (.DS_Store) has none either.
         Err(e) => return matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory).then_some(false),
     };
-    // Long ones are read only up to their first message.
-    let (mut text, mut chunk) = (Vec::new(), [0; 64 << 10]);
-    loop {
-        match file.read(&mut chunk).ok()? {
-            0 => return Some(false),
-            n => text.extend_from_slice(&chunk[..n]),
-        }
-        if text.windows(mark.len()).any(|w| w == mark.as_bytes()) {
+    for line in std::io::BufReader::new(file).split(b'\n') {
+        // The last line can be half written.
+        if serde_json::from_slice::<Record>(&line.ok()?).is_ok_and(|r| r.kind == kind) {
             return Some(true);
         }
-        text.drain(..text.len().saturating_sub(mark.len()));
     }
+    Some(false)
 }
 
 struct Session {
@@ -274,55 +279,55 @@ fn folder(process: &Process, name: &str, usual: &str, home: &Path) -> Option<(Pa
 fn claude_session(dir: &Path, pid: u32, process: Process) -> Option<Session> {
     let path = dir.join("sessions").join(format!("{pid}.json"));
     let file: Value = serde_json::from_reader(open(&path).ok()?.take(1 << 20)).ok()?;
-    if !is_from(&path, &process) || file["pid"].as_u64() != Some(pid.into()) || file["kind"].as_str().is_some_and(|k| k != "interactive") || file["spare"] == true {
+    if written(&path, &process).is_none() || file["pid"].as_u64() != Some(pid.into()) || file["kind"].as_str().is_some_and(|k| k != "interactive") || file["spare"] == true {
         return None;
     }
     let id = file["sessionId"].as_str().filter(|id| is_id(id))?.to_owned();
     let mut started = false;
     for project in std::fs::read_dir(dir.join("projects")).ok()? {
         // One that can't be read isn't an empty conversation: say nothing rather than start anew.
-        started |= has_message(&project.ok()?.path().join(format!("{id}.jsonl")), r#""type":"user""#)?;
+        started |= has_message(&project.ok()?.path().join(format!("{id}.jsonl")), "user")?;
     }
     Some(Session { pid, process, id, cwd: file["cwd"].as_str().map(str::to_owned), started })
 }
 
-fn copilot_session(dir: &Path, holders: &[(u32, Process)]) -> Option<Session> {
-    let mut found: Option<(SystemTime, usize, PathBuf)> = None;
-    for session in std::fs::read_dir(dir.join("session-state")).ok()?.flatten() {
-        for (n, (pid, process)) in holders.iter().enumerate() {
-            let lock = session.path().join(format!("inuse.{pid}.lock"));
-            // Switching conversations can leave the old lock: the newest is the one shown.
-            let Ok(at) = std::fs::metadata(&lock).and_then(|m| m.modified()) else { continue };
-            if is_from(&lock, process) && found.as_ref().is_none_or(|(newest, ..)| at > *newest) {
-                found = Some((at, n, session.path()));
-            }
+fn copilot_session(holders: Vec<(u32, Process)>, home: &Path) -> Option<(Session, Option<String>)> {
+    let mut found: Option<(SystemTime, PathBuf, u32, Process, Option<String>)> = None;
+    for (pid, process) in holders {
+        let (dir, moved) = folder(&process, "COPILOT_HOME", ".copilot", home)?;
+        // Switching conversations can leave the old lock: the newest is the one shown.
+        let newest = std::fs::read_dir(dir.join("session-state")).into_iter().flatten().flatten()
+            .filter_map(|session| Some((written(&session.path().join(format!("inuse.{pid}.lock")), &process)?, session.path())))
+            .max();
+        if let Some((at, path)) = newest
+            && found.as_ref().is_none_or(|(best, ..)| at > *best)
+        {
+            found = Some((at, path, pid, process, moved));
         }
     }
-    let (_, n, path) = found?;
+    let (_, path, pid, process, moved) = found?;
     let id = path.file_name()?.to_str().filter(|id| is_id(id))?.to_owned();
-    let started = has_message(&path.join("events.jsonl"), r#""type":"user.message""#)?;
-    let (pid, process) = holders[n].clone();
-    Some(Session { pid, process, id, cwd: None, started })
+    let started = has_message(&path.join("events.jsonl"), "user.message")?;
+    Some((Session { pid, process, id, cwd: None, started }, moved))
 }
 
 /// The conversation in front, and how to start it again (None: it can't come back as it is).
 fn conversation(pane: &Pane, children: &dyn Fn(u32) -> Vec<u32>, home: &Path, system: &dyn System) -> Option<(Session, Option<(Vec<String>, String)>)> {
     let front = system.process(pane.front)?;
     let (agent, at) = program(&front.argv)?;
-    let (name, usual, variable) = match agent {
-        Agent::Claude => ("claude", ".claude", "CLAUDE_CONFIG_DIR"),
-        Agent::Copilot => ("copilot", ".copilot", "COPILOT_HOME"),
-    };
-    let (dir, moved) = folder(&front, variable, usual, home)?;
-    let session = match agent {
-        Agent::Claude => claude_session(&dir, pane.front, front)?,
+    let (name, session, moved) = match agent {
+        Agent::Claude => {
+            let (dir, moved) = folder(&front, "CLAUDE_CONFIG_DIR", ".claude", home)?;
+            ("claude", claude_session(&dir, pane.front, front)?, moved)
+        }
         Agent::Copilot => {
             // Only an npm wrapper's own program: a native Copilot's children are its helpers.
             let mut holders = vec![(pane.front, front)];
             if at > 0 {
                 holders.extend(children(pane.front).into_iter().filter_map(|pid| Some((pid, system.process(pid)?))).filter(|(_, p)| p.parent == pane.front && matches!(program(&p.argv), Some((Agent::Copilot, 0)))));
             }
-            copilot_session(&dir, &holders)?
+            let (session, moved) = copilot_session(holders, home)?;
+            ("copilot", session, moved)
         }
     };
     let command = || {
@@ -361,17 +366,19 @@ fn frame(pid: u32, command: Option<&(Vec<String>, String)>, token: &str, now: u6
 
 /// Tells the core about every pane whose conversation, options or folder changed since
 /// `told`; with `on` false (`restore_agents`), takes back what it was told. Off the UI thread.
-pub fn tend(panes: &[Pane], on: bool, home: &Path, now: u64, children: &dyn Fn(u32) -> Vec<u32>, system: &dyn System, told: &mut HashMap<String, Told>) {
+/// `now`, in seconds, is asked for each report: the core takes none older than a minute.
+pub fn tend(panes: &[Pane], on: bool, home: &Path, now: &dyn Fn() -> u64, children: &dyn Fn(u32) -> Vec<u32>, system: &dyn System, told: &mut HashMap<u32, Told>) {
     // An agent put in the background still has its command; one that is gone has none.
-    told.retain(|_, t| system.process(t.pid).is_some_and(|p| p.started == t.started));
-    let send = |address: &str, t: &Told| {
-        let Some(frame) = frame(t.pid, t.command.as_ref(), &t.token, now) else { return false };
-        system.write(t.pid, t.started, t.device, &frame).inspect_err(|e| tracing::warn!("{address}: cannot report how to resume its agent: {e}")).is_ok()
+    told.retain(|pid, t| system.process(*pid).is_some_and(|p| p.started == t.started));
+    let send = |pid: u32, t: &mut Told| {
+        t.at = now();
+        let Some(frame) = frame(pid, t.command.as_ref(), &t.token, t.at) else { return false };
+        system.write(pid, t.started, t.device, &frame).inspect_err(|e| tracing::warn!("cannot report how to resume agent {pid}: {e}")).is_ok()
     };
     if !on {
-        told.retain(|address, t| {
+        told.retain(|pid, t| {
             t.command = None;
-            !send(address, t)
+            !send(*pid, t)
         });
         return;
     }
@@ -380,15 +387,14 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, now: u64, children: &dyn Fn(u
         let Some(token) = session.process.env.get(TOKEN).filter(|t| is_token(t)) else { continue };
         // The agent must be on this pane's own terminal: a tmux or ssh inside has another.
         if system.process(pane.root).is_none_or(|root| root.device != session.process.device) { continue }
-        if command.is_some() && frame(session.pid, command.as_ref(), token, now).is_none() {
+        if command.is_some() && frame(session.pid, command.as_ref(), token, now()).is_none() {
             command = None;
         }
-        let before = told.get(&pane.address).filter(|t| t.pid == session.pid && t.started == session.process.started);
         // Nothing to say: it can't come back as it is, and the core doesn't think so.
-        if before.map_or(command.is_none(), |t| t.command == command && (command.is_none() || now < t.at + AGAIN)) { continue }
-        let next = Told { pid: session.pid, started: session.process.started, device: session.process.device, token: token.clone(), command, at: now };
-        if send(&pane.address, &next) {
-            told.insert(pane.address.clone(), next);
+        if told.get(&session.pid).map_or(command.is_none(), |t| t.command == command && (command.is_none() || now() < t.at + AGAIN)) { continue }
+        let mut next = Told { started: session.process.started, device: session.process.device, token: token.clone(), command, at: 0 };
+        if send(session.pid, &mut next) {
+            told.insert(session.pid, next);
         }
     }
 }
@@ -441,6 +447,7 @@ mod unix {
     use super::Process;
     use std::collections::HashMap;
     use std::io::{Error, ErrorKind, Write};
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
     use std::path::PathBuf;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -544,8 +551,9 @@ mod unix {
             .find(|path| std::fs::metadata(path).is_ok_and(|m| device(&m) == Some(wanted)))
     }
 
-    /// A full terminal gets a second to drain. A report cut short is ended with CAN, so it
-    /// can't swallow the agent's own output.
+    /// Starts only on a terminal with nothing waiting, so a report nearly always goes in
+    /// whole. One cut short all the same is ended with CAN, however long that has to wait,
+    /// so it can't swallow the agent's own output.
     pub fn write(pid: u32, started: SystemTime, wanted: (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
         let path = path(wanted).ok_or(ErrorKind::NotFound)?;
         let mut file = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(path)?;
@@ -555,29 +563,34 @@ mod unix {
         if !still || device(&meta) != Some(wanted) || meta.uid() != unsafe { libc::geteuid() } {
             return Err(ErrorKind::PermissionDenied.into());
         }
-        let mut put = |bytes: &[u8]| {
-            let (mut rest, end) = (bytes, Instant::now() + Duration::from_secs(1));
-            while !rest.is_empty() {
-                match file.write(rest) {
-                    Ok(0) => return Err((rest.len(), Error::from(ErrorKind::WriteZero))),
-                    Ok(n) => rest = &rest[n..],
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
-                    Err(e) => return Err((rest.len(), e)),
-                }
+        let mut waiting: libc::c_int = 0;
+        if unsafe { libc::ioctl(file.as_raw_fd(), libc::TIOCOUTQ as _, &mut waiting) } == 0 && waiting > 0 {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        let (mut rest, end) = (bytes, Instant::now() + Duration::from_secs(1));
+        while !rest.is_empty() {
+            let error = match file.write(rest) {
+                Ok(0) => Error::from(ErrorKind::WriteZero),
+                Ok(n) => { rest = &rest[n..]; continue }
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < end => { std::thread::sleep(Duration::from_millis(10)); continue }
+                Err(e) => e,
+            };
+            if rest.len() < bytes.len() {
+                std::thread::spawn(move || {
+                    // Waits for room, or for the terminal to close.
+                    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, libc::O_WRONLY) };
+                    let _ = file.write_all(b"\x18");
+                });
             }
-            Ok(())
-        };
-        put(bytes).map_err(|(left, e)| {
-            if left < bytes.len() {
-                let _ = put(b"\x18");
-            }
-            e
-        })
+            return Err(error);
+        }
+        Ok(())
     }
 }
 
-#[cfg(test)]
+/// Not on Windows, where nothing is reported: its paths look different.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -618,9 +631,9 @@ mod tests {
     impl Fake {
         fn with(mut self, pid: u32, process: Process) -> Self { self.processes.insert(pid, process); self }
         fn set(mut self, change: impl FnOnce(&mut Process)) -> Self { change(self.processes.get_mut(&20).unwrap()); self }
-        fn tend(&self, home: &Path, on: bool, now: u64, told: &mut HashMap<String, Told>) {
+        fn tend(&self, home: &Path, on: bool, now: u64, told: &mut HashMap<u32, Told>) {
             let children = |pid| self.processes.iter().filter(|(_, p)| p.parent == pid).map(|(pid, _)| *pid).collect();
-            tend(&[Pane { address: "t1".into(), root: 10, front: 20 }], on, home, now, &children, self, told);
+            tend(&[Pane { address: "t1".into(), root: 10, front: 20 }], on, home, &|| now, &children, self, told);
         }
         fn once(&self, home: &Path) -> Vec<(Vec<String>, String)> {
             self.tend(home, true, NOW, &mut HashMap::new());
@@ -751,6 +764,15 @@ mod tests {
         let late = |argv: &[&str]| running(argv).set(|p| p.started = SystemTime::now() + Duration::from_secs(60)).once(&home);
         assert!(late(&["claude"]).is_empty() && late(&["copilot"]).is_empty());
         assert!(running(&["copilot"]).once(&home).is_empty());
+        copilot(&home, 20, ID, 1000, true);
+        let lock = home.join(format!(".copilot/session-state/{ID}/inuse.20.lock"));
+        let at = |started| { let mut p = process(1, &[]); p.started = UNIX_EPOCH + started; written(&lock, &p).is_some() };
+        assert!(at(Duration::from_secs(1000)));
+        assert_eq!(at(Duration::from_millis(1000_500)), cfg!(target_os = "linux"), "only Linux rounds start times");
+        assert!(!at(Duration::from_secs(1002)));
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        assert!(running(&["copilot"]).once(&home).is_empty(), "a lock is a file");
     }
 
     #[test]
@@ -763,6 +785,16 @@ mod tests {
         let variable = format!("CLAUDE_CONFIG_DIR={}", dir.display());
         assert_eq!(at(dir.to_str().unwrap()), [command(&["env", &variable, "claude", "--resume", ID])]);
         assert!(at("alternate").is_empty(), "a relative one depends on where it was set");
+
+        // The program that holds the conversation has its own, not its npm wrapper's.
+        let other = home.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        copilot(&home, 21, OTHER, 5000, true);
+        std::fs::rename(home.join(".copilot"), other.join(".copilot")).unwrap();
+        let mut child = process(20, &["copilot"]);
+        child.env.insert("COPILOT_HOME".into(), other.join(".copilot").to_str().unwrap().into());
+        let system = running(&["node", "/bin/copilot"]).set(|p| { p.env.insert("COPILOT_HOME".into(), "/wrong".into()); }).with(21, child);
+        assert_eq!(system.once(&home), [command(&["env", &format!("COPILOT_HOME={}", other.join(".copilot").display()), "copilot", &format!("--resume={OTHER}")])]);
     }
 
     #[test]
@@ -847,14 +879,13 @@ mod tests {
         assert!(told.is_empty());
         let mut system = running(&["claude"]);
         system.tend(&home, true, NOW, &mut told);
-        tend(&[], true, &home, NOW, &|_| vec![], &system, &mut told);
+        tend(&[], true, &home, &|| NOW, &|_| vec![], &system, &mut told);
         assert_eq!(told.len(), 1, "an agent in the background can still be taken back");
         system.processes.remove(&20);
-        tend(&[], true, &home, NOW, &|_| vec![], &system, &mut told);
+        tend(&[], true, &home, &|| NOW, &|_| vec![], &system, &mut told);
         assert!(told.is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_pipe_in_place_of_a_file_does_not_stall() {
         let home = home("pipe");
@@ -865,14 +896,49 @@ mod tests {
     }
 
     #[test]
-    fn a_first_message_is_found_wherever_it_starts() {
-        let home = home("mark");
+    fn only_a_record_of_the_persons_is_a_message() {
+        let home = home("records");
         let path = home.join("log");
-        for before in [0, (64 << 10) - 3, 200_000] {
-            std::fs::write(&path, format!("{}MARK", ".".repeat(before))).unwrap();
-            assert_eq!((has_message(&path, "MARK"), has_message(&path, "MARKS")), (Some(true), Some(false)), "{before}");
+        for (text, expected) in [
+            ("{\"type\": \"user\", \"message\":\"hello\"}\n", true), ("{\"type\":\"mode\"}\n\n{\"message\":1,\"type\":\"user\"}", true),
+            ("{\"type\":\"metadata\",\"source\":{\"type\":\"user\"}}\n", false), ("{\"type\":\"text\",\"text\":\"\\\"type\\\":\\\"user\\\"\"}\n", false),
+            ("{\"type\":\"user\"", false), ("", false),
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(has_message(&path, "user"), Some(expected), "{text}");
         }
-        assert_eq!(has_message(&home.join("missing"), "MARK"), Some(false));
+        assert_eq!(has_message(&home.join("missing"), "user"), Some(false));
+    }
+
+    #[test]
+    fn two_agents_in_one_terminal_are_both_taken_back() {
+        let (home, mut told) = (home("two"), HashMap::new());
+        claude(&home.join(".claude"), 20, ID, true);
+        claude(&home.join(".claude"), 30, OTHER, true);
+        let system = running(&["claude"]).with(30, process(10, &["claude"]));
+        let panes = |front| [Pane { address: "t1".into(), root: 10, front }];
+        for front in [20, 30] { tend(&panes(front), true, &home, &|| NOW, &|_| vec![], &system, &mut told); }
+        system.written.borrow_mut().clear();
+        tend(&panes(30), false, &home, &|| NOW, &|_| vec![], &system, &mut told);
+        let mut cleared: Vec<_> = system.written.borrow().iter().map(|(pid, _, frame)| (*pid, frame.contains(":clear=1:"))).collect();
+        cleared.sort();
+        assert_eq!(cleared, [(20, true), (30, true)]);
+        assert!(told.is_empty());
+    }
+
+    #[test]
+    fn each_report_carries_the_time_it_is_sent() {
+        let (home, mut told) = (home("clock"), HashMap::new());
+        claude(&home.join(".claude"), 20, ID, true);
+        claude(&home.join(".claude"), 30, OTHER, true);
+        let system = running(&["claude"]).with(30, process(10, &["claude"]));
+        // A pass that takes 40 s a step.
+        let clock = std::cell::Cell::new(NOW);
+        let now = || { clock.set(clock.get() + 40); clock.get() };
+        tend(&[20, 30].map(|front| Pane { address: format!("t{front}"), root: 10, front }), true, &home, &now, &|_| vec![], &system, &mut told);
+        let times: Vec<u64> = system.written.borrow().iter().map(|(_, _, f)| f.split(':').find_map(|p| p.strip_prefix("time=")).unwrap().parse().unwrap()).collect();
+        assert_eq!(times, [told[&20].at, told[&30].at]);
+        assert!(times[1] >= times[0] + 80);
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -891,8 +957,8 @@ mod tests {
         let (mut main, mut side) = (0, 0);
         assert_eq!(unsafe { libc::openpty(&mut main, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0);
         let mut main = unsafe { std::fs::File::from_raw_fd(main) };
-        let mut sleep = std::process::Command::new("sleep");
-        sleep.arg("30");
+        let mut sleep = std::process::Command::new("sh");
+        sleep.args(["-c", "sleep 30; :", "", "x"]);
         unsafe { sleep.pre_exec(move || if libc::setsid() < 0 || libc::ioctl(side, libc::TIOCSCTTY as _, 0) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
         let mut child = sleep.spawn().unwrap();
         let pid = child.id();
@@ -903,12 +969,17 @@ mod tests {
             let mut got = [0; 10];
             main.read_exact(&mut got).ok()?;
             let wrong = [Here.write(pid, on.started + Duration::from_secs(9), on.device, b"x"), Here.write(pid, on.started, (on.device.0, on.device.1 + 1), b"x"), Here.write(own, me.started, on.device, b"x")];
-            Some((children(own).contains(&pid), wrote.is_ok(), got, wrong.iter().all(|w| w.is_err())))
+            // Far more than a terminal holds, with nobody reading: it is cut, then ended.
+            let cut = Here.write(pid, on.started, on.device, &[b'y'; 1 << 20]).is_err();
+            let mut last = [0; 4096];
+            let ended = std::iter::from_fn(|| main.read(&mut last).ok().filter(|n| *n > 0).map(|n| last[n - 1])).any(|b| b == 0x18);
+            Some((children(own).contains(&pid), on.argv, wrote.is_ok(), got, wrong.iter().all(|w| w.is_err()), cut && ended))
         })();
         child.kill().unwrap();
         child.wait().unwrap();
         unsafe { libc::close(side) };
-        assert_eq!(tried, Some((true, true, *b"\x1b]7577;x\x1b\\", true)));
+        let argv = ["sh", "-c", "sleep 30; :", "", "x"].map(String::from).to_vec();
+        assert_eq!(tried, Some((true, argv, true, *b"\x1b]7577;x\x1b\\", true, true)));
     }
 
     /// The whole way round, with an agent installed here and a conversation it can resume:
@@ -937,10 +1008,10 @@ mod tests {
         until(&core, "reported", &mut |record| {
             let Some(pane) = pane(&record) else { return false };
             before = pane.front;
-            tend(&[pane], true, &home, crate::model::now_ms() / 1000, &children, &Here, &mut told);
+            tend(&[pane], true, &home, &|| crate::model::now_ms() / 1000, &children, &Here, &mut told);
             !told.is_empty()
         });
-        let (argv, _) = told[&t].command.clone().unwrap();
+        let (argv, _) = told.values().next().unwrap().command.clone().unwrap();
         eprintln!("RESULT reported {argv:?}");
         assert!(argv.len() > 1 && argv.last().unwrap().contains('-'), "a conversation to come back to");
         std::thread::sleep(std::time::Duration::from_secs(1));
@@ -952,8 +1023,8 @@ mod tests {
         // Copilot can start itself again with --yolo written out: the conversation is what counts.
         until(&core, "in the same conversation", &mut |record| {
             let Some(pane) = pane(&record) else { return false };
-            tend(&[pane], true, &home, crate::model::now_ms() / 1000, &children, &Here, &mut again);
-            again.get(&t).and_then(|r| r.command.clone()).is_some_and(|(now, _)| now.last() == argv.last())
+            tend(&[pane], true, &home, &|| crate::model::now_ms() / 1000, &children, &Here, &mut again);
+            again.values().next().and_then(|r| r.command.clone()).is_some_and(|(now, _)| now.last() == argv.last())
         });
         eprintln!("RESULT back in the same conversation, reported again");
         std::thread::sleep(std::time::Duration::from_secs(3));

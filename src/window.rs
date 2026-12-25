@@ -583,8 +583,8 @@ pub struct AppWindow {
     born: RefCell<HashMap<String, Instant>>,
     /// Connection epoch: ignore replies from an old connection.
     core_generation: u64,
-    /// What the core knows about bringing agents back, by terminal. None while a pass runs.
-    agents_told: Option<HashMap<String, crate::resume::Told>>,
+    /// What the core knows about bringing agents back, by process. None while a pass runs.
+    agents_told: Option<HashMap<u32, crate::resume::Told>>,
     agents_told_at: Option<Instant>,
     /// Launch labels keep a terminal list event from placing a pane before its run reply.
     pending_launches: HashSet<String>,
@@ -2617,7 +2617,7 @@ impl AppWindow {
         let (on, home) = (settings::get().restore_agents, mods::home());
         cx.spawn(async move |this, cx| {
             let told = cx.background_executor().spawn(async move {
-                crate::resume::tend(&panes, on, &home, model::now_ms() / 1000, &crate::resume::children, &crate::resume::Here, &mut told);
+                crate::resume::tend(&panes, on, &home, &|| model::now_ms() / 1000, &crate::resume::children, &crate::resume::Here, &mut told);
                 told
             }).await;
             let _ = this.update(cx, |this, _| this.agents_told = Some(told));
