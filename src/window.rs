@@ -2986,8 +2986,9 @@ impl AppWindow {
                 "herdr.seen": "0",
                 "herdr.launch": launch.pane,
             });
+            let env = core.terminal_env(on);
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
-                let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
+                let run = |argv, cwd| core.run(argv, cwd, env.clone(), labels.clone(), on, launch.size, display.clone());
                 match run(argv.to_vec(), cwd.clone()) {
                     // A machine without sh may have PowerShell instead.
                     Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
@@ -9027,6 +9028,44 @@ export default class extends View {
             assert_eq!(request["cols"], cols);
             assert_eq!(request["rows"], rows);
         }
+    }
+
+    #[test]
+    fn a_retried_launch_reads_the_cores_environment_once() {
+        in_own_process("retried_launch_env");
+    }
+
+    #[gpui::test]
+    fn retried_launch_env(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("retried_launch_env") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::hc::with_test_rpc(move |request| {
+            let method = request["method"].as_str().unwrap().to_owned();
+            if !matches!(method.as_str(), "machine.exec" | "terminal.run") { return Some(Ok(json!({}))); }
+            send.send((method.clone(), request["params"].clone())).unwrap();
+            Some(match (method.as_str(), request.pointer("/params/argv/0").and_then(serde_json::Value::as_str), request.pointer("/params/cwd").and_then(serde_json::Value::as_str)) {
+                ("machine.exec", ..) => Ok(json!({"code": 41})),
+                (_, Some("sh"), _) => Err(json!({"message":"sh: not found","data":{"kind":"spawn_failed"}})),
+                (_, _, Some("/deleted")) => Err(json!({"message":"no such folder","data":{"kind":"spawn_failed"}})),
+                _ => Ok(json!({"address":"box/t1"})),
+            })
+        });
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            let mut launch = this.prepare_space("one", None, None, None, None, None, true, window);
+            launch.machine = Some("box".into());
+            launch.argv = Some(vec!["sh".into(), "-c".into(), "true".into()]);
+            launch.cwd = "/deleted".into();
+            launch.follow = true;
+            this.start_launch(launch, "space.new", None, window, cx);
+        });
+        cx.run_until_parked();
+        let seen: Vec<_> = requests.try_iter().collect();
+        assert_eq!(seen.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["machine.exec", "terminal.run", "terminal.run", "terminal.run", "terminal.run"]);
+        for (_, params) in &seen { assert_eq!(params["on"], "box"); }
+        for (_, params) in &seen[1..] { assert_eq!(params["env"]["TMUX"], ""); }
     }
 
     #[test]

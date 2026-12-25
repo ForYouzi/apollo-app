@@ -364,6 +364,9 @@ fn read_hello(stdin: &mut impl Write, stdout: &mut impl BufRead) -> Result<Value
     serde_json::from_str(&line).context("bad hello reply from core")
 }
 
+/// Exits 40, plus 1 when the core's environment has tmux's variables and 2 when it has screen's.
+const MULTIPLEXER_PROBE: &str = r#"n=40; [ -n "$TMUX" ] && n=41; [ -n "$STY" ] && n=$((n+2)); exit $n"#;
+
 impl Core {
     /// Connects to the user's core (starting it if needed) and switches to framed mode.
     pub fn connect() -> Result<Arc<Core>> {
@@ -525,10 +528,35 @@ impl Core {
         }
     }
 
+    /// The variables of a tmux or screen the core was started in. It passes them to every
+    /// terminal, and programs then think they run in one: Claude Code stops showing images.
+    /// `env` can only empty a variable, which some programs still take as set (Helix would
+    /// use tmux's clipboard), so a core without them is left alone.
+    fn inherited_multiplexer(&self, on: Option<&str>) -> &'static [&'static str] {
+        let probe = json!({"argv": ["sh", "-c", MULTIPLEXER_PROBE], "on": on, "timeout": 2});
+        let code = self.call_timeout("machine.exec", probe, Duration::from_secs(3)).ok().and_then(|r| r["code"].as_i64());
+        match code {
+            Some(41) => &["TMUX", "TMUX_PANE"],
+            Some(42) => &["STY"],
+            Some(43) => &["TMUX", "TMUX_PANE", "STY"],
+            _ => &[],
+        }
+    }
+
+    /// What a terminal adds to the environment of the core it starts on. Takes up to 3 s:
+    /// ask once per launch, not per try (control.rs waits for all of it).
+    pub fn terminal_env(&self, on: Option<&str>) -> Value {
+        let mut env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+        for name in self.inherited_multiplexer(on) {
+            env[*name] = "".into();
+        }
+        env
+    }
+
     /// Starts a program in a new core terminal and returns its address (`tN`).
     /// Starts a terminal, here or on another machine (`on`: its name in `hc machine ls`).
-    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
-        let env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+    /// `env` comes from `terminal_env` for the same machine.
+    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, env: Value, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
         let mut params = json!({"argv": argv, "cwd": cwd, "env": env, "labels": labels, "on": on, "keep": true, "display": display});
         // Released cores ignore unknown parameters, including when forwarding to another machine.
         if let Some((cols, rows)) = size {
@@ -877,8 +905,50 @@ mod tests {
             routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()).unwrap()
                 .send(Ok(json!({"address": "t1"}))).unwrap();
         });
-        assert_eq!(core.run(vec![], None, json!({}), None, Some((80, 24)), display).unwrap(), "t1");
+        assert_eq!(core.run(vec![], None, json!({}), json!({}), None, Some((80, 24)), display).unwrap(), "t1");
         peer.join().unwrap();
+    }
+
+    #[test]
+    fn terminals_lose_only_the_multiplexer_their_core_runs_in() {
+        for (reply, emptied) in [
+            (Ok(json!({"code": 40})), &[][..]),
+            (Ok(json!({"code": 41})), &["TMUX", "TMUX_PANE"][..]),
+            (Ok(json!({"code": 42})), &["STY"][..]),
+            (Ok(json!({"code": 43})), &["TMUX", "TMUX_PANE", "STY"][..]),
+            // A shell's own error, a timeout, and a machine without sh say nothing.
+            (Ok(json!({"code": 2})), &[][..]),
+            (Ok(json!({"code": null, "timed_out": true})), &[][..]),
+            (Err(json!({"code": -32000, "message": "spawn_failed"})), &[][..]),
+        ] {
+            let (tx, rx) = mpsc::channel();
+            let answer = reply.clone();
+            let core = with_test_rpc(move |request| {
+                tx.send(request.clone()).unwrap();
+                Some(if request["method"] == "machine.exec" { answer.clone() } else { Ok(json!({"address": "t1"})) })
+            });
+            assert_eq!(core.run(vec![], None, core.terminal_env(Some("box")), json!({}), Some("box"), None, json!({})).unwrap(), "t1");
+            let sent: Vec<Value> = rx.try_iter().collect();
+            assert_eq!(sent.iter().map(|r| (&r["method"], &r["params"]["on"])).collect::<Vec<_>>(),
+                [(&json!("machine.exec"), &json!("box")), (&json!("terminal.run"), &json!("box"))]);
+            for name in ["TMUX", "TMUX_PANE", "STY"] {
+                let expected = emptied.contains(&name).then(|| json!(""));
+                assert_eq!(sent[1]["params"]["env"].get(name), expected.as_ref(), "{name} after {reply:?}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_multiplexer_probe_reads_tmux_and_screen() {
+        for (vars, code) in [
+            (&[][..], 40), (&[("TMUX", "")][..], 40), (&[("TMUX_PANE", "%0")][..], 40),
+            (&[("TMUX", "/tmp/a b,1,0")][..], 41), (&[("STY", "1.x")][..], 42), (&[("TMUX", "x"), ("STY", "1.x")][..], 43),
+        ] {
+            let mut sh = std::process::Command::new("sh");
+            sh.args(["-c", MULTIPLEXER_PROBE]).env_remove("TMUX").env_remove("TMUX_PANE").env_remove("STY").envs(vars.iter().copied());
+            assert_eq!(sh.status().unwrap().code(), Some(code), "{vars:?}");
+        }
     }
 
     #[test]
