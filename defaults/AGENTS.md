@@ -144,10 +144,13 @@ the highlighted line shows where it will land.
   same address. Programs that provide resume instructions (OSC 7577) start
   again there; other panes get a fresh shell. Splits and mod panes stay.
   On macOS and Linux the app provides them for Claude Code and Copilot in its
-  local terminals, so they come back in the same conversation, with the options
-  they were started with but not a first message; one without messages starts
-  new. This needs herdr-core 0.1.23 and a terminal opened on it, and the window
-  open while the agent runs. `"restore_agents": false` in settings.json turns it off.
+  local terminals, so they come back in the same conversation. They come back with
+  the options they were started with, never with a first message; one without
+  messages starts new. With an option the app doesn't know, or one that only makes
+  sense once (`--print`), the pane gets a shell instead: `src/resume.rs` lists the
+  known ones. This needs herdr-core 0.1.23, a terminal opened on it, and the window
+  open while the agent runs. `"restore_agents": false` in settings.json turns it off
+  and takes back what this window reported.
   An exited or killed terminal is closed, not restarted.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
 - Every terminal is a core terminal. Apollo labels the ones it starts with
