@@ -543,13 +543,20 @@ impl Core {
         }
     }
 
-    /// Starts a program in a new core terminal and returns its address (`tN`).
-    /// Starts a terminal, here or on another machine (`on`: its name in `hc machine ls`).
-    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
+    /// What a terminal adds to the environment of the core it starts on. Takes up to 3 s:
+    /// ask once per launch, not per try (control.rs waits for all of it).
+    pub fn terminal_env(&self, on: Option<&str>) -> Value {
         let mut env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
         for name in self.inherited_multiplexer(on) {
             env[*name] = "".into();
         }
+        env
+    }
+
+    /// Starts a program in a new core terminal and returns its address (`tN`).
+    /// Starts a terminal, here or on another machine (`on`: its name in `hc machine ls`).
+    /// `env` comes from `terminal_env` for the same machine.
+    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, env: Value, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
         let mut params = json!({"argv": argv, "cwd": cwd, "env": env, "labels": labels, "on": on, "keep": true, "display": display});
         // Released cores ignore unknown parameters, including when forwarding to another machine.
         if let Some((cols, rows)) = size {
@@ -890,18 +897,15 @@ mod tests {
         let display = json!({"fg": "#25272c", "bg": "#ffffff", "cursor": "#25272c", "cell": [9, 18]});
         let expected = display.clone();
         let peer = std::thread::spawn(move || {
-            let next = || serde_json::from_slice::<Value>(&frames.recv().unwrap()[HEADER..]).unwrap();
-            let probe = next();
-            assert_eq!(probe["method"], "machine.exec");
-            routes.lock().unwrap().replies.remove(&probe["id"].as_u64().unwrap()).unwrap().send(Ok(json!({"code": 40}))).unwrap();
-            let request = next();
+            let frame = frames.recv().unwrap();
+            let request: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
             assert_eq!(request["method"], "terminal.run");
             assert_eq!(request["params"]["size"], json!({"cols": 80, "rows": 24}));
             assert_eq!(request["params"]["display"], expected);
             routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()).unwrap()
                 .send(Ok(json!({"address": "t1"}))).unwrap();
         });
-        assert_eq!(core.run(vec![], None, json!({}), None, Some((80, 24)), display).unwrap(), "t1");
+        assert_eq!(core.run(vec![], None, json!({}), json!({}), None, Some((80, 24)), display).unwrap(), "t1");
         peer.join().unwrap();
     }
 
@@ -923,7 +927,7 @@ mod tests {
                 tx.send(request.clone()).unwrap();
                 Some(if request["method"] == "machine.exec" { answer.clone() } else { Ok(json!({"address": "t1"})) })
             });
-            assert_eq!(core.run(vec![], None, json!({}), Some("box"), None, json!({})).unwrap(), "t1");
+            assert_eq!(core.run(vec![], None, core.terminal_env(Some("box")), json!({}), Some("box"), None, json!({})).unwrap(), "t1");
             let sent: Vec<Value> = rx.try_iter().collect();
             assert_eq!(sent.iter().map(|r| (&r["method"], &r["params"]["on"])).collect::<Vec<_>>(),
                 [(&json!("machine.exec"), &json!("box")), (&json!("terminal.run"), &json!("box"))]);
