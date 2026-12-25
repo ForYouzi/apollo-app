@@ -16,7 +16,7 @@
 use base64::Engine as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -25,7 +25,8 @@ const TOKEN: &str = "OSC7577_TOKEN";
 /// What the core reads at most, prefix and terminator included.
 const LONGEST: usize = 8192;
 const MOST_ARGS: usize = 64;
-/// A report is sent again after this long: the agent's own output can garble one.
+/// A report, or its withdrawal, is sent again after this long: the agent's own output can
+/// garble one.
 const AGAIN: u64 = 600;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,20 +59,30 @@ pub struct Process {
 pub trait System {
     fn process(&self, pid: u32) -> Option<Process>;
     fn cwd(&self, pid: u32) -> Option<String>;
+    /// The processes on a terminal device.
+    fn on(&self, device: (u32, u32)) -> Vec<u32>;
     /// Writes to the terminal `pid` is on, if it is still the process that started then.
     fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()>;
 }
 
-/// What the core was told to start again for a process, by its id. `command` None: nothing
-/// any more. Of a terminal's agents only the one in front has a command: the core would
-/// choose among several by its own rules (one that started another goes first).
-pub struct Told {
+/// What the core was told to start again for a process. `command` None: nothing any more.
+struct Report {
     address: String,
     started: SystemTime,
     device: (u32, u32),
     token: String,
     command: Option<(Vec<String>, String)>,
     at: u64,
+}
+
+/// What this window knows the core was told, by process. Of a terminal's agents only the one
+/// in front may have a command: the core would choose among several by its own rules (one
+/// that started another goes first).
+#[derive(Default)]
+pub struct Told {
+    reports: HashMap<u32, Report>,
+    /// Terminals whose other agents were looked for: an earlier window can have told of them.
+    seen: HashSet<String>,
 }
 
 /// The listed terminal, if it is one the app may report for.
@@ -317,7 +328,7 @@ fn copilot_session(holders: Vec<(u32, Process)>, home: &Path) -> Option<(Session
 }
 
 /// The conversation in front, and how to start it again (None: it can't come back as it is).
-fn conversation(pane: &Pane, children: &dyn Fn(u32) -> Vec<u32>, home: &Path, system: &dyn System) -> Option<(Session, Option<(Vec<String>, String)>)> {
+fn conversation(pane: &Pane, home: &Path, system: &dyn System) -> Option<(Session, Option<(Vec<String>, String)>)> {
     let front = system.process(pane.front)?;
     let (agent, at) = program(&front.argv)?;
     let (name, session, moved) = match agent {
@@ -327,9 +338,10 @@ fn conversation(pane: &Pane, children: &dyn Fn(u32) -> Vec<u32>, home: &Path, sy
         }
         Agent::Copilot => {
             // Only an npm wrapper's own program: a native Copilot's children are its helpers.
+            let device = front.device;
             let mut holders = vec![(pane.front, front)];
             if at > 0 {
-                holders.extend(children(pane.front).into_iter().filter_map(|pid| Some((pid, system.process(pid)?))).filter(|(_, p)| p.parent == pane.front && matches!(program(&p.argv), Some((Agent::Copilot, 0)))));
+                holders.extend(system.on(device).into_iter().filter_map(|pid| Some((pid, system.process(pid)?))).filter(|(_, p)| p.parent == pane.front && matches!(program(&p.argv), Some((Agent::Copilot, 0)))));
             }
             let (session, moved) = copilot_session(holders, home)?;
             ("copilot", session, moved)
@@ -370,50 +382,69 @@ fn frame(pid: u32, command: Option<&(Vec<String>, String)>, token: &str, now: u6
     (frame.len() <= LONGEST).then_some(frame)
 }
 
+/// A command an earlier window may have reported: it matches none.
+fn unknown() -> Option<(Vec<String>, String)> {
+    Some((vec![], String::new()))
+}
+
 /// Tells the core about every pane whose conversation, options or folder changed since
 /// `told`; with `on` false (`restore_agents`), takes back what it was told. Off the UI thread.
 /// `now`, in seconds, is asked for each report: the core takes none older than a minute.
-pub fn tend(panes: &[Pane], on: bool, home: &Path, now: &dyn Fn() -> u64, children: &dyn Fn(u32) -> Vec<u32>, system: &dyn System, told: &mut HashMap<u32, Told>) {
+pub fn tend(panes: &[Pane], on: bool, home: &Path, now: &dyn Fn() -> u64, system: &dyn System, told: &mut Told) {
+    let Told { reports, seen } = told;
     // An agent put in the background still has its command; one that is gone has none.
-    told.retain(|pid, t| system.process(*pid).is_some_and(|p| p.started == t.started));
-    let send = |pid: u32, t: &mut Told| {
-        t.at = now();
-        let Some(frame) = frame(pid, t.command.as_ref(), &t.token, t.at) else { return false };
-        system.write(pid, t.started, t.device, &frame).inspect_err(|e| tracing::warn!("cannot report how to resume agent {pid}: {e}")).is_ok()
+    reports.retain(|pid, r| system.process(*pid).is_some_and(|p| p.started == r.started));
+    let send = |pid: u32, r: &mut Report| {
+        r.at = now();
+        let Some(frame) = frame(pid, r.command.as_ref(), &r.token, r.at) else { return false };
+        system.write(pid, r.started, r.device, &frame).inspect_err(|e| tracing::warn!("cannot report how to resume agent {pid}: {e}")).is_ok()
     };
-    if !on {
-        told.retain(|pid, t| {
-            t.command = None;
-            !send(*pid, t)
-        });
-        return;
-    }
-    // Takes back a terminal's other reports. One that can't be written now is tried again.
-    let withdraw = |told: &mut HashMap<u32, Told>, address: &str, other: &dyn Fn(u32) -> bool| {
-        for (pid, t) in told.iter_mut().filter(|(pid, t)| t.address == address && other(**pid)) {
-            if let Some(command) = t.command.take()
-                && !send(*pid, t)
+    // Takes commands back. False: one can't be written now, so the core still has it.
+    let withdraw = |reports: &mut HashMap<u32, Report>, which: &dyn Fn(u32, &Report) -> bool| {
+        let mut all = true;
+        for (pid, r) in reports.iter_mut().filter(|(pid, r)| which(**pid, r)) {
+            if let Some(command) = r.command.take()
+                && !send(*pid, r)
             {
-                t.command = Some(command);
+                r.command = Some(command);
+                all = false;
+            } else if r.command.is_none() && now() >= r.at + AGAIN {
+                send(*pid, r);
             }
         }
+        all
     };
+    if !on {
+        withdraw(reports, &|_, _| true);
+        return;
+    }
     for pane in panes {
+        let Some((root, front)) = system.process(pane.root).zip(system.process(pane.front)) else { continue };
+        if seen.insert(pane.address.clone()) {
+            for pid in system.on(root.device) {
+                let Some(p) = system.process(pid).filter(|p| program(&p.argv).is_some()) else { continue };
+                let Some(token) = p.env.get(TOKEN).filter(|t| is_token(t)).cloned() else { continue };
+                reports.entry(pid).or_insert_with(|| Report { address: pane.address.clone(), started: p.started, device: p.device, token, command: unknown(), at: 0 });
+            }
+        }
         // Before anything can fail: whatever is in front now, no other agent may come instead.
-        withdraw(told, &pane.address, &|pid| pid != pane.front && system.process(pid).is_none_or(|p| p.parent != pane.front));
-        let Some((session, mut command)) = conversation(pane, children, home, system) else { continue };
-        withdraw(told, &pane.address, &|pid| pid != session.pid);
+        // The program behind an npm wrapper is the one in front.
+        let wraps = matches!(program(&front.argv), Some((Agent::Copilot, at)) if at > 0);
+        let shown = |pid: u32| pid == pane.front || (wraps && system.process(pid).is_some_and(|p| p.parent == pane.front));
+        if !withdraw(reports, &|pid, r| r.address == pane.address && !shown(pid)) { continue }
+        let Some((session, mut command)) = conversation(pane, home, system) else { continue };
+        if !withdraw(reports, &|pid, r| r.address == pane.address && pid != session.pid) { continue }
         let Some(token) = session.process.env.get(TOKEN).filter(|t| is_token(t)) else { continue };
         // The agent must be on this pane's own terminal: a tmux or ssh inside has another.
-        if system.process(pane.root).is_none_or(|root| root.device != session.process.device) { continue }
+        if root.device != session.process.device { continue }
         if command.is_some() && frame(session.pid, command.as_ref(), token, now()).is_none() {
             command = None;
         }
         // Nothing to say: the core has it, or never had it and it can't come back as it is.
-        if told.get(&session.pid).map_or(command.is_none(), |t| t.command == command && (command.is_none() || now() < t.at + AGAIN)) { continue }
-        let mut next = Told { address: pane.address.clone(), started: session.process.started, device: session.process.device, token: token.clone(), command, at: 0 };
+        if reports.get(&session.pid).map_or(command.is_none(), |r| r.command == command && (command.is_none() || now() < r.at + AGAIN)) { continue }
+        let mut next = Report { address: pane.address.clone(), started: session.process.started, device: session.process.device, token: token.clone(), command, at: 0 };
         if send(session.pid, &mut next) {
-            told.insert(session.pid, next);
+            reports.insert(session.pid, next);
         }
     }
 }
@@ -428,6 +459,9 @@ impl System for Here {
     fn cwd(&self, pid: u32) -> Option<String> {
         crate::process_cwd::read(pid.into())?.into_os_string().into_string().ok()
     }
+    fn on(&self, device: (u32, u32)) -> Vec<u32> {
+        unix::on(device)
+    }
     fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
         unix::write(pid, started, device, bytes)
     }
@@ -438,27 +472,8 @@ impl System for Here {
 impl System for Here {
     fn process(&self, _: u32) -> Option<Process> { None }
     fn cwd(&self, _: u32) -> Option<String> { None }
+    fn on(&self, _: (u32, u32)) -> Vec<u32> { vec![] }
     fn write(&self, _: u32, _: SystemTime, _: (u32, u32), _: &[u8]) -> std::io::Result<()> { Err(std::io::ErrorKind::Unsupported.into()) }
-}
-
-/// The processes `pid` started.
-#[cfg(target_os = "linux")]
-pub fn children(pid: u32) -> Vec<u32> {
-    std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).filter(|p| unix::stat(*p).is_some_and(|s| s.0 == pid)).collect()
-}
-
-#[cfg(target_os = "macos")]
-pub fn children(pid: u32) -> Vec<u32> {
-    let Ok(pid) = i32::try_from(pid) else { return vec![] };
-    let mut pids = [0i32; 256];
-    let size = std::mem::size_of_val(&pids) as i32;
-    let count = unsafe { libc::proc_listchildpids(pid, pids.as_mut_ptr().cast(), size) };
-    pids[..usize::try_from(count).unwrap_or(0).min(pids.len())].iter().filter_map(|p| u32::try_from(*p).ok()).filter(|p| *p > 0).collect()
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub fn children(_: u32) -> Vec<u32> {
-    vec![]
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -556,6 +571,21 @@ mod unix {
         (((device >> 24) & 0xff) as u32, (device & 0xff_ffff) as u32)
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn on(device: (u32, u32)) -> Vec<u32> {
+        std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).filter(|pid| stat(*pid).is_some_and(|s| s.1 == device)).collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn on((major, minor): (u32, u32)) -> Vec<u32> {
+        const PROC_TTY_ONLY: u32 = 3;
+        let mut pids = vec![0i32; 4096];
+        let size = std::mem::size_of_val(pids.as_slice());
+        let read = unsafe { libc::proc_listpids(PROC_TTY_ONLY, (major << 24) | minor, pids.as_mut_ptr().cast(), size as i32) };
+        pids.truncate(usize::try_from(read).unwrap_or(0) / size_of::<i32>());
+        pids.into_iter().filter_map(|pid| u32::try_from(pid).ok()).filter(|pid| *pid > 0).collect()
+    }
+
     fn device(meta: &std::fs::Metadata) -> Option<(u32, u32)> {
         #[cfg(target_os = "macos")]
         let own = split(meta.rdev() as i32);
@@ -626,14 +656,20 @@ mod tests {
     struct Fake {
         processes: HashMap<u32, Process>,
         written: RefCell<Vec<(u32, (u32, u32), String)>>,
-        fails: bool,
+        /// Processes whose terminal is full.
+        full: Vec<u32>,
     }
 
     impl System for Fake {
         fn process(&self, pid: u32) -> Option<Process> { self.processes.get(&pid).cloned() }
         fn cwd(&self, _: u32) -> Option<String> { Some("/work".into()) }
+        fn on(&self, device: (u32, u32)) -> Vec<u32> {
+            let mut pids: Vec<u32> = self.processes.iter().filter(|(_, p)| p.device == device).map(|(pid, _)| *pid).collect();
+            pids.sort();
+            pids
+        }
         fn write(&self, pid: u32, _: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
-            if self.fails { return Err(std::io::ErrorKind::WouldBlock.into()); }
+            if self.full.contains(&pid) { return Err(std::io::ErrorKind::WouldBlock.into()); }
             self.written.borrow_mut().push((pid, device, String::from_utf8(bytes.into()).unwrap()));
             Ok(())
         }
@@ -644,18 +680,17 @@ mod tests {
     }
 
     fn running(argv: &[&str]) -> Fake {
-        Fake { processes: HashMap::from([(10, process(1, &["-zsh"])), (20, process(10, argv))]), written: RefCell::default(), fails: false }
+        Fake { processes: HashMap::from([(10, process(1, &["-zsh"])), (20, process(10, argv))]), written: RefCell::default(), full: vec![] }
     }
 
     impl Fake {
         fn with(mut self, pid: u32, process: Process) -> Self { self.processes.insert(pid, process); self }
         fn set(mut self, change: impl FnOnce(&mut Process)) -> Self { change(self.processes.get_mut(&20).unwrap()); self }
-        fn tend(&self, home: &Path, on: bool, now: u64, told: &mut HashMap<u32, Told>) {
-            let children = |pid| self.processes.iter().filter(|(_, p)| p.parent == pid).map(|(pid, _)| *pid).collect();
-            tend(&[Pane { address: "t1".into(), root: 10, front: 20 }], on, home, &|| now, &children, self, told);
+        fn tend(&self, home: &Path, on: bool, now: u64, told: &mut Told) {
+            tend(&[Pane { address: "t1".into(), root: 10, front: 20 }], on, home, &|| now, self, told);
         }
         fn once(&self, home: &Path) -> Vec<(Vec<String>, String)> {
-            self.tend(home, true, NOW, &mut HashMap::new());
+            self.tend(home, true, NOW, &mut open_window());
             self.sent()
         }
         /// What the core would start: each report's command and folder. Empty: a clear.
@@ -672,6 +707,11 @@ mod tests {
                 (field("argv=").split(',').map(decode).collect(), decode(&field("cwd=")))
             }).collect()
         }
+    }
+
+    /// A window that has looked at its terminals already: it knows what the core was told.
+    fn open_window() -> Told {
+        Told { seen: ["t1", "t2", "t20", "t30"].map(String::from).into(), ..Told::default() }
     }
 
     fn command(argv: &[&str]) -> (Vec<String>, String) {
@@ -726,7 +766,7 @@ mod tests {
 
     #[test]
     fn a_change_is_reported_and_an_unchanged_pane_only_now_and_then() {
-        let (home, mut told) = (home("change"), HashMap::new());
+        let (home, mut told) = (home("change"), open_window());
         let dir = home.join(".claude");
         claude(&dir, 20, ID, true);
         let system = running(&["claude"]);
@@ -764,7 +804,7 @@ mod tests {
         let resume = format!("--resume={ID}");
         let child = || process(20, &["/lib/copilot", "--yolo", "--allow-tool", "write", "shell(git:*)", "-i", "do it"]);
         let system = running(&["node", "/opt/homebrew/bin/copilot", "--yolo"]).with(21, child());
-        system.tend(&home, true, NOW, &mut HashMap::new());
+        system.tend(&home, true, NOW, &mut open_window());
         assert_eq!(system.written.borrow()[0].0, 21, "the process that holds the conversation owns the report");
         assert_eq!(system.sent(), [command(&["copilot", "--yolo", "--allow-tool", "write", "shell(git:*)", &resume])]);
         let mut tokenless = child();
@@ -826,7 +866,7 @@ mod tests {
         for argv in [&["claude", "--new-option"][..], &["claude", "--new-option=x"], &["claude", "--print"], &["claude", "--model"], &["claude", "--append-system-prompt", "two\nlines"], &["claude", "--append-system-prompt", &long], &many] {
             assert!(running(argv).once(&home).is_empty(), "{:?}", &argv[..2]);
         }
-        let mut told = HashMap::new();
+        let mut told = open_window();
         let system = running(&["claude"]);
         system.tend(&home, true, NOW, &mut told);
         let system = Fake { written: RefCell::default(), ..system.set(|p| p.argv.push("--new-option".into())) };
@@ -876,7 +916,7 @@ mod tests {
 
     #[test]
     fn turning_it_off_takes_back_what_was_told_even_when_the_session_is_gone() {
-        let (home, mut told) = (home("off"), HashMap::new());
+        let (home, mut told) = (home("off"), open_window());
         claude(&home.join(".claude"), 20, ID, true);
         let system = running(&["claude"]);
         system.tend(&home, false, NOW, &mut told);
@@ -892,17 +932,17 @@ mod tests {
 
     #[test]
     fn a_failed_write_is_tried_again_and_only_a_gone_agent_is_forgotten() {
-        let (home, mut told) = (home("retry"), HashMap::new());
+        let (home, mut told) = (home("retry"), open_window());
         claude(&home.join(".claude"), 20, ID, true);
-        Fake { fails: true, ..running(&["claude"]) }.tend(&home, true, NOW, &mut told);
-        assert!(told.is_empty());
+        Fake { full: vec![20], ..running(&["claude"]) }.tend(&home, true, NOW, &mut told);
+        assert!(told.reports.is_empty());
         let mut system = running(&["claude"]);
         system.tend(&home, true, NOW, &mut told);
-        tend(&[], true, &home, &|| NOW, &|_| vec![], &system, &mut told);
-        assert_eq!(told.len(), 1, "an agent in the background can still be taken back");
+        tend(&[], true, &home, &|| NOW, &system, &mut told);
+        assert_eq!(told.reports.len(), 1, "an agent in the background can still be taken back");
         system.processes.remove(&20);
-        tend(&[], true, &home, &|| NOW, &|_| vec![], &system, &mut told);
-        assert!(told.is_empty());
+        tend(&[], true, &home, &|| NOW, &system, &mut told);
+        assert!(told.reports.is_empty());
     }
 
     #[test]
@@ -934,21 +974,20 @@ mod tests {
         system.written.borrow_mut().drain(..).map(|(pid, _, frame)| (pid, !frame.contains(":clear=1:"))).collect()
     }
 
-    fn show(system: &Fake, home: &Path, address: &str, front: u32, told: &mut HashMap<u32, Told>) {
-        let children = |pid| system.processes.iter().filter(|(_, p)| p.parent == pid).map(|(pid, _)| *pid).collect();
-        tend(&[Pane { address: address.into(), root: 10, front }], true, home, &|| NOW, &children, system, told);
-        let live = told.values().filter(|t| t.address == address && t.command.is_some()).count();
-        assert!(live <= 1, "the core never has to choose");
+    fn show(system: &Fake, home: &Path, address: &str, front: u32, told: &mut Told) {
+        tend(&[Pane { address: address.into(), root: 10, front }], true, home, &|| NOW, system, told);
+        let live: Vec<_> = told.reports.values().filter(|r| r.address == address).filter_map(|r| r.command.as_ref()).collect();
+        assert!(live.len() <= 1 || live.iter().all(|c| **c == unknown().unwrap()), "the core never has to choose");
     }
 
     #[test]
     fn only_the_agent_in_front_can_come_back() {
-        let (home, mut told) = (home("front"), HashMap::new());
+        let home = home("front");
         claude(&home.join(".claude"), 20, ID, true);
         claude(&home.join(".claude"), 30, OTHER, true);
         // 30 beside 20, then started by it: the core would put 20 first.
         for parent in [10, 20] {
-            told.clear();
+            let mut told = open_window();
             let system = running(&["claude"]).with(30, process(parent, &["claude"]));
             for front in [20, 30, 30, 20, 20] { show(&system, &home, "t1", front, &mut told); }
             assert_eq!(log(&system), [(20, true), (20, false), (30, true), (30, false), (20, true)], "parent {parent}");
@@ -971,7 +1010,7 @@ mod tests {
             ("another terminal", |p| p.device = (16, 9)),
         ];
         for (what, change) in changes {
-            let mut told = HashMap::new();
+            let mut told = open_window();
             let mut other = process(10, &["claude"]);
             change(&mut other);
             let system = running(&["claude"]).with(30, other);
@@ -984,11 +1023,11 @@ mod tests {
 
     #[test]
     fn a_session_that_cannot_be_read_for_a_moment_keeps_its_report() {
-        let (home, mut told) = (home("moment"), HashMap::new());
+        let home = home("moment");
         claude(&home.join(".claude"), 20, ID, true);
         copilot(&home, 21, ID, 2000, true);
         for system in [running(&["claude"]), running(&["node", "/bin/copilot"]).with(21, process(20, &["copilot"]))] {
-            told.clear();
+            let mut told = open_window();
             show(&system, &home, "t1", 20, &mut told);
             let away = home.join("away");
             for name in [".claude", ".copilot"] { std::fs::rename(home.join(name), away.with_extension(&name[1..])).unwrap(); }
@@ -1001,20 +1040,93 @@ mod tests {
 
     #[test]
     fn a_withdrawal_that_fails_is_tried_again() {
-        let (home, mut told) = (home("withdraw"), HashMap::new());
+        let (home, mut told) = (home("withdraw"), open_window());
         claude(&home.join(".claude"), 20, ID, true);
         let mut system = running(&["claude"]).with(30, process(10, &["claude", "--new-option"]));
         show(&system, &home, "t1", 20, &mut told);
-        system.fails = true;
+        system.full = vec![20];
         show(&system, &home, "t1", 30, &mut told);
-        system.fails = false;
+        system.full.clear();
         show(&system, &home, "t1", 30, &mut told);
         assert_eq!(log(&system), [(20, true), (20, false)]);
     }
 
     #[test]
+    fn a_withdrawal_is_said_again_now_and_then() {
+        let (home, mut told) = (home("heal"), open_window());
+        claude(&home.join(".claude"), 20, ID, true);
+        let system = running(&["claude"]);
+        system.tend(&home, true, NOW, &mut told);
+        for now in [NOW + 1, NOW + 2, NOW + AGAIN, NOW + AGAIN + 1, NOW + AGAIN + 2] { system.tend(&home, false, now, &mut told); }
+        assert_eq!(log(&system), [(20, true), (20, false), (20, false)]);
+    }
+
+    #[test]
+    fn a_new_command_waits_until_the_old_one_is_gone() {
+        let (home, mut told) = (home("waits"), open_window());
+        claude(&home.join(".claude"), 20, ID, true);
+        claude(&home.join(".claude"), 30, OTHER, true);
+        let mut system = running(&["claude"]).with(30, process(20, &["claude"]));
+        show(&system, &home, "t1", 20, &mut told);
+        log(&system);
+        system.full = vec![20];
+        show(&system, &home, "t1", 30, &mut told);
+        assert_eq!(log(&system), [], "30 can be written, but 20 still has the core's word");
+        system.full.clear();
+        show(&system, &home, "t1", 30, &mut told);
+        assert_eq!(log(&system), [(20, false), (30, true)]);
+    }
+
+    #[test]
+    fn turning_it_off_and_on_with_a_full_terminal_forgets_nothing() {
+        let (home, mut told) = (home("again"), open_window());
+        claude(&home.join(".claude"), 20, ID, true);
+        claude(&home.join(".claude"), 30, OTHER, true);
+        let mut system = running(&["claude"]).with(30, process(10, &["claude"]));
+        show(&system, &home, "t1", 20, &mut told);
+        system.full = vec![20];
+        system.tend(&home, false, NOW, &mut told);
+        show(&system, &home, "t1", 30, &mut told);
+        system.full.clear();
+        show(&system, &home, "t1", 30, &mut told);
+        assert_eq!(log(&system), [(20, true), (20, false), (30, true)]);
+    }
+
+    #[test]
+    fn an_agent_it_started_does_not_stand_in_for_one_that_cannot_be_told_about() {
+        let (home, mut told) = (home("child"), open_window());
+        claude(&home.join(".claude"), 30, OTHER, true);
+        let system = running(&["claude"]).with(30, process(20, &["claude"]));
+        show(&system, &home, "t1", 30, &mut told);
+        show(&system, &home, "t1", 20, &mut told);
+        assert_eq!(log(&system), [(30, true), (30, false)], "20 has no session; only an npm wrapper is its child");
+    }
+
+    #[test]
+    fn a_new_window_takes_back_what_an_earlier_one_told() {
+        let home = home("reopened");
+        claude(&home.join(".claude"), 20, ID, true);
+        claude(&home.join(".claude"), 30, OTHER, true);
+        let mut elsewhere = process(1, &["claude"]);
+        elsewhere.device = (16, 9);
+        let mut system = running(&["claude"]).with(30, process(20, &["claude"])).with(40, elsewhere).with(50, process(10, &["vim"]));
+        show(&system, &home, "t1", 20, &mut Told::default());
+        assert_eq!(log(&system), [(30, false), (20, true)]);
+        // 30 is in front when the next window opens.
+        let mut told = Told::default();
+        system.full = vec![20];
+        show(&system, &home, "t1", 30, &mut told);
+        assert_eq!(log(&system), [], "not before 20's is gone");
+        system.full.clear();
+        for _ in 0..2 { show(&system, &home, "t1", 30, &mut told); }
+        assert_eq!(log(&system), [(20, false), (30, true)]);
+        system.tend(&home, false, NOW, &mut Told::default());
+        assert_eq!(log(&system), [], "one started turned off says nothing");
+    }
+
+    #[test]
     fn two_locks_as_new_as_each_other_are_not_a_guess() {
-        let (home, mut told) = (home("tie"), HashMap::new());
+        let (home, mut told) = (home("tie"), open_window());
         copilot(&home, 20, OTHER, 2000, true);
         let system = running(&["copilot"]);
         system.tend(&home, true, NOW, &mut told);
@@ -1030,7 +1142,7 @@ mod tests {
         let mut wrapper = process(10, &["node", "/bin/copilot"]);
         wrapper.env.clear();
         let system = running(&["copilot"]).with(20, wrapper).with(21, process(20, &["copilot"]));
-        let mut told = HashMap::new();
+        let mut told = open_window();
         copilot(&home, 21, ID, 3000, true);
         show(&system, &home, "t1", 20, &mut told);
         copilot(&home, 20, OTHER, 3000, true);
@@ -1040,16 +1152,16 @@ mod tests {
 
     #[test]
     fn each_report_carries_the_time_it_is_sent() {
-        let (home, mut told) = (home("clock"), HashMap::new());
+        let (home, mut told) = (home("clock"), open_window());
         claude(&home.join(".claude"), 20, ID, true);
         claude(&home.join(".claude"), 30, OTHER, true);
         let system = running(&["claude"]).with(30, process(10, &["claude"]));
         // A pass that takes 40 s a step.
         let clock = std::cell::Cell::new(NOW);
         let now = || { clock.set(clock.get() + 40); clock.get() };
-        tend(&[20, 30].map(|front| Pane { address: format!("t{front}"), root: 10, front }), true, &home, &now, &|_| vec![], &system, &mut told);
+        tend(&[20, 30].map(|front| Pane { address: format!("t{front}"), root: 10, front }), true, &home, &now, &system, &mut told);
         let times: Vec<u64> = system.written.borrow().iter().map(|(_, _, f)| f.split(':').find_map(|p| p.strip_prefix("time=")).unwrap().parse().unwrap()).collect();
-        assert_eq!(times, [told[&20].at, told[&30].at]);
+        assert_eq!(times, [told.reports[&20].at, told.reports[&30].at]);
         assert!(times[1] >= times[0] + 80);
     }
 
@@ -1085,7 +1197,7 @@ mod tests {
             let cut = Here.write(pid, on.started, on.device, &[b'y'; 1 << 20]).is_err();
             let mut last = [0; 4096];
             let ended = std::iter::from_fn(|| main.read(&mut last).ok().filter(|n| *n > 0).map(|n| last[n - 1])).any(|b| b == 0x18);
-            Some((children(own).contains(&pid), on.argv, wrote.is_ok(), got, wrong.iter().all(|w| w.is_err()), cut && ended))
+            Some((Here.on(on.device).contains(&pid) && !Here.on((on.device.0, on.device.1 + 1)).contains(&pid), on.argv, wrote.is_ok(), got, wrong.iter().all(|w| w.is_err()), cut && ended))
         })();
         child.kill().unwrap();
         child.wait().unwrap();
@@ -1115,15 +1227,17 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(300));
             }
         };
-        let (mut told, home) = (HashMap::new(), crate::mods::home());
+        let (mut told, home) = (Told::default(), crate::mods::home());
+        // Beside it can be an npm wrapper that was told nothing.
+        let live = |told: &Told| told.reports.values().filter_map(|r| r.command.clone()).map(|(argv, _)| argv).find(|argv| !argv.is_empty());
         let mut before = 0;
         until(&core, "reported", &mut |record| {
             let Some(pane) = pane(&record) else { return false };
             before = pane.front;
-            tend(&[pane], true, &home, &|| crate::model::now_ms() / 1000, &children, &Here, &mut told);
-            !told.is_empty()
+            tend(&[pane], true, &home, &|| crate::model::now_ms() / 1000, &Here, &mut told);
+            live(&told).is_some_and(|argv| argv.len() > 1)
         });
-        let (argv, _) = told.values().next().unwrap().command.clone().unwrap();
+        let argv = live(&told).unwrap();
         eprintln!("RESULT reported {argv:?}");
         assert!(argv.len() > 1 && argv.last().unwrap().contains('-'), "a conversation to come back to");
         std::thread::sleep(std::time::Duration::from_secs(1));
@@ -1131,12 +1245,12 @@ mod tests {
             unsafe { libc::kill(holder["pid"].as_i64().unwrap() as i32, libc::SIGKILL) };
         }
         until(&core, "back", &mut |record| pane(&record).is_some_and(|p| p.front != before));
-        let mut again = HashMap::new();
+        let mut again = Told::default();
         // Copilot can start itself again with --yolo written out: the conversation is what counts.
         until(&core, "in the same conversation", &mut |record| {
             let Some(pane) = pane(&record) else { return false };
-            tend(&[pane], true, &home, &|| crate::model::now_ms() / 1000, &children, &Here, &mut again);
-            again.values().next().and_then(|r| r.command.clone()).is_some_and(|(now, _)| now.last() == argv.last())
+            tend(&[pane], true, &home, &|| crate::model::now_ms() / 1000, &Here, &mut again);
+            live(&again).is_some_and(|now| now.last() == argv.last())
         });
         eprintln!("RESULT back in the same conversation, reported again");
         std::thread::sleep(std::time::Duration::from_secs(3));
