@@ -583,6 +583,9 @@ pub struct AppWindow {
     born: RefCell<HashMap<String, Instant>>,
     /// Connection epoch: ignore replies from an old connection.
     core_generation: u64,
+    /// What the core knows about bringing agents back, by terminal. None while a pass runs.
+    agents_told: Option<HashMap<String, crate::resume::Report>>,
+    agents_told_at: Option<Instant>,
     /// Launch labels keep a terminal list event from placing a pane before its run reply.
     pending_launches: HashSet<String>,
     launch_view: LaunchView,
@@ -710,6 +713,8 @@ impl AppWindow {
             folders_checked: HashMap::new(),
             born: RefCell::new(HashMap::new()),
             core_generation: 0,
+            agents_told: Some(HashMap::new()),
+            agents_told_at: None,
             pending_launches: HashSet::new(),
             launch_view: LaunchView::default(),
             navigation_revision: 0,
@@ -937,6 +942,7 @@ impl AppWindow {
                         Some(v) => this.terminals_listed(v, window, cx),
                         None => this.tend_terminals(false, window, cx),
                     }
+                    this.tend_agents(cx);
                     if changed { this.sync(window, cx); }
                     this.fit_hidden_tabs(window, cx);
                     this.flush_documents(refresh, window, cx);
@@ -2615,6 +2621,23 @@ impl AppWindow {
         if terminals_changed {
             self.refresh_snapshot_mods(cx);
         }
+    }
+
+    /// Every few seconds: tells the core how to bring the agents in this window's terminals
+    /// back in their conversations (resume.rs). An agent switches conversations on its own.
+    fn tend_agents(&mut self, cx: &mut Context<Self>) {
+        if self.draining || self.agents_told_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) { return; }
+        let Some(mut told) = self.agents_told.take() else { return }; // a pass is running
+        self.agents_told_at = Some(Instant::now());
+        let panes: Vec<_> = self.live.values().filter_map(crate::resume::pane).collect();
+        let (on, home) = (settings::get().restore_agents, mods::home());
+        cx.spawn(async move |this, cx| {
+            let told = cx.background_executor().spawn(async move {
+                crate::resume::tend(&panes, on, &home, model::now_ms() / 1000, &crate::resume::Here, &mut told);
+                told
+            }).await;
+            let _ = this.update(cx, |this, _| this.agents_told = Some(told));
+        }).detach();
     }
 
     /// Every tick, with or without news from the core: where the terminals go
