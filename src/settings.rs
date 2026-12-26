@@ -163,8 +163,14 @@ fn remove_written(home: &std::path::Path, files: &[(&str, &[&str])]) {
     if std::iter::once(home.join("settings.json")).chain(clicks).chain(layouts.iter().cloned()).any(|p| crate::mods::file_names(&p, "win98")) {
         return;
     }
+    // Another name of the person's for one of them.
+    let linked: Vec<_> = ["themes", "layouts"].iter().flat_map(|f| std::fs::read_dir(home.join(f)).into_iter().flatten().flatten())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink())).filter_map(|e| e.path().canonicalize().ok()).collect();
     for (path, written) in files {
         let path = home.join(path);
+        if path.canonicalize().is_ok_and(|p| linked.contains(&p)) {
+            continue;
+        }
         let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && std::fs::read_to_string(&path)
             // A checkout on Windows had other line ends.
             .is_ok_and(|text| written.contains(&crate::update::sha256(text.replace("\r\n", "\n").as_bytes()).as_str()));
@@ -265,6 +271,12 @@ fn files_of_a_retired_layout_go_unless_edited_linked_or_in_use() {
     // What was clicked in a layout that is gone doesn't count.
     std::fs::write(home.join("layouts/.state/win98.json"), r#"{"theme":"win98"}"#).unwrap();
     stays("a\nb\nc\n", "it was edited");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("win98.json", home.join("themes/mine.json")).unwrap();
+        stays("a\nb\n", "a link of theirs leads to it");
+        std::fs::remove_file(home.join("themes/mine.json")).unwrap();
+    }
     stays("a\nb\n", "");
     stays("a\r\nb\r\n", "");
     #[cfg(unix)]

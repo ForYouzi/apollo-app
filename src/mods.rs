@@ -233,7 +233,10 @@ pub fn sync_layouts(home: &Path, layouts: &[(&str, &str)]) -> std::io::Result<()
     let dropped: Vec<String> = installed.keys().filter(|k| k.strip_prefix("layout:").is_some_and(|n| !layouts.iter().any(|(name, _)| *name == n))).cloned().collect();
     for key in dropped {
         let path = dir.join(format!("{}.json", &key["layout:".len()..]));
-        if std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(&installed[&key])) {
+        // A link is the person's own.
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+            && std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(&installed[&key]))
+        {
             std::fs::remove_file(path)?;
             let _ = std::fs::remove_file(dir.join(".state").join(format!("{}.json", &key["layout:".len()..])));
         }
@@ -2661,6 +2664,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("b.json")).unwrap(), "kept");
         assert!(!dir.join("c.json").exists());
         assert_eq!(std::fs::read_to_string(dir.join(".state/a.json")).unwrap(), "clicks");
+        #[cfg(unix)]
+        {
+            sync_layouts(&root, &[("a", "a2"), ("d", "d1")]).unwrap();
+            std::fs::rename(dir.join("d.json"), root.join("own.json")).unwrap();
+            std::os::unix::fs::symlink("../own.json", dir.join("d.json")).unwrap();
+            sync_layouts(&root, &[("a", "a2")]).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("d.json")).unwrap(), "d1", "a link stays");
+        }
         std::fs::write(dir.join("a.json"), "again").unwrap();
         sync_layouts(&root, &[("a", "a2")]).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a-edited-2.json")).unwrap(), "again");
