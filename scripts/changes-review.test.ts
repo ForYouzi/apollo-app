@@ -42,10 +42,10 @@ describe("comments stay on their line", () => {
     expect(placed.get(lineId(at(edited, "newer")))).toMatchObject([{ changed: true }]);
   });
   test("a comment on code outside the diff is not called changed while that code is hidden", () => {
-    const hidden = newComment(file, { kind: " ", old: 400, next: 400, text: "far" }, "?", "c");
+    const open = { ...file, full: Array.from({ length: 400 }, (_, i) => i === 399 ? "far" : "") };
+    const hidden = newComment(open, { kind: " ", old: 400, next: 400, text: "far" }, "?", "c");
     const [[found]] = [...place([file], [hidden]).values()];
     expect(found.changed).toBe(false);
-    const open = { ...file, full: Array.from({ length: 400 }, (_, i) => i === 399 ? "far" : "") };
     expect([...place([open], [hidden]).keys()]).toEqual(["n400"]);
     // It follows its text there too, and says so when that is gone.
     expect([...place([{ ...open, full: ["", ...open.full] }], [hidden]).keys()]).toEqual(["n401"]);
@@ -64,6 +64,22 @@ describe("comments stay on their line", () => {
   test("the agent is told the original line while the code it is on is hidden", () => {
     const hidden = newComment(file, { kind: " ", old: 2, next: 2, text: "far" }, "fix", "c");
     expect(message(whereNow([diff(" a\n+b\n c\n", 97)], [hidden]))).toContain("a.rs:2\n> far\nfix");
+  });
+  test("the same code elsewhere is not taken for the line a comment is on", () => {
+    const full = Array.from({ length: 120 }, (_, i) => `line ${i + 1}`);
+    full[11] = full[96] = "return;";
+    const open = { ...diff(" line 95\n line 96\n return;\n+line 98\n line 99\n", 95), full }, closed = { ...open, full: undefined };
+    const hidden = newComment(open, { kind: " ", old: 12, next: 12, text: "return;" }, "fix", "c");
+    for (const file of [open, closed]) expect(message(whereNow([file], [hidden]))).toContain("a.rs:12\n> return;");
+    expect([...place([open], [hidden]).keys()]).toEqual(["n12"]);
+    // Three lines added above: it moved, and the one further down did not become it.
+    expect(whereNow([{ ...open, full: ["", "", "", ...full] }], [hidden])[0]).toMatchObject({ line: 15, changed: false });
+    // Its own line is gone, another one alike is left.
+    const visible = diff(" a\n+return;\n b\n"), gone = diff(" x\n+y\n return;\n z\n");
+    // The end of a hunk is not something two lines have in common.
+    const end = diff(" a\n+x\n }\n"), other = diff(" p\n+q\n }\n", 50);
+    expect(whereNow([other], [newComment(end, lines(end)[2], "?", "e")])[0]).toMatchObject({ line: 12, changed: true });
+    expect(whereNow([gone], [newComment(visible, lines(visible)[1], "?", "v")])[0]).toMatchObject({ line: 11, changed: true });
   });
   test("one without lines, or gone from the changes, is still listed", () => {
     const binary = { ...file, hunks: [], binary: true }, comment = newComment(file, at(file, "new"), "?", "c");

@@ -22,42 +22,47 @@ const linesOf = (file) => file.hunks.flatMap((h) => h.lines);
 // Long lines are kept short, with their length so that a change further on still counts.
 const LONGEST = 2000, QUOTED = 400;
 const short = (line) => { const text = line ? line.text.trim() : ""; return text.length > LONGEST ? `${text.slice(0, LONGEST)}… (${text.length} characters)` : text; };
-const around = (lines, i) => [short(lines[i - 1]), short(lines[i + 1])];
+// The lines beside one; null past an end, which agrees with nothing.
+const around = (lines, i) => [lines[i - 1], lines[i + 1]].map((line) => line ? short(line) : null);
+// The whole file, once a gap in it was opened.
+const allOf = (file) => file?.full?.map((text, i) => ({ kind: " ", next: i + 1, text })) ?? [];
 
 export function newComment(file, line, body, id) {
-  const lines = linesOf(file), i = lines.indexOf(line);
   const comment = { id, path: file.path, side: line.next === undefined ? "o" : "n", line: line.next ?? line.old, text: short(line), body };
-  return i < 0 ? { ...comment, hidden: true } : { ...comment, around: around(lines, i) };
+  const lines = linesOf(file), i = lines.indexOf(line);
+  return i < 0 ? { ...comment, hidden: true, around: around(allOf(file), comment.line - 1) } : { ...comment, around: around(lines, i) };
+}
+
+// The line most like the one commented on, and whether it is that line. The same code often stands
+// in several places, so its number or a line beside it has to agree too: `beside` says how many.
+function likest(lines, comment, beside) {
+  let best = null, least = Infinity, sure = false;
+  lines.forEach((line, i) => {
+    if ((line.kind === "-") !== (comment.side === "o")) return;
+    const away = Math.abs((comment.side === "o" ? line.old : line.next) - comment.line), same = short(line) === comment.text;
+    const agree = same && comment.around ? around(lines, i).filter((text, k) => text !== null && text === comment.around[k]).length : 0;
+    const is = same && (away === 0 || agree >= beside), score = (is ? 0 : 1e9) + (2 - agree) * 1e7 + away;
+    if (score < least) { least = score; best = line; sure = is; }
+  });
+  return [best, sure];
 }
 
 // Finds each comment's line again: Map(path -> Map(line id -> [{ comment, line, changed, unknown }])).
-// Of several lines alike, the one with the same neighbors wins, then the nearest.
 // Without any line to stand on, a comment goes under "".
 export function placeComments(files, comments) {
   const byPath = new Map(files.map((f) => [f.path, f])), out = new Map();
   for (const comment of comments) {
-    const file = byPath.get(comment.path), lines = file ? linesOf(file) : [];
-    let best = null, least = Infinity, alike = false;
-    lines.forEach((line, i) => {
-      if ((line.kind === "-") !== (comment.side === "o")) return;
-      const same = short(line) === comment.text, near = around(lines, i);
-      const score = (same ? 0 : 1e9) + (same && comment.around ? near.filter((t, k) => t !== comment.around[k]).length * 1e7 : 0)
-        + Math.abs((comment.side === "o" ? line.old : line.next) - comment.line);
-      if (score < least) { least = score; best = line; alike = same; }
-    });
-    // An opened file knows the lines between the changes too.
-    if (!alike && comment.side === "n" && file?.full) {
-      let near = Infinity;
-      file.full.forEach((text, i) => {
-        if (Math.abs(i + 1 - comment.line) >= near || short({ text }) !== comment.text) return;
-        near = Math.abs(i + 1 - comment.line); alike = true;
-        best = { kind: " ", next: i + 1, text };
-      });
+    const file = byPath.get(comment.path), whole = comment.side === "n" ? allOf(file) : [];
+    // Code between the changes is looked for in the whole file. Without it, only a line that
+    // agrees in full is taken; else the comment is shown near where it was.
+    let [line, sure] = likest(file ? linesOf(file) : [], comment, comment.hidden ? 2 : 1);
+    if (whole.length && (comment.hidden || !sure)) {
+      const [other, is] = likest(whole, comment, 1);
+      if (is) [line, sure] = [other, true]; else if (comment.hidden) sure = false;
     }
-    // Without it, code that was opened once can only be shown near where it was.
-    const unknown = !alike && comment.hidden && best && !file.full;
-    const id = best ? lineId(best) : "", placed = out.get(comment.path) ?? new Map();
-    placed.set(id, [...placed.get(id) ?? [], { comment, line: best, changed: !alike && !unknown, unknown: Boolean(unknown) }]);
+    const unknown = Boolean(!sure && comment.hidden && line && !whole.length);
+    const id = lineId(line), placed = out.get(comment.path) ?? new Map();
+    placed.set(id, [...placed.get(id) ?? [], { comment, line, changed: !sure && !unknown, unknown }]);
     out.set(comment.path, placed);
   }
   return out;
