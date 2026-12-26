@@ -1410,10 +1410,19 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         .async_function("readTextFile", |a| {
             let path = a.string(0)?.to_owned();
             let on = opt_str(a.get(1), "on");
-            let read = crate::mod_files::read_with(on, path, |on, path| match on {
+            let from = |on: Option<&str>, path: &str| match on {
                 Some(m) => read_remote(m, path),
                 None => read_local(path),
-            });
+            };
+            #[cfg(not(test))]
+            let read = crate::mod_files::read_with(on, path, from);
+            // As in exec_future: GPUI tests cannot be woken from a foreign thread.
+            #[cfg(test)]
+            let read = {
+                let (tx, rx) = async_channel::bounded(1);
+                let _ = tx.try_send(from(on.as_deref(), &path));
+                rx
+            };
             Ok(async move {
                 let text = read.recv().await.map_err(|e| HostError::new(e.to_string()))?.map_err(HostError::new)?;
                 Ok(text.map(HostValue::from).unwrap_or(HostValue::Null))

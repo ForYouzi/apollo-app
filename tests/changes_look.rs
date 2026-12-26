@@ -246,25 +246,25 @@ mod look {
         panel.press(160., 190., None);
         panel.keys("w h y ?");
         panel.picture("writing");
-        panel.keys("enter");
+        panel.keys("shift-enter o k enter");
         let comments = panel.review()["comments"].clone();
         assert_eq!(comments.as_array().map(Vec::len), Some(1), "one comment is saved: {comments}");
-        assert_eq!(comments[0]["body"], "why?");
+        assert_eq!(comments[0]["body"], "why?\nok");
         // Copied code keeps its indentation. (The clipboard here is the test's own.)
-        panel.press(43., 322., Some((130., 322.)));
+        panel.press(43., 340., Some((130., 340.)));
         panel.cx.update_window(panel.window, |_, window, cx| { let copy = cx.build_action("shell_root::Copy", None).unwrap(); window.dispatch_action(copy, cx); }).unwrap();
         panel.settle();
         let copied = panel.cx.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text()).unwrap_or_default();
         let selected = panel.cx.update_window(panel.window, |_, window, cx| gpui_base::TextSelection::selected_text(window, cx)).unwrap();
         assert!(copied.starts_with("    let"), "{copied:?} {selected:?}");
-        panel.press(75., 316., Some((250., 392.)));
+        panel.press(75., 334., Some((250., 410.)));
         let selected = panel.cx.update_window(panel.window, |_, window, cx| gpui_base::TextSelection::selected_text(window, cx)).unwrap();
         assert!(selected.contains("region.tax_rate();\n    // Discounts"), "a drag selects code across lines, without numbers or signs: {selected:?}");
         assert_eq!(panel.review()["comments"].as_array().unwrap().len(), 1);
         panel.picture("commented");
         panel.keys("cmd-enter");
         assert_eq!(panel.host.pasted.borrow().len(), 1, "given once: {:?}", panel.host.runs.borrow());
-        assert!(panel.host.pasted.borrow()[0].contains("> ") && panel.host.pasted.borrow()[0].ends_with("why?"));
+        assert!(panel.host.pasted.borrow()[0].contains("> ") && panel.host.pasted.borrow()[0].ends_with("why?\nok"));
         assert_eq!(panel.review()["comments"][0]["given"]["to"], "Claude");
         panel.picture("given");
         panel.keys("v");
@@ -315,6 +315,14 @@ mod look {
         assert!(comments.as_array().unwrap().iter().any(|c| c["body"] == "half"), "{comments}");
         assert_eq!(panel.host.shared.borrow().keys().filter(|key| key.starts_with("changes.review")).count(), 1, "nothing was written about the other repository");
 
+        // Clicking the line being written on again keeps the words.
+        panel.press(160., 90., None);
+        panel.keys("k e e p");
+        panel.press(160., 90., None);
+        panel.picture("again");
+        panel.keys("! enter");
+        assert!(panel.review()["comments"].as_array().unwrap().iter().any(|c| c["body"] == "keep!"), "{}", panel.review());
+
         // Files, changes and rows by key: the cursor is on the line a comment then lands on.
         let last = |panel: &mut Panel| { panel.keys("c z enter"); let all = panel.review()["comments"].clone(); let c = all.as_array().unwrap().last().unwrap().clone(); (c["path"].as_str().unwrap().to_owned(), c["line"].as_f64().unwrap()) };
         panel.keys("shift-n n");
@@ -326,7 +334,8 @@ mod look {
         panel.keys("ctrl-enter");
         assert_eq!(panel.host.pasted.borrow().len(), 1, "Ctrl+Enter gives them all");
 
-        // Marks and given comments of a committed file are gone for good.
+        // A commit that ends while another repository is in front leaves that one's message alone.
+        // (Marks and given comments of a committed file are gone for good.)
         panel.keys("shift-p v");
         assert!(!panel.review()["viewed"].as_object().unwrap().is_empty());
         git(&repo, &["stash", "-q", "-u"]);

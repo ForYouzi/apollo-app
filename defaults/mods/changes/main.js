@@ -36,7 +36,7 @@ export default class Changes extends View {
     this.scroll = ListScrollHandle.new({ item_height: 20 });
     this.sideways = ScrollHandle.new(); this.codeWidth = 0;
     this.words = TextareaState.new({ placeholder: "What should change?", rows: 3 });
-    this.words.on("submit", (_e, cx) => this.keep(cx));
+    this.words.on("submit", (e, cx) => { if (!e.shift) this.keep(cx); }); // Shift+Enter started a new line.
     this.input = InputState.new({ placeholder: "Message" });
     this.input.on("change", (_e, cx) => {
       const had = Boolean(this.message.trim());
@@ -252,7 +252,9 @@ export default class Changes extends View {
 
   // Opens the box to write on a line, or to change a comment.
   write(row, cx) {
+    // What was being written becomes a draft row first, so that the same line finds it again.
     this.leaveWords();
+    if (this.stale) this.build();
     this.at = row.key;
     this.scroll.scroll_to_item(this.index.get(row.key));
     const { key } = this, drafts = this.drafts.get(key) ?? [], saved = row.comment && !row.comment.draft ? row.comment : null;
@@ -262,7 +264,9 @@ export default class Changes extends View {
     this.target = saved ? { key, saved } : { key, made: draft ?? newComment(row.file, row.line, "", id) };
     this.words.set_submit_on_enter(true);
     this.words.set_auto_grow(3, 6);
-    this.words.set_value((saved ? this.edits.get(saved.id) ?? saved.body : draft?.body) ?? "");
+    const words = (saved ? this.edits.get(saved.id) ?? saved.body : draft?.body) ?? "";
+    this.words.set_value(words);
+    this.words.set_selected_range({ start: words.length, end: words.length });
     this.typeIn(this.words);
     this.note = this.hint = null;
     this.stale = true;
@@ -357,12 +361,16 @@ export default class Changes extends View {
   }
 
   commit(cx) {
-    const text = this.message.trim();
+    const text = this.message.trim(), { key } = this;
     if (!text || this.repo.conflicts) return;
     this.note = null;
     cx.spawn(async (cx) => {
       const error = await this.repo.commit(text, cx);
-      if (error === null) { this.message = ""; this.input.set_value(""); this.committing = false; } else if (error) this.note = error;
+      // Another repository may be in front by now, with a message of its own.
+      if (error === null) {
+        this.messages.delete(key);
+        if (this.shownKey === key) { this.message = ""; this.input.set_value(""); this.committing = false; }
+      } else if (error && this.shownKey === key) this.note = error;
       cx.notify();
     });
     cx.notify();
@@ -379,7 +387,11 @@ export default class Changes extends View {
       cx.stop_propagation(); cx.notify();
       return;
     }
-    if (this.typing) return;
+    if (this.typing) {
+      // Enter submitted the comment; it must not also type a line break into the box.
+      if (key === "enter" && !m.shift && this.typing === this.words) cx.stop_propagation();
+      return;
+    }
     this.hint = null;
     const row = this.rows[this.cursor], done = () => { cx.stop_propagation(); cx.notify(); };
     if (key === "enter") { if (held) this.hand(cx); else this.act(row, cx); return done(); }

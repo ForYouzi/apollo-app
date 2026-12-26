@@ -21593,7 +21593,8 @@ declare module "gpui-base" {
     set_auto_grow(min_rows: number, max_rows: number): void;
     /** Wraps long lines instead of scrolling sideways. Default is on. */
     set_soft_wrap(wrap: boolean): void;
-    /** Enter only emits `submit`, and Shift+Enter starts a new line. Off, both start one. */
+    /** On: Enter emits `submit` and types nothing; Shift+Enter starts a new line, and its `submit`
+     * says `shift: true`. Off, the default: both start a new line. */
     set_submit_on_enter(submit: boolean): void;
     /** Moves the keyboard onto the textarea. */
     focus(): void;

@@ -1420,7 +1420,7 @@ them. Text states (`InputState`, `TextareaState`, `EditorState`) take the
 keyboard with `focus()` and give it back with `blur()`. Apollo then hands the
 keyboard to the dialog or pane, and the field stays usable. `release()` frees
 the state. A `TextareaState` starts a new line on Enter; `set_submit_on_enter(true)`
-makes Enter only emit `submit`, with Shift+Enter for a new line.
+makes Enter only emit `submit`; Shift+Enter starts one, and its `submit` event has `shift: true`.
 `SelectableText.new(id, text, runs, order)` from `gpui-base` is plain text that wraps, can be
 selected and copied, and has colored parts: `runs` are `[start, end, { color, background, underline }]`
 in UTF-16 offsets, in order and apart. It works in a lazy list's rows; pass the row's index as
