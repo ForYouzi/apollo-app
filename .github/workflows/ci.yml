@@ -200,10 +200,14 @@ jobs:
         run: bash scripts/test-base --no-opt -- --test-threads 4
       - name: Install Bun
         run: |
-          curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
-          bin="$HOME/.bun/bin"
-          if [ "$RUNNER_OS" = Windows ]; then bin=$(cygpath -w "$bin"); fi
-          echo "$bin" >> "$GITHUB_PATH"
+          if [ "$RUNNER_OS" = Windows ]; then # Its installer needs unzip, which is not there.
+            curl -fsSLo "$RUNNER_TEMP/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip
+            7z x -y -o"$RUNNER_TEMP/bun" "$RUNNER_TEMP/bun.zip" > /dev/null
+            cygpath -w "$RUNNER_TEMP/bun/bun-windows-x64" >> "$GITHUB_PATH"
+          else
+            curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
+            echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          fi
       # What the Changes page has git do to a person's files, with each system's own git and shell.
       - name: Test Changes on real repositories
         if: matrix.platform != 'linux-x86_64'

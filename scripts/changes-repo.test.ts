@@ -14,7 +14,9 @@ afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: t
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "changes-tmp-"))); dirs.push(scratch);
 const env = { ...process.env, GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1", TMPDIR: scratch.replace(/\\/g, "/"), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
 const windows = process.platform === "win32";
-const code = (name: string) => readFileSync(new URL(`../defaults/mods/changes/${name}`, import.meta.url), "utf8").replace(/^import .*;\n/gm, "").replace(/^export (class|const|async function|function)/gm, "$1");
+// Windows takes no quotes, stars or colons in a name.
+const odd = windows ? "dir/new é.txt" : 'dir/new "é".txt', star = windows ? "b[1].txt" : "b*.txt", colon = windows ? "(foo)" : ":foo";
+const code = (name: string) => readFileSync(new URL(`../defaults/mods/changes/${name}`, import.meta.url), "utf8").replace(/\r/g, "").replace(/^import .*;\n/gm, "").replace(/^export (class|const|async function|function)/gm, "$1");
 
 function setup(commit: Record<string, string> | null = { "a.txt": "one\ntwo\nthree\n" }, name = "changes-repo-") {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), name)));
@@ -70,10 +72,10 @@ test("every kind of change is one list: edited, staged, new, deleted, binary, od
   const h = setup({ "a.txt": "one\ntwo\n", "gone.txt": "x\n", "p.png": "\0a", "moved.txt": "same\nsame\n" });
   h.write("a.txt", "one\n2\n"); h.git("add", "a.txt"); h.write("a.txt", "one\n2\nthree\n");
   h.git("rm", "-q", "gone.txt"); h.git("mv", "moved.txt", "to.txt"); h.write("p.png", "\0b");
-  h.write('dir/new "é".txt', "hi\n"); h.write("empty.rs", "");
+  h.write(odd, "hi\n"); h.write("empty.rs", "");
   await h.load();
   expect(h.all()).toEqual([
-    ["empty.rs", "A", 0, 0, undefined], ["a.txt", "M", 2, 1, undefined], ['dir/new "é".txt', "A", 1, 0, undefined], ["gone.txt", "D", 0, 1, undefined],
+    ["empty.rs", "A", 0, 0, undefined], ["a.txt", "M", 2, 1, undefined], [odd, "A", 1, 0, undefined], ["gone.txt", "D", 0, 1, undefined],
     ["moved.txt", "D", 0, 2, undefined], ["p.png", "M", 0, 0, undefined], ["to.txt", "A", 2, 0, undefined],
   ]);
   expect(texts(h.repo.files[1])).toEqual([" one", "-two", "+2", "+three"]);
@@ -121,11 +123,11 @@ test("a conflict past the files that are listed still stops a commit", async () 
 }, 60000);
 
 test("when the whole diff is too big, each file is asked for alone and one that is still too big says so", async () => {
-  const h = setup({ "a.txt": "a\n", "b*.txt": "b\n", "big.txt": "c\n" });
-  for (const name of ["a.txt", "b*.txt", "big.txt"]) h.write(name, "new\n");
+  const h = setup({ "a.txt": "a\n", [star]: "b\n", "big.txt": "c\n" });
+  for (const name of ["a.txt", star, "big.txt"]) h.write(name, "new\n");
   h.refuse.diff = (args) => args.at(-1) === "--" || args.at(-1) === "big.txt" || args.length > 14 + 1 && args.filter((a) => a.endsWith(".txt")).length > 1;
   await h.load();
-  expect(h.all()).toEqual([["a.txt", "M", 1, 1, undefined], ["b*.txt", "M", 1, 1, undefined], ["big.txt", "M", 0, 0, "Too large or unreadable to show"]]);
+  expect(h.all()).toEqual([["a.txt", "M", 1, 1, undefined], [star, "M", 1, 1, undefined], ["big.txt", "M", 0, 0, "Too large or unreadable to show"]]);
 });
 
 test("a diff cut off at the 8 MiB a command may answer is read file by file", async () => {
@@ -224,7 +226,7 @@ test("a folder in the same repository keeps what is on screen while it loads; an
   const h = setup({ "sub/a.txt": "a\n" }), other = setup();
   h.write("sub/a.txt", "b\n");
   const files = await h.load(), root = h.repo.root;
-  h.at.cwd = join(h.dir, "sub");
+  h.at.cwd = join(root, "sub");
   h.repo.refresh(h.cx);
   expect([h.repo.root, h.repo.files]).toEqual([root, files]);
   h.at.cwd = other.dir;
@@ -275,15 +277,15 @@ describe("what is new since the last look", () => {
 
   test("removed, put back, made again, and odd names", async () => {
     const h = setup({ "a.txt": "1\n", "b.txt": "1\n" });
-    h.write("a.txt", "2\n"); h.write("b.txt", "2\n"); h.write("-lead.txt", "2\n"); h.write("main", "2\n"); h.write(":foo", "2\n");
+    h.write("a.txt", "2\n"); h.write("b.txt", "2\n"); h.write("-lead.txt", "2\n"); h.write("main", "2\n"); h.write(colon, "2\n");
     await h.load(); h.give();
     rmSync(join(h.dir, "a.txt")); h.write("b.txt", "1\n");
-    for (const name of ["-lead.txt", "main", ":foo"]) h.write(name, "2\n3\n");
+    for (const name of ["-lead.txt", "main", colon]) h.write(name, "2\n3\n");
     await h.open();
-    expect(shown(h)).toEqual([[":foo", " 2", "+3"], ["main", " 2", "+3"], ["-lead.txt", " 2", "+3"], ["a.txt", "-2"], ["b.txt", "-2", "+1"]]);
+    expect(shown(h)).toEqual([[colon, " 2", "+3"], ["main", " 2", "+3"], ["-lead.txt", " 2", "+3"], ["a.txt", "-2"], ["b.txt", "-2", "+1"]]);
     // Undo goes back to the look, not to the last commit.
-    for (const path of ["-lead.txt", "main", ":foo", "a.txt", "b.txt"]) { await h.load(); expect((await h.repo.undo(h.file(path), null, h.cx)).error).toBe(undefined); }
-    for (const path of ["-lead.txt", "main", ":foo", "a.txt", "b.txt"]) expect(h.read(path)).toBe("2\n");
+    for (const path of ["-lead.txt", "main", colon, "a.txt", "b.txt"]) { await h.load(); expect((await h.repo.undo(h.file(path), null, h.cx)).error).toBe(undefined); }
+    for (const path of ["-lead.txt", "main", colon, "a.txt", "b.txt"]) expect(h.read(path)).toBe("2\n");
   });
 
   test("history the agent rewrote is said; a look git no longer has is not offered", async () => {
@@ -388,7 +390,7 @@ describe("committing", () => {
     expect(h.left()).toEqual([]);
   });
   test("odd names, a first commit, and a mode alone", async () => {
-    const h = setup(null), names = [":foo", "-lead", "sp ace", ...windows ? [] : ['q"uote', "tab\tname"], "é.txt"];
+    const h = setup(null), names = [colon, "-lead", "sp ace", ...windows ? [] : ['q"uote', "tab\tname"], "é.txt"];
     for (const n of names) h.write(n, "x\n");
     h.write("rest", "x\n"); h.git("add", "rest");
     await h.load();
