@@ -7,51 +7,43 @@ const isComment = (c) => c && typeof c.id === "string" && typeof c.path === "str
 
 const isMap = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 // A mark names both sides of a diff ("old..new"). Marks from before that can't be trusted: they are gone.
-const marks = (saved) => isMap(saved) ? Object.fromEntries(Object.entries(saved).filter(([, v]) => typeof v === "string" && /\.\.|^mode /.test(v))) : {};
+const marks = (saved) => isMap(saved) ? Object.fromEntries(Object.entries(saved).filter(([, v]) => typeof v === "string" && /\d{6},[0-9a-f]+/.test(v))) : {};
 
 // The saved review; a damaged one starts over.
 // `viewed` and `branch`: the files ticked, by the diff that was on screen, of uncommitted work and of the branch.
-// `seen`: { head, at, given, files: { path: content id, "" for a removed file } }: what was in the files when
-// comments were given (every file then) or a file was ticked, for the view of what is new since.
+// `seen`: { at, head, given, tree, paths? }: the snapshot of the last look, for the view of what is new since.
+// It is what was on screen when comments were given, with files ticked since as they were then. With `paths`,
+// only those were ticked and the rest says nothing.
 export function readReview(saved) {
   const { seen } = saved ?? {};
   return {
     viewed: marks(saved?.viewed), branch: marks(saved?.branch),
     comments: Array.isArray(saved?.comments) ? saved.comments.filter(isComment) : [],
-    seen: isMap(seen) && isMap(seen.files) && typeof seen.head === "string" && Number.isFinite(seen.at) ? seen : null,
+    seen: isMap(seen) && /^[0-9a-f]{40,64}$/.test(seen.tree) && Number.isFinite(seen.at) && (seen.paths === undefined || Array.isArray(seen.paths)) ? seen : null,
   };
 }
 
 export const isEmpty = (review) => !review.comments.length && !review.seen && !Object.keys(review.viewed).length && !Object.keys(review.branch).length;
 
 const ticks = (review, file) => file.scope === "branch" ? review.branch : review.viewed;
-export const isViewed = (review, file) => Boolean(file.hash) && (file.scope === "new" ? review.seen?.files[file.path] === file.id : ticks(review, file)[file.path] === file.hash);
+export const isViewed = (review, file) => Boolean(file.hash) && file.scope !== "new" && ticks(review, file)[file.path] === file.hash;
 export const wasViewed = (review, file) => file.scope !== "new" && ticks(review, file)[file.path] !== undefined && !isViewed(review, file);
 
 const without = (map, path) => { const { [path]: _, ...rest } = map; return rest; };
 
-// Ticks a file, or takes its tick away.
-export function tick(review, file, on, { head, now }) {
-  const { path, id, hash } = file, old = review.seen;
+// Ticks a file, or takes its tick away. The last look follows by itself (see Repo.look).
+export function tick(review, file, on) {
+  const { path, hash } = file;
   if (!hash) return review;
-  const seen = id === undefined || !head ? old
-    : on ? { ...(old ?? { head, given: false }), at: old?.given ? old.at : now, files: { ...old?.files, [path]: id } }
-    : old && !old.given ? { ...old, files: without(old.files, path) } : old;
-  const next = { ...review, seen: seen && (seen.given || Object.keys(seen.files).length) ? seen : null };
   if (file.scope === "new") {
     // The rest of the file was read when it was ticked then; now all of it is.
     const mark = review.viewed[path];
-    return on && mark?.endsWith(`..${file.from}`) ? { ...next, viewed: { ...review.viewed, [path]: `${mark.slice(0, mark.indexOf(".."))}..${id}` } } : next;
+    return on && mark?.endsWith(`..${file.old}`) ? { ...review, viewed: { ...review.viewed, [path]: `${mark.slice(0, mark.indexOf(".."))}..${file.id}` } } : review;
   }
-  const kind = file.scope === "branch" ? "branch" : "viewed";
-  return { ...next, [kind]: on ? { ...review[kind], [path]: hash } : without(review[kind], path) };
-}
-
-// What the files hold now that the comments were given: what comes later is new.
-export function giveSeen(review, files, { head, now, all }) {
-  if (!head) return review;
-  const files_ = { ...all ? {} : review.seen?.files, ...Object.fromEntries(files.filter((f) => f.id !== undefined).map((f) => [f.path, f.id])) };
-  return { ...review, seen: { head, at: now, given: true, files: files_ } };
+  const kind = file.scope === "branch" ? "branch" : "viewed", next = { ...review, [kind]: on ? { ...review[kind], [path]: hash } : without(review[kind], path) };
+  if (on || !review.seen?.paths) return next;
+  const paths = review.seen.paths.filter((p) => p !== path);
+  return { ...next, seen: paths.length ? { ...review.seen, paths } : null };
 }
 
 // A line by its side and number: n82, or o41 when it was removed.
@@ -61,6 +53,8 @@ const linesOf = (file) => file.hunks.flatMap((h) => h.lines);
 
 // Long lines are kept short, with their length so that a change further on still counts.
 const LONGEST = 2000, QUOTED = 400;
+// The code itself, for telling whether it is still the same: its indentation counts.
+const code = (line) => { const text = line.text.replace(/␍$/, ""); return text.length > LONGEST ? `${text.slice(0, LONGEST)} ${text.length}` : text; };
 const short = (line) => { const text = line ? line.text.trim() : ""; return text.length > LONGEST ? `${text.slice(0, LONGEST)}… (${text.length} characters)` : text; };
 // The lines beside one; null past an end, which agrees with nothing.
 const around = (lines, i) => [lines[i - 1], lines[i + 1]].map((line) => line ? short(line) : null);
@@ -68,7 +62,7 @@ const around = (lines, i) => [lines[i - 1], lines[i + 1]].map((line) => line ? s
 const allOf = (file) => file?.full?.map((text, i) => ({ kind: " ", next: i + 1, text })) ?? [];
 
 export function newComment(file, line, body, id) {
-  const comment = { id, path: file.path, side: line.next === undefined ? "o" : "n", line: line.next ?? line.old, text: short(line), body };
+  const comment = { id, path: file.path, side: line.next === undefined ? "o" : "n", line: line.next ?? line.old, text: short(line), code: code(line), body };
   const lines = linesOf(file), i = lines.indexOf(line);
   return i < 0 ? { ...comment, hidden: true, around: around(allOf(file), comment.line - 1) } : { ...comment, around: around(lines, i) };
 }
@@ -79,7 +73,7 @@ function likest(lines, comment, beside) {
   let best = null, least = Infinity, sure = false;
   lines.forEach((line, i) => {
     if ((line.kind === "-") !== (comment.side === "o")) return;
-    const away = Math.abs((comment.side === "o" ? line.old : line.next) - comment.line), same = short(line) === comment.text;
+    const away = Math.abs((comment.side === "o" ? line.old : line.next) - comment.line), same = comment.code === undefined ? short(line) === comment.text : code(line) === comment.code;
     const agree = same && comment.around ? around(lines, i).filter((text, k) => text !== null && text === comment.around[k]).length : 0;
     const is = same && (away === 0 || agree >= beside), score = (is ? 0 : 1e9) + (2 - agree) * 1e7 + away;
     if (score < least) { least = score; best = line; sure = is; }
@@ -87,35 +81,36 @@ function likest(lines, comment, beside) {
   return [best, sure];
 }
 
-// Finds each comment's line again: Map(path -> Map(line id -> [{ comment, line, changed, unknown }])).
-// Without any line to stand on, a comment goes under "".
-export function placeComments(files, comments) {
+// Finds each comment's line again: Map(path -> Map(line id -> [{ comment, line, changed, hidden }])).
+// `now`: what the files hold, Map(path -> { id, lines }) (see Repo). A comment whose line is not on screen
+// goes under "?", and one without any line to stand on under "".
+export function placeComments(files, comments, now = new Map()) {
   const byPath = new Map(files.map((f) => [f.path, f])), out = new Map();
   for (const comment of comments) {
-    const file = byPath.get(comment.path), whole = comment.side === "n" ? allOf(file) : [];
-    // Code between the changes is looked for in the whole file. Without it, only a line that
-    // agrees in full is taken; else the comment is shown near where it was.
-    let [line, sure] = likest(file ? linesOf(file) : [], comment, comment.hidden ? 2 : 1);
-    if (whole.length && (comment.hidden || !sure)) {
-      const [other, is] = likest(whole, comment, 1);
-      if (is) [line, sure] = [other, true]; else if (comment.hidden) sure = false;
-    }
-    // Its place is between the changes, where nothing was looked at: that is not a change.
+    const file = byPath.get(comment.path), diff = file ? linesOf(file) : [], is = now.get(comment.path), added = comment.side === "n";
+    const whole = added ? is?.lines?.map((text, i) => ({ kind: " ", next: i + 1, text })) ?? allOf(file) : [];
+    // The whole file says for sure. Without it, only the changes on screen can be looked at.
+    let [line, sure] = likest(whole.length ? whole : diff, comment, whole.length || !comment.hidden ? 1 : 2);
+    if (whole.length && line) line = diff.find((l) => l.next === line.next) ?? line;
+    // The very same content as when it was given can't have changed.
+    const same = comment.given?.id !== undefined && comment.given.id === is?.id;
+    const at = added ? line?.next ?? comment.line : comment.line, onScreen = Boolean(line) && (diff.includes(line) || (file?.opened?.some(([a, b]) => at >= a && at <= b) ?? false));
+    // Without the text, a line outside what is on screen was not looked at: that is not a change.
     const shown = file?.hunks.some(({ lines }) => { const on = lines.filter((l) => l.next !== undefined); return on.length && comment.line >= on[0].next && comment.line <= on.at(-1).next; });
-    const unknown = Boolean(!sure && line && !whole.length && (comment.hidden || (comment.side === "n" && !shown)));
-    const id = lineId(line), placed = out.get(comment.path) ?? new Map();
-    placed.set(id, [...placed.get(id) ?? [], { comment, line, changed: !sure && !unknown, unknown }]);
+    const blind = !sure && !same && !whole.length && !(is && !is.id) && (added ? !shown : !file && !is), changed = !sure && !same && !blind, hidden = !onScreen || blind;
+    const id = !file || !file.hunks.length ? "" : hidden ? "?" : lineId(line), placed = out.get(comment.path) ?? new Map();
+    placed.set(id, [...placed.get(id) ?? [], { comment, line, at: sure ? at : comment.line, changed, sure, hidden: id === "?" }]);
     out.set(comment.path, placed);
   }
   return out;
 }
 
 // The comments with the line numbers they have now, for the agent.
-export function whereNow(files, comments) {
-  const placed = placeComments(files, comments);
+export function whereNow(files, comments, now) {
+  const placed = placeComments(files, comments, now);
   return comments.map((c) => {
-    const { line, changed, unknown } = [...placed.get(c.path).values()].flat().find((p) => p.comment === c);
-    return { ...c, changed, line: changed || unknown || !line ? c.line : c.side === "o" ? line.old : line.next };
+    const { line, changed, sure } = [...placed.get(c.path).values()].flat().find((p) => p.comment === c);
+    return { ...c, changed, line: !sure ? c.line : c.side === "o" ? line.old : line.next };
   });
 }
 

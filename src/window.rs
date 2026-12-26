@@ -4359,6 +4359,7 @@ impl AppWindow {
         self.focused_block = None;
         self.model.focus_pane(&to);
         self.focused_pane = None;
+        self.uncover_tab();
         self.sync(window, cx);
     }
 
@@ -8735,6 +8736,17 @@ export default class extends View {
             cx.run_until_parked();
             assert!(shown(cx) && focused(pane, cx), "{name}");
         }
+        // So does making something new to look at; a tab made for later does not.
+        for (name, args) in [("tab.new", json!({ "mod": "home" })), ("pane.split", json!({ "mod": "home", "direction": "right", "pane": "p1" }))] {
+            cover(cx);
+            cx.update(|window, cx| view.update(cx, |this, cx| this.run(name, args, window, cx)));
+            cx.run_until_parked();
+            assert!(shown(cx), "{name}");
+        }
+        cover(cx);
+        cx.update(|window, cx| view.update(cx, |this, cx| this.run("tab.new", json!({ "mod": "home", "focus": false }), window, cx)));
+        assert!(!shown(cx));
+        cx.update(|window, cx| view.update(cx, |this, cx| this.run("pane.focus", json!({ "pane": "p1" }), window, cx)));
         // A script changes what is behind the page; the page and its keyboard stay.
         cover(cx);
         cx.update(|window, cx| {

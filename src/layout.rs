@@ -905,7 +905,8 @@ impl Node {
                 let Some(tab) = children.iter().find(|c| !c.hidden && c.has_tab()).map(|c| c.id.clone()) else { return false };
                 *active = Some(tab.clone());
             }
-            let inner = active.clone().and_then(|a| children.iter_mut().find(|c| c.id == a)).is_some_and(Node::uncover_tab);
+            let shown = active_child(children, active.as_deref()).map(|c| c.id.clone());
+            let inner = shown.and_then(|a| children.iter_mut().find(|c| c.id == a)).is_some_and(Node::uncover_tab);
             return covered || inner;
         }
         self.children_mut().into_iter().flatten().fold(false, |moved, c| c.uncover_tab() || moved)
@@ -1318,6 +1319,12 @@ mod tests {
         // Nothing to go back to: a stack without the tab, or a tab that is hidden.
         let mut pages = Node::new("pages", Kind::Stack { children: vec![page], active: None, header: None });
         assert!(!pages.has_tab() && !pages.uncover_tab());
+        // Inside another stack that never said which child it shows.
+        let center = root.find("center").unwrap().clone();
+        let mut outer = Node::new("outer", Kind::Stack { children: vec![center, term("x")], active: None, header: None });
+        outer.select("center", "page");
+        assert!(outer.uncover_tab());
+        assert_eq!(outer.visible_blocks()[0].id, "main");
         root.select("center", "page");
         root.find_mut("main").unwrap().hidden = true;
         assert!(!root.uncover_tab());

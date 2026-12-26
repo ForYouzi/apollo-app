@@ -1,6 +1,7 @@
 // The changed files of one repository, kept up to date. No drawing here.
-import { spaces, panes, focused, exec, readTextFile, watchFolder, window, writeTextFile } from "herdr";
-import { chunkPath, newFile, order, parseFile, patchOf, replaced, splitDiff, tidy } from "./diff.js";
+import { spaces, panes, focused, exec, watchFolder, window } from "herdr";
+import { chunkPath, newFile, order, parseFile, patchOf, replaced, splitDiff, tidy, unquote } from "./diff.js";
+import { script } from "./git.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -55,34 +56,48 @@ export function location() {
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on };
 }
 
-// Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie):
-// the folder watch would see it, and every refresh would start the next one.
-const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 // The person's git settings must not change the text we read.
-const DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative", "--full-index", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-U3"];
+const DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-U3"];
 const FILES = 1000, READS = 8, IDS = 100;
 // The app keeps the first 8 MiB a command answers and does not say that it cut the rest.
 const ANSWER = 8 * 1024 * 1024 - 4;
 const cutOff = (text) => text.length > ANSWER / 3 && text.length + (text.match(/[\u0080-\u07ff\ud800-\udfff]/g)?.length ?? 0) + 2 * (text.match(/[\u0800-\ud7ff\ue000-\uffff]/g)?.length ?? 0) >= ANSWER;
-const UNREADABLE = "Too large or unreadable to show";
-// Branches a person's work usually starts from, the likeliest first.
-const STARTS = ["origin/HEAD", "origin/main", "origin/master", "main", "master"];
-const literal = (paths) => paths.map((path) => `:(literal)${path}`);
+const UNREADABLE = "Too large or unreadable to show", NONE = "000000";
 const batches = (all, size) => Array.from({ length: Math.ceil(all.length / size) }, (_, i) => all.slice(i * size, (i + 1) * size));
-// `git diff --name-status -z`: Map(path -> letter).
-const names = (text) => { const all = text.split("\0"), out = new Map(); for (let i = 0; i + 1 < all.length; i += 2) out.set(all[i + 1], all[i][0]); return out; };
 const isConflict = (xy) => xy.includes("U") || xy === "AA" || xy === "DD";
 const slashes = (path) => String(path ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 const shownLines = (text) => (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n").map((l) => tidy(l.endsWith("\r") ? l.slice(0, -1) : l));
+const bare = (name) => name.startsWith('"') ? unquote(name.slice(1, -1)) : name;
+const firstLine = (text) => text.endsWith("\n") ? text.slice(0, -1).replace(/\r$/, "") : text;
+
+// `git diff-tree --raw`: ":oldmode newmode oldid newid letter<tab>path". `hash` names both sides in full.
+const entry = (row) => {
+  const [facts, name] = [row.slice(1, row.indexOf("\t")), row.slice(row.indexOf("\t") + 1)], [om, nm, oid, nid, letter] = facts.split(" ");
+  return { path: bare(name), om, nm, oid, nid, letter, old: om === NONE ? "" : `${om},${oid}`, id: nm === NONE ? "" : `${nm},${nid}`, hash: `${om === NONE ? "" : `${om},${oid}`}..${nm === NONE ? "" : `${nm},${nid}`}` };
+};
+
+// What the scripts say went wrong, for a person.
+const WHY = {
+  moved: "something was committed meanwhile. Look at the changes again.", busy: "a merge or rebase is not finished. Finish it in a terminal first.", conflict: "there are conflicts to resolve first.",
+  nothing: "there is nothing to commit in these files.", changed: "the file changed after you read it.", staged: "the file is staged. Unstage it first.", kind: "a link, a folder or another repository can't be undone here.",
+  endings: "the file mixes line endings, so one change can't be undone by itself.",
+};
+const why = (r) => {
+  if (r.code?.startsWith("partly ")) return `${bare(r.code.slice(7))} is only partly staged. Stage or unstage all of it first.`;
+  if (r.code?.startsWith("kept ")) return `an agent wrote the file at the same moment. Its version is in place; the one you saw is saved in ${r.code.slice(5)}.`;
+  return WHY[r.code] ?? (r.error || "git did not answer.");
+};
 
 export class Repo {
   // `place()` gives { cwd, on }; `changed(cx)` runs when there is something new to draw. `seen(on, root)`
-  // gives what was in the files at the last look (see review.js); `idle()` is true while nobody can see this.
-  constructor(place, changed, { seen = () => null, idle = () => false } = {}) {
-    this.place = place; this.changed = changed; this.seen = seen; this.idle = idle;
+  // gives the last look (see review.js) and `about(on, root)` the paths with comments; `idle()` is true
+  // while nobody can see this.
+  constructor(place, changed, { seen = () => null, about = () => [], idle = () => false } = {}) {
+    this.place = place; this.changed = changed; this.seen = seen; this.about = about; this.idle = idle;
+    this.at = null; this.now = new Map(); this.texts = new Map();
     // What is compared: "uncommitted", "new" (since the last look) or "branch"; `want` when a person chose it.
     this.want = null; this.view = "uncommitted"; this.opening = {};
-    this.head = null; this.base = null; this.counts = { uncommitted: 0, new: 0, branch: 0 }; this.touched = { now: new Set(), branch: new Set() };
+    this.base = null; this.counts = { uncommitted: 0, new: 0, branch: 0 }; this.touched = { now: new Set(), branch: new Set() };
     this.files = []; this.root = null; this.on = null; this.error = null; this.limited = false; this.conflicts = false;
     this.loading = false; this.busy = false; this.cache = new Map();
   }
@@ -97,6 +112,9 @@ export class Repo {
   // The page was opened, or a person chose what to compare.
   open(cx) { this.want = null; this.opening = {}; this.refresh(cx, true); }
   choose(view, cx) { this.want = view; this.refresh(cx, true); }
+
+  // The same place under another name: what is on screen is still right.
+  settle() { if (this.context) this.context.key = this.key(); }
 
   // Called while drawing: follows the folder in front.
   follow(cx) {
@@ -148,8 +166,8 @@ export class Repo {
       this.context?.watch?.pending?.cancel();
       // Another folder of the same repository, most likely: what is on screen stays until git says otherwise.
       const same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`);
-      this.context = { key: next, on, dirtyAt: 0 };
-      if (!same) { this.root = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; }
+      this.context = { key: next, on, dirtyAt: 0, made: null };
+      if (!same) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; }
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
@@ -175,11 +193,10 @@ export class Repo {
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
-        const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
+        const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }), root = firstLine(top.stdout);
         if (!this.current(context)) return;
-        if (top.code === 0 && this.root && this.root !== top.stdout.trim()) { this.root = null; this.files = []; this.cache = new Map(); }
-        if (top.code !== 0) { this.root = null; this.files = []; this.error = "Not a git repository"; return; }
-        const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
+        if (top.code !== 0 || (this.root && this.root !== root)) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); }
+        if (top.code !== 0) { this.error = "Not a git repository"; return; }
         this.watch(root, context, cx);
         const scan = await repoStatus(root, on, request, cx, () => this.context === context);
         if (!scan || !this.current(context)) return;
@@ -193,12 +210,16 @@ export class Repo {
         if (status.code !== 0) throw new Error(status.stderr);
         if (request.urgent && request.after > started) context.catchUp = true;
         const entries = status.stdout.split("\0").filter(Boolean).map((entry) => ({ xy: entry.slice(0, 2), path: entry.slice(3) }));
-        const staging = new Map(entries.map((e) => [e.path, e.xy])), current = () => this.current(context), found = await this.compare(root, on, entries, git, current);
+        const current = () => this.current(context), found = await this.compare(root, on, entries, current);
         if (!found || !current()) return;
-        const loaded = await this.load(root, on, found.entries.slice(0, FILES), git, cx, current, found.from, staging);
+        const loaded = await this.load(root, on, found, cx, current);
         if (!loaded || !current()) return;
         for (const file of loaded) file.scope = found.view;
-        Object.assign(this, { root, on, files: loaded, limited: found.entries.length > FILES, error: null }, found.facts);
+        const { view, counts, base, touched, rewritten, at } = found;
+        Object.assign(this, { root, on, files: loaded, limited: found.entries.length > FILES, error: null, view, counts, base, touched, rewritten, at });
+        await this.readCommented(root, on, current);
+        if (!current()) return;
+        if (this.want && this.want !== view) { this.want = null; context.key = this.key(); }
         if (this.opening === opening) this.opening = null;
         // Of every file: a commit takes the ones that are not listed too.
         this.conflicts = entries.some((e) => isConflict(e.xy));
@@ -210,266 +231,147 @@ export class Repo {
     });
   }
 
-  // What there is to review, and which of it to show: { view, entries, from, facts }.
-  async compare(root, on, entries, git, current) {
-    const ask = async (...args) => { const r = await git(args); return r.code === 0 ? r.stdout.trim() : null; };
-    const head = await ask("rev-parse", "--verify", "-q", "HEAD"), untracked = entries.filter((e) => e.xy === "??").map((e) => e.path);
-    let base = null;
-    if (head && this.based?.head === head && this.based.root === root && Date.now() - this.based.at < 60000) base = this.based.base;
-    else if (head) {
-      for (const name of STARTS) {
-        const at = await ask("merge-base", "HEAD", name);
-        if (!at) continue;
-        if (at !== head) base = { commit: at, name: name === "origin/HEAD" ? await ask("rev-parse", "--abbrev-ref", name) ?? name : name };
-        break;
-      }
-      this.based = { head, root, at: Date.now(), base };
-    }
+  // Takes a snapshot, and says what there is to review and which of it to show.
+  async compare(root, on, status, current) {
+    const seen = this.seen(on, root), r = await script("snap", [seen?.tree ?? ""], { root, on });
     if (!current()) return null;
-    const since = async (commit) => { const r = await git(["diff", "--name-status", "-z", "--no-renames", commit, "--"]); return r.code === 0 && !cutOff(r.stdout) ? names(r.stdout) : null; };
-    const listed = (map) => [...map].map(([path, letter]) => ({ path, xy: letter === "D" || letter === "A" ? `${letter} ` : "M " })).concat(untracked.filter((path) => !map.has(path)).map((path) => ({ path, xy: "??" })));
-    const conflicts = new Set(entries.filter((e) => isConflict(e.xy)).map((e) => e.path)), mark = (list) => list.map((e) => conflicts.has(e.path) ? { ...e, xy: "UU" } : e);
-    const branch = base ? await since(base.commit) : null, now = new Set(entries.map((e) => e.path));
-    const fresh = await this.sinceLook(this.seen(on, root), { git, since, untracked, head });
-    if (!current()) return null;
-    const lists = { uncommitted: entries, new: mark(fresh?.entries ?? []), branch: branch ? mark(listed(branch)) : [] };
-    const counts = { uncommitted: now.size, new: lists.new.length, branch: lists.branch.length };
+    if (!r.ok) throw new Error(r.error || "git did not answer");
+    if (!r.out.endsWith("=\n.\n") && !/\n\.\n$/.test(r.out)) throw new Error("There are too many changes to list");
+    const parts = r.out.split(/^=\n/m), [head, tree, commit, name, , last] = parts[0].split("\n"), list = (part) => part.split("\n").filter((l) => l.startsWith(":")).map(entry);
+    const conflicts = new Set(status.filter((e) => isConflict(e.xy)).map((e) => e.path)), now = list(parts[1]), listed = new Set(now.map((e) => e.path));
+    // Git names these too, but has no text for them: repositories inside this one, huge files, and what can't be read.
+    const rest = status.filter((e) => !listed.has(e.path) && (e.xy === "??" || conflicts.has(e.path) || e.xy[1] !== " ")).map((e) => ({ path: e.path, letter: e.xy === "??" ? "A" : "M", hash: "", note: conflicts.has(e.path) ? "Conflict without a text diff" : e.xy !== "??" ? "No text diff" : e.path.endsWith("/") ? "Another repository" : UNREADABLE }));
+    const only = seen?.paths && new Set(seen.paths), fresh = last ? list(parts[2]).filter((e) => !only || only.has(e.path)) : [], branch = commit ? list(parts[3]) : [];
+    const lists = { uncommitted: [...now, ...rest], new: fresh, branch: commit ? [...branch, ...rest] : [] };
+    for (const e of Object.values(lists).flat()) e.conflict = conflicts.has(e.path);
+    const counts = { uncommitted: lists.uncommitted.length, new: fresh.length, branch: lists.branch.length };
     // Back with an agent's answer: that comes first. Work it committed is on the branch.
     let view = this.want ?? (this.opening ? null : this.view);
-    if (!view || (!this.want && !counts[view])) view = fresh?.given && counts.new ? "new" : counts.uncommitted || !counts.branch ? "uncommitted" : "branch";
-    return { view, entries: lists[view], from: view === "branch" && base ? base.commit : view === "new" ? fresh?.head ?? head : head, facts: { view, head, base, counts, rewritten: Boolean(fresh?.rewritten), touched: { now, branch: new Set(lists.branch.map((e) => e.path)) } } };
+    if (!view || !counts[view]) view = seen?.given && counts.new ? "new" : counts.uncommitted || !counts.branch ? "uncommitted" : "branch";
+    const from = view === "new" ? last : view === "branch" ? commit : head || parts[0].split("\n")[4];
+    const rewritten = view === "new" && Boolean(seen?.head) && seen.head !== head && (await exec("git", ["merge-base", "--is-ancestor", seen.head, "HEAD"], { cwd: root, on })).code !== 0;
+    const paths = (l) => new Set(l.map((e) => e.path));
+    return { view, counts, rewritten, entries: lists[view], base: commit ? { commit, name } : null, at: { root, on, head, tree, from }, touched: { now: new Set([...paths(lists.uncommitted), ...paths(fresh)]), branch: paths(lists.branch) } };
   }
 
-  // The files that hold something else than at the last look: { entries, head, given, rewritten }, or null without one.
-  async sinceLook(seen, { git, since, untracked, head }) {
-    if (!seen || !head) return null;
-    const changed = await since(seen.head), out = [];
-    if (!changed) return null; // Its commit is gone: everything is there to read under the other views.
-    const loose = new Set(untracked), gone = new Set([...changed].filter(([path, letter]) => letter === "D" && !loose.has(path)).map(([path]) => path)), known = Object.keys(seen.files);
-    const ids = await this.ids(git, known.filter((path) => !gone.has(path)), loose);
-    for (const path of known) {
-      const was = seen.files[path], is = ids.get(path) ?? "";
-      if (is === was) continue;
-      if (is === "" && !changed.has(path)) continue; // New then, and gone again.
-      out.push({ path, xy: is === "" ? "D " : loose.has(path) ? "??" : "M ", ...is !== "" && was !== "" && { from: was } });
-    }
-    const had = new Set(known);
-    if (seen.given) for (const [path, letter] of [...changed, ...untracked.map((path) => [path, "?"])]) {
-      if (had.has(path)) continue;
-      had.add(path);
-      out.push({ path, xy: loose.has(path) ? "??" : letter === "D" || letter === "A" ? `${letter} ` : "M " });
-    }
-    const rewritten = seen.head !== head && (await git(["merge-base", "--is-ancestor", seen.head, "HEAD"])).code !== 0;
-    return { entries: out, head: seen.head, given: seen.given, rewritten };
-  }
-
-  // Git's ids for files on disk: Map(path -> id). A missing or unreadable one is left out.
-  async ids(git, paths, loose, write = false) {
-    const out = new Map();
-    for (const plain of [true, false]) for (const some of batches(paths.filter((path) => loose.has(path) === plain), IDS)) {
-      const hash = async (list) => { const r = await git(["hash-object", ...write ? ["-w"] : [], ...plain ? ["--no-filters"] : [], "--", ...list]), ids = r.stdout.split("\n").filter(Boolean); return r.code === 0 && ids.length === list.length ? ids : null; };
-      const all = await hash(some);
-      if (all) some.forEach((path, i) => out.set(path, all[i]));
-      else for (const path of some) { const one = await hash([path]); if (one) out.set(path, one[0]); }
-    }
-    return out;
-  }
-
-  // Keeps what is in these files now in git's own storage, for the next look. Git clears it in time;
-  // then the whole change shows again.
-  async remember(files) {
-    const kept = files.filter((f) => f.id && !f.binary && !f.note), root = this.root, on = this.on;
-    if (kept.length) await this.ids((args) => exec("git", args, { cwd: root, on }), kept.map((f) => f.path), new Set(kept.filter((f) => f.loose).map((f) => f.path)), true).catch(() => {});
-  }
-
-  // Every file's diff against the commit `from`, or against its own `from`. A file whose diff is the
-  // same keeps its object, with its colors and opened code.
-  async load(root, on, entries, git, cx, current, from, status) {
-    const cache = new Map(), found = new Map();
+  // Every file's diff between two snapshots. A file whose both sides are the same keeps its object, with its
+  // colors and opened code.
+  async load(root, on, { entries: all, at }, cx, current) {
+    const entries = all.slice(0, FILES), cache = new Map(), git = (args) => exec("git", ["--literal-pathspecs", ...args], { cwd: root, on });
     let turn = Date.now();
     const breathe = async () => { if (Date.now() - turn > 8) { await cx.sleep(1); turn = Date.now(); } };
-    const keep = async (path, source, make) => {
-      const old = this.cache.get(path);
-      let kept = old;
-      if (old?.source !== source) {
-        const file = make();
-        if (old?.file.opened) { file.opened = old.file.opened; file.full = await this.read(root, on, path); }
-        kept = { source, file };
-        await breathe();
-      }
-      cache.set(path, kept);
-      found.set(path, kept.file);
+    const facts = (file, e) => Object.assign(file, { path: e.path, hash: e.hash, id: e.id, old: e.old, entry: e, conflict: e.conflict, status: e.conflict ? "U" : e.letter === "A" || e.letter === "D" ? e.letter : "M", fresh: e.letter === "A", gone: e.letter === "D" });
+    const keep = async (e, make) => {
+      const old = this.cache.get(e.path), file = make();
+      if (old?.file.opened && e.id) { file.opened = old.file.opened; file.full = await this.read(root, on, e.nid); }
+      cache.set(e.path, { source: `${e.hash} ${e.note ?? ""}`, file: facts(file, e) });
+      await breathe();
     };
-    // Without an id nothing says when such a file changes, so it can't be ticked.
-    const note = (path, text, id) => keep(path, `${text} ${id ?? ""}`, () => ({ ...newFile(path, "", id), fresh: false, ...!id && { hash: "" }, note: text }));
-
-    // A file with a version of its own to compare with. When git no longer has that version, it is read like the rest.
-    const own = new Set();
-    for (const some of batches(entries.filter((e) => e.from), READS)) {
-      if (!current()) return null;
-      await Promise.all(some.map(async ({ path, from }) => {
-        const r = await git(["diff", ...DIFF, from, path]);
-        if (r.code !== 0 || cutOff(r.stdout)) return;
-        const chunk = splitDiff(r.stdout)[0];
-        if (!chunk) return;
-        own.add(path);
-        await keep(path, chunk, () => ({ ...parseFile(chunk), path, from }));
-      }));
+    const missing = [];
+    for (const e of entries) {
+      const old = this.cache.get(e.path);
+      if (old?.source === `${e.hash} ${e.note ?? ""}`) { facts(old.file, e); cache.set(e.path, old); }
+      else if (e.note) await keep(e, () => ({ ...newFile(e.path, ""), note: e.note }));
+      else missing.push(e);
     }
-    const rest = entries.filter((e) => !own.has(e.path));
-    const tracked = rest.filter((e) => e.xy !== "??"), hasHead = tracked.length > 0 && Boolean(from);
-    if (!current()) return null;
-    if (hasHead) {
-      const wanted = new Set(rest.map((e) => e.path));
-      const diff = async (paths) => {
-        const r = await git(["diff", from, ...DIFF, ...paths]);
-        if (r.code !== 0 || cutOff(r.stdout)) throw new Error(r.stderr || "too large");
-        const chunks = new Map();
-        for (const chunk of splitDiff(r.stdout)) { const path = chunkPath(chunk); if (wanted.has(path)) chunks.set(path, [...chunks.get(path) ?? [], chunk]); }
-        for (const [path, all] of chunks) await keep(path, all.join(""), () => all.map(parseFile).reduce(replaced));
-      };
-      try { await diff([]); }
+    const read = async (some) => {
+      const wanted = new Map(some.map((e) => [e.path, e])), r = await git(["diff-tree", "-r", "-p", ...DIFF, at.from, at.tree, "--", ...some.length === 1 || some.length < missing.length ? some.map((e) => e.path) : []]);
+      if (r.code !== 0 || cutOff(r.stdout)) throw new Error(r.stderr || "too large");
+      const chunks = new Map();
+      for (const chunk of splitDiff(r.stdout)) { const path = chunkPath(chunk); if (wanted.has(path)) chunks.set(path, [...chunks.get(path) ?? [], chunk]); }
+      for (const [path, own] of chunks) await keep(wanted.get(path), () => own.map(parseFile).reduce(replaced));
+    };
+    if (missing.length) {
+      try { await read(missing); }
       catch {
         // Too much for one answer (or one file git cannot read): ask for each file alone.
-        for (const { path } of tracked) {
+        for (const some of batches(missing, READS)) {
           if (!current()) return null;
-          try { await diff(["--", `:(literal)${path}`]); } catch { await note(path, UNREADABLE); }
+          await Promise.all(some.map((e) => read([e]).catch(() => {})));
         }
       }
     }
     if (!current()) return null;
-
-    // New files: their text, read again only when git's id for it changed.
-    const fresh = rest.filter((e) => e.xy === "??" || (!hasHead && !e.xy.includes("D"))).map((e) => e.path), ids = new Map();
-    for (const path of fresh.filter((p) => p.endsWith("/"))) await note(path, "Another repository");
-    const texts = fresh.filter((p) => !p.endsWith("/"));
-    for (let i = 0; i < texts.length; i += IDS) {
-      const some = texts.slice(i, i + IDS), r = await git(["hash-object", "--no-filters", "--", ...some]);
-      const out = r.stdout.split("\n").filter(Boolean);
-      if (r.code === 0 && out.length === some.length) some.forEach((path, k) => ids.set(path, out[k]));
-    }
-    for (let i = 0; i < texts.length; i += READS) {
-      if (!current()) return null;
-      await Promise.all(texts.slice(i, i + READS).map(async (path) => {
-        // Removed from git and written again: the removal was read above.
-        const removed = found.get(path), id = removed ? undefined : ids.get(path);
-        if (id && this.cache.get(path)?.source === id) { await keep(path, id); return; }
-        const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
-        if (text === null) await note(path, UNREADABLE, id);
-        else await keep(path, id ?? `${removed?.hash ?? ""} ${text}`, () => removed ? replaced(removed, newFile(path, text)) : id ? newFile(path, text, id) : { ...newFile(path, text), hash: "" });
-      }));
-    }
-    if (!current()) return null;
-
-    const states = new Map();
-    for (const { xy, path } of entries) states.set(path, states.has(path) ? " M" : xy);
-    const loose = new Set(entries.filter((e) => e.xy === "??").map((e) => e.path));
-    for (const [path, xy] of states) {
-      const conflict = isConflict(xy);
-      if (!found.has(path)) await note(path, conflict ? "Conflict without a text diff" : "No text diff");
-      const file = found.get(path);
-      file.conflict = conflict;
-      file.loose = loose.has(path);
-      // Part of it is staged as something else than what is on disk, or all of it is staged.
-      const now = status.get(path) ?? "  ";
-      file.staged = now[0] !== " " && now[0] !== "?"; file.partly = file.staged && now[1] !== " ";
-      file.status = conflict ? "U" : xy.includes("D") ? "D" : xy === "??" || xy.includes("A") ? "A" : "M";
-    }
-    if (!current()) return null;
+    for (const e of missing) if (!cache.has(e.path)) await keep(e, () => ({ ...newFile(e.path, ""), note: UNREADABLE }));
     this.cache = cache;
-    return [...states.keys()].map((path) => found.get(path)).sort((a, b) => order(a.path, b.path));
+    return entries.map((e) => cache.get(e.path).file).sort((a, b) => order(a.path, b.path));
   }
 
-  async read(root, on, path) {
-    const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
-    return text === null || text.includes("\0") ? undefined : shownLines(text);
+  // What the files with comments hold in this snapshot: Map(path -> { id, lines }), `lines` null when there is no text.
+  async readCommented(root, on, current) {
+    const paths = [...new Set(this.about(on, root))], now = new Map(paths.map((path) => [path, { id: "", lines: null }])), texts = new Map();
+    for (const some of batches(paths, IDS)) {
+      const r = await exec("git", ["--literal-pathspecs", "-c", "core.quotePath=true", "ls-tree", this.at.tree, "--", ...some], { cwd: root, on });
+      if (r.code !== 0) return;
+      for (const l of r.stdout.split("\n")) {
+        const [, mode, kind, id, name] = /^(\d+) (\w+) (\w+)\t(.+)$/.exec(l) ?? [];
+        if (kind !== "blob" || !now.has(bare(name))) continue;
+        texts.set(id, this.texts.get(id) ?? await this.read(root, on, id) ?? null);
+        now.set(bare(name), { id: `${mode},${id}`, lines: texts.get(id) });
+      }
+    }
+    if (current()) { this.now = now; this.texts = texts; }
   }
 
-  // Shows the unchanged lines `from` to `to` of a file, read from disk. False when they can't be.
+  // The lines of a content git has.
+  async read(root, on, id) {
+    const r = await exec("git", ["cat-file", "blob", id], { cwd: root, on }).catch(() => null);
+    return !r || r.code !== 0 || cutOff(r.stdout) || r.stdout.includes("\0") ? undefined : shownLines(r.stdout);
+  }
+
+  // Shows the unchanged lines `from` to `to` of a file. False when they can't be.
   async openGap(file, from, to) {
-    file.full ??= await this.read(this.root, this.on, file.path);
+    file.full ??= file.entry?.nid && await this.read(this.root, this.on, file.entry.nid);
     if (!file.full) return false;
     (file.opened ??= []).push([from, to ?? Infinity]);
     return true;
   }
 
-  // Which of these files no longer hold what is on screen.
-  async moved(files) {
-    const root = this.root, on = this.on, git = (args) => exec("git", [...READ, ...args], { cwd: root, on }), out = [];
-    const loose = files.filter((f) => f.loose), ids = await this.ids(git, loose.map((f) => f.path), new Set(loose.map((f) => f.path)));
-    for (const f of loose) if (ids.get(f.path) !== f.id) out.push(f);
-    for (const f of files.filter((f) => f.from)) { const r = await git(["diff", ...DIFF, f.from, f.path]), chunk = splitDiff(r.stdout)[0]; if (r.code !== 0 || !chunk || parseFile(chunk).hash !== f.hash) out.push(f); }
-    for (const some of batches(files.filter((f) => !f.loose && !f.from), IDS)) {
-      const r = await git(["diff", this.head, ...DIFF, "--", ...literal(some.map((f) => f.path))]);
-      if (r.code !== 0 || cutOff(r.stdout)) throw new Error(r.stderr.trim() || "the changes are too large to check");
-      const now = new Map(splitDiff(r.stdout).map((chunk) => [chunkPath(chunk), parseFile(chunk).hash]));
-      for (const f of some) if (now.get(f.path) !== f.hash) out.push(f);
-    }
-    return out;
+  // The last look with one file as it is on screen now: ticked, and so no longer new. One after the other,
+  // because each starts from the one before.
+  look(file, seen, now) {
+    const { at } = this, { path, entry: e } = file;
+    if (!at || !e || !file.hash) return Promise.resolve(null);
+    const next = (this.looking ?? Promise.resolve()).then(async () => {
+      const before = seen();
+      if (!before) return { at: now, head: at.head, given: false, tree: at.tree, paths: [path] };
+      const r = await script("set", [before.tree, path, e.nm, e.nid], at);
+      return r.ok ? { ...before, tree: r.out.trim(), ...before.paths ? { at: now, paths: [...new Set([...before.paths, path])] } : {} } : before;
+    });
+    this.looking = next.catch(() => {});
+    return next;
   }
 
-  // Commits. Everything as `git add -A` would, or only `files`, as they are on screen.
-  // Gives an error text, "" when it can't run now, or null.
-  async commit(message, cx, files = null) {
-    if (!message || !this.root || this.busy || this.loading || this.conflicts || this.context?.key !== this.key()) return "";
-    const root = this.root, on = this.on, git = async (args, options) => {
-      const r = await exec("git", args, { cwd: root, on, ...options });
-      if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-      return r.stdout.trim();
-    };
-    const slow = { timeout: 600000 }; // Its hooks may run tests.
+  // Commits what is on screen: everything, or only the files named. `at` is the snapshot that was on screen.
+  // Gives { error } or { note } or {}; null when it can't run now.
+  async commit(message, cx, paths = null, at = this.at) {
+    if (!message || !at || this.busy || this.loading || this.conflicts || this.context?.key !== this.key()) return null;
+    if (paths && paths.join(" ").length > 20000) return { error: "Commit failed: these are too many files to name one by one. Tick all of them, or none, to commit everything." };
     this.busy = true;
     try {
-      if (!files) { await git(["add", "-A"]); await git(["commit", "-m", message], slow); return null; }
-      const paths = files.map((f) => f.path), partly = files.find((f) => f.partly);
-      if (partly) throw new Error(`${partly.path} is only partly staged. Stage or unstage all of it first.`);
-      if (paths.join(" ").length > 20000) throw new Error("too many files to name one by one. Commit everything instead.");
-      const moved = await this.moved(files);
-      if (moved.length) throw new Error(`${moved[0].path} changed after you read it.`);
-      const now = await this.ids((args) => exec("git", args, { cwd: root, on }), files.filter((f) => f.status !== "D").map((f) => f.path), new Set());
-      const loose = files.filter((f) => f.loose).map((f) => f.path);
-      if (loose.length) await git(["add", "--", ...literal(loose)]);
-      try { await git(["commit", "--only", "-m", message, "--", ...literal(paths)], slow); }
-      catch (e) { if (loose.length) await exec("git", ["reset", "-q", "--", ...literal(loose)], { cwd: root, on }); throw e; }
-      // An agent, or a hook, may have written in between. The commit is made; say so.
-      const made = new Map((await git(["ls-tree", "-r", "-z", "HEAD", "--", ...paths])).split("\0").filter(Boolean).map((l) => [l.slice(l.indexOf("\t") + 1), l.split(/[ \t]/)[2]]));
-      const other = files.find((f) => f.status === "D" ? made.has(f.path) : now.has(f.path) && made.get(f.path) !== now.get(f.path));
-      return other ? { note: `Committed, but ${other.path} changed while committing. Look at it again.` } : null;
-    } catch (e) { return `Commit failed: ${e.message ?? e}`; }
+      const r = await script("commit", [at.head, at.tree, paths ? "some" : "all", message, ...paths ?? []], { ...at, timeout: 600000 }); // Its hooks may run tests.
+      return !r.ok ? { error: `Commit failed: ${why(r)}` } : /^hook$/m.test(r.out) ? { note: "Committed. A hook of this repository changed what went in." } : {};
+    } catch (e) { return { error: `Commit failed: ${e.message ?? e}` }; }
     finally { this.busy = false; this.refresh(cx, true); }
   }
 
-  // Takes a file's change back, or only the change `line` is part of. Git refuses when the lines are not
-  // what was on screen. Gives { patch } to put it back with, or { error }.
-  async undo(file, line, cx) {
-    if (!this.root || this.busy || this.view === "branch" || this.context?.key !== this.key()) return { error: "Try again in a moment." };
-    const { root, on } = this, run = (args) => exec("git", args, { cwd: root, on });
-    if (file.conflict) return { error: "Resolve the conflict first." };
-    if (file.staged) return { error: `${file.path} is staged. Unstage it first.` };
+  // Takes a file's change back, or only the change `line` is part of. Gives { undone } to put it back with, or { error }.
+  async undo(file, line, cx, at = this.at) {
+    if (!at || this.busy || this.view === "branch" || !file.entry) return { error: "Nothing was undone. Try again in a moment." };
+    const patch = line ? patchOf(file, line) : "", { om, oid, nm, nid } = file.entry;
+    if (patch === null || patch.length > 20000) return { error: "Nothing was undone: this change can't be taken out by itself. Undo the file's changes instead." };
     this.busy = true;
     try {
-      if ((await this.moved([file])).length) return { error: `${file.path} changed after you read it.` };
-      const where = await run(["rev-parse", "--git-path", `apollo-undo-${Date.now().toString(36)}.patch`]);
-      if (where.code !== 0) throw new Error(where.stderr.trim());
-      const at = where.stdout.trim(), patch = /^(\/|[a-z]:)/i.test(at) ? at : `${root}/${at}`, whole = ["--binary", ...DIFF.filter((o) => o !== "-U3"), `--output=${patch}`];
-      if (line) {
-        const text = on ? null : patchOf(file, line);
-        if (!text) return { error: "This change can't be undone by itself. Undo the file's changes instead." };
-        await writeTextFile(patch, text, null);
-      } else {
-        const r = await run(file.loose && !file.from ? ["diff", "--no-index", ...whole, "--", "/dev/null", file.path] : file.from ? ["diff", ...whole, file.from, file.path] : ["diff", this.head, ...whole, "--", ...literal([file.path])]);
-        if (r.code > 1) throw new Error(r.stderr.trim());
-      }
-      const r = await run(["apply", "-R", "--whitespace=nowarn", patch]);
-      return r.code === 0 ? { patch } : { error: `Nothing was undone: ${file.path} changed after you read it.` };
+      const r = await script("undo", [at.head, at.tree, file.path, om, oid, nm, nid, patch, `${Date.now().toString(36)}-${file.path.split("/").pop().replace(/[^\w.-]/g, "_").slice(0, 40)}`], at);
+      return r.ok ? { undone: { folder: firstLine(r.out), path: file.path, root: at.root, on: at.on } } : { error: `Nothing was undone: ${why(r)}` };
     } catch (e) { return { error: `Nothing was undone: ${e.message ?? e}` }; }
     finally { this.busy = false; this.refresh(cx, true); }
   }
 
   // Puts back what `undo` took. Gives an error text, or null.
-  async redo(patch, cx) {
-    const r = await exec("git", ["apply", "--whitespace=nowarn", patch], { cwd: this.root, on: this.on }).catch((e) => ({ code: 1, stderr: String(e) }));
+  async redo({ folder, path, root, on }, cx) {
+    const r = await script("redo", [folder, path], { root, on }).catch((e) => ({ ok: false, error: String(e) }));
     this.refresh(cx, true);
-    return r.code === 0 ? null : `It can't be put back, because the file changed since. Its change is saved in ${patch}.`;
+    return r.ok ? null : `It can't be put back, because the file changed since. What it was is saved in ${folder}.`;
   }
 }

@@ -307,7 +307,7 @@ mod look {
         panel.settle();
         panel.picture("sideways");
         // The tick box of a file works there too, scrolled sideways or not.
-        panel.press(336., 108., None);
+        panel.press(316., 112., None);
         assert_eq!(panel.review()["viewed"].as_object().unwrap().len(), 2, "{}", panel.review());
         drop(panel);
 
@@ -365,15 +365,15 @@ mod look {
         panel.keys("ctrl-enter");
         assert_eq!(panel.host.pasted.borrow().len(), 1, "Ctrl+Enter gives them all");
 
-        // A commit that ends while another repository is in front leaves that one's message alone.
-        // (Marks and given comments of a committed file are gone for good.)
+        // Marks and given comments go when the files are committed as they were given.
         panel.keys("shift-p v");
         assert!(!panel.review()["viewed"].as_object().unwrap().is_empty());
-        git(&repo, &["stash", "-q", "-u"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "all"]);
         panel.host.edited.try_send(()).unwrap();
         panel.settle();
         assert_eq!((&panel.review()["viewed"], &panel.review()["comments"]), (&json!({}), &json!([])), "{}", panel.review());
-        git(&repo, &["stash", "pop", "-q"]);
+        git(&repo, &["reset", "-q", "HEAD~1"]);
         panel.host.edited.try_send(()).unwrap();
         panel.settle();
         // Esc goes back to the terminal.

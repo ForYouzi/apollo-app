@@ -14,7 +14,7 @@ test("what was saved is read back; anything else is an empty review", () => {
   for (const bad of [undefined, null, "x", 3, [], { viewed: 3, comments: "x" }, { comments: [null, { id: 1 }] }]) expect(readReview(bad)).toEqual({ viewed: {}, branch: {}, comments: [], seen: null });
   const file = diff(" a\n+b\n c\n d\n"), saved = { viewed: { "a.rs": file.hash }, comments: [newComment(file, at(file, "b"), "why?", "c1")] };
   expect(readReview(JSON.parse(JSON.stringify(saved)))).toEqual({ ...saved, branch: {}, seen: null, viewed: {} });
-  const full = { ...saved, viewed: { "a.rs": "1..2" }, branch: { "a.rs": "0..2" }, seen: { head: "h", at: 5, given: true, files: { "a.rs": "2" } } };
+  const full = { ...saved, viewed: { "a.rs": "100644,1a..100644,2b" }, branch: { "a.rs": "..100644,2b" }, seen: { head: "h", at: 5, given: true, tree: "a".repeat(40) } };
   expect(readReview(JSON.parse(JSON.stringify(full)))).toEqual(full);
 });
 
@@ -44,7 +44,7 @@ describe("comments stay on their line", () => {
     expect(placed.get(lineId(at(edited, "newer")))).toMatchObject([{ changed: true }]);
   });
   test("a comment on code outside the diff is not called changed while that code is hidden", () => {
-    const open = { ...file, full: Array.from({ length: 400 }, (_, i) => i === 399 ? "far" : "") };
+    const open = { ...file, full: Array.from({ length: 400 }, (_, i) => i === 399 ? "far" : ""), opened: [[300, Infinity]] };
     const hidden = newComment(open, { kind: " ", old: 400, next: 400, text: "far" }, "?", "c");
     const [[found]] = [...place([file], [hidden]).values()];
     expect(found.changed).toBe(false);
@@ -55,10 +55,24 @@ describe("comments stay on their line", () => {
   });
   test("nor one on code that a later diff no longer shows", () => {
     const comment = newComment(file, at(file, "x"), "?", "c"), later = diff(" q\n+r\n s\n", 200);
-    expect([...place([later], [comment]).values()].flat()[0]).toMatchObject({ changed: false, unknown: true });
+    expect([...place([later], [comment]).values()].flat()[0]).toMatchObject({ changed: false, hidden: true, at: 13 });
     // Shown, and different: that is a change.
     const edited = diff(" a\n-old\n+new\n }\n+y\n }\n");
-    expect([...place([edited], [comment]).values()].flat()[0]).toMatchObject({ changed: true, unknown: false });
+    expect([...place([edited], [comment]).values()].flat()[0]).toMatchObject({ changed: true, hidden: false });
+  });
+  test("the file's own text decides, whatever is on screen", () => {
+    const comment = { ...newComment(file, at(file, "x"), "?", "c"), given: { to: "Claude", at: 1, id: "100644,aa" } }, one = (files: any[], now: any) => [...placeComments(files, [comment], new Map([["a.rs", now]])).get("a.rs")!.values()].flat()[0] as any;
+    const text = [...Array(9).fill(""), "a", "new", "}", "x", "}"], other = diff(" q\n+r\n s\n", 200);
+    // Not in this view at all, and the same content as when it was given.
+    expect(one([], { id: "100644,aa", lines: text })).toMatchObject({ changed: false });
+    // Somewhere else in the file changed; the line only moved.
+    expect(one([other], { id: "100644,bb", lines: ["added", ...text] })).toMatchObject({ changed: false, hidden: true, at: 14 });
+    // Only its indentation changed: that is a change.
+    expect(one([], { id: "100644,bb", lines: text.map((t) => t === "x" ? "  x" : t) })).toMatchObject({ changed: true });
+    // The file is gone.
+    expect(one([], { id: "", lines: null })).toMatchObject({ changed: true });
+    // Too large to read: nothing is claimed.
+    expect(one([], { id: "100644,bb", lines: null })).toMatchObject({ changed: false });
   });
   test("a long line that changed only near its end has changed", () => {
     const long = (end: string) => diff(` a\n+${"x".repeat(600)}${end}\n c\n`), before = long("old");
@@ -66,7 +80,7 @@ describe("comments stay on their line", () => {
   });
   test("what the agent is told is where the line is now", () => {
     const edited = diff(" a\n+1\n+2\n-old\n+new\n }\n x\n }\n"), gone = newComment(file, at(file, "x"), "why", "g");
-    const told = whereNow([edited], [newComment(file, at(file, "new"), "?", "c"), { ...gone, text: "y" }]);
+    const told = whereNow([edited], [newComment(file, at(file, "new"), "?", "c"), { ...gone, text: "y", code: "y" }]);
     expect(told.map((c: any) => [c.line, c.changed])).toEqual([[13, false], [13, true]]);
     expect(message(told)).toContain("a.rs:13 (changed since)\n> y");
   });
@@ -79,6 +93,7 @@ describe("comments stay on their line", () => {
     full[11] = full[96] = "return;";
     const open = { ...diff(" line 95\n line 96\n return;\n+line 98\n line 99\n", 95), full }, closed = { ...open, full: undefined };
     const hidden = newComment(open, { kind: " ", old: 12, next: 12, text: "return;" }, "fix", "c");
+    Object.assign(open, { opened: [[1, Infinity]] });
     for (const file of [open, closed]) expect(message(whereNow([file], [hidden]))).toContain("a.rs:12\n> return;");
     expect([...place([open], [hidden]).keys()]).toEqual(["n12"]);
     // Three lines added above: it moved, and the one further down did not become it.
@@ -92,8 +107,8 @@ describe("comments stay on their line", () => {
   });
   test("one without lines, or gone from the changes, is still listed", () => {
     const binary = { ...file, hunks: [], binary: true }, comment = newComment(file, at(file, "new"), "?", "c");
-    expect(place([binary], [comment]).get("")).toMatchObject([{ comment, changed: true }]);
-    expect(placeComments([], [comment]).get("a.rs").get("")).toMatchObject([{ comment, changed: true }]);
+    expect(place([binary], [comment]).get("")).toMatchObject([{ comment, changed: false }]);
+    expect(placeComments([], [comment]).get("a.rs").get("")).toMatchObject([{ comment, changed: false }]);
   });
 });
 
@@ -105,7 +120,7 @@ test("marks and given comments of files that are no longer changed are dropped; 
   // Committed: the tick goes, the comment waits until the branch is done.
   expect(prune(full, { now: none, branch: here })).toEqual({ ...full, viewed: {} });
   expect(prune(full, { now: none, branch: none })).toEqual({ ...full, viewed: {}, comments: [mine] });
-  expect(prune({ ...full, seen: { head: "h", at: 0, given: true, files: {} } }, { now: here, branch: none }, 31 * 86400e3).seen).toBe(null);
+  expect(prune({ ...full, seen: { head: "h", at: 0, given: true, tree: "a".repeat(40) } }, { now: here, branch: none }, 31 * 86400e3).seen).toBe(null);
 });
 
 test("the agent gets the place, the code and the words, in reading order", () => {

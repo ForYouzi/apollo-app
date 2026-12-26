@@ -19,7 +19,7 @@ export function tidy(raw) {
 }
 
 // Git quotes a name with unusual characters: "a/q\"\303\244.txt".
-function unquote(name) {
+export function unquote(name) {
   const bytes = [];
   const plain = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
   for (const [, octal, escaped, text] of name.matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/gsu)) {
@@ -240,18 +240,25 @@ function noteOf(file) {
   return file.mode ? "Only the file's mode changed" : "Empty file";
 }
 
+// The change a line is part of: the changed lines next to it, up to unchanged ones.
+export function changeOf(file, at) {
+  const lines = file.hunks.find((h) => h.lines.includes(at))?.lines ?? [];
+  let from = lines.indexOf(at), to = from;
+  if (from < 0 || at.kind === " ") return [];
+  while (lines[from - 1] && lines[from - 1].kind !== " ") from--;
+  while (lines[to + 1] && lines[to + 1].kind !== " ") to++;
+  return lines.slice(from, to + 1);
+}
+
 // A patch with only the change `at` a line is part of, against the file as it is now: the other
 // changes of its hunk are already in the file. Null when it can't be written faithfully.
 export function patchOf(file, at) {
   const hunk = file.hunks.find((h) => h.lines.includes(at));
   if (!hunk || !file.head || file.head.length !== 3 || file.fresh || file.gone || at.kind === " ") return null;
-  let from = hunk.lines.indexOf(at), to = from;
-  while (hunk.lines[from - 1] && hunk.lines[from - 1].kind !== " ") from--;
-  while (hunk.lines[to + 1] && hunk.lines[to + 1].kind !== " ") to++;
-  const out = [];
+  const own = new Set(changeOf(file, at)), out = [];
   let before = 0, after = 0, start = null;
-  hunk.lines.forEach((l, i) => {
-    const kind = i >= from && i <= to ? l.kind : l.kind === "-" ? null : " ";
+  hunk.lines.forEach((l) => {
+    const kind = own.has(l) ? l.kind : l.kind === "-" ? null : " ";
     if (!kind) return;
     if (l.raw.includes("\ufffd")) out.bad = true;
     if (kind !== "-") { after++; start ??= l.next; }
@@ -263,23 +270,23 @@ export function patchOf(file, at) {
   return [...file.head, `@@ -${start},${before} +${start},${after} @@`, ...out, ""].join("\n");
 }
 
-// Where a text stands in the lines on screen, for Find: [{ file, line, side }]. A capital makes it exact.
+// Where a text stands in the lines on screen, for Find: [{ file, line, at }], one for each place. A capital makes it exact.
 export function findIn(files, query) {
-  const exact = /\p{Lu}/u.test(query), as = (text) => exact ? text : text.toLowerCase(), words = as(query), hits = [];
+  const hits = [], look = (file, line) => { for (const [at] of rangesOf(line.text, query)) hits.push({ file, line, at }); };
   if (!query) return hits;
   for (const file of files) {
     const seen = new Set();
     for (const { lines } of file.hunks) for (const line of lines) {
       if (line.next !== undefined) seen.add(line.next);
-      if (as(line.text).includes(words)) hits.push({ file, line });
+      look(file, line);
     }
     // Code between the changes counts once it was opened.
     if (file.opened) file.full?.forEach((text, i) => {
-      if (!seen.has(i + 1) && as(text).includes(words) && file.opened.some(([a, b]) => i + 1 >= a && i + 1 <= b)) hits.push({ file, line: { kind: " ", next: i + 1, text } });
+      if (!seen.has(i + 1) && file.opened.some(([a, b]) => i + 1 >= a && i + 1 <= b)) look(file, { kind: " ", next: i + 1, text });
     });
   }
   const at = new Map(files.map((f, i) => [f, i]));
-  return hits.sort((a, b) => at.get(a.file) - at.get(b.file) || (a.line.next ?? a.line.old) - (b.line.next ?? b.line.old));
+  return hits.sort((a, b) => at.get(a.file) - at.get(b.file) || (a.line.next ?? a.line.old) - (b.line.next ?? b.line.old) || (a.line === b.line ? a.at - b.at : 0));
 }
 
 export function rangesOf(text, query) {
@@ -313,7 +320,7 @@ function* besides(lines) {
 }
 
 // One flat list of rows. `folded(file)`, `opened(file, from, to)` and `after(file, line)` are the view's;
-// a null line asks for the rows that belong to the file itself.
+// a null line asks for the rows that belong to the file itself, or to the hidden lines [from, to] just passed.
 // A row's key names its file and line number, so it stays the same while that line stays put.
 // With `split`, a line's row holds both sides: `left` and `right`, the same line where nothing changed.
 export function buildRows(files, { folded, opened, after, split = false }) {
@@ -341,7 +348,7 @@ export function buildRows(files, { folded, opened, after, split = false }) {
     // `shift`: how far the old side's numbers trail the new side's here.
     const gap = (from, to, shift) => {
       if (to !== null && to < from) return;
-      if (!opened(file, from, to) || !file.full) { rows.push({ key: `g${from}:${p}`, type: "gap", file, from, to }); return; }
+      if (!opened(file, from, to) || !file.full) { rows.push({ key: `g${from}:${p}`, type: "gap", file, from, to }); if (after) rows.push(...after(file, null, [from, to ?? Infinity])); return; }
       const last = Math.min(to ?? Infinity, file.full.length);
       for (let n = from; n <= last; n++) {
         push(file.fullLines?.[n - 1] ?? { kind: " ", old: n - shift, next: n, text: file.full[n - 1], raw: file.full[n - 1], syntax: file.fullSyntax?.[n - 1] });
@@ -367,6 +374,7 @@ export function buildRows(files, { folded, opened, after, split = false }) {
     // Git shows three lines after a change; fewer mean the file ends there.
     const tail = file.hunks.at(-1)?.lines.slice(-3) ?? [];
     if (tail.length === 3 && tail.every((l) => l.kind === " " && !l.noNewline)) gap(from, null, shift);
+    if (after) rows.push(...after(file, null, [1, Infinity]));
   }
   return rows;
 }

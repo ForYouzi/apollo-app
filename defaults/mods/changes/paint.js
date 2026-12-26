@@ -42,14 +42,15 @@ function readable(color, under, text) {
 const NAMES = { keyword: "ansi5", string: "ansi2", comment: "dim", function: "ansi4", type: "ansi3", number: "ansi1", boolean: "ansi1", constant: "ansi6", heading: "ansi5", strong: "ansi5", list: "ansi5", code: "ansi2", quote: "dim", link: "ansi4" };
 
 // For each kind of line (" ", "+", "-"): its background, its changed words' background and mark,
-// and the code colors on both.
+// the code colors on both, and the color of its number.
 export function paint(theme, background) {
   const under = over(background, "#000000"), text = over(theme.foreground, under);
   const names = (on) => Object.fromEntries(Object.entries(NAMES).filter(([, from]) => theme[from]).map(([name, from]) => [name, readable(over(theme[from], on), on, text)]));
+  const number = (on) => readable(over(theme.muted ?? theme.foreground, on), on, text);
   const changed = (color) => {
     // The words' tint is drawn on top of the line's.
     const line = tint(color, 0.14, under, text), on = over(line, under), word = tint(color, 0.28, on, text);
-    return { line, word, mark: color.slice(0, 7), names: names(on), wordNames: names(over(word, on)), text };
+    return { line, word, mark: color.slice(0, 7), number: number(on), names: names(on), wordNames: names(over(word, on)), text };
   };
-  return { " ": { names: names(under), text }, "+": changed(theme.ansi2), "-": changed(theme.ansi1) };
+  return { " ": { number: number(under), names: names(under), text }, "+": changed(theme.ansi2), "-": changed(theme.ansi1) };
 }

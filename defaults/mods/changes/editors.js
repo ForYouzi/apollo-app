@@ -11,7 +11,7 @@ const EDITORS = [
   { name: "Sublime Text", bin: "subl", at: colon, app: "Sublime Text.app/Contents/SharedSupport/bin/subl" },
   { name: "Xcode", bin: "xed", at: (file, line) => ["-l", String(line), file], app: "Xcode.app/Contents/Developer/usr/bin/xed", only: true },
   { name: "Neovim", bin: "nvim", at: plus, term: true },
-  { name: "Vim", bin: "vim", at: plus, term: true, unless: "Neovim" },
+  { name: "Vim", bin: "vim", at: plus, term: true },
   { name: "Helix", bin: "hx", at: colon, term: true },
 ];
 
@@ -20,6 +20,7 @@ const quote = (text) => `'${text.replace(/'/g, "'\\''")}'`;
 // Which are there: [{ name, path, at, term }]. `on`: that machine, where only those in a terminal can open.
 export async function installed(platform, on) {
   const found = new Map();
+  let first;
   if (platform === "windows" && !on) {
     await Promise.all(EDITORS.filter((e) => !e.only).map(async (e) => {
       const r = await exec("where", [e.bin]).catch(() => null), path = r?.code === 0 ? r.stdout.split(/\r?\n/).find((l) => /\.(exe|cmd|bat)$/i.test(l)) : null;
@@ -28,23 +29,26 @@ export async function installed(platform, on) {
   } else {
     // The person's own shell knows their PATH; an app started from the Dock does not.
     const asked = EDITORS.filter((e) => !e.only && (!on || e.term)).map((e) => e.bin).join(" ");
-    const r = await exec("sh", ["-c", `"\${SHELL:-sh}" -lc ${quote(`for e in ${asked}; do command -v "$e" >/dev/null 2>&1 && printf '\\n@%s %s' "$e" "$(command -v "$e")"; done; printf '\\n'`)} 2>/dev/null </dev/null`], { on }).catch(() => null);
+    const r = await exec("sh", ["-c", `"\${SHELL:-sh}" -lc ${quote(`for e in ${asked}; do command -v "$e" >/dev/null 2>&1 && printf '\\n@%s %s' "$e" "$(command -v "$e")"; done; printf '\\n=%s\\n' "\${VISUAL:-$EDITOR}"`)} 2>/dev/null </dev/null`], { on }).catch(() => null);
     for (const [, bin, path] of (r?.stdout ?? "").matchAll(/^@(\S+) (\/.+)$/gm)) found.set(EDITORS.find((e) => e.bin === bin)?.name, path);
+    // The one the person set as theirs comes first.
+    const own = /^=(\S+)/m.exec(r?.stdout ?? "")?.[1]?.split("/").pop();
+    first = EDITORS.find((e) => e.bin === own)?.name;
     if (platform === "macos" && !on) {
       const apps = EDITORS.filter((e) => e.app && !found.has(e.name));
       const l = await exec("sh", ["-c", apps.map((e) => `for d in /Applications "$HOME/Applications"; do [ -x "$d/${e.app}" ] && printf '@%s\\t%s\\n' ${quote(e.name)} "$d/${e.app}"; done`).concat("true").join("; ")]).catch(() => null);
       for (const [, name, path] of (l?.stdout ?? "").matchAll(/^@(.+)\t(.+)$/gm)) if (!found.has(name)) found.set(name, path);
     }
   }
-  return EDITORS.filter((e) => found.has(e.name) && !(e.unless && found.has(e.unless))).map((e) => ({ name: e.name, path: found.get(e.name), at: e.at, term: Boolean(e.term) }));
+  return EDITORS.filter((e) => found.has(e.name)).sort((a, b) => Number(b.name === first) - Number(a.name === first)).map((e) => ({ name: e.name, path: found.get(e.name), at: e.at, term: Boolean(e.term) }));
 }
 
 const answer = async (command, args, options) => { const r = await exec(command, args, options).catch((e) => ({ code: 1, stderr: String(e) })); return r.code === 0 ? null : (r.stderr || r.stdout || "it did not start").trim(); };
 
 // Opens `path` of the repository at `root`. Gives an error text, or null.
-export async function openIn(editor, { root, path, line = 1, on }) {
+export async function openIn(editor, { root, path, line = 1, on, space }) {
   const file = `${root}/${path}`;
-  if (editor.term) { run("tab.new", { name: path.split("/").pop(), folder: root, argv: [editor.path, ...editor.at(file, line)] }); return null; }
+  if (editor.term) { run("tab.new", { ...space && { space }, name: path.split("/").pop(), folder: root, argv: [editor.path, ...editor.at(file, line)] }); return null; }
   return /\.(cmd|bat)$/i.test(editor.path) ? answer("cmd", ["/c", editor.path, ...editor.at(file, line)], { cwd: root, on }) : answer(editor.path, editor.at(file, line), { cwd: root, on });
 }
 
