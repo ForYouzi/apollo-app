@@ -69,7 +69,7 @@ The line you are reading stays where it is when an agent edits the files. A file
 3. Read them there, add to them if you like, and press Enter yourself. Apollo never sends them for you.
 4. Open Changes again when the agent is done. Each comment says **Code changed since** or **No change here**. Click **Resolve** when you are happy with it, or click **Ask again** to change it and give it once more.
 
-The button offers agents that work in this repository. When there are several, you pick one; when there is none, it copies the comments. Apollo says that code changed, never that it is fixed.
+The button offers agents that work in this repository. When there are several, you pick one; when there is none, it copies the comments. Apollo says that code changed, never that it is fixed; when it can't tell, it says nothing. A comment you gave goes away when you resolve it, or when its file is committed just as it was.
 
 ### Right-click
 

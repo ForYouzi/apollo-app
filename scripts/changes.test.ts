@@ -65,7 +65,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
     // A snapshot of what the last status said; each one holds other contents.
     async (_name: string, _args: string[], { root }: { root: string }) => {
       const files = last.get(root) ?? [], id = (++made).toString(16).padStart(40, "0"), none = "0".repeat(40);
-      return { ok: true, code: null, error: "", out: `\n${id}\n\n\n${"e".repeat(40)}\n\nrefs/heads/main\n${none}\n=\n${files.map(f => `:000000 100644 ${none} ${id} A\t${f}\n`).join("")}=\n=\n=\n=\n=\n=\n=\n.\n` };
+      return { ok: true, code: null, error: "", out: `\n${id}\n\n\n${"e".repeat(40)}\n\nrefs/heads/main\n${none}\n=\n${files.map(f => `:000000 100644 ${none} ${id} A\t${f}\n`).join("")}=\n=\n=\n=\n=\n=\n=\n=\n.\n` };
     },
   );
   const Repo = define(source), view = new Repo(() => ({ cwd: at.cwd, on: null }), () => {});

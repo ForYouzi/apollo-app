@@ -1,6 +1,6 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as diff from "../defaults/mods/changes/diff.js";
@@ -9,6 +9,7 @@ import { buildRows, chunkPath, findIn, newFile, order, parseFile, patchOf, repla
 import { isViewed, newComment, placeComments, readReview, tick, whereNow } from "../defaults/mods/changes/review.js";
 
 // The panel's git loading, against real repositories.
+setDefaultTimeout(60000);
 const dirs: string[] = [];
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
 
@@ -418,6 +419,13 @@ describe("nothing a person wrote is lost", () => {
     saved.set(p.key, { ...readReview(null), comments: [old] }); p.edits.set("c", "new words"); h.git("commit", "-qam", "agent"); await h.load(); p.tidy();
     expect(readReview(saved.get(p.key)).comments).toHaveLength(1); p.edits.clear(); p.tidy(); expect(saved.get(p.key)).toBe(null);
   });
+  test("ticking an agent's committed answer is not resolving its comment", async () => {
+    const { h, p, cx, comment, done } = await start(); saved.set(p.key, { ...readReview(null), comments: [comment] }); p.review = readReview(saved.get(p.key)); p.build = () => {}; p.color = () => {};
+    p.paste = async () => null; p.give({ address: "t1", program: { name: "Claude" } }, cx); await done(); h.write("f", "newer\n"); h.git("commit", "-qam", "agent"); h.kept.review = saved.get(p.key); h.kept.about = h.kept.review.comments;
+    await h.open(); p.view(h.file("f"), cx); await done(); h.kept.review = saved.get(p.key); await h.open(); expect(h.repo.counts.new).toBe(0); p.tidy(); expect(saved.get(p.key).comments).toHaveLength(1);
+    // Committed just as it was given: then it is over.
+    const again = await start(); saved.set(again.p.key, { ...readReview(null), comments: [{ ...again.comment, given: { to: "Claude", at: Date.now() } }] }); again.h.kept.about = saved.get(again.p.key).comments; again.h.git("commit", "-qam", "agent"); await again.h.load(); again.p.tidy(); expect(saved.get(again.p.key)).toBe(null);
+  });
   test("a tick taken away while git still works leaves no trace", async () => {
     const { h, p, cx, file, done } = await start(); h.write("g", "g\n"); await h.load(); p.review = readReview(null); saved.delete(p.key);
     p.build = () => {}; p.color = () => {}; p.view(h.file("g"), cx); await done(); p.view(file, cx); p.view(file, cx); await done();
@@ -706,7 +714,7 @@ describe("nothing is lost, and nothing false is said", () => {
     const h = setup(), undo = async () => { h.write("a.txt", "mine\n"); await h.load(); return (await h.repo.undo(h.file("a.txt"), null, h.cx)).undone; };
     if (!windows) for (const mode of [0o755, 0o600]) { const u = await undo(); chmodSync(join(h.dir, "a.txt"), mode); expect(await h.repo.redo(u, h.cx)).toContain("changed since"); expect(lstatSync(join(h.dir, "a.txt")).mode & 0o777).toBe(mode); chmodSync(join(h.dir, "a.txt"), 0o644); }
     let u = await undo(); expect(await h.repo.redo(u, h.cx)).toBe(null); expect([h.read("a.txt"), readFileSync(join(folder(h, u), "was"), "utf8")]).toEqual(["mine\n", "one\ntwo\nthree\n"]);
-    u = await undo(); rmSync(join(folder(h, u), "now")); expect(await h.repo.redo(u, h.cx)).toContain("not there any more"); expect(h.read("a.txt")).toBe("one\ntwo\nthree\n");
+    u = await undo(); rmSync(join(folder(h, u), "mine")); expect(await h.repo.redo(u, h.cx)).toContain("not there any more"); expect(h.read("a.txt")).toBe("one\ntwo\nthree\n");
     h.write("n.txt", "n\n"); await h.load(); u = (await h.repo.undo(h.file("n.txt"), null, h.cx)).undone; rmSync(folder(h, u), { recursive: true }); expect(await h.repo.redo(u, h.cx)).toContain("not there any more");
     // Committed as it is now: that is not what undo left.
     rmSync(join(h.dir, "a.txt")); await h.load(); u = (await h.repo.undo(h.file("a.txt"), null, h.cx)).undone; h.write("a.txt", "4\n"); h.git("commit", "-qam", "agent"); h.write("a.txt", "one\ntwo\nthree\n");
@@ -765,7 +773,7 @@ describe("nothing is lost, and nothing false is said", () => {
   });
   test("what was asked for earlier is not listed when it is over", async () => {
     const h = setup(); h.write("n", "n\n"); h.before = (name) => { if (name === "snap") { h.git("add", "n"); h.git("commit", "-qm", "agent"); } }; await h.load(); h.before = null; expect(h.all()).toEqual([]);
-    h.write("a.txt", "staged\n"); h.git("add", "a.txt"); h.write("a.txt", "one\ntwo\nthree\n"); await h.load(); expect(h.all()).toEqual([]);
+    h.write("a.txt", "staged\n"); h.git("add", "a.txt"); h.write("a.txt", "one\ntwo\nthree\n"); await h.load(); expect(h.all()).toEqual([["a.txt", "M", 0, 0, expect.stringContaining("Staged")]]);
   });
   test("a comment on a deleted file, and one between two changes that git would join", async () => {
     const h = setup({ "gone": "x\n", "a": "1\n2\ncode\n4\n5\n" }); h.git("config", "diff.interHunkContext", "3"); rmSync(join(h.dir, "gone")); h.write("a", "1\n2\ncode\n4\n5\n6\n"); await h.load();
@@ -777,5 +785,36 @@ describe("nothing is lost, and nothing false is said", () => {
   test.skipIf(windows)("stopped in the middle of an undo, the file is back", async () => {
     const h = setup(); h.write("a.txt", "mine\n"); await h.load(); h.during("hash-object --path", "ps -o ppid= -p $(ps -o ppid= -p $$) | xargs kill -TERM"); expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toBeTruthy();
     expect(h.read("a.txt")).toBe("mine\n"); expect(existsSync(join(h.dir, ".git/index.lock"))).toBe(false);
+  });
+  test.skipIf(windows)("a merge that is over again, and a stash, while a snapshot is made", async () => {
+    const m = setup(); m.git("checkout", "-qb", "other"); m.write("a.txt", "theirs\n"); m.git("commit", "-qam", "t"); m.git("checkout", "-q", "main"); m.write("a.txt", "ours\n"); m.git("commit", "-qam", "o"); m.write("n", "n\n");
+    m.during(" add -A ", "$REAL_GIT merge -q other; (sleep 0.3; $REAL_GIT merge --abort) > /dev/null 2>&1 &"); await m.load(); for (let i = 0; i < 5 && m.repo.conflicts; i++) { await new Promise((done) => setTimeout(done, 300)); await m.load(); }
+    expect([m.repo.conflicts, m.all().map((f: any) => f[0])]).toEqual([false, ["n"]]);
+    const h = setup(); h.write("local.conf", "1\n"); h.git("add", "local.conf"); h.write(".gitignore", "local.conf\n"); h.write("a.txt", "2\n");
+    h.during(" add -A ", "$REAL_GIT stash push -q -u && echo local.conf > .gitignore && echo mine > local.conf"); await h.load(); expect(h.all().map((f: any) => f[0])).toEqual([".gitignore"]);
+  });
+  test("an editor that still has the file open does not change what is put back", async () => {
+    const h = setup(); h.git("config", "core.autocrlf", "true"); h.write("a.txt", "original\r\n"); await h.load(); const fd = openSync(join(h.dir, "a.txt"), "r+");
+    const { undone, error } = await h.repo.undo(h.file("a.txt"), null, h.cx); if (windows && error) { closeSync(fd); return; } // There an open file can't be moved.
+    writeSync(fd, "later!!!\r\n", 0); closeSync(fd); expect(await h.repo.redo(undone, h.cx)).toBe(null);
+    expect([h.read("a.txt"), readFileSync(join(folder(h, undone), windows ? "mine" : "now"), "utf8")]).toEqual(["original\r\n", windows ? "original\r\n" : "later!!!\r\n"]);
+  });
+  test("a comment on another repository's commit", async () => {
+    const h = setup(), inner = setup(); h.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.dir.replace(/\\/g, "/"), "sub"); h.git("commit", "-qm", "sub");
+    const move = () => execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "x"], { cwd: join(h.dir, "sub"), env }); move(); await h.load();
+    const file = h.file("sub"), line = file.hunks[0].lines.find((l: any) => l.kind === "+"); h.kept.about = [{ ...newComment(file, line, "?", "c"), given: { to: "Claude", at: 1 } }]; h.give();
+    const judged = async () => { h.write("n", `${Math.random()}`); await h.open(); return [...placeComments(h.repo.files, h.kept.about, h.repo.now).get("sub").values()].flat()[0].changed; };
+    expect(await judged()).toBe(false); move(); expect(await judged()).toBe(true);
+  }, 30000);
+  test("ticking a file that replaced a folder does not tick what was in it", async () => {
+    const h = setup({ "d/a": "1\n", "d/b": "1\n", "f": "1\n" }); h.write("f", "2\n"); await h.load(); h.give(); rmSync(join(h.dir, "d"), { recursive: true }); h.write("d", "d\n"); await h.open();
+    const count = h.repo.counts.new, next = await h.repo.look(h.file("d"), () => h.kept.review.seen, 9); expect([count, next.error]).toEqual([3, expect.stringContaining("same name")]);
+  });
+  test("more files with comments than can be asked about, and one called constructor", async () => {
+    const h = setup(), names = Array.from({ length: 101 }, (_, i) => `n${i}`); for (const n of names) h.write(n, "x\n"); h.write("constructor", "1\n"); await h.load();
+    expect(review.wasViewed(readReview(null), h.file("constructor"))).toBe(false);
+    h.kept.about = names.map((n) => ({ ...newComment(h.file(n), h.file(n).hunks[0].lines[0], "?", n), given: { to: "Claude", at: 1 } })); h.give(); h.write(".git/info/exclude", "n100\n"); h.write("constructor", "2\n"); await h.open();
+    expect([...placeComments(h.repo.files, h.kept.about, h.repo.now).get("n100").values()].flat()[0].changed).toBe(null); expect(h.repo.touched.now.has("n100")).toBe(true);
+    await h.see(h.file("constructor")); expect(h.kept.review.seen.tree).toBeTruthy();
   });
 });

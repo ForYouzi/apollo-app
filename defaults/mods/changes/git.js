@@ -40,9 +40,9 @@ E=$(git hash-object -t tree --stdin </dev/null)
 // aren't tracked are left out when they are huge (20 MB) or a repository of their own, and so is what git
 // can't read. Arguments: the tree of the last look, and the files with comments. Prints, each after a line
 // "=": the facts, the changes since HEAD, the last look and the branch's base; then the files with a conflict,
-// the ones git could not take in (tracked, then not), and a 1 or 0 for each file that is there though the tree
-// lacks it: those of the last look, in the order of its changes, and those with comments. Names have a mark
-// before them, because a file can be called "=".
+// the ones git could not take in (tracked, then not), those with something staged, and a 1 or 0 for each file
+// that is there though the tree lacks it: those of the last look, in the order of its changes, and those with
+// comments. Names have a mark before them, because a file can be called "=".
 const SNAP = `
 S=$1 n=0; shift
 while :; do
@@ -50,7 +50,7 @@ while :; do
   H=$(head) R=$(branch) I=$(here index) F=\${H:-$E} busy= w=0
   # Someone who commits moves HEAD first and the index after it.
   while [ -e "$I.lock" ]; do w=$((w + 1)); [ $w -lt 20 ] || { busy=1; break; }; sleep 0.1; done
-  if [ -f "$I" ]; then cp -p "$I" "$T" || exit 1; else rm -f "$T"; fi # Its time says which files git must look into.
+  if [ -f "$I" ]; then cp -p "$I" "$T" && cp -p "$T" "$T.index" || exit 1; else rm -f "$T"; : > "$T.index"; fi # Its time says which files git must look into.
   [ "$(head) $(branch)" = "$H $R" ] && { [ -n "$busy" ] || [ ! -e "$I.lock" ]; } || continue
   (
     export GIT_INDEX_FILE="$T"
@@ -75,9 +75,8 @@ while :; do
     fi
     git write-tree > "$T.tree" 2>> "$T.err" || { cat "$T.err" >&2; exit 1; }
   ) || exit 1
-  # A merge that began meanwhile has put its marks into the files.
-  git ls-files -u > "$T.raw" || exit 1; names "$T.raw" > "$T.now"
-  [ "$(head) $(branch)" = "$H $R" ] && cmp -s "$T.now" "$T.unmerged" && break
+  # Whoever stashed, merged or staged meanwhile, even if it is over again, wrote the index: then files of two moments are mixed.
+  if [ -f "$I" ]; then cmp -s "$I" "$T.index"; else [ ! -s "$T.index" ]; fi && [ "$(head) $(branch)" = "$H $R" ] && { [ -n "$busy" ] || [ ! -e "$I.lock" ]; } && break
 done
 W=$(cat "$T.tree")
 B= N=
@@ -97,6 +96,7 @@ for from in "$F" "$S" "$B"; do
 done
 echo =; sed 's/^/~/' "$T.unmerged"
 echo =; cat "$T.unread"; sed 's/^/~/' "$T.left"
+echo =; cut -f 2 "$T.staged" | sed 's/^/~/'
 there='for f do if [ -f "./$f" ] || [ -L "./$f" ]; then echo 1; else echo 0; fi; done'
 echo =; [ -z "$S" ] || git diff-tree -r -z --name-only --no-renames --diff-filter=D "$S" "$W" | xargs -0 sh -c "$there" _
 echo =; for f do sh -c "$there" _ "$f"; done
@@ -104,12 +104,16 @@ echo =
 echo .
 `;
 
-// A tree with one file set to what it was on screen (mode 000000: removed): tree path mode id.
+// A tree with one file set to what it was on screen (mode 000000: removed): tree path mode id. Only that one: a
+// file can't stand beside a folder of its name.
 const SET = `
 export GIT_INDEX_FILE="$T"; rm -f "$T"
 git read-tree "$1" || exit 1
 if [ "$3" = 000000 ]; then git update-index --force-remove -- "$2"; else git update-index --add --replace --cacheinfo "$3,$4,$2"; fi || exit 1
-git write-tree
+X=$(git write-tree) || exit 1
+git diff-tree -r --name-only --no-renames "$1" "$X" > "$T.raw" || exit 1
+[ $(($(wc -l < "$T.raw"))) -le 1 ] || fail together
+printf '%s\\n' "$X"
 `;
 
 // Commits what is in a snapshot: head branch tree staged all|some message paths…. The files on disk are not
@@ -226,6 +230,8 @@ else
     # A filter may have hidden something that was written later.
     if g cat-file --filters --path="$path" "$nid" | cmp -s - "$D/now"; then as=filters; else give hidden; fi
   fi
+  # An editor that has the file open can still write into the one that was moved. This copy stays what it was.
+  cp -p "$D/now" "$D/mine" && cmp -s "$D/now" "$D/mine" || give failed
 fi
 if [ -n "$patch" ]; then
   oid=$(export GIT_INDEX_FILE="$T"; rm -f "$T"; g read-tree "$W" && printf '%s' "$patch" | git -C "$TOP" apply --cached -R --whitespace=nowarn - 2>/dev/null && g ls-files -s -- "$path" | cut -d ' ' -f 2)
@@ -253,7 +259,7 @@ const REDO = `${FILE}
 N=$1 D=$(cd "$1" 2>/dev/null && pwd -P) path=$2 had=$3 left=$4
 [ -n "$D" ] || fail gone
 lock
-[ -f "$D/mark" ] && { [ -z "$had" ] || [ -f "$D/now" ]; } && { [ -z "$left" ] || [ -f "$D/old" ]; } || fail gone
+[ -f "$D/mark" ] && { [ -z "$had" ] || [ -f "$D/mine" ]; } && { [ -z "$left" ] || [ -f "$D/old" ]; } || fail gone
 enter "$had"
 mark | cmp -s - "$D/mark" || fail changed
 if [ -n "$left" ]; then
@@ -262,7 +268,7 @@ if [ -n "$left" ]; then
   cmp -s "$D/old" "$D/was" && [ "$(ls -ld "$D/was" | cut -c 1-10)" = "$(sed -n 1p "$D/mark")" ] || { put "$D/was" || lost; fail changed; }
 fi
 if [ -n "$had" ]; then
-  cp -p "$D/now" "$D/back" && put "$D/back" || { [ -z "$left" ] || put "$D/was" || lost; fail changed; }
+  cp -p "$D/mine" "$D/back" && put "$D/back" || { [ -z "$left" ] || put "$D/was" || lost; fail changed; }
 fi
 `;
 

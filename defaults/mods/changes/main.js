@@ -8,7 +8,7 @@ import { agents, focused, highlightCode, nextCommand, panes, pasteText, layout, 
 import { buildRows, changeOf, codeSides, colorFull, colorLines, findIn, follow, language, markWords, mergeRuns, overlay, patchOf, rangesOf } from "./diff.js";
 import { FOLDERS, installed, openDefault, openIn, reveal } from "./editors.js";
 import { menuInit, menuRender, openMenu, pickMenu } from "./menu.js";
-import { agentsFor, isEmpty, isViewed, lineId, message, newComment, placeComments, prune, question, readReview, reviewKey, tick, wasViewed, whereNow } from "./review.js";
+import { agentsFor, isEmpty, isViewed, lineId, message, MONTH, newComment, placeComments, prune, question, readReview, reviewKey, tick, wasViewed, whereNow } from "./review.js";
 import { contrast, over, paint } from "./paint.js";
 import { location, Repo } from "./repo.js";
 
@@ -141,8 +141,9 @@ export default class Changes extends View {
   tidy() {
     const { root, error, touched } = this.repo;
     if (!root || error) return;
-    // One with words that were not saved yet stays, or they could not be reached any more.
-    const saved = readReview(shared(this.key)), left = prune(saved, touched, Date.now(), (c) => this.edits.has(c.id) || this.target?.saved?.id === c.id);
+    // One with words that were not saved yet stays, or they could not be reached any more. So does one whose file
+    // is not what it was given on: only the person resolves that.
+    const saved = readReview(shared(this.key)), left = prune(saved, touched, Date.now(), (c) => this.edits.has(c.id) || this.target?.saved?.id === c.id || Boolean(c.spot) && this.repo.now.get(c.path)?.id !== c.spot.id && Date.now() - c.given.at < MONTH);
     if (left !== saved) this.save(() => left);
   }
 
@@ -178,7 +179,7 @@ export default class Changes extends View {
     const { files, view, touched } = this.repo, before = this.rows, top = this.scroll.top(), old = this.index;
     const placed = placeComments(files, [...this.review.comments, ...this.drafts.get(this.key) ?? []], this.repo.now), known = new Set(files.map((f) => f.path)), stood = new Set();
     // Comments whose file is back to normal still have to be read, given or deleted.
-    const others = [...placed.keys()].filter((path) => !known.has(path)).map((path) => ({ path, hunks: [], add: 0, del: 0, hash: "", status: "", note: view === "new" ? "Nothing new here since your last look" : view === "branch" ? "Not changed on this branch" : touched.branch.has(path) ? "Committed" : "No longer changed" }));
+    const others = [...placed.keys()].filter((path) => !known.has(path)).map((path) => ({ path, hunks: [], add: 0, del: 0, hash: "", status: "", note: view === "uncommitted" && touched.now.has(path) && this.repo.limited ? "Not among the first 1,000 changed files" : view === "new" ? this.review.seen?.paths && !this.review.seen.paths.includes(path) ? "Not ticked yet, so there is no last look to compare with" : "Nothing new here since your last look" : view === "branch" ? "Not changed on this branch" : touched.branch.has(path) ? "Committed" : "No longer changed" }));
     this.rows = buildRows([...files, ...others], {
       split: this.split,
       folded: (file) => this.folded(file),
@@ -312,6 +313,7 @@ export default class Changes extends View {
     cx.spawn(async (cx) => {
       const next = await this.repo.look(file, seen, Date.now());
       if (!next) return;
+      if (next.error) { this.note = next.error; cx.notify(); return; }
       // Its tick may have been taken away again meanwhile.
       this.save((review) => file.scope === "new" || isViewed(review, file) ? { ...review, seen: next } : review, key);
       this.repo.refresh(cx, true);
@@ -768,7 +770,7 @@ export default class Changes extends View {
       .when(!many, (el) => el.child(div().flex_none().pr(4).text_size(12.5).font_medium().child("Changes")))
       .when(many, (el) => el.children(views.map(([id, label, brief]) => small(this.button(`view-${id}`, `${room ? label : brief} · ${counts[id]}`, t, (cx) => { this.repo.choose(id, cx); cx.notify(); }, { on: id === view })))))
       .when(view === "branch" && Boolean(base) && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size(11).text_color(t.muted).child(`since ${base?.name} ${base?.commit.slice(0, 7)}`)))
-      .when(view === "new" && rewritten && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size(11).text_color(t.muted).child("The history was rewritten, so this can hold older work")))
+      .when(view === "new" && rewritten && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size(11).text_color(t.muted).child("Your last look was on other commits, so this can hold older work")))
       .child(div().flex_1())
       .when(files.length > 0 && this.width > need + 180, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${viewed}/${files.length} viewed`)))
       .when(files.length > 0 && this.width > (many ? need + 80 : 290), (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${sum("add")}`)).child(div().flex_none().pr(4).text_size(11).text_color(t.ansi1).child(`−${sum("del")}`)))

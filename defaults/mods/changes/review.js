@@ -26,9 +26,11 @@ export function readReview(saved) {
 
 export const isEmpty = (review) => !review.comments.length && !review.seen && !Object.keys(review.viewed).length && !Object.keys(review.branch).length;
 
+// A file may be called "constructor".
+const of = (map, path) => Object.hasOwn(map, path) ? map[path] : undefined;
 const ticks = (review, file) => file.scope === "branch" ? review.branch : review.viewed;
-export const isViewed = (review, file) => Boolean(file.hash) && file.scope !== "new" && ticks(review, file)[file.path] === file.hash;
-export const wasViewed = (review, file) => file.scope !== "new" && ticks(review, file)[file.path] !== undefined && !isViewed(review, file);
+export const isViewed = (review, file) => Boolean(file.hash) && file.scope !== "new" && of(ticks(review, file), file.path) === file.hash;
+export const wasViewed = (review, file) => file.scope !== "new" && of(ticks(review, file), file.path) !== undefined && !isViewed(review, file);
 
 const without = (map, path) => { const { [path]: _, ...rest } = map; return rest; };
 
@@ -38,7 +40,7 @@ export function tick(review, file, on) {
   if (!hash) return review;
   if (file.scope === "new") {
     // The rest of the file was read when it was ticked then; now all of it is.
-    const mark = review.viewed[path];
+    const mark = of(review.viewed, path);
     return on && mark?.endsWith(`..${file.old}`) ? { ...review, viewed: { ...review.viewed, [path]: `${mark.slice(0, mark.indexOf(".."))}..${file.id}` } } : review;
   }
   const kind = file.scope === "branch" ? "branch" : "viewed", next = { ...review, [kind]: on ? { ...review[kind], [path]: hash } : without(review[kind], path) };
@@ -162,7 +164,7 @@ export function whereNow(files, comments, now) {
   });
 }
 
-const MONTH = 30 * 24 * 3600 * 1000;
+export const MONTH = 30 * 24 * 3600 * 1000;
 // Forgets files that are no longer changed: `now` are the paths with uncommitted work, `branch` those
 // changed on the branch. Comments nobody was given stay, and so do given ones while the agent's work is there.
 export function prune(review, { now, branch }, at = Date.now(), keep = () => false) {

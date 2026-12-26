@@ -233,6 +233,7 @@ export class Repo {
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
         if (this.context === context) this.loading = false;
+        if (context.soon) { context.soon = false; context.dirtyAt = Date.now() + 1; context.watchAt = Date.now() + 700; }
         this.changed(cx);
       }
     });
@@ -241,8 +242,10 @@ export class Repo {
   // Takes a snapshot, and says what there is to review and which of it to show.
   async compare(root, on, current) {
     // The files with comments are asked about by name, as many as a command line surely takes.
-    const seen = this.seen(on, root), asked = [...new Set(this.about(on, root).map((c) => c.path))].slice(0, IDS), r = await script("snap", [seen?.tree ?? "", ...asked], { root, on });
+    const seen = this.seen(on, root), commented = [...new Set(this.about(on, root).map((c) => c.path))], asked = commented.slice(0, IDS), r = await script("snap", [seen?.tree ?? "", ...asked], { root, on });
     if (!current()) return null;
+    // An agent's git was at work all the time: what is on screen stays, and the next look is soon.
+    if (r.code === "moved") { if (this.context) this.context.soon = true; return null; }
     if (!r.ok) throw new Error(r.error || "git did not answer");
     if (!r.out.endsWith("=\n.\n") && !/\n\.\n$/.test(r.out)) throw new Error("There are too many changes to list");
     const parts = r.out.split(/^=\n/m), [head, tree, commit, name, empty, last, branch, staged] = parts[0].split("\n"), list = (part) => part.split("\n").filter((l) => l.startsWith(":")).map(entry), names = (part) => part.split("\n").filter((l) => l.startsWith("~")).map((l) => bare(l.slice(1))), bits = (part) => part.split("\n").filter(Boolean).map((b) => b === "1");
@@ -250,12 +253,13 @@ export class Repo {
     const conflicts = new Set(names(parts[4])), now = list(parts[1]), listed = new Set(now.map((e) => e.path));
     // Git names these too, but has no text for them: repositories inside this one, huge files, and what can't be read.
     const note = (path, letter, note) => ({ path, letter, hash: "", note: conflicts.has(path) ? "Conflict without a text diff" : note });
-    const rest = [...list(parts[5]).map((e) => note(e.path, "M", e.om === "160000" ? "Another repository" : UNREADABLE)), ...names(parts[5]).map((path) => note(path, "A", path.endsWith("/") ? "Another repository" : UNREADABLE)), ...[...conflicts].map((path) => note(path, "M"))]
+    const rest = [...list(parts[5]).map((e) => note(e.path, "M", e.om === "160000" ? "Another repository" : UNREADABLE)), ...names(parts[5]).map((path) => note(path, "A", path.endsWith("/") ? "Another repository" : UNREADABLE)), ...[...conflicts].map((path) => note(path, "M")), ...names(parts[6]).map((path) => note(path, "M", "Staged, but the file itself is not like that any more"))]
       .filter((e, i, all) => !listed.has(e.path) && all.findIndex((o) => o.path === e.path) === i);
     // A file that is only left out of the snapshot now (it grew, or is ignored) was not deleted.
-    const only = seen?.paths && new Set(seen.paths), unread = new Map(rest.map((e) => [e.path, e])), there = bits(parts[6]), looked = last ? list(parts[2]) : [];
+    const only = seen?.paths && new Set(seen.paths), unread = new Map(rest.map((e) => [e.path, e])), there = bits(parts[7]), looked = last ? list(parts[2]) : [];
     const left = new Set(looked.filter((e) => e.letter === "D").filter((_, i) => there[i]).map((e) => e.path)), fresh = looked.filter((e) => !only || only.has(e.path)).map((e) => left.has(e.path) ? unread.get(e.path) : e).filter(Boolean), all = commit ? list(parts[3]) : [];
-    const about = bits(parts[7]), kept = new Set(asked.filter((_, i) => about[i]));
+    // Those nobody asked about may be there.
+    const about = bits(parts[8]), kept = new Set(commented.filter((_, i) => i >= asked.length || about[i]));
     const lists = { uncommitted: [...now, ...rest], new: fresh, branch: commit ? [...all, ...rest] : [] };
     for (const e of Object.values(lists).flat()) e.conflict = conflicts.has(e.path);
     const counts = { uncommitted: lists.uncommitted.length, new: fresh.length, branch: lists.branch.length };
@@ -265,7 +269,7 @@ export class Repo {
     const from = view === "new" ? last : view === "branch" ? commit : head || empty;
     const rewritten = view === "new" && Boolean(seen?.head) && seen.head !== head && (await exec("git", ["merge-base", "--is-ancestor", seen.head, "HEAD"], { cwd: root, on })).code !== 0;
     const paths = (l) => new Set(l.map((e) => e.path));
-    return { view, counts, rewritten, entries: lists[view], base: commit ? { commit, name } : null, at: { root, on, head, branch, tree, staged, from, left: rest.length, kept }, conflicts, touched: { now: new Set([...paths(lists.uncommitted), ...paths(fresh)]), branch: paths(lists.branch) } };
+    return { view, counts, rewritten, entries: lists[view], base: commit ? { commit, name } : null, at: { root, on, head, branch, tree, staged, from, left: rest.filter((e) => e.note === UNREADABLE || e.note === "Another repository").length, kept }, conflicts, touched: { now: new Set([...paths(lists.uncommitted), ...paths(fresh)]), branch: paths(lists.branch) } };
   }
 
   // Every file's diff between two snapshots. A file whose both sides are the same keeps its object, with its
@@ -320,6 +324,7 @@ export class Repo {
       if (r.code !== 0) return;
       for (const l of r.stdout.split("\n")) {
         const [, mode, kind, id, name] = /^(\d+) (\w+) (\w+)\t(.+)$/.exec(l) ?? [];
+        if (kind === "commit" && now.has(bare(name))) now.get(bare(name)).id = `${mode},${id}`;
         if (kind !== "blob" || !now.has(bare(name))) continue;
         texts.set(id, this.texts.get(id) ?? await this.read(root, on, id) ?? null);
         Object.assign(now.get(bare(name)), { id: `${mode},${id}`, lines: texts.get(id) });
@@ -328,6 +333,8 @@ export class Repo {
     for (const { path, spot } of all) {
       const is = now.get(path);
       if (!spot?.id || !is.id || is.moves.has(spot.id)) continue;
+      // Another repository's commit is one line.
+      if (/^160000,/.test(spot.id) || /^160000,/.test(is.id)) { is.moves.set(spot.id, spot.id === is.id ? [] : [[1, 1, 1, 1]]); continue; }
       const pair = [spot.id, is.id].map((id) => id.split(",")[1]), key = pair.join("..");
       if (!moves.has(key)) moves.set(key, this.moves.get(key) ?? await this.between(root, on, ...pair));
       is.moves.set(spot.id, moves.get(key));
@@ -373,6 +380,7 @@ export class Repo {
           if (after?.given && after.at !== before?.at) return null;
           continue;
         }
+        if (r?.code === "together") return { error: `${path} replaces a folder or a file of the same name, so it can't be put aside alone. It is not new any more once you give comments or commit.` };
         // Everything new is newer than the first look it is made of.
         return r?.ok ? { ...before, tree: r.out.trim(), ...before.paths && { paths: [...new Set([...before.paths, path])] } } : { at: now, head: at.head, given: false, tree: at.tree, paths: [path] };
       }
