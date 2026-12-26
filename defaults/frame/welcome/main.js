@@ -15,7 +15,7 @@ const APPEARANCES = [
   ["light", "Light"],
   ["dark", "Dark"],
 ];
-// The panels the layout offers (its "panel-body" stack), as the tab bar's buttons.
+// What the tab bar has buttons for: the panels in the layout's "panel-body" stack, and the Changes page.
 const PANELS = [
   { id: "files", icon: "files", title: "Files", about: "The folder you're in as a tree. Open a file to read it, highlighted." },
   { id: "changes", icon: "git-compare", title: "Changes", about: "What your agents changed: every file with its diff, and a commit box." },
@@ -164,7 +164,7 @@ export default class Welcome extends View {
     const next = on ? this.panels().filter((x) => x !== id) : [...this.panels(), id];
     setShared("workspace.panels", next);
     const L = layout();
-    if (!find(L, "panel")) return;
+    if (!find(L, "panel") || !find(L, "panel-body")?.children?.some((c) => c.id === id)) return;
     if (on) {
       if (find(L, "panel-body")?.active === id || next.length === 0) run("layout.hide", { id: "panel" });
     } else {

@@ -1673,6 +1673,12 @@ impl AppWindow {
         self.shown_chrome().visible_blocks().iter().any(|n| matches!(n.content(), Some(Content::Context { .. })))
     }
 
+    /// Shows the terminals again when a page has their place (a stack beside the tab block).
+    /// False when nothing covered them. An agent block shows agents by itself.
+    fn uncover_tab(&mut self) -> bool {
+        !self.shows_tab() && !self.shows_agent() && self.chrome_mut().uncover_tab()
+    }
+
     fn agent_block(&self) -> Option<String> {
         self.shown_chrome().visible_blocks().iter().find(|n| matches!(n.content(), Some(Content::Agent { .. }))).map(|n| n.id.clone())
     }
@@ -1947,7 +1953,8 @@ impl AppWindow {
             self.agent = None;
             // A mod pane takes the keyboard on a click; until then the window holds
             // it, so another tab's terminal can't keep it (and pull its tab back).
-            if no_dialog {
+            // A page over the terminals keeps it: they get it when they show again.
+            if no_dialog && (tab_shown || !self.shown_chrome().has_tab()) {
                 focused.and_then(|p| self.pane_focus(&p, cx)).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
             }
         } else if revealed {
@@ -3447,6 +3454,9 @@ impl AppWindow {
         if implicit_close && self.overlays.iter().any(|o| o.kind.modal_keys())
         {
             self.run("overlay.close", json!({}), window, cx);
+        } else if implicit_close && self.uncover_tab() {
+            // A page has the terminals' place: close it, not a terminal nobody sees.
+            self.sync(window, cx);
         } else {
             self.run(name, args, window, cx);
         }
@@ -3553,6 +3563,9 @@ impl AppWindow {
         }
         if person {
             crate::telemetry::command(command.name);
+            if goes_to_pane(name, &args) {
+                self.uncover_tab();
+            }
         }
         if name == "space.new" {
             let machine = new_space_machine(&args, person, &self.model);
@@ -6087,6 +6100,16 @@ fn folder_info(cwd: &str, home: &str, on: Option<&str>) -> (model::FolderInfo, b
     let [top, head] = out.as_slice() else { return (none, true) };
     let branch = (head != "HEAD").then(|| head.clone());
     (model::FolderInfo { top: top.clone(), branch }, true)
+}
+
+/// Whether a person who runs this wants to see a pane: it goes to one, or makes one.
+fn goes_to_pane(name: &str, args: &Value) -> bool {
+    match name {
+        "space.select" | "space.next" | "space.prev" | "tab.select" | "tab.next" | "tab.prev" | "pane.focus" | "pane.split" | "agent.focus" | "agent.next"
+        | "agent.prev" | "agent.select" | "terminal.open" => true,
+        "space.new" | "tab.new" => AppWindow::focus(args) == Some(true),
+        _ => false,
+    }
 }
 
 fn terminal_block<'a>(chrome: &'a Node, focused: Option<&str>) -> Option<&'a Node> {
@@ -8669,6 +8692,66 @@ export default class extends View {
         assert!(!pane_focused(cx), "hidden, the pane can't hold the keyboard");
         select("main", cx);
         assert!(pane_focused(cx));
+    }
+
+    #[test]
+    fn a_page_over_the_terminals_makes_way_for_them() {
+        in_own_process("page_makes_way");
+    }
+
+    #[gpui::test]
+    fn page_makes_way(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("page_makes_way") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "home", "", json!({
+            "id": "center", "type": "stack", "active": "main", "children": [
+                { "id": "main", "type": "block", "content": { "tab": "active" } },
+                { "id": "home", "type": "block", "content": { "mod": "home" } }
+            ]
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.model.add_space("sp1", "", "/tmp", crate::model::Tab::new("tb1", "", "p1", "t1"));
+            this.model.add_tab("sp1", crate::model::Tab::new("tb2", "", "p2", "t2"));
+            this.model.select_tab("tb1");
+            this.sync(window, cx);
+        }));
+        cx.run_until_parked();
+        let shown = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| view.read(cx).shows_tab());
+        let cover = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| view.update(cx, |this, cx| this.run("layout.select", json!({ "stack": "center", "child": "home" }), window, cx)));
+            cx.run_until_parked();
+            assert!(!shown(cx));
+        };
+        let focused = |pane: &str, cx: &mut gpui::VisualTestContext| cx.update(|window, cx| view.read(cx).pane_focus(pane, cx).is_some_and(|f| f.is_focused(window)));
+        // Going anywhere shows it, the tab that was in front too.
+        for (name, args, pane) in [
+            ("tab.select", json!({ "id": "tb1" }), "p1"), ("pane.focus", json!({ "pane": "p1" }), "p1"), ("space.select", json!({ "id": "sp1" }), "p1"),
+            ("tab.next", json!({}), "p2"), ("tab.select", json!({ "index": 1 }), "p1"),
+        ] {
+            cover(cx);
+            cx.update(|window, cx| view.update(cx, |this, cx| this.run(name, args, window, cx)));
+            cx.run_until_parked();
+            assert!(shown(cx) && focused(pane, cx), "{name}");
+        }
+        // A script changes what is behind the page; the page and its keyboard stay.
+        cover(cx);
+        cx.update(|window, cx| {
+            view.read(cx).focus.clone().focus(window, cx);
+            view.update(cx, |this, cx| this.run_as("tab.select", json!({ "id": "tb2" }), false, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(!shown(cx) && !focused("p2", cx));
+        cx.update(|window, cx| view.update(cx, |this, cx| this.run("tab.select", json!({ "id": "tb1" }), window, cx)));
+        // Close keys close the page, not the terminal behind it.
+        for name in ["tab.close", "pane.close"] {
+            cover(cx);
+            cx.update(|window, cx| view.update(cx, |this, cx| this.run_action(name, window, cx)));
+            cx.run_until_parked();
+            assert!(shown(cx) && focused("p1", cx), "{name}");
+            cx.update(|_, cx| assert!(view.read(cx).model.tab("tb1").is_some(), "{name}"));
+        }
     }
 
     #[test]
