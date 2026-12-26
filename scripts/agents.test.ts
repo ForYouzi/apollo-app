@@ -130,7 +130,7 @@ test("a failed agent check keeps cached launchable agents and shows an error ins
     const globals = {
       View: class {}, spaces: () => [], shared: () => ({ "": agents }), setShared: (...args: unknown[]) => writes.push(args),
       knownAgents: async () => { throw Error("shell failed"); },
-      theme: () => ({}), props: () => ({}), keys: () => [], window: () => ({ platform: "macos" }), panes: () => [],
+      theme: () => ({}), props: () => ({}), keys: () => [], window: () => ({ platform: "macos" }), panes: () => [], settings: () => ({}),
       div: element, svg: element, image: element, h_flex: element, v_flex: element,
     };
     const NewMenu = new Function(...Object.keys(globals), `${menuSource}; return NewMenu;`)(...Object.values(globals));
@@ -145,6 +145,46 @@ test("a failed agent check keeps cached launchable agents and shows an error ins
     if (agents.length) expect(text).toContain("Claude Code");
     expect(writes).toEqual([]);
   }
+});
+
+test("the + menu leaves out the agents turned off in Settings", async () => {
+  const menuSource = (await readFile(new URL("../defaults/mods/new-menu/main.js", import.meta.url), "utf8"))
+    .replace(/^import .*;\n/gm, "").replace("export default class NewMenu", "class NewMenu");
+  const ran: unknown[][] = [];
+  let hidden = ["codex"], asked: any, installing = ["codex", "pi"], found: any[] = [{ key: "codex", installed: true }, { key: "pi", installed: false }], machine: string | undefined;
+  const globals = {
+    View: class {}, spaces: () => [{ id: "s1", active: true, machine }], shared: (key: string) => key === "agents.installing" ? installing : null,
+    setShared: (key: string, value: string[]) => { if (key === "agents.installing") installing = value; },
+    knownAgents: async (options: unknown) => { asked = options; return found; }, settings: () => ({ hidden_agents: hidden }), run: (...args: unknown[]) => ran.push(args), closeOverlay: () => {},
+    theme: () => ({}), props: () => ({}), keys: () => [], window: () => ({ platform: "macos" }), panes: () => [],
+    div: element, svg: element, image: element, h_flex: element, v_flex: element,
+  };
+  const NewMenu = new Function(...Object.keys(globals), `${menuSource}; return NewMenu;`)(...Object.values(globals));
+  const menu = new NewMenu();
+  const open = async () => {
+    let task: Promise<void>;
+    menu.init({}, { focus_handle: () => ({ focus() {} }), spawn: (run: (cx: unknown) => Promise<void>) => { task = run({ notify() {} }); } });
+    await task!;
+    return asked.fresh;
+  };
+  // Asks afresh until each installer's agent is there, however long that takes.
+  machine = "vps";
+  expect(await open()).toBe(false);
+  expect(installing).toEqual(["codex", "pi"]);
+  machine = undefined;
+  expect(await open()).toBe(true);
+  expect(installing).toEqual(["pi"]);
+  found = [{ key: "pi", installed: true }];
+  expect(await open()).toBe(true);
+  expect(await open()).toBe(false);
+  menu.agents = [["claude", true], ["codex", true], ["pi", false]].map(([key, installed]) => ({ key, name: key, run: [key], installed }));
+  const find = (node: any, id: string): any => node?.id === id ? node : (node?.children ?? []).map((child: any) => find(child, id)).find(Boolean);
+  const tree = menu.render().node;
+  expect(["claude", "codex", "pi"].map(id => Boolean(find(tree, id)))).toEqual([true, false, true]);
+  find(tree, "agents").click();
+  expect(ran).toEqual([["app.settings", { section: "agents" }]]);
+  hidden = ["claude", "codex", "pi"];
+  expect(textOf(menu.render().node)).toContain("Every agent is turned off");
 });
 
 for (const sort of ["priority", "grouped"]) test(`${sort} render reads panes once and refreshes labels on the next render`, () => {

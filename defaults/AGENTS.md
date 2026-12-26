@@ -934,7 +934,7 @@ The main ones:
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
-  (sections: `look`, `machines`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
+  (sections: `look`, `machines`, `agents`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
   `app.test_notification` sends a test system notification.
   `app.check_updates` checks for newer Apollo and herdr-core releases on demand,
   even with automatic checks off. Only a successful check reports Up to date;
@@ -1094,6 +1094,9 @@ What's about the user, never a look:
   Clipboard reads (`?`) are never allowed.
 - `restore_agents`: bring Claude Code back in its conversation after a reboot or
   core crash (default `true`; herdr-core 0.1.23). Copilot does so by itself.
+- `hidden_agents`: agents the + menu leaves out, by key (`["codex", "gemini"]`; Settings →
+  Agents). Anything else installed is listed, so a new agent shows by itself. Agents that are
+  running, and other ways to start one, are unaffected.
 - `copy_on_select`: copy a mouse selection to the clipboard on release (default
   `true`). Set `false` to leave the clipboard untouched while keeping the selection
   visible; `terminal.copy` (Cmd+C/Ctrl+Shift+C) still copies it. Where Linux
@@ -1142,6 +1145,8 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
 - `match`: other process names (or agents' `app` names) for the entry.
 - `reported`: true for a name other programs have too (`kilo`, `droid`): only
   what the agent itself reports counts, not the name of the running program.
+- `install`: the vendor's command that installs it, `{ "unix": "…", "windows": "…" }` (PowerShell).
+  Settings → Agents shows the one for this computer, and **Install** runs it in a new tab.
 - `run`: how to start it (`["agent"]` for Cursor), for agents people start
   from a menu: `knownAgents()` lists the entries with one, and whether this
   machine (or another) has them installed. For example, override
@@ -1523,10 +1528,12 @@ All of it is in `herdr.d.ts`. In short:
   locally and remotely. It rejects on timeout, if the program cannot start or the machine cannot be reached.
   `hc(args)` (`hc read <t>` gives a terminal's text),
   `home()`, `appHome()`, `playSound("done" | "blocked" | file)`.
-  `knownAgents({ on })`: the agents people can start (programs.json's
+  `knownAgents({ on, fresh })`: the agents people can start (programs.json's
   `run`), most picked first, each `installed` or not there (asked of the
   shell agents start in; a remote Unix machine's login/interactive shell when supported);
-  rejects if the check fails (failed checks are not cached); start one with `argv: agent.run`.
+  asked at most once a minute unless `fresh`; rejects if the check fails (failed checks are not
+  cached); start one with `argv: agent.run`. On this computer, `install` is its
+  `{ command, argv }`: show the command, then run `argv` in a new tab when the person asks.
   `pickFolder({ prompt })`: the system's folder picker (here only),
   resolves with the folder or null.
   `pickFiles({ prompt, multiple })`: the system's file picker (here only),

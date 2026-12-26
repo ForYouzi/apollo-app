@@ -43,9 +43,43 @@ struct Entry {
     /// How to start it, for an agent people can start from a menu (`knownAgents()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     run: Vec<String>,
+    /// The vendor's own command that installs it, for Settings → Agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    install: Option<Install>,
     /// Only what an agent itself reports: another program has the same name on disk.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     reported: bool,
+}
+
+/// A line for a Unix shell and one for PowerShell; an agent may have only one.
+#[derive(Deserialize, Serialize, Default, Clone)]
+struct Install {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    windows: Option<String>,
+}
+
+impl Install {
+    /// `{ command, argv }`: the line people read, and how a new tab runs it.
+    fn here(&self, windows: bool) -> Option<Value> {
+        let command = if windows { &self.windows } else { &self.unix }.as_deref()?.trim();
+        // The installer can fail in its own way, so this claims nothing about the result.
+        let argv = if windows {
+            let script = format!("Write-Host {}; {command}; Write-Host ''; Write-Host 'The installer has finished.'", powershell_quote(&format!("> {command}")));
+            json!(["powershell.exe", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", script])
+        } else {
+            json!(["/bin/sh", "-c", r#"printf '$ %s\n\n' "$1"; eval "$1"; printf '\nThe installer has finished.\n'"#, "install", command])
+        };
+        (!command.is_empty()).then(|| json!({ "command": command, "argv": argv }))
+    }
+}
+
+/// What a new tab runs to install an agent with `command`.
+#[cfg(test)]
+pub(crate) fn install_argv(command: &str) -> Vec<String> {
+    let install = Install { unix: Some(command.into()), windows: Some(command.into()) };
+    serde_json::from_value(install.here(cfg!(windows)).unwrap()["argv"].clone()).unwrap()
 }
 
 impl Entry {
@@ -61,6 +95,7 @@ impl Entry {
         if !mine.run.is_empty() {
             self.run = mine.run;
         }
+        self.install = mine.install.or(self.install.take());
         self.reported = mine.reported;
     }
 }
@@ -69,7 +104,7 @@ impl Entry {
 const AGENTS_FIRST: &[&str] = &["claude", "codex", "pi", "opencode", "cursor", "copilot", "amp", "gemini", "grok"];
 
 /// Every agent the table can start (entries with `run`), most picked first:
-/// `{ key, name, icon, tint, tile, color, run }`.
+/// `{ key, name, icon, tint, tile, color, run, install? }`.
 pub fn startable() -> Vec<Value> {
     TABLE.with(|t| {
         let t = t.borrow();
@@ -80,6 +115,9 @@ pub fn startable() -> Vec<Value> {
                 let e = &t.programs[k];
                 let mut v = shown(k, e, None, false, true);
                 v["run"] = json!(e.run);
+                if let Some(install) = e.install.as_ref().and_then(|i| i.here(cfg!(windows) && crate::wsl::active().is_none())) {
+                    v["install"] = install;
+                }
                 v
             })
             .collect()
@@ -420,6 +458,25 @@ mod tests {
     fn key(app: Option<&str>, argv: &[&str]) -> String {
         let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
         resolve(&t(), app, &argv)["key"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn an_install_command_is_the_one_for_the_system() {
+        let install = |windows| t().programs["codex"].install.as_ref().unwrap().here(windows).unwrap();
+        assert_eq!(install(false)["command"], "curl -fsSL https://chatgpt.com/codex/install.sh | sh");
+        assert_eq!(install(false)["argv"][4], install(false)["command"]);
+        assert_eq!(install(true)["command"], "irm https://chatgpt.com/codex/install.ps1 | iex");
+        assert_eq!(install(true)["argv"][0], "powershell.exe");
+        assert!(t().programs["goose"].install.as_ref().unwrap().here(true).is_none(), "goose has no one-line install on Windows");
+        for (key, e) in &t().programs {
+            assert!(e.install.is_none() || !e.run.is_empty(), "{key} can be installed but not started");
+            for line in e.install.iter().flat_map(|i| [&i.unix, &i.windows]).flatten() {
+                assert!(!line.contains('"') && !line.contains("http://") && !line.contains("sudo"), "{key}: {line}");
+            }
+        }
+        let mut claude = t().programs["claude"].clone();
+        claude.over(serde_json::from_str(r#"{"install":{"unix":"brew install --cask claude-code"}}"#).unwrap());
+        assert_eq!(claude.install.as_ref().unwrap().here(false).unwrap()["command"], "brew install --cask claude-code");
     }
 
     /// Kilo is also an editor, and a script can be called droid.py.

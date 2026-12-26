@@ -96,7 +96,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("app.whats_new", &[], "Open the GitHub Releases page, which lists what each release changed."),
     cmd("app.feedback", &[opt("message"), opt("from")], "Draft feedback for the person to review and send (from: person or agent)."),
     cmd("app.palette", &[], "Toggle the command palette: every command by name, with its key; calling again closes it."),
-    cmd("app.settings", &[opt("section")], "Open Settings. Sections are look, machines, alerts, updates, privacy, and keyboard (macOS only)."),
+    cmd("app.settings", &[opt("section")], "Open Settings. Sections are look, machines, agents, alerts, updates, privacy, and keyboard (macOS only)."),
     cmd("app.check_updates", &[], concat!("Look for a newer herdr-core and ", crate::brand::name!(), " release now. ", crate::brand::name!(), " never updates itself: new versions are on the Releases page.")),
     cmd("app.download_update", &[], "Open the Releases page to download the app manually, like app.update. No files are installed."),
     cmd("app.test_notification", &[], "Send a test system notification now (macOS asks for permission the first time)."),

@@ -473,6 +473,9 @@ pub struct Person {
     /// Bring Claude Code back in its conversation after a restart (resume.rs).
     #[serde(skip_serializing_if = "is_true")]
     pub restore_agents: bool,
+    /// Agents the + menu leaves out, by their keys in programs.json.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_agents: Vec<String>,
     /// A draggable scroll position thumb at a terminal pane's right edge.
     #[serde(skip_serializing_if = "is_true")]
     pub pane_scrollbars: bool,
@@ -567,6 +570,7 @@ impl Default for Person {
             clipboard_write: true,
             copy_on_select: true,
             restore_agents: true,
+            hidden_agents: Vec::new(),
             pane_scrollbars: true,
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
@@ -634,6 +638,7 @@ pub struct Settings {
     pub clipboard_write: bool,
     pub copy_on_select: bool,
     pub restore_agents: bool,
+    pub hidden_agents: Vec<String>,
     pub minimum_contrast: f32,
     pub option_as_alt: OptionAsAlt,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -686,6 +691,7 @@ impl Default for Settings {
             clipboard_write: true,
             copy_on_select: true,
             restore_agents: true,
+            hidden_agents: Vec::new(),
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
             wsl: crate::wsl::active().map(str::to_owned),
@@ -734,6 +740,7 @@ impl Settings {
             clipboard_write: person.clipboard_write,
             copy_on_select: person.copy_on_select,
             restore_agents: person.restore_agents,
+            hidden_agents: person.hidden_agents.clone(),
             minimum_contrast: person.minimum_contrast,
             option_as_alt: person.option_as_alt,
             wsl: d.wsl,
@@ -1399,6 +1406,14 @@ mod tests {
     }
 
     #[test]
+    fn mods_see_the_agents_turned_off() {
+        let person: Person = serde_json::from_str(r#"{"hidden_agents":["codex","mine"]}"#).unwrap();
+        let settings = Settings::compose(&person, &crate::layout::Look::default(), true);
+        assert_eq!(serde_json::to_value(settings).unwrap()["hidden_agents"], serde_json::json!(["codex", "mine"]));
+        assert!(serde_json::to_value(Person::default()).unwrap().get("hidden_agents").is_none());
+    }
+
+    #[test]
     fn copy_on_select_defaults_on_and_can_be_disabled() {
         let default: Person = serde_json::from_str("{}").unwrap();
         assert!(default.copy_on_select);
@@ -1435,7 +1450,7 @@ mod tests {
     /// settings.json key.
     #[test]
     fn the_guide_explains_every_setting() {
-        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, restore_agents: false, appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
+        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, restore_agents: false, hidden_agents: vec![String::new()], appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
         let keys: Vec<String> = serde_json::to_value(&all).unwrap().as_object().unwrap().keys().cloned().collect();
         let guide = include_str!("../defaults/AGENTS.md");
         let section = guide.split("## The person").nth(1).and_then(|s| s.split("\n## ").next()).unwrap_or_default();

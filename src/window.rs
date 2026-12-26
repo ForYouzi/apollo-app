@@ -7216,6 +7216,36 @@ mod tests {
         }
     }
 
+    /// Settings → Agents: the vendor's line, pipes and quotes included, as a new tab starts it.
+    #[test]
+    fn an_install_command_runs_in_the_shell_a_tab_starts() {
+        let run = |argv: Vec<String>, line: &str, shouted: &str| {
+            let home = std::env::temp_dir().join(format!("herdr-install-home-{}", std::process::id()));
+            std::fs::create_dir_all(&home).unwrap();
+            let mut command = std::process::Command::new(&argv[0]);
+            if cfg!(unix) { command.env("HOME", &home).env_remove("ZDOTDIR"); }
+            let out = command.args(&argv[1..]).output().unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+            let lines = text.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(lines.contains(&format!("{line}\n{shouted}\nThe installer has finished.")), "{argv:?}: {text}\n{}", String::from_utf8_lossy(&out.stderr));
+        };
+        if cfg!(windows) {
+            let line = "'it''s  $HOME; a' | ForEach-Object { $_.ToUpper() } | Write-Host";
+            // Without -NoExit, which keeps the tab's shell open.
+            let argv = super::AppWindow::agent_argv(Some(crate::programs::install_argv(line)), None, None).unwrap();
+            assert_eq!(argv[1], "-NoExit");
+            return run(argv.into_iter().filter(|a| a != "-NoExit").collect(), &format!("> {line}"), "IT'S  $HOME; A");
+        }
+        let line = "echo 'it  $HOME; \"a\"' | tr a-z A-Z; false";
+        for sh in ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash", "/usr/bin/fish", "/opt/homebrew/bin/fish"] {
+            for login in [false, true] {
+                if !std::path::Path::new(sh).exists() { continue; }
+                run(super::unix_agent_argv(sh.into(), crate::programs::install_argv(line), login), &format!("$ {line}"), "IT  $HOME; \"A\"");
+            }
+        }
+    }
+
     #[test]
     fn agent_commands_keep_arguments_out_of_shell_source() {
         let cmd = vec!["agent".to_owned(), "a 'quoted' task; $(not-a-command)\nnext line".to_owned(), "".to_owned()];

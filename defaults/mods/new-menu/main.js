@@ -1,9 +1,9 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "herdr";
+import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, settings, shared, setShared } from "herdr";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
-const KNOWN = "new-menu.agents";
+const KNOWN = "new-menu.agents", INSTALLING = "agents.installing";
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -66,7 +66,11 @@ export default class NewMenu extends View {
     this.handle.focus();
     cx.spawn(async cx => {
       try {
-        this.agents = await knownAgents({ on: machine });
+        // Settings → Agents started these installers here: the last minute's answer may be too old.
+        const installing = machine ? [] : shared(INSTALLING) ?? [];
+        this.agents = await knownAgents({ on: machine, fresh: installing.length > 0 });
+        const left = installing.filter(key => this.agents.some(a => a.key === key && !a.installed));
+        if (left.length < installing.length) setShared(INSTALLING, left);
         setShared(KNOWN, { ...shared(KNOWN), [where]: this.agents });
       }
       catch { this.failed = true; }
@@ -84,9 +88,11 @@ export default class NewMenu extends View {
     const t = theme();
     const space = spaces().find(s => s.active);
     const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run });
-    const installed = this.agents.filter(a => a.installed);
-    const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
-    return v_flex().min_h(0).w_full().h(Math.min(491, 167 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
+    // Settings → Agents turns agents off here.
+    const hidden = new Set(settings().hidden_agents ?? []), on = this.agents.filter(a => !hidden.has(a.key));
+    const installed = on.filter(a => a.installed);
+    const choices = this.failed ? installed : [...installed, ...on.filter(a => !a.installed).slice(0, 2)];
+    return v_flex().min_h(0).w_full().h(Math.min(510, 198 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -100,7 +106,8 @@ export default class NewMenu extends View {
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
           () => startAgent(a), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)))
-        .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : "Checking installed agents…"))))
+        .when(this.failed || !choices.length, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : this.agents.length ? "Every agent is turned off" : "Checking installed agents…"))))
+      .child(this.row("agents", svg("frame/settings/bot.svg").size(14).text_color(t.dim), "Choose agents…", () => run("app.settings", { section: "agents" })))
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), "New space", () => run("space.new"), shortcut("space.new")))
       .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } }), "", Boolean(space)))

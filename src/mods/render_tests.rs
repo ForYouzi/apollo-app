@@ -1415,6 +1415,23 @@ fn theme_tiles_show_the_full_name_on_hover(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn settings_lists_agents_with_a_toggle_and_installs_the_missing_ones(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut p = props();
+    p["section"] = json!("agents");
+    let setup = r#"this.person = { hidden_agents: ["pi"] };
+        const agent = (key, installed, install) => ({ key, name: key.toUpperCase(), icon: `icons/${key}.svg`, tint: true, run: [key], installed, install });
+        this.agentList = [agent("claude", true), agent("codex", false, { command: "curl codex | sh", argv: ["sh"] }), agent("pi", false)];
+        this.agentsChecked = true;"#;
+    let tree = describe(cx, &staged, "frame/settings", true, p, updates("current", "current"), Some(setup)).unwrap();
+    for shown in ["st-s-agents", "st-agent-claude", "st-agent-codex", "st-agent-pi", "st-install-codex", "curl codex | sh"] {
+        assert!(tree.contains(shown), "{shown}: {tree}");
+    }
+    assert!(!tree.contains("st-install-claude") && !tree.contains("st-install-pi"), "{tree}");
+}
+
+#[gpui::test]
 fn confirm_dialog_background_follows_the_frame_corners(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();

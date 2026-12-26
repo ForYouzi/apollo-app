@@ -1280,28 +1280,46 @@ fn run_remote_with_limit(machine: &str, command: &str, args: &[String], cwd: Opt
     Ok((code, bytes("stdout")?, bytes("stderr")?))
 }
 
-/// The agents a machine can start (`knownAgents()`), asked at most once a minute.
-fn known_agents(on: Option<String>, list: Vec<Value>) -> Result<Value, String> {
-    type InstalledCache = std::collections::HashMap<Option<String>, (std::time::Instant, Vec<String>, Vec<String>)>;
+type InstalledCache = std::collections::HashMap<Option<String>, (std::time::Instant, Vec<String>, Vec<String>)>;
+
+/// Keeps what a check that began at `started` found, and gives the answer to use: checks can end
+/// out of order, and one that began later saw more.
+fn remember_installed(seen: &mut InstalledCache, on: &Option<String>, started: std::time::Instant, commands: Vec<String>, found: Vec<String>) -> Vec<String> {
+    if let Some((_, _, newer)) = seen.get(on).filter(|(at, checked, _)| *at > started && *checked == commands) {
+        return newer.clone();
+    }
+    seen.insert(on.clone(), (started, commands, found.clone()));
+    found
+}
+
+/// The agents a machine can start (`knownAgents()`), asked at most once a minute unless `fresh`.
+fn known_agents(on: Option<String>, list: Vec<Value>, fresh: bool) -> Result<Value, String> {
     static SEEN: std::sync::Mutex<Option<InstalledCache>> = std::sync::Mutex::new(None);
     let commands: Vec<String> = list.iter().filter_map(|a| a["run"][0].as_str().map(str::to_owned)).collect();
-    let cached = SEEN.lock().ok().and_then(|s| s.as_ref()?.get(&on).filter(|(at, checked, _)| at.elapsed().as_secs() < 60 && checked == &commands).map(|(_, _, v)| v.clone()));
+    let cached = SEEN.lock().ok().and_then(|s| s.as_ref()?.get(&on).filter(|(at, checked, _)| !fresh && at.elapsed().as_secs() < 60 && checked == &commands).map(|(_, _, v)| v.clone()));
     let have = if let Some(cached) = cached { cached } else {
+        let started = std::time::Instant::now();
         let found = crate::programs::installed(&commands, on.as_deref())?;
-        if let Ok(mut s) = SEEN.lock() {
-            s.get_or_insert_with(std::collections::HashMap::new).insert(on.clone(), (std::time::Instant::now(), commands, found.clone()));
+        match SEEN.lock() {
+            Ok(mut s) => remember_installed(s.get_or_insert_default(), &on, started, commands, found),
+            Err(_) => found,
         }
-        found
     };
-    Ok(Value::Array(
-        list.into_iter()
-            .map(|mut a| {
-                let run = a["run"][0].as_str().unwrap_or_default().to_owned();
-                a["installed"] = json!(have.contains(&run));
-                a
-            })
-            .collect(),
-    ))
+    Ok(Value::Array(with_installed(list, &have, on.is_some())))
+}
+
+fn with_installed(list: Vec<Value>, have: &[String], remote: bool) -> Vec<Value> {
+    list.into_iter()
+        .map(|mut a| {
+            let run = a["run"][0].as_str().unwrap_or_default().to_owned();
+            a["installed"] = json!(have.contains(&run));
+            // The command is for this computer's system; another machine may run another.
+            if remote {
+                a.as_object_mut().map(|a| a.remove("install"));
+            }
+            a
+        })
+        .collect()
 }
 
 /// A text file on this machine (or inside the active WSL distribution).
@@ -1576,11 +1594,12 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         })
         .async_function("knownAgents", |a| {
             let on = opt_str(a.get(0), "on");
+            let fresh = a.get(0).map(from_host).is_some_and(|v| v["fresh"] == true);
             // The table is loaded on the window thread; workers have only defaults.
             let list = crate::programs::startable();
             let (tx, rx) = async_channel::bounded(1);
             std::thread::spawn(move || {
-                let _ = tx.send_blocking(known_agents(on, list));
+                let _ = tx.send_blocking(known_agents(on, list, fresh));
             });
             Ok(async move {
                 let agents = rx.recv().await.map_err(|_| HostError::new("the agent check was lost"))?.map_err(HostError::new)?;
@@ -2444,19 +2463,56 @@ mod tests {
         set_shown_copies(Default::default());
     }
 
+    /// A slow check that began before an install ends after a quick one that began later.
+    #[test]
+    fn an_older_agent_check_never_replaces_a_newer_one() {
+        let (mut seen, early) = (InstalledCache::new(), std::time::Instant::now());
+        let late = early + Duration::from_secs(5);
+        let commands = || vec!["claude".to_owned(), "codex".to_owned()];
+        let mut check = |at, found: &[&str]| remember_installed(&mut seen, &None, at, commands(), found.iter().map(|f| f.to_string()).collect());
+        assert_eq!(check(late, &["claude", "codex"]), ["claude", "codex"]);
+        assert_eq!(check(early, &["claude"]), ["claude", "codex"]);
+        assert_eq!(check(late + Duration::from_secs(1), &["claude"]), ["claude"]);
+        assert_eq!(seen[&None].2, ["claude"]);
+    }
+
+    #[test]
+    fn install_commands_stay_on_this_computer() {
+        let list = || vec![json!({"key": "codex", "run": ["codex"], "install": {"command": "x"}})];
+        assert_eq!(with_installed(list(), &[], false)[0]["install"]["command"], "x");
+        let far = with_installed(list(), &["codex".into()], true);
+        assert!(far[0].get("install").is_none() && far[0]["installed"] == true);
+    }
+
     #[cfg(unix)]
     #[test]
     fn known_agents_uses_snapshot_and_refreshes_changed_commands() {
         let snapshot = vec![json!({"key": "claude", "run": ["herdr_issue57_not_installed"]})];
-        let first = std::thread::spawn(move || known_agents(None, snapshot)).join().unwrap().unwrap();
+        let first = std::thread::spawn(move || known_agents(None, snapshot, false)).join().unwrap().unwrap();
         assert_eq!(first[0]["run"], json!(["herdr_issue57_not_installed"]));
         assert_eq!(first[0]["installed"], false);
         let snapshot = vec![json!({"key": "claude", "run": ["printf"]}), json!({"key": "claude-alt", "run": ["printf"]})];
-        let next = std::thread::spawn(move || known_agents(None, snapshot)).join().unwrap().unwrap();
+        let next = std::thread::spawn(move || known_agents(None, snapshot, false)).join().unwrap().unwrap();
         assert_eq!(next.as_array().unwrap().len(), 2);
         assert_eq!(next[0]["installed"], true);
         assert_eq!(next[1]["key"], "claude-alt");
         assert_eq!(next[1]["installed"], true);
+        // An agent installed within the minute: only a fresh check sees it.
+        let root = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let program = root.join(format!("herdr-new-agent-{}", std::process::id()));
+        let _ = std::fs::remove_file(&program);
+        let check = |fresh| {
+            let list = vec![json!({"key": "new", "run": [program.to_string_lossy()], "install": {"command": "x"}})];
+            std::thread::spawn(move || known_agents(None, list, fresh)).join().unwrap().unwrap()
+        };
+        assert_eq!(check(false)[0]["installed"], false);
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert_eq!(check(false)[0]["installed"], false);
+        let found = check(true);
+        std::fs::remove_file(&program).unwrap();
+        assert_eq!(found[0]["installed"], true);
+        assert_eq!(found[0]["install"]["command"], "x");
     }
 
     #[test]
