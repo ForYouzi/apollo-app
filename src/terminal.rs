@@ -244,6 +244,8 @@ pub struct TerminalView {
     pending_search_nav: Option<bool>,
     search_task: Option<Task<()>>,
     attach_deadline: Instant,
+    /// The terminal was there before this view.
+    replays: bool,
     /// Until when a full-screen program can still be the one the core replays.
     replay_until: Option<Instant>,
     /// Its links are text only until it draws them again.
@@ -473,6 +475,7 @@ impl TerminalView {
             pending_search_nav: None,
             search_task: None,
             attach_deadline,
+            replays: resumed,
             replay_until: None,
             links_lost: false,
             published_from_bottom: None,
@@ -504,8 +507,8 @@ impl TerminalView {
     fn connect(&mut self, core: Arc<Core>, resumed: bool, cx: &mut Context<Self>) {
         self._render_hold = None;
         self.links_lost = false;
-        // Later, a full-screen program is one that has just started.
-        self.replay_until = resumed.then(|| cx.background_executor().now() + Duration::from_secs(10));
+        self.replays = resumed;
+        self.replay_until = None;
         let fit_ready = {
             let mut g = self.grid.borrow_mut();
             g.leads = None;
@@ -595,6 +598,9 @@ impl TerminalView {
         match attached {
             Ok(attached) => {
                 self.lost = false;
+                // From here, not from the dial, which can take seconds. After it, a
+                // full-screen program is one that has just started.
+                self.replay_until = self.replays.then(|| cx.background_executor().now() + Duration::from_secs(10));
                 let mut g = self.grid.borrow_mut();
                 // Replay uses the size requested by attach, not a newer pane layout.
                 if !attached.size_control && g.fitted != attached_size {
@@ -4105,7 +4111,7 @@ mod tests {
         // What arrives, how long after the attach, and the sizes the core is asked for.
         let cases: Vec<(&str, bool, Vec<(u64, super::Stream)>, &[(u16, u16)])> = vec![
             ("a full-screen program", true, vec![(0, screen()), (0, sized(true))], &both),
-            ("a slow replay", true, vec![(0, Data(b"first".to_vec())), (900, screen()), (900, sized(true))], &both),
+            ("a slow replay", true, vec![(0, Data(b"first".to_vec())), (2000, screen()), (2000, sized(true))], &both),
             ("a shell", true, vec![(0, Data(b"PR 77".to_vec())), (0, sized(true))], &[]),
             ("another viewer sets the size", true, vec![(0, screen()), (0, sized(false))], &[]),
             ("this one sets it later", true, vec![(0, screen()), (0, sized(false)), (2000, sized(true))], &both),
@@ -4117,10 +4123,12 @@ mod tests {
             let (core, frames) = crate::hc::test_core(true);
             let terminal = cx.new(|cx| super::TerminalView::attach_with_mode(core, "t1".into(), (120, 40), resumed, cx));
             cx.run_until_parked();
-            terminal.update(cx, |terminal, _| {
-                let mut g = terminal.grid.borrow_mut();
-                g.channel = Some(7);
-                g.size_control = true;
+            // Dialing a machine takes a while; the replay's time starts after it.
+            cx.executor().advance_clock(Duration::from_secs(9));
+            let (_output, stream) = async_channel::unbounded();
+            terminal.update(cx, |terminal, cx| {
+                let attached = crate::hc::Attached { channel: 7, stream, terminal: serde_json::Value::Null, size_control: true };
+                assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             });
             while frames.try_recv().is_ok() {}
             let mut at = 0;
