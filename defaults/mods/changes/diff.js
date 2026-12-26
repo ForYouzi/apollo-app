@@ -37,6 +37,9 @@ function headerPath(rest) {
   return rest.slice(2, (rest.length - 1) / 2);
 }
 
+// Git writes a missing side as zeros: "" here.
+const known = (id) => /^0+$/.test(id) ? "" : id;
+
 function fingerprint(text) {
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
@@ -82,9 +85,14 @@ export function parseFile(chunk) {
     path: headerPath(all[0].slice("diff --git ".length)), hunks: [], hash: "", add: 0, del: 0,
     binary: has("Binary files ") || has("GIT binary patch"), fresh: has("new file mode"), gone: has("deleted file mode"), mode: has("old mode"),
   };
-  // Git's own ids name the content. Without them (nothing but text changed hands), read the text.
-  const ids = header.find((l) => l.startsWith("index "));
-  file.hash = fingerprint(ids ? header.join("\n") : chunk);
+  // Git's own full ids name both sides, so nothing else is ever taken for them. Only a mode
+  // change has none.
+  const ids = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/.exec(header.find((l) => l.startsWith("index ")) ?? "");
+  const modes = header.filter((l) => /^(old|new) mode /.test(l)).map((l) => l.split(" ").pop()).join("-");
+  if (ids) { file.old = known(ids[1]); file.id = known(ids[2]); }
+  file.hash = ids ? `${file.old}..${file.id}${modes && ` ${modes}`}` : modes ? `mode ${modes}` : fingerprint(chunk);
+  // What a patch of one change of it needs.
+  file.head = [all[0], ...header.filter((l) => /^(---|\+\+\+) /.test(l))];
   let hunk, old = 0, next = 0;
   for (; at < all.length; at++) {
     const l = all[at], start = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l);
@@ -108,8 +116,8 @@ export const splitDiff = (text) => text.split(/^(?=diff --git )/m).filter((chunk
 export const parseDiff = (text) => splitDiff(text).map(parseFile);
 
 // An untracked file: everything is added.
-export function newFile(path, text) {
-  const file = { path, hunks: [], hash: fingerprint(text), add: 0, del: 0, binary: text.includes("\0"), fresh: true, gone: false, mode: false };
+export function newFile(path, text, id) {
+  const file = { path, hunks: [], ...id && { old: "", id }, hash: id ? `..${id}` : fingerprint(text), add: 0, del: 0, binary: text.includes("\0"), fresh: true, gone: false, mode: false };
   if (file.binary || !text) return file;
   const all = text.split("\n"), ended = all.at(-1) === "";
   if (ended) all.pop();
@@ -123,7 +131,7 @@ export function newFile(path, text) {
 // A file git describes twice (removed, then written again or turned into a link): one change, old text to new.
 export function replaced(before, after) {
   const text = (file) => file.hunks.flatMap((h) => h.lines), lines = [...text(before), ...text(after)];
-  return { ...after, fresh: false, gone: false, hash: `${before.hash} ${after.hash}`, add: before.add + after.add, del: before.del + after.del, hunks: lines.length ? [{ lines }] : [] };
+  return { ...after, old: before.old, fresh: false, gone: false, head: undefined, hash: before.old && after.id ? `${before.old}..${after.id}` : `${before.hash} ${after.hash}`, add: before.add + after.add, del: before.del + after.del, hunks: lines.length ? [{ lines }] : [] };
 }
 
 // Words, spaces, whole emoji, and every other character by itself.
@@ -232,19 +240,103 @@ function noteOf(file) {
   return file.mode ? "Only the file's mode changed" : "Empty file";
 }
 
+// A patch with only the change `at` a line is part of, against the file as it is now: the other
+// changes of its hunk are already in the file. Null when it can't be written faithfully.
+export function patchOf(file, at) {
+  const hunk = file.hunks.find((h) => h.lines.includes(at));
+  if (!hunk || !file.head || file.head.length !== 3 || file.fresh || file.gone || at.kind === " ") return null;
+  let from = hunk.lines.indexOf(at), to = from;
+  while (hunk.lines[from - 1] && hunk.lines[from - 1].kind !== " ") from--;
+  while (hunk.lines[to + 1] && hunk.lines[to + 1].kind !== " ") to++;
+  const out = [];
+  let before = 0, after = 0, start = null;
+  hunk.lines.forEach((l, i) => {
+    const kind = i >= from && i <= to ? l.kind : l.kind === "-" ? null : " ";
+    if (!kind) return;
+    if (l.raw.includes("\ufffd")) out.bad = true;
+    if (kind !== "-") { after++; start ??= l.next; }
+    if (kind !== "+") before++;
+    out.push(`${kind}${l.raw}${l.cr ? "\r" : ""}`);
+    if (l.noNewline) out.push("\\ No newline at end of file");
+  });
+  if (out.bad || start === null) return null;
+  return [...file.head, `@@ -${start},${before} +${start},${after} @@`, ...out, ""].join("\n");
+}
+
+// Where a text stands in the lines on screen, for Find: [{ file, line, side }]. A capital makes it exact.
+export function findIn(files, query) {
+  const exact = /\p{Lu}/u.test(query), as = (text) => exact ? text : text.toLowerCase(), words = as(query), hits = [];
+  if (!query) return hits;
+  for (const file of files) {
+    const seen = new Set();
+    for (const { lines } of file.hunks) for (const line of lines) {
+      if (line.next !== undefined) seen.add(line.next);
+      if (as(line.text).includes(words)) hits.push({ file, line });
+    }
+    // Code between the changes counts once it was opened.
+    if (file.opened) file.full?.forEach((text, i) => {
+      if (!seen.has(i + 1) && as(text).includes(words) && file.opened.some(([a, b]) => i + 1 >= a && i + 1 <= b)) hits.push({ file, line: { kind: " ", next: i + 1, text } });
+    });
+  }
+  const at = new Map(files.map((f, i) => [f, i]));
+  return hits.sort((a, b) => at.get(a.file) - at.get(b.file) || (a.line.next ?? a.line.old) - (b.line.next ?? b.line.old));
+}
+
+export function rangesOf(text, query) {
+  const exact = /\p{Lu}/u.test(query), where = exact ? text : text.toLowerCase(), words = exact ? query : query.toLowerCase(), out = [];
+  // Lowering can change a text's length; then its places would be wrong.
+  if (!query || where.length !== text.length) return out;
+  for (let i = where.indexOf(words); i >= 0; i = where.indexOf(words, i + words.length)) out.push([i, i + words.length]);
+  return out;
+}
+
+// Lays `style` over some ranges of a line's runs ([start, end, style], in order).
+export function overlay(runs, ranges, style) {
+  if (!ranges.length) return runs;
+  const cuts = [...new Set([...runs, ...ranges].flatMap(([s, e]) => [s, e]))].sort((a, b) => a - b), out = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const at = cuts[i], run = runs.find(([s, e]) => s <= at && at < e), over = ranges.some(([s, e]) => s <= at && at < e);
+    if (run || over) out.push([at, cuts[i + 1], { ...run?.[2], ...over && style }]);
+  }
+  return out;
+}
+
+// Removed and added lines beside each other; the longer side goes on alone.
+function* besides(lines) {
+  for (let i = 0; i < lines.length;) {
+    if (lines[i].kind === " ") { yield [lines[i], lines[i++]]; continue; }
+    const removed = [], added = [];
+    while (lines[i]?.kind === "-") removed.push(lines[i++]);
+    while (lines[i]?.kind === "+") added.push(lines[i++]);
+    for (let k = 0; k < Math.max(removed.length, added.length); k++) yield [removed[k], added[k]];
+  }
+}
+
 // One flat list of rows. `folded(file)`, `opened(file, from, to)` and `after(file, line)` are the view's;
 // a null line asks for the rows that belong to the file itself.
 // A row's key names its file and line number, so it stays the same while that line stays put.
-export function buildRows(files, { folded, opened, after }) {
+// With `split`, a line's row holds both sides: `left` and `right`, the same line where nothing changed.
+export function buildRows(files, { folded, opened, after, split = false }) {
   const rows = [];
   for (const file of files) {
     const p = file.path;
     rows.push({ key: `f:${p}`, type: "file", file });
     if (folded(file)) continue;
-    const push = (l) => {
-      rows.push({ key: `${l.next === undefined ? `o${l.old}` : `n${l.next}`}:${p}`, type: "line", file, line: l });
+    const keyOf = (l) => `${l.next === undefined ? `o${l.old}` : `n${l.next}`}:${p}`;
+    const behind = (l) => {
       if (l.noNewline) rows.push({ key: `e${l.kind}:${p}`, type: "note", file, text: "No newline at end of file" });
       if (after) rows.push(...after(file, l));
+    };
+    const pair = (left, right) => {
+      const l = right ?? left;
+      rows.push({ key: keyOf(l), type: "line", file, line: l, split: true, left, right, ...left && left !== l && { also: keyOf(left) } });
+      if (left && left !== l) behind(left);
+      behind(l);
+    };
+    const push = (l) => {
+      if (split) { pair(l, l); return; }
+      rows.push({ key: keyOf(l), type: "line", file, line: l });
+      behind(l);
     };
     // `shift`: how far the old side's numbers trail the new side's here.
     const gap = (from, to, shift) => {
@@ -267,7 +359,7 @@ export function buildRows(files, { folded, opened, after }) {
         const before = first.next - first.old - lines.slice(0, lead).reduce((n, l) => n + (l.kind === "+" ? 1 : -1), 0);
         gap(from, top - 1, before);
       }
-      for (const l of lines) push(l);
+      if (split) for (const [left, right] of besides(lines)) pair(left, right); else for (const l of lines) push(l);
       const last = lines.findLast((l) => l.next !== undefined);
       if (last) from = last.next + 1;
       shift = lines.reduce((n, l) => n + (l.kind === "+" ? 1 : l.kind === "-" ? -1 : 0), shift);

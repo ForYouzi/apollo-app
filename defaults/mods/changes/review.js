@@ -5,14 +5,54 @@ export const reviewKey = (on, root) => `changes.review ${JSON.stringify([on ?? n
 
 const isComment = (c) => c && typeof c.id === "string" && typeof c.path === "string" && typeof c.body === "string" && typeof c.text === "string" && (c.side === "n" || c.side === "o") && Number.isInteger(c.line);
 
+const isMap = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+// A mark names both sides of a diff ("old..new"). Marks from before that can't be trusted: they are gone.
+const marks = (saved) => isMap(saved) ? Object.fromEntries(Object.entries(saved).filter(([, v]) => typeof v === "string" && /\.\.|^mode /.test(v))) : {};
+
 // The saved review; a damaged one starts over.
+// `viewed` and `branch`: the files ticked, by the diff that was on screen, of uncommitted work and of the branch.
+// `seen`: { head, at, given, files: { path: content id, "" for a removed file } }: what was in the files when
+// comments were given (every file then) or a file was ticked, for the view of what is new since.
 export function readReview(saved) {
-  const viewed = saved?.viewed && typeof saved.viewed === "object" && !Array.isArray(saved.viewed) ? saved.viewed : {};
-  return { viewed, comments: Array.isArray(saved?.comments) ? saved.comments.filter(isComment) : [] };
+  const { seen } = saved ?? {};
+  return {
+    viewed: marks(saved?.viewed), branch: marks(saved?.branch),
+    comments: Array.isArray(saved?.comments) ? saved.comments.filter(isComment) : [],
+    seen: isMap(seen) && isMap(seen.files) && typeof seen.head === "string" && Number.isFinite(seen.at) ? seen : null,
+  };
 }
 
-export const isViewed = (review, file) => review.viewed[file.path] === file.hash;
-export const wasViewed = (review, file) => review.viewed[file.path] !== undefined && !isViewed(review, file);
+export const isEmpty = (review) => !review.comments.length && !review.seen && !Object.keys(review.viewed).length && !Object.keys(review.branch).length;
+
+const ticks = (review, file) => file.scope === "branch" ? review.branch : review.viewed;
+export const isViewed = (review, file) => Boolean(file.hash) && (file.scope === "new" ? review.seen?.files[file.path] === file.id : ticks(review, file)[file.path] === file.hash);
+export const wasViewed = (review, file) => file.scope !== "new" && ticks(review, file)[file.path] !== undefined && !isViewed(review, file);
+
+const without = (map, path) => { const { [path]: _, ...rest } = map; return rest; };
+
+// Ticks a file, or takes its tick away.
+export function tick(review, file, on, { head, now }) {
+  const { path, id, hash } = file, old = review.seen;
+  if (!hash) return review;
+  const seen = id === undefined || !head ? old
+    : on ? { ...(old ?? { head, given: false }), at: old?.given ? old.at : now, files: { ...old?.files, [path]: id } }
+    : old && !old.given ? { ...old, files: without(old.files, path) } : old;
+  const next = { ...review, seen: seen && (seen.given || Object.keys(seen.files).length) ? seen : null };
+  if (file.scope === "new") {
+    // The rest of the file was read when it was ticked then; now all of it is.
+    const mark = review.viewed[path];
+    return on && mark?.endsWith(`..${file.from}`) ? { ...next, viewed: { ...review.viewed, [path]: `${mark.slice(0, mark.indexOf(".."))}..${id}` } } : next;
+  }
+  const kind = file.scope === "branch" ? "branch" : "viewed";
+  return { ...next, [kind]: on ? { ...review[kind], [path]: hash } : without(review[kind], path) };
+}
+
+// What the files hold now that the comments were given: what comes later is new.
+export function giveSeen(review, files, { head, now, all }) {
+  if (!head) return review;
+  const files_ = { ...all ? {} : review.seen?.files, ...Object.fromEntries(files.filter((f) => f.id !== undefined).map((f) => [f.path, f.id])) };
+  return { ...review, seen: { head, at: now, given: true, files: files_ } };
+}
 
 // A line by its side and number: n82, or o41 when it was removed.
 export const lineId = (line) => !line ? "" : line.next === undefined ? `o${line.old}` : `n${line.next}`;
@@ -77,20 +117,29 @@ export function whereNow(files, comments) {
   });
 }
 
-// Forgets files that are no longer changed. Comments nobody was given stay.
-export function prune(review, files) {
-  const paths = new Set(files.map((f) => f.path));
-  const viewed = Object.entries(review.viewed).filter(([path]) => paths.has(path)), comments = review.comments.filter((c) => !c.given || paths.has(c.path));
-  if (viewed.length === Object.keys(review.viewed).length && comments.length === review.comments.length) return review;
-  return { viewed: Object.fromEntries(viewed), comments };
+const MONTH = 30 * 24 * 3600 * 1000;
+// Forgets files that are no longer changed: `now` are the paths with uncommitted work, `branch` those
+// changed on the branch. Comments nobody was given stay, and so do given ones while the agent's work is there.
+export function prune(review, { now, branch }, at = Date.now()) {
+  const only = (map, paths) => Object.keys(map).every((path) => paths.has(path)) ? map : Object.fromEntries(Object.entries(map).filter(([path]) => paths.has(path)));
+  const viewed = only(review.viewed, now), ticked = only(review.branch, branch), kept = review.comments.filter((c) => !c.given || now.has(c.path) || branch.has(c.path));
+  const seen = review.seen && at - review.seen.at > MONTH ? null : review.seen, comments = kept.length === review.comments.length ? review.comments : kept;
+  if (viewed === review.viewed && ticked === review.branch && comments === review.comments && seen === review.seen) return review;
+  return { viewed, branch: ticked, comments, seen };
 }
 
 export const place = (c) => `${c.path}:${c.line}${c.side === "o" ? " (removed line)" : ""}`;
 
 export function message(comments) {
   const sorted = [...comments].sort((a, b) => order(a.path, b.path) || a.line - b.line || (a.side < b.side ? 1 : -1));
-  const intro = `Please address ${sorted.length === 1 ? "this review comment" : "these review comments"} on the uncommitted changes:`;
+  const intro = `Please address ${sorted.length === 1 ? "this review comment" : "these review comments"} on the changes in this repository:`;
   return [intro, ...sorted.map((c) => `${place(c)}${c.changed ? " (changed since)" : ""}\n> ${c.text.length > QUOTED ? `${c.text.slice(0, QUOTED)}…` : c.text}\n${c.body.trim()}`)].join("\n\n");
+}
+
+// Code to ask an agent about, for its message box: the person writes the question after it.
+export function question(file, line, text) {
+  const quoted = text.split("\n").slice(0, 40).map((l) => `> ${l.length > QUOTED ? `${l.slice(0, QUOTED)}…` : l}`).join("\n");
+  return `About ${file.path}${line ? `:${line.next ?? line.old}${line.next === undefined ? " (removed line)" : ""}` : ""}:\n${quoted}\n`;
 }
 
 const folder = (path) => {

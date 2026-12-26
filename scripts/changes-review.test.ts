@@ -11,9 +11,11 @@ test("a review belongs to one repository on one machine", () => {
 });
 
 test("what was saved is read back; anything else is an empty review", () => {
-  for (const bad of [undefined, null, "x", 3, [], { viewed: 3, comments: "x" }, { comments: [null, { id: 1 }] }]) expect(readReview(bad)).toEqual({ viewed: {}, comments: [] });
+  for (const bad of [undefined, null, "x", 3, [], { viewed: 3, comments: "x" }, { comments: [null, { id: 1 }] }]) expect(readReview(bad)).toEqual({ viewed: {}, branch: {}, comments: [], seen: null });
   const file = diff(" a\n+b\n c\n d\n"), saved = { viewed: { "a.rs": file.hash }, comments: [newComment(file, at(file, "b"), "why?", "c1")] };
-  expect(readReview(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+  expect(readReview(JSON.parse(JSON.stringify(saved)))).toEqual({ ...saved, branch: {}, seen: null, viewed: {} });
+  const full = { ...saved, viewed: { "a.rs": "1..2" }, branch: { "a.rs": "0..2" }, seen: { head: "h", at: 5, given: true, files: { "a.rs": "2" } } };
+  expect(readReview(JSON.parse(JSON.stringify(full)))).toEqual(full);
 });
 
 test("a viewed file is not viewed any more once its diff changes", () => {
@@ -91,14 +93,18 @@ describe("comments stay on their line", () => {
 test("marks and given comments of files that are no longer changed are dropped; unsent ones stay", () => {
   const file = diff(" a\n+b\n c\n"), mine = newComment(file, at(file, "b"), "mine", "c1");
   const review = { viewed: { "a.rs": file.hash }, comments: [mine, { ...mine, id: "c2", given: { to: "Claude", at: 5 } }] };
-  expect(prune(review, [file])).toBe(review);
-  expect(prune(review, [])).toEqual({ viewed: {}, comments: [mine] });
+  const full = { ...review, branch: {}, seen: null }, none = new Set<string>(), here = new Set(["a.rs"]);
+  expect(prune(full, { now: here, branch: none })).toBe(full);
+  // Committed: the tick goes, the comment waits until the branch is done.
+  expect(prune(full, { now: none, branch: here })).toEqual({ ...full, viewed: {} });
+  expect(prune(full, { now: none, branch: none })).toEqual({ ...full, viewed: {}, comments: [mine] });
+  expect(prune({ ...full, seen: { head: "h", at: 0, given: true, files: {} } }, { now: here, branch: none }, 31 * 86400e3).seen).toBe(null);
 });
 
 test("the agent gets the place, the code and the words, in reading order", () => {
   const file = diff(" a\n-old\n+new\n }\n"), other = newFile("tests/b.rs", "\tone\n");
   const comments = [newComment(other, lines(other)[0], "Rename\nthis", "c1"), newComment(file, at(file, "new"), " Check it. ", "c2"), newComment(file, at(file, "old"), "Why?", "c3")];
-  expect(message(comments)).toBe("Please address these review comments on the uncommitted changes:\n\na.rs:11 (removed line)\n> old\nWhy?\n\na.rs:11\n> new\nCheck it.\n\ntests/b.rs:1\n> one\nRename\nthis");
+  expect(message(comments)).toBe("Please address these review comments on the changes in this repository:\n\na.rs:11 (removed line)\n> old\nWhy?\n\na.rs:11\n> new\nCheck it.\n\ntests/b.rs:1\n> one\nRename\nthis");
   expect(message([newComment(file, at(file, "new"), "x", "c")])).toStartWith("Please address this review comment");
 });
 
