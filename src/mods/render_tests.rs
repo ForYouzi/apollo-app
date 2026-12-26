@@ -397,17 +397,27 @@ fn code_in_a_diff_can_be_read_in_every_shipped_theme(cx: &mut TestAppContext) {
           }
         }
     "#).unwrap();
-    let mut values = fixture(false, Value::Null, updates("current", "current"));
     let themes = crate::settings::themes();
-    values.insert("themes".into(), json!(themes.iter().map(|(name, colors)| json!({ "name": name, "colors": colors })).collect::<Vec<_>>()));
-    let runtime = ShellRuntime::new_isolated().unwrap();
-    let policy = Policy::new().with_host_module(module(values, Rc::new(RefCell::new(Calls::default())))).unwrap();
+    assert!(themes.len() > 3);
     let window = cx.add_window(|_, _| Empty);
-    let tree = window.update(cx, |_, window, cx| {
-        DescriptionSession::load(runtime, &dir, policy, window, cx).unwrap().describe(window, cx).unwrap()
-    }).unwrap();
+    let mut slowest = std::time::Duration::ZERO;
+    // One at a time, as the panel does: a slow machine cannot work out all of them in one render.
+    for (name, colors) in &themes {
+        let mut values = fixture(false, Value::Null, updates("current", "current"));
+        values.insert("themes".into(), json!([{ "name": name, "colors": colors }]));
+        let runtime = ShellRuntime::new_isolated().unwrap();
+        let policy = Policy::new().with_host_module(module(values, Rc::new(RefCell::new(Calls::default())))).unwrap();
+        let tree = window.update(cx, |_, window, cx| {
+            let mut session = DescriptionSession::load(runtime, &dir, policy, window, cx).unwrap();
+            let at = Instant::now();
+            let tree = session.describe(window, cx).unwrap();
+            slowest = slowest.max(at.elapsed());
+            tree
+        }).unwrap();
+        assert!(tree.contains("1 themes; bad: ."), "{name}: {tree}");
+    }
+    eprintln!("{} themes, the slowest took {slowest:?}", themes.len());
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(themes.len() > 3 && tree.contains("bad: ."), "{tree}");
 }
 
 #[gpui::test]
