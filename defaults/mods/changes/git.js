@@ -11,7 +11,8 @@ const START = `
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0
 here() { git rev-parse --git-path "$1"; }
 out=
-lines() { tr '\\0' '\\n' | sed 's,/$,,' | sort -u; }
+# Names, one a line; a line break inside one becomes the byte 1.
+lines() { tr '\\n\\0' '\\001\\n' | sed 's,/$,,' | sort -u; }
 fail() { printf 'apollo:%s\\n' "$1" >&2; exit 1; }
 head() { git rev-parse -q --verify HEAD || :; }
 branch() { git symbolic-ref -q HEAD || echo HEAD; }
@@ -45,7 +46,7 @@ E=$(git hash-object -t tree --stdin </dev/null)
 // that is there though the tree lacks it: those of the last look, in the order of its changes, and those with
 // comments. Names have a mark before them, because a file can be called "=".
 const SNAP = `
-S=$1 n=0; shift
+S=$1 n=0 one=$(printf '\\001'); shift
 while :; do
   n=$((n + 1)); [ $n -lt 9 ] || fail moved
   H=$(head) R=$(branch) I=$(here index) F=\${H:-$E} w=0
@@ -74,7 +75,7 @@ while :; do
     lines < "$T.paths" | sed 's/^:(exclude,top,literal)//' | sort | comm -13 - "$T.now" | sed 's/^/new /' >> "$T.late"
     git ls-files -z > "$T.raw" || exit 1; lines < "$T.raw" > "$T.now"
     if [ -s "$T.index" ]; then GIT_INDEX_FILE="$T.index" git ls-files -z > "$T.raw" || exit 1; else : > "$T.raw"; fi
-    lines < "$T.raw" | comm -23 - "$T.now" | while IFS= read -r f; do if [ -f "./$f" ] || [ -L "./$f" ]; then printf 'back %s\n' "$f"; fi; done >> "$T.late"
+    lines < "$T.raw" | comm -23 - "$T.now" | while IFS= read -r f; do case $f in *"$one"*) f=$(printf '%s/' "$f" | tr '\\001' '\\n'); f=\${f%/};; esac; if [ -f "./$f" ] || [ -L "./$f" ]; then printf 'back %s\n' "$f"; fi; done >> "$T.late"
     if [ -n "$bad" ] || [ $(($(wc -c < "$T.paths"))) -gt 3 ]; then git ls-files -o --exclude-standard > "$T.left" || exit 1; fi
     # What can't be read must not pass for what was staged before.
     awk -F '\\t' '$1 !~ /^:160000 160000/ { print $2 }' "$T.unread" > "$T.failed"
