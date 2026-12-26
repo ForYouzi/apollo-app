@@ -59,7 +59,25 @@ impl FileEvents {
     }
 }
 
-fn changes(base: &Path, event: notify::Result<notify::Event>) -> (Changed, bool) {
+/// The files that are links, to dotfiles say, by the file each points to. A
+/// change there is not one in the home folder, so the OS would not tell us.
+type Links = Vec<(PathBuf, PathBuf)>;
+
+fn links(base: &Path) -> Links {
+    let mut names: Vec<PathBuf> = ["settings.json", "keys.json", "programs.json"].map(PathBuf::from).into();
+    for folder in ["layouts", "themes"] {
+        names.extend(std::fs::read_dir(base.join(folder)).into_iter().flatten().flatten().map(|e| Path::new(folder).join(e.file_name())));
+    }
+    names.into_iter().filter_map(|name| {
+        let path = base.join(&name);
+        let linked = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
+        let target = linked.then(|| crate::persist::resolve_target(&path).ok()).flatten()?;
+        // The OS names files by their real folder.
+        Some((target.parent()?.canonicalize().ok()?.join(target.file_name()?), name))
+    }).collect()
+}
+
+fn changes(base: &Path, links: &Links, event: notify::Result<notify::Event>) -> (Changed, bool) {
     let Ok(event) = event else { return (Vec::new(), true) };
     if !event.need_rescan() && matches!(event.kind, notify::EventKind::Access(_)) {
         return (Vec::new(), false);
@@ -67,9 +85,21 @@ fn changes(base: &Path, event: notify::Result<notify::Event>) -> (Changed, bool)
     let rescan = event.need_rescan() || event.paths.iter().any(|path| {
         base.starts_with(path) || path.strip_prefix(base).is_ok_and(|relative| relative.starts_with("mods") && mod_of(relative).is_none())
     });
+    let linked = event.paths.iter().flat_map(|path| links.iter().filter(move |(target, _)| target == path).map(|(_, name)| name.clone()));
     let changed = event.paths.iter().filter_map(|path| path.strip_prefix(base).ok())
-        .filter(|path| watched(path)).map(Path::to_path_buf).collect();
+        .filter(|path| watched(path)).map(Path::to_path_buf).chain(linked).collect();
     (changed, rescan)
+}
+
+fn start(root: &Path, links: Links, handle: impl FnMut(notify::Result<notify::Event>) + Send + 'static) -> Option<notify::RecommendedWatcher> {
+    let mut watcher = notify::recommended_watcher(handle)
+        .map_err(|e| tracing::warn!("file watching unavailable ({e}); polling instead")).ok()?;
+    watcher.watch(root, RecursiveMode::Recursive).map_err(|e| tracing::warn!("cannot watch {} ({e}); polling instead", root.display())).ok()?;
+    for folder in links.iter().filter_map(|(target, _)| target.parent()).filter(|f| !f.starts_with(root)).collect::<HashSet<_>>() {
+        // Without this one, the slow check for missed events still finds the change.
+        let _ = watcher.watch(folder, RecursiveMode::NonRecursive).map_err(|e| tracing::warn!("cannot watch {} ({e})", folder.display()));
+    }
+    Some(watcher)
 }
 
 /// Starts watching `home`; None if the OS watcher can't start (the app then
@@ -83,9 +113,10 @@ pub fn watch(home: &Path, #[cfg(test)] executor: gpui::BackgroundExecutor) -> Op
     let base = root.clone();
     let revisions = Arc::new(Mutex::new(Revisions::default()));
     let event_revisions = revisions.clone();
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+    let linked = links(&root);
+    let watcher = start(&root, linked.clone(), move |event| {
         let mut revisions = event_revisions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let (changed, rescan) = changes(&base, event);
+        let (changed, rescan) = changes(&base, &linked, event);
         revisions.changed(&changed, rescan);
         drop(revisions);
         if !changed.is_empty() {
@@ -94,10 +125,7 @@ pub fn watch(home: &Path, #[cfg(test)] executor: gpui::BackgroundExecutor) -> Op
             #[cfg(test)]
             let _ = tx.send(changed);
         }
-    })
-    .map_err(|e| tracing::warn!("file watching unavailable ({e}); polling instead"))
-    .ok()?;
-    watcher.watch(&root, RecursiveMode::Recursive).map_err(|e| tracing::warn!("cannot watch {} ({e}); polling instead", root.display())).ok()?;
+    })?;
     WATCHER.set(std::sync::Mutex::new(watcher)).ok()?;
     Some(FileEvents { changes: rx, root, revisions })
 }
@@ -561,7 +589,7 @@ mod tests {
             let mut revisions = Revisions::default();
             revisions.roots.insert("mods/one".into(), 0);
             revisions.roots.insert("mods/two".into(), 0);
-            let (changed, rescan) = changes(base, event);
+            let (changed, rescan) = changes(base, &Links::new(), event);
             revisions.changed(&changed, rescan);
             assert!(revisions.all > 0);
             assert!(!changed.contains(&PathBuf::from("mods/one")));
@@ -578,7 +606,7 @@ mod tests {
         let event = notify::Event::new(notify::EventKind::Any)
             .set_flag(notify::event::Flag::Rescan)
             .add_path(base.join("mods/one/main.js"));
-        let (changed, rescan) = changes(base, Ok(event));
+        let (changed, rescan) = changes(base, &Links::new(), Ok(event));
         revisions.changed(&changed, rescan);
         assert_eq!(changed, vec![PathBuf::from("mods/one/main.js")]);
         assert!(revisions.all > 0);
@@ -645,6 +673,46 @@ mod tests {
         cx.executor().advance_clock(std::time::Duration::from_millis(10));
         cx.run_until_parked();
         assert_eq!(*result.lock().unwrap(), Some(paths));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_change_to_the_file_a_link_points_to_counts() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("herdr-watch-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, dotfiles) = (root.join("home"), root.join("dotfiles"));
+        std::fs::create_dir_all(home.join("themes")).unwrap();
+        std::fs::create_dir_all(&dotfiles).unwrap();
+        for name in ["settings.json", "mine.json", "other.json"] { std::fs::write(dotfiles.join(name), "{}").unwrap(); }
+        symlink("../dotfiles/settings.json", home.join("settings.json")).unwrap();
+        symlink(dotfiles.join("mine.json"), home.join("themes/mine.json")).unwrap();
+        std::fs::write(home.join("keys.json"), "{}").unwrap();
+        let home = home.canonicalize().unwrap();
+        let linked = links(&home);
+        assert_eq!(linked.len(), 2, "{linked:?}");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (base, names) = (home.clone(), linked.clone());
+        let _watcher = start(&home, linked, move |event| { let _ = tx.send(changes(&base, &names, event).0); }).unwrap();
+        let wait = |write: &dyn Fn(), name: &str| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let mut seen = Vec::new();
+            // Written again until the OS has begun to tell.
+            while std::time::Instant::now() < deadline {
+                write();
+                while let Ok(changed) = rx.recv_timeout(std::time::Duration::from_millis(300)) { seen.extend(changed); }
+                if seen.contains(&PathBuf::from(name)) { return seen; }
+            }
+            panic!("{name} was not reported: {seen:?}");
+        };
+        // As Settings saves it, through the link.
+        wait(&|| crate::persist::write_atomic(&home.join("settings.json"), "{ }").unwrap(), "settings.json");
+        let seen = wait(&|| {
+            std::fs::write(dotfiles.join("other.json"), "{ }").unwrap();
+            std::fs::write(dotfiles.join("mine.json"), "{ }").unwrap();
+        }, "themes/mine.json");
+        assert!(seen.iter().all(|p| ["settings.json", "themes/mine.json"].iter().any(|n| p == Path::new(n))), "{seen:?}");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

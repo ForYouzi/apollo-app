@@ -411,8 +411,7 @@ pub fn system(name: &str) -> PathBuf {
     }
 }
 
-/// Tells the shipped pictures from Herdr's.
-#[cfg(test)]
+/// Tells what the app wrote or ships from anything else.
 pub(crate) fn sha256(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()

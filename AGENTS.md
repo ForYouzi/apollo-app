@@ -141,7 +141,9 @@ and land it through a pull request with a **merge commit**, never a squash,
 so the next merge only sees new upstream commits. Apollo has no changelog: when
 Git reports Herdr's `CHANGELOG.md`, `defaults/frame/whatsnew/`,
 `scripts/notes-media*` or `scripts/notes-clips/` as changed there and deleted
-here, keep them deleted. Only then bump and tag.
+here, keep them deleted. The same goes for the Herdr 98 layout: `defaults/mods/win98/`,
+`defaults/layouts/win98.*`, `defaults/themes/win98.json`,
+`scripts/win98-url.test.ts` and `licenses/CC-BY-SA-3.0.txt`. Only then bump and tag.
 
 Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.

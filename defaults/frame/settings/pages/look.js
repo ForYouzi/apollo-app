@@ -4,7 +4,7 @@ import { run, theme, themes, fonts, settings, layout, layoutOptions, unavailable
 
 const I = (name) => `frame/settings/${name}.svg`;
 
-const LOOKS = { main: "Apollo", terminals: "Terminals", win98: "Apollo 98" };
+const LOOKS = { main: "Apollo", terminals: "Terminals" };
 const APPEARANCES = [
   [null, "System"],
   ["light", "Light"],
@@ -234,9 +234,8 @@ export const lookPage = {
       .flex_wrap()
       .gap(6)
       .children(
-        // A theme named like a layout (themes/win98.json) is that layout's own.
         themes()
-          .filter((x) => Boolean(x.light) === light && (x.name === shared("layout") || !layouts().includes(x.name)))
+          .filter((x) => Boolean(x.light) === light)
           .map(({ name, colors: c }) => {
           const on = name === current;
           const label = name.replace(/[-_]+/g, " ").replace(/(^|\s)\p{L}/gu, (initial) => initial.toUpperCase());

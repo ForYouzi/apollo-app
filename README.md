@@ -42,8 +42,7 @@
     <td width="50%"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings showing layout and theme choices" width="100%"/></a><br/><sub><b>Layouts and themes</b> — pick a layout; each keeps its own light and dark theme.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel showing the project folder tree" width="100%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
-    <td width="50%"><a href="assets/screenshots/win98.png"><img src="assets/screenshots/win98.png" alt="The Apollo 98 layout: terminals as DOS Prompt windows on a teal desktop with a taskbar" width="100%"/></a><br/><sub><b>Apollo 98</b> — the same terminals, redrawn entirely by mods.</sub></td>
+    <td colspan="2" align="center"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel showing the project folder tree" width="50%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
   </tr>
 </table>
 

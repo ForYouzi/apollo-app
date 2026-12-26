@@ -53,32 +53,6 @@ mod tests {
         assert!(mean < 6.0, "not the Apollo icon: mean channel difference {mean:.1}");
     }
 
-    /// Apollo 98's About box, splash and Start / Update icons show the Apollo mark
-    /// (art/generate.ts, from assets/icons/apollo.svg), not Herdr's ram.
-    #[test]
-    fn win98_art_shows_the_apollo_mark() {
-        // The ram versions: Herdr's (before the rebrand) and the first "Apollo 98" text over the ram.
-        let ram = [
-            ("img/about.png", &include_bytes!("../defaults/mods/win98/img/about.png")[..], &["e9e9d3a23366d609b1dc02d6415dd575b53cb95f54e4a7b32a22ccb93e77c3b7", "1a349d434cb39773ffc48cdef1b03d4f1445452451580140f381c1c7258c8076"][..]),
-            ("img/splash.png", include_bytes!("../defaults/mods/win98/img/splash.png"), &["04a0ca740f93e28551c59c9d77aa244d5908a5b8d5051f3a402abf325c9597d5", "a18166048bd97ac711253a226e53e63f687547c4ec05fc4fb5e1e79c6f647f03"]),
-            ("icons/start.svg", include_bytes!("../defaults/mods/win98/icons/start.svg"), &["0aa338734e548f5d293ef15e29aae41560b054e219c536c37d13892c69304913"]),
-            ("icons/start-sm.svg", include_bytes!("../defaults/mods/win98/icons/start-sm.svg"), &["a9c675871f2711f88da0f8a30860cd5dcc06cd7ed0e7253a5c4efdd7d6e471fb"]),
-            ("icons/update.svg", include_bytes!("../defaults/mods/win98/icons/update.svg"), &["b16a9ce0f4c19994209402099eec0eafc1ba73bf4cb7aae3bae2b2ff4727b606"]),
-            ("icons/update-sm.svg", include_bytes!("../defaults/mods/win98/icons/update-sm.svg"), &["df4d6ca573ee5fa8ad6a8c92cb0be8db0bd34b6781666a02df6070ba80c622eb"]),
-        ];
-        for (file, bytes, old) in ram {
-            assert!(!old.contains(&crate::update::sha256(bytes).as_str()), "win98 {file} is still the ram");
-            // The mark's amber tile (#f0a91c..#fbc94a), which the ram art never had.
-            let amber = if file.ends_with(".png") {
-                let img = image::load_from_memory(bytes).unwrap().to_rgba8();
-                img.pixels().filter(|p| p[3] > 200 && p[0] > 220 && (150..215).contains(&p[1]) && p[2] < 100).count()
-            } else {
-                std::str::from_utf8(bytes).unwrap().matches("fill=\"#f5b933\"").count()
-            };
-            assert!(amber > 0, "win98 {file} has no Apollo amber");
-        }
-    }
-
     #[cfg(unix)]
     #[test]
     fn info_plist_renders_from_brand() {

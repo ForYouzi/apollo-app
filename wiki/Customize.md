@@ -9,7 +9,7 @@ For right-to-left terminal text, set `"terminal_rtl": true` in `settings.json`. 
 
 ## Layouts and themes
 
-A **layout** arranges the window. The built-in layouts are Apollo, Terminals and Apollo 98. Each layout keeps its own light and dark theme.
+A **layout** arranges the window. The built-in layouts are Apollo and Terminals. Each layout keeps its own light and dark theme.
 
 **Mods** are small JavaScript programs that draw the window's panels, menus and dialogs. See [Layouts and Mods](Layouts-and-Mods).
 

@@ -158,12 +158,10 @@ function contrastRatio(a: string, b: string) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-const win98 = (await Bun.file(new URL("../defaults/themes/win98.json", import.meta.url)).json()).colors;
 test.each([
   ["Graphite", { background: "#17191d", popover: "#25272b", foreground: "#eeeeef", muted: "#98999b", border: "#ffffff18", blocked: "#f0705f" }],
   ["Paper", { background: "#ffffff", popover: "#ffffff", foreground: "#1b1b1e", muted: "#69696b", border: "#00000017", blocked: "#c93c2c" }],
-  ["Win98", win98],
-])("%s keeps Settings and Add a machine readable", (name, theme) => {
+])("%s keeps Settings and Add a machine readable", (_name, theme) => {
   const settingsColors = palette(theme);
   const addColors = surfaces(theme);
   for (const colors of [settingsColors, addColors]) {
@@ -174,10 +172,6 @@ test.each([
     }
   }
   expect(settingsColors).toMatchObject(addColors);
-  if (name === "Win98") {
-    expect(settingsColors.card).toBe(theme.popover);
-    expect(settingsColors.canvas).not.toBe(settingsColors.card);
-  }
 });
 
 function settled(invoke: (cx: unknown) => void) {
@@ -274,7 +268,7 @@ test("Apollo Settings neither enables usage reporting nor offers to send feedbac
     expect(control(view.navigation({}, false), "st-feedback")).toBeUndefined();
     expect(control(view.privacy({}), "st-telemetry")?.click).toBeUndefined();
     expect(view.layoutTitle("main")).toBe("Apollo");
-    expect(view.layoutTitle("win98")).toBe("Apollo 98");
+    expect(view.layoutTitle("terminals")).toBe("Terminals");
   } finally {
     record = false;
   }

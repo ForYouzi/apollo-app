@@ -97,9 +97,8 @@ fn preset(name: &str) -> Option<&'static Palette> {
 const THEMES: &[(&str, &str)] = &[
     ("apollo", include_str!("../defaults/themes/apollo.json")),
     ("atom-one-dark", include_str!("../defaults/themes/atom-one-dark.json")),
-    ("win98", include_str!("../defaults/themes/win98.json")),
 ];
-pub const SHIPPED_THEMES: &[&str] = &["apollo", "atom-one-dark", "win98"];
+pub const SHIPPED_THEMES: &[&str] = &["apollo", "atom-one-dark"];
 
 /// `themes/<name>.json`: a palette, plus `colors` overrides like settings.json's.
 #[derive(Deserialize)]
@@ -131,42 +130,45 @@ const PREVIOUS_THEMES: &[(&str, &str)] = &[
   ]
 }
 "##),
-    ("win98", r##"{
-  "background": "#ffffff",
-  "foreground": "#c0c0c0",
-  "selection": "#000080",
-  "cursor": "#c0c0c0",
-  "ansi": [
-    "#000000", "#aa0000", "#00aa00", "#aa5500", "#0000aa", "#aa00aa", "#00aaaa", "#aaaaaa",
-    "#555555", "#ff5555", "#55ff55", "#ffff55", "#5555ff", "#ff55ff", "#55ffff", "#ffffff"
-  ],
-  "colors": {
-    "foreground": "#000000",
-    "surface": "#c0c0c0",
-    "popover": "#c0c0c0",
-    "raised": "#dfdfdf",
-    "hover": "#dfdfdf",
-    "border": "#808080",
-    "input": "#ffffff",
-    "muted": "#404040",
-    "dim": "#808080",
-    "accent": "#000080",
-    "accent_foreground": "#ffffff",
-    "ring": "#000000",
-    "working": "#808000",
-    "blocked": "#ff0000",
-    "done": "#0000ff",
-    "idle": "#808080",
-    "unknown": "#808080"
-  }
-}
-"##),
 ];
 
 pub fn install_themes() {
     let _ = std::fs::create_dir_all(crate::mods::app_dir().join("themes"));
     for (name, text) in THEMES {
         install_theme(&theme_path(name), name, text);
+    }
+}
+
+/// Files Apollo once wrote for its Apollo 98 layout, by the content it wrote.
+const RETIRED: &[(&str, &[&str])] = &[
+    ("themes/win98.json", &[
+        "1e26b24fbab782b5392266ea1a6169c21355da8d08d22dbdae73af66aa007c3a",
+        "276d2adff9babfd7e02cabf8f18fd73f17db8f09e293e924c806eeac9b287ac0",
+        "8cc91a0c04b04c33a984848843257138d4c4d91d16128114185ea442c21f1dd0",
+        "bc20e7639c9ade1a905fcdde89bb4a57b47ced8d5f84ba10277bb50527f65959",
+    ]),
+    ("layouts/win98.svg", &["e678058d704b89dc809d85c9ecfd4b1b011d01a3589ff85d2e056091561b1c45"]),
+];
+
+/// Removes them once the layout is gone (`mods::sync_layouts`), unless they were
+/// edited or a person's settings or layouts still name them.
+pub fn remove_retired(home: &std::path::Path) {
+    remove_written(home, RETIRED);
+}
+
+fn remove_written(home: &std::path::Path, files: &[(&str, &[&str])]) {
+    let json = |folder: &str| std::fs::read_dir(home.join(folder)).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect::<Vec<_>>();
+    let named = [vec![home.join("settings.json")], json("layouts"), json("layouts/.state")].concat().iter()
+        .any(|p| std::fs::read_to_string(p).is_ok_and(|text| text.contains("win98")));
+    if named {
+        return;
+    }
+    for (path, written) in files {
+        let path = home.join(path);
+        if std::fs::read(&path).is_ok_and(|bytes| written.contains(&crate::update::sha256(&bytes).as_str())) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -236,6 +238,28 @@ fn shipped_theme_upgrades_preserve_personal_edits() {
         std::fs::remove_file(&path).unwrap();
     }
     std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn files_of_a_retired_layout_go_unless_edited_or_in_use() {
+    let home = crate::test_tmp().join(format!("herdr-retired-{}", std::process::id()));
+    let (theme, layout) = (home.join("themes/win98.json"), home.join("layouts/mine.json"));
+    for folder in ["themes", "layouts/.state"] { std::fs::create_dir_all(home.join(folder)).unwrap(); }
+    let shipped = "shipped";
+    let hash = crate::update::sha256(shipped.as_bytes());
+    let remove = || remove_written(&home, &[("themes/win98.json", &[hash.as_str()])]);
+    std::fs::write(&theme, shipped).unwrap();
+    std::fs::write(&layout, r#"{"theme":"win98"}"#).unwrap();
+    remove();
+    assert!(theme.exists(), "a layout of the person's uses it");
+    std::fs::write(&layout, r#"{"theme":"ink"}"#).unwrap();
+    std::fs::write(&theme, format!("{shipped} ")).unwrap();
+    remove();
+    assert!(theme.exists(), "it was edited");
+    std::fs::write(&theme, shipped).unwrap();
+    remove();
+    assert!(!theme.exists());
+    std::fs::remove_dir_all(home).unwrap();
 }
 
 #[test]
@@ -1030,7 +1054,7 @@ pub fn note_fonts(names: Vec<String>) {
 }
 
 /// Font files the home brings: `fonts/` and each mod's `fonts/` (a layout's
-/// look travels with its mod, as Herdr 98's does). Loads the ones not loaded
+/// look travels with its mod). Loads the ones not loaded
 /// yet; true when any was.
 pub fn load_home_fonts(cx: &mut gpui::App) -> bool {
     static LOADED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -1367,13 +1391,12 @@ mod tests {
         assert_eq!(palette("apollo").unwrap().0.background, 0x141617);
         let main_settings = Settings::compose(&person, &main.look, true);
         assert_eq!((main_settings.font_size, main_settings.theme.as_str()), (19.0, "moss"));
-        let mut win98: Node = serde_json::from_str(include_str!("../defaults/layouts/win98.json")).unwrap();
-        let win_settings = Settings::compose(&person, &win98.look, true);
-        assert_eq!(win_settings.theme, "win98");
-        assert_eq!(win_settings.font_family, "PxPlus IBM VGA 8x16");
+        let mut own = terminals;
+        own.look.theme = Some(ThemeChoice::One("graphite".into()));
+        assert_eq!(Settings::compose(&person, &own.look, true).theme, "graphite");
         let clicks = crate::layout_sync::State { theme: Some(ThemeChoice::One("ink".into())), ..Default::default() };
-        clicks.apply(&mut win98);
-        assert_eq!(Settings::compose(&person, &win98.look, true).theme, "ink");
+        clicks.apply(&mut own);
+        assert_eq!(Settings::compose(&person, &own.look, true).theme, "ink");
     }
 
     /// The guide agents read (written to the home folder) explains every
