@@ -831,7 +831,7 @@ describe("nothing is lost, and nothing false is said", () => {
     // Also when git ignores it now, and with a line break in its name.
     for (const name of ["x.log", "-x.log", "-é.log", " é .log", "line\nname.log", "line\x01name.log", `"100%d" \\n\\\\ é\t.log`]) {
       const m = setup({ [name]: "x\n" }); m.write(".gitignore", "*.log\n"); m.git("add", ".gitignore"); m.git("commit", "-qm", "ignore"); renameSync(join(m.dir, name), join(m.dir, ".git/aside"));
-      m.env.NAME = name; m.during("diff-files --raw", 'mv .git/aside "$NAME"'); await m.load(); expect(m.all()).toEqual([]);
+      m.env.NAME = name; m.during("diff-files --raw", 'mv .git/aside "./$NAME"'); await m.load(); expect(m.all()).toEqual([]);
     }
   });
   test("a file written all the time, and a folder that became another repository, do not hold a snapshot up", async () => {
