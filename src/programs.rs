@@ -43,6 +43,9 @@ struct Entry {
     /// How to start it, for an agent people can start from a menu (`knownAgents()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     run: Vec<String>,
+    /// Only what an agent itself reports: another program has the same name on disk.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reported: bool,
 }
 
 impl Entry {
@@ -58,6 +61,7 @@ impl Entry {
         if !mine.run.is_empty() {
             self.run = mine.run;
         }
+        self.reported = mine.reported;
     }
 }
 
@@ -325,6 +329,11 @@ fn find<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
     }
 }
 
+/// An entry for the name of a program on disk.
+fn find_program<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
+    find(t, name).filter(|(_, e)| !e.reported)
+}
+
 fn resolve(t: &Table, app: Option<&str>, argv: &[String]) -> Value {
     if let Some(app) = app.filter(|a| !a.is_empty()) {
         return match find(t, app) {
@@ -360,12 +369,12 @@ fn resolve(t: &Table, app: Option<&str>, argv: &[String]) -> Value {
             // A script's name without its extension (`vite.js`), never a module path (`http.server`).
             let name = base(arg);
             let stem = [".js", ".mjs", ".cjs", ".ts", ".py", ".rb"].iter().find_map(|x| name.strip_suffix(x)).unwrap_or(name);
-            if let Some((key, e)) = find(t, stem).filter(|(k, _)| !t.interpreters.iter().any(|i| i == k)) {
+            if let Some((key, e)) = find_program(t, stem).filter(|(k, _)| !t.interpreters.iter().any(|i| i == k)) {
                 return shown(key, e, None, false, false);
             }
         }
     }
-    if let Some((key, e)) = find(t, first) {
+    if let Some((key, e)) = find_program(t, first) {
         return shown(key, e, None, false, false);
     }
     if t.shells.iter().any(|s| s == first) {
@@ -407,6 +416,19 @@ mod tests {
     fn key(app: Option<&str>, argv: &[&str]) -> String {
         let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
         resolve(&t(), app, &argv)["key"].as_str().unwrap().to_owned()
+    }
+
+    /// Kilo is also an editor, and a script can be called droid.py.
+    #[test]
+    fn a_name_two_programs_share_is_the_agent_only_when_it_says_so() {
+        for name in ["cline", "devin", "droid", "kilo", "letta", "maki", "qwen"] {
+            assert_eq!(key(Some(name), &[name]), name);
+            assert_eq!(key(None, &[name]), "program", "{name}");
+            assert_eq!(key(None, &["python3", &format!("{name}.py")]), "python", "{name}");
+        }
+        let mut t = t();
+        t.programs.get_mut("kilo").unwrap().over(serde_json::from_str(r#"{"name":"My Kilo"}"#).unwrap());
+        assert_eq!(resolve(&t, None, &["kilo".into()])["name"], "My Kilo", "a person's own entry counts for both");
     }
 
     /// The agents list keeps a running agent whose status the core reset: only

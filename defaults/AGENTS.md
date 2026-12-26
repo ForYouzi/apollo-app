@@ -203,7 +203,10 @@ shown one's name. The default is `main` ("Apollo"). Its active tab joins
 the terminal surface, with Files beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
-per space. The welcome sets which of Files and Changes have a button in
+per space. The tab in front is solid in the theme's `ansi4`; the others are tinted with `working`,
+`blocked` or `done`, or with `ansi5` when nothing goes on there. `#2` after a name is the number for
+`tab.select:2`. For a key that goes to the space's last tab, bind `sheet-tabs.last`. On Windows a
+shield marks this computer's tabs while the core runs as administrator. The welcome sets which of Files and Changes have a button in
 shared `"workspace.panels"`. The Changes page (`changes` mod) takes the terminals' place: it is
 beside the tab block in the stack `center`, and its button, Esc and any command of a person that
 goes to a pane show the terminals again. It shows the repository it was opened on in one scroll:
@@ -216,13 +219,13 @@ presses Enter. It can also undo a change, open a file in an editor, and commit o
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
 panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
 tab. Comments and viewed marks are kept per machine and repository in `shared()`.
-`sheet-pane` draws pane headers. There is no
+`sheet-pane` draws pane headers: the pane's name, else what its agent says it is doing; a double-click renames it. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
 
 Under Settings > Look, Pane gaps sets the space between split panes
-(off, 4, 8 or 12), and Sidebar button chooses whether the button folds
+(off, 2, 4, 8 or 12), and Sidebar button chooses whether the button folds
 the sidebar or hides it. Folded, it keeps its width and shows only the names of
 spaces and agents, and who is working, done or needs you. Space marks shows each space as a
 color dot or as a colored square with its first letter or leading emoji,
@@ -681,8 +684,9 @@ A small layout using the retained sidebar and tab mods:
 Sidebar on the right: swap the two children of `root`. No sidebar: set
 `"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`).
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
-`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds to 180
-and keeps the names of spaces and agents; below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
+`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds only by
+its button (or `ctrl-shift-b`), keeps its width, and then shows nothing but the names of spaces and agents
+and who is working, done or waiting; dragged below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made
@@ -1122,7 +1126,7 @@ from one table, so every mod shows the same, and the app's own toasts
 else the program the terminal runs (an interpreter shows what it runs:
 `node .../vite` is Vite, `npx vitest` is Vitest); shells are `shell`,
 anything unlisted is `program` with a color of its own. The built-in table
-has 124 programs (agents, editors, runtimes, tools, databases, infra);
+has 131 programs (agents, editors, runtimes, tools, databases, infra);
 `programs.json` here adds to it or changes entries field by field:
 
 ```json
@@ -1136,6 +1140,8 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
 - `icon`: a path in the home folder. `tint: true` for a one-color glyph
   (drawn in `color` on a tile, or the text color), false for a picture.
 - `match`: other process names (or agents' `app` names) for the entry.
+- `reported`: true for a name other programs have too (`kilo`, `droid`): only
+  what the agent itself reports counts, not the name of the running program.
 - `run`: how to start it (`["agent"]` for Cursor), for agents people start
   from a menu: `knownAgents()` lists the entries with one, and whether this
   machine (or another) has them installed. For example, override

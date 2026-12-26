@@ -340,7 +340,7 @@ export class SpaceList {
   }
 
   menu(w) {
-    openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id } });
+    openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 420, props: { menu: "space", space: w.id } });
   }
 
   orderingDue(now, ms) {
@@ -440,11 +440,11 @@ export class SpaceList {
           this.save("machines.folded", [...this.folded]);
           cx.notify();
         })
-        .when(machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
+        .when(!this.namesOnly && machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
           .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { tab: "ssh" } }); }).child("⚠")))
         .when(!collapsed, el => el.child(icon)).child(div().flex_1().min_w(0).truncate().child(m ?? "This computer"))
-        .when(collapsed && !connected, el => el.child(div().size(6).rounded(3).flex_none().bg(t.dim)))
+        .when(collapsed && !this.namesOnly && !connected, el => el.child(div().size(6).rounded(3).flex_none().bg(t.dim)))
         .when(!collapsed, el => el
           .when(Boolean(machine?.shadows_network), el => el.child(div().px(4).rounded(3).bg(t.raised).child("SSH")))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
@@ -472,7 +472,7 @@ export class SpaceList {
             .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
-      const items = [head, ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : [loading(m) ? loadingRow(m) : empty])];
+      const items = [head, ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : loading(m) ? [loadingRow(m)] : this.namesOnly ? [] : [empty])];
       const first = folded ? -1 : mine.findIndex(r => r.w.active);
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;
@@ -554,7 +554,7 @@ export class SpaceList {
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
-      .when(collapsed, el => el.tooltip(w.name))
+      .tooltip(w.name)
       .child(
         h_flex()
           .gap(9)

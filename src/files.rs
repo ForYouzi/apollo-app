@@ -679,19 +679,27 @@ mod tests {
         assert_eq!(*result.lock().unwrap(), Some(paths));
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_change_to_the_file_a_link_points_to_counts() {
+        #[cfg(unix)]
         use std::os::unix::fs::symlink;
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_file as symlink;
         let root = std::env::temp_dir().join(format!("herdr-watch-links-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (home, dotfiles) = (root.join("home"), root.join("dotfiles"));
         std::fs::create_dir_all(home.join("themes")).unwrap();
         std::fs::create_dir_all(&dotfiles).unwrap();
         for name in ["settings.json", "mine.json", "other.json"] { std::fs::write(dotfiles.join(name), "{}").unwrap(); }
-        symlink("../dotfiles/settings.json", home.join("settings.json")).unwrap();
+        if let Err(error) = symlink(Path::new("..").join("dotfiles").join("settings.json"), home.join("settings.json")) {
+            // Windows lets only some accounts make links; the build machines' can.
+            assert!(cfg!(windows) && std::env::var_os("CI").is_none(), "{error}");
+            return;
+        }
         symlink(dotfiles.join("mine.json"), home.join("themes/mine.json")).unwrap();
         std::fs::write(home.join("keys.json"), "{}").unwrap();
+        let as_opened = home.join("settings.json");
         let home = home.canonicalize().unwrap();
         let linked = links(&home);
         assert_eq!(linked.len(), 2, "{linked:?}");
@@ -710,7 +718,7 @@ mod tests {
             panic!("{name} was not reported: {seen:?}");
         };
         // As Settings saves it, through the link.
-        wait(&|| crate::persist::write_atomic(&home.join("settings.json"), "{ }").unwrap(), "settings.json");
+        wait(&|| crate::persist::write_atomic(&as_opened, "{ }").unwrap(), "settings.json");
         let seen = wait(&|| {
             std::fs::write(dotfiles.join("other.json"), "{ }").unwrap();
             std::fs::write(dotfiles.join("mine.json"), "{ }").unwrap();

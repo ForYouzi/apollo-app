@@ -546,8 +546,13 @@ impl TerminalView {
             };
             // Keep the first history paint together; live output gets the shorter budget.
             let mut budget = Duration::from_millis(250);
+            let mut replayed = false;
             while let Ok(first) = rx.recv().await {
-                let alive = this.update(cx, |this, cx| this.ingest(output_turn(first, &rx, budget), cx));
+                let alive = this.update(cx, |this, cx| {
+                    let open = this.ingest(output_turn(first, &rx, budget), cx);
+                    if open && !std::mem::replace(&mut replayed, true) { this.ask_for_links(cx); }
+                    open
+                });
                 budget = OUTPUT_TIME_PER_TURN;
                 if !matches!(alive, Ok(true)) {
                     break;
@@ -677,6 +682,33 @@ impl TerminalView {
         if let Some(ch) = g.channel {
             g.core.detach(ch);
         }
+    }
+
+    /// The core's replay has the text of a link (OSC 8) but not where it goes.
+    /// A full-screen program such as Claude Code draws everything again when its
+    /// size changes, links included: one row less for a moment asks for that.
+    /// Only while this view sets the size, so no other viewer's grid moves.
+    fn ask_for_links(&self, cx: &mut Context<Self>) {
+        let Some(channel) = self.grid.borrow().channel else { return };
+        cx.spawn(async move |this, cx| {
+            // The core says who sets the size just after the replay.
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let asked = this.update(cx, |this, _| {
+                let g = this.grid.borrow();
+                let (cols, rows) = g.fitted;
+                let ours = !g.size_control || g.leads == Some(true);
+                let ask = g.channel == Some(channel) && ours && rows > 2 && g.vt.alt_screen();
+                if ask { g.core.resize(channel, cols, rows - 1); }
+                ask
+            });
+            if !matches!(asked, Ok(true)) { return; }
+            // Long enough for the program to notice before it is put back.
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            let _ = this.update(cx, |this, _| {
+                let g = this.grid.borrow();
+                if g.channel == Some(channel) { g.request_fit(); }
+            });
+        }).detach();
     }
 
     #[cfg(test)]
@@ -4032,6 +4064,40 @@ mod tests {
             terminal.ingest([super::Stream::SizeControl { cols: 110, rows: 30, leads: true }], cx);
             assert_eq!(terminal.dimensions(), (110, 30));
         });
+    }
+
+    #[gpui::test]
+    fn a_full_screen_program_draws_its_links_again_after_a_replay(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        use std::time::Duration;
+
+        // (full screen, this view sets the size) and the sizes the core is asked for.
+        for (full, leads, asked) in [(true, true, vec![(120, 39), (120, 40)]), (false, true, vec![]), (true, false, vec![])] {
+            let (core, frames) = crate::hc::test_core(true);
+            let terminal = cx.new(|cx| super::TerminalView::attach(core, "t1".into(), (120, 40), cx));
+            cx.run_until_parked();
+            terminal.update(cx, |terminal, cx| {
+                {
+                    let mut g = terminal.grid.borrow_mut();
+                    g.channel = Some(7);
+                    g.size_control = true;
+                }
+                terminal.ingest_test_output(if full { b"\x1b[?1049hPR 77" } else { b"PR 77" }, cx);
+                terminal.ingest([super::Stream::SizeControl { cols: 120, rows: 40, leads }], cx);
+                terminal.ask_for_links(cx);
+            });
+            while frames.try_recv().is_ok() {}
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_millis(300));
+                cx.run_until_parked();
+            }
+            let seen: Vec<(u16, u16)> = frames.try_iter().filter_map(|frame| [(120u16, 39u16), (120, 40)].into_iter().find(|(cols, rows)| {
+                let mut size = cols.to_le_bytes().to_vec();
+                size.extend(rows.to_le_bytes());
+                frame.ends_with(&size)
+            })).collect();
+            assert_eq!(seen, asked, "full screen {full}, sets the size {leads}");
+        }
     }
 
     #[gpui::test]

@@ -18,7 +18,7 @@ export const showSidebar = () => { run("layout.show", SIDEBAR); run("layout.hide
 // Earlier versions folded to 44 or 76 pixels of icons, and kept the width from before.
 export function widenOldRail(sidebar) {
   if (![44, 76].includes(sidebar?.size?.px)) return;
-  if (!sidebar.hidden) setFolded(true);
+  setFolded(true);
   const before = [JSON.stringify(["sidebar.width", shared("layout")]), "sidebar.width"].map(key => shared(key)).find(roomy);
   run("layout.resize", { ...SIDEBAR, px: before ?? DEFAULT_SIDEBAR_WIDTH });
 }
@@ -35,9 +35,8 @@ export function findNode(node, id) {
 export function toggleSidebar() {
   const sidebar = findNode(layout(), SIDEBAR.id);
   if (!sidebar) return;
-  if (sidebar.hidden || isFolded()) {
-    setFolded(false);
-    if (sidebar.hidden) showSidebar();
-  } else if (sidebarMode() === "hide") hideSidebar();
+  if (sidebar.hidden) showSidebar();
+  else if (isFolded()) setFolded(false);
+  else if (sidebarMode() === "hide") hideSidebar();
   else setFolded(true);
 }

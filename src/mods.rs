@@ -660,6 +660,25 @@ pub fn set_shared(key: String, value: Value) {
     }
 }
 
+/// The shared keys a mod keeps for one layout: `["sidebar.folded","main"]`.
+fn layout_shared(layout: &str) -> Vec<(String, String, Value)> {
+    with_shared(|s| s.values.iter().filter_map(|(key, value)| {
+        let [what, of] = serde_json::from_str::<[String; 2]>(key).ok()?;
+        (of == layout && !value.is_null()).then(|| (key.clone(), what, value.clone()))
+    }).collect())
+}
+
+/// `layout` starts over: what mods kept for it goes too.
+pub fn reset_layout_shared(layout: &str) {
+    for (key, _, _) in layout_shared(layout) { set_shared(key, Value::Null); }
+}
+
+/// A copied layout looks as the original does, whatever had its name before.
+pub fn copy_layout_shared(from: &str, to: &str) {
+    reset_layout_shared(to);
+    for (_, what, value) in layout_shared(from) { set_shared(json!([what, to]).to_string(), value); }
+}
+
 fn shared_key(key: &str) -> String {
     format!("shared\u{0}{key}")
 }

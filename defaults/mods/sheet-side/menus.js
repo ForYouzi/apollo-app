@@ -121,6 +121,13 @@ export class SidebarMenu {
 
   spaceItems() {
     const { space: id } = this.options;
+    const all = spaces(), at = all.findIndex(s => s.id === id), space = all[at];
+    // A space moves among those of its own machine.
+    const [up, down] = [-1, 1].map(step => space && all[at + step] && (all[at + step].machine ?? null) === (space.machine ?? null));
+    const act = (label, icon, name, args) => ({ label, icon, action: () => {
+      closeOverlay(props().overlay);
+      run(name, args);
+    } });
     const command = (label, icon, name) => ({ label, icon, hint: formatShortcut(keys().find(b => b.section === "global"
       && (b.action === name || b.action === `${name}:${id}`))?.keys, window()?.platform === "macos"), action: () => {
       closeOverlay(props().overlay);
@@ -134,6 +141,10 @@ export class SidebarMenu {
     } });
     return [
       command("Rename", "square-pen", "space.rename"),
+      ...(space?.named ? [act("Use folder name", "folder", "space.rename", { id, name: "" })] : []),
+      act("New tab", "plus", "tab.new", { space: id }),
+      ...(up ? [act("Move up", "chevron-up", "space.move", { id, index: at })] : []),
+      ...(down ? [act("Move down", "chevron-down", "space.move", { id, index: at + 2 })] : []),
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },

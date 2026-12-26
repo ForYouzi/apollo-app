@@ -116,7 +116,7 @@ impl Staged {
     fn wrapper(&self, entry: &str, setup: &str) -> PathBuf {
         let dir = self.0.clone();
         std::fs::write(dir.join("main.js"), format!(
-            "import Real from './{entry}/main.js'; export default class Scenario extends Real {{ init(props, cx) {{ super.init(props, cx); {setup} }} }}"
+            "import Real from './{entry}/main.js'; import * as herdr from 'herdr'; export default class Scenario extends Real {{ init(props, cx) {{ super.init(props, cx); {setup} }} }}"
         )).unwrap();
         dir
     }
@@ -364,6 +364,46 @@ export default class Panel extends View {
     assert_eq!(marks.get(), 1, "reopening and failed init must reuse evaluated code");
     window.update(cx, |_, window, _| window.remove_window()).unwrap();
     cx.run_until_parked();
+}
+
+/// A tab's colors are worked out from the theme too: its name reads in every state, the one in
+/// front stands out from the row, and one where an agent works never looks like an idle one.
+#[gpui::test]
+fn tabs_can_be_read_and_told_apart_in_every_shipped_theme(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let dir = std::env::temp_dir().join(format!("apollo-tab-colors-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("colors.js"), include_str!("../../defaults/mods/sheet-tabs/colors.js")).unwrap();
+    std::fs::write(dir.join("main.js"), r#"
+        import { View, div } from "gpui-kit";
+        import { themes } from "herdr";
+        import { contrast, tabColors } from "./colors.js";
+        export default class extends View {
+          render() {
+            const bad = [];
+            for (const { name, colors: t } of themes()) {
+              const front = tabColors(t, true, null), all = Object.fromEntries(["idle", "working", "blocked", "done"].map(s => [s, tabColors(t, false, s)]));
+              for (const [state, c] of Object.entries({ front, ...all })) for (const on of [c.fill, c.over])
+                if (contrast(c.ink, on) < 4.5) bad.push(`${name} ${state} ${contrast(c.ink, on).toFixed(2)}`);
+              if (contrast(front.fill, t.chrome ?? t.background) < 1.8) bad.push(`${name} front ${contrast(front.fill, t.chrome).toFixed(2)}`);
+              for (const state of ["working", "blocked", "done"]) if (all[state].fill === all.idle.fill || all[state].fill === front.fill) bad.push(`${name} ${state} looks idle`);
+            }
+            return div().child(`${themes().length} themes; bad: ${bad.join("; ")}.`);
+          }
+        }
+    "#).unwrap();
+    for (name, colors) in &crate::settings::themes() {
+        let mut values = fixture(false, Value::Null, updates("current", "current"));
+        values.insert("themes".into(), json!([{ "name": name, "colors": colors }]));
+        let policy = Policy::new().with_host_module(module(values, Rc::new(RefCell::new(Calls::default())))).unwrap();
+        let window = cx.add_window(|_, _| Empty);
+        let tree = window.update(cx, |_, window, cx| {
+            DescriptionSession::load(ShellRuntime::new_isolated().unwrap(), &dir, policy, window, cx).unwrap().describe(window, cx).unwrap()
+        }).unwrap();
+        window.update(cx, |_, window, _| window.remove_window()).unwrap();
+        assert!(tree.contains("1 themes; bad: ."), "{name}: {tree}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The diff's colors are worked out from the theme, so every shipped theme has to be readable:
@@ -814,13 +854,14 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
     let lists = &layout["children"][0]["children"][1]["children"];
     assert_eq!((&lists[0]["size"]["weight"], &lists[1]["size"]["weight"]), (&json!(1), &json!(2)), "a third for spaces, the rest for agents");
     // Folded: the names and who is at work, at any width, and nothing else. Only narrow, it is not folded, and keeps the names.
-    for (px, folded) in [(268, true), (150, true), (150, false)] {
+    for (platform, px, folded) in ["macos", "windows", "linux"].into_iter().flat_map(|p| [(p, 268, true), (p, 150, true), (p, 150, false)]) {
         for (part, shown, gone) in [("spaces", "text \"Local\"", ["Spaces", "sheet-new-space"]), ("agents", "text \"Build\"", ["Agents", "sheet-agent-sort"]), ("foot", "", ["sheet-settings", "This computer"]), ("top", "sheet-sidebar-toggle", ["Search", "Fold sidebar"])] {
             let mut values = fixture(true, json!({"part":part}), updates("current", "current"));
             values.insert("checking".into(), json!(true));
+            values.get_mut("window").unwrap()["platform"] = json!(platform);
             values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(px);
-            if folded { values.get_mut("shared").unwrap()[r#"["sidebar.folded","main"]"#] = json!(true); }
-            let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
+            let setup = folded.then_some(r#"herdr.setShared(JSON.stringify(["sidebar.folded", herdr.shared("layout")]), true);"#);
+            let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, setup).unwrap();
             assert!(tree.contains(shown), "{part}: {tree}");
             if folded { for text in gone { assert!(!tree.contains(text), "{part}, {text}: {tree}"); } }
             else if part != "top" { assert!(tree.contains(gone[0]), "{part}: {tree}"); }

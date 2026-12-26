@@ -13,6 +13,10 @@
           "label": "Off"
         },
         {
+          "value": "2",
+          "label": "2"
+        },
+        {
           "value": "4",
           "label": "4"
         },
@@ -26,6 +30,48 @@
         }
       ],
       "set": {
+        "2": {
+          "sheet": {
+            "background": "chrome",
+            "corners": null,
+            "gap": 2,
+            "divider": null
+          },
+          "main": {
+            "background": "chrome",
+            "content": {
+              "pane": {
+                "gap": 2,
+                "border": {
+                  "width": 1,
+                  "color": "border"
+                },
+                "corners": {
+                  "radii": [
+                    7,
+                    7,
+                    7,
+                    7
+                  ],
+                  "outside": "chrome"
+                }
+              }
+            }
+          },
+          "panel": {
+            "background": "background",
+            "corners": {
+              "radii": [
+                7,
+                7,
+                7,
+                7
+              ],
+              "outside": "chrome"
+            },
+            "padding": 0
+          }
+        },
         "4": {
           "sheet": {
             "background": "chrome",

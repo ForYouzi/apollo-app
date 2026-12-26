@@ -691,7 +691,7 @@ pub fn offline() -> Arc<Core> {
 }
 
 #[cfg(test)]
-fn test_core(closed: bool) -> (Arc<Core>, mpsc::Receiver<Vec<u8>>) {
+pub(crate) fn test_core(closed: bool) -> (Arc<Core>, mpsc::Receiver<Vec<u8>>) {
     let (writer, frames) = mpsc::channel();
     let (lost_tx, lost) = async_channel::bounded(1);
     std::mem::forget(lost_tx);

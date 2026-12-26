@@ -4072,6 +4072,7 @@ impl AppWindow {
                     Ok(warning) => warning,
                     Err(e) => return self.fail(format!("cannot clone layout: {e}")),
                 };
+                mods::copy_layout_shared(&name, &to);
                 self.watched.settings = None;
                 self.reload_config(window, cx);
                 if warning.is_some() && let Some(layouts) = self.person.layouts.as_object_mut() {
@@ -4175,6 +4176,7 @@ impl AppWindow {
                     return self.fail(format!("cannot write layouts/{name}.json"));
                 }
                 let _ = std::fs::remove_file(state_path(&name));
+                mods::reset_layout_shared(&name);
                 if name == self.layout_name {
                     self.load_layout(&name);
                     self.apply_look(window, cx);
@@ -7845,7 +7847,11 @@ export default class Probe extends View {
 
         seed(cx, "test", true, "6", true);
         std::fs::write(crate::settings::path(), r#"{"layouts":{"test":{"gap":"6","meter":true}}}"#).unwrap();
+        // What a mod keeps for one layout goes along with a copy, and goes with a reset.
+        let kept = |layout: &str| crate::mods::shared(&json!(["sidebar.folded", layout]).to_string()).filter(|v| !v.is_null());
+        for layout in ["test", "main"] { crate::mods::set_shared(json!(["sidebar.folded", layout]).to_string(), json!(true)); }
         view.update_in(cx, |this, window, cx| this.run("layout.clone", json!({"name":"test","as":"copy"}), window, cx));
+        assert_eq!((kept("test"), kept("copy")), (Some(json!(true)), Some(json!(true))));
         let (file, clicks) = persisted("copy");
         assert_eq!(file["children"], source["children"]);
         assert_eq!(clicks["nodes"]["meter"]["hidden"], false);
@@ -7859,6 +7865,7 @@ export default class Probe extends View {
         view.update_in(cx, |this, window, cx| this.run("layout.reset", json!({"name":"main"}), window, cx));
         assert_eq!(std::fs::read_to_string(super::layout_path("main")).unwrap(), include_str!("../defaults/layouts/main.json"));
         assert!(!super::state_path("main").exists());
+        assert_eq!((kept("main"), kept("test")), (None, Some(json!(true))));
     }
 
     #[test]
