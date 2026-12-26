@@ -163,12 +163,10 @@ fn remove_written(home: &std::path::Path, files: &[(&str, &[&str])]) {
     if std::iter::once(home.join("settings.json")).chain(clicks).chain(layouts.iter().cloned()).any(|p| crate::mods::file_names(&p, "win98")) {
         return;
     }
-    // Another name of the person's for one of them.
-    let linked: Vec<_> = ["themes", "layouts"].iter().flat_map(|f| std::fs::read_dir(home.join(f)).into_iter().flatten().flatten())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_symlink())).filter_map(|e| e.path().canonicalize().ok()).collect();
     for (path, written) in files {
         let path = home.join(path);
-        if path.canonicalize().is_ok_and(|p| linked.contains(&p)) {
+        // Another name of the person's for it.
+        if crate::mods::linked_from(&path, &[&home.join("themes"), &home.join("layouts")]) {
             continue;
         }
         let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && std::fs::read_to_string(&path)

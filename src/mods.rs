@@ -233,8 +233,8 @@ pub fn sync_layouts(home: &Path, layouts: &[(&str, &str)]) -> std::io::Result<()
     let dropped: Vec<String> = installed.keys().filter(|k| k.strip_prefix("layout:").is_some_and(|n| !layouts.iter().any(|(name, _)| *name == n))).cloned().collect();
     for key in dropped {
         let path = dir.join(format!("{}.json", &key["layout:".len()..]));
-        // A link is the person's own.
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+        // A link is the person's own, and so is what one leads to.
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && !linked_from(&path, &[&dir])
             && std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(&installed[&key]))
         {
             std::fs::remove_file(path)?;
@@ -426,9 +426,17 @@ fn has_hidden(dir: &Path) -> bool {
 fn own_layout_names(layouts: &Path, installed: &Installed, name: &str) -> bool {
     std::fs::read_dir(layouts).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).any(|path| {
         let key = format!("layout:{}", path.file_stem().unwrap_or_default().to_string_lossy());
-        let shipped = installed.get(&key).is_some_and(|was| std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(was)));
+        let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && !linked_from(&path, &[layouts]);
+        let shipped = ours && installed.get(&key).is_some_and(|was| std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(was)));
         !shipped && file_names(&path, name)
     })
+}
+
+/// Whether a link in one of these folders leads to a file.
+pub(crate) fn linked_from(path: &Path, folders: &[&Path]) -> bool {
+    let Ok(path) = path.canonicalize() else { return false };
+    folders.iter().flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten())
+        .any(|e| e.file_type().is_ok_and(|t| t.is_symlink()) && e.path().canonicalize().is_ok_and(|target| target == path))
 }
 
 /// Whether a JSON file has a text that is this name, or a path through it. Yes when there is no telling.
@@ -2671,6 +2679,10 @@ mod tests {
             std::os::unix::fs::symlink("../own.json", dir.join("d.json")).unwrap();
             sync_layouts(&root, &[("a", "a2")]).unwrap();
             assert_eq!(std::fs::read_to_string(dir.join("d.json")).unwrap(), "d1", "a link stays");
+            sync_layouts(&root, &[("a", "a2"), ("e", "e1")]).unwrap();
+            std::os::unix::fs::symlink("e.json", dir.join("mine.json")).unwrap();
+            sync_layouts(&root, &[("a", "a2")]).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("mine.json")).unwrap(), "e1", "what a link leads to stays");
         }
         std::fs::write(dir.join("a.json"), "again").unwrap();
         sync_layouts(&root, &[("a", "a2")]).unwrap();
@@ -2732,6 +2744,18 @@ mod tests {
         assert!(!mods.join("g").exists(), "one only a shipped layout uses goes");
         sync_defaults(&mods, &record, v4).unwrap();
         assert!(mods.join("f/main.js").exists(), "it is the person's from then on");
+        #[cfg(unix)]
+        for own in ["shipped.json", "alias.json"] {
+            let _ = std::fs::remove_dir_all(mods.join("g"));
+            sync_defaults(&mods, &record, &[("c/main.js", b"c2"), ("g/main.js", b"g")]).unwrap();
+            if own == "shipped.json" { std::fs::rename(layouts.join(own), root.join("own.json")).unwrap(); }
+            let target = if own == "shipped.json" { "../own.json" } else { "shipped.json" };
+            std::os::unix::fs::symlink(target, layouts.join(own)).unwrap();
+            sync_defaults(&mods, &record, v4).unwrap();
+            assert!(mods.join("g/main.js").exists(), "one a linked layout uses stays ({own})");
+            std::fs::remove_file(layouts.join(own)).unwrap();
+            if own == "shipped.json" { std::fs::rename(root.join("own.json"), layouts.join(own)).unwrap(); }
+        }
 
         std::fs::remove_dir_all(&root).unwrap();
     }
