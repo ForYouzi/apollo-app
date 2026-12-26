@@ -55,6 +55,8 @@ const LIST_OVERDRAW: gpui::Pixels = px(160.);
 struct MeasuredItems {
     state: ListState,
     item_count: usize,
+    /// HERDR: whether rows not drawn yet have the handle's guess at their height.
+    guessed: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -135,6 +137,7 @@ pub(in crate::materialize) fn list(
                 MeasuredItems {
                     state: ListState::new(item_count, ListAlignment::Top, LIST_OVERDRAW),
                     item_count,
+                    guessed: false,
                 }
             });
             let state = retained.update(cx, |retained, _| {
@@ -142,18 +145,20 @@ pub(in crate::materialize) fn list(
                 let counted = retained.item_count == item_count;
                 if !counted {
                     // Every item is a new one as far as the measurements go;
-                    // what survives is the scroll position. HERDR: GPUI's splice
-                    // moves a replaced top item to the first one, so put it back.
+                    // the list starts over at its first item. HERDR: one with a
+                    // handle stays where it is instead, if that item still exists.
                     let top = state.logical_scroll_top();
                     state.splice(0..retained.item_count, item_count);
-                    if top.item_ix > 0 || top.offset_in_item > px(0.) { state.scroll_to(top); }
+                    if handle.is_some() && top.item_ix < item_count && (top.item_ix > 0 || top.offset_in_item > px(0.)) { state.scroll_to(top); }
                     retained.item_count = item_count;
+                    retained.guessed = false;
                 }
                 if let Some(handle) = &handle {
                     let request = handle.request.take();
                     // A script that moves the list has usually changed its rows.
                     if counted && matches!(request, Some(ListScrollRequest::Top { .. })) { state.remeasure(); }
-                    if let Some(height) = handle.item_height {
+                    // Once: it forgets every height measured so far.
+                    if let Some(height) = handle.item_height.filter(|_| !std::mem::replace(&mut retained.guessed, true)) {
                         let _ = state.clone().with_uniform_item_height(crate::value::scaled_px(height));
                     }
                     match request {

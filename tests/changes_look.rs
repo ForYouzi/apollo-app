@@ -52,24 +52,29 @@ mod look {
     }
 
     type Shared = Rc<RefCell<BTreeMap<String, Value>>>;
-    pub struct Host { shared: Shared, runs: Rc<RefCell<Vec<Value>>>, pasted: Rc<RefCell<Vec<String>>>, edited: async_channel::Sender<()> }
+    pub struct Host { shared: Shared, runs: Rc<RefCell<Vec<Value>>>, pasted: Rc<RefCell<Vec<String>>>, edited: async_channel::Sender<()>, cwd: Rc<RefCell<String>> }
 
     /// The host functions the panel uses, answered by the real git and files of `repo`.
     fn herdr(repo: &Path, light: bool, props: Value) -> (HostModule, Host) {
         let (edited, edits) = async_channel::unbounded::<()>();
-        let host = Host { shared: Shared::default(), runs: Rc::default(), pasted: Rc::default(), edited };
+        let host = Host { shared: Shared::default(), runs: Rc::default(), pasted: Rc::default(), edited, cwd: Rc::default() };
         let folder = repo.to_str().unwrap().to_owned();
         let agent = json!({"address":"t1","status":"idle","focused":true,"seq":1,"title":"Fix the totals","tab_name":"Build","pane_name":null,"app":"claude-code","program":{"name":"Claude"}});
         let values = [
             ("props", props), ("theme", theme(light)),
             ("settings", json!({"font_size":13,"font_family":"JetBrains Mono","ui_font_family":"Geist","zoom":1})),
-            ("window", json!({"active":true})), ("panes", json!([{"pane":"p1","terminal":"t1","cwd":folder}])),
+            ("window", json!({"active":true})),
             ("spaces", json!([{"id":"s1","active":true,"folder":folder,"machine":null}])),
-            ("focused", json!({"pane":"p1","terminal":"t1","cwd":folder})), ("agents", json!([agent])),
+            ("agents", json!([agent])),
             ("terminals", json!([{"address":"t1","cwd":folder}])), ("terminalRows", json!({"total":1,"rows":[]})),
         ];
         let mut module = HostModule::new("herdr");
         for (name, value) in values { module = module.function(name, move |_| Ok(to_host(&value))); }
+        let at = host.cwd.clone();
+        *at.borrow_mut() = folder.clone();
+        let place = move || { let cwd = at.borrow().clone(); json!({"pane":"p1","terminal":"t1","cwd":cwd}) };
+        let pane = place.clone();
+        module = module.function("focused", move |_| Ok(to_host(&place()))).function("panes", move |_| Ok(to_host(&json!([pane()]))));
         let (read, write) = (host.shared.clone(), host.shared.clone());
         let (runs, pasted) = (host.runs.clone(), host.pasted.clone());
         let module = module
@@ -78,7 +83,7 @@ mod look {
             .function("run", move |a| { runs.borrow_mut().push(json!([a.string(0)?, a.get(1).map(from_host)])); Ok(HostValue::Null) })
             .async_function("pasteText", move |a| { pasted.borrow_mut().push(a.string(1)?.into()); Ok(std::future::ready(Ok(HostValue::Null))) })
             .async_function("nextCommand", |_| Ok(std::future::pending()))
-            .async_function("watchFolder", move |_| {
+            .cancellable_async_function("watchFolder", HostValue::Array(vec![]), move |_| {
                 let edits = edits.clone();
                 Ok(async move { let _ = edits.recv().await; Ok(HostValue::Array(vec!["edited".into()])) })
             })
@@ -130,7 +135,7 @@ mod look {
         repo
     }
 
-    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host }
+    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host, runtime: Rc<ShellRuntime>, root: Entity<herdr_shell::ShellRoot> }
     impl Panel {
         fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
             let mods = repo.parent().unwrap().join("app");
@@ -153,11 +158,13 @@ mod look {
             let (module, host) = herdr(repo, light, props);
             herdr_shell::policy::set_default(Policy::new().with_host_module(module).unwrap());
             let runtime = ShellRuntime::new_isolated().unwrap();
+            let mut shown = None;
             let window = cx.open_window(size(px(width), px(height)), |window, cx| {
                 let root = runtime.try_load(mods.join("mods/changes"), window, cx).unwrap();
+                shown = Some(root.clone());
                 cx.new(|_| Rooted(root, light))
             }).unwrap().into();
-            let mut panel = Self { cx, window, host };
+            let mut panel = Self { cx, window, host, runtime, root: shown.unwrap() };
             panel.settle();
             panel
         }
@@ -181,6 +188,13 @@ mod look {
             self.send(MouseDownEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() });
             if to.is_some() { self.send(MouseMoveEvent { position: end, pressed_button: Some(MouseButton::Left), ..Default::default() }); }
             self.send(MouseUpEvent { position: end, button: MouseButton::Left, click_count: 1, ..Default::default() });
+            self.settle();
+        }
+        /// Another folder is in front: the app has the panels that read it draw again.
+        fn go(&mut self, folder: &Path) {
+            *self.host.cwd.borrow_mut() = folder.to_str().unwrap().into();
+            let (runtime, root) = (self.runtime.clone(), self.root.clone());
+            self.cx.update(|cx| runtime.refresh(&root, cx)).unwrap();
             self.settle();
         }
         fn keys(&mut self, keys: &'static str) {
@@ -222,7 +236,7 @@ mod look {
         }
         let repo = reviewed(&dir);
 
-        for (name, light, width) in [("side-dark", false, 360.), ("side-light", true, 360.), ("narrow", false, 184.)] {
+        for (name, light, width) in [("side-dark", false, 360.), ("side-light", true, 360.), ("narrow", false, 184.), ("narrow-light", true, 184.)] {
             let mut panel = Panel::open(&repo, light, json!({"bare":true}), width, 760.);
             panel.picture(name);
         }
@@ -277,6 +291,44 @@ mod look {
         assert_eq!(comments[1]["line"].as_f64().unwrap(), before["line"].as_f64().unwrap() + 2., "two lines further down the file: {comments}");
         panel.picture("edited");
         write(&repo, "src/orders/total.rs", &total);
+        // Half a comment is still there after a look at another folder, and at another repository.
+        panel.keys("c h a l f");
+        for folder in [repo.join("src"), dir.join("other")] {
+            std::fs::create_dir_all(&folder).unwrap();
+            if !folder.starts_with(&repo) { git(&folder, &["init", "-q"]); write(&folder, "src/orders/total.rs", "fn other() {}\n"); }
+            panel.go(&folder);
+        }
+        panel.picture("other");
+        panel.go(&repo);
+        panel.wheel(-120.);
+        panel.picture("draft");
+        panel.press(160., 90., None); // The same line: its draft opens.
+        panel.keys("enter");
+        let comments = panel.review()["comments"].clone();
+        assert!(comments.as_array().unwrap().iter().any(|c| c["body"] == "half"), "{comments}");
+        assert_eq!(panel.host.shared.borrow().keys().filter(|key| key.starts_with("changes.review")).count(), 1, "nothing was written about the other repository");
+
+        // Files, changes and rows by key: the cursor is on the line a comment then lands on.
+        let last = |panel: &mut Panel| { panel.keys("c z enter"); let all = panel.review()["comments"].clone(); let c = all.as_array().unwrap().last().unwrap().clone(); (c["path"].as_str().unwrap().to_owned(), c["line"].as_f64().unwrap()) };
+        panel.keys("shift-n n");
+        assert_eq!(last(&mut panel), ("web/cart.ts".into(), 2.));
+        panel.keys("n down down");
+        assert_eq!(last(&mut panel), ("tests/total.rs".into(), 4.));
+        panel.keys("p p up");
+        assert_eq!(last(&mut panel), ("web/cart.ts".into(), 1.));
+        panel.keys("ctrl-enter");
+        assert_eq!(panel.host.pasted.borrow().len(), 1, "Ctrl+Enter gives them all");
+
+        // Marks and given comments of a committed file are gone for good.
+        panel.keys("shift-p v");
+        assert!(!panel.review()["viewed"].as_object().unwrap().is_empty());
+        git(&repo, &["stash", "-q", "-u"]);
+        panel.host.edited.try_send(()).unwrap();
+        panel.settle();
+        assert_eq!(panel.review(), Value::Null, "{}", panel.review());
+        git(&repo, &["stash", "pop", "-q"]);
+        panel.host.edited.try_send(()).unwrap();
+        panel.settle();
         // The wide view opens in a tab, once.
         panel.keys("o");
         assert_eq!(panel.host.runs.borrow().last().unwrap()[1]["props"], json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}));

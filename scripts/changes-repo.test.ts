@@ -1,9 +1,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { chunkPath, newFile, order, parseFile, splitDiff, tidy } from "../defaults/mods/changes/diff.js";
+import { chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy } from "../defaults/mods/changes/diff.js";
 
 // The panel's git loading, against real repositories.
 const dirs: string[] = [];
@@ -23,26 +23,29 @@ function setup(commit: Record<string, string> | null = { "a.txt": "one\ntwo\nthr
     for (const [path, text] of Object.entries(commit)) write(path, text);
     git("add", "-A"); git("commit", "-qm", "start");
   }
-  const asked: string[][] = [], reads: string[] = [], refuse = { diff: (_args: string[]) => false, commit: false };
-  const Repo = new Function("spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "chunkPath", "newFile", "order", "parseFile", "splitDiff", "tidy", source)(
+  const asked: string[][] = [], reads: string[] = [], refuse = { diff: (_args: string[]) => false }, extra = { cut: (_args: string[]) => 0 };
+  const Repo = new Function("spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "chunkPath", "newFile", "order", "parseFile", "replaced", "splitDiff", "tidy", source)(
     () => [], () => [], () => null,
     async (command: string, args: string[], { cwd }: { cwd: string }) => {
       asked.push(args);
       if (args.includes("diff") && refuse.diff(args)) throw new Error("output exceeds 8 MiB");
       const r = spawnSync(command, args, { cwd, env: { ...env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" }, maxBuffer: 1 << 26 });
-      return { code: r.status, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
+      // What the app does with a long answer: it keeps the first 8 MiB and says nothing.
+      const cut = args.includes("diff") ? extra.cut(args) : 0;
+      return { code: r.status, stdout: cut ? `${r.stdout.toString().slice(0, 40)}${"é".repeat(cut / 2)}` : r.stdout.toString(), stderr: r.stderr.toString() };
     },
     async (path: string) => { reads.push(path); const text = readFileSync(path); if (text.length > 1 << 20) throw new Error("Text file exceeds 1 MiB"); return text.toString(); },
-    () => Object.assign(new Promise(() => {}), { cancel() {} }), () => ({ active: true }), {}, chunkPath, newFile, order, parseFile, splitDiff, tidy);
+    () => Object.assign(new Promise(() => {}), { cancel() {} }), () => ({ active: true }), {}, chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy);
   const tasks: Promise<unknown>[] = [];
   const cx = {
     timer: { every() {} }, sleep: () => new Promise<void>((done) => setTimeout(done)),
     spawn(task: (cx: unknown) => Promise<unknown>) { let over = false; const run = task(cx).finally(() => { over = true; }); tasks.push(run); return { is_done: () => over }; },
   };
-  const repo = new Repo(() => ({ cwd: dir, on: null }), () => {});
+  const at = { cwd: dir };
+  const repo = new Repo(() => ({ cwd: at.cwd, on: null }), () => {});
   const load = async () => { repo.refresh(cx, true); for (let i = 0; i < 400 && (repo.loading || repo.busy); i++) await new Promise((done) => setTimeout(done, 5)); if (repo.error) throw new Error(repo.error); return repo.files; };
   const all = () => repo.files.map((f: any) => [f.path, f.status, f.add, f.del, f.note]);
-  return { dir, git, write, repo, load, all, asked, reads, refuse, cx };
+  return { at, dir, git, write, repo, load, all, asked, reads, refuse, cx, set cut(cut: (args: string[]) => number) { extra.cut = cut; } };
 }
 const texts = (file: any) => file.hunks.flatMap((h: any) => h.lines.map((l: any) => l.kind + l.text));
 
@@ -92,6 +95,18 @@ test("when the whole diff is too big, each file is asked for alone and one that 
   h.refuse.diff = (args) => !args.includes("--") || args.at(-1)!.endsWith("big.txt");
   await h.load();
   expect(h.all()).toEqual([["a.txt", "M", 1, 1, undefined], ["b*.txt", "M", 1, 1, undefined], ["big.txt", "M", 0, 0, "Too large or unreadable to show"]]);
+});
+
+test("a diff cut off at the 8 MiB a command may answer is read file by file", async () => {
+  const h = setup({ "a.txt": "a\n", "z.txt": "z\n" });
+  h.write("a.txt", "é".repeat(1000) + "\n"); h.write("z.txt", "new\n");
+  h.cut = (args) => args.includes("--") ? 0 : 1 << 23;
+  await h.load();
+  expect(h.all()).toEqual([["a.txt", "M", 1, 1, undefined], ["z.txt", "M", 1, 1, undefined]]);
+  h.cut = (args) => !args.includes("--") || args.at(-1)!.endsWith("a.txt") ? 1 << 23 : 0;
+  h.write("a.txt", "b\n");
+  await h.load();
+  expect(h.all()).toEqual([["a.txt", "M", 0, 0, "Too large or unreadable to show"], ["z.txt", "M", 1, 1, undefined]]);
 });
 
 test("a file too large to read, and a repository inside this one, are still listed", async () => {
@@ -145,4 +160,45 @@ test("reading never writes to the repository", async () => {
   await h.load();
   expect(readFileSync(join(h.dir, ".git/index"))).toEqual(index);
   expect(h.git("count-objects").trim()).toStartWith("3 objects");
+});
+
+test("a file removed from git and written again is one edited file", async () => {
+  const h = setup({ "a.txt": "old\nsame\n", "b.txt": "b\n" });
+  h.git("rm", "-q", "a.txt"); h.write("a.txt", "new\nsame\n");
+  await h.load();
+  expect(h.all()).toEqual([["a.txt", "M", 2, 2, undefined]]);
+  expect(texts(h.repo.files[0])).toEqual(["-old", "-same", "+new", "+same"]);
+});
+
+test("a file that became a link is one file too, and is not read as new on every refresh", async () => {
+  const h = setup();
+  rmSync(join(h.dir, "a.txt")); symlinkSync("elsewhere", join(h.dir, "a.txt"));
+  const [file, ...rest] = await h.load();
+  expect(rest).toEqual([]);
+  expect(texts(file)).toEqual(["-one", "-two", "-three", "+elsewhere"]);
+  expect((await h.load())[0]).toBe(file);
+});
+
+test("a folder in the same repository keeps what is on screen while it loads; another repository does not", async () => {
+  const h = setup({ "sub/a.txt": "a\n" }), other = setup();
+  h.write("sub/a.txt", "b\n");
+  const files = await h.load(), root = h.repo.root;
+  h.at.cwd = join(h.dir, "sub");
+  h.repo.refresh(h.cx);
+  expect([h.repo.root, h.repo.files]).toEqual([root, files]);
+  h.at.cwd = other.dir;
+  h.repo.refresh(h.cx);
+  expect([h.repo.root, h.repo.files]).toEqual([null, []]);
+});
+
+test("a load that was left behind leaves the next one's files alone", async () => {
+  const h = setup({ "a.txt": "a\n" });
+  h.write("a.txt", "b\n"); h.write("inner/x", "x"); execFileSync("git", ["init", "-q"], { cwd: join(h.dir, "inner"), env });
+  await h.load();
+  const cache = h.repo.cache;
+  let calls = 0;
+  const git = async (args: string[]) => { const r = spawnSync("git", args, { cwd: h.dir, env }); return { code: r.status, stdout: r.stdout.toString(), stderr: "" }; };
+  // Stops being current while the last notes are written.
+  expect(await h.repo.load(h.dir, null, [{ xy: " M", path: "a.txt" }, { xy: "DD", path: "lost.txt" }], git, h.cx, () => ++calls < 4)).toBe(null);
+  expect(h.repo.cache).toBe(cache);
 });

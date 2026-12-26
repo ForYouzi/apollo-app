@@ -1,6 +1,6 @@
 // The changed files of one repository, kept up to date. No drawing here.
 import { spaces, panes, focused, exec, readTextFile, watchFolder, window } from "herdr";
-import { chunkPath, newFile, order, parseFile, splitDiff, tidy } from "./diff.js";
+import { chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy } from "./diff.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -61,7 +61,11 @@ const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.a
 // The person's git settings must not change the text we read.
 const DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-U3"];
 const FILES = 1000, READS = 8, IDS = 100;
+// The app keeps the first 8 MiB a command answers and does not say that it cut the rest.
+const ANSWER = 8 * 1024 * 1024 - 4;
+const cutOff = (text) => text.length > ANSWER / 3 && text.length + (text.match(/[\u0080-\u07ff\ud800-\udfff]/g)?.length ?? 0) + 2 * (text.match(/[\u0800-\ud7ff\ue000-\uffff]/g)?.length ?? 0) >= ANSWER;
 const UNREADABLE = "Too large or unreadable to show";
+const slashes = (path) => String(path ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 const shownLines = (text) => (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n").map((l) => tidy(l.endsWith("\r") ? l.slice(0, -1) : l));
 
 export class Repo {
@@ -127,7 +131,10 @@ export class Repo {
     const visiting = next !== this.context?.key;
     if (visiting) {
       this.context?.watch?.pending?.cancel();
-      this.context = { key: next, on, dirtyAt: 0 }; this.root = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false;
+      // Another folder of the same repository, most likely: what is on screen stays until git says otherwise.
+      const same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`);
+      this.context = { key: next, on, dirtyAt: 0 };
+      if (!same) { this.root = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; }
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
@@ -154,6 +161,7 @@ export class Repo {
       try {
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
         if (!this.current(context)) return;
+        if (top.code === 0 && this.root && this.root !== top.stdout.trim()) { this.root = null; this.files = []; this.cache = new Map(); }
         if (top.code !== 0) { this.root = null; this.files = []; this.error = "Not a git repository"; return; }
         const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
         this.watch(root, context, cx);
@@ -204,8 +212,10 @@ export class Repo {
     if (hasHead) {
       const diff = async (paths) => {
         const r = await git(["diff", "HEAD", ...DIFF, ...paths]);
-        if (r.code !== 0) throw new Error(r.stderr);
-        for (const chunk of splitDiff(r.stdout)) await keep(chunkPath(chunk), chunk, () => parseFile(chunk));
+        if (r.code !== 0 || cutOff(r.stdout)) throw new Error(r.stderr || "too large");
+        const chunks = new Map();
+        for (const chunk of splitDiff(r.stdout)) { const path = chunkPath(chunk); chunks.set(path, [...chunks.get(path) ?? [], chunk]); }
+        for (const [path, all] of chunks) await keep(path, all.join(""), () => all.map(parseFile).reduce(replaced));
       };
       try { await diff([]); }
       catch {
@@ -230,24 +240,28 @@ export class Repo {
     for (let i = 0; i < texts.length; i += READS) {
       if (!current()) return null;
       await Promise.all(texts.slice(i, i + READS).map(async (path) => {
-        const id = ids.get(path);
+        // Removed from git and written again: the removal was read above.
+        const removed = found.get(path), id = removed ? undefined : ids.get(path);
         if (id && this.cache.get(path)?.source === id) { await keep(path, id); return; }
         const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
         if (text === null) await note(path, UNREADABLE, id);
-        else await keep(path, id ?? text, () => newFile(path, text));
+        else await keep(path, id ?? `${removed?.hash ?? ""} ${text}`, () => removed ? replaced(removed, newFile(path, text)) : newFile(path, text));
       }));
     }
     if (!current()) return null;
 
-    for (const { xy, path } of entries) {
+    const states = new Map();
+    for (const { xy, path } of entries) states.set(path, states.has(path) ? " M" : xy);
+    for (const [path, xy] of states) {
       const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
       if (!found.has(path)) await note(path, conflict ? "Conflict without a text diff" : "No text diff");
       const file = found.get(path);
       file.conflict = conflict;
       file.status = conflict ? "U" : xy.includes("D") ? "D" : xy === "??" || xy.includes("A") ? "A" : "M";
     }
+    if (!current()) return null;
     this.cache = cache;
-    return entries.map((e) => found.get(e.path)).sort((a, b) => order(a.path, b.path));
+    return [...states.keys()].map((path) => found.get(path)).sort((a, b) => order(a.path, b.path));
   }
 
   async read(root, on, path) {

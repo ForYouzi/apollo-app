@@ -2520,7 +2520,8 @@ const BASE: &str = r#"  /** A row. */
   }
   /**
    * HERDR: plain text that wraps, can be selected and copied, and whose parts have their own
-   * colors. Runs are `[start, end, style]` in UTF-16 offsets, in order and apart, or it throws.
+   * colors. Runs are `[start, end, style]` in UTF-16 offsets, in order and apart, or it throws;
+   * one that goes past the text ends with it.
    * Unlike most elements it may be made in a list's row renderer: `id` names it across frames.
    * `whitespace_nowrap()` on it, or around it, keeps it on one line. When one selection covers
    * several, they are copied by `order`: in a list, pass the row's index.

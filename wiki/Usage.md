@@ -52,11 +52,11 @@ An address such as `t7` means a terminal on the same machine as the terminal sho
 - **Open wide** shows the same review in a tab, with a list of files. Comments and ticks are the same in both.
 - **Commit** adds everything (`git add -A`) and commits it with your message. It is off while files have conflicts.
 
-The line you are reading stays where it is when an agent edits the files. A file with more than 1,500 changed lines starts folded, and the panel lists the first 1,000 files. Copying takes the selected lines that are on screen.
+The line you are reading stays where it is when an agent edits the files. A file with more than 1,500 changed lines starts folded, and the panel lists the first 1,000 files. A line shows its first 10,000 characters. Copying takes the selected lines that are on screen.
 
 ### Comments for an agent
 
-1. Click a line and write what should change. Enter adds the comment; Shift+Enter starts a new line. The comment stays under its line, and is still there after a restart.
+1. Click a line and write what should change. Enter adds the comment; Shift+Enter starts a new line. The comment stays under its line, and is still there after a restart. Text you have not added yet stays there as a draft until Apollo closes.
 2. Click **Give 2 to Claude**. Apollo shows that agent and puts the comments in its message box.
 3. Read them there, add to them if you like, and press Enter yourself. Apollo never sends them for you.
 

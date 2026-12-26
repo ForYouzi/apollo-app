@@ -209,7 +209,7 @@ change of the focused repository in one scroll. The person can comment on lines 
 comments to an agent whose folder is in that repository, on the same machine: they arrive as one
 paste in its input ("Please address these review comments on the uncommitted changes:", then
 `file:line`, the quoted line and the comment), and the person presses Enter.
-`tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository wide. Comments
+`tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository wide; `changes.next` and `changes.previous` go to another file. Comments
 and viewed marks are kept per machine and repository in `shared()`.
 `sheet-pane` draws pane headers. There is no
 status row; the agent count sits in the Agents heading (with how many need

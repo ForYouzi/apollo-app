@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { chunkPath, newFile, order, parseFile, splitDiff, tidy } from "../defaults/mods/changes/diff.js";
+import { chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy } from "../defaults/mods/changes/diff.js";
 
 const source = await readFile(new URL("../defaults/mods/changes/repo.js", import.meta.url), "utf8");
 const filesSource = await readFile(new URL("../defaults/mods/files/main.js", import.meta.url), "utf8");
@@ -21,7 +21,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
   let now = 1;
   const sleepers: { at: number, wake: () => void }[] = [];
   const watches = new Set<(paths: string[]) => void>();
-  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "splitDiff", "tidy",
+  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "replaced", "splitDiff", "tidy",
     source.replace(/^import .*;\n/gm, "").replace("export default class", "return class").replace("export class Repo", "return class Repo").replace("export function", "function"))(
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
@@ -51,7 +51,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
       const promise = new Promise<string[]>(resolve => { deliver = resolve; watches.add(resolve); });
       return Object.assign(promise, { cancel() { watches.delete(deliver); deliver([]); } });
     },
-    () => ({ active: at.active }), vm, { now: () => now }, chunkPath, newFile, order, parseFile, splitDiff, tidy,
+    () => ({ active: at.active }), vm, { now: () => now }, chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy,
   );
   const Repo = define(source), view = new Repo(() => ({ cwd: at.cwd, on: null }), () => {});
   const ticks: ((cx: unknown) => void)[] = [];

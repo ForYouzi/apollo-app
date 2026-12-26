@@ -3,14 +3,14 @@
 // comments and viewed files, repo.js talks to git, paint.js picks the colors.
 import { View, div, list, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, ListScrollHandle, Scrollbar, ScrollHandle, SelectableText, Textarea, TextareaState } from "gpui-base";
-import { agents, focused, highlightCode, nextCommand, panes, pasteText, props, run, settings, setShared, shared, terminalRows, terminals, theme } from "herdr";
+import { agents, focused, highlightCode, nextCommand, panes, pasteText, props, run, settings, setShared, shared, terminals, theme } from "herdr";
 import { buildRows, codeSides, colorFull, colorLines, follow, language, markWords, mergeRuns } from "./diff.js";
-import { agentsFor, isViewed, lineId, message, newComment, placeComments, prune, readReview, reviewKey, wasViewed } from "./review.js";
+import { agentsFor, isViewed, lineId, message, newComment, placeComments, prune, readReview, reviewKey, wasViewed, whereNow } from "./review.js";
 import { contrast, over, paint } from "./paint.js";
 import { location, Repo } from "./repo.js";
 
 const BIG = 1500; // Changed lines a file may have before it starts folded.
-const CUT = 4000; // Characters shown of one line.
+const CUT = 10000; // Characters shown of one line.
 const WRAP = "changes.wrap", KNOWN = "changes.known"; // Known: someone here has commented before.
 const LABELED = 300, VIEWED = 40; // The part of a file's row, at its right end, that marks it viewed.
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -25,10 +25,12 @@ export default class Changes extends View {
     this.wide = p.wide === true;
     this.repo = new Repo(p.root ? () => ({ cwd: p.root, on: p.on ?? null }) : location, (cx) => {
       this.stale = true;
+      this.tidy();
       this.color(cx);
       cx.notify();
     });
-    this.rows = []; this.index = new Map(); this.folds = new Map(); this.drafts = new Map();
+    this.messages = new Map();
+    this.rows = []; this.index = new Map(); this.folds = new Map(); this.drafts = new Map(); this.edits = new Map();
     this.review = readReview(null); this.at = null; this.target = null; this.note = null; this.width = 0; this.message = "";
     this.handle = cx.focus_handle();
     this.scroll = ListScrollHandle.new({ item_height: 20 });
@@ -47,8 +49,12 @@ export default class Changes extends View {
       box.on("blur", (_e, cx) => { if (this.typing === box) this.typing = null; cx.notify(); });
     }
     this.repo.start(cx);
-    cx.spawn(async () => {
-      for (;;) if (await nextCommand() === "focus") this.handle.focus();
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "focus") this.handle.focus();
+        else if (command === "next" || command === "previous") this.go(this.find(command === "next" ? 1 : -1, (r) => r.type === "file"), cx, true);
+      }
     });
     if (this.wide) cx.spawn(async (cx) => { await cx.sleep(50); this.handle.focus(); });
   }
@@ -62,11 +68,20 @@ export default class Changes extends View {
   folded(file) { return this.folds.get(file.path) ?? (isViewed(this.review, file) || file.add + file.del > BIG); }
 
   // Another copy of this panel may have written since: always start from what is saved.
-  save(change) {
-    if (!this.key) return;
-    const review = change(readReview(shared(this.key)));
-    setShared(this.key, review.comments.length || Object.keys(review.viewed).length ? review : null);
+  save(change, key = this.key) {
+    if (!key) return;
+    const review = change(readReview(shared(key)));
+    setShared(key, review.comments.length || Object.keys(review.viewed).length ? review : null);
     this.stale = true;
+  }
+
+  // Forgets, for good, marks and given comments of files that are no longer changed: a later
+  // change to the same file starts fresh.
+  tidy() {
+    const { root, error, limited, files } = this.repo;
+    if (!root || error || limited) return;
+    const saved = readReview(shared(this.key)), left = prune(saved, files);
+    if (left !== saved) this.save(() => left);
   }
 
   // Follows the repository in front and what other copies saved; true when the rows must be rebuilt.
@@ -74,9 +89,13 @@ export default class Changes extends View {
     this.repo.follow(cx);
     const key = this.key, saved = key ? shared(key) : null, text = JSON.stringify(saved ?? null);
     if (key !== this.shownKey) {
+      // Words that were not added or committed yet wait for you in the repository they are about.
+      this.leaveWords();
+      if (this.shownKey) this.messages.set(this.shownKey, this.message);
+      const message = this.messages.get(key) ?? "";
+      if (message !== this.message) { this.message = message; this.input.set_value(message); }
       this.shownKey = key;
       this.rows = []; this.index = new Map(); this.folds.clear(); this.at = null; this.note = this.hint = null; this.choosing = false;
-      this.closeWords();
       this.scroll.scroll_to(0);
       this.stale = true;
     }
@@ -92,13 +111,13 @@ export default class Changes extends View {
     this.stale = false;
     const { files } = this.repo, before = this.rows, top = this.scroll.top(), old = this.index;
     this.review = prune(this.review, files);
-    const placed = placeComments(files, this.review.comments), known = new Set(files.map((f) => f.path));
+    const placed = placeComments(files, [...this.review.comments, ...this.drafts.get(this.key) ?? []]), known = new Set(files.map((f) => f.path));
     // Comments whose file is back to normal still have to be read, given or deleted.
     const others = [...placed.keys()].filter((path) => !known.has(path)).map((path) => ({ path, hunks: [], add: 0, del: 0, hash: "", status: "", note: "No longer changed" }));
     this.rows = buildRows([...files, ...others], {
       folded: (file) => this.folded(file),
       opened: (file, from, to) => file.opened?.some(([a, b]) => from <= b && (to ?? Infinity) >= a) ?? false,
-      after: (file, line) => (placed.get(file.path)?.get(lineId(line)) ?? []).map(({ comment, changed }) => ({ key: `c:${comment.id}`, type: "comment", file, comment, changed })),
+      after: (file, line) => (placed.get(file.path)?.get(lineId(line)) ?? []).map(({ comment, changed }) => ({ key: `c:${comment.id}`, type: "comment", file, comment, changed, on: line && `${lineId(line)}:${file.path}` })),
     });
     this.index = new Map(this.rows.map((row, i) => [row.key, i]));
     let highest = 0, longest = 0;
@@ -178,7 +197,9 @@ export default class Changes extends View {
 
   startsChange(row, i) {
     const changed = (r) => r?.type === "line" && r.line.kind !== " ";
-    return changed(row) && !changed(this.rows[i - 1]);
+    // Comments and notes sit between lines of one change.
+    do i--; while (this.rows[i]?.type === "comment" || this.rows[i]?.type === "note");
+    return changed(row) && !changed(this.rows[i]);
   }
 
   fold(file, cx) {
@@ -232,47 +253,56 @@ export default class Changes extends View {
     this.leaveWords();
     this.at = row.key;
     this.scroll.scroll_to_item(this.index.get(row.key));
-    this.target = row.type === "comment" ? { id: row.comment.id, path: row.file.path, comment: row.comment } : { id: `${lineId(row.line)} ${row.file.path}`, path: row.file.path, file: row.file, line: row.line };
+    const { key } = this, drafts = this.drafts.get(key) ?? [], saved = row.comment && !row.comment.draft ? row.comment : null;
+    const draft = saved ? null : row.comment ?? drafts.find((d) => this.rows.some((r) => r.comment === d && r.on === row.key));
+    if (draft) this.drafts.set(key, drafts.filter((d) => d !== draft));
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    this.target = saved ? { key, saved } : { key, made: draft ?? newComment(row.file, row.line, "", id) };
     this.words.set_submit_on_enter(true);
     this.words.set_auto_grow(3, 6);
-    this.words.set_value(this.drafts.get(this.target.id) ?? row.comment?.body ?? "");
+    this.words.set_value((saved ? this.edits.get(saved.id) ?? saved.body : draft?.body) ?? "");
     this.typeIn(this.words);
     this.note = this.hint = null;
+    this.stale = true;
     cx.notify();
   }
 
   // Its focus event may come only after the first key, which must not run as a shortcut.
   typeIn(box) { this.typing = box; box.focus(); }
 
-  closeWords() { this.target = null; if (this.typing === this.words) this.typing = null; }
+  closeWords() { this.target = null; this.stale = true; if (this.typing === this.words) this.typing = null; }
 
-  // Words nobody added yet are there again when you come back to the line.
+  // Words not added yet stay under their line as a draft; a comment being changed keeps its old ones too.
   leaveWords() {
     if (!this.target) return;
-    const words = this.words.value();
-    if (words.trim() && words !== this.target.comment?.body) this.drafts.set(this.target.id, words); else this.drafts.delete(this.target.id);
+    const { key, saved, made } = this.target, words = this.words.value();
+    if (saved) { if (words.trim() && words !== saved.body) this.edits.set(saved.id, words); else this.edits.delete(saved.id); }
+    else if (words.trim()) this.drafts.set(key, [...this.drafts.get(key) ?? [], { ...made, body: words, draft: true }]);
     this.closeWords();
   }
 
   keep(cx) {
     const { target } = this, body = this.words.value().trim();
     if (!target) return;
-    if (body) setShared(KNOWN, true);
-    if (body) this.save((review) => {
-      if (target.comment) return { ...review, comments: review.comments.map((c) => { const { given, ...rest } = c; return c.id === target.comment.id ? { ...rest, body } : c; }) };
-      const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-      return { ...review, comments: [...review.comments, newComment(target.file, target.line, body, id)] };
-    });
-    this.drafts.delete(target.id);
-    this.closeWords();
-    this.handle.focus();
-    cx.notify();
+    const { key, saved, made } = target;
+    if (body) {
+      setShared(KNOWN, true);
+      this.save((review) => {
+        if (!saved) { const { draft, ...comment } = made; return { ...review, comments: [...review.comments, { ...comment, body }] }; }
+        return { ...review, comments: review.comments.map((c) => { const { given, ...rest } = c; return c.id === saved.id ? { ...rest, body } : c; }) };
+      }, key);
+    }
+    this.done(cx);
   }
 
   remove(cx) {
-    const { target } = this;
-    if (target?.comment) this.save((review) => ({ ...review, comments: review.comments.filter((c) => c.id !== target.comment.id) }));
-    this.drafts.delete(target?.id);
+    const { key, saved } = this.target ?? {};
+    if (saved) this.save((review) => ({ ...review, comments: review.comments.filter((c) => c.id !== saved.id) }), key);
+    this.done(cx);
+  }
+
+  done(cx) {
+    this.edits.delete(this.target?.saved?.id);
     this.closeWords();
     this.handle.focus();
     cx.notify();
@@ -282,7 +312,7 @@ export default class Changes extends View {
 
   // Puts the comments in the agent's own message box, and shows it. The person presses Enter there.
   give(agent, cx) {
-    const { unsent, key } = this, name = nameOf(agent);
+    const { unsent, key } = this, name = nameOf(agent), text = message(whereNow(this.repo.files, unsent));
     this.choosing = false;
     if (!unsent.length || this.giving) return;
     if (agent.status === "blocked") { this.note = `${name} is waiting for an answer. Answer it first.`; cx.notify(); return; }
@@ -290,12 +320,14 @@ export default class Changes extends View {
     run("agent.focus", { terminal: agent.address });
     cx.spawn(async (cx) => {
       try {
-        // Its terminal may only be drawn once its tab is shown.
-        for (let i = 0; i < 40 && !terminalRows(agent.address, 0, 1); i++) await cx.sleep(50);
-        await pasteText(agent.address, message(unsent));
-        const ids = new Set(unsent.map((c) => c.id)), given = { to: name, at: Date.now() };
-        const review = readReview(shared(key));
-        setShared(key, { ...review, comments: review.comments.map((c) => ids.has(c.id) ? { ...c, given } : c) });
+        // Its terminal connects only once its tab is shown, so a refusal may just mean "not yet".
+        for (let i = 0; ; i++) {
+          try { await pasteText(agent.address, text); break; }
+          catch (e) { if (i >= 30) throw e; await cx.sleep(100); }
+        }
+        const pasted = new Map(unsent.map((c) => [c.id, c.body])), given = { to: name, at: Date.now() };
+        // One that was reworded meanwhile was not given.
+        this.save((review) => ({ ...review, comments: review.comments.map((c) => pasted.get(c.id) === c.body ? { ...c, given } : c) }), key);
         this.hint = `Now in ${name}'s message box. Press Enter there to send.`;
       } catch (e) { this.note = `${name} did not get the comments: ${e.message ?? e}`; }
       finally { this.giving = false; this.stale = true; cx.notify(); }
@@ -309,7 +341,7 @@ export default class Changes extends View {
     if (!this.unsent.length) return;
     if (found.length === 1) this.give(found[0], cx);
     else if (found.length) this.choosing = !this.choosing;
-    else { cx.write_to_clipboard(message(this.unsent)); this.note = `Copied ${count(this.unsent.length, "comment")}. No agent is working in this repository.`; }
+    else { cx.write_to_clipboard(message(whereNow(this.repo.files, this.unsent))); this.note = `Copied ${count(this.unsent.length, "comment")}. No agent is working in this repository.`; }
     cx.notify();
   }
 
@@ -402,7 +434,7 @@ export default class Changes extends View {
       .when(d.gutter > 0, (el) => el.child(arrows(div().w(d.gutter).flex_none().relative().overflow_hidden().text_color(t.muted)
         .child(div().w_full().text_right().child(String(line.next ?? line.old))))))
       .child((d.gutter > 0 ? (el) => el : arrows)(div().w(d.sign).flex_none().relative().overflow_hidden().child(div().w_full().text_center().child(added ? "+" : removed ? "−" : " "))));
-    const base = h_flex().w_full().items_start().bg(solid).hover((s) => s.bg(over(`${t.foreground.slice(0, 7)}14`, solid)));
+    const base = h_flex().w_full().items_start().bg(solid).border_l(2).border_color(solid).hover((s) => s.border_color(t.accent));
     if (this.wrap) return mark(base.child(signs).child(code.flex_1().min_w(0).pr(14)));
     // Unwrapped, the code slides under its number and sign, which stay at the left edge.
     return mark(base.pl(beside).child(code.flex_1().whitespace_nowrap())
@@ -435,9 +467,9 @@ export default class Changes extends View {
 
   commentRow({ comment, changed }, { t, gutter, sign, ui }) {
     const { given } = comment;
-    return div().pl(Math.min(gutter + sign, 60)).pr(10).py(5).child(
+    return div().pl(Math.min(gutter + sign, 60)).pr(16).py(5).child(
       v_flex().w_full().px(10).py(7).gap(3).rounded(8).bg(t.raised).border_1().border_color(given ? t.border : t.accent).font_family(ui).text_size(13).line_height(1.4)
-        .child(h_flex().w_full().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : "Not given yet", ...changed ? ["Line changed since"] : []].join(" · "))).child(div().flex_none().underline().child("Edit")))
+        .child(h_flex().w_full().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : comment.draft ? "Draft, not added yet" : "Not given yet", ...changed ? ["Line changed since"] : []].join(" · "))).child(div().flex_none().underline().child("Edit")))
         .child(div().w_full().child(comment.body)));
   }
 
@@ -490,15 +522,15 @@ export default class Changes extends View {
     const { target, unsent, repo } = this, field = (id, box, input) => div().id(id).flex_1().min_w(0).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing === box ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(input);
     const foot = v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border);
     if (target) {
-      const line = target.comment?.line ?? target.line.next ?? target.line.old;
+      const { saved, made } = target, { line, path } = saved ?? made;
       return foot
-        .child(div().truncate().text_size(11).text_color(t.muted).child(`Comment on line ${line} of ${target.path.split("/").pop()}`))
+        .child(div().truncate().text_size(11).text_color(t.muted).child(`Comment on line ${line} of ${path.split("/").pop()}`))
         .child(field("comment-words", this.words, Textarea.new(this.words).w_full().text_size(13).text_color(t.foreground)).py(6))
         .child(h_flex().gap(8).items_center()
-          .child(this.button("comment-add", target.comment?.given ? "Give again" : target.comment ? "Save" : "Add comment", t, (cx) => this.keep(cx), { solid: true }))
+          .child(this.button("comment-add", saved?.given ? "Give again" : saved ? "Save" : "Add comment", t, (cx) => this.keep(cx), { solid: true }))
           .child(this.button("comment-close", "Close", t, (cx) => { this.leaveWords(); this.handle.focus(); cx.notify(); }))
           .child(div().flex_1())
-          .when(Boolean(target.comment), (el) => el.child(this.button("comment-delete", "Delete", t, (cx) => this.remove(cx)))));
+          .when(Boolean(saved || made.body), (el) => el.child(this.button("comment-delete", "Delete", t, (cx) => this.remove(cx)))));
     }
     const found = unsent.length ? this.candidates() : [];
     const ready = Boolean(this.message.trim() && repo.root && !repo.busy && !repo.loading && !repo.conflicts);

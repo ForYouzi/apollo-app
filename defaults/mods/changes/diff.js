@@ -120,6 +120,12 @@ export function newFile(path, text) {
   return file;
 }
 
+// A file git describes twice (removed, then written again or turned into a link): one change, old text to new.
+export function replaced(before, after) {
+  const text = (file) => file.hunks.flatMap((h) => h.lines), lines = [...text(before), ...text(after)];
+  return { ...after, fresh: false, gone: false, hash: `${before.hash} ${after.hash}`, add: before.add + after.add, del: before.del + after.del, hunks: lines.length ? [{ lines }] : [] };
+}
+
 // Words, spaces, whole emoji, and every other character by itself.
 const WORDS = /[\p{L}\p{N}\p{M}_]+|\s+|\p{Extended_Pictographic}[\ufe0f\u{1f3fb}-\u{1f3ff}]*(?:\u200d\p{Extended_Pictographic}[\ufe0f\u{1f3fb}-\u{1f3ff}]*)*|./gsu;
 const LONG = 2000, ALIKE = 0.6;

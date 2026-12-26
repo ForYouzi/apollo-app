@@ -116,8 +116,16 @@ const LONGEST_LINE: usize = 5_000;
 /// Nothing for a language it does not know. Slow for a long text: call it off the UI thread.
 pub fn highlight(language: &str, text: &str) -> Vec<(usize, usize, &'static str)> {
     let Some(mut highlighter) = SyntectHighlighter::new(language) else { return Vec::new() };
-    if text.lines().any(|line| line.len() > LONGEST_LINE) { return Vec::new(); }
-    highlighter.reparse(text);
+    if text.lines().any(|line| line.len() > LONGEST_LINE) {
+        // Blank lines of the same size, so that the others keep their colors and places.
+        highlighter.reparse(&LinesWithEndings::from(text).map(|line| {
+            if line.len() <= LONGEST_LINE { return line.to_owned(); }
+            let code = line.trim_end_matches('\n').len();
+            format!("{}{}", " ".repeat(code), &line[code..])
+        }).collect::<String>());
+    } else {
+        highlighter.reparse(text);
+    }
     let (mut out, mut at, mut units) = (Vec::<(usize, usize, &'static str)>::new(), 0, 0);
     for (range, name) in &highlighter.highlights {
         units += text[at..range.start].encode_utf16().count();
@@ -423,7 +431,8 @@ mod tests {
             assert!(parts.iter().any(|(text, name)| text.trim_end() == expected.0.trim_end() && *name == expected.1), "{expected:?} in {parts:?}");
         }
         assert!(highlight("no-such-language", text).is_empty());
-        assert!(highlight("js", &"x=1;".repeat(2_000)).is_empty(), "a minified line is left alone");
+        let minified = format!("{}\nlet y = 1;\n", "x=1;".repeat(2_000));
+        assert_eq!(highlight("js", &minified).first().map(|part| (part.0, part.2)), Some((8_001, "keyword")), "a minified line is left alone, not the one after it");
     }
 
     fn highlight_names<'a>(language: &str, text: &'a str) -> Vec<(&'a str, &'static str)> {

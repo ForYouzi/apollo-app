@@ -19,7 +19,9 @@ export const lineId = (line) => !line ? "" : line.next === undefined ? `o${line.
 
 const linesOf = (file) => file.hunks.flatMap((h) => h.lines);
 
-const LONGEST = 400, short = (line) => line ? line.text.trim().slice(0, LONGEST) : "";
+// Long lines are kept short, with their length so that a change further on still counts.
+const LONGEST = 2000, QUOTED = 400;
+const short = (line) => { const text = line ? line.text.trim() : ""; return text.length > LONGEST ? `${text.slice(0, LONGEST)}… (${text.length} characters)` : text; };
 const around = (lines, i) => [short(lines[i - 1]), short(lines[i + 1])];
 
 export function newComment(file, line, body, id) {
@@ -44,16 +46,29 @@ export function placeComments(files, comments) {
       if (score < least) { least = score; best = line; alike = same; }
     });
     // An opened file knows the lines between the changes too.
-    const known = comment.side === "n" ? file?.full?.[comment.line - 1] : undefined;
-    if (!alike && known !== undefined && short({ text: known }) === comment.text) {
-      best = { kind: " ", next: comment.line, text: known };
-      alike = true;
+    if (!alike && comment.side === "n" && file?.full) {
+      let near = Infinity;
+      file.full.forEach((text, i) => {
+        if (Math.abs(i + 1 - comment.line) >= near || short({ text }) !== comment.text) return;
+        near = Math.abs(i + 1 - comment.line); alike = true;
+        best = { kind: " ", next: i + 1, text };
+      });
     }
+    const unknown = comment.hidden && best && !file.full;
     const id = best ? lineId(best) : "", placed = out.get(comment.path) ?? new Map();
-    placed.set(id, [...placed.get(id) ?? [], { comment, line: best, changed: !alike && !(comment.hidden && best) }]);
+    placed.set(id, [...placed.get(id) ?? [], { comment, line: best, changed: !alike && !unknown }]);
     out.set(comment.path, placed);
   }
   return out;
+}
+
+// The comments with the line numbers they have now, for the agent.
+export function whereNow(files, comments) {
+  const placed = placeComments(files, comments);
+  return comments.map((c) => {
+    const { line, changed } = [...placed.get(c.path).values()].flat().find((p) => p.comment === c);
+    return { ...c, changed, line: changed || !line ? c.line : c.side === "o" ? line.old : line.next };
+  });
 }
 
 // Forgets files that are no longer changed. Comments nobody was given stay.
@@ -69,7 +84,7 @@ export const place = (c) => `${c.path}:${c.line}${c.side === "o" ? " (removed li
 export function message(comments) {
   const sorted = [...comments].sort((a, b) => order(a.path, b.path) || a.line - b.line || (a.side < b.side ? 1 : -1));
   const intro = `Please address ${sorted.length === 1 ? "this review comment" : "these review comments"} on the uncommitted changes:`;
-  return [intro, ...sorted.map((c) => `${place(c)}\n> ${c.text}\n${c.body.trim()}`)].join("\n\n");
+  return [intro, ...sorted.map((c) => `${place(c)}${c.changed ? " (changed since)" : ""}\n> ${c.text.length > QUOTED ? `${c.text.slice(0, QUOTED)}…` : c.text}\n${c.body.trim()}`)].join("\n\n");
 }
 
 const folder = (path) => {

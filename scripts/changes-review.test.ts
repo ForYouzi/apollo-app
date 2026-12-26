@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { newFile, parseDiff } from "../defaults/mods/changes/diff.js";
-import { agentsFor, isViewed, lineId, message, newComment, placeComments, prune, readReview, reviewKey, wasViewed } from "../defaults/mods/changes/review.js";
+import { agentsFor, isViewed, lineId, message, newComment, placeComments, whereNow, prune, readReview, reviewKey, wasViewed } from "../defaults/mods/changes/review.js";
 
 const diff = (body: string, start = 10) => parseDiff(`diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -${start},9 +${start},9 @@\n${body}`)[0];
 const lines = (file: any) => file.hunks.flatMap((h: any) => h.lines);
@@ -47,6 +47,19 @@ describe("comments stay on their line", () => {
     expect(found.changed).toBe(false);
     const open = { ...file, full: Array.from({ length: 400 }, (_, i) => i === 399 ? "far" : "") };
     expect([...place([open], [hidden]).keys()]).toEqual(["n400"]);
+    // It follows its text there too, and says so when that is gone.
+    expect([...place([{ ...open, full: ["", ...open.full] }], [hidden]).keys()]).toEqual(["n401"]);
+    expect([...place([{ ...open, full: open.full.map(() => "") }], [hidden]).values()][0][0].changed).toBe(true);
+  });
+  test("a long line that changed only near its end has changed", () => {
+    const long = (end: string) => diff(` a\n+${"x".repeat(600)}${end}\n c\n`), before = long("old");
+    expect([...place([long("new")], [newComment(before, lines(before)[1], "?", "c")]).values()][0][0].changed).toBe(true);
+  });
+  test("what the agent is told is where the line is now", () => {
+    const edited = diff(" a\n+1\n+2\n-old\n+new\n }\n x\n }\n"), gone = newComment(file, at(file, "x"), "why", "g");
+    const told = whereNow([edited], [newComment(file, at(file, "new"), "?", "c"), { ...gone, text: "y" }]);
+    expect(told.map((c: any) => [c.line, c.changed])).toEqual([[13, false], [13, true]]);
+    expect(message(told)).toContain("a.rs:13 (changed since)\n> y");
   });
   test("one without lines, or gone from the changes, is still listed", () => {
     const binary = { ...file, hunks: [], binary: true }, comment = newComment(file, at(file, "new"), "?", "c");
