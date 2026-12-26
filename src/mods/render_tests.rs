@@ -455,7 +455,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                         ("/fixture/project\n", false)
                     } else if args.iter().any(|arg| arg == "apollo-snap") {
                         // No commit yet: the snapshot against the empty tree.
-                        ("\n1111\n\n\n0000\n\n=\n:000000 100644 0000 2222 A\trecovered.txt\n=\n=\n.\n", false)
+                        ("\n1111\n\n\n0000\n\nrefs/heads/main\n3333\n=\n:000000 100644 0000 2222 A\trecovered.txt\n=\n=\n=\n=\n=\n.\n", false)
                     } else if args.iter().any(|arg| arg == "diff-tree") {
                         reads.set(reads.get() + 1);
                         ("diff --git a/recovered.txt b/recovered.txt\nnew file mode 100644\nindex 0000..2222\n--- /dev/null\n+++ b/recovered.txt\n@@ -0,0 +1 @@\n+recovered diff\n\\ No newline at end of file\n", false)

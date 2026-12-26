@@ -132,12 +132,12 @@ try {
   start(candidate);
   await until(async () => {
     assert.equal(shown().space, second.space);
-    await hasPanel("changes");
     assertPinned(first.terminal);
     const nodes = await clicks();
+    assert.equal(nodes.panel.hidden, true); // Changes is a page now: its panel closes.
     assert.equal(nodes.sidebar.size.px, 180); // Folded to icons before; now there is room for names.
     assert.equal(nodes.panel.size.px, 411);
-    assert.deepEqual(await panelChoices(), { [first.space]: "files", [second.space]: "changes" });
+    assert.deepEqual(await panelChoices(), { [first.space]: "files", [second.space]: null });
     const ages = await read(await sidebarStorePath("agents.changed"));
     assert.deepEqual(JSON.parse(ages["agents.changed"])[first.terminal], oldAge);
   });

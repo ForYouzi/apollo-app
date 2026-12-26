@@ -290,9 +290,11 @@ export function findIn(files, query) {
 }
 
 export function rangesOf(text, query) {
-  const exact = /\p{Lu}/u.test(query), where = exact ? text : text.toLowerCase(), words = exact ? query : query.toLowerCase(), out = [];
-  // Lowering can change a text's length; then its places would be wrong.
-  if (!query || where.length !== text.length) return out;
+  const exact = /\p{Lu}/u.test(query), words = exact ? query : query.toLowerCase(), out = [];
+  if (!query) return out;
+  // Lowering a letter like İ makes the text longer, and its places wrong: those stay as they are.
+  let where = exact ? text : text.toLowerCase();
+  if (where.length !== text.length) where = Array.from(text, (c) => { const low = c.toLowerCase(); return low.length === c.length ? low : c; }).join("");
   for (let i = where.indexOf(words); i >= 0; i = where.indexOf(words, i + words.length)) out.push([i, i + words.length]);
   return out;
 }
@@ -301,8 +303,11 @@ export function rangesOf(text, query) {
 export function overlay(runs, ranges, style) {
   if (!ranges.length) return runs;
   const cuts = [...new Set([...runs, ...ranges].flatMap(([s, e]) => [s, e]))].sort((a, b) => a - b), out = [];
-  for (let i = 0; i + 1 < cuts.length; i++) {
-    const at = cuts[i], run = runs.find(([s, e]) => s <= at && at < e), over = ranges.some(([s, e]) => s <= at && at < e);
+  for (let i = 0, r = 0, o = 0; i + 1 < cuts.length; i++) {
+    const at = cuts[i];
+    while (runs[r]?.[1] <= at) r++;
+    while (ranges[o]?.[1] <= at) o++;
+    const run = runs[r]?.[0] <= at ? runs[r] : null, over = ranges[o]?.[0] <= at;
     if (run || over) out.push([at, cuts[i + 1], { ...run?.[2], ...over && style }]);
   }
   return out;

@@ -47,7 +47,7 @@ export default class Changes extends View {
       cx.notify();
     }, {
       seen: (on, root) => readReview(shared(reviewKey(on, root))).seen,
-      about: (on, root) => [...readReview(shared(reviewKey(on, root))).comments, ...this.drafts.get(reviewKey(on, root)) ?? []].map((c) => c.path),
+      about: (on, root) => [...readReview(shared(reviewKey(on, root))).comments, ...this.drafts.get(reviewKey(on, root)) ?? []],
       idle: () => this.away,
     });
     this.query = ""; this.hits = []; this.hit = -1; this.editors = new Map();
@@ -82,7 +82,7 @@ export default class Changes extends View {
         const command = await nextCommand();
         if (command === "open") this.open(cx);
         else if (command === "find") this.openFind(cx);
-        else if (command.startsWith("pick-")) { pickMenu(Number(command.slice(5)), cx); cx.notify(); }
+        else if (command.startsWith("pick-")) { try { pickMenu(command.slice(5), cx); } catch (e) { this.note = String(e.message ?? e); } cx.notify(); }
         else if (command === "focus") this.handle.focus();
         else if (command === "next" || command === "previous") this.go(this.find(command === "next" ? 1 : -1, (r) => r.type === "file"), cx, true);
       }
@@ -343,7 +343,9 @@ export default class Changes extends View {
     if (!hit) return;
     if (this.folded(hit.file)) { this.folds.set(hit.file.path, false); this.color(cx); }
     this.build();
-    this.go(this.index.get(`${lineId(hit.line)}:${hit.file.path}`) ?? -1, cx, true);
+    const key = `${lineId(hit.line)}:${hit.file.path}`, i = this.index.get(key) ?? -1;
+    this.go(i, cx, true);
+    if (i >= 0) this.at = key; // Beside each other, a row has two lines: this is the one found.
   }
 
   // ---- The right-click menu
@@ -393,6 +395,9 @@ export default class Changes extends View {
     cx.notify();
   }
 
+  // The row keys act on, by the line on it that was found or clicked.
+  get picking() { const row = this.rows[this.cursor]; return row?.left && row.also === this.at ? this.side(row, row.left) : row; }
+
   // The row of one side of a line, to write on.
   side(row, line) { return line === row.line ? row : { ...row, line, key: `${lineId(line)}:${row.file.path}` }; }
 
@@ -404,7 +409,11 @@ export default class Changes extends View {
   }
 
   // Resolved or deleted; it can be put back like a change.
-  drop(comment, cx) { this.undone = { comment, key: this.key }; this.save((review) => ({ ...review, comments: review.comments.filter((c) => c.id !== comment.id) })); cx.notify(); }
+  drop(comment, cx) {
+    const { key } = this, drafts = this.drafts.get(key) ?? [];
+    if (comment.draft) { this.undone = { comment, key }; this.drafts.set(key, drafts.filter((d) => d.id !== comment.id)); this.stale = true; cx.notify(); return; }
+    this.undone = { comment, key: this.key }; this.save((review) => ({ ...review, comments: review.comments.filter((c) => c.id !== comment.id) })); cx.notify();
+  }
 
   undo(cx) {
     const { file, line, at } = this.asking, { key } = this;
@@ -418,6 +427,7 @@ export default class Changes extends View {
 
   putBack(cx) {
     const { change, path, comment } = this.undone;
+    if (comment?.draft) { this.undone = null; this.drafts.set(this.key, [...this.drafts.get(this.key) ?? [], comment]); this.stale = true; cx.notify(); return; }
     if (comment) { this.undone = null; this.save((review) => ({ ...review, comments: [...review.comments, comment] })); cx.notify(); return; }
     cx.spawn(async (cx) => {
       const error = await this.repo.redo(change, cx);
@@ -492,7 +502,9 @@ export default class Changes extends View {
       setShared(KNOWN, true);
       this.save((review) => {
         if (!saved) { const { draft, ...comment } = made; return { ...review, comments: [...review.comments, { ...comment, body }] }; }
-        return { ...review, comments: review.comments.map((c) => { const { given, ...rest } = c; return c.id === saved.id ? { ...rest, body } : c; }) };
+        // Its file may have been committed meanwhile, and the comment tidied away with it.
+        const { given, ...rest } = review.comments.find((c) => c.id === saved.id) ?? saved, own = { ...rest, body };
+        return { ...review, comments: review.comments.some((c) => c.id === saved.id) ? review.comments.map((c) => c.id === saved.id ? own : c) : [...review.comments, own] };
       }, key);
     }
     this.done(cx);
@@ -515,7 +527,7 @@ export default class Changes extends View {
 
   // Puts the comments in the agent's own message box, and shows it. The person presses Enter there.
   give(agent, cx) {
-    const { unsent, key } = this, { at: snapshot, now } = this.repo, name = nameOf(agent), text = message(whereNow(this.repo.files, unsent, this.repo.now));
+    const { unsent, key } = this, { at: snapshot } = this.repo, name = nameOf(agent), told = whereNow(this.repo.files, unsent, this.repo.now), text = message(told);
     this.choosing = false;
     if (!unsent.length || this.giving) return;
     if (agent.status === "blocked") { this.note = `${name} is waiting for an answer. Answer it first.`; cx.notify(); return; }
@@ -525,10 +537,10 @@ export default class Changes extends View {
       try {
         const error = await this.paste(agent, text, cx);
         if (error) throw new Error(error);
-        const pasted = new Map(unsent.map((c) => [c.id, c.body])), time = Date.now(), given = (c) => ({ to: name, at: time, ...now.get(c.path) && { id: now.get(c.path).id } });
+        const pasted = new Map(told.map((c) => [c.id, c])), time = Date.now(), given = (c) => { const { line, spot } = pasted.get(c.id); return { ...c, line, spot, given: { to: name, at: time } }; };
         // One that was reworded meanwhile was not given.
         this.save((review) => ({
-          ...review, comments: review.comments.map((c) => pasted.get(c.id) === c.body ? { ...c, given: given(c) } : c),
+          ...review, comments: review.comments.map((c) => pasted.get(c.id)?.body === c.body ? given(c) : c),
           // From what was on screen then, whatever the agent does is new.
           seen: { at: time, head: snapshot.head, given: true, tree: snapshot.tree },
         }), key);
@@ -576,8 +588,9 @@ export default class Changes extends View {
       if (made?.note) this.note = made.note;
       // Another repository may be in front by now, with a message of its own.
       if (error === null) {
-        this.messages.delete(key);
-        if (this.shownKey === key) { this.message = ""; this.input.set_value(""); this.committing = false; }
+        if (this.messages.get(key)?.trim() === text) this.messages.delete(key);
+        // Words typed meanwhile are for the next one.
+        if (this.shownKey === key && this.message.trim() === text) { this.message = ""; this.input.set_value(""); this.committing = false; }
       } else if (error && this.shownKey === key) this.note = error;
       cx.notify();
     });
@@ -603,7 +616,7 @@ export default class Changes extends View {
     }
     if (key === "f" && held) { this.openFind(cx); cx.stop_propagation(); return; }
     this.hint = null;
-    const row = this.rows[this.cursor], done = () => { cx.stop_propagation(); cx.notify(); };
+    const row = this.picking, done = () => { cx.stop_propagation(); cx.notify(); };
     if (key === "enter") { if (held) this.hand(cx); else this.act(row, cx); return done(); }
     if (key === "/" && !held) { this.openFind(cx); return done(); }
     if (held || m.alt || !row) return;
@@ -715,7 +728,7 @@ export default class Changes extends View {
     const { given } = comment;
     return div().pl(Math.min(gutter + sign, 60)).pr(16).py(5).child(
       v_flex().w_full().px(10).py(7).gap(3).rounded(8).bg(t.raised).border_1().border_color(given ? t.border : t.accent).font_family(ui).text_size(13).line_height(1.4)
-        .child(h_flex().w_full().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : comment.draft ? "Draft, not added yet" : "Not given yet", ...given ? [changed ? "Code changed since" : "No change here"] : changed ? ["Line changed since"] : [], ...hidden ? [`on line ${at}, folded away`] : []].join(" · "))).when(Boolean(given), (el) => el.child(div().flex_none().underline().child("Ask again"))).child(div().flex_none().underline().child(given ? "Resolve" : "Edit")))
+        .child(h_flex().w_full().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : comment.draft ? "Draft, not added yet" : "Not given yet", ...given ? changed === null ? [] : [changed ? "Code changed since" : "No change here"] : changed ? ["Line changed since"] : [], ...hidden ? [`on line ${at}, folded away`] : []].join(" · "))).when(Boolean(given), (el) => el.child(div().flex_none().underline().child("Ask again"))).child(div().flex_none().underline().child(given ? "Resolve" : "Edit")))
         .child(div().w_full().child(comment.body)));
   }
 

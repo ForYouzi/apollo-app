@@ -685,7 +685,7 @@ Sidebar on the right: swap the two children of `root`. No sidebar: set
 `"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`).
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds to 180
-and keeps the names of spaces and agents; below 190 it leaves out branches, times and helpers. On macOS,
+and keeps the names of spaces and agents; below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made

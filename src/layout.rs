@@ -912,6 +912,15 @@ impl Node {
         self.children_mut().into_iter().flatten().fold(false, |moved, c| c.uncover_tab() || moved)
     }
 
+    /// The block a stack shows in place of the active tab's terminals.
+    pub fn page(&self) -> Option<&Node> {
+        if let Kind::Stack { children, .. } = &self.kind {
+            let shown = self.active_child()?;
+            return if !shown.has_tab() && children.iter().any(Node::has_tab) { shown.visible_blocks().into_iter().next() } else { shown.page() };
+        }
+        self.children().iter().find_map(Node::page)
+    }
+
     /// The visible child of a stack.
     pub fn active_child(&self) -> Option<&Node> {
         match &self.kind {
@@ -1323,7 +1332,9 @@ mod tests {
         let center = root.find("center").unwrap().clone();
         let mut outer = Node::new("outer", Kind::Stack { children: vec![center, term("x")], active: None, header: None });
         outer.select("center", "page");
+        assert_eq!(outer.page().unwrap().id, "page");
         assert!(outer.uncover_tab());
+        assert!(outer.page().is_none());
         assert_eq!(outer.visible_blocks()[0].id, "main");
         root.select("center", "page");
         root.find_mut("main").unwrap().hidden = true;

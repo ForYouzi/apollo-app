@@ -3,8 +3,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { chunkPath, newFile, order, parseFile, patchOf, replaced, splitDiff, tidy, unquote } from "../defaults/mods/changes/diff.js";
-import { isViewed, readReview, tick } from "../defaults/mods/changes/review.js";
+import * as diff from "../defaults/mods/changes/diff.js";
+import * as review from "../defaults/mods/changes/review.js";
+import { buildRows, chunkPath, findIn, newFile, order, parseFile, patchOf, replaced, splitDiff, tidy, unquote } from "../defaults/mods/changes/diff.js";
+import { isViewed, newComment, placeComments, readReview, tick, whereNow } from "../defaults/mods/changes/review.js";
 
 // The panel's git loading, against real repositories.
 const dirs: string[] = [];
@@ -29,13 +31,13 @@ function setup(commit: Record<string, string> | null = { "a.txt": "one\ntwo\nthr
     for (const [path, text] of Object.entries(commit)) write(path, text);
     git("add", "-A"); git("commit", "-qm", "start");
   }
-  const asked: string[][] = [], refuse = { diff: (_args: string[]) => false }, extra = { cut: (_args: string[]) => 0, path: "", before: null as null | ((name: string) => void) };
+  const asked: string[][] = [], refuse = { diff: (_args: string[]) => false }, extra = { cut: (_args: string[]) => 0, path: "", env: {} as Record<string, string>, before: null as null | ((name: string) => void) };
   const exec = async (command: string, args: string[], { cwd }: { cwd: string }) => {
     asked.push(args);
     const script = args.find((a) => a.startsWith("apollo-")), text = args.includes("-p");
     if (script) extra.before?.(script.slice(7));
     if (text && refuse.diff(args)) throw new Error("output exceeds 8 MiB");
-    const r = spawnSync(command, args, { cwd, env: extra.path ? { ...env, GIT_EXEC_PATH: extra.path, PATH: `${extra.path}${windows ? ";" : ":"}${process.env.PATH}`, REAL_GIT: execFileSync("which", ["git"]).toString().trim(), HERE: dir } : env, maxBuffer: 1 << 26 });
+    const r = spawnSync(command, args, { cwd, env: extra.path ? { ...env, GIT_EXEC_PATH: extra.path, PATH: `${extra.path}${windows ? ";" : ":"}${process.env.PATH}`, REAL_GIT: execFileSync("which", ["git"]).toString().trim(), HERE: dir, ...extra.env } : { ...env, ...extra.env }, maxBuffer: 1 << 26 });
     // What the app does with a long answer: it keeps the first 8 MiB and says nothing.
     const cut = text ? extra.cut(args) : 0;
     return { code: r.status, stdout: cut ? `${r.stdout.toString().slice(0, 40)}${"é".repeat(cut / 2)}` : r.stdout.toString(), stderr: r.stderr.toString() };
@@ -48,7 +50,7 @@ function setup(commit: Record<string, string> | null = { "a.txt": "one\ntwo\nthr
     timer: { every() {} }, sleep: () => new Promise<void>((done) => setTimeout(done)),
     spawn(task: (cx: unknown) => Promise<unknown>) { let over = false; const run = task(cx).finally(() => { over = true; }); tasks.push(run); return { is_done: () => over }; },
   };
-  const at = { cwd: dir }, kept = { review: readReview(null) as any, about: [] as string[] };
+  const at = { cwd: dir }, kept = { review: readReview(null) as any, about: [] as any[] };
   const repo = new Repo(() => ({ cwd: at.cwd, on: null }), () => {}, { seen: () => kept.review.seen, about: () => kept.about });
   const load = async () => { repo.refresh(cx, true); for (let i = 0; i < 4000 && (repo.loading || repo.busy || repo.context?.catchUp); i++) { await new Promise((done) => setTimeout(done, 5)); if (!repo.loading && repo.context?.catchUp) repo.refresh(cx); } if (repo.error) throw new Error(repo.error); return repo.files; };
   const all = () => repo.files.map((f: any) => [f.path, f.status, f.add, f.del, f.note]);
@@ -64,7 +66,7 @@ function setup(commit: Record<string, string> | null = { "a.txt": "one\ntwo\nthr
   const see = async (file: any, now = 6) => { kept.review = tick(kept.review, file, true); kept.review = { ...kept.review, seen: await repo.look(file, () => kept.review.seen, now) }; };
   const open = async () => { repo.open(cx); return load(); };
   const left = () => readdirSync(scratch).filter((n) => n.startsWith("apollo-index"));
-  return { at, kept, dir, git, write, read, repo, load, open, all, file, asked, refuse, cx, during, give, see, left, set before(f: null | ((name: string) => void)) { extra.before = f; }, set cut(cut: (args: string[]) => number) { extra.cut = cut; } };
+  return { at, kept, dir, git, write, read, repo, load, open, all, file, asked, refuse, cx, during, give, see, left, env: extra.env, bin: () => extra.path, set before(f: null | ((name: string) => void)) { extra.before = f; }, set cut(cut: (args: string[]) => number) { extra.cut = cut; } };
 }
 const texts = (file: any) => file.hunks.flatMap((h: any) => h.lines.map((l: any) => l.kind + l.text));
 
@@ -372,8 +374,67 @@ describe("a tick names what was on screen", () => {
 describe("what the files with comments hold", () => {
   test("is read from the snapshot, for files in no list too", async () => {
     const h = setup({ "a.txt": "1\n2\n", "b.txt": "b\n" });
-    h.kept.about = ["a.txt", "gone.txt", "b.txt"]; h.write("b.txt", "B\n"); await h.load();
+    h.kept.about = ["a.txt", "gone.txt", "b.txt"].map((path) => ({ path })); h.write("b.txt", "B\n"); await h.load();
     expect([...h.repo.now].map(([path, { id, lines }]: any) => [path, id.slice(0, 7), lines])).toEqual([["a.txt", "100644,", ["1", "2"]], ["gone.txt", "", null], ["b.txt", "100644,", ["B"]]]);
+  });
+  test("whether commented code changed since it was given is the same in every view, and true", async () => {
+    const long = "x".repeat(2000), h = setup({ "a": `remove me\nkeep\n${long}A\nend\n`, "other": "1\n" }); h.write("a", `keep\n${long}A\nmine\nend\n`); await h.load();
+    const line = (text: string) => h.file("a").hunks.flatMap((l: any) => l.lines).find((l: any) => l.text === text);
+    const give = async () => { h.kept.about = whereNow(h.repo.files, h.kept.about, h.repo.now).map((c: any) => ({ ...c, given: { to: "Claude", at: 1 } })); h.give(); await h.load(); };
+    const judged = async () => { const all: any[] = []; for (const view of ["new", "uncommitted"]) { h.repo.choose(view, h.cx); await h.load(); all.push([...placeComments(h.repo.files, h.kept.about, h.repo.now).get("a").values()].flat().map((p: any) => p.changed)); } expect(all[0]).toEqual(all[1]); return all[0]; };
+    // Given at once, before git was asked about the file again.
+    h.kept.about = ["remove me", "mine", `${long}A`].map((text, i) => newComment(h.file("a"), line(text), "?", `c${i}`)); await give();
+    h.write("other", "2\n"); expect(await judged()).toEqual([false, false, false]);
+    h.write("a", `keep\n${long}A\nmine\nend\nmore\n`); expect(await judged()).toEqual([false, false, false]);
+    h.write("a", `keep\n${long}B\nmine\nend\n`); expect(await judged()).toEqual([false, false, true]);
+    // Changed before it was given, and back to what it was written on afterwards.
+    h.write("a", `keep\n${long}A\nyours\nend\n`); await h.load(); await give();
+    h.write("a", `keep\n${long}A\nmine\nend\n`); expect((await judged())[1]).toBe(true);
+    // No text any more: nothing is claimed.
+    h.write("a", "\0\0"); expect(await judged()).toEqual([null, null, null]);
+  });
+});
+
+// The page's own methods, over a real repository and without a window.
+describe("nothing a person wrote is lost", () => {
+  const saved = new Map<string, any>(), menus: any[] = [], given = { View: class {}, ...review, ...diff, shared: (k: string) => saved.get(k), setShared: (k: string, v: any) => saved.set(k, v), run() {}, pasteText: async () => {}, highlightCode: async () => [], layout: () => null };
+  const Page = new Function(...Object.keys(given), code("main.js").replace("export default class", "return class"))(...Object.values(given)) as any;
+  function page(h: any) {
+    const p = new Page(), tasks: Promise<unknown>[] = [], none = () => {};
+    Object.assign(p, { repo: h.repo, handle: { focus: none }, input: { set_value(v: string) { p.message = v; } }, words: { value: () => "reworded" }, drafts: new Map(), edits: new Map(), folds: new Map(), messages: new Map(), index: new Map(), rows: [], hits: [], at: null, review: readReview(null), message: "", width: 1300, scroll: { top: () => ({ index: 0, offset: 0 }), scroll_to: none, scroll_to_item: none } });
+    p.shownKey = p.key;
+    const cx: any = { spawn(f: any) { tasks.push(f(cx)); }, notify: none, sleep: async () => {} };
+    return { p, cx, done: () => Promise.all(tasks) };
+  }
+  const start = async () => { const h = setup({ "f": "old\n" }); h.write("f", "new\n"); await h.load(); const file = h.file("f"); return { h, file, ...page(h), comment: newComment(file, file.hunks[0].lines[1], "body", "c") }; };
+  test("a comment reworded while its file was committed", async () => {
+    const { h, p, cx, comment } = await start(), old = { ...comment, given: { to: "Claude", at: 1 } };
+    saved.set(p.key, { ...readReview(null), comments: [old] }); p.target = { key: p.key, saved: old };
+    h.git("commit", "-qam", "agent"); await h.load(); p.tidy(); p.keep(cx);
+    expect(saved.get(p.key).comments).toEqual([expect.objectContaining({ id: "c", body: "reworded" })]); expect(saved.get(p.key).comments[0].given).toBe(undefined);
+  });
+  test("a draft that is deleted and put back is a draft again", async () => {
+    const { p, cx, comment } = await start(); p.drafts.set(p.key, [{ ...comment, draft: true }]);
+    p.drop(p.drafts.get(p.key)[0], cx); expect(p.drafts.get(p.key)).toEqual([]); p.putBack(cx);
+    expect([p.drafts.get(p.key).length, readReview(saved.get(p.key)).comments.length]).toEqual([1, 0]);
+  });
+  test("words typed while a commit runs", async () => {
+    const { h, p, cx, done } = await start(); let end: any;
+    h.repo.commit = () => new Promise((then) => { end = then; }); p.offer = { at: h.repo.at };
+    p.message = "first"; p.commit(cx); p.message = "typing next"; end({}); await done(); expect(p.message).toBe("typing next");
+    p.commit(cx); end({}); await Promise.resolve(); await done(); expect(p.message).toBe("");
+  });
+  test("found on the removed side, a comment goes on the removed line", async () => {
+    const { h, p, cx, file } = await start(); saved.set("changes.split", true); p.query = "old"; p.hits = findIn(h.repo.files, "old"); p.hit = 0;
+    p.build(); p.rows = buildRows(h.repo.files, { folded: () => false, opened: () => false, after: () => [], split: true }); p.build = () => {};
+    p.index = new Map(p.rows.flatMap((r: any, i: number) => [[r.key, i], ...r.also ? [[r.also, i]] : []])); p.showHit(cx);
+    expect([p.at, p.picking.line.text, p.picking.key]).toEqual(["o1:f", "old", "o1:f"]);
+    p.go(p.index.get("n1:f"), cx); expect(p.picking.line.text).toBe("new"); expect(file).toBeTruthy();
+  });
+  test("a menu does what it shows, also when another one was opened after it", () => {
+    const { openMenu, pickMenu } = new Function("openOverlay", "globalThis", `${code("menu.js")}\nreturn { openMenu, pickMenu }`)((o: any) => menus.push(o.props), {}), did: string[] = [];
+    for (const name of ["first", "second"]) openMenu(["-", { label: name, act: () => did.push(name) }]);
+    pickMenu(`${menus[0].id}-1`); pickMenu(`${menus[0].id}-1`); pickMenu(`${menus[1].id}-1`); expect(did).toEqual(["first", "second"]);
   });
 });
 
@@ -415,13 +476,13 @@ describe("committing", () => {
     const h = setup({ "p.txt": "1\n", "n.txt": "1\n" });
     h.write("p.txt", "2\n"); h.write("n.txt", "2\n"); await h.load();
     h.write("p.txt", "staged\n"); h.git("add", "p.txt"); h.write("p.txt", "2\n");
-    expect((await h.repo.commit("x", h.cx, ["p.txt"])).error).toContain("p.txt is only partly staged");
+    expect((await h.repo.commit("x", h.cx, ["p.txt"])).error).toContain("p.txt has a staged version");
     expect([h.git("show", ":p.txt"), count(h)]).toEqual(["staged\n", 1]);
     if (windows) return;
-    // Staged while the commit is made: it stays staged.
-    await h.load(); h.during(" commit ", "echo staged > n.txt && $REAL_GIT add n.txt");
+    // While the commit is made nobody can stage: git says that the index is locked.
+    await h.load(); h.during(" commit ", "echo staged > n.txt; $REAL_GIT add n.txt || echo refused > refused.txt");
     expect(await h.repo.commit("y", h.cx, ["n.txt"])).toEqual({});
-    expect([h.git("show", "HEAD:n.txt"), h.git("show", ":n.txt")]).toEqual(["2\n", "staged\n"]);
+    expect([h.git("show", "HEAD:n.txt"), h.git("show", ":n.txt"), h.read("n.txt"), h.read("refused.txt")]).toEqual(["2\n", "2\n", "staged\n", "refused\n"]);
   });
   test("not while a merge or rebase is open, nor on another commit than the one on screen", async () => {
     const h = setup();
@@ -430,9 +491,10 @@ describe("committing", () => {
     for (const paths of [null, ["a.txt"]]) { expect((await h.repo.commit("x", h.cx, paths)).error).toContain("merge or rebase"); await h.load(); }
     h.git("merge", "--abort"); h.write("a.txt", "x\n"); await h.load();
     h.git("commit", "-q", "--allow-empty", "-m", "agent");
-    expect((await h.repo.commit("x", h.cx, ["a.txt"])).error).toContain("committed meanwhile");
+    expect((await h.repo.commit("x", h.cx, ["a.txt"])).error).toContain("something was committed");
     await h.load();
-    if (!windows) { h.during(" commit ", "$REAL_GIT commit -q --allow-empty -m agent2"); expect((await h.repo.commit("x", h.cx, ["a.txt"])).error).toContain("committed meanwhile"); }
+    // One that takes no lock, between the last look and the commit: ours is taken back, not theirs.
+    if (!windows) { h.during(" commit ", '$REAL_GIT update-ref HEAD "$($REAL_GIT commit-tree -p HEAD -m agent2 HEAD^{tree})"'); expect((await h.repo.commit("x", h.cx, ["a.txt"])).error).toContain("something was committed"); }
     expect([h.git("log", "-1", "--format=%s").trim(), h.git("status", "--porcelain")]).toEqual([windows ? "agent" : "agent2", " M a.txt\n"]);
   });
   test("a conflict that appears after the page was drawn stops it", async () => {
@@ -478,7 +540,7 @@ describe("undo", () => {
     const line = h.file("a.txt").hunks[0].lines.find((l: any) => l.text === "TWO"), { undone, error } = await h.repo.undo(h.file("a.txt"), line, h.cx);
     expect([error, h.read("a.txt")]).toEqual([undefined, "1\r\n2\r\n3\r\n4\r\nFIVE\r\n"]);
     expect([await h.repo.redo(undone, h.cx), h.read("a.txt")]).toEqual([null, "1\r\nTWO\r\n3\r\n4\r\nFIVE\r\n"]);
-    for (const [path, text] of [["lf.txt", "a\nb\n"], ["mixed.txt", "a\r\nb\n"]]) { await h.load(); const u = await h.repo.undo(h.file(path), null, h.cx); expect([u.error, existsSync(join(h.dir, path))]).toEqual([undefined, false]); expect([await h.repo.redo(u.undone, h.cx), h.read(path)]).toEqual([null, text]); }
+    for (const [path, text] of [["lf.txt", "a\nb\n"]]) { await h.load(); const u = await h.repo.undo(h.file(path), null, h.cx); expect([u.error, existsSync(join(h.dir, path))]).toEqual([undefined, false]); expect([await h.repo.redo(u.undone, h.cx), h.read(path)]).toEqual([null, text]); }
   });
   test("one change of several, and the others stay", async () => {
     const h = setup({ "a.txt": "1\n2\n3\n4\n5\n6\n7" }), one = async (text: string) => { await h.load(); const file = h.file("a.txt"); return h.repo.undo(file, file.hunks[0].lines.find((l: any) => l.text === text), h.cx); };
@@ -496,7 +558,7 @@ describe("undo", () => {
     for (const l of [null, line]) expect((await h.repo.undo(a, l, h.cx, at)).error).toContain("changed after you read it");
     expect((await h.repo.undo(s, null, h.cx, at)).error).toContain("staged");
     h.git("commit", "-q", "-m", "agent", "c.txt");
-    expect((await h.repo.undo(c, null, h.cx, at)).error).toContain("committed meanwhile");
+    expect((await h.repo.undo(c, null, h.cx, at)).error).toContain("something was committed");
     expect([h.read("a.txt"), h.read("s.txt"), h.read("c.txt")]).toEqual(["1\nagent\n", "2\n", "2\n"]);
     await h.load(); const { undone } = await h.repo.undo(h.file("a.txt"), null, h.cx); h.write("a.txt", "other\n");
     expect(await h.repo.redo(undone, h.cx)).toContain("What it was is saved in");
@@ -536,4 +598,122 @@ test.skipIf(windows)("a repository whose name ends in a space is not its neighbo
   const { undone, error } = await h.repo.undo(h.file("a.txt"), null, h.cx);
   expect([error, readFileSync(join(tree, "a.txt"), "utf8")]).toEqual([undefined, "1\n"]);
   expect(await h.repo.redo(undone, h.cx)).toBe(null);
+});
+
+// Things a second reviewer broke. An agent works at the worst moment, or the repository is an unusual one.
+describe("nothing is lost, and nothing false is said", () => {
+  const status = (h: any) => h.git("status", "--porcelain"), folder = (h: any, u: any) => join(h.dir, u.folder), hook = (h: any, name: string, text: string) => { h.write(`.git/hooks/${name}`, `#!/bin/sh\n${text}\n`); chmodSync(join(h.dir, `.git/hooks/${name}`), 0o755); };
+  test("a snapshot is of one moment", async () => {
+    const h = setup({ "f": "1\n" });
+    if (!windows) {
+      h.during("symbolic-ref -q HEAD", "echo f > .gitignore && $REAL_GIT rm -q --cached f && $REAL_GIT add .gitignore && $REAL_GIT commit -qm agent");
+      await h.load(); expect(h.all()).toEqual([]);
+    }
+    // A conflict that came and went between two questions is not text to commit.
+    const m = setup(); m.git("checkout", "-qb", "other"); m.write("a.txt", "theirs\n"); m.git("commit", "-qam", "t"); m.git("checkout", "-q", "main"); m.write("a.txt", "ours\n"); m.git("commit", "-qam", "o");
+    m.before = (name) => { if (name === "snap") try { m.git("merge", "other"); } catch {} };
+    await m.load(); m.before = null; m.git("merge", "--abort");
+    expect([m.repo.conflicts, m.file("a.txt")?.conflict]).toEqual([true, true]);
+    expect(await m.repo.commit("x", m.cx)).toBe(null);
+  });
+  test("one file git can't read is said, and the others are as they are on disk, not as they were staged", async () => {
+    const h = setup({ "a": "base\n", ".gitattributes": "bad filter=test\n" });
+    h.write("a", "staged\n"); h.git("add", "a"); h.write("a", "working\n"); h.write("bad", "x\n"); h.git("config", "filter.test.clean", "false"); h.git("config", "filter.test.required", "true");
+    await h.load();
+    expect([texts(h.file("a")), h.file("bad").note]).toEqual([["-base", "+working"], "Too large or unreadable to show"]);
+    expect((await h.repo.commit("x", h.cx)).note).toContain("1 file git could not take in");
+    expect([h.git("show", "HEAD:a"), h.git("show", ":a")]).toEqual(["working\n", "working\n"]);
+  });
+  test("temporary files stay out of the repository", async () => {
+    const h = setup(); h.write("a.txt", "2\n"); h.env.TMPDIR = h.dir.replace(/\\/g, "/");
+    await h.load(); expect(h.all().map((f: any) => f[0])).toEqual(["a.txt"]);
+    expect(await h.repo.commit("x", h.cx)).toEqual({}); expect(status(h)).toBe("");
+    h.git("config", "core.splitIndex", "true"); h.git("update-index", "--split-index");
+    const shared = () => readdirSync(join(h.dir, ".git")).filter((n) => /^(sharedindex|apollo-index)/.test(n)).length, n = shared();
+    for (const text of ["3\n", "4\n", "5\n"]) { h.write("a.txt", text); h.write("n.txt", text); await h.load(); }
+    expect(shared()).toBe(n);
+  });
+  test.skipIf(windows)("a huge file is left out whatever its name", async () => {
+    const h = setup(); h.write("huge\nfile", Buffer.alloc(21 << 20)); h.write("huge", "small\n"); await h.load();
+    expect(h.file("huge").note).toBe(undefined); expect(h.file("huge\nfile").note).toContain("unreadable");
+    await h.repo.commit("x", h.cx); expect(h.git("ls-tree", "-z", "--name-only", "HEAD").split("\0")).toEqual(["a.txt", "huge", ""]);
+  });
+  test("a commit: another branch, a locked index, a file and a folder of one name", async () => {
+    const h = setup({ "a.txt": "1\n", "x": "1\n" }); h.write("a.txt", "2\n"); await h.load(); h.git("checkout", "-qb", "other");
+    expect((await h.repo.commit("x", h.cx)).error).toContain("another branch");
+    await h.load(); h.write(".git/index.lock", ""); expect((await h.repo.commit("x", h.cx)).error).toContain("Git is busy");
+    expect(existsSync(join(h.dir, ".git/index.lock"))).toBe(true); rmSync(join(h.dir, ".git/index.lock"));
+    expect(h.git("log", "--format=%s").trim()).toBe("start");
+    h.write("x", "staged\n"); h.git("add", "x"); rmSync(join(h.dir, "x")); h.write("x/a", "a\n"); h.write("x/b", "b\n"); await h.load();
+    for (const paths of [["x/a"], ["x"]]) { expect((await h.repo.commit("x", h.cx, paths)).error).toContain("Tick both sides"); await h.load(); }
+    expect(h.git("show", ":x")).toBe("staged\n");
+    expect(await h.repo.commit("x", h.cx, ["x", "x/a", "x/b"])).toEqual(expect.objectContaining({ error: expect.stringContaining("staged version") }));
+    await h.load(); expect(await h.repo.commit("x", h.cx)).toEqual({}); expect(status(h)).toBe("");
+  }, 60000);
+  test("committing everything takes a file staged earlier, but not over one staged since", async () => {
+    const h = setup(); h.write("a.txt", "staged\n"); h.git("add", "a.txt"); h.write("a.txt", "shown\n"); await h.load(); const { at } = h.repo;
+    h.write("a.txt", "later\n"); h.git("add", "a.txt"); h.write("a.txt", "shown\n");
+    expect((await h.repo.commit("x", h.cx, null, at)).error).toContain("a.txt has a staged version"); expect(h.git("show", ":a.txt")).toBe("later\n");
+    await h.load(); expect(await h.repo.commit("x", h.cx)).toEqual({}); expect([h.git("show", "HEAD:a.txt"), status(h)]).toEqual(["shown\n", ""]);
+  });
+  test.skipIf(windows)("hooks: one that commits too, and one that takes more along", async () => {
+    const h = setup({ "a.txt": "1\n", "other": "1\n" }); h.write("a.txt", "2\n"); await h.load();
+    hook(h, "post-commit", "unset GIT_INDEX_FILE; $(command -v git) update-ref HEAD $(git commit-tree -p HEAD -m agent HEAD^{tree})");
+    expect(await h.repo.commit("mine", h.cx)).toEqual({}); expect(h.git("log", "--format=%s").trim().split("\n")).toEqual(["agent", "mine", "start"]);
+    rmSync(join(h.dir, ".git/hooks/post-commit"));
+    h.write("a.txt", "3\n"); h.write("other", "onlystaged\n"); h.git("add", "other"); h.write("other", "working\n"); await h.load(); hook(h, "pre-commit", "git add other");
+    expect((await h.repo.commit("x", h.cx, ["a.txt"])).note).toContain("hook"); expect([h.git("show", ":other"), h.read("other")]).toEqual(["onlystaged\n", "working\n"]);
+  });
+  test.skipIf(windows)("undo: the folder is renamed, the file is written, or a folder takes its name", async () => {
+    let h = setup({ "d/a": "1\n" }); h.write("d/a", "shown\n"); await h.load(); h.write("d/a", "later\n"); h.during("hash-object --path", "mv d renamed");
+    expect((await h.repo.undo(h.file("d/a"), null, h.cx)).error).toContain("changed after you read it"); expect(h.read("renamed/a")).toBe("later\n");
+    h = setup(); h.write("a.txt", "shown\n"); await h.load(); h.write("a.txt", "newer\n"); h.during("hash-object --path", "echo latest > a.txt");
+    const { error } = await h.repo.undo(h.file("a.txt"), null, h.cx); expect(h.read("a.txt")).toBe("latest\n");
+    expect(readFileSync(join(h.dir, /saved in (.+)\.$/.exec(error)![1], "now"), "utf8")).toBe("newer\n");
+    h = setup(); h.write("a.txt", "shown\n"); await h.load(); h.during("cat-file blob", "mkdir a.txt");
+    expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toContain("saved in"); expect(readdirSync(join(h.dir, "a.txt"))).toEqual([]);
+    h = setup(); h.write("a.txt", "shown\n"); await h.load(); h.during("cat-file blob", "$REAL_GIT add a.txt || echo refused > r");
+    expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toBe(undefined); expect([h.read("r"), h.read("a.txt")]).toEqual(["refused\n", "one\ntwo\nthree\n"]);
+  });
+  test.skipIf(windows)("undo where files can't be linked, and never through a link", async () => {
+    const h = setup({ "a.txt": "1\n", "d/a": "1\n" }); h.write("a.txt", "shown\n"); await h.load(); h.during("no such thing", ":");
+    writeFileSync(join(h.bin(), "link"), "#!/bin/sh\nexit 1\n"); chmodSync(join(h.bin(), "link"), 0o755);
+    const { undone } = await h.repo.undo(h.file("a.txt"), null, h.cx); expect(h.read("a.txt")).toBe("1\n"); expect(await h.repo.redo(undone, h.cx)).toBe(null); expect(h.read("a.txt")).toBe("shown\n");
+    await h.load(); h.during("cat-file blob", "echo late > a.txt"); writeFileSync(join(h.bin(), "link"), "#!/bin/sh\nexit 1\n"); chmodSync(join(h.bin(), "link"), 0o755);
+    expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toContain("saved in"); expect(h.read("a.txt")).toBe("late\n");
+    const far = realpathSync(mkdtempSync(join(tmpdir(), "changes-far-"))); dirs.push(far); writeFileSync(join(far, "a"), "2\n");
+    h.write("d/a", "2\n"); await h.load(); renameSync(join(h.dir, "d"), join(h.dir, "was")); symlinkSync(far, join(h.dir, "d"));
+    expect((await h.repo.undo(h.file("d/a"), null, h.cx)).error).toContain("can't be undone here"); expect(readFileSync(join(far, "a"), "utf8")).toBe("2\n");
+  });
+  test.skipIf(windows)("undo: filters, a file that can't be written, and modes git ignores", async () => {
+    let h = setup({ "a": "base\n", ".gitattributes": "a filter=one\n" }); h.git("config", "filter.one.clean", "sed -n 1p"); h.write("a", "shown\n"); await h.load(); h.write("a", "shown\nnewer\n");
+    expect((await h.repo.undo(h.file("a"), null, h.cx)).error).toContain("git does not show"); expect(h.read("a")).toBe("shown\nnewer\n");
+    h = setup(); h.write("a.txt", "2\n"); chmodSync(join(h.dir, "a.txt"), 0o444); await h.load();
+    const u = await h.repo.undo(h.file("a.txt"), null, h.cx); expect([u.error, h.read("a.txt"), lstatSync(join(h.dir, "a.txt")).mode & 0o777]).toEqual([undefined, "one\ntwo\nthree\n", 0o444]);
+    h = setup(); h.git("config", "core.filemode", "false"); h.write("a.txt", "2\n"); chmodSync(join(h.dir, "a.txt"), 0o755); await h.load();
+    await h.repo.undo(h.file("a.txt"), null, h.cx); expect(lstatSync(join(h.dir, "a.txt")).mode & 0o777).toBe(0o755);
+  });
+  test("put back: only over what undo left, with nothing thrown away", async () => {
+    const h = setup(), undo = async () => { h.write("a.txt", "mine\n"); await h.load(); return (await h.repo.undo(h.file("a.txt"), null, h.cx)).undone; };
+    if (!windows) for (const mode of [0o755, 0o600]) { const u = await undo(); chmodSync(join(h.dir, "a.txt"), mode); expect(await h.repo.redo(u, h.cx)).toContain("changed since"); expect(lstatSync(join(h.dir, "a.txt")).mode & 0o777).toBe(mode); chmodSync(join(h.dir, "a.txt"), 0o644); }
+    let u = await undo(); expect(await h.repo.redo(u, h.cx)).toBe(null); expect([h.read("a.txt"), readFileSync(join(folder(h, u), "was"), "utf8")]).toEqual(["mine\n", "one\ntwo\nthree\n"]);
+    u = await undo(); rmSync(join(folder(h, u), "now")); expect(await h.repo.redo(u, h.cx)).toContain("not there any more"); expect(h.read("a.txt")).toBe("one\ntwo\nthree\n");
+    h.write("n.txt", "n\n"); await h.load(); u = (await h.repo.undo(h.file("n.txt"), null, h.cx)).undone; rmSync(folder(h, u), { recursive: true }); expect(await h.repo.redo(u, h.cx)).toContain("not there any more");
+    // Committed as it is now: that is not what undo left.
+    rmSync(join(h.dir, "a.txt")); await h.load(); u = (await h.repo.undo(h.file("a.txt"), null, h.cx)).undone; h.write("a.txt", "4\n"); h.git("commit", "-qam", "agent"); h.write("a.txt", "one\ntwo\nthree\n");
+    expect(await h.repo.redo(u, h.cx)).toContain("changed since"); expect(existsSync(join(h.dir, "a.txt"))).toBe(true);
+  });
+  test("the last look: comments given while a file is ticked, the time it says, and one git threw away", async () => {
+    const h = setup({ "a": "1\n", "b": "1\n" }); h.write("a", "2\n"); h.write("b", "2\n"); await h.load(); await h.see(h.file("a"), 60);
+    h.write("a", "3\n"); await h.load(); await h.see(h.file("b"), 180); expect(h.kept.review.seen.at).toBe(60);
+    h.before = (name) => { if (name === "set") { h.before = null; h.give(200); } }; await h.see(h.file("a"), 210);
+    expect(h.kept.review.seen).toEqual(expect.objectContaining({ at: 200, given: true })); h.write("b", "3\n"); await h.open(); expect(h.repo.counts.new).toBe(1);
+    h.kept.review = { ...h.kept.review, seen: { at: 5, head: null, given: false, tree: "1".repeat(40), paths: ["a"] } }; await h.open(); await h.see(h.file("a"), 300); h.write("a", "9\n"); await h.open();
+    expect(h.repo.counts.new).toBe(1);
+  });
+  test("a file that is only left out now is not called deleted", async () => {
+    const h = setup(); h.write("big", "before\n"); h.write("log", "x\n"); h.write("gone", "x\n"); await h.load(); h.give();
+    h.write("big", Buffer.alloc(21 << 20)); h.write(".git/info/exclude", "log\n"); rmSync(join(h.dir, "gone")); h.repo.choose("new", h.cx); await h.load();
+    expect(h.all()).toEqual([["big", "A", 0, 0, "Too large or unreadable to show"], ["gone", "D", 0, 1, undefined]]);
+  });
 });

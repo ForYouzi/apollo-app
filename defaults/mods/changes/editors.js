@@ -17,6 +17,9 @@ const EDITORS = [
 
 const quote = (text) => `'${text.replace(/'/g, "'\\''")}'`;
 
+// The one $VISUAL or $EDITOR names: a path, maybe in quotes, maybe with options after it.
+const theirs = (text) => { const own = /^\s*(?:"([^"]+)"|(\S+))/.exec(text ?? ""); return EDITORS.find((e) => e.bin === (own?.[1] ?? own?.[2])?.split(/[\\/]/).pop().replace(/\.(exe|cmd|bat)$/i, "").toLowerCase())?.name; };
+
 // Which are there: [{ name, path, at, term }]. `on`: that machine, where only those in a terminal can open.
 export async function installed(platform, on) {
   const found = new Map();
@@ -26,14 +29,15 @@ export async function installed(platform, on) {
       const r = await exec("where", [e.bin]).catch(() => null), path = r?.code === 0 ? r.stdout.split(/\r?\n/).find((l) => /\.(exe|cmd|bat)$/i.test(l)) : null;
       if (path) found.set(e.name, path);
     }));
+    const r = await exec("cmd", ["/d", "/c", "echo %VISUAL%& echo %EDITOR%"]).catch(() => null);
+    first = theirs((r?.stdout ?? "").split(/\r?\n/).find((l) => l.trim() && !/^%\w+%/.test(l)));
   } else {
     // The person's own shell knows their PATH; an app started from the Dock does not.
     const asked = EDITORS.filter((e) => !e.only && (!on || e.term)).map((e) => e.bin).join(" ");
     const r = await exec("sh", ["-c", `"\${SHELL:-sh}" -lc ${quote(`for e in ${asked}; do command -v "$e" >/dev/null 2>&1 && printf '\\n@%s %s' "$e" "$(command -v "$e")"; done; printf '\\n=%s\\n' "\${VISUAL:-$EDITOR}"`)} 2>/dev/null </dev/null`], { on }).catch(() => null);
     for (const [, bin, path] of (r?.stdout ?? "").matchAll(/^@(\S+) (\/.+)$/gm)) found.set(EDITORS.find((e) => e.bin === bin)?.name, path);
     // The one the person set as theirs comes first.
-    const own = /^=(\S+)/m.exec(r?.stdout ?? "")?.[1]?.split("/").pop();
-    first = EDITORS.find((e) => e.bin === own)?.name;
+    first = theirs(/^=(.+)/m.exec(r?.stdout ?? "")?.[1]);
     if (platform === "macos" && !on) {
       const apps = EDITORS.filter((e) => e.app && !found.has(e.name));
       const l = await exec("sh", ["-c", apps.map((e) => `for d in /Applications "$HOME/Applications"; do [ -x "$d/${e.app}" ] && printf '@%s\\t%s\\n' ${quote(e.name)} "$d/${e.app}"; done`).concat("true").join("; ")]).catch(() => null);

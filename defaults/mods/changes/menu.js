@@ -4,29 +4,32 @@ import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, openOverlay, props, run, theme } from "herdr";
 
-const shared = globalThis[Symbol.for("apollo.changes.menu")] ??= { items: [] };
+// The last few menus by number, so that a popup never picks from one opened after it.
+const shared = globalThis[Symbol.for("apollo.changes.menus")] ??= { last: 0, menus: new Map() };
 const ROW = 29, RULE = 9;
 
 // `items`: { label, hint?, act(cx) } or "-".
 export function openMenu(items) {
-  shared.items = items;
-  openOverlay({ mod: "changes", kind: "popup", width: 270, height: 10 + items.reduce((h, i) => h + (i === "-" ? RULE : ROW), 0), props: { menu: items.map((i) => i.label ?? i) } });
+  const id = ++shared.last;
+  shared.menus.set(id, items); shared.menus.delete(id - 5);
+  openOverlay({ mod: "changes", kind: "popup", width: 270, height: 10 + items.reduce((h, i) => h + (i === "-" ? RULE : ROW), 0), props: { menu: items.map((i) => i.label ?? i), id } });
 }
 
-export function pickMenu(at, cx) {
-  const item = shared.items[at];
-  shared.items = [];
+// `picked`: "menu-item".
+export function pickMenu(picked, cx) {
+  const [id, at] = picked.split("-").map(Number), item = shared.menus.get(id)?.[at];
+  shared.menus.delete(id);
   item?.act?.(cx);
 }
 
 export function menuInit(view, cx) {
-  view.items = shared.items; view.at = view.items.findIndex((i) => i !== "-");
+  view.items = shared.menus.get(props()?.id) ?? []; view.at = view.items.findIndex((i) => i !== "-");
   view.handle = cx.focus_handle(); view.handle.focus();
 }
 
 export function menuRender(view) {
   const t = theme(), { items } = view, close = () => closeOverlay(props()?.overlay);
-  const pick = (i) => { close(); run(`changes.pick-${i}`); };
+  const pick = (i) => { close(); run(`changes.pick-${props()?.id}-${i}`); };
   const step = (by) => { do view.at = (view.at + by + items.length) % items.length; while (items[view.at] === "-"); };
   return v_flex().id("changes-menu").track_focus(view.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).text_color(t.foreground)
     .on_key_down((e, cx) => {

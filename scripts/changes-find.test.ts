@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildRows, changeOf, findIn, overlay, parseDiff, patchOf } from "../defaults/mods/changes/diff.js";
+import { buildRows, changeOf, findIn, overlay, parseDiff, patchOf, rangesOf } from "../defaults/mods/changes/diff.js";
 import { newComment, placeComments } from "../defaults/mods/changes/review.js";
 import { contrast, over, paint } from "../defaults/mods/changes/paint.js";
 
@@ -15,12 +15,21 @@ test("every place a text stands in is a result; a capital makes it exact", () =>
   expect(overlay([[0, 6, { color: "a" }]], [[4, 8]], { background: "b" })).toEqual([[0, 4, { color: "a" }], [4, 6, { color: "a", background: "b" }], [6, 8, { background: "b" }]]);
 });
 
+test("a letter that gets longer when lowered hides nothing after it, and a line full of results is quick", () => {
+  expect(findIn([file(" İ needle\n")], "needle").map((h) => h.at)).toEqual([2]);
+  const long = "a".repeat(10000), from = performance.now();
+  expect(overlay([[0, 5, { color: "a" }]], rangesOf(long, "a"), { background: "b" })).toHaveLength(10000);
+  expect(performance.now() - from).toBeLessThan(60);
+});
+
 test("one change is all its lines, and its patch has only those", () => {
   const a = file(" a\n-b\n-c\n+B\n d\n+e\n f\n"), b = a.hunks[0].lines[2];
   expect(changeOf(a, b).map((l: any) => l.kind + l.text)).toEqual(["-b", "-c", "+B"]);
   expect(changeOf(a, a.hunks[0].lines[0])).toEqual([]);
   expect(patchOf(a, b)!.split("\n").slice(3)).toEqual(["@@ -10,6 +10,5 @@", " a", "-b", "-c", "+B", " d", " e", " f", ""]);
-  expect(patchOf(file(" a\n-\ufffd\n+b\n"), file(" a\n-b\n").hunks[0].lines[1])).toBe(null);
+  // A character git could not read would come back as another one.
+  const odd = file(" a\n-\ufffd\n+b\n");
+  expect(patchOf(odd, odd.hunks[0].lines[1])).toBe(null);
 });
 
 test("side by side pairs what was removed with what was added, and finds both by name", () => {

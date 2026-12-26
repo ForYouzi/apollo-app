@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { newFile, parseDiff } from "../defaults/mods/changes/diff.js";
-import { agentsFor, isViewed, lineId, message, newComment, placeComments, whereNow, prune, readReview, reviewKey, wasViewed } from "../defaults/mods/changes/review.js";
+import { agentsFor, follow, isViewed, lineId, message, newComment, placeComments, whereNow, prune, readReview, reviewKey, wasViewed } from "../defaults/mods/changes/review.js";
 
 const diff = (body: string, start = 10) => parseDiff(`diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -${start},9 +${start},9 @@\n${body}`)[0];
 const lines = (file: any) => file.hunks.flatMap((h: any) => h.lines);
@@ -60,19 +60,36 @@ describe("comments stay on their line", () => {
     const edited = diff(" a\n-old\n+new\n }\n+y\n }\n");
     expect([...place([edited], [comment]).values()].flat()[0]).toMatchObject({ changed: true, hidden: false });
   });
-  test("the file's own text decides, whatever is on screen", () => {
-    const comment = { ...newComment(file, at(file, "x"), "?", "c"), given: { to: "Claude", at: 1, id: "100644,aa" } }, one = (files: any[], now: any) => [...placeComments(files, [comment], new Map([["a.rs", now]])).get("a.rs")!.values()].flat()[0] as any;
-    const text = [...Array(9).fill(""), "a", "new", "}", "x", "}"], other = diff(" q\n+r\n s\n", 200);
-    // Not in this view at all, and the same content as when it was given.
-    expect(one([], { id: "100644,aa", lines: text })).toMatchObject({ changed: false });
-    // Somewhere else in the file changed; the line only moved.
-    expect(one([other], { id: "100644,bb", lines: ["added", ...text] })).toMatchObject({ changed: false, hidden: true, at: 14 });
-    // Only its indentation changed: that is a change.
-    expect(one([], { id: "100644,bb", lines: text.map((t) => t === "x" ? "  x" : t) })).toMatchObject({ changed: true });
-    // The file is gone.
-    expect(one([], { id: "", lines: null })).toMatchObject({ changed: true });
-    // Too large to read: nothing is claimed.
-    expect(one([], { id: "100644,bb", lines: null })).toMatchObject({ changed: false });
+  // As git's `diff -U0` of the two contents says it: [start, count, start, count] of each change.
+  const id = "100644,aa", known = { ...file, id }, on = (text: string) => newComment(known, at(known, text), "?", "c");
+  const judged = (comment: any, moves: any, more: any = {}) => [...placeComments(more.files ?? [], [{ ...comment, given: { to: "Claude", at: 1 } }], new Map([["a.rs", { id: "100644,bb", lines: null, moves: new Map([[id, moves]]), ...more.now }]])).get("a.rs")!.values()].flat()[0] as any;
+  test("git says whether the code a comment was given on changed, the same in every view", () => {
+    for (const files of [[], [known], [diff(" q\n+r\n s\n", 200)]]) {
+      expect(judged(on("x"), [[1, 0, 2, 3]], { files })).toMatchObject({ changed: false, at: 16 });
+      expect(judged(on("x"), [[13, 1, 13, 1]], { files })).toMatchObject({ changed: true });
+      expect(judged(on("x"), [[12, 1, 12, 2], [14, 1, 15, 1]], { files })).toMatchObject({ changed: false, at: 14 });
+      // A removed line: something came in its place, or the code around it was left alone.
+      expect(judged(on("old"), [[40, 0, 41, 1]], { files })).toMatchObject({ changed: false });
+      expect(judged(on("old"), [[11, 1, 11, 2]], { files })).toMatchObject({ changed: true });
+    }
+    // The very same content; a file that is gone; and one git has no lines for: then nothing is claimed.
+    expect(judged(on("x"), null, { now: { id } }).changed).toBe(false);
+    expect(judged(on("x"), null, { now: { id: "" } }).changed).toBe(true);
+    expect(judged(on("x"), null).changed).toBe(null);
+    expect(judged({ ...on("x"), spot: undefined }, null, { now: { id: "100644,bb", lines: Array(14).fill("x") } }).changed).toBe(null);
+  });
+  test("a line removed for good keeps the place it was at", () => {
+    const only = { ...diff(" a\n-old\n b\n"), id }, comment = newComment(only, at(only, "old"), "?", "c");
+    expect(comment.spot).toEqual({ id, from: 11, to: 10 });
+    expect([follow(comment.spot, [[10, 0, 11, 1]]).touched, follow(comment.spot, [[10, 2, 10, 2]]).touched, follow(comment.spot, [[3, 1, 3, 4]])]).toEqual([true, true, { from: 14, to: 13, touched: false }]);
+    const top = { ...diff("-old\n b\n", 1), id }; expect(newComment(top, at(top, "old"), "?", "c").spot).toEqual({ id, from: 1, to: 0 });
+  });
+  test("one given is judged from then on by the content it was given on", () => {
+    const comment = on("new"), now = new Map([["a.rs", { id: "100644,bb", lines: null, moves: new Map([[id, [[2, 0, 3, 1]]]]) }]]);
+    expect(whereNow([known], [comment], now as any)[0]).toMatchObject({ line: 12, changed: false, spot: { id: "100644,bb", from: 12, to: 12 } });
+    // Written on what is on screen, before the next scan; and on something nobody can find any more.
+    expect(whereNow([known], [comment], new Map())[0].spot).toEqual(comment.spot);
+    expect(whereNow([known], [comment], new Map([["a.rs", { id: "100644,bb", lines: null, moves: new Map([[id, null]]) }]]) as any)[0].spot).toBe(undefined);
   });
   test("a long line that changed only near its end has changed", () => {
     const long = (end: string) => diff(` a\n+${"x".repeat(600)}${end}\n c\n`), before = long("old");

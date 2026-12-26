@@ -143,7 +143,7 @@ mod look {
         repo
     }
 
-    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host, runtime: Rc<ShellRuntime>, root: Entity<herdr_shell::ShellRoot>, menu: Vec<String> }
+    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host, runtime: Rc<ShellRuntime>, root: Entity<herdr_shell::ShellRoot>, menu: Vec<String>, menu_id: f64 }
     impl Panel {
         fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
             let mods = repo.parent().unwrap().join("app");
@@ -164,7 +164,7 @@ mod look {
             });
             cx.update(|cx| cx.text_system().add_fonts(["Geist.ttf", "JetBrainsMono-Variable.ttf"].map(|name| std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts").join(name)).unwrap().into()).to_vec())).unwrap();
             let (module, host) = herdr(repo, light, props);
-            herdr_shell::policy::set_default(Policy::new().with_host_module(module).unwrap());
+            herdr_shell::policy::set_default(Policy::new().with_capabilities(herdr_shell::Capabilities::new().clipboard_write(true)).with_host_module(module).unwrap());
             let runtime = ShellRuntime::new_isolated().unwrap();
             let mut shown = None;
             let window = cx.open_window(size(px(width), px(height)), |window, cx| {
@@ -172,7 +172,7 @@ mod look {
                 shown = Some(root.clone());
                 cx.new(|_| Rooted(root, light))
             }).unwrap().into();
-            let mut panel = Self { cx, window, host, runtime, root: shown.unwrap(), menu: Vec::new() };
+            let mut panel = Self { cx, window, host, runtime, root: shown.unwrap(), menu: Vec::new(), menu_id: 0. };
             panel.settle();
             panel
         }
@@ -230,7 +230,7 @@ mod look {
             image.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
         }
         fn tell(&mut self, command: &str) { self.host.commands.try_send(command.into()).unwrap(); self.settle(); }
-        fn pick(&mut self, label: &str) { let i = self.menu.iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} is not in {:?}", self.menu)); self.tell(&format!("pick-{i}")); }
+        fn pick(&mut self, label: &str) { let i = self.menu.iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} is not in {:?}", self.menu)); self.tell(&format!("pick-{}-{i}", self.menu_id)); }
         /// Right-click a row, and draw the menu it opens.
         fn right(&mut self, x: f32, y: f32, name: &str) {
             let position = point(px(x), px(y));
@@ -239,6 +239,7 @@ mod look {
             self.settle();
             let spec = self.host.opened.borrow_mut().pop().expect("a menu opens");
             self.menu = spec["props"]["menu"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_owned()).collect();
+            self.menu_id = spec["props"]["id"].as_f64().unwrap();
             let before = self.host.props.replace(spec["props"].clone());
             let mods = std::env::temp_dir().canonicalize().unwrap().join(format!("apollo-changes-look-{}/app/mods/changes", std::process::id()));
             let (runtime, height) = (self.runtime.clone(), spec["height"].as_f64().unwrap() as f32);
@@ -251,6 +252,12 @@ mod look {
                 image.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
             }
             self.cx.update_window(menu, |_, window, _| window.remove_window()).unwrap();
+        }
+        /// What the page says outside its scroll.
+        fn says(&mut self, texts: &[&str]) {
+            let root = self.root.clone();
+            let tree = self.cx.update(|cx| { let view: Entity<herdr_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap(); view.read(cx).snapshot().unwrap().debug_tree() });
+            for text in texts { assert!(tree.contains(text), "{text}: {tree}"); }
         }
         fn review(&self) -> Value { self.host.shared.borrow().iter().find(|(key, _)| key.starts_with("changes.review")).map(|(_, v)| v.clone()).unwrap_or(Value::Null) }
     }
@@ -293,6 +300,11 @@ mod look {
         assert!(selected.contains("region.tax_rate();\n    // Discounts"), "a drag selects code across lines, without numbers or signs: {selected:?}");
         assert_eq!(panel.review()["comments"].as_array().unwrap().len(), 1);
         panel.picture("commented");
+        // The menu copies all that is selected, in reading order.
+        panel.right(150., 372., "menu-selection");
+        panel.pick("Copy");
+        let copied = panel.cx.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text()).unwrap_or_default();
+        assert_eq!(copied, selected);
         panel.keys("cmd-enter");
         assert_eq!(panel.host.pasted.borrow().len(), 1, "given once: {:?}", panel.host.runs.borrow());
         assert!(panel.host.pasted.borrow()[0].contains("> ") && panel.host.pasted.borrow()[0].ends_with("why?\nok"));
@@ -418,17 +430,21 @@ mod look {
         let found = panel.review()["comments"].as_array().unwrap().last().unwrap().clone();
         assert_eq!((&found["path"], &found["line"], &found["side"]), (&json!("web/cart.ts"), &json!(2.), &json!("n")), "Find leaves the cursor on what it found");
         panel.keys("s");
+        assert_eq!(panel.host.shared.borrow().get("changes.split"), Some(&json!(true)));
         panel.picture("split");
         panel.keys("s");
+        assert_eq!(panel.host.shared.borrow().get("changes.split"), Some(&json!(false)));
         // The agent answers: what it did since is there by itself.
         panel.keys("cmd-enter");
         std::fs::write(&total, text.replace("price + tax\n", "(price + tax).round()\n")).unwrap();
         git(&repo, &["checkout", "-qb", "work"]);
         panel.tell("open");
         panel.picture("new");
+        panel.says(&["New since", "0/1 viewed", "Uncommitted"]);
         git(&repo, &["commit", "-qam", "agent"]);
         panel.tell("open");
         panel.picture("new-committed");
+        panel.says(&["New since", "0/1 viewed", "Whole branch"]);
 
         // A long diff: every line changed, half of them wrapping.
         let long = dir.join("long");
