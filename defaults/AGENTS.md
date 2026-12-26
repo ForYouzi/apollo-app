@@ -200,17 +200,22 @@ the highlighted line shows where it will land.
 Each file is one whole window. `layout.switch` (`ctrl-shift-l`, `cmd-shift-l` on macOS) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. The default is `main` ("Apollo"). Its active tab joins
-the terminal surface, with Files and Changes beside the panes when open.
+the terminal surface, with Files beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
-`sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files or
-Changes panel per space. The welcome sets which panels are available in
-shared `"workspace.panels"`. The Changes panel (`changes` mod) shows every uncommitted
-change of the focused repository in one scroll. The person can comment on lines and give the
-comments to an agent whose folder is in that repository, on the same machine: they arrive as one
-paste in its input ("Please address these review comments on the uncommitted changes:", then
-`file:line`, the quoted line and the comment), and the person presses Enter.
-`tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository wide; `changes.next` and `changes.previous` go to another file. Comments
-and viewed marks are kept per machine and repository in `shared()`.
+`sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
+per space. The welcome sets which of Files and Changes have a button in
+shared `"workspace.panels"`. The Changes page (`changes` mod) takes the terminals' place: it is
+beside the tab block in the stack `center`, and its button, Esc and any command of a person that
+goes to a pane show the terminals again. It shows the repository it was opened on in one scroll:
+uncommitted work, what is new since comments were given or files ticked, or the whole branch. The
+person can comment on lines and give the comments to an agent whose folder is in that repository, on
+the same machine: they arrive as one paste in its input ("Please address these review comments on the
+changes in this repository:", then `file:line`, the quoted line and the comment), and the person
+presses Enter. It can also undo a change, open a file in an editor, and commit only ticked files.
+`changes.next`, `changes.previous` and `changes.find` work while it is open. In your own layout, put
+`{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
+panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
+tab. Comments and viewed marks are kept per machine and repository in `shared()`.
 `sheet-pane` draws pane headers. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
@@ -292,6 +297,10 @@ A layout is a tree of nodes. Four types:
 - `row` / `column`: children side by side / stacked.
 - `stack`: shows one child (`"active": "<child id>"`), with an optional
   `"header"` (a mod that draws tabs, or `"tabs"` for a plain built-in strip).
+  With the tab block as one child, the others are pages in the terminals' place:
+  when a person goes to a tab, space, pane or agent, or makes one, the tab block
+  shows again, and close keys close the page, not the terminal behind it. A
+  script's commands leave the page open.
 
 Properties any node can have:
 - `id` (unique; commands use it), `size`: `{ "px": 240 }` or `{ "weight": 2 }`
@@ -1425,6 +1434,7 @@ makes Enter only emit `submit`; Shift+Enter starts one, and its `submit` event h
 selected and copied, and has colored parts: `runs` are `[start, end, { color, background, underline }]`
 in UTF-16 offsets, in order and apart. It works in a lazy list's rows; pass the row's index as
 `order`, so a selection over several rows is copied from top to bottom.
+In an event handler, the global `window.selected_text()` gives the selected text (not the `window()` from `herdr`).
 Text: `TextView.markdown(id, text)` renders Markdown.
 `.raw_html(false)` shows embedded HTML tags and blocks as literal text.
 Markdown autolinks stay clickable. With

@@ -53,6 +53,13 @@ describe("comments stay on their line", () => {
     expect([...place([{ ...open, full: ["", ...open.full] }], [hidden]).keys()]).toEqual(["n401"]);
     expect([...place([{ ...open, full: open.full.map(() => "") }], [hidden]).values()][0][0].changed).toBe(true);
   });
+  test("nor one on code that a later diff no longer shows", () => {
+    const comment = newComment(file, at(file, "x"), "?", "c"), later = diff(" q\n+r\n s\n", 200);
+    expect([...place([later], [comment]).values()].flat()[0]).toMatchObject({ changed: false, unknown: true });
+    // Shown, and different: that is a change.
+    const edited = diff(" a\n-old\n+new\n }\n+y\n }\n");
+    expect([...place([edited], [comment]).values()].flat()[0]).toMatchObject({ changed: true, unknown: false });
+  });
   test("a long line that changed only near its end has changed", () => {
     const long = (end: string) => diff(` a\n+${"x".repeat(600)}${end}\n c\n`), before = long("old");
     expect([...place([long("new")], [newComment(before, lines(before)[1], "?", "c")]).values()][0][0].changed).toBe(true);
@@ -80,7 +87,7 @@ describe("comments stay on their line", () => {
     const visible = diff(" a\n+return;\n b\n"), gone = diff(" x\n+y\n return;\n z\n");
     // The end of a hunk is not something two lines have in common.
     const end = diff(" a\n+x\n }\n"), other = diff(" p\n+q\n }\n", 50);
-    expect(whereNow([other], [newComment(end, lines(end)[2], "?", "e")])[0]).toMatchObject({ line: 12, changed: true });
+    expect(whereNow([other], [newComment(end, lines(end)[2], "?", "e")])[0]).toMatchObject({ line: 12, changed: false });
     expect(whereNow([gone], [newComment(visible, lines(visible)[1], "?", "v")])[0]).toMatchObject({ line: 11, changed: true });
   });
   test("one without lines, or gone from the changes, is still listed", () => {

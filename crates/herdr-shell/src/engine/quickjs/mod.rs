@@ -7012,6 +7012,7 @@ globalThis.__gpui = (() => {
     // for the same reason: the keymap is `App`'s.
     dispatch_action: (action) => __dispatch_action(String(action)),
 
+    selected_text: () => __window_selected_text(),
     set_rem_size: (size) => __window_set_rem_size(Number(size)),
     refresh: () => __window_refresh(),
     focus_next: () => __window_focus_next(),

@@ -100,7 +100,9 @@ export function placeComments(files, comments) {
       const [other, is] = likest(whole, comment, 1);
       if (is) [line, sure] = [other, true]; else if (comment.hidden) sure = false;
     }
-    const unknown = Boolean(!sure && comment.hidden && line && !whole.length);
+    // Its place is between the changes, where nothing was looked at: that is not a change.
+    const shown = file?.hunks.some(({ lines }) => { const on = lines.filter((l) => l.next !== undefined); return on.length && comment.line >= on[0].next && comment.line <= on.at(-1).next; });
+    const unknown = Boolean(!sure && line && !whole.length && (comment.hidden || (comment.side === "n" && !shown)));
     const id = lineId(line), placed = out.get(comment.path) ?? new Map();
     placed.set(id, [...placed.get(id) ?? [], { comment, line, changed: !sure && !unknown, unknown }]);
     out.set(comment.path, placed);

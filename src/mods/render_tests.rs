@@ -453,6 +453,8 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                         ("f\0recovered.txt\0", false)
                     } else if args.iter().any(|arg| arg == "--show-toplevel") {
                         ("/fixture/project\n", false)
+                    } else if args.iter().any(|arg| arg == "HEAD") {
+                        ("", false) // No commit yet.
                     } else if args.iter().any(|arg| arg == "hash-object") {
                         ("0123\n", false)
                     } else {
@@ -526,7 +528,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                 changes.read(cx).snapshot().unwrap().debug_tree()
             });
             // Its header, its line, and the note that the text has no last newline.
-            assert!(tree.contains("Open wide") && tree.contains("list \"changes-diff\" ×3"), "{tree}");
+            assert!(tree.contains("Commit all") && tree.contains("list \"changes-diff\" ×3"), "{tree}");
             assert_eq!(preview_reads.get(), 1, "started={started}, reload={reload}");
             visual.update(|window, _| window.remove_window());
         }

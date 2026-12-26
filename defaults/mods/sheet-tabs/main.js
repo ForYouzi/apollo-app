@@ -357,7 +357,7 @@ export default class Tabs extends View {
     }
     const togglePage = () => {
       run("layout.select", { stack: page.stack, child: page.on ? page.tab : page.page });
-      if (!page.on) run("changes.focus");
+      if (!page.on) run("changes.open");
     };
     const panelButton = (id, label, icon) => {
       const paged = id === "changes" && page, on = paged ? page.on : panel && !panel.hidden && body?.active === id;

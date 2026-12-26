@@ -94,6 +94,14 @@ pub(super) fn install(ctx: &Ctx<'_>) -> JsResult<()> {
         }),
     )?;
     globals.set(
+        "__window_selected_text",
+        Func::from(|ctx: Ctx<'_>| -> JsResult<String> {
+            write(&ctx, "window.selected_text()", |window, app| {
+                gpui_base::TextSelection::selected_text(window, app)
+            })
+        }),
+    )?;
+    globals.set(
         "__window_focus_next",
         Func::from(|ctx: Ctx<'_>| -> JsResult<()> {
             write(&ctx, "window.focus_next()", |window, app| {
@@ -341,7 +349,7 @@ fn read<R>(ctx: &Ctx<'_>, api: &str, body: impl FnOnce(&Window) -> R) -> JsResul
 }
 
 /// A change to the window, refused during a render pass.
-fn write(ctx: &Ctx<'_>, api: &str, body: impl FnOnce(&mut Window, &mut gpui::App)) -> JsResult<()> {
+fn write<R>(ctx: &Ctx<'_>, api: &str, body: impl FnOnce(&mut Window, &mut gpui::App) -> R) -> JsResult<R> {
     let phase = scope::current_phase();
     if !phase.is_some_and(ScopePhase::allows_notify) {
         return Err(Exception::throw_type(
