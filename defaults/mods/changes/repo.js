@@ -57,7 +57,7 @@ export function location() {
 }
 
 // The person's git settings must not change the text we read.
-const DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "-U3"];
+const DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0", "-U3"];
 const FILES = 1000, READS = 8, IDS = 100;
 // The app keeps the first 8 MiB a command answers and does not say that it cut the rest.
 const ANSWER = 8 * 1024 * 1024 - 4;
@@ -79,7 +79,8 @@ const entry = (row) => {
 const WHY = {
   moved: "something was committed, or another branch was checked out, meanwhile. Look at the changes again.",
   crossed: "something else was committed at the same moment. Both commits are there; look at the last ones in a terminal.",
-  locked: "Git is busy in this repository. Try again in a moment.",
+  locked: "Git is busy in this repository. Try again in a moment. If that does not help, a program may have left the file `index.lock` in the Git folder.",
+  links: "this disk can't link files, which a safe undo needs. Use Git in a terminal.",
   together: "a file and a folder of the same name replace each other. Tick both sides, or commit everything.",
   hidden: "the file holds something git does not show, like other line endings, so taking it back could lose it.",
   gone: "the copy it was kept in is not there any more.",
@@ -89,6 +90,7 @@ const WHY = {
 const why = (r) => {
   if (r.code?.startsWith("partly ")) return `${bare(r.code.slice(7))} has a staged version that is not the one on screen. Stage or unstage all of it first.`;
   if (r.code?.startsWith("kept ")) return `an agent wrote the file at the same moment. Its version is in place; the one you saw is saved in ${r.code.slice(5)}.`;
+  if (r.code?.startsWith("saved ")) return `the file could not be put in its place. The one you saw is saved in ${r.code.slice(6)}.`;
   return WHY[r.code] ?? (r.error || "git did not answer.");
 };
 
@@ -213,8 +215,7 @@ export class Repo {
         if (scan.error) throw scan.error;
         if (status.code !== 0) throw new Error(status.stderr);
         if (request.urgent && request.after > started) context.catchUp = true;
-        const entries = status.stdout.split("\0").filter(Boolean).map((entry) => ({ xy: entry.slice(0, 2), path: entry.slice(3) }));
-        const current = () => this.current(context), found = await this.compare(root, on, entries, current);
+        const current = () => this.current(context), found = await this.compare(root, on, current);
         if (!found || !current()) return;
         const loaded = await this.load(root, on, found, cx, current);
         if (!loaded || !current()) return;
@@ -223,6 +224,8 @@ export class Repo {
         Object.assign(this, { root, on, files: loaded, limited: found.entries.length > FILES, error: null, view, counts, base, touched, rewritten, at });
         await this.readCommented(root, on, current);
         if (!current()) return;
+        // Comments on a file git does not take in now are not over.
+        for (const [path, { id }] of this.now) if (id === null) touched.now.add(path);
         if (this.want && this.want !== view) { this.want = null; context.key = this.key(); }
         if (this.opening === opening) this.opening = null;
         // Of every file: a commit takes the ones that are not listed too.
@@ -236,19 +239,23 @@ export class Repo {
   }
 
   // Takes a snapshot, and says what there is to review and which of it to show.
-  async compare(root, on, status, current) {
-    const seen = this.seen(on, root), r = await script("snap", [seen?.tree ?? ""], { root, on });
+  async compare(root, on, current) {
+    // The files with comments are asked about by name, as many as a command line surely takes.
+    const seen = this.seen(on, root), asked = [...new Set(this.about(on, root).map((c) => c.path))].slice(0, IDS), r = await script("snap", [seen?.tree ?? "", ...asked], { root, on });
     if (!current()) return null;
     if (!r.ok) throw new Error(r.error || "git did not answer");
     if (!r.out.endsWith("=\n.\n") && !/\n\.\n$/.test(r.out)) throw new Error("There are too many changes to list");
-    const parts = r.out.split(/^=\n/m), [head, tree, commit, name, empty, last, branch, staged] = parts[0].split("\n"), list = (part) => part.split("\n").filter((l) => l.startsWith(":")).map(entry), names = (part) => part.split("\n").filter(Boolean);
+    const parts = r.out.split(/^=\n/m), [head, tree, commit, name, empty, last, branch, staged] = parts[0].split("\n"), list = (part) => part.split("\n").filter((l) => l.startsWith(":")).map(entry), names = (part) => part.split("\n").filter((l) => l.startsWith("~")).map((l) => bare(l.slice(1))), bits = (part) => part.split("\n").filter(Boolean).map((b) => b === "1");
     // Of the same moment as the snapshot. What was asked for before may be over by now.
-    const conflicts = new Set(names(parts[4]).map(bare)), now = list(parts[1]), listed = new Set(now.map((e) => e.path));
+    const conflicts = new Set(names(parts[4])), now = list(parts[1]), listed = new Set(now.map((e) => e.path));
     // Git names these too, but has no text for them: repositories inside this one, huge files, and what can't be read.
-    const rest = status.filter((e) => !listed.has(e.path) && (e.xy === "??" || conflicts.has(e.path) || e.xy[1] !== " ")).map((e) => ({ path: e.path, letter: e.xy === "??" ? "A" : "M", hash: "", note: conflicts.has(e.path) ? "Conflict without a text diff" : e.path.endsWith("/") ? "Another repository" : UNREADABLE }));
-    const only = seen?.paths && new Set(seen.paths), left = new Set(names(parts[5])), unread = new Map(rest.map((e) => [e.path, e]));
+    const note = (path, letter, note) => ({ path, letter, hash: "", note: conflicts.has(path) ? "Conflict without a text diff" : note });
+    const rest = [...list(parts[5]).map((e) => note(e.path, "M", e.om === "160000" ? "Another repository" : UNREADABLE)), ...names(parts[5]).map((path) => note(path, "A", path.endsWith("/") ? "Another repository" : UNREADABLE)), ...[...conflicts].map((path) => note(path, "M"))]
+      .filter((e, i, all) => !listed.has(e.path) && all.findIndex((o) => o.path === e.path) === i);
     // A file that is only left out of the snapshot now (it grew, or is ignored) was not deleted.
-    const fresh = last ? list(parts[2]).filter((e) => !only || only.has(e.path)).map((e) => e.letter === "D" && left.has(e.path) ? unread.get(e.path) : e).filter(Boolean) : [], all = commit ? list(parts[3]) : [];
+    const only = seen?.paths && new Set(seen.paths), unread = new Map(rest.map((e) => [e.path, e])), there = bits(parts[6]), looked = last ? list(parts[2]) : [];
+    const left = new Set(looked.filter((e) => e.letter === "D").filter((_, i) => there[i]).map((e) => e.path)), fresh = looked.filter((e) => !only || only.has(e.path)).map((e) => left.has(e.path) ? unread.get(e.path) : e).filter(Boolean), all = commit ? list(parts[3]) : [];
+    const about = bits(parts[7]), kept = new Set(asked.filter((_, i) => about[i]));
     const lists = { uncommitted: [...now, ...rest], new: fresh, branch: commit ? [...all, ...rest] : [] };
     for (const e of Object.values(lists).flat()) e.conflict = conflicts.has(e.path);
     const counts = { uncommitted: lists.uncommitted.length, new: fresh.length, branch: lists.branch.length };
@@ -258,7 +265,7 @@ export class Repo {
     const from = view === "new" ? last : view === "branch" ? commit : head || empty;
     const rewritten = view === "new" && Boolean(seen?.head) && seen.head !== head && (await exec("git", ["merge-base", "--is-ancestor", seen.head, "HEAD"], { cwd: root, on })).code !== 0;
     const paths = (l) => new Set(l.map((e) => e.path));
-    return { view, counts, rewritten, entries: lists[view], base: commit ? { commit, name } : null, at: { root, on, head, branch, tree, staged, from, lost: Boolean(seen) && !last, left: rest.length }, conflicts, touched: { now: new Set([...paths(lists.uncommitted), ...paths(fresh)]), branch: paths(lists.branch) } };
+    return { view, counts, rewritten, entries: lists[view], base: commit ? { commit, name } : null, at: { root, on, head, branch, tree, staged, from, left: rest.length, kept }, conflicts, touched: { now: new Set([...paths(lists.uncommitted), ...paths(fresh)]), branch: paths(lists.branch) } };
   }
 
   // Every file's diff between two snapshots. A file whose both sides are the same keeps its object, with its
@@ -305,9 +312,9 @@ export class Repo {
   }
 
   // What the files with comments hold in this snapshot: Map(path -> { id, lines, moves }). `lines` is null when
-  // there is no text, and `moves` says what changed since each content a comment was written or given on.
+  // there is no text, `id` when the file is there but git did not take it in, and `moves` says what changed since each content a comment was written or given on.
   async readCommented(root, on, current) {
-    const all = this.about(on, root), paths = [...new Set(all.map((c) => c.path))], now = new Map(paths.map((path) => [path, { id: "", lines: null, moves: new Map() }])), texts = new Map(), moves = new Map();
+    const all = this.about(on, root), paths = [...new Set(all.map((c) => c.path))], now = new Map(paths.map((path) => [path, { id: this.at.kept.has(path) ? null : "", lines: null, moves: new Map() }])), texts = new Map(), moves = new Map();
     for (const some of batches(paths, IDS)) {
       const r = await exec("git", ["--literal-pathspecs", "-c", "core.quotePath=true", "ls-tree", this.at.tree, "--", ...some], { cwd: root, on });
       if (r.code !== 0) return;
@@ -320,7 +327,7 @@ export class Repo {
     }
     for (const { path, spot } of all) {
       const is = now.get(path);
-      if (!spot || !is.id || is.moves.has(spot.id)) continue;
+      if (!spot?.id || !is.id || is.moves.has(spot.id)) continue;
       const pair = [spot.id, is.id].map((id) => id.split(",")[1]), key = pair.join("..");
       if (!moves.has(key)) moves.set(key, this.moves.get(key) ?? await this.between(root, on, ...pair));
       is.moves.set(spot.id, moves.get(key));
@@ -361,8 +368,11 @@ export class Repo {
         const before = seen();
         // Git may have thrown a very old look away.
         const r = before && await script("set", [before.tree, path, e.nm, e.nid], at), after = seen();
-        // Comments may have been given while git worked: that is a new look, and this file goes into it.
-        if (before?.tree !== after?.tree || before?.at !== after?.at) continue;
+        if (before?.tree !== after?.tree || before?.at !== after?.at) {
+          // Comments were given while git worked, on what was on screen then: a newer look at this file too.
+          if (after?.given && after.at !== before?.at) return null;
+          continue;
+        }
         // Everything new is newer than the first look it is made of.
         return r?.ok ? { ...before, tree: r.out.trim(), ...before.paths && { paths: [...new Set([...before.paths, path])] } } : { at: now, head: at.head, given: false, tree: at.tree, paths: [path] };
       }
@@ -382,11 +392,12 @@ export class Repo {
       if (!r.ok) return { error: `Commit failed: ${why(r)}` };
       const notes = [
         /^hook$/m.test(r.out) && "A hook of this repository changed what went in.",
-        /^index$/m.test(r.out) && "Git's list of staged files could not follow. Run `git reset` in a terminal before the next commit.",
+        /^branch /m.test(r.out) && `It went to ${/^branch (.*)$/m.exec(r.out)[1]}, which was checked out meanwhile.`,
+        /^index$/m.test(r.out) && "Git's list of staged files could not follow. Look at `git status` in a terminal before the next commit.",
         !paths && at.left > 0 && `${at.left === 1 ? "1 file" : `${at.left} files`} git could not take in: still uncommitted.`,
       ].filter(Boolean);
       return notes.length ? { note: ["Committed.", ...notes].join(" ") } : {};
-    } catch (e) { return { error: `Commit failed: ${e.message ?? e}` }; }
+    } catch (e) { return { error: `The commit did not finish: ${e.message ?? e}. It may still go on; look at \`git log\` in a terminal before you try again.` }; }
     finally { this.busy = false; this.refresh(cx, true); }
   }
 
@@ -397,7 +408,7 @@ export class Repo {
     if (patch === null || patch.length > 20000) return { error: "Nothing was undone: this change can't be taken out by itself. Undo the file's changes instead." };
     this.busy = true;
     try {
-      const r = await script("undo", [at.head, at.tree, file.path, om, oid, nm, nid, patch, `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}-${file.path.split("/").pop().replace(/[^\w.-]/g, "_").slice(0, 40)}`], at);
+      const r = await script("undo", [at.head, at.branch, at.tree, file.path, om, oid, nm, nid, patch, `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}-${file.path.split("/").pop().replace(/[^\w.-]/g, "_").slice(0, 40)}`], at);
       return r.ok ? { undone: { folder: firstLine(r.out), path: file.path, had: nm !== NONE, left: Boolean(patch) || om !== NONE, root: at.root, on: at.on } } : { error: `Nothing was undone: ${why(r)}` };
     } catch (e) { return { error: `Nothing was undone: ${e.message ?? e}` }; }
     finally { this.busy = false; this.refresh(cx, true); }

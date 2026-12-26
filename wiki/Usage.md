@@ -81,7 +81,7 @@ Right-click a line for: comment, ask the agent about it, open the file at that l
 
 **Undo this change…** takes back the changed lines around the one you clicked, and **Undo changes in this file…** the whole file. Under **New since**, a file goes back to how it was at your last look. Apollo asks first, and **Put back** brings the change back.
 
-Nothing is undone when the file changed after you read it, is staged, has a conflict, or holds something Git does not show, such as mixed line endings. If an agent writes the file at that very moment, its version stays. The file as it was is also kept in the repository's Git folder, under `apollo-undo`; delete these copies when you no longer need them.
+Nothing is undone when the file changed after you read it, is staged, has a conflict, or holds something Git does not show, such as mixed line endings. A disk that can't link files, such as some network drives, has no undo here either. If an agent writes the file at that very moment, its version stays. The file as it was is also kept in the repository's Git folder, under `apollo-undo`; delete these copies when you no longer need them.
 
 ### Commit
 

@@ -3561,14 +3561,15 @@ impl AppWindow {
         }
         if person {
             crate::telemetry::command(command.name);
-            let closes = closes_shown(name, &args);
-            // At once: the command itself may fail, and what is shown must stay what is there.
-            if (closes || goes_to_pane(name, &args)) && self.uncover_tab() {
+            // A page has the terminals' place: that is what closes, not a terminal nobody sees.
+            if closes_shown(name, &args) && !self.shows_tab() && self.shown_chrome().page().is_some() {
+                self.chrome_mut().uncover_tab();
                 self.sync(window, cx);
-                // A page had the terminals' place: that is what closes, not a terminal nobody saw.
-                if closes {
-                    return json!({ "ok": true });
-                }
+                return json!({ "ok": true });
+            }
+            // At once: the command itself may fail, and what is shown must stay what is there.
+            if goes_to_pane(name, &args) && self.uncover_tab() {
+                self.sync(window, cx);
             }
         }
         if name == "space.new" {

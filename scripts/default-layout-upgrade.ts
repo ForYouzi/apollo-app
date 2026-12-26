@@ -134,7 +134,7 @@ try {
     assert.equal(shown().space, second.space);
     assertPinned(first.terminal);
     const nodes = await clicks();
-    assert.equal(nodes.panel.hidden, true); // Changes is a page now: its panel closes.
+    assert.notEqual(nodes.panel.hidden, false); // Changes is a page now: its panel closes. Hidden is the default, which is not saved.
     assert.equal(nodes.sidebar.size.px, 180); // Folded to icons before; now there is room for names.
     assert.equal(nodes.panel.size.px, 411);
     assert.deepEqual(await panelChoices(), { [first.space]: "files", [second.space]: null });

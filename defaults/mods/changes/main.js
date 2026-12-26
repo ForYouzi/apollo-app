@@ -141,7 +141,8 @@ export default class Changes extends View {
   tidy() {
     const { root, error, touched } = this.repo;
     if (!root || error) return;
-    const saved = readReview(shared(this.key)), left = prune(saved, touched);
+    // One with words that were not saved yet stays, or they could not be reached any more.
+    const saved = readReview(shared(this.key)), left = prune(saved, touched, Date.now(), (c) => this.edits.has(c.id) || this.target?.saved?.id === c.id);
     if (left !== saved) this.save(() => left);
   }
 
@@ -205,7 +206,10 @@ export default class Changes extends View {
       const now = follow(before, top.index, this.rows), same = before[top.index]?.type === this.rows[now]?.type && before[top.index]?.line?.text === this.rows[now]?.line?.text;
       this.scroll.scroll_to(now, same ? top.offset : 0);
     }
-    if (this.at !== null) this.at = this.rows[follow(before, old.get(this.at) ?? 0, this.rows)]?.key ?? null;
+    if (this.at !== null) {
+      const was = old.get(this.at) ?? 0, row = this.rows[follow(before, was, this.rows)];
+      this.at = (before[was]?.also === this.at && row?.also) || (row?.key ?? null); // The same side of it.
+    }
   }
 
   // Marks changed words and colors code, file by file, starting with the one on screen.
@@ -308,7 +312,8 @@ export default class Changes extends View {
     cx.spawn(async (cx) => {
       const next = await this.repo.look(file, seen, Date.now());
       if (!next) return;
-      this.save((review) => ({ ...review, seen: next }), key);
+      // Its tick may have been taken away again meanwhile.
+      this.save((review) => file.scope === "new" || isViewed(review, file) ? { ...review, seen: next } : review, key);
       this.repo.refresh(cx, true);
       cx.notify();
     });

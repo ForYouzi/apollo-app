@@ -65,7 +65,8 @@ const allOf = (file) => file?.full?.map((text, i) => ({ kind: " ", next: i + 1, 
 // Where in a content of the file a comment stands: { id, from, to }, lines of its new side. A removed line
 // stands where the change it is part of is now; `to` is before `from` when nothing is left of it there.
 function spotOf(file, line) {
-  if (!file.id) return undefined;
+  if (typeof file.id !== "string") return undefined;
+  if (!file.id) return { id: "", from: 1, to: 0 }; // The file is deleted: all of it is a removed line.
   if (line.next !== undefined) return { id: file.id, from: line.next, to: line.next };
   const all = file.hunks.find((h) => h.lines.includes(line))?.lines ?? [];
   let a = all.indexOf(line), b = a;
@@ -111,7 +112,8 @@ function likest(lines, comment, beside) {
 // What became of a comment's spot in the content `is` = { id, moves: Map(content id -> hunks, null unknown) };
 // null when git can't say.
 function spotNow({ spot }, is) {
-  if (!spot || !is?.id) return null;
+  if (!spot || typeof is?.id !== "string") return null;
+  if (!is.id || !spot.id) return { from: spot.from, to: spot.to, touched: is.id !== spot.id, id: is.id };
   const hunks = is.id === spot.id ? [] : is.moves?.get(spot.id);
   return hunks ? { ...follow(spot, hunks), id: is.id } : null;
 }
@@ -163,9 +165,9 @@ export function whereNow(files, comments, now) {
 const MONTH = 30 * 24 * 3600 * 1000;
 // Forgets files that are no longer changed: `now` are the paths with uncommitted work, `branch` those
 // changed on the branch. Comments nobody was given stay, and so do given ones while the agent's work is there.
-export function prune(review, { now, branch }, at = Date.now()) {
+export function prune(review, { now, branch }, at = Date.now(), keep = () => false) {
   const only = (map, paths) => Object.keys(map).every((path) => paths.has(path)) ? map : Object.fromEntries(Object.entries(map).filter(([path]) => paths.has(path)));
-  const viewed = only(review.viewed, now), ticked = only(review.branch, branch), kept = review.comments.filter((c) => !c.given || now.has(c.path) || branch.has(c.path));
+  const viewed = only(review.viewed, now), ticked = only(review.branch, branch), kept = review.comments.filter((c) => !c.given || keep(c) || now.has(c.path) || branch.has(c.path));
   const seen = review.seen && at - review.seen.at > MONTH ? null : review.seen, comments = kept.length === review.comments.length ? review.comments : kept;
   if (viewed === review.viewed && ticked === review.branch && comments === review.comments && seen === review.seen) return review;
   return { viewed, branch: ticked, comments, seen };
