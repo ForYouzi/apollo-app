@@ -188,7 +188,9 @@ fn sync_defaults(mods: &Path, installed_path: &Path, shipped_mods: &[(&str, &[u8
     let dropped: Vec<String> = installed.keys().filter(|n| !n.starts_with("layout:") && !names.contains(n.as_str())).cloned().collect();
     for name in dropped {
         let target = mods.join(&name);
-        if installed.get(&name).is_some_and(|was| target.exists() && as_shipped(&target, was)) {
+        if installed.get(&name).is_some_and(|was| std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) && as_shipped(&target, was))
+            && !has_hidden(&target) && !own_layout_names(&mods.with_file_name("layouts"), &installed, &name)
+        {
             std::fs::remove_dir_all(&target)?;
         }
         installed.remove(&name);
@@ -406,6 +408,40 @@ pub fn kinds(names: &std::collections::BTreeSet<String>) -> (Vec<String>, usize,
         }
     }
     (builtin, edited, custom)
+}
+
+/// Files that don't count as an edit, but that only a person puts there (.git, .env).
+fn has_hidden(dir: &Path) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        (name.starts_with('.') && name != ".DS_Store") || (e.file_type().is_ok_and(|t| t.is_dir()) && has_hidden(&e.path()))
+    })
+}
+
+/// Whether a layout of the person's, or one they edited, names a mod.
+fn own_layout_names(layouts: &Path, installed: &Installed, name: &str) -> bool {
+    std::fs::read_dir(layouts).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).any(|path| {
+        let key = format!("layout:{}", path.file_stem().unwrap_or_default().to_string_lossy());
+        let shipped = installed.get(&key).is_some_and(|was| std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(was)));
+        !shipped && file_names(&path, name)
+    })
+}
+
+/// Whether a JSON file has a text that is this name, or a path through it. Yes when there is no telling.
+pub(crate) fn file_names(path: &Path, name: &str) -> bool {
+    fn names(value: &Value, name: &str) -> bool {
+        match value {
+            Value::String(text) => text == name || text.contains(&format!("/{name}")),
+            Value::Array(all) => all.iter().any(|v| names(v, name)),
+            Value::Object(all) => all.values().any(|v| names(v, name)),
+            _ => false,
+        }
+    }
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_or(true, |value| names(&value, name)),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Exactly as installed: every file unchanged and none added.
@@ -2671,6 +2707,20 @@ mod tests {
         assert_eq!(read("b/main.js"), "changed again", "edited dropped defaults stay");
         assert_eq!(read("b-edited/main.js"), "mine", "clones stay untouched");
         assert_eq!(read("d/notes.md"), "my notes", "a dropped default with an added file stays");
+
+        // So do ones with a person's hidden files, and ones their own layouts use.
+        let v5: &[(&str, &[u8])] = &[("c/main.js", b"c2"), ("e/main.js", b"e"), ("f/main.js", b"f"), ("g/main.js", b"g")];
+        sync_defaults(&mods, &record, v5).unwrap();
+        let layouts = root.join("layouts");
+        sync_layouts(&root, &[("shipped", r#"{"content":{"mod":"g"}}"#)]).unwrap();
+        std::fs::create_dir_all(mods.join("e/.git")).unwrap();
+        std::fs::write(layouts.join("mine.json"), r#"{"content":{"mod":"f"}}"#).unwrap();
+        sync_defaults(&mods, &record, v4).unwrap();
+        assert!(mods.join("e/main.js").exists(), "one with a repository in it stays");
+        assert!(mods.join("f/main.js").exists(), "one a personal layout uses stays");
+        assert!(!mods.join("g").exists(), "one only a shipped layout uses goes");
+        sync_defaults(&mods, &record, v4).unwrap();
+        assert!(mods.join("f/main.js").exists(), "it is the person's from then on");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

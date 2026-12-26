@@ -151,22 +151,24 @@ const RETIRED: &[(&str, &[&str])] = &[
 ];
 
 /// Removes them once the layout is gone (`mods::sync_layouts`), unless they were
-/// edited or a person's settings or layouts still name them.
+/// edited, are a person's own link, or their settings or layouts still name them.
 pub fn remove_retired(home: &std::path::Path) {
     remove_written(home, RETIRED);
 }
 
 fn remove_written(home: &std::path::Path, files: &[(&str, &[&str])]) {
-    let json = |folder: &str| std::fs::read_dir(home.join(folder)).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect::<Vec<_>>();
-    let named = [vec![home.join("settings.json")], json("layouts"), json("layouts/.state")].concat().iter()
-        .any(|p| std::fs::read_to_string(p).is_ok_and(|text| text.contains("win98")));
-    if named {
+    let layouts: Vec<_> = std::fs::read_dir(home.join("layouts")).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    let clicks = layouts.iter().filter_map(|p| Some(home.join("layouts/.state").join(p.file_name()?)));
+    if std::iter::once(home.join("settings.json")).chain(clicks).chain(layouts.iter().cloned()).any(|p| crate::mods::file_names(&p, "win98")) {
         return;
     }
     for (path, written) in files {
         let path = home.join(path);
-        if std::fs::read(&path).is_ok_and(|bytes| written.contains(&crate::update::sha256(&bytes).as_str())) {
+        let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && std::fs::read_to_string(&path)
+            // A checkout on Windows had other line ends.
+            .is_ok_and(|text| written.contains(&crate::update::sha256(text.replace("\r\n", "\n").as_bytes()).as_str()));
+        if ours {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -241,24 +243,36 @@ fn shipped_theme_upgrades_preserve_personal_edits() {
 }
 
 #[test]
-fn files_of_a_retired_layout_go_unless_edited_or_in_use() {
+fn files_of_a_retired_layout_go_unless_edited_linked_or_in_use() {
     let home = crate::test_tmp().join(format!("herdr-retired-{}", std::process::id()));
-    let (theme, layout) = (home.join("themes/win98.json"), home.join("layouts/mine.json"));
+    let _ = std::fs::remove_dir_all(&home);
+    let (theme, layout, clicks) = (home.join("themes/win98.json"), home.join("layouts/mine.json"), home.join("layouts/.state/mine.json"));
     for folder in ["themes", "layouts/.state"] { std::fs::create_dir_all(home.join(folder)).unwrap(); }
-    let shipped = "shipped";
-    let hash = crate::update::sha256(shipped.as_bytes());
-    let remove = || remove_written(&home, &[("themes/win98.json", &[hash.as_str()])]);
-    std::fs::write(&theme, shipped).unwrap();
-    std::fs::write(&layout, r#"{"theme":"win98"}"#).unwrap();
-    remove();
-    assert!(theme.exists(), "a layout of the person's uses it");
+    let hash = crate::update::sha256(b"a\nb\n");
+    let stays = |text: &str, why: &str| {
+        std::fs::write(&theme, text).unwrap();
+        remove_written(&home, &[("themes/win98.json", &[hash.as_str()])]);
+        assert_eq!(theme.exists(), !why.is_empty(), "{why}");
+    };
+    std::fs::write(&layout, r#"{"theme":"win\u0039\u0038"}"#).unwrap();
+    stays("a\nb\n", "a layout names it");
+    std::fs::write(&layout, "{").unwrap();
+    stays("a\nb\n", "nobody can say what this layout names");
     std::fs::write(&layout, r#"{"theme":"ink"}"#).unwrap();
-    std::fs::write(&theme, format!("{shipped} ")).unwrap();
-    remove();
-    assert!(theme.exists(), "it was edited");
-    std::fs::write(&theme, shipped).unwrap();
-    remove();
-    assert!(!theme.exists());
+    std::fs::write(&clicks, r#"{"theme":{"light":"win98","dark":"ink"}}"#).unwrap();
+    stays("a\nb\n", "it was picked for a layout");
+    std::fs::remove_file(&clicks).unwrap();
+    // What was clicked in a layout that is gone doesn't count.
+    std::fs::write(home.join("layouts/.state/win98.json"), r#"{"theme":"win98"}"#).unwrap();
+    stays("a\nb\nc\n", "it was edited");
+    stays("a\nb\n", "");
+    stays("a\r\nb\r\n", "");
+    #[cfg(unix)]
+    {
+        std::fs::write(home.join("own.json"), "a\nb\n").unwrap();
+        std::os::unix::fs::symlink("../own.json", &theme).unwrap();
+        stays("a\nb\n", "it is a link");
+    }
     std::fs::remove_dir_all(home).unwrap();
 }
 

@@ -4871,6 +4871,8 @@ impl AppWindow {
         self.polls += 1;
         if self.polls.is_multiple_of(25) {
             self.observe();
+            // The theme's own file: nothing else looks at it.
+            self.apply_look(window, cx);
         }
         if self.file_events.is_none() || self.polls.is_multiple_of(25) {
             self.reload_config(window, cx);

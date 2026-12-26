@@ -83,6 +83,7 @@ function activeLayout(tree: Rendered, name: string) {
 }
 
 let record = false;
+let shownThemes: { name: string; light: boolean; colors: Record<string, string> }[] = [];
 let platform = "linux";
 let herdEnabled = true;
 const overlayChanges: unknown[][] = [];
@@ -105,7 +106,7 @@ mock.module("gpui-base", () => ({
   ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement },
 }));
 mock.module("herdr", () => ({
-  theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => [], fonts: () => [], settings: () => ({ zoom: 1 }),
+  theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
   telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
@@ -258,6 +259,18 @@ test("Alerts saves System, sends a test and restores the in-app default", async 
     expect(JSON.parse(disk.raw!)).toEqual({});
   } finally {
     record = false;
+  }
+});
+
+test("a theme with the name of a layout can be picked", () => {
+  record = true;
+  otherLayouts = { apollo: {} };
+  shownThemes = [["apollo", false], ["ink", false], ["paper", true]].map(([name, light]) => ({ name, light, colors: {} }) as typeof shownThemes[number]);
+  try {
+    const picker = new Settings().themePicker({}, false);
+    expect(["apollo", "ink", "paper"].map((name) => Boolean(control(picker, `st-t-${name}`)))).toEqual([true, true, false]);
+  } finally {
+    record = false; otherLayouts = {}; shownThemes = [];
   }
 });
 

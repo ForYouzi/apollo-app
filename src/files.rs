@@ -71,9 +71,13 @@ fn links(base: &Path) -> Links {
     names.into_iter().filter_map(|name| {
         let path = base.join(&name);
         let linked = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
-        let target = linked.then(|| crate::persist::resolve_target(&path).ok()).flatten()?;
-        // The OS names files by their real folder.
-        Some((target.parent()?.canonicalize().ok()?.join(target.file_name()?), name))
+        if !linked { return None; }
+        // The OS names files as they are on disk; one that is not there yet, by its folder.
+        let target = path.canonicalize().ok().or_else(|| {
+            let target = crate::persist::resolve_target(&path).ok()?;
+            Some(target.parent()?.canonicalize().ok()?.join(target.file_name()?))
+        })?;
+        Some((target, name))
     }).collect()
 }
 
