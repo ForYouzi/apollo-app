@@ -164,12 +164,12 @@ export function whereNow(files, comments, now) {
   });
 }
 
-export const MONTH = 30 * 24 * 3600 * 1000;
+const MONTH = 30 * 24 * 3600 * 1000;
 // Forgets files that are no longer changed: `now` are the paths with uncommitted work, `branch` those
-// changed on the branch. Comments nobody was given stay, and so do given ones while the agent's work is there.
-export function prune(review, { now, branch }, at = Date.now(), keep = () => false) {
+// changed on the branch. A given comment on one goes when `over` says so; one nobody was given stays.
+export function prune(review, { now, branch }, over = () => false, at = Date.now()) {
   const only = (map, paths) => Object.keys(map).every((path) => paths.has(path)) ? map : Object.fromEntries(Object.entries(map).filter(([path]) => paths.has(path)));
-  const viewed = only(review.viewed, now), ticked = only(review.branch, branch), kept = review.comments.filter((c) => !c.given || keep(c) || now.has(c.path) || branch.has(c.path));
+  const viewed = only(review.viewed, now), ticked = only(review.branch, branch), kept = review.comments.filter((c) => !c.given || !over(c) || now.has(c.path) || branch.has(c.path));
   const seen = review.seen && at - review.seen.at > MONTH ? null : review.seen, comments = kept.length === review.comments.length ? review.comments : kept;
   if (viewed === review.viewed && ticked === review.branch && comments === review.comments && seen === review.seen) return review;
   return { viewed, branch: ticked, comments, seen };

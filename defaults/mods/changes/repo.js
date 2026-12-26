@@ -104,6 +104,8 @@ export class Repo {
     // What is compared: "uncommitted", "new" (since the last look) or "branch"; `want` when a person chose it.
     this.want = null; this.view = "uncommitted"; this.opening = {};
     this.base = null; this.counts = { uncommitted: 0, new: 0, branch: 0 }; this.touched = { now: new Set(), branch: new Set() };
+    // Why nothing newer than what is on screen can be read just now.
+    this.waiting = null; this.listed = new Set();
     this.files = []; this.root = null; this.on = null; this.error = null; this.limited = false; this.conflicts = false;
     this.loading = false; this.busy = false; this.cache = new Map();
   }
@@ -172,7 +174,7 @@ export class Repo {
       this.context?.watch?.pending?.cancel();
       // Another folder of the same repository, most likely: what is on screen stays until git says otherwise.
       const same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`);
-      this.context = { key: next, on, dirtyAt: 0, made: null };
+      this.context = { key: next, on, dirtyAt: 0, made: null }; this.waiting = null;
       if (!same) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; }
       this.loading = false;
     }
@@ -220,8 +222,8 @@ export class Repo {
         const loaded = await this.load(root, on, found, cx, current);
         if (!loaded || !current()) return;
         for (const file of loaded) file.scope = found.view;
-        const { view, counts, base, touched, rewritten, at } = found;
-        Object.assign(this, { root, on, files: loaded, limited: found.entries.length > FILES, error: null, view, counts, base, touched, rewritten, at });
+        const { view, counts, base, touched, listed, rewritten, at } = found;
+        Object.assign(this, { root, on, files: loaded, limited: found.entries.length > FILES, error: null, waiting: null, view, counts, base, touched, listed, rewritten, at });
         await this.readCommented(root, on, current);
         if (!current()) return;
         // Comments on a file git does not take in now are not over.
@@ -233,7 +235,7 @@ export class Repo {
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
         if (this.context === context) this.loading = false;
-        if (context.soon) { context.soon = false; context.dirtyAt = Date.now() + 1; context.watchAt = Date.now() + 700; }
+        if (context.soon) { context.dirtyAt = Date.now() + 1; context.watchAt = Date.now() + context.soon; context.soon = 0; }
         this.changed(cx);
       }
     });
@@ -245,7 +247,11 @@ export class Repo {
     const seen = this.seen(on, root), commented = [...new Set(this.about(on, root).map((c) => c.path))], asked = commented.slice(0, IDS), r = await script("snap", [seen?.tree ?? "", ...asked], { root, on });
     if (!current()) return null;
     // An agent's git was at work all the time: what is on screen stays, and the next look is soon.
-    if (r.code === "moved") { if (this.context) this.context.soon = true; return null; }
+    if (r.code === "moved" || r.code === "locked") {
+      this.context.soon = r.code === "moved" ? 700 : 3000; this.error = null;
+      this.waiting = r.code === "moved" ? "Git is at work here. Looking again…" : "Git is busy here. Looking again… If this stays, a program may have left the file `index.lock` in the Git folder.";
+      return null;
+    }
     if (!r.ok) throw new Error(r.error || "git did not answer");
     if (!r.out.endsWith("=\n.\n") && !/\n\.\n$/.test(r.out)) throw new Error("There are too many changes to list");
     const parts = r.out.split(/^=\n/m), [head, tree, commit, name, empty, last, branch, staged] = parts[0].split("\n"), list = (part) => part.split("\n").filter((l) => l.startsWith(":")).map(entry), names = (part) => part.split("\n").filter((l) => l.startsWith("~")).map((l) => bare(l.slice(1))), bits = (part) => part.split("\n").filter(Boolean).map((b) => b === "1");
@@ -260,7 +266,7 @@ export class Repo {
     const left = new Set(looked.filter((e) => e.letter === "D").filter((_, i) => there[i]).map((e) => e.path)), fresh = looked.filter((e) => !only || only.has(e.path)).map((e) => left.has(e.path) ? unread.get(e.path) : e).filter(Boolean), all = commit ? list(parts[3]) : [];
     // Those nobody asked about may be there.
     const about = bits(parts[8]), kept = new Set(commented.filter((_, i) => i >= asked.length || about[i]));
-    const lists = { uncommitted: [...now, ...rest], new: fresh, branch: commit ? [...all, ...rest] : [] };
+    const lists = { uncommitted: [...now, ...rest], new: fresh, branch: commit ? [...all.filter((e) => unread.get(e.path)?.note !== UNREADABLE), ...rest.filter((e) => e.note === UNREADABLE || !all.some((o) => o.path === e.path))] : [] };
     for (const e of Object.values(lists).flat()) e.conflict = conflicts.has(e.path);
     const counts = { uncommitted: lists.uncommitted.length, new: fresh.length, branch: lists.branch.length };
     // Back with an agent's answer: that comes first. Work it committed is on the branch.
@@ -269,7 +275,7 @@ export class Repo {
     const from = view === "new" ? last : view === "branch" ? commit : head || empty;
     const rewritten = view === "new" && Boolean(seen?.head) && seen.head !== head && (await exec("git", ["merge-base", "--is-ancestor", seen.head, "HEAD"], { cwd: root, on })).code !== 0;
     const paths = (l) => new Set(l.map((e) => e.path));
-    return { view, counts, rewritten, entries: lists[view], base: commit ? { commit, name } : null, at: { root, on, head, branch, tree, staged, from, left: rest.filter((e) => e.note === UNREADABLE || e.note === "Another repository").length, kept }, conflicts, touched: { now: new Set([...paths(lists.uncommitted), ...paths(fresh)]), branch: paths(lists.branch) } };
+    return { view, counts, rewritten, entries: lists[view], base: commit ? { commit, name } : null, at: { root, on, head, branch, tree, staged, from, left: rest.filter((e) => e.note === UNREADABLE || e.note === "Another repository").length, kept }, conflicts, touched: { now: new Set([...paths(lists.uncommitted), ...paths(fresh)]), branch: paths(lists.branch) }, listed: paths(lists[view]) };
   }
 
   // Every file's diff between two snapshots. A file whose both sides are the same keeps its object, with its

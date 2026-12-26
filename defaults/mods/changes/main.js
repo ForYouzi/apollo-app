@@ -8,7 +8,7 @@ import { agents, focused, highlightCode, nextCommand, panes, pasteText, layout, 
 import { buildRows, changeOf, codeSides, colorFull, colorLines, findIn, follow, language, markWords, mergeRuns, overlay, patchOf, rangesOf } from "./diff.js";
 import { FOLDERS, installed, openDefault, openIn, reveal } from "./editors.js";
 import { menuInit, menuRender, openMenu, pickMenu } from "./menu.js";
-import { agentsFor, isEmpty, isViewed, lineId, message, MONTH, newComment, placeComments, prune, question, readReview, reviewKey, tick, wasViewed, whereNow } from "./review.js";
+import { agentsFor, isEmpty, isViewed, lineId, message, newComment, placeComments, prune, question, readReview, reviewKey, tick, wasViewed, whereNow } from "./review.js";
 import { contrast, over, paint } from "./paint.js";
 import { location, Repo } from "./repo.js";
 
@@ -141,9 +141,9 @@ export default class Changes extends View {
   tidy() {
     const { root, error, touched } = this.repo;
     if (!root || error) return;
-    // One with words that were not saved yet stays, or they could not be reached any more. So does one whose file
-    // is not what it was given on: only the person resolves that.
-    const saved = readReview(shared(this.key)), left = prune(saved, touched, Date.now(), (c) => this.edits.has(c.id) || this.target?.saved?.id === c.id || Boolean(c.spot) && this.repo.now.get(c.path)?.id !== c.spot.id && Date.now() - c.given.at < MONTH);
+    // A given comment is over once its file is committed just as it was; any other one only the person resolves.
+    // One with words that were not saved yet stays too, or they could not be reached any more.
+    const saved = readReview(shared(this.key)), left = prune(saved, touched, (c) => Boolean(c.spot) && this.repo.now.get(c.path)?.id === c.spot.id && !this.edits.has(c.id) && this.target?.saved?.id !== c.id);
     if (left !== saved) this.save(() => left);
   }
 
@@ -176,10 +176,10 @@ export default class Changes extends View {
 
   build() {
     this.stale = false;
-    const { files, view, touched } = this.repo, before = this.rows, top = this.scroll.top(), old = this.index;
+    const { files, view, touched, listed } = this.repo, before = this.rows, top = this.scroll.top(), old = this.index;
     const placed = placeComments(files, [...this.review.comments, ...this.drafts.get(this.key) ?? []], this.repo.now), known = new Set(files.map((f) => f.path)), stood = new Set();
     // Comments whose file is back to normal still have to be read, given or deleted.
-    const others = [...placed.keys()].filter((path) => !known.has(path)).map((path) => ({ path, hunks: [], add: 0, del: 0, hash: "", status: "", note: view === "uncommitted" && touched.now.has(path) && this.repo.limited ? "Not among the first 1,000 changed files" : view === "new" ? this.review.seen?.paths && !this.review.seen.paths.includes(path) ? "Not ticked yet, so there is no last look to compare with" : "Nothing new here since your last look" : view === "branch" ? "Not changed on this branch" : touched.branch.has(path) ? "Committed" : "No longer changed" }));
+    const others = [...placed.keys()].filter((path) => !known.has(path)).map((path) => ({ path, hunks: [], add: 0, del: 0, hash: "", status: "", note: listed.has(path) ? "Not among the first 1,000 changed files" : view === "new" ? this.review.seen?.paths && !this.review.seen.paths.includes(path) ? "Not ticked yet, so there is no last look to compare with" : "Nothing new here since your last look" : view === "branch" ? "Not changed on this branch" : touched.branch.has(path) ? "Committed" : "No longer changed" }));
     this.rows = buildRows([...files, ...others], {
       split: this.split,
       folded: (file) => this.folded(file),
@@ -900,7 +900,7 @@ export default class Changes extends View {
     if (this.menu) return menuRender(this);
     this.back = focused()?.terminal ?? this.back;
     this.sync(cx);
-    const t = theme(), { files, error, loading, root, limited } = this.repo, bare = props()?.bare === true;
+    const t = theme(), { files, error, waiting, loading, root, limited } = this.repo, bare = props()?.bare === true;
     const size = settings().font_size, under = contrast(t.foreground, t.background) >= 4.5 ? t.background : t.surface;
     if (this.painted?.under !== under || this.painted.theme !== JSON.stringify(t)) this.painted = { under, theme: JSON.stringify(t), colors: paint(t, under) };
     const numbers = this.width === 0 || this.width >= 240;
@@ -915,8 +915,9 @@ export default class Changes extends View {
       .when(limited, (el) => el.child(div().px(14).py(4).text_size(11).text_color(t.muted).child("Showing the first 1,000 changed files")))
       .child(this.rows.length
         ? h_flex().flex_1().min_h(0).items_stretch().when(this.width >= 720, (el) => el.child(this.fileList(t))).child(this.reviewArea(d))
-        : div().flex_1().p(14).text_color(t.muted).child(error || (loading ? "Loading changes…" : root ? this.repo.view === "new" ? "Nothing new since your last look" : "No changes" : "No folder")))
+        : div().flex_1().p(14).text_color(t.muted).child(error || waiting || (loading ? "Loading changes…" : root ? this.repo.view === "new" ? "Nothing new since your last look" : "No changes" : "No folder")))
       .when(Boolean(error) && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size(11).text_color(t.ansi1).child(error)))
+      .when(Boolean(waiting) && !error && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size(11).text_color(t.muted).child(waiting)))
       .when(Boolean(this.hint), (el) => el.child(div().px(14).pb(8).text_size(12).text_color(t.foreground).child(this.hint)))
       .when(Boolean(this.note), (el) => el.child(div().px(14).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
       .when(Boolean(root), (el) => el.child(this.footer(t)));

@@ -129,15 +129,17 @@ describe("comments stay on their line", () => {
   });
 });
 
-test("marks and given comments of files that are no longer changed are dropped; unsent ones stay", () => {
+test("marks of files that are no longer changed are dropped, and given comments that are over; unsent ones stay", () => {
   const file = diff(" a\n+b\n c\n"), mine = newComment(file, at(file, "b"), "mine", "c1");
   const review = { viewed: { "a.rs": file.hash }, comments: [mine, { ...mine, id: "c2", given: { to: "Claude", at: 5 } }] };
   const full = { ...review, branch: {}, seen: null }, none = new Set<string>(), here = new Set(["a.rs"]);
-  expect(prune(full, { now: here, branch: none })).toBe(full);
+  const over = () => true;
+  expect(prune(full, { now: here, branch: none }, over)).toBe(full);
   // Committed: the tick goes, the comment waits until the branch is done.
-  expect(prune(full, { now: none, branch: here })).toEqual({ ...full, viewed: {} });
-  expect(prune(full, { now: none, branch: none })).toEqual({ ...full, viewed: {}, comments: [mine] });
-  expect(prune({ ...full, seen: { head: "h", at: 0, given: true, tree: "a".repeat(40) } }, { now: here, branch: none }, 31 * 86400e3).seen).toBe(null);
+  expect(prune(full, { now: none, branch: here }, over)).toEqual({ ...full, viewed: {} });
+  expect(prune(full, { now: none, branch: none }, over)).toEqual({ ...full, viewed: {}, comments: [mine] });
+  expect(prune(full, { now: none, branch: none })).toEqual({ ...full, viewed: {} });
+  expect(prune({ ...full, seen: { head: "h", at: 0, given: true, tree: "a".repeat(40) } }, { now: here, branch: none }, over, 31 * 86400e3).seen).toBe(null);
 });
 
 test("the agent gets the place, the code and the words, in reading order", () => {

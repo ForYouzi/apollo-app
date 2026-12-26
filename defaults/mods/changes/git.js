@@ -47,11 +47,11 @@ const SNAP = `
 S=$1 n=0; shift
 while :; do
   n=$((n + 1)); [ $n -lt 9 ] || fail moved
-  H=$(head) R=$(branch) I=$(here index) F=\${H:-$E} busy= w=0
+  H=$(head) R=$(branch) I=$(here index) F=\${H:-$E} w=0
   # Someone who commits moves HEAD first and the index after it.
-  while [ -e "$I.lock" ]; do w=$((w + 1)); [ $w -lt 20 ] || { busy=1; break; }; sleep 0.1; done
+  while [ -e "$I.lock" ]; do w=$((w + 1)); [ $w -lt 20 ] || fail locked; sleep 0.1; done
   if [ -f "$I" ]; then cp -p "$I" "$T" && cp -p "$T" "$T.index" || exit 1; else rm -f "$T"; : > "$T.index"; fi # Its time says which files git must look into.
-  [ "$(head) $(branch)" = "$H $R" ] && { [ -n "$busy" ] || [ ! -e "$I.lock" ]; } || continue
+  [ "$(head) $(branch)" = "$H $R" ] && [ ! -e "$I.lock" ] || continue
   (
     export GIT_INDEX_FILE="$T"
     git ls-files -u > "$T.raw" || exit 1; names "$T.raw" > "$T.unmerged"
@@ -67,6 +67,7 @@ while :; do
     fi
     git diff-files --raw --no-abbrev > "$T.raw" || exit 1
     if [ -n "$bad" ]; then cat "$T.raw"; else grep '^:160000 160000 ' "$T.raw"; fi > "$T.unread"
+    if [ -n "$bad" ]; then grep '^[^\t]* D\t' "$T.raw"; else grep -v '^:160000 160000 ' "$T.raw"; fi > "$T.late"
     if [ -n "$bad" ] || [ $(($(wc -c < "$T.paths"))) -gt 3 ]; then git ls-files -o --exclude-standard > "$T.left" || exit 1; fi
     # What can't be read must not pass for what was staged before.
     awk -F '\\t' '$1 !~ /^:160000 160000/ { print $2 }' "$T.unread" > "$T.failed"
@@ -76,7 +77,13 @@ while :; do
     git write-tree > "$T.tree" 2>> "$T.err" || { cat "$T.err" >&2; exit 1; }
   ) || exit 1
   # Whoever stashed, merged or staged meanwhile, even if it is over again, wrote the index: then files of two moments are mixed.
-  if [ -f "$I" ]; then cmp -s "$I" "$T.index"; else [ ! -s "$T.index" ]; fi && [ "$(head) $(branch)" = "$H $R" ] && { [ -n "$busy" ] || [ ! -e "$I.lock" ]; } && break
+  if [ -f "$I" ]; then cmp -s "$I" "$T.index"; else [ ! -s "$T.index" ]; fi && [ "$(head) $(branch)" = "$H $R" ] && [ ! -e "$I.lock" ] || continue
+  # So did whoever took files away or wrote them after they were read. One that is written all the time is taken as it was,
+  # and what is the same twice is not about the moment: a folder with files of ours became another repository.
+  [ -s "$T.late" ] || break
+  if [ -f "$T.early" ] && cmp -s "$T.late" "$T.early"; then break; fi
+  cp "$T.late" "$T.early" || exit 1
+  if [ $n -ge 4 ] && ! grep -q '^[^\t]* D\t' "$T.late"; then break; fi
 done
 W=$(cat "$T.tree")
 B= N=
@@ -88,7 +95,7 @@ if [ -n "$H" ]; then
   done
 fi
 if [ -n "$S" ]; then git cat-file -e "$S^{tree}" 2>/dev/null || S=; fi
-if [ -n "$busy" ]; then J=busy; else J=$(git hash-object --stdin < "$T.staged"); fi
+J=$(git hash-object --stdin < "$T.staged")
 printf '%s\\n' "$H" "$W" "$B" "$N" "$E" "$S" "$R" "$J"
 for from in "$F" "$S" "$B"; do
   echo =
@@ -123,7 +130,6 @@ const COMMIT = `
 H=$1 R=$2 W=$3 J=$4 HOW=$5 M=$6; shift 6
 F=\${H:-$E}
 lock
-[ "$J" != busy ] || fail locked
 [ "$(head) $(branch)" = "$H $R" ] || fail moved
 for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do [ ! -e "$(here $f)" ] || fail busy; done
 [ -z "$(git ls-files -u)" ] || fail conflict
@@ -224,14 +230,15 @@ else
   # Where files can't be linked (another disk, some network ones), it could not be put back without a risk.
   if tie "$b" "$D/try"; then rm -f "$D/try"; else rm -rf "$D"; fail links; fi
   out=1; mv -- "$b" "$D/now" || away
-  [ "$(g hash-object --path="$path" "$D/now")" = "$nid" ] || give changed
-  if [ "$modes" != false ]; then if [ -x "$D/now" ]; then x=100755; else x=100644; fi; [ "$x" = "$nm" ] || give changed; fi
-  if [ "$(g hash-object --no-filters "$D/now")" != "$nid" ]; then
+  # An editor that has the file open can still write into the one that was moved. This copy, which is what gets checked, stays what it was.
+  cp -p "$D/now" "$D/mine" || give failed
+  [ "$(g hash-object --path="$path" "$D/mine")" = "$nid" ] || give changed
+  if [ "$modes" != false ]; then if [ -x "$D/mine" ]; then x=100755; else x=100644; fi; [ "$x" = "$nm" ] || give changed; fi
+  if [ "$(g hash-object --no-filters "$D/mine")" != "$nid" ]; then
     # A filter may have hidden something that was written later.
-    if g cat-file --filters --path="$path" "$nid" | cmp -s - "$D/now"; then as=filters; else give hidden; fi
+    if g cat-file --filters --path="$path" "$nid" | cmp -s - "$D/mine"; then as=filters; else give hidden; fi
   fi
-  # An editor that has the file open can still write into the one that was moved. This copy stays what it was.
-  cp -p "$D/now" "$D/mine" && cmp -s "$D/now" "$D/mine" || give failed
+  cmp -s "$D/now" "$D/mine" || give changed
 fi
 if [ -n "$patch" ]; then
   oid=$(export GIT_INDEX_FILE="$T"; rm -f "$T"; g read-tree "$W" && printf '%s' "$patch" | git -C "$TOP" apply --cached -R --whitespace=nowarn - 2>/dev/null && g ls-files -s -- "$path" | cut -d ' ' -f 2)

@@ -416,7 +416,7 @@ describe("nothing a person wrote is lost", () => {
   });
   test("new words for a given comment, left unsaved while its file is committed", async () => {
     const { h, p, comment } = await start(), old = { ...comment, given: { to: "Claude", at: 1 } };
-    saved.set(p.key, { ...readReview(null), comments: [old] }); p.edits.set("c", "new words"); h.git("commit", "-qam", "agent"); await h.load(); p.tidy();
+    saved.set(p.key, { ...readReview(null), comments: [old] }); p.edits.set("c", "new words"); h.kept.about = [old]; h.git("commit", "-qam", "agent"); await h.load(); p.tidy();
     expect(readReview(saved.get(p.key)).comments).toHaveLength(1); p.edits.clear(); p.tidy(); expect(saved.get(p.key)).toBe(null);
   });
   test("ticking an agent's committed answer is not resolving its comment", async () => {
@@ -424,6 +424,8 @@ describe("nothing a person wrote is lost", () => {
     p.paste = async () => null; p.give({ address: "t1", program: { name: "Claude" } }, cx); await done(); h.write("f", "newer\n"); h.git("commit", "-qam", "agent"); h.kept.review = saved.get(p.key); h.kept.about = h.kept.review.comments;
     await h.open(); p.view(h.file("f"), cx); await done(); h.kept.review = saved.get(p.key); await h.open(); expect(h.repo.counts.new).toBe(0); p.tidy(); expect(saved.get(p.key).comments).toHaveLength(1);
     // Committed just as it was given: then it is over.
+    // Neither is a long time, nor a comment of an older version that does not know what it was given on.
+    for (const c of [{ ...comment, given: { to: "Claude", at: 1 } }, { ...comment, spot: undefined, given: { to: "Claude", at: 1 } }]) { saved.set(p.key, { ...readReview(null), comments: [c] }); p.tidy(); expect(saved.get(p.key).comments).toHaveLength(1); }
     const again = await start(); saved.set(again.p.key, { ...readReview(null), comments: [{ ...again.comment, given: { to: "Claude", at: Date.now() } }] }); again.h.kept.about = saved.get(again.p.key).comments; again.h.git("commit", "-qam", "agent"); await again.h.load(); again.p.tidy(); expect(saved.get(again.p.key)).toBe(null);
   });
   test("a tick taken away while git still works leaves no trace", async () => {
@@ -809,6 +811,41 @@ describe("nothing is lost, and nothing false is said", () => {
   test("ticking a file that replaced a folder does not tick what was in it", async () => {
     const h = setup({ "d/a": "1\n", "d/b": "1\n", "f": "1\n" }); h.write("f", "2\n"); await h.load(); h.give(); rmSync(join(h.dir, "d"), { recursive: true }); h.write("d", "d\n"); await h.open();
     const count = h.repo.counts.new, next = await h.repo.look(h.file("d"), () => h.kept.review.seen, 9); expect([count, next.error]).toEqual([3, expect.stringContaining("same name")]);
+  });
+  test.skipIf(windows)("files taken away and written again while a snapshot is made, with the index as it was", async () => {
+    const h = setup({ ".gitattributes": "b filter=pause\n", "z": "z\n" }), filter = join(h.dir, ".git/filter");
+    h.write(".git/filter", `#!/bin/sh\nif [ -z "$ACTING" ] && [ ! -e .git/ran ]; then case "$GIT_INDEX_FILE" in *apollo-index*) (unset GIT_DIR GIT_INDEX_FILE GIT_PREFIX; export ACTING=1; git stash push -q -u; echo new > c) > .git/ran 2>&1;; esac; fi\ncat\n`);
+    chmodSync(filter, 0o755); h.git("config", "filter.pause.clean", ".git/filter"); for (const n of ["a", "b", "c"]) h.write(n, "untracked\n");
+    await h.load(); expect(h.all().map((f: any) => f[0])).toEqual(["c"]); expect(texts(h.file("c"))).toEqual(["+new"]);
+  });
+  test("a file written all the time, and a folder that became another repository, do not hold a snapshot up", async () => {
+    const h = setup({ "a.txt": "1\n", "d/x": "x\n" }); rmSync(join(h.dir, "d"), { recursive: true }); h.write("d/y", "y\n"); h.write("a.txt", "2\n");
+    execFileSync("git", ["init", "-q"], { cwd: join(h.dir, "d"), env }); await h.load(); expect(h.repo.waiting).toBe(null); expect(h.file("a.txt")).toBeTruthy();
+    if (windows) return;
+    h.during("never", ":"); const git = join(h.bin(), "git");
+    writeFileSync(git, readFileSync(git, "utf8").replace("exec ", `if [ "$1" = diff-files ]; then echo more >> "$HERE/a.txt"; fi\nexec `)); await h.load(); expect(h.repo.waiting).toBe(null); expect(h.file("a.txt").add).toBeGreaterThan(1);
+  });
+  test("while git is locked or never still, what is on screen stays, and an empty page says why", async () => {
+    const h = setup(), lock = join(h.dir, ".git/index.lock"); h.write("a.txt", "2\n"); writeFileSync(lock, ""); await h.load();
+    expect([h.repo.root, h.repo.waiting]).toEqual([null, expect.stringContaining("index.lock")]);
+    rmSync(lock); await h.load(); expect([h.repo.waiting, h.all().length]).toEqual([null, 1]); const tree = h.repo.at.tree;
+    writeFileSync(lock, ""); h.write("a.txt", "3\n"); await h.load(); expect([h.repo.at.tree, texts(h.file("a.txt")).at(-1)]).toEqual([tree, "+2"]); rmSync(lock);
+    if (windows) return;
+    const m = setup(); m.write("b", "b\n"); m.during("never", ":"); const git = join(m.bin(), "git");
+    writeFileSync(git, readFileSync(git, "utf8").replace("exec ", `if [ "$1" = add ] && [ "$2" = -A ]; then (unset GIT_INDEX_FILE GIT_EXEC_PATH GIT_DIR; cd "$HERE" && echo x >> a.txt && "$REAL_GIT" add a.txt); fi\nexec `)); await m.load();
+    expect([m.repo.root, m.repo.waiting]).toEqual([null, expect.stringContaining("Git is at work")]);
+  });
+  test.skipIf(windows)("something written into the file while an undo looks at it is not taken for what was on screen", async () => {
+    const h = setup({ "a.txt": "old\n" }); h.write("a.txt", "mine\n"); await h.load(); h.during("never", ":"); const git = join(h.bin(), "git"), fd = openSync(join(h.dir, "a.txt"), "r+");
+    writeFileSync(git, readFileSync(git, "utf8").replace("exec ", `[ "$1" = -c ] || case " $* " in *" hash-object --path"*) "$REAL_GIT" "$@"; for f in "$HERE"/.git/apollo-undo/*/now; do echo later > "$f"; done; exit 0;; esac\nexec `));
+    expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toContain("changed after you read it"); closeSync(fd); expect(h.read("a.txt")).toBe("later\n");
+  });
+  test("each view lists a file once, and says which files it has no room for", async () => {
+    const h = setup({ "a": "trunk\n", "z": "z\n" }); h.git("checkout", "-qb", "topic"); h.write("a", "branch\n"); h.git("commit", "-qam", "b"); h.write("a", "stage\n"); h.git("add", "a"); h.write("a", "branch\n");
+    await h.open(); expect(h.all().map((f: any) => f[0])).toEqual(["a"]); h.repo.choose("branch", h.cx); await h.load(); expect([h.all(), h.repo.counts.branch]).toEqual([[["a", "M", 1, 1, undefined]], 1]);
+    h.write("z", "2\n"); await h.open(); const f = h.file("z"), c = { ...newComment(f, f.hunks[0].lines[1], "?", "c"), given: { to: "Claude", at: 1 } }; h.kept.about = [c]; h.give();
+    for (let i = 0; i < 1000; i++) h.write(`f${i}`, "n\n"); h.write("z", "3\n"); h.git("add", "-A"); h.git("commit", "-qm", "agent");
+    for (const view of ["new", "branch"]) { h.repo.choose(view, h.cx); await h.load(); expect([h.repo.view, h.file("z"), h.repo.listed.has("z")]).toEqual([view, undefined, true]); }
   });
   test("more files with comments than can be asked about, and one called constructor", async () => {
     const h = setup(), names = Array.from({ length: 101 }, (_, i) => `n${i}`); for (const n of names) h.write(n, "x\n"); h.write("constructor", "1\n"); await h.load();
