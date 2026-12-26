@@ -386,7 +386,7 @@ export class Repo {
           if (after?.given && after.at !== before?.at) return null;
           continue;
         }
-        if (r?.code === "together") return { error: `${path} replaces a folder or a file of the same name, so it can't be put aside alone. It is not new any more once you give comments or commit.` };
+        if (r?.code === "together") return { error: `${path} replaces a folder or a file of the same name, so it can't be put aside alone. It stays new until you next give comments.` };
         // Everything new is newer than the first look it is made of.
         return r?.ok ? { ...before, tree: r.out.trim(), ...before.paths && { paths: [...new Set([...before.paths, path])] } } : { at: now, head: at.head, given: false, tree: at.tree, paths: [path] };
       }

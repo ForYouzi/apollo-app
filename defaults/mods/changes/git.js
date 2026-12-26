@@ -11,6 +11,7 @@ const START = `
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0
 here() { git rev-parse --git-path "$1"; }
 out=
+lines() { tr '\\0' '\\n' | sed 's,/$,,' | sort -u; }
 fail() { printf 'apollo:%s\\n' "$1" >&2; exit 1; }
 head() { git rev-parse -q --verify HEAD || :; }
 branch() { git symbolic-ref -q HEAD || echo HEAD; }
@@ -67,7 +68,13 @@ while :; do
     fi
     git diff-files --raw --no-abbrev > "$T.raw" || exit 1
     if [ -n "$bad" ]; then cat "$T.raw"; else grep '^:160000 160000 ' "$T.raw"; fi > "$T.unread"
-    if [ -n "$bad" ]; then grep '^[^\t]* D\t' "$T.raw"; else grep -v '^:160000 160000 ' "$T.raw"; fi > "$T.late"
+    # What the copy lacks or has otherwise by now: written, taken away, new, and there again ("back").
+    grep -v '^:160000 160000 ' "$T.raw" > "$T.late"
+    git ls-files -z -o --exclude-standard > "$T.raw" || exit 1; lines < "$T.raw" > "$T.now"
+    lines < "$T.paths" | sed 's/^:(exclude,top,literal)//' | sort | comm -13 - "$T.now" | sed 's/^/new /' >> "$T.late"
+    git ls-files -z > "$T.raw" || exit 1; lines < "$T.raw" > "$T.now"
+    if [ -s "$T.index" ]; then GIT_INDEX_FILE="$T.index" git ls-files -z > "$T.raw" || exit 1; else : > "$T.raw"; fi
+    lines < "$T.raw" | comm -23 - "$T.now" | while IFS= read -r f; do if [ -f "./$f" ] || [ -L "./$f" ]; then printf 'back %s\n' "$f"; fi; done >> "$T.late"
     if [ -n "$bad" ] || [ $(($(wc -c < "$T.paths"))) -gt 3 ]; then git ls-files -o --exclude-standard > "$T.left" || exit 1; fi
     # What can't be read must not pass for what was staged before.
     awk -F '\\t' '$1 !~ /^:160000 160000/ { print $2 }' "$T.unread" > "$T.failed"
@@ -78,12 +85,12 @@ while :; do
   ) || exit 1
   # Whoever stashed, merged or staged meanwhile, even if it is over again, wrote the index: then files of two moments are mixed.
   if [ -f "$I" ]; then cmp -s "$I" "$T.index"; else [ ! -s "$T.index" ]; fi && [ "$(head) $(branch)" = "$H $R" ] && [ ! -e "$I.lock" ] || continue
-  # So did whoever took files away or wrote them after they were read. One that is written all the time is taken as it was,
+  # So did whoever took files away, put them back or wrote them after they were read. One that is written all the time is taken as it was,
   # and what is the same twice is not about the moment: a folder with files of ours became another repository.
   [ -s "$T.late" ] || break
   if [ -f "$T.early" ] && cmp -s "$T.late" "$T.early"; then break; fi
   cp "$T.late" "$T.early" || exit 1
-  if [ $n -ge 4 ] && ! grep -q '^[^\t]* D\t' "$T.late"; then break; fi
+  if [ $n -ge 4 ] && ! grep -q -e '^:[^\t]* D\t' -e '^back ' "$T.late"; then break; fi
 done
 W=$(cat "$T.tree")
 B= N=

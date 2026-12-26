@@ -179,7 +179,7 @@ export default class Changes extends View {
     const { files, view, touched, listed } = this.repo, before = this.rows, top = this.scroll.top(), old = this.index;
     const placed = placeComments(files, [...this.review.comments, ...this.drafts.get(this.key) ?? []], this.repo.now), known = new Set(files.map((f) => f.path)), stood = new Set();
     // Comments whose file is back to normal still have to be read, given or deleted.
-    const others = [...placed.keys()].filter((path) => !known.has(path)).map((path) => ({ path, hunks: [], add: 0, del: 0, hash: "", status: "", note: listed.has(path) ? "Not among the first 1,000 changed files" : view === "new" ? this.review.seen?.paths && !this.review.seen.paths.includes(path) ? "Not ticked yet, so there is no last look to compare with" : "Nothing new here since your last look" : view === "branch" ? "Not changed on this branch" : touched.branch.has(path) ? "Committed" : "No longer changed" }));
+    const others = [...placed.keys()].filter((path) => !known.has(path)).map((path) => ({ path, hunks: [], add: 0, del: 0, hash: "", status: "", note: listed.has(path) ? "Not among the first 1,000 changed files" : this.repo.now.get(path)?.id === null ? "Git leaves this file out now, so it can't be compared" : view === "new" ? this.review.seen?.paths && !this.review.seen.paths.includes(path) ? "Not ticked yet, so there is no last look to compare with" : "Nothing new here since your last look" : view === "branch" ? "Not changed on this branch" : touched.branch.has(path) ? "Committed" : "No longer changed" }));
     this.rows = buildRows([...files, ...others], {
       split: this.split,
       folded: (file) => this.folded(file),

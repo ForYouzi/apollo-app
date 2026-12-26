@@ -428,6 +428,11 @@ describe("nothing a person wrote is lost", () => {
     for (const c of [{ ...comment, given: { to: "Claude", at: 1 } }, { ...comment, spot: undefined, given: { to: "Claude", at: 1 } }]) { saved.set(p.key, { ...readReview(null), comments: [c] }); p.tidy(); expect(saved.get(p.key).comments).toHaveLength(1); }
     const again = await start(); saved.set(again.p.key, { ...readReview(null), comments: [{ ...again.comment, given: { to: "Claude", at: Date.now() } }] }); again.h.kept.about = saved.get(again.p.key).comments; again.h.git("commit", "-qam", "agent"); await again.h.load(); again.p.tidy(); expect(saved.get(again.p.key)).toBe(null);
   });
+  test("a commented file that git leaves out now is not called unchanged", async () => {
+    const { h, p, comment } = await start(); h.write("g", "review\n"); await h.load(); const file = h.file("g"), c = { ...comment, ...newComment(file, file.hunks[0].lines[0], "?", "c"), given: { to: "Claude", at: 1 } }; h.kept.about = [c]; h.give();
+    h.write(".git/info/exclude", "g\n"); h.write("g", "different\n"); h.write("f", "newer\n"); h.repo.choose("new", h.cx); await h.load(); p.review = { ...h.kept.review, comments: [c] }; p.build();
+    expect([h.repo.view, p.rows.filter((r: any) => r.file.path === "g" && r.type === "note").map((r: any) => r.text)]).toEqual(["new", [expect.stringContaining("can't be compared")]]);
+  });
   test("a tick taken away while git still works leaves no trace", async () => {
     const { h, p, cx, file, done } = await start(); h.write("g", "g\n"); await h.load(); p.review = readReview(null); saved.delete(p.key);
     p.build = () => {}; p.color = () => {}; p.view(h.file("g"), cx); await done(); p.view(file, cx); p.view(file, cx); await done();
@@ -817,6 +822,12 @@ describe("nothing is lost, and nothing false is said", () => {
     h.write(".git/filter", `#!/bin/sh\nif [ -z "$ACTING" ] && [ ! -e .git/ran ]; then case "$GIT_INDEX_FILE" in *apollo-index*) (unset GIT_DIR GIT_INDEX_FILE GIT_PREFIX; export ACTING=1; git stash push -q -u; echo new > c) > .git/ran 2>&1;; esac; fi\ncat\n`);
     chmodSync(filter, 0o755); h.git("config", "filter.pause.clean", ".git/filter"); for (const n of ["a", "b", "c"]) h.write(n, "untracked\n");
     await h.load(); expect(h.all().map((f: any) => f[0])).toEqual(["c"]); expect(texts(h.file("c"))).toEqual(["+new"]);
+  });
+  test.skipIf(windows)("a file put back while a snapshot is made is not deleted by the commit", async () => {
+    const h = setup({ "a": "base\n", "b": "base\n", "c": "base\n", ".gitattributes": "b filter=pause\n" }); rmSync(join(h.dir, "a")); h.write("b", "edited\n"); h.write("c", "before\n");
+    h.write(".git/filter", `#!/bin/sh\ncase "$GIT_INDEX_FILE" in *apollo-index*) if [ ! -e .git/ran ]; then : > .git/ran; (unset GIT_DIR GIT_INDEX_FILE GIT_PREFIX; git show HEAD:a > a; echo after > c); fi;; esac\ncat\n`);
+    chmodSync(join(h.dir, ".git/filter"), 0o755); h.git("config", "filter.pause.clean", ".git/filter"); await h.load(); expect(h.all().map((f: any) => f[0])).toEqual(["b", "c"]);
+    expect(await h.repo.commit("x", h.cx)).toEqual({}); expect([h.git("show", "HEAD:a"), h.git("show", "HEAD:c"), status(h)]).toEqual(["base\n", "after\n", ""]);
   });
   test("a file written all the time, and a folder that became another repository, do not hold a snapshot up", async () => {
     const h = setup({ "a.txt": "1\n", "d/x": "x\n" }); rmSync(join(h.dir, "d"), { recursive: true }); h.write("d/y", "y\n"); h.write("a.txt", "2\n");
