@@ -155,10 +155,11 @@
       ]
     },
     {
-      "name": "oh-my-pi agent icon",
-      "source": "https://github.com/can1357/oh-my-pi",
+      "name": "Agent icons from Nerd Fonts symbols",
+      "source": "Codicons (https://github.com/microsoft/vscode-codicons, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), Font Awesome Free icons (https://fontawesome.com, CC BY 4.0) and Material Design Icons (https://pictogrammers.com, Apache-2.0); scaled.",
       "files": [
-        "defaults/icons/LICENSE-oh-my-pi.txt"
+        "assets/fonts/LICENSE-SymbolsNerdFont.txt",
+        "LICENSE"
       ]
     },
     {

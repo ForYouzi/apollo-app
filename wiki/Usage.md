@@ -15,7 +15,7 @@ Claude Code and Copilot come back in the same conversation. Copilot reports how 
 
 On Windows, neither comes back while herdr-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar button folds the sidebar to the names of your spaces and agents. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar button folds the sidebar: it keeps its width and shows only the names of your spaces and agents, and which ones are working, done or need you. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 

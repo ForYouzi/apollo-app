@@ -5,6 +5,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+import { mark } from "./agents.js";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -86,10 +87,6 @@ const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.t
 // Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
 // selector, modifier or joiner can signal that we matched only part of a glyph.
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
-
-function tone(t, status) {
-  return t[status] ?? t.unknown;
-}
 
 export async function coreMachines() {
   const result = await hc(["machine", "ls", "--json"]);
@@ -446,8 +443,8 @@ export class SpaceList {
         .when(machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
           .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { tab: "ssh" } }); }).child("⚠")))
-        .child(icon).child(div().flex_1().min_w(0).truncate().child(m ?? "This computer"))
-        .when(collapsed, el => el.child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim)))
+        .when(!collapsed, el => el.child(icon)).child(div().flex_1().min_w(0).truncate().child(m ?? "This computer"))
+        .when(collapsed && !connected, el => el.child(div().size(6).rounded(3).flex_none().bg(t.dim)))
         .when(!collapsed, el => el
           .when(Boolean(machine?.shadows_network), el => el.child(div().px(4).rounded(3).bg(t.raised).child("SSH")))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
@@ -562,14 +559,14 @@ export class SpaceList {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(collapsed ? 6 : 22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
-          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
+          .when(collapsed && tree, el => el.pl(12))
+          .when(!collapsed && tree, el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .when(!collapsed && !tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
+          .when(!collapsed && !tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree && !collapsed ? w.name.slice(emoji.length).trimStart() : w.name))
           .child(g && !collapsed ? this.gitTail(g, tree, w.name, t) : div().flex_1())
-          // Folded, the agents below may not show which space needs you.
-          .when(collapsed && (w.status === "blocked" || w.status === "done"), el => el.child(div().size(7).flex_none().rounded_full().bg(tone(t, w.status)))),
+          .when(collapsed && Boolean(w.status) && w.status !== "idle", el => el.child(mark(t, w.status, true))),
       );
   }
 
