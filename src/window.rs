@@ -7862,7 +7862,10 @@ export default class Probe extends View {
         });
 
         seed(cx, "main", true, "6", true);
+        let theirs = json!(["notes", "main"]).to_string();
+        crate::mods::set_shared(theirs.clone(), json!("a mod's own"));
         view.update_in(cx, |this, window, cx| this.run("layout.reset", json!({"name":"main"}), window, cx));
+        assert_eq!(crate::mods::shared(&theirs), Some(json!("a mod's own")));
         assert_eq!(std::fs::read_to_string(super::layout_path("main")).unwrap(), include_str!("../defaults/layouts/main.json"));
         assert!(!super::state_path("main").exists());
         assert_eq!((kept("main"), kept("test")), (None, Some(json!(true))));

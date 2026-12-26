@@ -1,3 +1,9 @@
+// A theme's color as #rrggbb. One that lets light through is drawn on what is under it.
+function solid(color, under) {
+  const hex = `#${color.trim().replace(/^#+/, "")}`;
+  return hex.length > 7 ? mix(under, hex, parseInt(hex.slice(7, 9), 16) / 255) : hex;
+}
+
 function light(hex) {
   const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
   const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16)));
@@ -24,11 +30,14 @@ export function mix(background, foreground, weight) {
 // A tab's colors say what it is: the one you are in is solid, the others are tinted by what
 // their agents do, and one where nothing goes on has a color of its own.
 export function tabColors(t, active, status) {
-  const row = t.chrome ?? t.background, solid = color => ({ fill: color, over: color, ink: inkOn(color, row, t.background, t.foreground) });
-  if (active) return solid(t.ansi4);
-  const color = { working: t.working, blocked: t.blocked, done: t.done }[status] ?? t.ansi5;
+  const page = solid(t.background, "#000000"), row = solid(t.chrome ?? page, page), text = solid(t.foreground, row);
+  if (active) {
+    const fill = solid(t.ansi4, row);
+    return { fill, over: fill, ink: inkOn(fill, row, page, text) };
+  }
+  const color = solid({ working: t.working, blocked: t.blocked, done: t.done }[status] ?? t.ansi5, row);
   const fill = mix(row, color, 0.17), over = mix(row, color, 0.28);
   // Toward the text color, until it reads.
-  const ink = [0, 0.25, 0.5, 0.75].map(weight => mix(color, t.foreground, weight)).find(c => contrast(c, fill) >= 4.5 && contrast(c, over) >= 4.5) ?? t.foreground;
+  const ink = [0, 0.25, 0.5, 0.75].map(weight => mix(color, text, weight)).find(c => contrast(c, fill) >= 4.5 && contrast(c, over) >= 4.5) ?? inkOn(over, text);
   return { fill, over, ink };
 }

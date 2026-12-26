@@ -337,6 +337,14 @@ pub fn themes() -> Vec<(String, Theme)> {
         .collect()
 }
 
+/// What every install has, whatever is in this home's `themes/`.
+#[cfg(test)]
+pub fn shipped_themes() -> Vec<(String, Theme)> {
+    PRESETS.iter().map(|n| (n.to_string(), resolve(preset(n).unwrap(), &BTreeMap::new())))
+        .chain(THEMES.iter().map(|(n, text)| { let (p, o) = parse_theme_file(n, text).unwrap(); (n.to_string(), resolve(&p, &o)) }))
+        .collect()
+}
+
 fn hex(c: u32) -> String {
     format!("#{c:06x}")
 }

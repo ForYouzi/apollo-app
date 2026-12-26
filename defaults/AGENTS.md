@@ -682,10 +682,10 @@ A small layout using the retained sidebar and tab mods:
 ```
 
 Sidebar on the right: swap the two children of `root`. No sidebar: set
-`"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`).
+`"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`, `cmd-b` on macOS).
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds only by
-its button (or `ctrl-shift-b`), keeps its width, and then shows nothing but the names of spaces and agents
+its button, keeps its width, and then shows nothing but the names of spaces and agents
 and who is working, done or waiting; dragged below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 

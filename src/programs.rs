@@ -255,7 +255,7 @@ fn runs_agent_in(t: &Table, argv: &[String]) -> bool {
         return false;
     }
     // The entry the display shows (a person's own entry without `run` isn't an agent).
-    find(t, name).is_some_and(|(_, e)| !e.run.is_empty())
+    find_program(t, name).is_some_and(|(_, e)| !e.run.is_empty())
 }
 
 fn base(s: &str) -> &str {
@@ -315,9 +315,18 @@ fn powershell_words(line: &str) -> Option<Vec<String>> {
 }
 
 fn find<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
+    find_among(t, name, |_| true)
+}
+
+/// An entry for the name of a program on disk.
+fn find_program<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
+    find_among(t, name, |e| !e.reported)
+}
+
+fn find_among<'a>(t: &'a Table, name: &str, counts: impl Fn(&Entry) -> bool) -> Option<(&'a str, &'a Entry)> {
     let lower = name.to_lowercase();
-    let by_key = t.programs.iter().find(|(k, _)| k.as_str() == name || k.to_lowercase() == lower);
-    let by_match = t.programs.iter().find(|(_, e)| e.also.iter().any(|a| a == name || a.to_lowercase() == lower));
+    let by_key = t.programs.iter().find(|(k, e)| counts(e) && (k.as_str() == name || k.to_lowercase() == lower));
+    let by_match = t.programs.iter().find(|(_, e)| counts(e) && e.also.iter().any(|a| a == name || a.to_lowercase() == lower));
     // An explicit key wins — including a person's own `programs.json` entry —
     // except the generic `agent` fallback, which yields to a `match` (Cursor's
     // CLI process is named `agent`).
@@ -327,11 +336,6 @@ fn find<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
         (None, Some((k, e))) => Some((k.as_str(), e)),
         (None, None) => None,
     }
-}
-
-/// An entry for the name of a program on disk.
-fn find_program<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
-    find(t, name).filter(|(_, e)| !e.reported)
 }
 
 fn resolve(t: &Table, app: Option<&str>, argv: &[String]) -> Value {
@@ -427,6 +431,9 @@ mod tests {
             assert_eq!(key(None, &["python3", &format!("{name}.py")]), "python", "{name}");
         }
         let mut t = t();
+        t.programs.insert("my-editor".into(), serde_json::from_str(r#"{"name":"My Editor","match":["kilo"]}"#).unwrap());
+        assert_eq!(resolve(&t, None, &["kilo".into()])["name"], "My Editor");
+        assert_eq!(resolve(&t, Some("kilo"), &["kilo".into()])["name"], "Kilo Code");
         t.programs.get_mut("kilo").unwrap().over(serde_json::from_str(r#"{"name":"My Kilo"}"#).unwrap());
         assert_eq!(resolve(&t, None, &["kilo".into()])["name"], "My Kilo", "a person's own entry counts for both");
     }

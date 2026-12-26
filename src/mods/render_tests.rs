@@ -385,6 +385,7 @@ fn tabs_can_be_read_and_told_apart_in_every_shipped_theme(cx: &mut TestAppContex
               const front = tabColors(t, true, null), all = Object.fromEntries(["idle", "working", "blocked", "done"].map(s => [s, tabColors(t, false, s)]));
               for (const [state, c] of Object.entries({ front, ...all })) for (const on of [c.fill, c.over])
                 if (contrast(c.ink, on) < 4.5) bad.push(`${name} ${state} ${contrast(c.ink, on).toFixed(2)}`);
+              if (name.startsWith("their ")) continue;
               if (contrast(front.fill, t.chrome ?? t.background) < 1.8) bad.push(`${name} front ${contrast(front.fill, t.chrome).toFixed(2)}`);
               for (const state of ["working", "blocked", "done"]) if (all[state].fill === all.idle.fill || all[state].fill === front.fill) bad.push(`${name} ${state} looks idle`);
             }
@@ -392,7 +393,15 @@ fn tabs_can_be_read_and_told_apart_in_every_shipped_theme(cx: &mut TestAppContex
           }
         }
     "#).unwrap();
-    for (name, colors) in &crate::settings::themes() {
+    let mut themes = crate::settings::shipped_themes();
+    assert_eq!(themes.len(), crate::settings::PRESETS.len() + crate::settings::SHIPPED_THEMES.len());
+    // Themes people make can have colors that let light through, or no "#".
+    for color in ["#ffffff00", "#ffffff66", "83a598"] {
+        let (_, mut colors) = themes.iter().find(|(name, _)| name == "apollo").unwrap().clone();
+        for key in ["working", "ansi4", "ansi5"] { colors.insert(key.into(), color.into()); }
+        themes.push((format!("their {color}"), colors));
+    }
+    for (name, colors) in &themes {
         let mut values = fixture(false, Value::Null, updates("current", "current"));
         values.insert("themes".into(), json!([{ "name": name, "colors": colors }]));
         let policy = Policy::new().with_host_module(module(values, Rc::new(RefCell::new(Calls::default())))).unwrap();
@@ -437,7 +446,7 @@ fn code_in_a_diff_can_be_read_in_every_shipped_theme(cx: &mut TestAppContext) {
           }
         }
     "#).unwrap();
-    let themes = crate::settings::themes();
+    let themes = crate::settings::shipped_themes();
     assert!(themes.len() > 3);
     let window = cx.add_window(|_, _| Empty);
     let mut slowest = std::time::Duration::ZERO;
