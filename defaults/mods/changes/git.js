@@ -11,8 +11,9 @@ const START = `
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0
 here() { git rev-parse --git-path "$1"; }
 out=
-# Names, one a line; a line break inside one becomes the byte 1.
-lines() { tr '\\n\\0' '\\001\\n' | sed 's,/$,,' | sort -u; }
+# Names, one a line, the odd ones quoted as git does it, which is never the same for two; and an odd one as it is on disk, with a "/" after it.
+lines() { sed 's,/$,,; s,/"$,",' "$1" | sort -u; }
+plain() { printf "$(printf '%s' "$1" | sed 's/^"//; s/"$//; s/%/%%/g; s/\\\\"/\\\\042/g')/"; }
 fail() { printf 'apollo:%s\\n' "$1" >&2; exit 1; }
 head() { git rev-parse -q --verify HEAD || :; }
 branch() { git symbolic-ref -q HEAD || echo HEAD; }
@@ -46,7 +47,7 @@ E=$(git hash-object -t tree --stdin </dev/null)
 // that is there though the tree lacks it: those of the last look, in the order of its changes, and those with
 // comments. Names have a mark before them, because a file can be called "=".
 const SNAP = `
-S=$1 n=0 one=$(printf '\\001'); shift
+S=$1 n=0; shift
 while :; do
   n=$((n + 1)); [ $n -lt 9 ] || fail moved
   H=$(head) R=$(branch) I=$(here index) F=\${H:-$E} w=0
@@ -71,11 +72,11 @@ while :; do
     if [ -n "$bad" ]; then cat "$T.raw"; else grep '^:160000 160000 ' "$T.raw"; fi > "$T.unread"
     # What the copy lacks or has otherwise by now: written, taken away, new, and there again ("back").
     grep -v '^:160000 160000 ' "$T.raw" > "$T.late"
-    git ls-files -z -o --exclude-standard > "$T.raw" || exit 1; lines < "$T.raw" > "$T.now"
-    lines < "$T.paths" | sed 's/^:(exclude,top,literal)//' | sort | comm -13 - "$T.now" | sed 's/^/new /' >> "$T.late"
-    git ls-files -z > "$T.raw" || exit 1; lines < "$T.raw" > "$T.now"
-    if [ -s "$T.index" ]; then GIT_INDEX_FILE="$T.index" git ls-files -z > "$T.raw" || exit 1; else : > "$T.raw"; fi
-    lines < "$T.raw" | comm -23 - "$T.now" | while IFS= read -r f; do case $f in *"$one"*) f=$(printf '%s/' "$f" | tr '\\001' '\\n'); f=\${f%/};; esac; if [ -f "./$f" ] || [ -L "./$f" ]; then printf 'back %s\n' "$f"; fi; done >> "$T.late"
+    git ls-files -o --exclude-standard > "$T.raw" || exit 1; lines "$T.raw" > "$T.now"
+    tr '\\0' '\\n' < "$T.paths" | sed 's/^:(exclude,top,literal)//' | sort | comm -13 - "$T.now" | sed 's/^/new /' >> "$T.late"
+    git ls-files > "$T.raw" || exit 1; lines "$T.raw" > "$T.now"
+    if [ -s "$T.index" ]; then GIT_INDEX_FILE="$T.index" git ls-files > "$T.raw" || exit 1; else : > "$T.raw"; fi
+    lines "$T.raw" | comm -23 - "$T.now" | while IFS= read -r f; do case $f in \\"*) p=$(plain "$f"); p=\${p%/};; *) p=$f;; esac; if [ -f "./$p" ] || [ -L "./$p" ]; then printf 'back %s\n' "$f"; fi; done >> "$T.late"
     if [ -n "$bad" ] || [ $(($(wc -c < "$T.paths"))) -gt 3 ]; then git ls-files -o --exclude-standard > "$T.left" || exit 1; fi
     # What can't be read must not pass for what was staged before.
     awk -F '\\t' '$1 !~ /^:160000 160000/ { print $2 }' "$T.unread" > "$T.failed"

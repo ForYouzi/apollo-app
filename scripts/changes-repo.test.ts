@@ -829,7 +829,7 @@ describe("nothing is lost, and nothing false is said", () => {
     chmodSync(join(h.dir, ".git/filter"), 0o755); h.git("config", "filter.pause.clean", ".git/filter"); await h.load(); expect(h.all().map((f: any) => f[0])).toEqual(["b", "c"]);
     expect(await h.repo.commit("x", h.cx)).toEqual({}); expect([h.git("show", "HEAD:a"), h.git("show", "HEAD:c"), status(h)]).toEqual(["base\n", "after\n", ""]);
     // Also when git ignores it now, and with a line break in its name.
-    for (const name of ["x.log", "line\nname.log"]) {
+    for (const name of ["x.log", "line\nname.log", "line\x01name.log", `"100%d" \\n\\\\ é\t.log`]) {
       const m = setup({ [name]: "x\n" }); m.write(".gitignore", "*.log\n"); m.git("add", ".gitignore"); m.git("commit", "-qm", "ignore"); renameSync(join(m.dir, name), join(m.dir, ".git/aside"));
       m.env.NAME = name; m.during("diff-files --raw", 'mv .git/aside "$NAME"'); await m.load(); expect(m.all()).toEqual([]);
     }
