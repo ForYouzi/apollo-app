@@ -862,7 +862,8 @@ impl Render for ShellRoot {
             .on_action(cx.listener(Self::on_action_tab))
             .on_action(cx.listener(Self::on_action_tab_prev))
             .on_action(cx.listener(|_, _: &Copy, window, cx| {
-                let text = TextSelection::selected_text(window, cx).trim().to_owned();
+                // HERDR: the first line keeps its indentation, for code.
+                let text = TextSelection::selected_text(window, cx).trim_end().trim_start_matches(['\r', '\n']).to_owned();
                 if text.is_empty() {
                     cx.propagate();
                 } else {

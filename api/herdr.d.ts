@@ -27,6 +27,14 @@ export function checking(): boolean;
 /** Reads UTF-8 text (up to 1 MiB), or null if absent. Runs off the UI thread.
  *  `on`: from that machine (a space's `machine`). */
 export function readTextFile(path: string, options?: { on?: string | null }): Promise<string | null>;
+/** The colored parts of code, `[start, end, name]` in UTF-16 offsets, in order, for each text.
+ *  Names: keyword, string, comment, function, type, number, constant and others the editor uses.
+ *  `language`: a name or file extension. An unknown one gives no parts. Runs off the UI thread. */
+export function highlightCode(language: string, texts: string[]): Promise<[number, number, string][][]>;
+/** Puts text into a terminal's input as one paste, without pressing Enter; control characters
+ *  are dropped. Rejects when the window has no view of that terminal, or when its program does
+ *  not accept pastes (it would run each line). */
+export function pasteText(terminal: string, text: string): Promise<null>;
 /** Writes UTF-8 text only if it still matches expected (null creates a new file).
  * Rejects on a stale snapshot; existing files are replaced atomically. */
 export function writeTextFile(path: string, text: string, expected: string | null): Promise<null>;
@@ -227,9 +235,11 @@ export interface PaneScroll {
 export interface PaneInfo {
   pane: string;
   /** null for a mod pane (`pane.split {mod}`): then `mod` names it, and only
-   *  pane, mod, tab, title, name, focused and zoomed are set. */
+   *  pane, mod, props, tab, title, name, focused and zoomed are set. */
   terminal: string | null;
   mod?: string;
+  /** What a mod pane was opened with (`tab.new {mod, props}`). */
+  props?: any;
   tab: string;
   /** The terminal's title (what the program set), or the mod's name. */
   title: string;

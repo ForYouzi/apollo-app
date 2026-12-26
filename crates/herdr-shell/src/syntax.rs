@@ -78,6 +78,68 @@ impl SyntectHighlighter {
     }
 }
 
+/// HERDR: how one part of a `SelectableText` is drawn.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunStyle {
+    color: Option<String>,
+    background: Option<String>,
+    underline: Option<String>,
+}
+
+/// HERDR: a script's `[start, end, style]` runs, in UTF-16 offsets, as GPUI wants them.
+pub(crate) fn text_runs(text: &str, runs: &str) -> Result<Vec<(Range<usize>, HighlightStyle)>, String> {
+    let runs: Vec<(usize, usize, RunStyle)> = serde_json::from_str(runs).map_err(|e| format!("SelectableText runs are [start, end, {{ color?, background?, underline? }}]: {e}"))?;
+    let color = |c: Option<String>| c.map(|c| crate::value::Bridged::Str(c).as_color().map_err(|e| e.to_string())).transpose();
+    let (mut out, mut chars, mut units) = (Vec::with_capacity(runs.len()), text.char_indices().peekable(), 0);
+    // An offset inside a character moves to its end, and one past the text stops there.
+    let mut byte = |unit: usize| {
+        while units < unit && let Some((_, ch)) = chars.next() { units += ch.len_utf16(); }
+        chars.peek().map_or(text.len(), |(at, _)| *at)
+    };
+    let mut last = 0;
+    for (start, end, style) in runs {
+        if start < last || end < start { return Err(format!("SelectableText runs must be in order and apart, but [{start}, {end}] follows {last}")); }
+        last = end;
+        let range = byte(start)..byte(end);
+        if range.is_empty() { continue; }
+        let underline = color(style.underline)?.map(|color| gpui::UnderlineStyle { color: Some(color), thickness: gpui::px(1.), wavy: false });
+        out.push((range, HighlightStyle { color: color(style.color)?, background_color: color(style.background)?, underline, ..Default::default() }));
+    }
+    Ok(out)
+}
+
+/// HERDR: longer lines are data, not code, and would keep the highlighter busy for seconds.
+const LONGEST_LINE: usize = 5_000;
+
+/// HERDR: the named parts of a text, `(start, end, name)` in UTF-16 offsets, in order.
+/// Nothing for a language it does not know. Slow for a long text: call it off the UI thread.
+pub fn highlight(language: &str, text: &str) -> Vec<(usize, usize, &'static str)> {
+    let Some(mut highlighter) = SyntectHighlighter::new(language) else { return Vec::new() };
+    if text.lines().any(|line| line.len() > LONGEST_LINE) {
+        // Blank lines of the same size, so that the others keep their colors and places.
+        highlighter.reparse(&LinesWithEndings::from(text).map(|line| {
+            if line.len() <= LONGEST_LINE { return line.to_owned(); }
+            let code = line.trim_end_matches('\n').len();
+            format!("{}{}", " ".repeat(code), &line[code..])
+        }).collect::<String>());
+    } else {
+        highlighter.reparse(text);
+    }
+    let (mut out, mut at, mut units) = (Vec::<(usize, usize, &'static str)>::new(), 0, 0);
+    for (range, name) in &highlighter.highlights {
+        units += text[at..range.start].encode_utf16().count();
+        let start = units;
+        units += text[range.clone()].encode_utf16().count();
+        at = range.end;
+        match out.last_mut() {
+            Some(last) if last.1 == start && last.2 == *name => last.1 = units,
+            _ => out.push((start, units, name)),
+        }
+    }
+    out
+}
+
 fn find_syntax(language: &str) -> Option<&'static SyntaxReference> {
     SYNTAX_SET
         .find_syntax_by_token(language)
@@ -167,11 +229,11 @@ fn semantic_name(scope: Scope, markdown: bool) -> Option<&'static str> {
     if markdown && let Some(name) = markup_name(&scope) {
         return Some(name);
     }
-    let name = if scope.starts_with("comment") {
+    let name = if scope.starts_with("comment") || scope.starts_with("punctuation.definition.comment") {
         "comment"
     } else if scope.starts_with("constant.character.escape") {
         "string.escape"
-    } else if scope.starts_with("string") {
+    } else if scope.starts_with("string") || scope.starts_with("punctuation.definition.string") {
         "string"
     } else if scope.starts_with("constant.numeric") {
         "number"
@@ -344,6 +406,33 @@ mod tests {
         assert!(find_syntax("rust").is_some());
         assert!(find_syntax("rs").is_some());
         assert!(find_syntax("unknown-language").is_none());
+    }
+
+    // HERDR
+    #[test]
+    fn runs_count_as_a_script_does_and_must_be_in_order() {
+        let text = "价格 👩‍👧 ok";
+        let runs = text_runs(text, r##"[[0, 2, {"color": "#ff0000"}], [3, 8, {}], [9, 11, {"background": "#00ff0033", "underline": "#00ff00"}], [40, 50, {}]]"##).unwrap();
+        assert_eq!(runs.iter().map(|(range, _)| &text[range.clone()]).collect::<Vec<_>>(), ["价格", "👩‍👧", "ok"]);
+        assert!(runs[0].1.color.is_some() && runs[0].1.background_color.is_none());
+        assert!(runs[2].1.background_color.is_some() && runs[2].1.underline.is_some());
+        for bad in ["[[3, 5, {}], [0, 2, {}]]", "[[0, 4, {}], [3, 5, {}]]", "[[5, 3, {}]]", r#"[[0, 1, {"color": "red"}]]"#, r#"[[0, 1, {"weight": 3}]]"#, "[[0, 1]]"] {
+            assert!(text_runs(text, bad).is_err(), "{bad}");
+        }
+    }
+
+    // HERDR
+    #[test]
+    fn code_is_named_in_script_offsets() {
+        let text = "// 价格 👍\nlet x = \"é\"; // end";
+        let units = text.encode_utf16().collect::<Vec<_>>();
+        let parts: Vec<_> = highlight("rs", text).into_iter().map(|(start, end, name)| (String::from_utf16(&units[start..end]).unwrap(), name)).collect();
+        for expected in [("// 价格 👍\n", "comment"), ("let", "keyword"), ("\"é\"", "string"), ("// end", "comment")] {
+            assert!(parts.iter().any(|(text, name)| text.trim_end() == expected.0.trim_end() && *name == expected.1), "{expected:?} in {parts:?}");
+        }
+        assert!(highlight("no-such-language", text).is_empty());
+        let minified = format!("{}\nlet y = 1;\n", "x=1;".repeat(2_000));
+        assert_eq!(highlight("js", &minified).first().map(|part| (part.0, part.2)), Some((8_001, "keyword")), "a minified line is left alone, not the one after it");
     }
 
     fn highlight_names<'a>(language: &str, text: &'a str) -> Vec<(&'a str, &'static str)> {

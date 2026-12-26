@@ -546,6 +546,8 @@ fn scan_dir(root: &Path, prefix: &str, previous: &BTreeMap<String, Found>) -> BT
 /// What mods ask of the window.
 pub enum Request {
     Run { name: String, args: Value },
+    /// `pasteText`: into a terminal the window shows, without Enter.
+    PasteText { terminal: String, text: String, reply: async_channel::Sender<Result<(), String>> },
     OpenOverlay { id: String, spec: Value },
     CloseOverlay { id: String },
     /// The OS window's title; `None` restores the default.
@@ -1408,13 +1410,47 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         .async_function("readTextFile", |a| {
             let path = a.string(0)?.to_owned();
             let on = opt_str(a.get(1), "on");
-            let read = crate::mod_files::read_with(on, path, |on, path| match on {
+            let from = |on: Option<&str>, path: &str| match on {
                 Some(m) => read_remote(m, path),
                 None => read_local(path),
-            });
+            };
+            #[cfg(not(test))]
+            let read = crate::mod_files::read_with(on, path, from);
+            // As in exec_future: GPUI tests cannot be woken from a foreign thread.
+            #[cfg(test)]
+            let read = {
+                let (tx, rx) = async_channel::bounded(1);
+                let _ = tx.try_send(from(on.as_deref(), &path));
+                rx
+            };
             Ok(async move {
                 let text = read.recv().await.map_err(|e| HostError::new(e.to_string()))?.map_err(HostError::new)?;
                 Ok(text.map(HostValue::from).unwrap_or(HostValue::Null))
+            })
+        })
+        .async_function("highlightCode", |a| {
+            let (language, texts) = (a.string(0)?.to_owned(), strings(a.get(1)));
+            let (tx, rx) = async_channel::bounded(1);
+            let run = move || {
+                let _ = tx.send_blocking(texts.iter().map(|text| herdr_shell::highlight(&language, text)).collect::<Vec<_>>());
+            };
+            #[cfg(not(test))]
+            std::thread::spawn(run);
+            #[cfg(test)]
+            run();
+            Ok(async move {
+                let texts = rx.recv().await.map_err(|_| HostError::new("the highlighter stopped"))?;
+                let part = |(start, end, name)| HostValue::Array(vec![(start as f64).into(), (end as f64).into(), HostValue::from(String::from(name))]);
+                Ok(HostValue::Array(texts.into_iter().map(|parts: Vec<(usize, usize, &str)>| HostValue::Array(parts.into_iter().map(part).collect())).collect()))
+            })
+        })
+        .async_function("pasteText", |a| {
+            let (terminal, text) = (a.string(0)?.to_owned(), a.string(1)?.to_owned());
+            let (reply, pasted) = async_channel::bounded(1);
+            request(Request::PasteText { terminal, text, reply });
+            Ok(async move {
+                pasted.recv().await.map_err(|_| HostError::new("the window closed"))?.map_err(HostError::new)?;
+                Ok(HostValue::Null)
             })
         })
         .async_function("writeTextFile", |a| {

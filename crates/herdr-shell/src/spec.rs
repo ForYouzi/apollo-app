@@ -228,6 +228,17 @@ impl PartialEq for TextViewSpec {
     }
 }
 
+/// HERDR: text whose parts have their own colors, wrapping and selectable as one.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SelectableTextSpec {
+    pub(crate) id: SharedString,
+    pub(crate) text: SharedString,
+    /// Its place among the texts one selection covers.
+    pub(crate) order: u64,
+    /// In order and apart, in UTF-8 offsets.
+    pub(crate) runs: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>,
+}
+
 /// Which constructor produced a node.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Component {
@@ -236,6 +247,7 @@ pub(crate) enum Component {
     VFlex,
     Module(ModuleComponentSpec),
     TextView(TextViewSpec),
+    SelectableText(SelectableTextSpec),
     /// A retained nested script view. The frozen description keeps the entity
     /// itself alive, so releasing the numeric handle cannot invalidate a frame
     /// that was already published.
@@ -676,6 +688,7 @@ impl Component {
             Component::VFlex => "v_flex",
             Component::Module(_) => "module_component",
             Component::TextView(_) => "TextView",
+            Component::SelectableText(_) => "SelectableText",
             Component::ChildView(_) => "child_view",
             Component::Text(_) => "text",
             Component::Registered(component) => component.name(),
@@ -1331,6 +1344,7 @@ impl SpecArena {
                 spec.id,
                 spec.text,
             )),
+            Component::SelectableText(spec) => out.push_str(&format!(" {:?} {:?} runs={}", spec.id, spec.text, spec.runs.len())),
             Component::Text(value)
             | Component::Button(value)
             | Component::Link(value)

@@ -3,7 +3,7 @@ Herdr third-party notices
 Regenerate with just notices. See licenses/README.md.
 
 Input-SHA256: 74fd434c16e3cf5d0bebaafe5a704d2febf6a8cd6a8d6e8c97da217081dcfe43 Cargo.lock
-Input-SHA256: 04c32b142927e6fb664fa869e82365cffc7433730748c2925e422184f3f19205 Cargo.toml
+Input-SHA256: 222ea9a2ca0abe06fbcea42226f080f2bdd0c0f371d4f461921bdeb51e05cec9 Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
 Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt
@@ -2752,7 +2752,7 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.0
+  herdr-app 0.2.0
 
                                  Apache License
                            Version 2.0, January 2004
@@ -2958,7 +2958,7 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.0
+  herdr-app 0.2.0
   codespan-reporting 0.13.1 — https://github.com/brendanzab/codespan
   crypto-primes 0.7.2 — https://github.com/entropyxyz/crypto-primes
   self_cell 1.3.0 — https://github.com/Voultapher/self_cell
@@ -11988,12 +11988,12 @@ limitations under the License.
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.0
-  herdr-app 0.1.0
-  herdr-app 0.1.0
-  herdr-app 0.1.0
-  herdr-app 0.1.0
-  herdr-app 0.1.0
+  herdr-app 0.2.0
+  herdr-app 0.2.0
+  herdr-app 0.2.0
+  herdr-app 0.2.0
+  herdr-app 0.2.0
+  herdr-app 0.2.0
   gpui-pre 0.3.14 — https://github.com/zed-industries/zed
   gpui-pre-apple 0.3.14 — https://github.com/zed-industries/zed
   gpui-pre-linux 0.3.14 — https://github.com/zed-industries/zed
@@ -12241,9 +12241,9 @@ Apache License
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  herdr-app 0.1.0
-  herdr-app 0.1.0
-  herdr-app 0.1.0
+  herdr-app 0.2.0
+  herdr-app 0.2.0
+  herdr-app 0.2.0
   herdr-shell 0.7.1
   gpui-base 0.11.0 — https://github.com/longbridge/gpui-kit
 

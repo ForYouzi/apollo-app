@@ -1101,6 +1101,7 @@ fn materialize_component(
         }
         Component::Module(spec) => materialize_module_component(spec, parts, window, cx),
         Component::TextView(spec) => materialize_text_view(runtime, spec, parts, cx),
+        Component::SelectableText(spec) => materialize_selectable_text(spec, parts),
         Component::Text(value) => materialize_text_run(value, parts),
         Component::Button(id) => materialize_button(runtime, id, parts, window),
         Component::Link(id) => materialize_link(runtime, id, parts),
@@ -1300,6 +1301,15 @@ fn materialize_text_view(
     }
     Styled::style(&mut view).refine(&refinement);
     text_view::with_policy(view, spec.policy).into_any_element()
+}
+
+/// HERDR: a box with the script's style around base's selectable text, which has none.
+#[inline(never)]
+fn materialize_selectable_text(spec: crate::spec::SelectableTextSpec, parts: Box<MaterializeParts>) -> AnyElement {
+    let text = gpui_base::SelectableText::new(spec.id, spec.text).document_order(spec.order).highlights(spec.runs);
+    let mut view = div().child(text);
+    Styled::style(&mut view).refine(&parts.refinement);
+    view.into_any_element()
 }
 
 #[inline(never)]

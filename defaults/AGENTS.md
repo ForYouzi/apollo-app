@@ -204,7 +204,14 @@ the terminal surface, with Files and Changes beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files or
 Changes panel per space. The welcome sets which panels are available in
-shared `"workspace.panels"`. `sheet-pane` draws pane headers. There is no
+shared `"workspace.panels"`. The Changes panel (`changes` mod) shows every uncommitted
+change of the focused repository in one scroll. The person can comment on lines and give the
+comments to an agent whose folder is in that repository, on the same machine: they arrive as one
+paste in its input ("Please address these review comments on the uncommitted changes:", then
+`file:line`, the quoted line and the comment), and the person presses Enter.
+`tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository wide; `changes.next` and `changes.previous` go to another file. Comments
+and viewed marks are kept per machine and repository in `shared()`.
+`sheet-pane` draws pane headers. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
@@ -1171,7 +1178,8 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
   Use an app command with its required arguments in `args`, or this mod's own
   `<mod>.<command>` with no arguments. A mod command needs a shown copy listening
   with `nextCommand()`. Use `mod.open {name}` to open a mod as an overlay, or
-  `tab.new {mod, props}` to open one with props. `group` defaults to "Mod"
+  `tab.new {mod, props}` to open one with props (`panes()` gives a mod pane's
+  `mod` and `props`, to find it again). `group` defaults to "Mod"
   ("Recent" is reserved). `words` is an optional string of search terms.
   Malformed entries and duplicate command and argument pairs are skipped.
 
@@ -1372,13 +1380,18 @@ area is hidden, and a `scroll_to_*` request shows in them once it has run, not
 right away. `content_size()` includes padding and is never smaller than the viewport.
 The area is at the end when `offset().y + viewport_size().height >= content_size().height - 1`.
 Event positions and `on_size_change` sizes are window px: divide them by
-`settings().zoom` before mixing them with these. `list` and `uniform_list` take no handle.
+`settings().zoom` before mixing them with these.
+`list` takes a `ListScrollHandle` from `gpui-base` instead: `ListScrollHandle.new({ item_height: 20 })`
+in `init` (a usual row's height, so the scrollbar fits before every row was drawn), then
+`top()` (`{index, offset}`), `scroll_to(index, offset)` and `scroll_to_item(index)`. Requests run
+in the list's next frame, so ask for one with `cx.notify()`; they may name rows that frame adds.
+`uniform_list` takes no handle.
 Lazy lists: `list` and `uniform_list` come from `gpui-kit`, where `div` is;
 `v_virtual_list` and `h_virtual_list` come from `gpui-base`. They need a
 definite height from their container: a `flex_1()` chain with no explicit
 `h(n)` anywhere lays out at zero and draws nothing. `track_scroll` works on a
-plain scroll area and the virtual-list pair; `list` and `uniform_list` keep
-their own position, so pair a `Scrollbar` of the same id instead.
+plain scroll area, the virtual-list pair and `list`; `uniform_list` keeps
+its own position, so pair a `Scrollbar` of the same id instead.
 `.on_drop((event, cx) => …)` on a plain layout element receives external files as
 `event.paths` (absolute paths). The feedback form accepts dropped images with
 the same limits, previews and removal as picked images.
@@ -1406,7 +1419,13 @@ that reports no left button.
 them. Text states (`InputState`, `TextareaState`, `EditorState`) take the
 keyboard with `focus()` and give it back with `blur()`. Apollo then hands the
 keyboard to the dialog or pane, and the field stays usable. `release()` frees
-the state. Text: `TextView.markdown(id, text)` renders Markdown.
+the state. A `TextareaState` starts a new line on Enter; `set_submit_on_enter(true)`
+makes Enter only emit `submit`; Shift+Enter starts one, and its `submit` event has `shift: true`.
+`SelectableText.new(id, text, runs, order)` from `gpui-base` is plain text that wraps, can be
+selected and copied, and has colored parts: `runs` are `[start, end, { color, background, underline }]`
+in UTF-16 offsets, in order and apart. It works in a lazy list's rows; pass the row's index as
+`order`, so a selection over several rows is copied from top to bottom.
+Text: `TextView.markdown(id, text)` renders Markdown.
 `.raw_html(false)` shows embedded HTML tags and blocks as literal text.
 Markdown autolinks stay clickable. With
 `.selectable(true)`, `.on_selection_change((s, cx) => …)` gets a settled
@@ -1499,6 +1518,12 @@ All of it is in `herdr.d.ts`. In short:
   `pickFiles({ prompt, multiple })`: the system's file picker (here only),
   resolves with the files' paths or null on cancel, and rejects if the picker fails
   or a path cannot be represented as a string.
+- Code: `highlightCode(language, texts)` resolves with `[start, end, name][]` for each text, for
+  `SelectableText`'s runs; map the names (`keyword`, `string`, `comment`, …) to theme colors.
+  `pasteText(terminal, text)` puts text in a shown terminal's input as one paste, without Enter
+  and without control characters. It rejects when the window has no view of that terminal (show it
+  first, with `agent.focus`) or its program takes no pastes. To type and press Enter, use
+  `hc send` instead.
 - Files: `readTextFile(path, { on })` (here, or on that machine),
   `writeTextFile(path, text, expected)` (here only), and
   `watchFolder(dir)` (here only; poll a remote space's folder): resolves with the changed paths the next time anything

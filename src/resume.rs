@@ -1244,7 +1244,9 @@ mod tests {
             let mut got = [0; 10];
             main.read_exact(&mut got).ok()?;
             let wrong = [Here.write(pid, on.started + Duration::from_secs(9), on.device, b"x"), Here.write(pid, on.started, (on.device.0, on.device.1 + 1), b"x"), Here.write(own, me.started, on.device, b"x")];
-            let listed = Here.on(on.device)?.iter().any(|p| p.pid == pid && p.argv == on.argv && p.parent == own);
+            // Not known while one of them is just starting, like the shell's sleep here: the app asks again later.
+            let there = (0..200).find_map(|_| Here.on(on.device).or_else(|| { std::thread::sleep(Duration::from_millis(25)); None }))?;
+            let listed = there.iter().any(|p| p.pid == pid && p.argv == on.argv && p.parent == own);
             // Far more than a terminal holds, with nobody reading: it is cut, then ended.
             let cut = Here.write(pid, on.started, on.device, &[b'y'; 1 << 20]).is_err();
             let mut last = [0; 4096];

@@ -136,10 +136,15 @@ pub fn write_text(
     expected: Option<String>,
 ) -> impl std::future::Future<Output = Result<HostValue, HostError>> + Send {
     let (tx, rx) = async_channel::bounded(1);
-    std::thread::spawn(move || {
+    let run = move || {
         // Guest writes must retain POSIX permissions; do not save through UNC.
         let _ = tx.send_blocking(write_in_namespace(Path::new(&path), &text, expected.as_deref(), crate::wsl::active()));
-    });
+    };
+    #[cfg(not(test))]
+    std::thread::spawn(run);
+    // GPUI tests cannot be woken from a foreign thread.
+    #[cfg(test)]
+    run();
     async move {
         rx.recv()
             .await

@@ -13,17 +13,19 @@
 //! Neither takes a `VirtualListScrollHandle`: the position is GPUI's own state,
 //! kept under the id the list was built with. That id is also the name a
 //! `Scrollbar` pairs with, through the same shared slot a scroll area uses.
+//! HERDR: a `list` takes a `ListScrollHandle`, to read and move that position.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, Empty, IntoElement, ListAlignment, ListState, Refineable as _,
+    AnyElement, App, ElementId, Empty, IntoElement, ListAlignment, ListOffset, ListState, Refineable as _,
     SharedString, StyleRefinement, Styled as _, UniformListScrollHandle, Window, list as gpui_list,
     px, uniform_list,
 };
 
 use crate::{
     engine::ShellRuntime,
+    entities::ListScrollRequest,
     materialize::{
         Behavior, Children, StateStyles,
         components::{
@@ -53,6 +55,8 @@ const LIST_OVERDRAW: gpui::Pixels = px(160.);
 struct MeasuredItems {
     state: ListState,
     item_count: usize,
+    /// HERDR: whether rows not drawn yet have the handle's guess at their height.
+    guessed: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -73,10 +77,14 @@ pub(in crate::materialize) fn list(
     warn_ignored_key(&behavior, name);
     warn_unhonoured_a11y(&behavior, name, &[]);
     warn_lazy_list_misuse(name, &children, &states);
-    if behavior.virtual_scroll.is_some() {
+    let handle = behavior.virtual_scroll
+        .filter(|_| matches!(spec.kind(), ListKind::Measured))
+        .and_then(|handle| runtime.entities().list_scroll(handle));
+    if behavior.virtual_scroll.is_some() && handle.is_none() {
         tracing::warn!(
             "track_scroll is ignored on a {name}: its scroll position is GPUI's own, filed \
-             under the id it was built with, which is where a Scrollbar of that name finds it"
+             under the id it was built with, which is where a Scrollbar of that name finds it. \
+             A list takes a ListScrollHandle"
         );
     }
 
@@ -129,17 +137,40 @@ pub(in crate::materialize) fn list(
                 MeasuredItems {
                     state: ListState::new(item_count, ListAlignment::Top, LIST_OVERDRAW),
                     item_count,
+                    guessed: false,
                 }
             });
             let state = retained.update(cx, |retained, _| {
-                if retained.item_count != item_count {
+                let state = retained.state.clone();
+                let counted = retained.item_count == item_count;
+                if !counted {
                     // Every item is a new one as far as the measurements go;
-                    // what survives is the scroll position, which `reset`
-                    // would throw away.
-                    retained.state.splice(0..retained.item_count, item_count);
+                    // the list starts over at its first item. HERDR: one with a
+                    // handle stays where it is instead, if that item still exists.
+                    let top = state.logical_scroll_top();
+                    state.splice(0..retained.item_count, item_count);
+                    if handle.is_some() && top.item_ix < item_count && (top.item_ix > 0 || top.offset_in_item > px(0.)) { state.scroll_to(top); }
                     retained.item_count = item_count;
+                    retained.guessed = false;
                 }
-                retained.state.clone()
+                if let Some(handle) = &handle {
+                    let request = handle.request.take();
+                    // A script that moves the list has usually changed its rows.
+                    if counted && matches!(request, Some(ListScrollRequest::Top { .. })) { state.remeasure(); }
+                    // Once: it forgets every height measured so far.
+                    if let Some(height) = handle.item_height.filter(|_| !std::mem::replace(&mut retained.guessed, true)) {
+                        let _ = state.clone().with_uniform_item_height(crate::value::scaled_px(height));
+                    }
+                    match request {
+                        Some(ListScrollRequest::Top { index, offset }) => {
+                            state.scroll_to(ListOffset { item_ix: index, offset_in_item: crate::value::scaled_px(offset) });
+                        }
+                        Some(ListScrollRequest::Reveal(index)) => state.scroll_to_reveal_item(index.min(item_count.saturating_sub(1))),
+                        None => {}
+                    }
+                    *handle.state.borrow_mut() = Some(state.clone());
+                }
+                state
             });
             shared_scroll_position(&identity.clone(), window, cx)
                 .update(cx, |shared, _| *shared = SharedScroll::List(state.clone()));

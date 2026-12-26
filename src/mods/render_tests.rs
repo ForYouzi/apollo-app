@@ -231,6 +231,8 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     }
     module = module.async_function("feedbackPickImages", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("knownAgents", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
+    module = module.async_function("highlightCode", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
+    module = module.async_function("pasteText", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("pickFolder", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("pickFiles", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("nextCommand", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
@@ -364,6 +366,60 @@ export default class Panel extends View {
     cx.run_until_parked();
 }
 
+/// The diff's colors are worked out from the theme, so every shipped theme has to be readable:
+/// plain text and each kind of code, on added and removed lines and on their changed words.
+#[gpui::test]
+fn code_in_a_diff_can_be_read_in_every_shipped_theme(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let dir = std::env::temp_dir().join(format!("apollo-paint-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("paint.js"), include_str!("../../defaults/mods/changes/paint.js")).unwrap();
+    std::fs::write(dir.join("main.js"), r#"
+        import { View, div } from "gpui-kit";
+        import { themes } from "herdr";
+        import { contrast, over, paint } from "./paint.js";
+        export default class extends View {
+          render() {
+            const bad = [];
+            for (const { name, colors: t } of themes()) {
+              const under = contrast(t.foreground, t.background) >= 4.5 ? t.background : t.surface, all = paint(t, under);
+              for (const kind of ["+", "-"]) for (const [part, names] of [["line", all[kind].names], ["word", all[kind].wordNames]]) {
+                const line = over(all[kind].line, under), on = part === "line" ? line : over(all[kind].word, line);
+                if (on === (part === "line" ? under : line)) bad.push(`${name} ${kind}${part} has no tint`);
+                for (const [what, color] of Object.entries({ text: t.foreground, ...names })) {
+                  const got = contrast(color, on);
+                  if (got < 4.45) bad.push(`${name} ${kind}${part} ${what} ${got.toFixed(2)}`);
+                }
+              }
+              if (contrast(t.foreground, under) < 4.5) bad.push(`${name} text ${contrast(t.foreground, under).toFixed(2)}`);
+            }
+            return div().child(`${themes().length} themes; bad: ${bad.join("; ")}.`);
+          }
+        }
+    "#).unwrap();
+    let themes = crate::settings::themes();
+    assert!(themes.len() > 3);
+    let window = cx.add_window(|_, _| Empty);
+    let mut slowest = std::time::Duration::ZERO;
+    // One at a time, as the panel does: a slow machine cannot work out all of them in one render.
+    for (name, colors) in &themes {
+        let mut values = fixture(false, Value::Null, updates("current", "current"));
+        values.insert("themes".into(), json!([{ "name": name, "colors": colors }]));
+        let runtime = ShellRuntime::new_isolated().unwrap();
+        let policy = Policy::new().with_host_module(module(values, Rc::new(RefCell::new(Calls::default())))).unwrap();
+        let tree = window.update(cx, |_, window, cx| {
+            let mut session = DescriptionSession::load(runtime, &dir, policy, window, cx).unwrap();
+            let at = Instant::now();
+            let tree = session.describe(window, cx).unwrap();
+            slowest = slowest.max(at.elapsed());
+            tree
+        }).unwrap();
+        assert!(tree.contains("1 themes; bad: ."), "{name}: {tree}");
+    }
+    eprintln!("{} themes, the slowest took {slowest:?}", themes.len());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[gpui::test]
 fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx: &mut TestAppContext) {
     use std::time::Duration;
@@ -397,6 +453,8 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                         ("f\0recovered.txt\0", false)
                     } else if args.iter().any(|arg| arg == "--show-toplevel") {
                         ("/fixture/project\n", false)
+                    } else if args.iter().any(|arg| arg == "hash-object") {
+                        ("0123\n", false)
                     } else {
                         assert!(args.iter().any(|arg| arg == "status"), "{args:?}");
                         calls.set(calls.get() + 1);
@@ -467,7 +525,8 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                 window.draw(cx).clear(cx);
                 changes.read(cx).snapshot().unwrap().debug_tree()
             });
-            assert!(tree.contains("recovered.txt"), "{tree}");
+            // Its header, its line, and the note that the text has no last newline.
+            assert!(tree.contains("Open wide") && tree.contains("list \"changes-diff\" ×3"), "{tree}");
             assert_eq!(preview_reads.get(), 1, "started={started}, reload={reload}");
             visual.update(|window, _| window.remove_window());
         }
