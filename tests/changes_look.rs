@@ -42,9 +42,9 @@ mod look {
 
     fn theme(light: bool) -> Value {
         let mut colors = if light {
-            json!({"background":"#ffffff","surface":"#f6f8fa","raised":"#f1f3f5","hover":"#e8eaed","selected":"#dfe3e8","border":"#d0d7de","input":"#d0d7de","foreground":"#1f2328","muted":"#59636e","dim":"#818b98","accent":"#0969da","accent_foreground":"#ffffff","solid":"#1f2328","solid_foreground":"#ffffff","blocked":"#9a6700","selection":"#b6d7ff"})
+            json!({"background":"#ffffff","surface":"#f6f8fa","popover":"#ffffff","raised":"#f1f3f5","hover":"#e8eaed","selected":"#dfe3e8","border":"#d0d7de","input":"#d0d7de","foreground":"#1f2328","muted":"#59636e","dim":"#818b98","accent":"#0969da","accent_foreground":"#ffffff","solid":"#1f2328","solid_foreground":"#ffffff","blocked":"#9a6700","selection":"#b6d7ff"})
         } else {
-            json!({"background":"#141617","surface":"#1d2021","raised":"#1c1f20","hover":"#32302f","selected":"#3c3836","border":"#3c3836","input":"#504945","foreground":"#cfbc97","muted":"#d5c4a1","dim":"#928374","accent":"#fabd2f","accent_foreground":"#141617","solid":"#fabd2f","solid_foreground":"#141617","blocked":"#fb4934","selection":"#3c3836"})
+            json!({"background":"#141617","surface":"#1d2021","popover":"#1d2021","raised":"#1c1f20","hover":"#32302f","selected":"#3c3836","border":"#3c3836","input":"#504945","foreground":"#cfbc97","muted":"#d5c4a1","dim":"#928374","accent":"#fabd2f","accent_foreground":"#141617","solid":"#fabd2f","solid_foreground":"#141617","blocked":"#fb4934","selection":"#3c3836"})
         };
         let ansi: [&str; 8] = if light { ["#24292f","#cf222e","#116329","#4d2d00","#0969da","#8250df","#1b7c83","#6e7781"] } else { ["#1d2021","#fb4934","#b8bb26","#fabd2f","#83a598","#d3869b","#8ec07c","#d5c4a1"] };
         for (i, color) in ansi.iter().enumerate() { colors[format!("ansi{i}")] = json!(color); }
@@ -52,24 +52,31 @@ mod look {
     }
 
     type Shared = Rc<RefCell<BTreeMap<String, Value>>>;
-    pub struct Host { shared: Shared, runs: Rc<RefCell<Vec<Value>>>, pasted: Rc<RefCell<Vec<String>>>, edited: async_channel::Sender<()>, cwd: Rc<RefCell<String>> }
+    pub struct Host { commands: async_channel::Sender<String>, opened: Rc<RefCell<Vec<Value>>>, props: Rc<RefCell<Value>>, on: Rc<RefCell<bool>>, shared: Shared, runs: Rc<RefCell<Vec<Value>>>, pasted: Rc<RefCell<Vec<String>>>, edited: async_channel::Sender<()>, cwd: Rc<RefCell<String>> }
 
     /// The host functions the panel uses, answered by the real git and files of `repo`.
     fn herdr(repo: &Path, light: bool, props: Value) -> (HostModule, Host) {
         let (edited, edits) = async_channel::unbounded::<()>();
-        let host = Host { shared: Shared::default(), runs: Rc::default(), pasted: Rc::default(), edited, cwd: Rc::default() };
+        let (commands, told) = async_channel::unbounded::<String>();
+        let host = Host { commands, opened: Rc::default(), props: Rc::new(RefCell::new(props)), on: Rc::new(RefCell::new(true)), shared: Shared::default(), runs: Rc::default(), pasted: Rc::default(), edited, cwd: Rc::default() };
         let folder = repo.to_str().unwrap().to_owned();
         let agent = json!({"address":"t1","status":"idle","focused":true,"seq":1,"title":"Fix the totals","tab_name":"Build","pane_name":null,"app":"claude-code","program":{"name":"Claude"}});
         let values = [
-            ("props", props), ("theme", theme(light)),
+            ("theme", theme(light)),
             ("settings", json!({"font_size":13,"font_family":"JetBrains Mono","ui_font_family":"Geist","zoom":1})),
-            ("window", json!({"active":true})),
+            ("window", json!({"active":true,"platform":"macos"})),
             ("spaces", json!([{"id":"s1","active":true,"folder":folder,"machine":null}])),
             ("agents", json!([agent])),
             ("terminals", json!([{"address":"t1","cwd":folder}])), ("terminalRows", json!({"total":1,"rows":[]})),
         ];
         let mut module = HostModule::new("herdr");
         for (name, value) in values { module = module.function(name, move |_| Ok(to_host(&value))); }
+        let (props, on, opened) = (host.props.clone(), host.on.clone(), host.opened.clone());
+        // The page over the terminals, as in layouts/main.json.
+        module = module.function("props", move |_| Ok(to_host(&props.borrow())))
+            .function("layout", move |_| Ok(to_host(&json!({"id":"center","type":"stack","active":if *on.borrow() { "changes" } else { "main" },"children":[{"id":"main","type":"block","content":{"tab":"active"}},{"id":"changes","type":"block","content":{"mod":"changes"}}]}))))
+            .function("openOverlay", move |a| { opened.borrow_mut().push(from_host(a.value(0)?)); Ok(HostValue::Str("o1".into())) })
+            .function("closeOverlay", |_| Ok(HostValue::Null));
         let at = host.cwd.clone();
         *at.borrow_mut() = folder.clone();
         let place = move || { let cwd = at.borrow().clone(); json!({"pane":"p1","terminal":"t1","cwd":cwd}) };
@@ -82,14 +89,15 @@ mod look {
             .function("setShared", move |a| { write.borrow_mut().insert(a.string(0)?.into(), from_host(a.value(1)?)); Ok(HostValue::Null) })
             .function("run", move |a| { runs.borrow_mut().push(json!([a.string(0)?, a.get(1).map(from_host)])); Ok(HostValue::Null) })
             .async_function("pasteText", move |a| { pasted.borrow_mut().push(a.string(1)?.into()); Ok(std::future::ready(Ok(HostValue::Null))) })
-            .async_function("nextCommand", |_| Ok(std::future::pending()))
+            .async_function("nextCommand", move |_| { let told = told.clone(); Ok(async move { match told.recv().await { Ok(c) => Ok(HostValue::Str(c)), Err(_) => std::future::pending().await } }) })
+            .async_function("writeTextFile", |a| { std::fs::write(a.string(0)?, a.string(1)?).unwrap(); Ok(std::future::ready(Ok(HostValue::Null))) })
             .cancellable_async_function("watchFolder", HostValue::Array(vec![]), move |_| {
                 let edits = edits.clone();
                 Ok(async move { let _ = edits.recv().await; Ok(HostValue::Array(vec!["edited".into()])) })
             })
             .async_function("exec", |a| {
                 let strings = |v: &HostValue| v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_owned()).collect::<Vec<_>>();
-                let out = Command::new(a.string(0)?).args(strings(a.value(1)?)).current_dir(a.value(2)?.get("cwd").unwrap().as_str().unwrap()).output().unwrap();
+                let out = Command::new(a.string(0)?).args(strings(a.value(1)?)).current_dir(a.get(2).and_then(|o| o.get("cwd")).and_then(HostValue::as_str).unwrap_or("/")).output().unwrap();
                 let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
                 Ok(std::future::ready(Ok(HostObject::new().field("code", f64::from(out.status.code().unwrap())).field("stdout", text(&out.stdout)).field("stderr", text(&out.stderr)).into())))
             })
@@ -135,7 +143,7 @@ mod look {
         repo
     }
 
-    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host, runtime: Rc<ShellRuntime>, root: Entity<herdr_shell::ShellRoot> }
+    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host, runtime: Rc<ShellRuntime>, root: Entity<herdr_shell::ShellRoot>, menu: Vec<String>, menu_id: f64 }
     impl Panel {
         fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
             let mods = repo.parent().unwrap().join("app");
@@ -156,7 +164,7 @@ mod look {
             });
             cx.update(|cx| cx.text_system().add_fonts(["Geist.ttf", "JetBrainsMono-Variable.ttf"].map(|name| std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts").join(name)).unwrap().into()).to_vec())).unwrap();
             let (module, host) = herdr(repo, light, props);
-            herdr_shell::policy::set_default(Policy::new().with_host_module(module).unwrap());
+            herdr_shell::policy::set_default(Policy::new().with_capabilities(herdr_shell::Capabilities::new().clipboard_write(true)).with_host_module(module).unwrap());
             let runtime = ShellRuntime::new_isolated().unwrap();
             let mut shown = None;
             let window = cx.open_window(size(px(width), px(height)), |window, cx| {
@@ -164,7 +172,7 @@ mod look {
                 shown = Some(root.clone());
                 cx.new(|_| Rooted(root, light))
             }).unwrap().into();
-            let mut panel = Self { cx, window, host, runtime, root: shown.unwrap() };
+            let mut panel = Self { cx, window, host, runtime, root: shown.unwrap(), menu: Vec::new(), menu_id: 0. };
             panel.settle();
             panel
         }
@@ -221,6 +229,36 @@ mod look {
             let image = self.cx.update_window(self.window, |_, window, _| window.render_to_image().unwrap()).unwrap();
             image.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
         }
+        fn tell(&mut self, command: &str) { self.host.commands.try_send(command.into()).unwrap(); self.settle(); }
+        fn pick(&mut self, label: &str) { let i = self.menu.iter().position(|l| l == label).unwrap_or_else(|| panic!("{label} is not in {:?}", self.menu)); self.tell(&format!("pick-{}-{i}", self.menu_id)); }
+        /// Right-click a row, and draw the menu it opens.
+        fn right(&mut self, x: f32, y: f32, name: &str) {
+            let position = point(px(x), px(y));
+            self.send(MouseMoveEvent { position, ..Default::default() });
+            self.send(MouseDownEvent { position, button: MouseButton::Right, click_count: 1, ..Default::default() });
+            self.settle();
+            let spec = self.host.opened.borrow_mut().pop().expect("a menu opens");
+            self.menu = spec["props"]["menu"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_owned()).collect();
+            self.menu_id = spec["props"]["id"].as_f64().unwrap();
+            let before = self.host.props.replace(spec["props"].clone());
+            let mods = std::env::temp_dir().canonicalize().unwrap().join(format!("apollo-changes-look-{}/app/mods/changes", std::process::id()));
+            let (runtime, height) = (self.runtime.clone(), spec["height"].as_f64().unwrap() as f32);
+            let menu: AnyWindowHandle = self.cx.open_window(size(px(270.), px(height)), |window, cx| { let root = runtime.try_load(mods, window, cx).unwrap(); cx.new(|_| Rooted(root, false)) }).unwrap().into();
+            self.host.props.replace(before);
+            self.cx.run_until_parked();
+            self.cx.update_window(menu, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            if let Ok(dir) = std::env::var("CHANGES_LOOK") {
+                let image = self.cx.update_window(menu, |_, window, _| window.render_to_image().unwrap()).unwrap();
+                image.save(Path::new(&dir).join(format!("{name}.png"))).unwrap();
+            }
+            self.cx.update_window(menu, |_, window, _| window.remove_window()).unwrap();
+        }
+        /// What the page says outside its scroll.
+        fn says(&mut self, texts: &[&str]) {
+            let root = self.root.clone();
+            let tree = self.cx.update(|cx| { let view: Entity<herdr_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap(); view.read(cx).snapshot().unwrap().debug_tree() });
+            for text in texts { assert!(tree.contains(text), "{text}: {tree}"); }
+        }
         fn review(&self) -> Value { self.host.shared.borrow().iter().find(|(key, _)| key.starts_with("changes.review")).map(|(_, v)| v.clone()).unwrap_or(Value::Null) }
     }
 
@@ -262,6 +300,11 @@ mod look {
         assert!(selected.contains("region.tax_rate();\n    // Discounts"), "a drag selects code across lines, without numbers or signs: {selected:?}");
         assert_eq!(panel.review()["comments"].as_array().unwrap().len(), 1);
         panel.picture("commented");
+        // The menu copies all that is selected, in reading order.
+        panel.right(150., 372., "menu-selection");
+        panel.pick("Copy");
+        let copied = panel.cx.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text()).unwrap_or_default();
+        assert_eq!(copied, selected);
         panel.keys("cmd-enter");
         assert_eq!(panel.host.pasted.borrow().len(), 1, "given once: {:?}", panel.host.runs.borrow());
         assert!(panel.host.pasted.borrow()[0].contains("> ") && panel.host.pasted.borrow()[0].ends_with("why?\nok"));
@@ -276,7 +319,7 @@ mod look {
         panel.settle();
         panel.picture("sideways");
         // The tick box of a file works there too, scrolled sideways or not.
-        panel.press(336., 108., None);
+        panel.press(316., 112., None);
         assert_eq!(panel.review()["viewed"].as_object().unwrap().len(), 2, "{}", panel.review());
         drop(panel);
 
@@ -334,35 +377,74 @@ mod look {
         panel.keys("ctrl-enter");
         assert_eq!(panel.host.pasted.borrow().len(), 1, "Ctrl+Enter gives them all");
 
-        // A commit that ends while another repository is in front leaves that one's message alone.
-        // (Marks and given comments of a committed file are gone for good.)
+        // Marks and given comments go when the files are committed as they were given.
         panel.keys("shift-p v");
         assert!(!panel.review()["viewed"].as_object().unwrap().is_empty());
-        git(&repo, &["stash", "-q", "-u"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "all"]);
         panel.host.edited.try_send(()).unwrap();
         panel.settle();
-        assert_eq!(panel.review(), Value::Null, "{}", panel.review());
-        git(&repo, &["stash", "pop", "-q"]);
+        assert_eq!((&panel.review()["viewed"], &panel.review()["comments"]), (&json!({}), &json!([])), "{}", panel.review());
+        git(&repo, &["reset", "-q", "HEAD~1"]);
         panel.host.edited.try_send(()).unwrap();
         panel.settle();
-        // The wide view opens in a tab, once.
-        panel.keys("o");
-        assert_eq!(panel.host.runs.borrow().last().unwrap()[1]["props"], json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}));
+        // Esc goes back to the terminal.
         panel.keys("escape");
         assert_eq!(*panel.host.runs.borrow().last().unwrap(), json!(["pane.focus", {"terminal": "t1"}]));
         drop(panel);
 
         for (name, light) in [("wide-dark", false), ("wide-light", true)] {
-            let mut panel = Panel::open(&repo, light, json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}), 1300., 800.);
+            let mut panel = Panel::open(&repo, light, json!({"wide": true}), 1300., 800.);
             panel.picture(name);
         }
 
         // The README's picture (assets/screenshots/changes.png).
-        let mut panel = Panel::open(&repo, false, json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}), 800., 442.);
+        let mut panel = Panel::open(&repo, false, json!({"wide": true}), 800., 442.);
         panel.press(400., 212., None);
         panel.keys("R o u n d space t o space c e n t s space h e r e , space n o t space i n space t h e space c a r t . enter");
         assert_eq!(panel.review()["comments"][0]["text"], "let tax = price * order.region.tax_rate();");
         panel.picture("readme");
+
+        // The page: its menu, undo, find, both sides, what is new, and the way back.
+        let mut panel = Panel::open(&repo, false, json!({"wide": true}), 1300., 800.);
+        panel.right(700., 268., "menu-line");
+        panel.pick("Comment");
+        panel.keys("w h y enter");
+        assert_eq!(panel.review()["comments"][0]["line"], 9., "{}", panel.review());
+        // Undo one change from the menu of its line, and put it back.
+        let total = repo.join("src/orders/total.rs");
+        let text = std::fs::read_to_string(&total).unwrap();
+        panel.right(700., 231., "menu-change");
+        panel.pick("Undo this change…");
+        panel.picture("asking");
+        panel.press(48., 768., None);
+        assert!(!std::fs::read_to_string(&total).unwrap().contains("Discounts come off"), "the change is undone");
+        panel.picture("undone");
+        panel.press(1197., 740., None);
+        assert_eq!(std::fs::read_to_string(&total).unwrap(), text, "and put back as it was");
+        panel.right(700., 84., "menu-file");
+        // Find, in files that are folded too, and both sides beside each other.
+        panel.keys("/ c a r t");
+        panel.picture("find");
+        panel.keys("enter escape c x enter");
+        let found = panel.review()["comments"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!((&found["path"], &found["line"], &found["side"]), (&json!("web/cart.ts"), &json!(2.), &json!("n")), "Find leaves the cursor on what it found");
+        panel.keys("s");
+        assert_eq!(panel.host.shared.borrow().get("changes.split"), Some(&json!(true)));
+        panel.picture("split");
+        panel.keys("s");
+        assert_eq!(panel.host.shared.borrow().get("changes.split"), Some(&json!(false)));
+        // The agent answers: what it did since is there by itself.
+        panel.keys("cmd-enter");
+        std::fs::write(&total, text.replace("price + tax\n", "(price + tax).round()\n")).unwrap();
+        git(&repo, &["checkout", "-qb", "work"]);
+        panel.tell("open");
+        panel.picture("new");
+        panel.says(&["New since", "0/1 viewed", "Uncommitted"]);
+        git(&repo, &["commit", "-qam", "agent"]);
+        panel.tell("open");
+        panel.picture("new-committed");
+        panel.says(&["New since", "0/1 viewed", "Whole branch"]);
 
         // A long diff: every line changed, half of them wrapping.
         let long = dir.join("long");
@@ -372,11 +454,12 @@ mod look {
         git(&long, &["add", "-A"]);
         git(&long, &["commit", "-qm", "start"]);
         write(&long, "src/big.rs", &text("after"));
-        for (name, props, width) in [("side", json!({"bare":true}), 360.), ("wide", json!({"root": long.to_str().unwrap(), "wide": true}), 1300.)] {
+        for (name, props, width) in [("side", json!({"bare":true}), 360.), ("wide", json!({"wide": true}), 1300.), ("split", json!({"wide": true}), 1300.)] {
             let opening = Instant::now();
             let mut panel = Panel::open(&long, false, props, width, 900.);
             let opening = opening.elapsed();
             panel.press(width * 0.6, 86., None); // Too big to start open: unfold it.
+            if name == "split" { panel.keys("s"); }
             let mut times = Vec::new();
             for _ in 0..200 { times.push(panel.wheel(-190.)); }
             assert_eq!(panel.review(), Value::Null);

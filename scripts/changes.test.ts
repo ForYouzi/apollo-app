@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy } from "../defaults/mods/changes/diff.js";
+import { chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy, unquote } from "../defaults/mods/changes/diff.js";
 
 const source = await readFile(new URL("../defaults/mods/changes/repo.js", import.meta.url), "utf8");
 const filesSource = await readFile(new URL("../defaults/mods/files/main.js", import.meta.url), "utf8");
@@ -12,16 +12,17 @@ const never = new Promise<void>(() => {});
 type Answer<T> = T & { wait?: Promise<void>; fail?: boolean };
 
 // The panel on a machine with git repos /repo-a and /repo-b; any other folder is not a repo.
-// Each git status in a repo, and each read of a file, takes the next answer queued for it, after its
+// Each git status in a repo, and each read of a file's diff, takes the next answer queued for it, after its
 // wait; without one, a repo has one untracked file (a.txt, b.txt) and a file reads "text".
 async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {}, reads: Record<string, Answer<{ text: string }>[]> = {}, both = false, startDelay = 50) {
   const at = { cwd: "/repo-a", active: true };
   const directoryEntries = new Set(["a.txt"]);
   const asked: string[] = [], vm = {};
-  let now = 1;
+  const last = new Map<string, string[]>();
+  let now = 1, made = 0;
   const sleepers: { at: number, wake: () => void }[] = [];
   const watches = new Set<(paths: string[]) => void>();
-  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "replaced", "splitDiff", "tidy",
+  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "replaced", "splitDiff", "tidy", "unquote", "script",
     source.replace(/^import .*;\n/gm, "").replace("export default class", "return class").replace("export class Repo", "return class Repo").replace("export function", "function"))(
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
@@ -36,7 +37,16 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
         const answer = statuses[repo]?.shift() ?? { files: [`${repo.slice(-1)}.txt`] };
         await answer.wait;
         if (answer.fail) return { code: 128, stdout: "", stderr: "fatal: bad object HEAD" };
+        last.set(repo, answer.files);
         return { code: 0, stdout: answer.files.map(f => `?? ${f}\0`).join(""), stderr: "" };
+      }
+      if (args.includes("diff-tree")) {
+        const chunks = await Promise.all((last.get(repo) ?? []).map(async f => {
+          const read = reads[`${repo}/${f}`]?.shift() ?? { text: "text\n" };
+          await read.wait;
+          return `diff --git a/${f} b/${f}\nnew file mode 100644\n--- /dev/null\n+++ b/${f}\n@@ -0,0 +1 @@\n+${read.text}`;
+        }));
+        return { code: 0, stdout: chunks.join(""), stderr: "" };
       }
       if (args.includes("HEAD")) return { code: 128, stdout: "", stderr: "no HEAD" };
       return { code: 0, stdout: "", stderr: "" };
@@ -51,7 +61,12 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
       const promise = new Promise<string[]>(resolve => { deliver = resolve; watches.add(resolve); });
       return Object.assign(promise, { cancel() { watches.delete(deliver); deliver([]); } });
     },
-    () => ({ active: at.active }), vm, { now: () => now }, chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy,
+    () => ({ active: at.active }), vm, { now: () => now }, chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy, unquote,
+    // A snapshot of what the last status said; each one holds other contents.
+    async (_name: string, _args: string[], { root }: { root: string }) => {
+      const files = last.get(root) ?? [], id = (++made).toString(16).padStart(40, "0"), none = "0".repeat(40);
+      return { ok: true, code: null, error: "", out: `\n${id}\n\n\n${"e".repeat(40)}\n\nrefs/heads/main\n${none}\n=\n${files.map(f => `:000000 100644 ${none} ${id} A\t${f}\n`).join("")}=\n=\n=\n=\n=\n=\n=\n=\n.\n` };
+    },
   );
   const Repo = define(source), view = new Repo(() => ({ cwd: at.cwd, on: null }), () => {});
   const ticks: ((cx: unknown) => void)[] = [];

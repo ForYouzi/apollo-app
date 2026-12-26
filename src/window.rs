@@ -1673,6 +1673,12 @@ impl AppWindow {
         self.shown_chrome().visible_blocks().iter().any(|n| matches!(n.content(), Some(Content::Context { .. })))
     }
 
+    /// Shows the terminals again when a page has their place (a stack beside the tab block).
+    /// False when nothing covered them. An agent block shows agents by itself.
+    fn uncover_tab(&mut self) -> bool {
+        !self.shows_tab() && !self.shows_agent() && self.chrome_mut().uncover_tab()
+    }
+
     fn agent_block(&self) -> Option<String> {
         self.shown_chrome().visible_blocks().iter().find(|n| matches!(n.content(), Some(Content::Agent { .. }))).map(|n| n.id.clone())
     }
@@ -1947,7 +1953,8 @@ impl AppWindow {
             self.agent = None;
             // A mod pane takes the keyboard on a click; until then the window holds
             // it, so another tab's terminal can't keep it (and pull its tab back).
-            if no_dialog {
+            // A page over the terminals keeps it: they get it when they show again.
+            if no_dialog && (tab_shown || !self.shown_chrome().has_tab()) {
                 focused.and_then(|p| self.pane_focus(&p, cx)).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
             }
         } else if revealed {
@@ -2018,6 +2025,12 @@ impl AppWindow {
         }
         // A mod block holding the keyboard gets it back (a popup over it closed).
         if dialog.is_none() && self.focused_block.as_ref().is_some_and(|b| self.mod_block_shown(b)) {
+            self.focus.focus(window, cx);
+            return self.hand_keyboard();
+        }
+        // So does a page in the terminals' place.
+        if dialog.is_none() && let Some(page) = self.shown_chrome().page().map(|n| n.id.clone()).filter(|id| self.mod_block_shown(id)) {
+            self.focused_block = Some(page);
             self.focus.focus(window, cx);
             return self.hand_keyboard();
         }
@@ -3439,12 +3452,7 @@ impl AppWindow {
 
     fn run_key(&mut self, name: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
         // Close the dialog holding the keyboard, not the terminal behind it.
-        let implicit_close = match crate::keys::current(name).as_str() {
-            "tab.close" => Self::arg(&args, "id").is_none(),
-            "pane.close" => Self::arg(&args, "pane").is_none(),
-            _ => false,
-        };
-        if implicit_close && self.overlays.iter().any(|o| o.kind.modal_keys())
+        if closes_shown(&crate::keys::current(name), &args) && self.overlays.iter().any(|o| o.kind.modal_keys())
         {
             self.run("overlay.close", json!({}), window, cx);
         } else {
@@ -3553,6 +3561,16 @@ impl AppWindow {
         }
         if person {
             crate::telemetry::command(command.name);
+            // A page has the terminals' place: that is what closes, not a terminal nobody sees.
+            if closes_shown(name, &args) && !self.shows_tab() && self.shown_chrome().page().is_some() {
+                self.chrome_mut().uncover_tab();
+                self.sync(window, cx);
+                return json!({ "ok": true });
+            }
+            // At once: the command itself may fail, and what is shown must stay what is there.
+            if goes_to_pane(name, &args) && self.uncover_tab() {
+                self.sync(window, cx);
+            }
         }
         if name == "space.new" {
             let machine = new_space_machine(&args, person, &self.model);
@@ -3855,7 +3873,7 @@ impl AppWindow {
                 if !matches!(dir, "left" | "right" | "up" | "down") {
                     return self.fail(format!("{name} direction is left, right, up or down, not {dir:?}"));
                 }
-                return self.go(dir, window, cx);
+                return self.go(dir, person, window, cx);
             }
             "pane.resize" => {
                 let dir = Self::owned(a, "direction").unwrap_or_default();
@@ -4333,8 +4351,8 @@ impl AppWindow {
         nearest(cur, dir, candidates, if use_history { &self.pane_history } else { &[] })
     }
 
-    /// `pane.go`: the nearest pane or focusable mod.
-    fn go(&mut self, dir: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// `pane.go`: the nearest pane or focusable mod. A script does not take a page away.
+    fn go(&mut self, dir: &str, person: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(from) = self.focused_block.clone().or_else(|| self.model.focused_pane()) else { return };
         let to = self.model.active_tab().filter(|tab| tab.zoomed.as_deref() == Some(from.as_str()))
             .and_then(|tab| self.unzoomed_neighbor(tab, &from, dir))
@@ -4346,6 +4364,9 @@ impl AppWindow {
         self.focused_block = None;
         self.model.focus_pane(&to);
         self.focused_pane = None;
+        if person {
+            self.uncover_tab();
+        }
         self.sync(window, cx);
     }
 
@@ -6087,6 +6108,25 @@ fn folder_info(cwd: &str, home: &str, on: Option<&str>) -> (model::FolderInfo, b
     let [top, head] = out.as_slice() else { return (none, true) };
     let branch = (head != "HEAD").then(|| head.clone());
     (model::FolderInfo { top: top.clone(), branch }, true)
+}
+
+/// Whether a person who runs this wants to see a pane: it goes to one, or makes one.
+fn goes_to_pane(name: &str, args: &Value) -> bool {
+    match name {
+        "space.select" | "space.next" | "space.prev" | "tab.select" | "tab.next" | "tab.prev" | "pane.focus" | "pane.split" | "agent.focus" | "agent.next"
+        | "agent.prev" | "agent.select" | "terminal.open" | "terminal.keep" | "terminal.show" => true,
+        "space.new" | "tab.new" => AppWindow::focus(args) == Some(true),
+        _ => false,
+    }
+}
+
+/// Whether this closes whatever is in front, not something it names.
+fn closes_shown(name: &str, args: &Value) -> bool {
+    match name {
+        "tab.close" => AppWindow::arg(args, "id").is_none(),
+        "pane.close" => AppWindow::arg(args, "pane").is_none(),
+        _ => false,
+    }
 }
 
 fn terminal_block<'a>(chrome: &'a Node, focused: Option<&str>) -> Option<&'a Node> {
@@ -8669,6 +8709,99 @@ export default class extends View {
         assert!(!pane_focused(cx), "hidden, the pane can't hold the keyboard");
         select("main", cx);
         assert!(pane_focused(cx));
+    }
+
+    #[test]
+    fn a_page_over_the_terminals_makes_way_for_them() {
+        in_own_process("page_makes_way");
+    }
+
+    #[gpui::test]
+    fn page_makes_way(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("page_makes_way") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "home", "", json!({
+            "id": "center", "type": "stack", "active": "main", "children": [
+                { "id": "main", "type": "block", "content": { "tab": "active" } },
+                { "id": "home", "type": "block", "content": { "mod": "home" } }
+            ]
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.model.add_space("sp1", "", "/tmp", crate::model::Tab::new("tb1", "", "p1", "t1"));
+            this.model.add_tab("sp1", crate::model::Tab::new("tb2", "", "p2", "t2"));
+            this.model.select_tab("tb1");
+            this.sync(window, cx);
+        }));
+        cx.run_until_parked();
+        let shown = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| view.read(cx).shows_tab());
+        let cover = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| view.update(cx, |this, cx| this.run("layout.select", json!({ "stack": "center", "child": "home" }), window, cx)));
+            cx.run_until_parked();
+            assert!(!shown(cx));
+        };
+        let focused = |pane: &str, cx: &mut gpui::VisualTestContext| cx.update(|window, cx| view.read(cx).pane_focus(pane, cx).is_some_and(|f| f.is_focused(window)));
+        // Going anywhere shows it, the tab that was in front too.
+        for (name, args, pane) in [
+            ("tab.select", json!({ "id": "tb1" }), "p1"), ("pane.focus", json!({ "pane": "p1" }), "p1"), ("space.select", json!({ "id": "sp1" }), "p1"),
+            ("tab.next", json!({}), "p2"), ("tab.select", json!({ "index": 1 }), "p1"),
+        ] {
+            cover(cx);
+            cx.update(|window, cx| view.update(cx, |this, cx| this.run(name, args, window, cx)));
+            cx.run_until_parked();
+            assert!(shown(cx) && focused(pane, cx), "{name}");
+        }
+        // So does making something new to look at; a tab made for later does not.
+        for (name, args) in [("tab.new", json!({ "mod": "home" })), ("pane.split", json!({ "mod": "home", "direction": "right", "pane": "p1" }))] {
+            cover(cx);
+            cx.update(|window, cx| view.update(cx, |this, cx| this.run(name, args, window, cx)));
+            cx.run_until_parked();
+            assert!(shown(cx), "{name}");
+        }
+        cover(cx);
+        cx.update(|window, cx| view.update(cx, |this, cx| this.run("tab.new", json!({ "mod": "home", "focus": false }), window, cx)));
+        assert!(!shown(cx));
+        cx.update(|window, cx| view.update(cx, |this, cx| this.run("pane.focus", json!({ "pane": "p1" }), window, cx)));
+        // A script changes what is behind the page; the page and its keyboard stay.
+        cover(cx);
+        cx.update(|window, cx| {
+            view.read(cx).focus.clone().focus(window, cx);
+            view.update(cx, |this, cx| this.run_as("tab.select", json!({ "id": "tb2" }), false, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(!shown(cx) && !focused("p2", cx));
+        cx.update(|window, cx| view.update(cx, |this, cx| this.run("tab.select", json!({ "id": "tb1" }), window, cx)));
+        // Closing what is in front closes the page, not the terminal behind it: by key, and from the palette.
+        for name in ["tab.close", "pane.close"] {
+            for key in [true, false] {
+                cover(cx);
+                cx.update(|window, cx| view.update(cx, |this, cx| if key { this.run_action(name, window, cx) } else { this.run(name, json!({}), window, cx) }));
+                cx.run_until_parked();
+                assert!(shown(cx) && focused("p1", cx), "{name}");
+                cx.update(|_, cx| assert!(view.read(cx).model.tab("tb1").is_some(), "{name}"));
+            }
+        }
+        // Going to a tab that is not there still leaves the page, and what is shown is what a close key closes.
+        cover(cx);
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            assert!(this.run_as("tab.select", json!({ "index": 9 }), true, window, cx)["error"].is_string());
+            assert!(this.shows_tab() && this.chrome.page().is_none());
+        }));
+        // A popup that closes gives the keyboard back to the page.
+        cover(cx);
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.open_overlay("menu".into(), json!({"kind": "popup", "mod": "home"}), window, cx);
+            this.focused_block = None;
+            this.close_overlay("menu", window, cx);
+            assert_eq!(this.focused_block.as_deref(), Some("home"));
+        }));
+        // A script that moves between panes leaves the page.
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.focused_block = None;
+            for dir in ["left", "right"] { this.run_as("pane.go", json!({ "direction": dir }), false, window, cx); }
+        }));
+        assert!(!shown(cx));
     }
 
     #[test]

@@ -2359,6 +2359,14 @@ const WINDOW: &str = r#"
     dispatch_action(action: string): void;
 
     /**
+     * The text selected in this window's `SelectableText` and `TextView`s, in
+     * reading order: what Copy would take. "" when nothing is selected.
+     *
+     * For a menu that acts on the selection. Illegal from `render`.
+     */
+    selected_text(): string;
+
+    /**
      * `Window::rem_size`. The pixel value one `rem` currently means.
      *
      * Legal from `render`, like every measurement below it: a view that sizes

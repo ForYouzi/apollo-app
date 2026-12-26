@@ -15,7 +15,7 @@ Claude Code and Copilot come back in the same conversation. Copilot reports how 
 
 On Windows, neither comes back while herdr-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. **Settings → Look** controls pane gaps, space marks, the sidebar button and whether helpers start folded.
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar button folds the sidebar to the names of your spaces and agents. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
@@ -39,32 +39,59 @@ An address such as `t7` means a terminal on the same machine as the terminal sho
 
 ## Files and changes
 
-**Files** shows the space's folder. **Changes** shows what Git sees as changed since the last commit. Both open from the tab bar.
+**Files** shows the space's folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both open from the tab bar.
 
 ## Reviewing changes
 
-**Changes** puts every changed file in one scroll: source first, then tests, documents and generated files. It follows the repository of the focused pane, on this computer or another machine.
+Click **Changes** to open it. Click it again, press Esc, use the keys that close a tab, or go to any tab, space or agent to get back to the terminal. It stays on the repository you opened it for, on this computer or another machine, and keeps your place.
+
+It puts every changed file in one scroll: source first, then tests, documents and generated files.
+
+- **Uncommitted**: everything since the last commit.
+- **New since 14:05**: only what changed after you gave comments or ticked files, also when the agent committed it. Changes opens here when an agent answered your comments.
+- **Whole branch**: everything on this branch since it left the main one, committed or not. Changes opens here when nothing is uncommitted.
+
+A view shows only when it has something in it.
 
 - **Long lines** wrap. An arrow (↪) marks each wrapped row. **Wrap** turns this off, and lines scroll sideways instead.
+- **Side by side** puts the old text left and the new text right. It needs a wide window.
 - **Changed words** are marked inside each changed line.
 - **Hidden code**: click **Show 42 unchanged lines** to read it.
-- **Viewed**: tick a file when you have read it. It folds, and the next one comes up. If the file changes later, it opens again and says **Changed**.
-- **Open wide** shows the same review in a tab, with a list of files. Comments and ticks are the same in both.
-- **Commit** adds everything (`git add -A`) and commits it with your message. It is off while files have conflicts.
+- **Find** looks in every file of the view, folded ones too. A capital letter makes the search exact. It says when a file can't be searched.
+- **Viewed**: tick a file when you have read it. It folds, and the next one comes up. If the file changes later, it opens again and says **Changed**. A file Apollo can't read has no box: a repository inside this one, or a new file over 20 MB.
 
-The line you are reading stays where it is when an agent edits the files. A file with more than 1,500 changed lines starts folded, and the panel lists the first 1,000 files. A line shows its first 10,000 characters. Copying takes the selected lines that are on screen.
+The line you are reading stays where it is when an agent edits the files. A file with more than 1,500 changed lines starts folded, and a view lists the first 1,000 files. A line shows its first 10,000 characters. Copying takes the selected lines that are on screen.
 
 ### Comments for an agent
 
 1. Click a line and write what should change. Enter adds the comment; Shift+Enter starts a new line. The comment stays under its line, and is still there after a restart. Text you have not added yet stays there as a draft until Apollo closes.
-2. Click **Give 2 to Claude**. Apollo shows that agent and puts the comments in its message box.
+2. Click **Give 2 comments to Claude**. Apollo shows that agent and puts the comments in its message box.
 3. Read them there, add to them if you like, and press Enter yourself. Apollo never sends them for you.
+4. Open Changes again when the agent is done. Each comment says **Code changed since** or **No change here**. Click **Resolve** when you are happy with it, or click **Ask again** to change it and give it once more.
 
-The button offers agents that work in this repository. When there are several, you pick one; when there is none, it copies the comments. Click a comment to change or delete it. **Line changed since** means the text of its line is different now.
+The button offers agents that work in this repository. When there are several, you pick one; when there is none, it copies the comments. Apollo says that code changed, never that it is fixed; when it can't tell, it says nothing. A comment you gave goes away when you resolve it, or when its file is committed just as it was.
+
+### Right-click
+
+Right-click a line for: comment, ask the agent about it, open the file at that line, copy, and undo. With text selected, asking and copying use the selection. Right-click a file for: viewed, open, show in Finder (Explorer on Windows), copy its path, and undo.
+
+**Open in …** lists the editors it finds: VS Code, Cursor, Zed, Sublime Text, Xcode, Neovim, Vim and Helix. The editor named in `$VISUAL` or `$EDITOR` comes first. Those that run in a terminal open in a new tab of that space. Without another editor, **Open with its app** uses what the system opens such files with. On another machine only the terminal ones are offered.
+
+### Undo
+
+**Undo this change…** takes back the changed lines around the one you clicked, and **Undo changes in this file…** the whole file. Under **New since**, a file goes back to how it was at your last look. Apollo asks first, and **Put back** brings the change back.
+
+Nothing is undone when the file changed after you read it, is staged, has a conflict, or holds something Git does not show, such as mixed line endings. A disk that can't link files, such as some network drives, has no undo here either. If an agent writes the file at that very moment, its version stays. The file as it was is also kept in the repository's Git folder, under `apollo-undo`; delete these copies when you no longer need them.
+
+### Commit
+
+**Commit all** commits every uncommitted file with your message. When some files are ticked, the button says **Commit 3 viewed** and takes only those. It commits what is on screen: anything an agent wrote after that stays uncommitted, and shows up next. It stops when something was committed or another branch was checked out meanwhile, or when a file has a staged version that is not the one on screen. **Commit all** takes files you staged before too, as `git add -A` does. It says how many files Git could not take in. A commit hook of the repository can still change what goes in; Apollo says so.
+
+While it commits or undoes, Apollo holds Git's own lock, so nobody can stage or commit halfway. An agent that tries gets Git's message that the index is locked, and can try again.
+
+Committing is off while files have conflicts or a merge or rebase is not finished. In the other views, **Commit 3 uncommitted files…** takes you there.
 
 ### Keys
-
-Click the panel first.
 
 | Key | Does |
 | --- | --- |
@@ -75,9 +102,10 @@ Click the panel first.
 | `c` | Comment on the line |
 | `v` | Tick the file as viewed |
 | `w` | Wrap on or off |
-| `o` | Open wide |
+| `s` | Side by side on or off |
+| `/`, Cmd+F (macOS), Ctrl+F | Find; Enter and Shift+Enter go through the results |
 | Cmd+Enter (macOS), Ctrl+Enter | Give the comments to the agent |
-| Esc | Close the comment box, then go back to the terminal |
+| Esc | Close the comment box or Find, then go back to the terminal |
 
 ## Links and paths
 

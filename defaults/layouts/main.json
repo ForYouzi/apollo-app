@@ -162,7 +162,7 @@
       "choices": [
         {
           "value": "rail",
-          "label": "Fold to rail"
+          "label": "Fold to names"
         },
         {
           "value": "hide",
@@ -221,7 +221,7 @@
       "size": {
         "px": 268
       },
-      "min": 44,
+      "min": 120,
       "max": 480,
       "resizable": false,
       "children": [
@@ -267,7 +267,7 @@
               "id": "agents",
               "type": "block",
               "size": {
-                "weight": 1
+                "weight": 2
               },
               "min": 90,
               "content": {
@@ -339,34 +339,51 @@
               },
               "children": [
                 {
-                  "id": "main",
-                  "type": "block",
-                  "background": "border",
-                  "content": {
-                    "tab": "active",
-                    "pane": {
-                      "gap": 1,
-                      "background": "background",
-                      "border": {
-                        "width": 1,
-                        "color": "background"
-                      },
-                      "focus": {
-                        "width": 1,
-                        "color": "accent"
-                      },
-                      "focus_lone": false,
-                      "veil": 0.15,
-                      "lone": true,
-                      "header": {
-                        "content": {
-                          "mod": "sheet-pane"
-                        },
-                        "program_background": true,
-                        "height": 32
+                  "id": "center",
+                  "type": "stack",
+                  "active": "main",
+                  "children": [
+                    {
+                      "id": "main",
+                      "type": "block",
+                      "background": "border",
+                      "content": {
+                        "tab": "active",
+                        "pane": {
+                          "gap": 1,
+                          "background": "background",
+                          "border": {
+                            "width": 1,
+                            "color": "background"
+                          },
+                          "focus": {
+                            "width": 1,
+                            "color": "accent"
+                          },
+                          "focus_lone": false,
+                          "veil": 0.15,
+                          "lone": true,
+                          "header": {
+                            "content": {
+                              "mod": "sheet-pane"
+                            },
+                            "program_background": true,
+                            "height": 32
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "id": "changes",
+                      "type": "block",
+                      "content": {
+                        "mod": "changes",
+                        "props": {
+                          "wide": true
+                        }
                       }
                     }
-                  }
+                  ]
                 },
                 {
                   "id": "panel",
@@ -388,16 +405,6 @@
                           "type": "block",
                           "content": {
                             "mod": "files",
-                            "props": {
-                              "bare": true
-                            }
-                          }
-                        },
-                        {
-                          "id": "changes",
-                          "type": "block",
-                          "content": {
-                            "mod": "changes",
                             "props": {
                               "bare": true
                             }

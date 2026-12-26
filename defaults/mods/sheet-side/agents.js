@@ -44,6 +44,9 @@ function labelsFor(list) {
   return labels;
 }
 
+// What a row calls its agent. A tab's number says less than the program.
+const nameOf = (a, { label, detail }) => detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
+
 function age(ms) {
   const minutes = Math.floor(ms / 60000);
   if (minutes < 1) return "<1m";
@@ -196,7 +199,7 @@ export class AgentList {
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
     const pic = appIcon(a.program, 15, t);
     const full = byPriority || a.pinned;
-    const title = full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
+    const title = full ? a.space_name || label : nameOf(a, { label, detail });
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     return h_flex().id(`agent-${a.address}`).h(30).px(8).gap(7).rounded(7).flex_none().items_center()
       .when(a.focused, el => el.bg(t.selected))
@@ -247,7 +250,7 @@ export class AgentList {
       .child(mark(t, status, byPriority));
   }
 
-  rows(t, rail) {
+  rows(t, narrow) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
     const list = agents().map(agent => {
@@ -280,7 +283,7 @@ export class AgentList {
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
     const now = Date.now();
     this.track(list, now);
-    const top = list.filter(a => rail || a.pinned || !nested.has(a.address)).map(a => ({ agent: a, state: status(a) }));
+    const top = list.filter(a => narrow || a.pinned || !nested.has(a.address)).map(a => ({ agent: a, state: status(a) }));
     const byPriority = !groupedBySpace();
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
@@ -290,14 +293,17 @@ export class AgentList {
 
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
-    // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-    if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
-      .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
-      .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
-      .child(mark(t, a.status, true))));
-
     const titles = labelsFor(ordered.map(({ agent }) => agent));
+    if (narrow) return ordered.map(({ agent: a }) => {
+      const name = nameOf(a, titles.get(a.address)), pic = appIcon(a.program, 15, t);
+      return h_flex().id(`agent-${a.address}`).h(28).px(7).gap(7).rounded(7).flex_none().items_center().cursor_pointer()
+        .when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .tooltip([a.space_name, name].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
+        .when(Boolean(pic), el => el.child(pic))
+        .child(div().flex_1().min_w(0).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(name))
+        .child(mark(t, a.status, true));
+    });
+
     const shown = focused()?.agent;
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {

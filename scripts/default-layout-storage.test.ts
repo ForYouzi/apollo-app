@@ -78,6 +78,30 @@ test("the first space uses layout clicks over a previously saved panel", async (
   expect(JSON.parse(h.data.get("panels")!)).toEqual({ s1: null, s2: "changes" });
 });
 
+test("a Changes panel saved before it was a page closes and is forgotten", async () => {
+  const h = await harness();
+  h.data.set("panels", '{"s1":"changes","s2":"changes"}');
+  const tabs = h.tabs();
+  // Its saved click falls back to the panel that is left.
+  tabs.syncPanel({ id: "s1" }, { hidden: false }, { active: "files" }, ["files"], h.cx);
+  expect(h.actions).toEqual([["layout.hide", { id: "panel" }]]);
+  tabs.syncPanel({ id: "s1" }, { hidden: true }, { active: "files" }, ["files"], h.cx);
+  tabs.syncPanel({ id: "s2" }, { hidden: true }, { active: "files" }, ["files"], h.cx);
+  expect(h.actions.length).toBe(1);
+  expect(JSON.parse(h.data.get("panels")!)).toEqual({ s1: null, s2: null });
+});
+
+test("the Changes page is the stack that also holds the terminals", async () => {
+  const findPage = await load("sheet-tabs", "main.js", "findPage", { View: class {} });
+  const tab = { id: "main", type: "block", content: { tab: "active" } }, changes = { id: "changes", type: "block", content: { mod: "changes" } };
+  const layout = (stack: object) => ({ id: "root", type: "row", children: [{ id: "side", type: "block", content: { mod: "spaces" } }, stack] });
+  expect(findPage(layout({ id: "center", type: "stack", active: "main", children: [tab, changes] }))).toEqual({ stack: "center", page: "changes", tab: "main", on: false });
+  expect(findPage(layout({ id: "center", type: "stack", active: "changes", children: [tab, changes] })).on).toBe(true);
+  // An older copy of the layout has it in the side panel: that keeps working as a panel.
+  expect(findPage(layout({ id: "panel-body", type: "stack", active: "changes", children: [changes] }))).toBe(null);
+  expect(findPage(JSON.parse(await readFile(new URL("../defaults/layouts/main.json", import.meta.url), "utf8")))).toEqual({ stack: "center", page: "changes", tab: "main", on: false });
+});
+
 test("a reset that interrupts panel restoration records the final closed state", async () => {
   const h = await harness();
   h.data.set("panels", '{"s2":"files"}');

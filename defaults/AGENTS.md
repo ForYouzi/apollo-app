@@ -200,17 +200,22 @@ the highlighted line shows where it will land.
 Each file is one whole window. `layout.switch` (`ctrl-shift-l`, `cmd-shift-l` on macOS) cycles
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. The default is `main` ("Apollo"). Its active tab joins
-the terminal surface, with Files and Changes beside the panes when open.
+the terminal surface, with Files beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
-`sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files or
-Changes panel per space. The welcome sets which panels are available in
-shared `"workspace.panels"`. The Changes panel (`changes` mod) shows every uncommitted
-change of the focused repository in one scroll. The person can comment on lines and give the
-comments to an agent whose folder is in that repository, on the same machine: they arrive as one
-paste in its input ("Please address these review comments on the uncommitted changes:", then
-`file:line`, the quoted line and the comment), and the person presses Enter.
-`tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository wide; `changes.next` and `changes.previous` go to another file. Comments
-and viewed marks are kept per machine and repository in `shared()`.
+`sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
+per space. The welcome sets which of Files and Changes have a button in
+shared `"workspace.panels"`. The Changes page (`changes` mod) takes the terminals' place: it is
+beside the tab block in the stack `center`, and its button, Esc and any command of a person that
+goes to a pane show the terminals again. It shows the repository it was opened on in one scroll:
+uncommitted work, what is new since comments were given or files ticked, or the whole branch. The
+person can comment on lines and give the comments to an agent whose folder is in that repository, on
+the same machine: they arrive as one paste in its input ("Please address these review comments on the
+changes in this repository:", then `file:line`, the quoted line and the comment), and the person
+presses Enter. It can also undo a change, open a file in an editor, and commit only ticked files.
+`changes.next`, `changes.previous` and `changes.find` work while it is open. In your own layout, put
+`{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
+panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
+tab. Comments and viewed marks are kept per machine and repository in `shared()`.
 `sheet-pane` draws pane headers. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
@@ -218,9 +223,9 @@ show their folder's git branch.
 
 Under Settings > Look, Pane gaps sets the space between split panes
 (off, 4, 8 or 12), and Sidebar button chooses whether the button folds
-the sidebar to a rail or hides it. Space marks shows each space as a
+the sidebar to a narrow list of names or hides it. Space marks shows each space as a
 color dot or as a colored square with its first letter or leading emoji,
-also on the rail. Helpers sets whether an agent's helpers start shown or
+also when folded. Helpers sets whether an agent's helpers start shown or
 folded; a person's own fold per agent is kept across restarts, and a
 helper that needs you always shows. These choices are saved under
 `settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
@@ -292,6 +297,10 @@ A layout is a tree of nodes. Four types:
 - `row` / `column`: children side by side / stacked.
 - `stack`: shows one child (`"active": "<child id>"`), with an optional
   `"header"` (a mod that draws tabs, or `"tabs"` for a plain built-in strip).
+  With the tab block as one child, the others are pages in the terminals' place:
+  when a person goes to a tab, space, pane or agent, or makes one, the tab block
+  shows again, and close keys close the page, not the terminal behind it. A
+  script's commands leave the page open.
 
 Properties any node can have:
 - `id` (unique; commands use it), `size`: `{ "px": 240 }` or `{ "weight": 2 }`
@@ -496,19 +505,19 @@ layout's look and a block can differ:
   "terminal_padding": [10, 6], "terminal_opacity": 1, ... }
 ```
 
-- `theme`: `graphite`, `ink`, `moss` (dark), `paper` (light), or the name
+- `theme`: `apollo`, `graphite`, `ink`, `moss` (dark), `paper` (light), or the name
   of a file in `themes/`; or one for each appearance:
   `"theme": { "light": "paper", "dark": "graphite" }` follows the system's
   light or dark mode (or the person's `appearance`). `app.theme {name}`
   sets the half of the name's lightness. A layout without a theme shows
-  settings.json's theme, else graphite or paper. `colors` overrides any theme color by name (see
+  settings.json's theme, else apollo or paper. `colors` overrides any theme color by name (see
   `theme()` below), for terminals and panels alike: overrides apply in
   both appearances, so name theme colors (`chrome`, `canvas`) rather than
   writing hex when a layout should work light and dark.
 - `themes/<name>.json`: `{ "background", "foreground", "selection",
   "cursor"?, "ansi": [16 colors], "colors"?: {...} }`, all `#rrggbb`; panel
   colors are derived from these, `colors` overrides them. Apollo ships
-  `atom-one-dark`. The original unedited Atom One Dark and Win98 theme files
+  `apollo` and `atom-one-dark`. The original unedited Atom One Dark and Win98 theme files
   are upgraded to readable terminal colors; edited theme files are kept.
   A theme named like a layout (`themes/win98.json`) is
   that layout's own: Settings offers it only there.
@@ -674,8 +683,9 @@ A small layout using the retained sidebar and tab mods:
 
 Sidebar on the right: swap the two children of `root`. No sidebar: set
 `"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`).
-Narrower than 160px, the sidebar mods draw a compact rail; folding resizes
-`sidebar` to 44 (76 on macOS, room for the traffic lights). On macOS,
+Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
+`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds to 180
+and keeps the names of spaces and agents; below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made
@@ -1425,6 +1435,7 @@ makes Enter only emit `submit`; Shift+Enter starts one, and its `submit` event h
 selected and copied, and has colored parts: `runs` are `[start, end, { color, background, underline }]`
 in UTF-16 offsets, in order and apart. It works in a lazy list's rows; pass the row's index as
 `order`, so a selection over several rows is copied from top to bottom.
+In an event handler, the global `window.selected_text()` gives the selected text (not the `window()` from `herdr`).
 Text: `TextView.markdown(id, text)` renders Markdown.
 `.raw_html(false)` shows embedded HTML tags and blocks as literal text.
 Markdown autolinks stay clickable. With

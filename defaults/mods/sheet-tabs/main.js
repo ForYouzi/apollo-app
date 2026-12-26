@@ -1,7 +1,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, FOLDED_WIDTH, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -39,6 +39,17 @@ function mix(background, foreground, weight) {
 
 function shownPanel(panel, body) {
   return panel && !panel.hidden ? body?.active ?? null : null;
+}
+
+// The page that takes the terminals' place: the stack with the tab's block and Changes in it.
+function findPage(node) {
+  const children = node?.children ?? [], page = children.find(c => c.content?.mod === "changes"), tab = children.find(c => c.content?.tab);
+  if (node?.type === "stack" && page && tab) return { stack: node.id, page: page.id, tab: tab.id, on: node.active === page.id };
+  for (const child of children) {
+    const found = findPage(child);
+    if (found) return found;
+  }
+  return null;
 }
 
 function savedPanels() {
@@ -133,7 +144,7 @@ export default class Tabs extends View {
       resizeSidebar(expanded(remembered) ? remembered : DEFAULT_SIDEBAR_WIDTH);
     } else if (mode === "rail" && previous === "hide" && sidebar.hidden) {
       if (expanded(width)) setShared(sidebarWidthKey(), width);
-      resizeSidebar(railWidth());
+      resizeSidebar(FOLDED_WIDTH);
       showSidebar();
     }
   }
@@ -166,7 +177,12 @@ export default class Tabs extends View {
   syncPanel(space, panel, body, enabled, cx) {
     if (!space || !panel) return;
     const now = shownPanel(panel, body);
-    const stored = savedPanels()[space.id];
+    let stored = savedPanels()[space.id];
+    // Changes was a panel once. It is a page now: its panel closes, and nothing opens it again.
+    if (stored === "changes" && !enabled.includes(stored)) {
+      this.savePanel(space.id, stored = null);
+      if (this.space === undefined && now) { this.space = space.id; this.showPanel(null, cx); return; }
+    }
     if (space.id !== this.space) {
       const switching = this.space !== undefined;
       this.space = space.id;
@@ -332,14 +348,24 @@ export default class Tabs extends View {
     const fade = side => div().absolute().top(0).h_full().w(36).when(side === "left", el => el.left(0)).when(side === "right", el => el.right(0))
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
-    this.syncPanel(space, panel, body, enabled, cx);
+    const page = findPage(root), inBody = new Set((body?.children ?? []).map(c => c.id));
+    this.syncPanel(space, panel, body, enabled.filter(id => inBody.has(id)), cx);
+    // Apollo starts on the terminals, also when it was closed with the page open.
+    if (!this.started) {
+      this.started = true;
+      if (page?.on && !checking()) run("layout.select", { stack: page.stack, child: page.tab });
+    }
+    const togglePage = () => {
+      run("layout.select", { stack: page.stack, child: page.on ? page.tab : page.page });
+      if (!page.on) run("changes.open");
+    };
     const panelButton = (id, label, icon) => {
-      const on = panel && !panel.hidden && body?.active === id;
+      const paged = id === "changes" && page, on = paged ? page.on : panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
         .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
         .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
+        .on_click((_e, cx) => { if (paged) togglePage(); else this.choosePanel(space, on ? null : id, cx); }).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
     };
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;

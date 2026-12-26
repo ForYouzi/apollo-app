@@ -453,8 +453,12 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                         ("f\0recovered.txt\0", false)
                     } else if args.iter().any(|arg| arg == "--show-toplevel") {
                         ("/fixture/project\n", false)
-                    } else if args.iter().any(|arg| arg == "hash-object") {
-                        ("0123\n", false)
+                    } else if args.iter().any(|arg| arg == "apollo-snap") {
+                        // No commit yet: the snapshot against the empty tree.
+                        ("\n1111\n\n\n0000\n\nrefs/heads/main\n3333\n=\n:000000 100644 0000 2222 A\trecovered.txt\n=\n=\n=\n=\n=\n=\n=\n=\n.\n", false)
+                    } else if args.iter().any(|arg| arg == "diff-tree") {
+                        reads.set(reads.get() + 1);
+                        ("diff --git a/recovered.txt b/recovered.txt\nnew file mode 100644\nindex 0000..2222\n--- /dev/null\n+++ b/recovered.txt\n@@ -0,0 +1 @@\n+recovered diff\n\\ No newline at end of file\n", false)
                     } else {
                         assert!(args.iter().any(|arg| arg == "status"), "{args:?}");
                         calls.set(calls.get() + 1);
@@ -467,11 +471,6 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                             Ok(to_host(&json!({"code":0,"stdout":output,"stderr":""})))
                         }
                     })
-                })
-                .async_function("readTextFile", move |a| {
-                    assert_eq!(a.string(0)?, "/fixture/project/recovered.txt");
-                    reads.set(reads.get() + 1);
-                    Ok(std::future::ready(Ok("recovered diff".into())))
                 });
             let executor = cx.executor();
             let epoch = executor.now();
@@ -526,7 +525,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                 changes.read(cx).snapshot().unwrap().debug_tree()
             });
             // Its header, its line, and the note that the text has no last newline.
-            assert!(tree.contains("Open wide") && tree.contains("list \"changes-diff\" ×3"), "{tree}");
+            assert!(tree.contains("Commit all") && tree.contains("list \"changes-diff\" ×3"), "{tree}");
             assert_eq!(preview_reads.get(), 1, "started={started}, reload={reload}");
             visual.update(|window, _| window.remove_window());
         }
@@ -809,6 +808,17 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         values.insert("checking".into(), json!(true));
         let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
         assert!(tree.contains(expected), "{tree}");
+    }
+    // Folded, spaces and agents keep their names, and one row stays one click.
+    let layout: Value = serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap();
+    let lists = &layout["children"][0]["children"][1]["children"];
+    assert_eq!((&lists[0]["size"]["weight"], &lists[1]["size"]["weight"]), (&json!(1), &json!(2)), "a third for spaces, the rest for agents");
+    for (part, expected) in [("spaces", ["Spaces", "text \"Local\""]), ("agents", ["Agents", "text \"Build\""]), ("foot", ["sheet-settings", "This computer"]), ("top", ["sheet-sidebar-toggle", ""])] {
+        let mut values = fixture(true, json!({"part":part}), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(180);
+        let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
+        for text in expected { assert!(tree.contains(text), "{part}: {tree}"); }
     }
 }
 

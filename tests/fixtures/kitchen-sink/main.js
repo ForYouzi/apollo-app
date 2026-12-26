@@ -665,6 +665,7 @@ export default class KitchenSink extends View {
             window.toggle_fullscreen();
             window.toggle_fullscreen();
             window.refresh();
+            void window.selected_text();
             window.dispatch_action("kitchen_sink::Ping");
             cx.notify();
           })

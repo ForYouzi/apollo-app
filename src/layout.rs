@@ -891,6 +891,36 @@ impl Node {
         false
     }
 
+    /// Whether the active tab's terminals are somewhere in here, shown or not.
+    pub fn has_tab(&self) -> bool {
+        self.walk().iter().any(|n| matches!(n.content(), Some(Content::Context { .. })))
+    }
+
+    /// Shows the active tab's terminals again where a stack shows another child in their
+    /// place. False when no stack covered them.
+    pub fn uncover_tab(&mut self) -> bool {
+        if let Kind::Stack { children, active, .. } = &mut self.kind {
+            let covered = !active_child(children, active.as_deref()).is_some_and(Node::has_tab);
+            if covered {
+                let Some(tab) = children.iter().find(|c| !c.hidden && c.has_tab()).map(|c| c.id.clone()) else { return false };
+                *active = Some(tab.clone());
+            }
+            let shown = active_child(children, active.as_deref()).map(|c| c.id.clone());
+            let inner = shown.and_then(|a| children.iter_mut().find(|c| c.id == a)).is_some_and(Node::uncover_tab);
+            return covered || inner;
+        }
+        self.children_mut().into_iter().flatten().fold(false, |moved, c| c.uncover_tab() || moved)
+    }
+
+    /// The block a stack shows in place of the active tab's terminals.
+    pub fn page(&self) -> Option<&Node> {
+        if let Kind::Stack { children, .. } = &self.kind {
+            let shown = self.active_child()?;
+            return if !shown.has_tab() && children.iter().any(Node::has_tab) { shown.visible_blocks().into_iter().next() } else { shown.page() };
+        }
+        self.children().iter().find_map(Node::page)
+    }
+
     /// The visible child of a stack.
     pub fn active_child(&self) -> Option<&Node> {
         match &self.kind {
@@ -1284,6 +1314,31 @@ mod tests {
         assert_eq!(n.visible_blocks().iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["b"]);
         n.find_mut("b").unwrap().hidden = true;
         assert_eq!(n.active_child().map(|c| c.id.as_str()), Some("a"));
+    }
+
+    #[test]
+    fn a_page_in_the_tabs_place_makes_way() {
+        let tab = || Node::block("main", Content::Context { tab: "active".into(), pane: None });
+        let page = Node::block("page", Content::Mod { name: "page".into(), props: Value::Null });
+        let center = Node::new("center", Kind::Stack { children: vec![tab(), page.clone()], active: Some("page".into()), header: None });
+        let mut root = Node::container("root", Axis::Row, vec![term("side"), center]);
+        assert!(root.has_tab() && root.uncover_tab());
+        assert_eq!(root.visible_blocks().iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["side", "main"]);
+        assert!(!root.uncover_tab(), "nothing covers it any more");
+        // Nothing to go back to: a stack without the tab, or a tab that is hidden.
+        let mut pages = Node::new("pages", Kind::Stack { children: vec![page], active: None, header: None });
+        assert!(!pages.has_tab() && !pages.uncover_tab());
+        // Inside another stack that never said which child it shows.
+        let center = root.find("center").unwrap().clone();
+        let mut outer = Node::new("outer", Kind::Stack { children: vec![center, term("x")], active: None, header: None });
+        outer.select("center", "page");
+        assert_eq!(outer.page().unwrap().id, "page");
+        assert!(outer.uncover_tab());
+        assert!(outer.page().is_none());
+        assert_eq!(outer.visible_blocks()[0].id, "main");
+        root.select("center", "page");
+        root.find_mut("main").unwrap().hidden = true;
+        assert!(!root.uncover_tab());
     }
 
     #[test]
