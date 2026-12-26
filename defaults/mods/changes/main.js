@@ -104,6 +104,8 @@ export default class Changes extends View {
       this.review = readReview(saved);
       this.stale = true;
     }
+    // The other copy of the panel may have turned wrapping off, which needs the longest line.
+    if (this.wrap !== this.shownWrap) { this.shownWrap = this.wrap; this.stale = true; }
     if (this.stale) this.build();
   }
 
@@ -117,7 +119,7 @@ export default class Changes extends View {
     this.rows = buildRows([...files, ...others], {
       folded: (file) => this.folded(file),
       opened: (file, from, to) => file.opened?.some(([a, b]) => from <= b && (to ?? Infinity) >= a) ?? false,
-      after: (file, line) => (placed.get(file.path)?.get(lineId(line)) ?? []).map(({ comment, changed }) => ({ key: `c:${comment.id}`, type: "comment", file, comment, changed, on: line && `${lineId(line)}:${file.path}` })),
+      after: (file, line) => (placed.get(file.path)?.get(lineId(line)) ?? []).map(({ comment, changed, unknown }) => ({ key: `c:${comment.id}`, type: "comment", file, comment, changed, unknown, on: line && `${lineId(line)}:${file.path}` })),
     });
     this.index = new Map(this.rows.map((row, i) => [row.key, i]));
     let highest = 0, longest = 0;
@@ -324,6 +326,7 @@ export default class Changes extends View {
         for (let i = 0; ; i++) {
           try { await pasteText(agent.address, text); break; }
           catch (e) { if (i >= 30) throw e; await cx.sleep(100); }
+          if (agents().find((a) => a.address === agent.address)?.status === "blocked") throw new Error("it is waiting for an answer");
         }
         const pasted = new Map(unsent.map((c) => [c.id, c.body])), given = { to: name, at: Date.now() };
         // One that was reworded meanwhile was not given.
@@ -465,11 +468,11 @@ export default class Changes extends View {
     return h_flex().size(16).flex_none().items_center().justify_center().rounded(4).border_1().border_color(on ? t.accent : t.muted).text_size(11).when(on, (el) => el.bg(t.accent).text_color(t.accent_foreground).child("✓"));
   }
 
-  commentRow({ comment, changed }, { t, gutter, sign, ui }) {
+  commentRow({ comment, changed, unknown }, { t, gutter, sign, ui }) {
     const { given } = comment;
     return div().pl(Math.min(gutter + sign, 60)).pr(16).py(5).child(
       v_flex().w_full().px(10).py(7).gap(3).rounded(8).bg(t.raised).border_1().border_color(given ? t.border : t.accent).font_family(ui).text_size(13).line_height(1.4)
-        .child(h_flex().w_full().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : comment.draft ? "Draft, not added yet" : "Not given yet", ...changed ? ["Line changed since"] : []].join(" · "))).child(div().flex_none().underline().child("Edit")))
+        .child(h_flex().w_full().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : comment.draft ? "Draft, not added yet" : "Not given yet", ...changed ? ["Line changed since"] : unknown ? [`On line ${comment.line}, hidden here`] : []].join(" · "))).child(div().flex_none().underline().child("Edit")))
         .child(div().w_full().child(comment.body)));
   }
 

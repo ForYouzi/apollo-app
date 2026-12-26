@@ -89,6 +89,20 @@ test("a conflict is marked, and nothing can be committed until it is gone", asyn
   expect(h.git("log", "-1", "--format=%s").trim()).toBe("ours");
 });
 
+test("a conflict past the files that are listed still stops a commit", async () => {
+  const h = setup({ "zz.txt": "a\n" });
+  h.git("checkout", "-qb", "other"); h.write("zz.txt", "theirs\n"); h.git("commit", "-qam", "theirs");
+  h.git("checkout", "-q", "main"); h.write("zz.txt", "ours\n"); h.git("commit", "-qam", "ours");
+  try { h.git("merge", "other"); } catch {}
+  for (let i = 0; i < 1001; i++) h.write(`a${i}.txt`, "");
+  h.git("add", "a*.txt");
+  await h.load();
+  expect([h.repo.limited, h.repo.files.length, h.repo.files.some((f: any) => f.conflict)]).toEqual([true, 1000, false]);
+  h.asked.length = 0;
+  expect(await h.repo.commit("no", h.cx)).toBe("");
+  expect(h.asked).toEqual([]);
+}, 60000);
+
 test("when the whole diff is too big, each file is asked for alone and one that is still too big says so", async () => {
   const h = setup({ "a.txt": "a\n", "b*.txt": "b\n", "big.txt": "c\n" });
   for (const name of ["a.txt", "b*.txt", "big.txt"]) h.write(name, "new\n");

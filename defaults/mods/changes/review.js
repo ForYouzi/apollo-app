@@ -30,7 +30,7 @@ export function newComment(file, line, body, id) {
   return i < 0 ? { ...comment, hidden: true } : { ...comment, around: around(lines, i) };
 }
 
-// Finds each comment's line again: Map(path -> Map(line id -> [{ comment, line, changed }])).
+// Finds each comment's line again: Map(path -> Map(line id -> [{ comment, line, changed, unknown }])).
 // Of several lines alike, the one with the same neighbors wins, then the nearest.
 // Without any line to stand on, a comment goes under "".
 export function placeComments(files, comments) {
@@ -54,9 +54,10 @@ export function placeComments(files, comments) {
         best = { kind: " ", next: i + 1, text };
       });
     }
-    const unknown = comment.hidden && best && !file.full;
+    // Without it, code that was opened once can only be shown near where it was.
+    const unknown = !alike && comment.hidden && best && !file.full;
     const id = best ? lineId(best) : "", placed = out.get(comment.path) ?? new Map();
-    placed.set(id, [...placed.get(id) ?? [], { comment, line: best, changed: !alike && !unknown }]);
+    placed.set(id, [...placed.get(id) ?? [], { comment, line: best, changed: !alike && !unknown, unknown: Boolean(unknown) }]);
     out.set(comment.path, placed);
   }
   return out;
@@ -66,8 +67,8 @@ export function placeComments(files, comments) {
 export function whereNow(files, comments) {
   const placed = placeComments(files, comments);
   return comments.map((c) => {
-    const { line, changed } = [...placed.get(c.path).values()].flat().find((p) => p.comment === c);
-    return { ...c, changed, line: changed || !line ? c.line : c.side === "o" ? line.old : line.next };
+    const { line, changed, unknown } = [...placed.get(c.path).values()].flat().find((p) => p.comment === c);
+    return { ...c, changed, line: changed || unknown || !line ? c.line : c.side === "o" ? line.old : line.next };
   });
 }
 

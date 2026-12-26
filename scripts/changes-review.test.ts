@@ -30,7 +30,7 @@ describe("comments stay on their line", () => {
     const comments = ["new", "old", "x"].map((t, i) => newComment(file, at(file, t), t, `c${i}`));
     expect(comments.map((c) => [c.side, c.line])).toEqual([["n", 11], ["o", 11], ["n", 13]]);
     const placed = place([file], comments);
-    for (const [i, t] of ["new", "old", "x"].entries()) expect(placed.get(lineId(at(file, t)))).toEqual([{ comment: comments[i], line: at(file, t), changed: false }]);
+    for (const [i, t] of ["new", "old", "x"].entries()) expect(placed.get(lineId(at(file, t)))).toMatchObject([{ comment: comments[i], line: at(file, t), changed: false }]);
   });
   test("follows a line that moved, choosing the nearest of several alike", () => {
     const last = lines(file).at(-1), moved = diff(" a\n+1\n+2\n-old\n+new\n }\n x\n }\n");
@@ -60,6 +60,10 @@ describe("comments stay on their line", () => {
     const told = whereNow([edited], [newComment(file, at(file, "new"), "?", "c"), { ...gone, text: "y" }]);
     expect(told.map((c: any) => [c.line, c.changed])).toEqual([[13, false], [13, true]]);
     expect(message(told)).toContain("a.rs:13 (changed since)\n> y");
+  });
+  test("the agent is told the original line while the code it is on is hidden", () => {
+    const hidden = newComment(file, { kind: " ", old: 2, next: 2, text: "far" }, "fix", "c");
+    expect(message(whereNow([diff(" a\n+b\n c\n", 97)], [hidden]))).toContain("a.rs:2\n> far\nfix");
   });
   test("one without lines, or gone from the changes, is still listed", () => {
     const binary = { ...file, hunks: [], binary: true }, comment = newComment(file, at(file, "new"), "?", "c");

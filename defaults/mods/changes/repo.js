@@ -65,6 +65,7 @@ const FILES = 1000, READS = 8, IDS = 100;
 const ANSWER = 8 * 1024 * 1024 - 4;
 const cutOff = (text) => text.length > ANSWER / 3 && text.length + (text.match(/[\u0080-\u07ff\ud800-\udfff]/g)?.length ?? 0) + 2 * (text.match(/[\u0800-\ud7ff\ue000-\uffff]/g)?.length ?? 0) >= ANSWER;
 const UNREADABLE = "Too large or unreadable to show";
+const isConflict = (xy) => xy.includes("U") || xy === "AA" || xy === "DD";
 const slashes = (path) => String(path ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 const shownLines = (text) => (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n").map((l) => tidy(l.endsWith("\r") ? l.slice(0, -1) : l));
 
@@ -72,7 +73,7 @@ export class Repo {
   // `place()` gives { cwd, on }; `changed(cx)` runs when there is something new to draw.
   constructor(place, changed) {
     this.place = place; this.changed = changed;
-    this.files = []; this.root = null; this.on = null; this.error = null; this.limited = false;
+    this.files = []; this.root = null; this.on = null; this.error = null; this.limited = false; this.conflicts = false;
     this.loading = false; this.busy = false; this.cache = new Map();
   }
 
@@ -134,7 +135,7 @@ export class Repo {
       // Another folder of the same repository, most likely: what is on screen stays until git says otherwise.
       const same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`);
       this.context = { key: next, on, dirtyAt: 0 };
-      if (!same) { this.root = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; }
+      if (!same) { this.root = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; }
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
@@ -180,6 +181,8 @@ export class Repo {
         const loaded = await this.load(root, on, entries.slice(0, FILES), git, cx, () => this.current(context));
         if (!loaded || !this.current(context)) return;
         this.root = root; this.on = on; this.files = loaded; this.limited = entries.length > FILES; this.error = null;
+        // Of every file: a commit takes the ones that are not listed too.
+        this.conflicts = entries.some((e) => isConflict(e.xy));
       } catch (e) { if (this.current(context)) this.error = String(e); }
       finally {
         if (this.context === context) this.loading = false;
@@ -253,7 +256,7 @@ export class Repo {
     const states = new Map();
     for (const { xy, path } of entries) states.set(path, states.has(path) ? " M" : xy);
     for (const [path, xy] of states) {
-      const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
+      const conflict = isConflict(xy);
       if (!found.has(path)) await note(path, conflict ? "Conflict without a text diff" : "No text diff");
       const file = found.get(path);
       file.conflict = conflict;
@@ -276,8 +279,6 @@ export class Repo {
     (file.opened ??= []).push([from, to ?? Infinity]);
     return true;
   }
-
-  get conflicts() { return this.files.some((f) => f.conflict); }
 
   // Everything, as `git add -A` and commit. Gives an error text, or null.
   async commit(message, cx) {

@@ -250,6 +250,13 @@ mod look {
         let comments = panel.review()["comments"].clone();
         assert_eq!(comments.as_array().map(Vec::len), Some(1), "one comment is saved: {comments}");
         assert_eq!(comments[0]["body"], "why?");
+        // Copied code keeps its indentation. (The clipboard here is the test's own.)
+        panel.press(43., 322., Some((130., 322.)));
+        panel.cx.update_window(panel.window, |_, window, cx| { let copy = cx.build_action("shell_root::Copy", None).unwrap(); window.dispatch_action(copy, cx); }).unwrap();
+        panel.settle();
+        let copied = panel.cx.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text()).unwrap_or_default();
+        let selected = panel.cx.update_window(panel.window, |_, window, cx| gpui_base::TextSelection::selected_text(window, cx)).unwrap();
+        assert!(copied.starts_with("    let"), "{copied:?} {selected:?}");
         panel.press(75., 316., Some((250., 392.)));
         let selected = panel.cx.update_window(panel.window, |_, window, cx| gpui_base::TextSelection::selected_text(window, cx)).unwrap();
         assert!(selected.contains("region.tax_rate();\n    // Discounts"), "a drag selects code across lines, without numbers or signs: {selected:?}");
