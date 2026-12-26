@@ -11,9 +11,9 @@ const START = `
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0
 here() { git rev-parse --git-path "$1"; }
 out=
-# Names, one a line, the odd ones quoted as git does it, which is never the same for two; and an odd one as it is on disk, with a "/" after it.
+# Names, one a line, the odd ones quoted as git does it, which is never the same for two; and an odd one as it is on disk, with "./" before it and "/" after it.
 lines() { sed 's,/$,,; s,/"$,",' "$1" | sort -u; }
-plain() { printf "$(printf '%s' "$1" | sed 's/^"//; s/"$//; s/%/%%/g; s/\\\\"/\\\\042/g')/"; }
+plain() { printf "./$(printf '%s' "$1" | sed 's/^"//; s/"$//; s/%/%%/g; s/\\\\"/\\\\042/g')/"; }
 fail() { printf 'apollo:%s\\n' "$1" >&2; exit 1; }
 head() { git rev-parse -q --verify HEAD || :; }
 branch() { git symbolic-ref -q HEAD || echo HEAD; }
@@ -76,7 +76,7 @@ while :; do
     tr '\\0' '\\n' < "$T.paths" | sed 's/^:(exclude,top,literal)//' | sort | comm -13 - "$T.now" | sed 's/^/new /' >> "$T.late"
     git ls-files > "$T.raw" || exit 1; lines "$T.raw" > "$T.now"
     if [ -s "$T.index" ]; then GIT_INDEX_FILE="$T.index" git ls-files > "$T.raw" || exit 1; else : > "$T.raw"; fi
-    lines "$T.raw" | comm -23 - "$T.now" | while IFS= read -r f; do case $f in \\"*) p=$(plain "$f"); p=\${p%/};; *) p=$f;; esac; if [ -f "./$p" ] || [ -L "./$p" ]; then printf 'back %s\n' "$f"; fi; done >> "$T.late"
+    lines "$T.raw" | comm -23 - "$T.now" | while IFS= read -r f; do case $f in \\"*) p=$(plain "$f"); p=\${p%/};; *) p=./$f;; esac; if [ -f "$p" ] || [ -L "$p" ]; then printf 'back %s\n' "$f"; fi; done >> "$T.late"
     if [ -n "$bad" ] || [ $(($(wc -c < "$T.paths"))) -gt 3 ]; then git ls-files -o --exclude-standard > "$T.left" || exit 1; fi
     # What can't be read must not pass for what was staged before.
     awk -F '\\t' '$1 !~ /^:160000 160000/ { print $2 }' "$T.unread" > "$T.failed"
