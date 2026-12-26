@@ -162,7 +162,7 @@
       "choices": [
         {
           "value": "rail",
-          "label": "Fold to rail"
+          "label": "Fold to names"
         },
         {
           "value": "hide",
@@ -221,7 +221,7 @@
       "size": {
         "px": 268
       },
-      "min": 44,
+      "min": 120,
       "max": 480,
       "resizable": false,
       "children": [
@@ -267,7 +267,7 @@
               "id": "agents",
               "type": "block",
               "size": {
-                "weight": 1
+                "weight": 2
               },
               "min": 90,
               "content": {

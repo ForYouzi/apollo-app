@@ -223,9 +223,9 @@ show their folder's git branch.
 
 Under Settings > Look, Pane gaps sets the space between split panes
 (off, 4, 8 or 12), and Sidebar button chooses whether the button folds
-the sidebar to a rail or hides it. Space marks shows each space as a
+the sidebar to a narrow list of names or hides it. Space marks shows each space as a
 color dot or as a colored square with its first letter or leading emoji,
-also on the rail. Helpers sets whether an agent's helpers start shown or
+also when folded. Helpers sets whether an agent's helpers start shown or
 folded; a person's own fold per agent is kept across restarts, and a
 helper that needs you always shows. These choices are saved under
 `settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
@@ -683,8 +683,9 @@ A small layout using the retained sidebar and tab mods:
 
 Sidebar on the right: swap the two children of `root`. No sidebar: set
 `"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`).
-Narrower than 160px, the sidebar mods draw a compact rail; folding resizes
-`sidebar` to 44 (76 on macOS, room for the traffic lights). On macOS,
+Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
+`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds to 180
+and keeps the names of spaces and agents; below 190 it leaves out branches, times and helpers. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made

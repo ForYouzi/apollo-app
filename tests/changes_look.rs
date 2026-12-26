@@ -414,7 +414,10 @@ mod look {
         // Find, in files that are folded too, and both sides beside each other.
         panel.keys("/ c a r t");
         panel.picture("find");
-        panel.keys("enter escape s");
+        panel.keys("enter escape c x enter");
+        let found = panel.review()["comments"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!((&found["path"], &found["line"], &found["side"]), (&json!("web/cart.ts"), &json!(2.), &json!("n")), "Find leaves the cursor on what it found");
+        panel.keys("s");
         panel.picture("split");
         panel.keys("s");
         // The agent answers: what it did since is there by itself.
@@ -435,11 +438,12 @@ mod look {
         git(&long, &["add", "-A"]);
         git(&long, &["commit", "-qm", "start"]);
         write(&long, "src/big.rs", &text("after"));
-        for (name, props, width) in [("side", json!({"bare":true}), 360.), ("wide", json!({"root": long.to_str().unwrap(), "wide": true}), 1300.)] {
+        for (name, props, width) in [("side", json!({"bare":true}), 360.), ("wide", json!({"wide": true}), 1300.), ("split", json!({"wide": true}), 1300.)] {
             let opening = Instant::now();
             let mut panel = Panel::open(&long, false, props, width, 900.);
             let opening = opening.elapsed();
             panel.press(width * 0.6, 86., None); // Too big to start open: unfold it.
+            if name == "split" { panel.keys("s"); }
             let mut times = Vec::new();
             for _ in 0..200 { times.push(panel.wheel(-190.)); }
             assert_eq!(panel.review(), Value::Null);

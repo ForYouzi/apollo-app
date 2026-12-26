@@ -135,7 +135,7 @@ try {
     await hasPanel("changes");
     assertPinned(first.terminal);
     const nodes = await clicks();
-    assert.equal(nodes.sidebar.size.px, 44);
+    assert.equal(nodes.sidebar.size.px, 180); // Folded to icons before; now there is room for names.
     assert.equal(nodes.panel.size.px, 411);
     assert.deepEqual(await panelChoices(), { [first.space]: "files", [second.space]: "changes" });
     const ages = await read(await sidebarStorePath("agents.changed"));

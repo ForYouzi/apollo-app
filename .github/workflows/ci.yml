@@ -199,10 +199,15 @@ jobs:
         if: matrix.platform == 'linux-x86_64'
         run: bash scripts/test-base --no-opt -- --test-threads 4
       - name: Install Bun
-        if: matrix.platform == 'linux-x86_64'
         run: |
           curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
-          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          bin="$HOME/.bun/bin"
+          if [ "$RUNNER_OS" = Windows ]; then bin=$(cygpath -w "$bin"); fi
+          echo "$bin" >> "$GITHUB_PATH"
+      # What the Changes page has git do to a person's files, with each system's own git and shell.
+      - name: Test Changes on real repositories
+        if: matrix.platform != 'linux-x86_64'
+        run: bun test scripts/changes-repo.test.ts --timeout 60000
       - name: Test Bun scripts
         if: matrix.platform == 'linux-x86_64'
         run: |

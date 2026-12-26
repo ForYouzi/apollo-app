@@ -52,7 +52,10 @@ export default class Changes extends View {
     });
     this.query = ""; this.hits = []; this.hit = -1; this.editors = new Map();
     this.box = InputState.new({ placeholder: "Find in the changes" });
-    this.box.on("change", (_e, cx) => { this.query = this.box.value(); this.search(true, cx); cx.notify(); });
+    this.box.on("change", (_e, cx) => {
+      if (this.query === this.box.value()) return; // Enter says so too, and must not start over.
+      this.query = this.box.value(); this.search(true, cx); cx.notify();
+    });
     this.box.on("submit", (e, cx) => this.next(e.shift ? -1 : 1, cx));
     this.messages = new Map();
     this.rows = []; this.index = new Map(); this.folds = new Map(); this.drafts = new Map(); this.edits = new Map();

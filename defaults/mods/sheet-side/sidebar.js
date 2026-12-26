@@ -1,9 +1,10 @@
-import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
+import { layout, layoutOptions, run, setShared, shared } from "herdr";
 
 export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;
-export const expanded = width => typeof width === "number" && width >= 160;
-export const railWidth = () => window()?.platform === "macos" ? 76 : 44;
+export const expanded = width => typeof width === "number" && width >= 190;
+// Folded, there is still room for the names of spaces and agents.
+export const FOLDED_WIDTH = 180;
 export const sidebarMode = () => layoutOptions().sidebar_button === "hide" ? "hide" : "rail";
 export const sidebarWidthKey = (name = shared("layout")) => JSON.stringify(["sidebar.width", name]);
 export const resizeSidebar = px => run("layout.resize", { ...SIDEBAR, px });
@@ -14,6 +15,8 @@ export const hideSidebar = () => { run("layout.hide", SIDEBAR); run("layout.show
 export const showSidebar = () => { run("layout.show", SIDEBAR); run("layout.hide", MARGIN); };
 
 export function rememberWidth(root, sidebar) {
+  // Folded by an earlier version, to icons without names.
+  if (sidebar && !sidebar.hidden && [44, 76].includes(sidebar.size?.px)) resizeSidebar(FOLDED_WIDTH);
   if (!sidebar || (!sidebar.hidden && expanded(sidebar.size?.px))) return;
   const key = sidebarWidthKey();
   if (expanded(shared(key))) return;
@@ -49,5 +52,5 @@ export function toggleSidebar() {
   }
   setShared(sidebarWidthKey(), width);
   if (sidebarMode() === "hide") hideSidebar();
-  else resizeSidebar(railWidth());
+  else resizeSidebar(FOLDED_WIDTH);
 }

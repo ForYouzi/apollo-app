@@ -809,6 +809,17 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
         assert!(tree.contains(expected), "{tree}");
     }
+    // Folded, spaces and agents keep their names, and one row stays one click.
+    let layout: Value = serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap();
+    let lists = &layout["children"][0]["children"][1]["children"];
+    assert_eq!((&lists[0]["size"]["weight"], &lists[1]["size"]["weight"]), (&json!(1), &json!(2)), "a third for spaces, the rest for agents");
+    for (part, expected) in [("spaces", ["Spaces", "text \"Local\""]), ("agents", ["Agents", "text \"Build\""]), ("foot", ["sheet-settings", "This computer"]), ("top", ["sheet-sidebar-toggle", ""])] {
+        let mut values = fixture(true, json!({"part":part}), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(180);
+        let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
+        for text in expected { assert!(tree.contains(text), "{part}: {tree}"); }
+    }
 }
 
 /// A mod's localStorage write lands on the executor; one that lands after the

@@ -15,7 +15,7 @@ Claude Code and Copilot come back in the same conversation. Copilot reports how 
 
 On Windows, neither comes back while herdr-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. **Settings → Look** controls pane gaps, space marks, the sidebar button and whether helpers start folded.
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar button folds the sidebar to the names of your spaces and agents. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
@@ -58,7 +58,7 @@ A view shows only when it has something in it.
 - **Changed words** are marked inside each changed line.
 - **Hidden code**: click **Show 42 unchanged lines** to read it.
 - **Find** looks in every file of the view, folded ones too. A capital letter makes the search exact. It says when a file can't be searched.
-- **Viewed**: tick a file when you have read it. It folds, and the next one comes up. If the file changes later, it opens again and says **Changed**. A file Apollo can't read or tell apart has no box.
+- **Viewed**: tick a file when you have read it. It folds, and the next one comes up. If the file changes later, it opens again and says **Changed**. A file Apollo can't read has no box: a repository inside this one, or a new file over 20 MB.
 
 The line you are reading stays where it is when an agent edits the files. A file with more than 1,500 changed lines starts folded, and a view lists the first 1,000 files. A line shows its first 10,000 characters. Copying takes the selected lines that are on screen.
 
@@ -67,7 +67,7 @@ The line you are reading stays where it is when an agent edits the files. A file
 1. Click a line and write what should change. Enter adds the comment; Shift+Enter starts a new line. The comment stays under its line, and is still there after a restart. Text you have not added yet stays there as a draft until Apollo closes.
 2. Click **Give 2 comments to Claude**. Apollo shows that agent and puts the comments in its message box.
 3. Read them there, add to them if you like, and press Enter yourself. Apollo never sends them for you.
-4. Open Changes again when the agent is done. Each comment says **Code changed since** or **No change here**. Click **Resolve** when you are happy with it, or click the comment to change it and ask again.
+4. Open Changes again when the agent is done. Each comment says **Code changed since** or **No change here**. Click **Resolve** when you are happy with it, or click **Ask again** to change it and give it once more.
 
 The button offers agents that work in this repository. When there are several, you pick one; when there is none, it copies the comments. Apollo says that code changed, never that it is fixed.
 
@@ -75,17 +75,17 @@ The button offers agents that work in this repository. When there are several, y
 
 Right-click a line for: comment, ask the agent about it, open the file at that line, copy, and undo. With text selected, asking and copying use the selection. Right-click a file for: viewed, open, show in Finder (Explorer on Windows), copy its path, and undo.
 
-**Open in …** lists the editors it finds: VS Code, Cursor, Zed, Sublime Text, Xcode, Neovim, Vim and Helix. Those that run in a terminal open in a new tab. Without another editor, **Open with its app** uses what the system opens such files with. On another machine only the terminal ones are offered.
+**Open in …** lists the editors it finds: VS Code, Cursor, Zed, Sublime Text, Xcode, Neovim, Vim and Helix. The editor named in `$VISUAL` or `$EDITOR` comes first. Those that run in a terminal open in a new tab of that space. Without another editor, **Open with its app** uses what the system opens such files with. On another machine only the terminal ones are offered.
 
 ### Undo
 
 **Undo this change…** takes back the changed lines around the one you clicked, and **Undo changes in this file…** the whole file. Under **New since**, a file goes back to how it was at your last look. Apollo asks first, and **Put back** brings the change back.
 
-Nothing is undone when the file changed after you read it, is staged or has a conflict. Each undone change is also kept as a patch in the repository's Git folder (`apollo-undo-….patch`); delete them when you no longer need them. One change of a file on another machine can't be undone by itself.
+Nothing is undone when the file changed after you read it, is staged or has a conflict. If an agent writes the file at that very moment, its version stays. The file as it was is also kept in the repository's Git folder, under `apollo-undo`; delete these copies when you no longer need them.
 
 ### Commit
 
-**Commit all** adds everything (`git add -A`) and commits it with your message. When some files are ticked, the button says **Commit 3 viewed** and takes only those. It stops when one of them changed after you read it, or is only partly staged. Committing is off while files have conflicts, and in the other views.
+**Commit all** commits every uncommitted file with your message. When some files are ticked, the button says **Commit 3 viewed** and takes only those. It commits what is on screen: anything an agent wrote after that stays uncommitted, and shows up next. It stops when something was committed meanwhile, or when a file is only partly staged. Committing is off while files have conflicts or a merge or rebase is not finished. In the other views, **Commit 3 uncommitted files…** takes you there.
 
 ### Keys
 
