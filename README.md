@@ -35,7 +35,7 @@
 <table>
   <tr>
     <td width="50%"><a href="assets/screenshots/diff.png"><img src="assets/screenshots/diff.png" alt="A tests tab showing a colored git diff and passing bun tests" width="100%"/></a><br/><sub><b>Tabs</b> — a dev server in one, your diff and tests in the next.</sub></td>
-    <td width="50%"><a href="assets/screenshots/changes.png"><img src="assets/screenshots/changes.png" alt="The Changes panel showing a wrapped, colored diff with changed words marked" width="100%"/></a><br/><sub><b>Changes</b> — read what your agents changed, comment on lines, and give the comments back.</sub></td>
+    <td width="50%"><a href="assets/screenshots/changes.png"><img src="assets/screenshots/changes.png" alt="The Changes panel: a colored diff with changed words marked, a comment under a line, and a button that gives it to Claude" width="100%"/></a><br/><sub><b>Changes</b> — read what your agents changed, comment on lines, and give the comments back.</sub></td>
   </tr>
   <tr>
     <td width="50%"><a href="assets/screenshots/palette.png"><img src="assets/screenshots/palette.png" alt="The command palette open over a split-pane tab" width="100%"/></a><br/><sub><b>Command palette</b> — every action, with its key.</sub></td>

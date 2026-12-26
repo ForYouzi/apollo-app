@@ -358,7 +358,11 @@ mod look {
         }
 
         // The README's picture (assets/screenshots/changes.png).
-        Panel::open(&repo, false, json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}), 800., 442.).picture("readme");
+        let mut panel = Panel::open(&repo, false, json!({"root": repo.to_str().unwrap(), "on": null, "wide": true}), 800., 442.);
+        panel.press(400., 212., None);
+        panel.keys("R o u n d space t o space c e n t s space h e r e , space n o t space i n space t h e space c a r t . enter");
+        assert_eq!(panel.review()["comments"][0]["text"], "let tax = price * order.region.tax_rate();");
+        panel.picture("readme");
 
         // A long diff: every line changed, half of them wrapping.
         let long = dir.join("long");
