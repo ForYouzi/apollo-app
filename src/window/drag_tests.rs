@@ -335,10 +335,27 @@ fn fold_by_command_only(cx: &mut gpui::TestAppContext) {
         drag(cx, &[(2.0, 56.0), (-40.0, 56.0)]);
         // Wider opens it at once, and back stops at `min` again.
         drag(cx, &[(12.0, 120.0), (100.0, 156.0), (-20.0, 120.0)]);
+        // In a window too small for the open view it opens all the same.
+        cx.simulate_resize(size(px(80.0), px(300.0)));
+        view.update_in(cx, |this, window, cx| { this.dispatch("layout.resize", &json!({"id":"side","px":56}), false, window, cx); cx.notify(); });
+        assert_eq!(drawn(cx), at(56.0));
+        if left { drag(cx, &[(15.0, 120.0), (-30.0, 120.0)]); }
+        cx.simulate_resize(size(px(900.0), px(300.0)));
         // Older saved widths under the fold are drawn at the fold.
         view.update_in(cx, |this, window, cx| { this.dispatch("layout.resize", &json!({"id":"side","px":44}), false, window, cx); cx.notify(); });
         assert_eq!(drawn(cx), (Some(super::Span::Px { px: 44.0 }), 56.0));
     }
+    // An older layout put back whole gets the limits too, here and in its file.
+    let old = json!({"id":"root","type":"row","children":[
+        {"id":"sidebar","type":"block","size":{"px":268},"min":44,"content":{"mod":"sheet-side"}},
+        {"id":"main","type":"block","content":{"mod":"fold-probe"}}
+    ]});
+    view.update_in(cx, |this, window, cx| this.dispatch("layout.set", &json!({"layout":old}), false, window, cx));
+    view.read_with(cx, |this, _| {
+        let limits = |n: &super::Node| { let side = n.find("sidebar").unwrap(); (side.min, side.fold) };
+        assert_eq!(limits(&this.chrome), (Some(120.0), Some(56.0)));
+        assert_eq!(limits(&serde_json::from_str(&this.written_layout).unwrap()), (Some(120.0), Some(56.0)));
+    });
 }
 
 #[test]

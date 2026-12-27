@@ -238,6 +238,21 @@ test("a width between the two views is replaced once, and never kept for unfoldi
   expect(h.actions.length).toBe(1);
 });
 
+test("choosing what the sidebar button does never folds the sidebar", async () => {
+  let mode = "hide", folded = false;
+  const calls: string[] = [];
+  const h = await harness({ sidebarMode: () => mode, isFolded: () => folded, fold: () => calls.push("fold"), unfold: () => calls.push("unfold"), showSidebar: () => calls.push("show"), hideSidebar: () => calls.push("hide") });
+  const tabs = h.tabs();
+  tabs.syncSidebar({ hidden: true });
+  mode = "rail";
+  tabs.syncSidebar({ hidden: true });
+  expect(calls).toEqual(["show"]);
+  folded = true;
+  mode = "hide";
+  tabs.syncSidebar({ hidden: false });
+  expect(calls).toEqual(["show", "unfold", "hide"]);
+});
+
 test("folded, an agent's tile shows a helper that needs you", async () => {
   const badges: string[] = [];
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "tooltip") badges.push(args[0]); return el; } });

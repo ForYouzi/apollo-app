@@ -4141,6 +4141,7 @@ impl AppWindow {
             // A deliberate edit: the file becomes this tree, clicks start over.
             "layout.set" => match serde_json::from_value::<Node>(a.get("layout").cloned().unwrap_or_default()) {
                 Ok(mut n) => {
+                    Self::let_sidebar_fold(&mut n);
                     fill_ids(&mut n, &mut self.model);
                     let text = layout_sync::text_of(&n);
                     if !write_atomic(&layout_path(&self.layout_name), &text) {
@@ -5699,10 +5700,6 @@ impl AppWindow {
         };
         if folded.is_some_and(|(fold, wanted)| wanted <= fold + HANDLE) { return false; }
         let mut new_a = (p - start).clamp(24.0, total - 24.0);
-        // A side that can fold keeps its `min` on either side of the divider: a drag must not reach the fold.
-        if matches!(resize, DividerResize::After) && b.fold.is_some() && let Some(min) = b.min {
-            new_a = new_a.min(total - min);
-        }
         if let Some(min) = a.min {
             new_a = new_a.max(min);
         }
@@ -5711,9 +5708,11 @@ impl AppWindow {
         }
         let new_a = new_a.min(total - 24.0);
         let (sa, sb) = (a.size, b.size);
+        // A drag never gives a side that can fold less than its `min`, not even in a window too small for it.
+        let open = |side: &Node, px: f32| Some(Span::Px { px: side.fold.and(side.min).map_or(px, |min| px.max(min)).round() });
         let (a_size, b_size) = match resize {
-            DividerResize::Before => (Some(Span::Px { px: new_a.round() }), None),
-            DividerResize::After => (None, Some(Span::Px { px: (total - new_a).round() })),
+            DividerResize::Before => (open(a, new_a), None),
+            DividerResize::After => (None, open(b, total - new_a)),
             DividerResize::Both => {
                 let wa = match sa { Some(Span::Weight { weight }) => weight, _ => 1.0 };
                 let wb = match sb { Some(Span::Weight { weight }) => weight, _ => 1.0 };
