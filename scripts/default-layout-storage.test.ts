@@ -50,7 +50,7 @@ test("only a high integrity level counts as administrator, in any language", asy
   expect(elevated(undefined)).toBe(false);
 });
 
-async function harness() {
+async function harness(more: Record<string, unknown> = {}) {
   const data = new Map<string, string>();
   const tasks: Promise<void>[] = [];
   const labels: string[][] = [];
@@ -65,13 +65,17 @@ async function harness() {
     },
     run: (...args: unknown[]) => actions.push(args),
     hc: async (args: string[]) => { labels.push(args); await delay.promise; return { code: 0 }; },
+    ...more,
   };
   const cx = {
     notify() {},
     spawn(fn: (context: unknown) => Promise<void>) { tasks.push(fn(cx)); },
     timer: {
       every() {},
-      after(ms: number, fn: (context: unknown) => void) { after.set(ms, [...(after.get(ms) ?? []), fn]); },
+      after(ms: number, fn: (context: unknown) => void) {
+        after.set(ms, [...(after.get(ms) ?? []), fn]);
+        return { cancel: () => after.set(ms, (after.get(ms) ?? []).filter(call => call !== fn)) };
+      },
     },
   };
   const AgentList = await load("sheet-side", "agents.js", "AgentList", globals);
@@ -171,4 +175,92 @@ test("a click after feedback expires follows the pin state shown by the row", as
   h.release();
   await h.settled();
   expect(h.labels).toEqual([["label", "cloud/t1", "herdr.pinned="], ["label", "cloud/t1", "herdr.pinned="]]);
+});
+
+test("the sidebar folds to icons, comes back to its width, and takes over an older fold", async () => {
+  const source = await readFile(new URL("../defaults/mods/sheet-tabs/sidebar.js", import.meta.url), "utf8");
+  expect(await readFile(new URL("../defaults/mods/sheet-side/sidebar.js", import.meta.url), "utf8")).toBe(source);
+  const open = (px: number, saved: Record<string, unknown> = {}, mode = "rail") => {
+    const sidebar: any = { id: "sidebar", size: { px }, hidden: false }, store: Record<string, any> = { layout: "main", ...saved };
+    const globals = {
+      layout: () => ({ id: "root", children: [sidebar] }), layoutOptions: () => ({ sidebar_button: mode }),
+      shared: (key: string) => store[key] ?? null, setShared: (key: string, value: unknown) => { store[key] = value; },
+      run: (command: string, args: any) => {
+        if (args.id !== "sidebar") return;
+        if (command === "layout.resize") sidebar.size = { px: args.px };
+        else sidebar.hidden = command === "layout.hide";
+      },
+    };
+    const names = ["isFolded", "toggleSidebar", "adoptOldFold", "snapped", "buttonLabel"];
+    const mod = new Function(...Object.keys(globals), `${source.replace(/^import .*;\n/gm, "").replace(/^export /gm, "")}; return { ${names} };`)(...Object.values(globals));
+    return { ...mod, sidebar, store };
+  };
+  const side = open(339);
+  expect([side.isFolded(), side.buttonLabel(false)]).toEqual([false, "Fold sidebar"]);
+  side.toggleSidebar();
+  expect([side.sidebar.size.px, side.isFolded(), side.buttonLabel(false)]).toEqual([56, true, "Unfold sidebar"]);
+  side.toggleSidebar();
+  expect(side.sidebar.size.px).toBe(339);
+  // Folded to 44 or 76 pixels, or with its width kept (0.2.1).
+  const width = '["sidebar.width","main"]', flag = '["sidebar.folded","main"]';
+  for (const [px, saved, back] of [[44, { [width]: 300 }, 300], [76, { "sidebar.width": 262 }, 262], [44, {}, 268], [339, { [flag]: true }, 339]] as const) {
+    const old = open(px, saved);
+    old.adoptOldFold(old.sidebar);
+    expect([old.sidebar.size.px, old.store[flag] ?? null]).toEqual([56, null]);
+    old.toggleSidebar();
+    expect(old.sidebar.size.px).toBe(back);
+  }
+  const wide = open(268);
+  wide.adoptOldFold(wide.sidebar);
+  expect(wide.sidebar.size.px).toBe(268);
+  // Folded from a width that is neither view, it does not come back there.
+  const between = open(80, { [width]: 339 });
+  between.toggleSidebar(); between.toggleSidebar();
+  expect([between.sidebar.size.px, between.store[width]]).toEqual([339, 339]);
+  expect([56, 57, 87, 88, 119, 120, 339].map(wide.snapped)).toEqual([null, 120, 120, 120, 120, null, null]);
+  const hides = open(268, {}, "hide");
+  hides.toggleSidebar();
+  expect([hides.sidebar.hidden, hides.sidebar.size.px]).toEqual([true, 268]);
+});
+
+test("a width between the two views is replaced once, and never kept for unfolding", async () => {
+  const h = await harness({ rememberWidth: (width: number) => h.data.set("kept", String(width)), snapped: (width: number) => width < 120 ? 120 : null, resizeSidebar: (px: number) => h.actions.push(["resize", px]) });
+  const tabs = h.tabs();
+  tabs.settleSidebar(339, h.cx);
+  h.expire(350);
+  expect(h.data.get("kept")).toBe("339");
+  tabs.settleSidebar(200, h.cx);
+  tabs.settleSidebar(80, h.cx);
+  h.expire(350);
+  expect([h.data.get("kept"), h.actions.at(-1)]).toEqual(["339", ["resize", 120]]);
+  tabs.settleSidebar(80, h.cx);
+  h.expire(350);
+  expect(h.actions.length).toBe(1);
+});
+
+test("choosing what the sidebar button does never folds the sidebar", async () => {
+  let mode = "hide", folded = false;
+  const calls: string[] = [];
+  const h = await harness({ sidebarMode: () => mode, isFolded: () => folded, fold: () => calls.push("fold"), unfold: () => calls.push("unfold"), showSidebar: () => calls.push("show"), hideSidebar: () => calls.push("hide") });
+  const tabs = h.tabs();
+  tabs.syncSidebar({ hidden: true });
+  mode = "rail";
+  tabs.syncSidebar({ hidden: true });
+  expect(calls).toEqual(["show"]);
+  folded = true;
+  mode = "hide";
+  tabs.syncSidebar({ hidden: false });
+  expect(calls).toEqual(["show", "unfold", "hide"]);
+});
+
+test("folded, an agent's tile shows a helper that needs you", async () => {
+  const badges: string[] = [];
+  const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "tooltip") badges.push(args[0]); return el; } });
+  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "idle", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it" };
+  const h = await harness({
+    agents: () => [agent], terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", status: "blocked", program: {} }],
+    panes: () => [], spaces: () => [], shared: () => null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+  });
+  h.agents().rows({ blocked: "#f00", chrome: "#000" }, true);
+  expect(badges).toEqual([expect.stringContaining("Needs you")]);
 });

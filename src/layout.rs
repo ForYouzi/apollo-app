@@ -527,6 +527,10 @@ pub struct Node {
     pub size: Option<Size>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<f32>,
+    /// A width or height (px) below `min` that only `layout.resize` gives it: a drag never folds it,
+    /// and dragging it wider goes to `min` at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fold: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<f32>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -622,6 +626,16 @@ pub enum Axis {
 }
 
 impl Node {
+    /// Its `fold` size, while it is folded.
+    pub fn folded(&self) -> Option<f32> {
+        self.fold.filter(|fold| matches!(self.size, Some(Size::Px { px }) if px <= *fold))
+    }
+
+    /// The smallest it is drawn: `min`, or `fold` while folded.
+    pub fn smallest(&self) -> Option<f32> {
+        self.folded().or(self.min)
+    }
+
     pub fn new(id: impl Into<String>, kind: Kind) -> Node {
         Node {
             id: id.into(),
@@ -630,6 +644,7 @@ impl Node {
             kind,
             size: None,
             min: None,
+            fold: None,
             max: None,
             hidden: false,
             title: None,

@@ -226,16 +226,16 @@ show their folder's git branch.
 
 Under Settings > Look, Pane gaps sets the space between split panes
 (off, 2, 4, 8 or 12), and Sidebar button chooses whether the button folds
-the sidebar or hides it. Folded, it keeps its width and shows only the names of
-spaces and agents, and who is working, done or needs you. Space marks shows each space as a
-color dot or as a colored square with its first letter or leading emoji,
-except when folded. Helpers sets whether an agent's helpers start shown or
+the sidebar or hides it. Folded, it is a strip of icons: each space's letter, each agent's
+icon, and a dot for one that works, is done or needs you. At any other width it shows
+everything. Space marks shows each space's
+color down the edge of its card, alone or with a colored square holding its first letter or
+leading emoji; folded always shows the square. Helpers sets whether an agent's helpers start shown or
 folded; a person's own fold per agent is kept across restarts, and a
 helper that needs you always shows. These choices are saved under
 `settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
 `space_marks` and `helpers`. The sidebar remembers its size, and machine
-groups remember their folds. The Idle section remembers whether it is
-open. Other agent groups fold for the current session.
+groups remember their folds. Agent groups fold for the current session.
 
 Apollo also ships `terminals` ("Terminals", with tabs in the title bar and
 a space picker).
@@ -308,7 +308,9 @@ A layout is a tree of nodes. Four types:
 
 Properties any node can have:
 - `id` (unique; commands use it), `size`: `{ "px": 240 }` or `{ "weight": 2 }`
-  (shares of what fixed siblings leave), `min` / `max` (px), `hidden`.
+  (shares of what fixed siblings leave), `min` / `max` (px), `hidden`. `fold` (px, below `min`): a
+  second, narrower size that only `layout.resize` gives; dragging can't reach it, and dragging
+  from it goes to `min` or wider.
 - Paint: `background` (a color; `{ "gradient": ["#2a6cbd", "#0b2a57"], "angle": 165 }`;
   or `{ "image": "backgrounds/sky.jpg", "fit": "cover" | "contain" }`, a path in
   the home folder), `border` (`{ "width": 1, "color": "border" }`), `radius`,
@@ -685,9 +687,10 @@ A small layout using the retained sidebar and tab mods:
 Sidebar on the right: swap the two children of `root`. No sidebar: set
 `"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`, `cmd-b` on macOS).
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
-`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds only by
-its button, keeps its width, and then shows nothing but the names of spaces and agents
-and who is working, done or waiting; dragged below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
+`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
+`sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
+everything: each space and each agent as a two-line card, the space's with its folder and Git branch.
+Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made

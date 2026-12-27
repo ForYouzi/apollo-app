@@ -904,22 +904,24 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
         assert!(tree.contains(expected), "{tree}");
     }
-    // Folded, spaces and agents keep their names, and one row stays one click.
     let layout: Value = serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap();
     let lists = &layout["children"][0]["children"][1]["children"];
     assert_eq!((&lists[0]["size"]["weight"], &lists[1]["size"]["weight"]), (&json!(1), &json!(2)), "a third for spaces, the rest for agents");
-    // Folded: the names and who is at work, at any width, and nothing else. Only narrow, it is not folded, and keeps the names.
-    for (platform, px, folded) in ["macos", "windows", "linux"].into_iter().flat_map(|p| [(p, 268, true), (p, 150, true), (p, 150, false)]) {
-        for (part, shown, gone) in [("spaces", "text \"Local\"", ["Spaces", "sheet-new-space"]), ("agents", "text \"Build\"", ["Agents", "sheet-agent-sort"]), ("foot", "", ["sheet-settings", "This computer"]), ("top", "sheet-sidebar-toggle", ["Search", "Fold sidebar"])] {
+    // Folded it is icons, and only then: any wider, everything is there, however narrow.
+    for (platform, px) in ["macos", "windows", "linux"].into_iter().flat_map(|p| [56, 120, 190, 268, 480].map(|px| (p, px))) {
+        let folded = px == 56;
+        for (part, always, full) in [("spaces", "space-s1", ["text \"Local\"", "text \"Spaces\""]), ("agents", "agent-t1", ["text \"Build\"", "text \"Working\""]), ("foot", "sheet-settings", ["text \"This computer\"", "sheet-machines"])] {
             let mut values = fixture(true, json!({"part":part}), updates("current", "current"));
             values.insert("checking".into(), json!(true));
             values.get_mut("window").unwrap()["platform"] = json!(platform);
             values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(px);
-            let setup = folded.then_some(r#"herdr.setShared(JSON.stringify(["sidebar.folded", herdr.shared("layout")]), true);"#);
-            let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, setup).unwrap();
-            assert!(tree.contains(shown), "{part}: {tree}");
-            if folded { for text in gone { assert!(!tree.contains(text), "{part}, {text}: {tree}"); } }
-            else if part != "top" { assert!(tree.contains(gone[0]), "{part}: {tree}"); }
+            let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
+            assert!(tree.contains(always), "{platform} {px} {part}: {tree}");
+            for text in full { assert_eq!(tree.contains(text), !folded, "{platform} {px} {part}, {text}: {tree}"); }
+            // A space says its folder at any width it is open.
+            if part == "spaces" { assert_eq!(tree.contains("text \"project\""), !folded, "{platform} {px}: {tree}"); }
+            // What the headings and the bottom row hold stays one click away.
+            if folded && part == "agents" { for id in ["sheet-new-space", "sheet-machines"] { assert!(tree.contains(id), "{id}: {tree}"); } }
         }
     }
 }

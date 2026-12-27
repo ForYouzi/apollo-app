@@ -4,7 +4,7 @@ import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared,
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, roomy, toggleSidebar } from "./sidebar.js";
+import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
 
 export default class SheetSide extends View {
   init(_props, cx) {
@@ -61,13 +61,14 @@ export default class SheetSide extends View {
       .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size(11).child(hint)));
   }
 
-  top(t, folded, narrow, mac, width) {
+  top(t, folded, mac, width) {
     const toggle = this.button(t, "sheet-sidebar-toggle", "sidebar", buttonLabel(),
       toggleSidebar);
     // The window buttons take this row's left side, so the search field sits under them.
     // pt(7): the row's middle meets the tab labels' (35 - 28/2), one line across the top.
     const room = buttonFits(layout(), width, window(), settings().zoom);
-    if (narrow || (mac && !window()?.fullscreen)) return h_flex().size_full().pt(7).pr(8).items_center().justify_end().when(room, el => el.child(toggle));
+    if (folded) return h_flex().size_full().pt(7).items_center().justify_center().when(room, el => el.child(toggle));
+    if (mac && !window()?.fullscreen) return h_flex().size_full().pt(7).pr(8).items_center().justify_end().when(room, el => el.child(toggle));
     return h_flex().size_full().pt(7).pl(10).pr(8).gap(3).items_center().child(this.search(t, mac, width)).child(toggle);
   }
 
@@ -86,20 +87,24 @@ export default class SheetSide extends View {
       .text_size(11.5).font_medium().text_color(t.dim).child(title);
   }
 
-  footer(t) {
+  machines(t, small) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
-    const label = machine ?? "This computer";
-    const openMachines = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320,
-      props: { menu: "machines" } });
+    const label = machine ?? "This computer", glyph = machine ? "server" : "monitor";
+    const open = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320, props: { menu: "machines" } });
+    if (small) return this.button(t, "sheet-machines", glyph, label, open);
+    return h_flex().id("sheet-machines").h(28).min_w(0).tooltip(label).px(8).gap(9).items_center().rounded(7)
+      .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(open)
+      .child(icon(glyph, 15)).child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13));
+  }
+
+  footer(t, folded) {
     const { app } = updates();
     const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
       .relative().when(Boolean(app.latest), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
+    if (folded) return h_flex().size_full().items_center().justify_center().child(settings);
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
     return h_flex().size_full().px(8).items_center().justify_between().border_t(1).border_color(t.border)
-      .child(h_flex().id("sheet-machines").h(28).min_w(0).tooltip(label).px(8).gap(9).items_center().rounded(7)
-        .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
-        .child(icon(machine ? "server" : "monitor", 15))
-        .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
+      .child(this.machines(t))
       .child(settings);
   }
 
@@ -113,16 +118,16 @@ export default class SheetSide extends View {
     cx.notify();
   }
 
-  spaceList(t, folded, narrow, mac, width) {
-    const searchRow = mac && !narrow && !window()?.fullscreen;
+  spaceList(t, folded, mac, width) {
+    const searchRow = mac && !folded && !window()?.fullscreen;
     const allSpaces = spaces();
-    this.spaces.namesOnly = folded;
-    const spaceRows = this.spaces.rows(t, narrow, allSpaces);
+    this.spaces.narrow = width < 240;
+    const spaceRows = this.spaces.rows(t, folded, allSpaces);
     const active = allSpaces.find(s => s.active)?.id;
-    if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.narrow !== narrow) {
+    if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.folded !== folded) {
       this.revealed = active;
       this.revealedAt = this.spaces.activeAt;
-      this.narrow = narrow;
+      this.folded = folded;
       this.revealSpace();
     }
     return v_flex().size_full().min_h(0).text_size(13)
@@ -132,7 +137,7 @@ export default class SheetSide extends View {
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .when(!folded, el => el.child(this.heading(t, "Spaces").mt(1).mx(8)
         .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")))))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(8)
+      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(folded ? 0 : 8)
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
           if (this.spaces.activeAt < 0) return;
@@ -155,19 +160,21 @@ export default class SheetSide extends View {
         .on_click(() => run("mod.open", { name: "machine-add" })).child("Set up"));
   }
 
-  agentList(t, folded, narrow) {
+  agentList(t, folded) {
     const grouped = groupedBySpace();
     const sort = this.button(t, "sheet-agent-sort", grouped ? "layers" : "clock",
       `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
       () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!folded, el => el.child(this.heading(t, this.agentsTitle(t)).mx(8).mt(6).child(sort)))
-      .when(!narrow && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
+      .when(!folded && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
-      .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(8).when(folded, el => el.pt(7))
-        .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, narrow)))
-      .when(!narrow && this.unpaired && !shared("herd.discoveryDismissed"), el => el.child(this.herdDiscovery(t)));
+      .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(folded ? 0 : 8).when(folded, el => el.pt(6))
+        .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, folded)))
+      .when(folded, el => el.child(v_flex().flex_none().pt(6).items_center().gap(2)
+        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))).child(this.machines(t, true))))
+      .when(!folded && this.unpaired && !shared("herd.discoveryDismissed"), el => el.child(this.herdDiscovery(t)));
   }
 
   render() {
@@ -176,12 +183,12 @@ export default class SheetSide extends View {
     const root = layout();
     const node = findNode(root, SIDEBAR.id);
     const width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
-    const folded = isFolded(), narrow = folded || !roomy(width);
+    const folded = isFolded();
     switch (this.part) {
-      case "top": return this.top(t, folded, narrow, window()?.platform === "macos", width);
-      case "foot": return folded ? div().size_full() : this.footer(t);
-      case "agents": return this.agents ? this.agentList(t, folded, narrow) : div().size_full();
-      default: return this.spaces ? this.spaceList(t, folded, narrow, window()?.platform === "macos", width) : div().size_full();
+      case "top": return this.top(t, folded, window()?.platform === "macos", width);
+      case "foot": return this.footer(t, folded);
+      case "agents": return this.agents ? this.agentList(t, folded) : div().size_full();
+      default: return this.spaces ? this.spaceList(t, folded, window()?.platform === "macos", width) : div().size_full();
     }
   }
 }

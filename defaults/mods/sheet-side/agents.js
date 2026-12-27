@@ -1,5 +1,5 @@
 import { div, image, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -62,6 +62,13 @@ function appIcon(program, size, t) {
     : image(program.icon).size(size).flex_none();
 }
 
+// Folded: a dot on the corner says how it is going. Idle needs none.
+export function badge(t, status) {
+  if (!["blocked", "working", "done"].includes(status)) return null;
+  return h_flex().absolute().right(-3).bottom(-3).size(12).rounded(6).bg(t.chrome ?? t.background).items_center().justify_center()
+    .child(div().size(8).rounded(4).bg(t[status]));
+}
+
 export function mark(t, status, compact = false) {
   if (status === "blocked") return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
     .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child(compact ? "!" : "Needs you");
@@ -85,7 +92,6 @@ const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON
 export class AgentList {
   constructor(cx, persist) {
     this.persist = persist;
-    this.idleOpen = localStorage.getItem("idle.open") === "true";
     this.folded = new Set();
     this.pendingPins = new Map();
     this.writingPins = new Set();
@@ -197,12 +203,13 @@ export class AgentList {
     };
     const duration = age(now - this.changed[a.address].at);
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
-    const pic = appIcon(a.program, 15, t);
-    const full = byPriority || a.pinned;
-    const title = full ? a.space_name || label : nameOf(a, { label, detail });
+    const pic = appIcon(a.program, 18, t);
+    const word = sections[a.status];
+    // Under a space's own heading, its name would only repeat.
+    const where = [byPriority || a.pinned ? a.space_name : null, machine, duration].filter(Boolean).join(" · ");
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
-    return h_flex().id(`agent-${a.address}`).h(30).px(8).gap(7).rounded(7).flex_none().items_center()
-      .when(a.focused, el => el.bg(t.selected))
+    return h_flex().id(`agent-${a.address}`).h(46).mb(5).px(10).gap(10).rounded(9).flex_none().items_center()
+      .bg(a.focused ? t.selected : t.raised)
       .hover(s => s.bg(t.hover)).cursor_pointer()
       .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
@@ -213,10 +220,11 @@ export class AgentList {
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
         .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
-      .child(h_flex().flex_1().min_w(0).items_center().gap(5)
-        .child(div().min_w(0).max_w(full && detail ? 112 : 200).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title))
-        .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
-      .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
+      .child(v_flex().flex_1().min_w(0).gap(1)
+        .child(div().w_full().truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(nameOf(a, { label, detail })))
+        .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size(11.5).text_color(t.dim)
+          .when(Boolean(word), el => el.child(div().flex_none().text_color(a.status === "idle" ? t.dim : t[a.status]).child(word)).child("·"))
+          .child(div().flex_1().min_w(0).truncate().child(where))))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
         .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
@@ -232,9 +240,7 @@ export class AgentList {
             cx.stop_propagation();
             this.togglePin(a, cx);
           })
-          .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
-      .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
-      .child(mark(t, a.status, byPriority && !a.pinned));
+          .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))));
   }
 
   subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
@@ -250,7 +256,7 @@ export class AgentList {
       .child(mark(t, status, byPriority));
   }
 
-  rows(t, narrow) {
+  rows(t, folded) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
     const list = agents().map(agent => {
@@ -283,7 +289,7 @@ export class AgentList {
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
     const now = Date.now();
     this.track(list, now);
-    const top = list.filter(a => narrow || a.pinned || !nested.has(a.address)).map(a => ({ agent: a, state: status(a) }));
+    const top = list.filter(a => folded || a.pinned || !nested.has(a.address)).map(a => ({ agent: a, state: status(a) }));
     const byPriority = !groupedBySpace();
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
@@ -294,45 +300,44 @@ export class AgentList {
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     const titles = labelsFor(ordered.map(({ agent }) => agent));
-    if (narrow) return ordered.map(({ agent: a }) => {
+    // A helper has no tile of its own: its parent's tile shows the family's most urgent status.
+    if (folded) return ordered.map(({ agent: a, state }) => {
       const name = nameOf(a, titles.get(a.address));
-      return h_flex().id(`agent-${a.address}`).h(28).px(8).gap(7).rounded(7).flex_none().items_center().cursor_pointer()
-        .when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .tooltip([a.space_name, name].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
-        .child(div().flex_1().min_w(0).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(name))
-        .when(a.status !== "idle", el => el.child(mark(t, a.status, true)));
+      return h_flex().h(42).flex_none().items_center().justify_center()
+        .child(h_flex().id(`agent-${a.address}`).relative().size(34).rounded(9).items_center().justify_center().cursor_pointer()
+          .bg(a.focused ? t.selected : t.raised).hover(s => s.bg(t.hover))
+          .tooltip([name, a.space_name, sections[state]].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
+          .child(div().when(state === "idle" && !a.focused, el => el.opacity(0.55))
+            .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))
+          .children([badge(t, state)].filter(Boolean)));
     });
 
     const shown = focused()?.agent;
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {
-      const { agent, state } = item;
-      const section = state ?? "idle";
-      const id = byPriority ? `status-${section}` : `space-${agent.space}`;
+      const { agent } = item;
+      // By priority, each card says its status: one list, without headings.
+      const id = byPriority ? "all" : `space-${agent.space}`;
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(item);
-      else groups.push({ id, label: byPriority ? sections[section] : agent.space_name, members: [item], state: byPriority ? section : null });
+      else groups.push({ id, label: byPriority ? null : agent.space_name, members: [item] });
     }
-    return groups.flatMap(({ id, label, members, state }) => {
-      const idle = state === "idle";
-      const open = idle ? this.idleOpen : !this.folded.has(id);
+    return groups.flatMap(({ id, label, members }) => {
+      const open = !label || !this.folded.has(id);
       const top = members.reduce((top, { agent }) => urgency(agent.status) > urgency(top) ? agent.status : top, null);
-      const header = h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size(11.5)
-        .text_color(idle ? t.muted : t[state] ?? t.dim).child(div().font_medium().truncate().child(label))
-        .when(byPriority || !open, el => el.child(div().text_color(t.dim).child(String(members.length))))
+      const header = label && h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size(11.5)
+        .text_color(t.dim).child(div().font_medium().truncate().child(label))
+        .when(!open, el => el.child(div().text_color(t.dim).child(String(members.length))))
         .rounded(7).hover(s => s.bg(t.hover)).cursor_pointer()
         .on_click((_e, cx) => {
-          if (idle) {
-            this.idleOpen = !open;
-            if (this.persist) localStorage.setItem("idle.open", String(this.idleOpen));
-          } else if (open) this.folded.add(id);
+          if (open) this.folded.add(id);
           else this.folded.delete(id);
           cx.notify();
         })
         .child(div().flex_1())
-        .when(!open && !byPriority && top && top !== "idle", el => el.child(mark(t, top, true)))
-        .when(!open || idle, el => el.child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(13).text_color(t.dim)));
+        .when(!open && top && top !== "idle", el => el.child(mark(t, top, true)))
+        .when(!open, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(13).text_color(t.dim)));
       const choices = helperChoices();
-      return [header, ...(open ? members.flatMap(({ agent: a }) => {
+      return [...(header ? [header] : []), ...(open ? members.flatMap(({ agent: a }) => {
         const kids = helpers.get(a.address);
         const forced = kids.some(k => k.status === "blocked");
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
