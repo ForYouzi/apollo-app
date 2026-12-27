@@ -4,15 +4,16 @@ export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;
 // Folded, the sidebar is this wide and shows icons. At any other width it shows everything.
 const FOLDED_WIDTH = 56, NARROWEST = 120;
-const unfolded = width => typeof width === "number" && width > 76;
+const unfolded = width => typeof width === "number" && width >= NARROWEST;
 export const sidebarMode = () => layoutOptions().sidebar_button === "hide" ? "hide" : "rail";
 const node = () => findNode(layout(), SIDEBAR.id);
 export const isFolded = () => (node()?.size?.px ?? DEFAULT_SIDEBAR_WIDTH) <= FOLDED_WIDTH;
 const widthKey = () => JSON.stringify(["sidebar.width", shared("layout")]);
 const resize = px => run("layout.resize", { ...SIDEBAR, px });
+// What unfolding brings back.
+export const rememberWidth = width => { if (unfolded(width) && shared(widthKey()) !== width) setShared(widthKey(), width); };
 export function fold() {
-  const width = node()?.size?.px;
-  if (unfolded(width)) setShared(widthKey(), width);
+  rememberWidth(node()?.size?.px);
   resize(FOLDED_WIDTH);
 }
 export const unfold = () => resize([widthKey(), "sidebar.width"].map(key => shared(key)).find(unfolded) ?? DEFAULT_SIDEBAR_WIDTH);

@@ -300,15 +300,16 @@ export class AgentList {
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     const titles = labelsFor(ordered.map(({ agent }) => agent));
-    if (folded) return ordered.map(({ agent: a }) => {
+    // A helper has no tile of its own: its parent's tile shows the family's most urgent status.
+    if (folded) return ordered.map(({ agent: a, state }) => {
       const name = nameOf(a, titles.get(a.address));
       return h_flex().h(42).flex_none().items_center().justify_center()
         .child(h_flex().id(`agent-${a.address}`).relative().size(34).rounded(9).items_center().justify_center().cursor_pointer()
           .bg(a.focused ? t.selected : t.raised).hover(s => s.bg(t.hover))
-          .tooltip([name, a.space_name, sections[a.status]].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
-          .child(div().when(a.status === "idle" && !a.focused, el => el.opacity(0.55))
+          .tooltip([name, a.space_name, sections[state]].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
+          .child(div().when(state === "idle" && !a.focused, el => el.opacity(0.55))
             .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))
-          .children([badge(t, a.status)].filter(Boolean)));
+          .children([badge(t, state)].filter(Boolean)));
     });
 
     const shown = focused()?.agent;

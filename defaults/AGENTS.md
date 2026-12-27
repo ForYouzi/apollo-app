@@ -235,8 +235,7 @@ folded; a person's own fold per agent is kept across restarts, and a
 helper that needs you always shows. These choices are saved under
 `settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
 `space_marks` and `helpers`. The sidebar remembers its size, and machine
-groups remember their folds. The Idle section remembers whether it is
-open. Other agent groups fold for the current session.
+groups remember their folds. Agent groups fold for the current session.
 
 Apollo also ships `terminals` ("Terminals", with tabs in the title bar and
 a space picker).

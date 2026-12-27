@@ -50,7 +50,7 @@ test("only a high integrity level counts as administrator, in any language", asy
   expect(elevated(undefined)).toBe(false);
 });
 
-async function harness() {
+async function harness(more: Record<string, unknown> = {}) {
   const data = new Map<string, string>();
   const tasks: Promise<void>[] = [];
   const labels: string[][] = [];
@@ -65,13 +65,17 @@ async function harness() {
     },
     run: (...args: unknown[]) => actions.push(args),
     hc: async (args: string[]) => { labels.push(args); await delay.promise; return { code: 0 }; },
+    ...more,
   };
   const cx = {
     notify() {},
     spawn(fn: (context: unknown) => Promise<void>) { tasks.push(fn(cx)); },
     timer: {
       every() {},
-      after(ms: number, fn: (context: unknown) => void) { after.set(ms, [...(after.get(ms) ?? []), fn]); },
+      after(ms: number, fn: (context: unknown) => void) {
+        after.set(ms, [...(after.get(ms) ?? []), fn]);
+        return { cancel: () => after.set(ms, (after.get(ms) ?? []).filter(call => call !== fn)) };
+      },
     },
   };
   const AgentList = await load("sheet-side", "agents.js", "AgentList", globals);
@@ -209,8 +213,39 @@ test("the sidebar folds to icons, comes back to its width, and takes over an old
   const wide = open(268);
   wide.adoptOldFold(wide.sidebar);
   expect(wide.sidebar.size.px).toBe(268);
+  // Folded from a width that is neither view, it does not come back there.
+  const between = open(80, { [width]: 339 });
+  between.toggleSidebar(); between.toggleSidebar();
+  expect([between.sidebar.size.px, between.store[width]]).toEqual([339, 339]);
   expect([56, 57, 87, 88, 119, 120, 339].map(wide.snapped)).toEqual([null, 56, 56, 120, 120, null, null]);
   const hides = open(268, {}, "hide");
   hides.toggleSidebar();
   expect([hides.sidebar.hidden, hides.sidebar.size.px]).toEqual([true, 268]);
+});
+
+test("a drag that folds the sidebar keeps the width it had, and never folds it again by itself", async () => {
+  const h = await harness({ rememberWidth: (width: number) => h.data.set("kept", String(width)), snapped: (width: number) => width < 88 ? 56 : null, resizeSidebar: (px: number) => h.actions.push(["resize", px]) });
+  const tabs = h.tabs();
+  tabs.settleSidebar(339, h.cx);
+  h.expire(350);
+  expect(h.data.get("kept")).toBe("339");
+  tabs.settleSidebar(200, h.cx);
+  tabs.settleSidebar(80, h.cx);
+  h.expire(350);
+  expect([h.data.get("kept"), h.actions.at(-1)]).toEqual(["339", ["resize", 56]]);
+  tabs.settleSidebar(80, h.cx);
+  h.expire(350);
+  expect(h.actions.length).toBe(1);
+});
+
+test("folded, an agent's tile shows a helper that needs you", async () => {
+  const badges: string[] = [];
+  const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "tooltip") badges.push(args[0]); return el; } });
+  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "idle", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it" };
+  const h = await harness({
+    agents: () => [agent], terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", status: "blocked", program: {} }],
+    panes: () => [], spaces: () => [], shared: () => null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+  });
+  h.agents().rows({ blocked: "#f00", chrome: "#000" }, true);
+  expect(badges).toEqual([expect.stringContaining("Needs you")]);
 });

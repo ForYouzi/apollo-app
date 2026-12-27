@@ -1,7 +1,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, hc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
-import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, fold, unfold, adoptOldFold, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, fold, unfold, adoptOldFold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -138,13 +138,17 @@ export default class Tabs extends View {
     this.showPanel(value, cx);
   }
 
-  // Once a drag of the sidebar's edge rests between the two views, it goes to the nearer one.
+  // Once a drag of the sidebar's edge rests, its width is kept for unfolding. Between the two
+  // views it goes to the nearer one.
   settleSidebar(width, cx) {
     if (width === this.sidebarWidth) return;
     this.sidebarWidth = width;
     this.settling?.cancel();
-    const to = checking() ? null : snapped(width);
-    this.settling = to === null ? null : cx.timer.after(350, () => resizeSidebar(to));
+    this.settling = checking() ? null : cx.timer.after(350, () => {
+      const to = snapped(width);
+      if (to === null) rememberWidth(width);
+      else resizeSidebar(to);
+    });
   }
 
   syncSidebar(sidebar) {

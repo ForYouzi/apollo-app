@@ -1243,6 +1243,16 @@ impl AppWindow {
 
     /// Makes `name` the shown layout (its file, or its default if missing or
     /// broken), with the person's clicks on it.
+    /// A copy of the default layout from 0.2.1 or 0.2.2 keeps the sidebar too wide for its icons.
+    fn let_sidebar_fold(n: &mut Node) {
+        if n.cloned_from.as_ref().is_some_and(|c| matches!(c.version.as_str(), "0.2.1" | "0.2.2"))
+            && let Some(sidebar) = n.find_mut("sidebar")
+            && sidebar.min == Some(120.0)
+        {
+            sidebar.min = Some(56.0);
+        }
+    }
+
     fn load_layout(&mut self, name: &str) {
         self.reset_divider_interaction();
         self.layout_name = name.to_owned();
@@ -1254,7 +1264,8 @@ impl AppWindow {
         self.layout_file_ok = true;
         let mut chrome = match std::fs::read_to_string(layout_path(name)) {
             Ok(text) => match serde_json::from_str::<Node>(&text) {
-                Ok(n) => {
+                Ok(mut n) => {
+                    Self::let_sidebar_fold(&mut n);
                     self.written_layout = text;
                     from_file = true;
                     self.report_skipped_layout_options(&n);
@@ -1362,6 +1373,7 @@ impl AppWindow {
         self.failed_link_enrollments.clear();
         match serde_json::from_str::<Node>(&text) {
             Ok(mut n) => {
+                Self::let_sidebar_fold(&mut n);
                 self.written_layout = text;
                 let was_broken = !self.layout_file_ok;
                 self.layout_file_ok = true;
@@ -7318,6 +7330,18 @@ mod tests {
         record["reason"] = "killed".into();
         assert!(super::launch_failure(&record, "").is_none());
         assert!(super::launch_failure(&serde_json::Value::Null, "").is_none());
+    }
+
+    #[test]
+    fn a_copy_of_the_default_layout_can_fold_its_sidebar() {
+        for (version, min, now) in [("0.2.2", 120.0, 56.0), ("0.2.1", 120.0, 56.0), ("0.2.2", 200.0, 200.0), ("0.2.3", 120.0, 120.0)] {
+            let mut copy = serde_json::from_str::<serde_json::Value>(include_str!("../defaults/layouts/main.json")).unwrap();
+            copy["cloned_from"] = serde_json::json!({ "name": "main", "version": version });
+            copy["children"][0]["min"] = serde_json::json!(min);
+            let mut copy: crate::layout::Node = serde_json::from_value(copy).unwrap();
+            super::AppWindow::let_sidebar_fold(&mut copy);
+            assert_eq!(copy.children()[0].min, Some(now), "{version} {min}");
+        }
     }
 
     /// At every zoom the window buttons are inside the row, in line with its tabs.
