@@ -135,7 +135,8 @@ try {
     assertPinned(first.terminal);
     const nodes = await clicks();
     assert.notEqual(nodes.panel.hidden, false); // Changes is a page now: its panel closes. Hidden is the default, which is not saved.
-    assert.equal(nodes.sidebar.size.px, 180); // Folded to icons before; now there is room for names.
+    assert.equal(nodes.sidebar.size.px, 390); // Folded to icons before; now a fold keeps the width.
+    assert.equal((await read("shared.json"))['["sidebar.folded","main"]'], true);
     assert.equal(nodes.panel.size.px, 411);
     assert.deepEqual(await panelChoices(), { [first.space]: "files", [second.space]: null });
     const ages = await read(await sidebarStorePath("agents.changed"));
@@ -146,7 +147,6 @@ try {
   const spacesStorePath = await sidebarStorePath("machines.reconnecting");
   assert.deepEqual(await read(spacesStorePath), oldSpaces);
   assert.equal((await read("shared.json"))["space.colors"][second.space], "#8b5cf6");
-  assert.equal((await read("shared.json"))['["sidebar.width","main"]'], 390);
   assert.deepEqual(await store("agents"), oldAgents);
   const pinsStorePath = await sidebarStorePath("agents.pendingPins");
   const pendingPins = async () => JSON.parse((await read(pinsStorePath))["agents.pendingPins"]);

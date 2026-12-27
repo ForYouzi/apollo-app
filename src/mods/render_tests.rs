@@ -116,7 +116,7 @@ impl Staged {
     fn wrapper(&self, entry: &str, setup: &str) -> PathBuf {
         let dir = self.0.clone();
         std::fs::write(dir.join("main.js"), format!(
-            "import Real from './{entry}/main.js'; export default class Scenario extends Real {{ init(props, cx) {{ super.init(props, cx); {setup} }} }}"
+            "import Real from './{entry}/main.js'; import * as herdr from 'herdr'; export default class Scenario extends Real {{ init(props, cx) {{ super.init(props, cx); {setup} }} }}"
         )).unwrap();
         dir
     }
@@ -366,6 +366,55 @@ export default class Panel extends View {
     cx.run_until_parked();
 }
 
+/// A tab's colors are worked out from the theme too: its name reads in every state, the one in
+/// front stands out from the row, and one where an agent works never looks like an idle one.
+#[gpui::test]
+fn tabs_can_be_read_and_told_apart_in_every_shipped_theme(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let dir = std::env::temp_dir().join(format!("apollo-tab-colors-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("colors.js"), include_str!("../../defaults/mods/sheet-tabs/colors.js")).unwrap();
+    std::fs::write(dir.join("main.js"), r#"
+        import { View, div } from "gpui-kit";
+        import { themes } from "herdr";
+        import { contrast, tabColors } from "./colors.js";
+        export default class extends View {
+          render() {
+            const bad = [];
+            for (const { name, colors: t } of themes()) {
+              const front = tabColors(t, true, null), all = Object.fromEntries(["idle", "working", "blocked", "done"].map(s => [s, tabColors(t, false, s)]));
+              for (const [state, c] of Object.entries({ front, ...all })) for (const on of [c.fill, c.over])
+                if (contrast(c.ink, on) < 4.5) bad.push(`${name} ${state} ${contrast(c.ink, on).toFixed(2)}`);
+              if (name.startsWith("their ")) continue;
+              if (contrast(front.fill, t.chrome ?? t.background) < 1.8) bad.push(`${name} front ${contrast(front.fill, t.chrome).toFixed(2)}`);
+              for (const state of ["working", "blocked", "done"]) if (all[state].fill === all.idle.fill || all[state].fill === front.fill) bad.push(`${name} ${state} looks idle`);
+            }
+            return div().child(`${themes().length} themes; bad: ${bad.join("; ")}.`);
+          }
+        }
+    "#).unwrap();
+    let mut themes = crate::settings::shipped_themes();
+    assert_eq!(themes.len(), crate::settings::PRESETS.len() + crate::settings::SHIPPED_THEMES.len());
+    // Themes people make can have colors that let light through, or no "#".
+    for color in ["#ffffff00", "#ffffff66", "83a598"] {
+        let (_, mut colors) = themes.iter().find(|(name, _)| name == "apollo").unwrap().clone();
+        for key in ["working", "ansi4", "ansi5"] { colors.insert(key.into(), color.into()); }
+        themes.push((format!("their {color}"), colors));
+    }
+    for (name, colors) in &themes {
+        let mut values = fixture(false, Value::Null, updates("current", "current"));
+        values.insert("themes".into(), json!([{ "name": name, "colors": colors }]));
+        let policy = Policy::new().with_host_module(module(values, Rc::new(RefCell::new(Calls::default())))).unwrap();
+        let window = cx.add_window(|_, _| Empty);
+        let tree = window.update(cx, |_, window, cx| {
+            DescriptionSession::load(ShellRuntime::new_isolated().unwrap(), &dir, policy, window, cx).unwrap().describe(window, cx).unwrap()
+        }).unwrap();
+        window.update(cx, |_, window, _| window.remove_window()).unwrap();
+        assert!(tree.contains("1 themes; bad: ."), "{name}: {tree}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The diff's colors are worked out from the theme, so every shipped theme has to be readable:
 /// plain text and each kind of code, on added and removed lines and on their changed words.
 #[gpui::test]
@@ -397,7 +446,7 @@ fn code_in_a_diff_can_be_read_in_every_shipped_theme(cx: &mut TestAppContext) {
           }
         }
     "#).unwrap();
-    let themes = crate::settings::themes();
+    let themes = crate::settings::shipped_themes();
     assert!(themes.len() > 3);
     let window = cx.add_window(|_, _| Empty);
     let mut slowest = std::time::Duration::ZERO;
@@ -813,12 +862,19 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
     let layout: Value = serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap();
     let lists = &layout["children"][0]["children"][1]["children"];
     assert_eq!((&lists[0]["size"]["weight"], &lists[1]["size"]["weight"]), (&json!(1), &json!(2)), "a third for spaces, the rest for agents");
-    for (part, expected) in [("spaces", ["Spaces", "text \"Local\""]), ("agents", ["Agents", "text \"Build\""]), ("foot", ["sheet-settings", "This computer"]), ("top", ["sheet-sidebar-toggle", ""])] {
-        let mut values = fixture(true, json!({"part":part}), updates("current", "current"));
-        values.insert("checking".into(), json!(true));
-        values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(180);
-        let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
-        for text in expected { assert!(tree.contains(text), "{part}: {tree}"); }
+    // Folded: the names and who is at work, at any width, and nothing else. Only narrow, it is not folded, and keeps the names.
+    for (platform, px, folded) in ["macos", "windows", "linux"].into_iter().flat_map(|p| [(p, 268, true), (p, 150, true), (p, 150, false)]) {
+        for (part, shown, gone) in [("spaces", "text \"Local\"", ["Spaces", "sheet-new-space"]), ("agents", "text \"Build\"", ["Agents", "sheet-agent-sort"]), ("foot", "", ["sheet-settings", "This computer"]), ("top", "sheet-sidebar-toggle", ["Search", "Fold sidebar"])] {
+            let mut values = fixture(true, json!({"part":part}), updates("current", "current"));
+            values.insert("checking".into(), json!(true));
+            values.get_mut("window").unwrap()["platform"] = json!(platform);
+            values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(px);
+            let setup = folded.then_some(r#"herdr.setShared(JSON.stringify(["sidebar.folded", herdr.shared("layout")]), true);"#);
+            let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, setup).unwrap();
+            assert!(tree.contains(shown), "{part}: {tree}");
+            if folded { for text in gone { assert!(!tree.contains(text), "{part}, {text}: {tree}"); } }
+            else if part != "top" { assert!(tree.contains(gone[0]), "{part}: {tree}"); }
+        }
     }
 }
 
@@ -1356,6 +1412,23 @@ fn theme_tiles_show_the_full_name_on_hover(cx: &mut TestAppContext) {
     let tree = describe_with_values(cx, &staged, "frame/settings", values, None).unwrap();
     let tile = tree.lines().find(|l| l.contains(&format!("st-t-{long}"))).unwrap();
     assert!(tile.contains(":tooltip[Str(\"Catppuccin Macchiato\")]"), "the tooltip should show the full title-cased theme name: {tile}");
+}
+
+#[gpui::test]
+fn settings_lists_agents_with_a_toggle_and_installs_the_missing_ones(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut p = props();
+    p["section"] = json!("agents");
+    let setup = r#"this.person = { hidden_agents: ["pi"] };
+        const agent = (key, installed, install) => ({ key, name: key.toUpperCase(), icon: `icons/${key}.svg`, tint: true, run: [key], installed, install });
+        this.agentList = [agent("claude", true), agent("codex", false, { command: "curl codex | sh", argv: ["sh"] }), agent("pi", false)];
+        this.agentsChecked = true;"#;
+    let tree = describe(cx, &staged, "frame/settings", true, p, updates("current", "current"), Some(setup)).unwrap();
+    for shown in ["st-s-agents", "st-agent-claude", "st-agent-codex", "st-agent-pi", "st-install-codex", "curl codex | sh"] {
+        assert!(tree.contains(shown), "{shown}: {tree}");
+    }
+    assert!(!tree.contains("st-install-claude") && !tree.contains("st-install-pi"), "{tree}");
 }
 
 #[gpui::test]

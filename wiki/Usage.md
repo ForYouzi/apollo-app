@@ -15,7 +15,9 @@ Claude Code and Copilot come back in the same conversation. Copilot reports how 
 
 On Windows, neither comes back while herdr-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar button folds the sidebar to the names of your spaces and agents. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
+In the default layout, the tab you are in is solid. The others are tinted: one color while an agent works there, others when it needs you or is done, and one for a tab where nothing goes on. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab or a pane's header to rename it. Right-click a space for **New tab**, **Move up**, **Move down** and more.
+
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar button folds the sidebar: it keeps its width and shows only the names of your spaces and agents, and which ones are working, done or need you. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
@@ -30,6 +32,8 @@ Agents that report status show as:
 | **Blocked** | waiting for you |
 | **Done** | finished while you were looking elsewhere |
 | **Idle** | not working, or a finished agent you have looked at |
+
+The **+** button beside the tabs starts an agent. Choose which agents it lists in **Settings → Agents**, or with **Choose agents…** in that menu. An agent you install later is listed until you turn it off. Turning one off does not stop it where it runs. For an agent that is not installed, **Install** runs its vendor's command in a new tab. The page shows that command first. Some agents have no **Install** button, because Apollo knows no command for them.
 
 Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
 

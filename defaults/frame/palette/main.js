@@ -151,17 +151,16 @@ function entries(mods = []) {
   const list = NAMED.filter(([n]) => known.has(n))
     .filter(([n]) => !(mac && n.startsWith("window.")))
     .map(([name, args, group, title, words]) => ({ name, args, group, title, words }));
-  const shown = layouts();
-  for (const l of shown) {
-    const t = { main: "Apollo", terminals: "Terminals", win98: "Apollo 98" }[l] ?? l.charAt(0).toUpperCase() + l.slice(1);
+  for (const l of layouts()) {
+    const t = { main: "Apollo", terminals: "Terminals" }[l] ?? l.charAt(0).toUpperCase() + l.slice(1);
     list.push({ name: "layout.switch", args: { name: l }, group: "Layout", title: `Layout: ${t}`, words: `look ${l}` });
   }
   // `app.theme` sets the half of its theme's lightness, so only the themes
   // that can show now are offered: dark ones in a dark window, light ones in a
-  // light one. A theme named like a layout is that layout's own (as in Settings).
+  // light one.
   const dark = Boolean(settings().dark);
   for (const { name, light } of themes()) {
-    if (Boolean(light) === dark || (name !== shared("layout") && shown.includes(name))) continue;
+    if (Boolean(light) === dark) continue;
     list.push({ name: "app.theme", args: { name }, group: "App", title: `Theme: ${name.replace(/-/g, " ")}`, words: "colors look" });
   }
   // Anything new in the app shows up too, until it gets a better name here.

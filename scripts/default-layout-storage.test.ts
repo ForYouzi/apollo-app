@@ -28,6 +28,28 @@ test("sheet tabs and agent rows keep pane names until cleared or the tab is name
   expect(labels()).toEqual(["Live title", "Live title"]);
 });
 
+test("the last-tab command goes to the last tab of the space in front", async () => {
+  const ran: unknown[] = [], names = ["other", "last"];
+  const Tabs = await load("sheet-tabs", "main.js", "Tabs", {
+    View: class {}, checking: () => false, props: () => null, ScrollHandle: { new: () => ({}) }, window: () => ({ platform: "macos" }),
+    localStorage: { getItem: () => null, setItem() {} },
+    spaces: () => [{ tabs: [{ id: "x" }] }, { active: true, tabs: [{ id: "a" }, { id: "b" }] }],
+    nextCommand: () => names.length ? Promise.resolve(names.shift()) : new Promise(() => {}),
+    run: (...args: unknown[]) => ran.push(args),
+  });
+  new Tabs().init(null, { spawn: (task: () => Promise<void>) => { task(); } });
+  await Bun.sleep(1);
+  expect(ran).toEqual([["tab.select", { id: "b" }]]);
+});
+
+test("only a high integrity level counts as administrator, in any language", async () => {
+  const elevated = await load("sheet-tabs", "main.js", "elevated", { View: class {} });
+  expect(elevated("Mandatory Label\\High Mandatory Level  Label  S-1-16-12288")).toBe(true);
+  expect(elevated("Mandatory Label\\System  S-1-16-16384")).toBe(true);
+  expect(elevated("BUILTIN\\Administrators S-1-5-32-544 deny only, S-1-16-8192")).toBe(false);
+  expect(elevated(undefined)).toBe(false);
+});
+
 async function harness() {
   const data = new Map<string, string>();
   const tasks: Promise<void>[] = [];
@@ -36,7 +58,7 @@ async function harness() {
   const after = new Map<number, ((context: unknown) => void)[]>();
   const delay = Promise.withResolvers<void>();
   const globals = {
-    View: class {}, checking: () => false, props: () => null, ScrollHandle: { new: () => ({}) },
+    View: class {}, checking: () => false, props: () => null, ScrollHandle: { new: () => ({}) }, window: () => null,
     localStorage: {
       getItem: (key: string) => data.get(key),
       setItem: (key: string, value: string) => data.set(key, value),
@@ -57,7 +79,7 @@ async function harness() {
   return {
     data, labels, actions, cx, release: delay.resolve,
     agents: () => new AgentList(cx, true),
-    tabs() { const view = new Tabs(); view.init(); return view; },
+    tabs() { const view = new Tabs(); view.init(null, { ...cx, spawn() {} }); return view; },
     expire(ms: number) { const callbacks = after.get(ms) ?? []; after.delete(ms); for (const call of callbacks) call(cx); },
     async settled() { await Promise.all(tasks.splice(0)); },
   };

@@ -60,7 +60,9 @@ export default class Pane extends View {
     const t = background ? programInk(base, background) : base;
     // A program that sets no title leaves the terminal's address ("t16"): that isn't a name.
     const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
-    const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+    // What the agent is at work on, without its status glyph; a folder or its own name says nothing new.
+    const doing = p.program?.agent && title && !/[/\\@]/.test(title) ? title.replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim() : "";
+    const name = p.name || (doing.toLowerCase() !== p.program?.key && doing) || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
     return h_flex()
@@ -73,6 +75,7 @@ export default class Pane extends View {
       .text_size(12.5)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
+      .on_mouse_down("left", e => { if (e.click_count === 2) run("pane.rename", { pane }); })
       .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(p.focused || background ? 1 : 0.6).child(pic)))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().h(20).px(7).gap(5).items_center().rounded(6)

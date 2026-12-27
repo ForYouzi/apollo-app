@@ -97,9 +97,8 @@ fn preset(name: &str) -> Option<&'static Palette> {
 const THEMES: &[(&str, &str)] = &[
     ("apollo", include_str!("../defaults/themes/apollo.json")),
     ("atom-one-dark", include_str!("../defaults/themes/atom-one-dark.json")),
-    ("win98", include_str!("../defaults/themes/win98.json")),
 ];
-pub const SHIPPED_THEMES: &[&str] = &["apollo", "atom-one-dark", "win98"];
+pub const SHIPPED_THEMES: &[&str] = &["apollo", "atom-one-dark"];
 
 /// `themes/<name>.json`: a palette, plus `colors` overrides like settings.json's.
 #[derive(Deserialize)]
@@ -131,42 +130,51 @@ const PREVIOUS_THEMES: &[(&str, &str)] = &[
   ]
 }
 "##),
-    ("win98", r##"{
-  "background": "#ffffff",
-  "foreground": "#c0c0c0",
-  "selection": "#000080",
-  "cursor": "#c0c0c0",
-  "ansi": [
-    "#000000", "#aa0000", "#00aa00", "#aa5500", "#0000aa", "#aa00aa", "#00aaaa", "#aaaaaa",
-    "#555555", "#ff5555", "#55ff55", "#ffff55", "#5555ff", "#ff55ff", "#55ffff", "#ffffff"
-  ],
-  "colors": {
-    "foreground": "#000000",
-    "surface": "#c0c0c0",
-    "popover": "#c0c0c0",
-    "raised": "#dfdfdf",
-    "hover": "#dfdfdf",
-    "border": "#808080",
-    "input": "#ffffff",
-    "muted": "#404040",
-    "dim": "#808080",
-    "accent": "#000080",
-    "accent_foreground": "#ffffff",
-    "ring": "#000000",
-    "working": "#808000",
-    "blocked": "#ff0000",
-    "done": "#0000ff",
-    "idle": "#808080",
-    "unknown": "#808080"
-  }
-}
-"##),
 ];
 
 pub fn install_themes() {
     let _ = std::fs::create_dir_all(crate::mods::app_dir().join("themes"));
     for (name, text) in THEMES {
         install_theme(&theme_path(name), name, text);
+    }
+}
+
+/// Files Apollo once wrote for its Apollo 98 layout, by the content it wrote.
+const RETIRED: &[(&str, &[&str])] = &[
+    ("themes/win98.json", &[
+        "1e26b24fbab782b5392266ea1a6169c21355da8d08d22dbdae73af66aa007c3a",
+        "276d2adff9babfd7e02cabf8f18fd73f17db8f09e293e924c806eeac9b287ac0",
+        "8cc91a0c04b04c33a984848843257138d4c4d91d16128114185ea442c21f1dd0",
+        "bc20e7639c9ade1a905fcdde89bb4a57b47ced8d5f84ba10277bb50527f65959",
+    ]),
+    ("layouts/win98.svg", &["e678058d704b89dc809d85c9ecfd4b1b011d01a3589ff85d2e056091561b1c45"]),
+];
+
+/// Removes them once the layout is gone (`mods::sync_layouts`), unless they were
+/// edited, are a person's own link, or their settings or layouts still name them.
+pub fn remove_retired(home: &std::path::Path) {
+    remove_written(home, RETIRED);
+}
+
+fn remove_written(home: &std::path::Path, files: &[(&str, &[&str])]) {
+    let layouts: Vec<_> = std::fs::read_dir(home.join("layouts")).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    let clicks = layouts.iter().filter_map(|p| Some(home.join("layouts/.state").join(p.file_name()?)));
+    if std::iter::once(home.join("settings.json")).chain(clicks).chain(layouts.iter().cloned()).any(|p| crate::mods::file_names(&p, "win98")) {
+        return;
+    }
+    for (path, written) in files {
+        let path = home.join(path);
+        // Another name of the person's for it.
+        if crate::mods::linked_from(&path, &[&home.join("themes"), &home.join("layouts")]) {
+            continue;
+        }
+        let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && std::fs::read_to_string(&path)
+            // A checkout on Windows had other line ends.
+            .is_ok_and(|text| written.contains(&crate::update::sha256(text.replace("\r\n", "\n").as_bytes()).as_str()));
+        if ours {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -239,6 +247,46 @@ fn shipped_theme_upgrades_preserve_personal_edits() {
 }
 
 #[test]
+fn files_of_a_retired_layout_go_unless_edited_linked_or_in_use() {
+    let home = crate::test_tmp().join(format!("herdr-retired-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let (theme, layout, clicks) = (home.join("themes/win98.json"), home.join("layouts/mine.json"), home.join("layouts/.state/mine.json"));
+    for folder in ["themes", "layouts/.state"] { std::fs::create_dir_all(home.join(folder)).unwrap(); }
+    let hash = crate::update::sha256(b"a\nb\n");
+    let stays = |text: &str, why: &str| {
+        std::fs::write(&theme, text).unwrap();
+        remove_written(&home, &[("themes/win98.json", &[hash.as_str()])]);
+        assert_eq!(theme.exists(), !why.is_empty(), "{why}");
+    };
+    std::fs::write(&layout, r#"{"theme":"win\u0039\u0038"}"#).unwrap();
+    stays("a\nb\n", "a layout names it");
+    std::fs::write(&layout, "{").unwrap();
+    stays("a\nb\n", "nobody can say what this layout names");
+    std::fs::write(&layout, r#"{"theme":"ink"}"#).unwrap();
+    std::fs::write(&clicks, r#"{"theme":{"light":"win98","dark":"ink"}}"#).unwrap();
+    stays("a\nb\n", "it was picked for a layout");
+    std::fs::remove_file(&clicks).unwrap();
+    // What was clicked in a layout that is gone doesn't count.
+    std::fs::write(home.join("layouts/.state/win98.json"), r#"{"theme":"win98"}"#).unwrap();
+    stays("a\nb\nc\n", "it was edited");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("win98.json", home.join("themes/mine.json")).unwrap();
+        stays("a\nb\n", "a link of theirs leads to it");
+        std::fs::remove_file(home.join("themes/mine.json")).unwrap();
+    }
+    stays("a\nb\n", "");
+    stays("a\r\nb\r\n", "");
+    #[cfg(unix)]
+    {
+        std::fs::write(home.join("own.json"), "a\nb\n").unwrap();
+        std::os::unix::fs::symlink("../own.json", &theme).unwrap();
+        stays("a\nb\n", "it is a link");
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
 fn shipped_theme_files() {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("defaults/themes");
     let mut found = std::collections::BTreeSet::new();
@@ -286,6 +334,14 @@ pub fn themes() -> Vec<(String, Theme)> {
         .map(|n| n.to_string())
         .chain(files)
         .filter_map(|n| palette(&n).ok().map(|(p, o)| (n, resolve(&p, &o))))
+        .collect()
+}
+
+/// What every install has, whatever is in this home's `themes/`.
+#[cfg(test)]
+pub fn shipped_themes() -> Vec<(String, Theme)> {
+    PRESETS.iter().map(|n| (n.to_string(), resolve(preset(n).unwrap(), &BTreeMap::new())))
+        .chain(THEMES.iter().map(|(n, text)| { let (p, o) = parse_theme_file(n, text).unwrap(); (n.to_string(), resolve(&p, &o)) }))
         .collect()
 }
 
@@ -417,6 +473,9 @@ pub struct Person {
     /// Bring Claude Code back in its conversation after a restart (resume.rs).
     #[serde(skip_serializing_if = "is_true")]
     pub restore_agents: bool,
+    /// Agents the + menu leaves out, by their keys in programs.json.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden_agents: Vec<String>,
     /// A draggable scroll position thumb at a terminal pane's right edge.
     #[serde(skip_serializing_if = "is_true")]
     pub pane_scrollbars: bool,
@@ -511,6 +570,7 @@ impl Default for Person {
             clipboard_write: true,
             copy_on_select: true,
             restore_agents: true,
+            hidden_agents: Vec::new(),
             pane_scrollbars: true,
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
@@ -578,6 +638,7 @@ pub struct Settings {
     pub clipboard_write: bool,
     pub copy_on_select: bool,
     pub restore_agents: bool,
+    pub hidden_agents: Vec<String>,
     pub minimum_contrast: f32,
     pub option_as_alt: OptionAsAlt,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -630,6 +691,7 @@ impl Default for Settings {
             clipboard_write: true,
             copy_on_select: true,
             restore_agents: true,
+            hidden_agents: Vec::new(),
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
             wsl: crate::wsl::active().map(str::to_owned),
@@ -678,6 +740,7 @@ impl Settings {
             clipboard_write: person.clipboard_write,
             copy_on_select: person.copy_on_select,
             restore_agents: person.restore_agents,
+            hidden_agents: person.hidden_agents.clone(),
             minimum_contrast: person.minimum_contrast,
             option_as_alt: person.option_as_alt,
             wsl: d.wsl,
@@ -1030,7 +1093,7 @@ pub fn note_fonts(names: Vec<String>) {
 }
 
 /// Font files the home brings: `fonts/` and each mod's `fonts/` (a layout's
-/// look travels with its mod, as Herdr 98's does). Loads the ones not loaded
+/// look travels with its mod). Loads the ones not loaded
 /// yet; true when any was.
 pub fn load_home_fonts(cx: &mut gpui::App) -> bool {
     static LOADED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -1343,6 +1406,14 @@ mod tests {
     }
 
     #[test]
+    fn mods_see_the_agents_turned_off() {
+        let person: Person = serde_json::from_str(r#"{"hidden_agents":["codex","mine"]}"#).unwrap();
+        let settings = Settings::compose(&person, &crate::layout::Look::default(), true);
+        assert_eq!(serde_json::to_value(settings).unwrap()["hidden_agents"], serde_json::json!(["codex", "mine"]));
+        assert!(serde_json::to_value(Person::default()).unwrap().get("hidden_agents").is_none());
+    }
+
+    #[test]
     fn copy_on_select_defaults_on_and_can_be_disabled() {
         let default: Person = serde_json::from_str("{}").unwrap();
         assert!(default.copy_on_select);
@@ -1367,20 +1438,19 @@ mod tests {
         assert_eq!(palette("apollo").unwrap().0.background, 0x141617);
         let main_settings = Settings::compose(&person, &main.look, true);
         assert_eq!((main_settings.font_size, main_settings.theme.as_str()), (19.0, "moss"));
-        let mut win98: Node = serde_json::from_str(include_str!("../defaults/layouts/win98.json")).unwrap();
-        let win_settings = Settings::compose(&person, &win98.look, true);
-        assert_eq!(win_settings.theme, "win98");
-        assert_eq!(win_settings.font_family, "PxPlus IBM VGA 8x16");
+        let mut own = terminals;
+        own.look.theme = Some(ThemeChoice::One("graphite".into()));
+        assert_eq!(Settings::compose(&person, &own.look, true).theme, "graphite");
         let clicks = crate::layout_sync::State { theme: Some(ThemeChoice::One("ink".into())), ..Default::default() };
-        clicks.apply(&mut win98);
-        assert_eq!(Settings::compose(&person, &win98.look, true).theme, "ink");
+        clicks.apply(&mut own);
+        assert_eq!(Settings::compose(&person, &own.look, true).theme, "ink");
     }
 
     /// The guide agents read (written to the home folder) explains every
     /// settings.json key.
     #[test]
     fn the_guide_explains_every_setting() {
-        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, restore_agents: false, appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
+        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, restore_agents: false, hidden_agents: vec![String::new()], appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
         let keys: Vec<String> = serde_json::to_value(&all).unwrap().as_object().unwrap().keys().cloned().collect();
         let guide = include_str!("../defaults/AGENTS.md");
         let section = guide.split("## The person").nth(1).and_then(|s| s.split("\n## ").next()).unwrap_or_default();

@@ -6,6 +6,7 @@ import { store } from "./store.js";
 import { lookPage } from "./pages/look.js";
 import { keyboardPage } from "./pages/keyboard.js";
 import { herdEnabled, herdPage } from "./pages/herd.js";
+import { agentsPage } from "./pages/agents.js";
 import { alertsPage } from "./pages/alerts.js";
 import { updatesPage } from "./pages/updates.js";
 import { privacyPage } from "./pages/privacy.js";
@@ -14,6 +15,7 @@ const sections = () => [
   { id: "look", title: "Look", icon: "palette" },
   ...(window()?.platform === "macos" ? [{ id: "keyboard", title: "Keyboard", icon: "keyboard" }] : []),
   { id: "machines", title: herdEnabled() ? "Your herd" : "Machines", icon: "server" },
+  { id: "agents", title: "Agents", icon: "bot" },
   { id: "alerts", title: "Alerts", icon: "bell" },
   { id: "updates", title: "Updates", icon: "refresh" },
   { id: "privacy", title: "Privacy", icon: "shield" },
@@ -63,6 +65,7 @@ export default class Settings extends View {
       this.rootScroll?.release();
       this.rootScroll = ScrollHandle.new();
       if (section === "machines") this.enterHerd(cx);
+      if (section === "agents") this.checkAgents(cx);
     }
     this.focus(cx);
     cx.notify();
@@ -194,4 +197,4 @@ export default class Settings extends View {
   }
 }
 
-Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage, privacyPage);
+Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, agentsPage, alertsPage, updatesPage, privacyPage);

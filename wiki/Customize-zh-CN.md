@@ -9,7 +9,7 @@
 
 ## 布局与主题
 
-**布局**（layout）决定窗口的排列。内置布局有 Apollo、Terminals 和 Apollo 98。每个布局各自保留浅色和深色主题。
+**布局**（layout）决定窗口的排列。内置布局有 Apollo 和 Terminals。每个布局各自保留浅色和深色主题。
 
 **Mod** 是小型 JavaScript 程序，负责绘制窗口的面板、菜单和对话框。见[布局与 Mod](Layouts-and-Mods-zh-CN)。
 

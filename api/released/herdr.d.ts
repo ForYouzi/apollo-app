@@ -42,8 +42,10 @@ export function writeTextFile(path: string, text: string, expected: string | nul
 /** The agents people can start from a menu (entries with `run` in programs.json), most picked
  *  first, and whether each is installed: asked of the shell agents start in (on another machine,
  *  `on`, its login/interactive shell when supported), at most once a minute per machine.
- *  Rejects if the check fails; failed checks are not cached. Start one with its `run` as `argv`. */
-export function knownAgents(options?: { on?: string | null }): Promise<(Program & { run: string[]; installed: boolean })[]>;
+ *  `fresh`: ask again now. Rejects if the check fails; failed checks are not cached.
+ *  Start one with its `run` as `argv`. `install`: the vendor's command that installs it on this
+ *  computer, to show, and the `argv` that runs it in a new tab; absent when there is none. */
+export function knownAgents(options?: { on?: string | null; fresh?: boolean }): Promise<(Program & { run: string[]; installed: boolean; install?: { command: string; argv: string[] } })[]>;
 
 /** Opens the system's folder picker (this machine). Resolves with the chosen folder, or null
  *  when the person cancels. `prompt`: the confirm button's text (default "Open"). */
@@ -102,7 +104,7 @@ export function playSound(sound: string): null;
  *   Mod clones rewrite their own asset prefixes and self-opening overlay names.
  *   Default clone name: <name>-copy; an existing name is refused. Clones record cloned_from: {name, version}.
  *   Shipped layouts/mods are replaced at start; edits move to <name>-edited.
- *   Apollo (main) inherits settings; Apollo 98 and Terminals bring their own look. Clone to change shipped looks beyond theme picks.
+ *   Apollo (main) inherits settings; Terminals brings its own look. Clone to change shipped looks beyond theme picks.
  *   layout.reset {name?} resets a shipped layout and its clicks.
  * App: mod.open {name}, overlay.close {id?}, app.help, app.reset, app.theme {name}, app.zoom_in|zoom_out|zoom_reset.
  * Mods: "<mod>.<command>" delivers <command> to that mod's nextCommand().

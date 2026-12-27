@@ -244,6 +244,12 @@ pub struct TerminalView {
     pending_search_nav: Option<bool>,
     search_task: Option<Task<()>>,
     attach_deadline: Instant,
+    /// The terminal was there before this view.
+    replays: bool,
+    /// Until when a full-screen program can still be the one the core replays.
+    replay_until: Option<Instant>,
+    /// Its links are text only until it draws them again.
+    links_lost: bool,
     /// Last observed distance; output only publishes transitions to/from the end.
     published_from_bottom: Option<u64>,
     _render_hold: Option<(Instant, Task<()>)>,
@@ -362,6 +368,10 @@ impl Grid {
         true
     }
 
+    fn sets_size(&self) -> bool {
+        !self.size_control || self.leads == Some(true)
+    }
+
     fn show_fit(&self) -> bool {
         self.leads == Some(false) && (self.vt.cols, self.vt.rows) != self.fitted
     }
@@ -465,6 +475,9 @@ impl TerminalView {
             pending_search_nav: None,
             search_task: None,
             attach_deadline,
+            replays: resumed,
+            replay_until: None,
+            links_lost: false,
             published_from_bottom: None,
             _render_hold: None,
             _reader: None,
@@ -493,6 +506,9 @@ impl TerminalView {
     /// take seconds, and the window must keep drawing meanwhile.
     fn connect(&mut self, core: Arc<Core>, resumed: bool, cx: &mut Context<Self>) {
         self._render_hold = None;
+        self.links_lost = false;
+        self.replays = resumed;
+        self.replay_until = None;
         let fit_ready = {
             let mut g = self.grid.borrow_mut();
             g.leads = None;
@@ -547,7 +563,11 @@ impl TerminalView {
             // Keep the first history paint together; live output gets the shorter budget.
             let mut budget = Duration::from_millis(250);
             while let Ok(first) = rx.recv().await {
-                let alive = this.update(cx, |this, cx| this.ingest(output_turn(first, &rx, budget), cx));
+                let alive = this.update(cx, |this, cx| {
+                    let open = this.ingest(output_turn(first, &rx, budget), cx);
+                    if open { this.restore_links(cx); }
+                    open
+                });
                 budget = OUTPUT_TIME_PER_TURN;
                 if !matches!(alive, Ok(true)) {
                     break;
@@ -578,6 +598,9 @@ impl TerminalView {
         match attached {
             Ok(attached) => {
                 self.lost = false;
+                // From here, not from the dial, which can take seconds. After it, a
+                // full-screen program is one that has just started.
+                self.replay_until = self.replays.then(|| cx.background_executor().now() + Duration::from_secs(10));
                 let mut g = self.grid.borrow_mut();
                 // Replay uses the size requested by attach, not a newer pane layout.
                 if !attached.size_control && g.fitted != attached_size {
@@ -677,6 +700,48 @@ impl TerminalView {
         if let Some(ch) = g.channel {
             g.core.detach(ch);
         }
+    }
+
+    /// The core's replay has the text of a link (OSC 8) but not where it goes.
+    /// A full-screen program such as Claude Code draws everything again when its
+    /// size changes, links included: one row less for a moment asks for that.
+    /// Called after all output, as the replay and who sets the size can come late.
+    fn restore_links(&mut self, cx: &mut Context<Self>) {
+        if let Some(until) = self.replay_until {
+            let late = cx.background_executor().now() > until;
+            if late || self.grid.borrow().vt.alt_screen() {
+                self.replay_until = None;
+                self.links_lost = !late;
+            }
+        }
+        // Only while this view sets the size: no other viewer's grid may move.
+        if !self.links_lost || !self.grid.borrow().sets_size() { return; }
+        let (Some(channel), core) = ({ let g = self.grid.borrow(); (g.channel, g.core.clone()) }) else { return };
+        self.links_lost = false;
+        cx.spawn(async move |this, cx| {
+            let same = move |g: &Grid| g.channel == Some(channel) && Arc::ptr_eq(&g.core, &core);
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            let asked = this.update(cx, |this, _| {
+                let g = this.grid.borrow();
+                let (cols, rows) = g.fitted;
+                if !same(&g) || rows < 3 || !g.vt.alt_screen() { return false; }
+                if !g.sets_size() {
+                    drop(g);
+                    this.links_lost = true;
+                    return false;
+                }
+                g.core.resize(channel, cols, rows - 1);
+                true
+            });
+            if !matches!(asked, Ok(true)) { return; }
+            // Long enough for the program to notice before it is put back.
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            let _ = this.update(cx, |this, _| {
+                let g = this.grid.borrow();
+                // Another viewer that took over in between has its own size there.
+                if same(&g) && g.sets_size() { g.request_fit(); }
+            });
+        }).detach();
     }
 
     #[cfg(test)]
@@ -4032,6 +4097,63 @@ mod tests {
             terminal.ingest([super::Stream::SizeControl { cols: 110, rows: 30, leads: true }], cx);
             assert_eq!(terminal.dimensions(), (110, 30));
         });
+    }
+
+    #[gpui::test]
+    fn a_full_screen_program_draws_its_links_again_after_a_replay(cx: &mut gpui::TestAppContext) {
+        use super::Stream::{Data, SizeControl};
+        use gpui::AppContext;
+        use std::time::Duration;
+
+        let screen = || Data(b"\x1b[?1049hPR 77".to_vec());
+        let sized = |leads| SizeControl { cols: 120, rows: 40, leads };
+        let both = [(120, 39), (120, 40)];
+        // What arrives, how long after the attach, and the sizes the core is asked for.
+        let cases: Vec<(&str, bool, Vec<(u64, super::Stream)>, &[(u16, u16)])> = vec![
+            ("a full-screen program", true, vec![(0, screen()), (0, sized(true))], &both),
+            ("a slow replay", true, vec![(0, Data(b"first".to_vec())), (2000, screen()), (2000, sized(true))], &both),
+            ("a shell", true, vec![(0, Data(b"PR 77".to_vec())), (0, sized(true))], &[]),
+            ("another viewer sets the size", true, vec![(0, screen()), (0, sized(false))], &[]),
+            ("this one sets it later", true, vec![(0, screen()), (0, sized(false)), (2000, sized(true))], &both),
+            ("another viewer takes over in between", true, vec![(0, screen()), (0, sized(true)), (350, sized(false))], &both[..1]),
+            ("a program started later", true, vec![(0, sized(true)), (11_000, screen())], &[]),
+            ("a new terminal", false, vec![(0, sized(true)), (0, screen())], &[]),
+        ];
+        for (name, resumed, arrives, asked) in cases {
+            let (core, frames) = crate::hc::test_core(true);
+            let terminal = cx.new(|cx| super::TerminalView::attach_with_mode(core, "t1".into(), (120, 40), resumed, cx));
+            cx.run_until_parked();
+            // Dialing a machine takes a while; the replay's time starts after it.
+            cx.executor().advance_clock(Duration::from_secs(9));
+            let (_output, stream) = async_channel::unbounded();
+            terminal.update(cx, |terminal, cx| {
+                let attached = crate::hc::Attached { channel: 7, stream, terminal: serde_json::Value::Null, size_control: true };
+                assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
+            });
+            while frames.try_recv().is_ok() {}
+            let mut at = 0;
+            for (when, item) in arrives {
+                while at < when {
+                    cx.executor().advance_clock(Duration::from_millis(50));
+                    cx.run_until_parked();
+                    at += 50;
+                }
+                terminal.update(cx, |terminal, cx| {
+                    terminal.ingest([item], cx);
+                    terminal.restore_links(cx);
+                });
+            }
+            for _ in 0..20 {
+                cx.executor().advance_clock(Duration::from_millis(50));
+                cx.run_until_parked();
+            }
+            let seen: Vec<(u16, u16)> = frames.try_iter().filter_map(|frame| both.into_iter().find(|(cols, rows)| {
+                let mut size = cols.to_le_bytes().to_vec();
+                size.extend(rows.to_le_bytes());
+                frame.ends_with(&size)
+            })).collect();
+            assert_eq!(seen, asked, "{name}");
+        }
     }
 
     #[gpui::test]

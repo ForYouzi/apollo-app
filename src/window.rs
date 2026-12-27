@@ -157,11 +157,7 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
 const LAYOUTS: &[(&str, &str)] = &[
     ("main", include_str!("../defaults/layouts/main.json")),
     ("terminals", include_str!("../defaults/layouts/terminals.json")),
-    ("win98", include_str!("../defaults/layouts/win98.json")),
 ];
-
-/// Pictures shipped layouts name as their `preview`, written beside them.
-const LAYOUT_PREVIEWS: &[(&str, &str)] = &[("win98.svg", include_str!("../defaults/layouts/win98.svg"))];
 
 pub fn shipped_layouts() -> Vec<&'static str> {
     LAYOUTS.iter().map(|(n, _)| *n).collect()
@@ -276,9 +272,7 @@ fn install_layouts() {
     if let Err(e) = mods::sync_layouts(&mods::app_dir(), LAYOUTS) {
         tracing::warn!("cannot install layouts: {e}");
     }
-    for (name, text) in LAYOUT_PREVIEWS {
-        let _ = std::fs::write(file(&format!("layouts/{name}")), text);
-    }
+    settings::remove_retired(&mods::app_dir());
 }
 
 fn clone_destination(home: &std::path::Path, source: &str, requested: Option<String>, last_good: &Value) -> std::io::Result<String> {
@@ -4078,6 +4072,7 @@ impl AppWindow {
                     Ok(warning) => warning,
                     Err(e) => return self.fail(format!("cannot clone layout: {e}")),
                 };
+                mods::copy_layout_shared(&name, &to);
                 self.watched.settings = None;
                 self.reload_config(window, cx);
                 if warning.is_some() && let Some(layouts) = self.person.layouts.as_object_mut() {
@@ -4181,6 +4176,7 @@ impl AppWindow {
                     return self.fail(format!("cannot write layouts/{name}.json"));
                 }
                 let _ = std::fs::remove_file(state_path(&name));
+                mods::reset_layout_shared(&name);
                 if name == self.layout_name {
                     self.load_layout(&name);
                     self.apply_look(window, cx);
@@ -4877,6 +4873,8 @@ impl AppWindow {
         self.polls += 1;
         if self.polls.is_multiple_of(25) {
             self.observe();
+            // The theme's own file: nothing else looks at it.
+            self.apply_look(window, cx);
         }
         if self.file_events.is_none() || self.polls.is_multiple_of(25) {
             self.reload_config(window, cx);
@@ -7218,6 +7216,36 @@ mod tests {
         }
     }
 
+    /// Settings → Agents: the vendor's line, pipes and quotes included, as a new tab starts it.
+    #[test]
+    fn an_install_command_runs_in_the_shell_a_tab_starts() {
+        let run = |argv: Vec<String>, line: &str, shouted: &str| {
+            let home = std::env::temp_dir().join(format!("herdr-install-home-{}", std::process::id()));
+            std::fs::create_dir_all(&home).unwrap();
+            let mut command = std::process::Command::new(&argv[0]);
+            if cfg!(unix) { command.env("HOME", &home).env_remove("ZDOTDIR"); }
+            let out = command.args(&argv[1..]).output().unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).replace('\r', "");
+            let lines = text.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+            let _ = std::fs::remove_dir_all(&home);
+            assert!(lines.contains(&format!("{line}\n{shouted}\nThe installer has finished.")), "{argv:?}: {text}\n{}", String::from_utf8_lossy(&out.stderr));
+        };
+        if cfg!(windows) {
+            let line = "'it''s  $HOME; a' | ForEach-Object { $_.ToUpper() } | Write-Host";
+            // Without -NoExit, which keeps the tab's shell open.
+            let argv = super::AppWindow::agent_argv(Some(crate::programs::install_argv(line)), None, None).unwrap();
+            assert_eq!(argv[1], "-NoExit");
+            return run(argv.into_iter().filter(|a| a != "-NoExit").collect(), &format!("> {line}"), "IT'S  $HOME; A");
+        }
+        let line = "echo 'it  $HOME; \"a\"' | tr a-z A-Z; false";
+        for sh in ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash", "/usr/bin/fish", "/opt/homebrew/bin/fish"] {
+            for login in [false, true] {
+                if !std::path::Path::new(sh).exists() { continue; }
+                run(super::unix_agent_argv(sh.into(), crate::programs::install_argv(line), login), &format!("$ {line}"), "IT  $HOME; \"A\"");
+            }
+        }
+    }
+
     #[test]
     fn agent_commands_keep_arguments_out_of_shell_source() {
         let cmd = vec!["agent".to_owned(), "a 'quoted' task; $(not-a-command)\nnext line".to_owned(), "".to_owned()];
@@ -7849,7 +7877,11 @@ export default class Probe extends View {
 
         seed(cx, "test", true, "6", true);
         std::fs::write(crate::settings::path(), r#"{"layouts":{"test":{"gap":"6","meter":true}}}"#).unwrap();
+        // What a mod keeps for one layout goes along with a copy, and goes with a reset.
+        let kept = |layout: &str| crate::mods::shared(&json!(["sidebar.folded", layout]).to_string()).filter(|v| !v.is_null());
+        for layout in ["test", "main"] { crate::mods::set_shared(json!(["sidebar.folded", layout]).to_string(), json!(true)); }
         view.update_in(cx, |this, window, cx| this.run("layout.clone", json!({"name":"test","as":"copy"}), window, cx));
+        assert_eq!((kept("test"), kept("copy")), (Some(json!(true)), Some(json!(true))));
         let (file, clicks) = persisted("copy");
         assert_eq!(file["children"], source["children"]);
         assert_eq!(clicks["nodes"]["meter"]["hidden"], false);
@@ -7860,9 +7892,13 @@ export default class Probe extends View {
         });
 
         seed(cx, "main", true, "6", true);
+        let theirs = json!(["notes", "main"]).to_string();
+        crate::mods::set_shared(theirs.clone(), json!("a mod's own"));
         view.update_in(cx, |this, window, cx| this.run("layout.reset", json!({"name":"main"}), window, cx));
+        assert_eq!(crate::mods::shared(&theirs), Some(json!("a mod's own")));
         assert_eq!(std::fs::read_to_string(super::layout_path("main")).unwrap(), include_str!("../defaults/layouts/main.json"));
         assert!(!super::state_path("main").exists());
+        assert_eq!((kept("main"), kept("test")), (None, Some(json!(true))));
     }
 
     #[test]

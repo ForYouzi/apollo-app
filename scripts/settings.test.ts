@@ -83,11 +83,16 @@ function activeLayout(tree: Rendered, name: string) {
 }
 
 let record = false;
+let shownThemes: { name: string; light: boolean; colors: Record<string, string> }[] = [];
 let platform = "linux";
 let herdEnabled = true;
 const overlayChanges: unknown[][] = [];
 let wslList: { code: number; stdout: string; stderr: string } | Error;
 const commands: string[] = [];
+const ran: [string, any][] = [];
+let knownList: any[] | Error = [];
+const knownAsked: unknown[] = [];
+let openSpaces: { id: string; active?: boolean; machine?: string }[] = [];
 const status = {
   app: { version: "0.1.0", latest: null as string | null, available: null as string | null, ready: null, updates: false },
   core: { version: "0.1.22", ready: null as string | null },
@@ -105,7 +110,7 @@ mock.module("gpui-base", () => ({
   ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement },
 }));
 mock.module("herdr", () => ({
-  theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => [], fonts: () => [], settings: () => ({ zoom: 1 }),
+  theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
   telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
@@ -119,8 +124,15 @@ mock.module("herdr", () => ({
   },
   layout: () => otherLayouts[shown.name] ?? shown,
   layouts: () => ["example", ...Object.keys(otherLayouts)],
+  spaces: () => openSpaces,
+  knownAgents: async (options: unknown) => {
+    knownAsked.push(options);
+    if (knownList instanceof Error) throw knownList;
+    return knownList;
+  },
   run: (cmd: string, args: { name: string }) => {
     commands.push(cmd);
+    ran.push([cmd, args]);
     if (cmd === "layout.switch") shown.name = args.name;
   },
   layoutOptions: () => activeOptions,
@@ -158,12 +170,10 @@ function contrastRatio(a: string, b: string) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-const win98 = (await Bun.file(new URL("../defaults/themes/win98.json", import.meta.url)).json()).colors;
 test.each([
   ["Graphite", { background: "#17191d", popover: "#25272b", foreground: "#eeeeef", muted: "#98999b", border: "#ffffff18", blocked: "#f0705f" }],
   ["Paper", { background: "#ffffff", popover: "#ffffff", foreground: "#1b1b1e", muted: "#69696b", border: "#00000017", blocked: "#c93c2c" }],
-  ["Win98", win98],
-])("%s keeps Settings and Add a machine readable", (name, theme) => {
+])("%s keeps Settings and Add a machine readable", (_name, theme) => {
   const settingsColors = palette(theme);
   const addColors = surfaces(theme);
   for (const colors of [settingsColors, addColors]) {
@@ -174,10 +184,6 @@ test.each([
     }
   }
   expect(settingsColors).toMatchObject(addColors);
-  if (name === "Win98") {
-    expect(settingsColors.card).toBe(theme.popover);
-    expect(settingsColors.canvas).not.toBe(settingsColors.card);
-  }
 });
 
 function settled(invoke: (cx: unknown) => void) {
@@ -267,6 +273,94 @@ test("Alerts saves System, sends a test and restores the in-app default", async 
   }
 });
 
+const codex = { key: "codex", name: "Codex", icon: "icons/codex.svg", run: ["codex"], installed: false, install: { command: "curl codex | sh", argv: ["/bin/sh", "-c", "curl codex | sh"] } };
+
+test("Agents saves the ones turned off, and only offers to install what is missing", async () => {
+  resetDisk('{"font_size": 15}');
+  knownList = [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true, install: codex.install }, codex, { key: "pig", name: "PiG", run: ["pig"], installed: false }];
+  knownAsked.length = 0;
+  record = true;
+  try {
+    const view = new Settings();
+    view.person = {};
+    // Remembered from before: it may be the list of WSL or of Windows.
+    view.agentList = knownList;
+    expect(control(view.agents({}), "st-agent-codex")).toBeDefined();
+    expect(control(view.agents({}), "st-install-codex")).toBeUndefined();
+    await settled(cx => view.checkAgents(cx));
+    expect(knownAsked).toEqual([{ fresh: true }]);
+    const tree = view.agents({});
+    expect(["claude", "codex", "pig"].map(key => Boolean(control(tree, `st-install-${key}`)))).toEqual([false, true, false]);
+    expect([...renderedItems(tree)]).toContain("curl codex | sh");
+    await settled(cx => control(tree, "st-agent-pig")!.click!(null, cx));
+    await settled(cx => control(view.agents({}), "st-agent-codex")!.click!(null, cx));
+    expect(JSON.parse(disk.raw!)).toEqual({ font_size: 15, hidden_agents: ["codex", "pig"] });
+    await settled(cx => control(view.agents({}), "st-agent-codex")!.click!(null, cx));
+    await settled(cx => control(view.agents({}), "st-agent-pig")!.click!(null, cx));
+    expect(JSON.parse(disk.raw!)).toEqual({ font_size: 15 });
+    for (const hidden_agents of [{}, 123, "codex"]) {
+      resetDisk(JSON.stringify({ hidden_agents }));
+      view.person = { hidden_agents } as any;
+      await settled(cx => control(view.agents({}), "st-agent-pig")!.click!(null, cx));
+      expect(JSON.parse(disk.raw!)).toEqual({ hidden_agents: ["pig"] });
+    }
+  } finally {
+    record = false; knownList = [];
+  }
+});
+
+test("a failed agent check says so and can be tried again", async () => {
+  knownList = Error("shell failed");
+  record = true;
+  try {
+    const view = new Settings();
+    view.person = {};
+    view.agentList = [codex];
+    await settled(cx => view.checkAgents(cx));
+    const tree = view.agents({});
+    expect(control(tree, "st-install-codex")).toBeUndefined();
+    expect([...renderedItems(tree)]).toContain("Could not check which agents are installed.");
+    knownList = [codex];
+    await new Promise<void>(done => {
+      let notified = 0;
+      control(tree, "st-agents-retry")!.click!(null, { notify() {}, spawn: (task: (cx: unknown) => Promise<void>) => task({ notify: () => { if (!notified++) done(); } }) });
+    });
+    expect(control(view.agents({}), "st-install-codex")).toBeDefined();
+    expect(control(view.agents({}), "st-agents-retry")).toBeUndefined();
+  } finally {
+    record = false; knownList = [];
+  }
+});
+
+test("Install shows its command in a new tab on this computer, wherever the person is", () => {
+  const install = (list: typeof openSpaces) => {
+    openSpaces = list; ran.length = 0; overlayChanges.length = 0;
+    new Settings().installAgent(codex);
+    expect(overlayChanges).toEqual([["close", "settings"]]);
+    return ran[0];
+  };
+  const tab = { name: "Install Codex", folder: "/home", argv: codex.install.argv };
+  try {
+    expect(install([{ id: "a" }, { id: "b", active: true }])).toEqual(["tab.new", { ...tab, space: "b" }]);
+    expect(install([{ id: "far", active: true, machine: "vps" }, { id: "a" }])).toEqual(["tab.new", { ...tab, space: "a" }]);
+    for (const none of [[], [{ id: "far", active: true, machine: "vps" }]]) expect(install(none)).toEqual(["space.new", { ...tab, machine: "" }]);
+  } finally {
+    openSpaces = [];
+  }
+});
+
+test("a theme with the name of a layout can be picked", () => {
+  record = true;
+  otherLayouts = { apollo: {} };
+  shownThemes = [["apollo", false], ["ink", false], ["paper", true]].map(([name, light]) => ({ name, light, colors: {} }) as typeof shownThemes[number]);
+  try {
+    const picker = new Settings().themePicker({}, false);
+    expect(["apollo", "ink", "paper"].map((name) => Boolean(control(picker, `st-t-${name}`)))).toEqual([true, true, false]);
+  } finally {
+    record = false; otherLayouts = {}; shownThemes = [];
+  }
+});
+
 test("Apollo Settings neither enables usage reporting nor offers to send feedback", () => {
   record = true;
   try {
@@ -274,7 +368,7 @@ test("Apollo Settings neither enables usage reporting nor offers to send feedbac
     expect(control(view.navigation({}, false), "st-feedback")).toBeUndefined();
     expect(control(view.privacy({}), "st-telemetry")?.click).toBeUndefined();
     expect(view.layoutTitle("main")).toBe("Apollo");
-    expect(view.layoutTitle("win98")).toBe("Apollo 98");
+    expect(view.layoutTitle("terminals")).toBe("Terminals");
   } finally {
     record = false;
   }

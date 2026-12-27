@@ -188,7 +188,9 @@ fn sync_defaults(mods: &Path, installed_path: &Path, shipped_mods: &[(&str, &[u8
     let dropped: Vec<String> = installed.keys().filter(|n| !n.starts_with("layout:") && !names.contains(n.as_str())).cloned().collect();
     for name in dropped {
         let target = mods.join(&name);
-        if installed.get(&name).is_some_and(|was| target.exists() && as_shipped(&target, was)) {
+        if installed.get(&name).is_some_and(|was| std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) && as_shipped(&target, was))
+            && !has_hidden(&target) && !own_layout_names(&mods.with_file_name("layouts"), &installed, &name)
+        {
             std::fs::remove_dir_all(&target)?;
         }
         installed.remove(&name);
@@ -231,7 +233,10 @@ pub fn sync_layouts(home: &Path, layouts: &[(&str, &str)]) -> std::io::Result<()
     let dropped: Vec<String> = installed.keys().filter(|k| k.strip_prefix("layout:").is_some_and(|n| !layouts.iter().any(|(name, _)| *name == n))).cloned().collect();
     for key in dropped {
         let path = dir.join(format!("{}.json", &key["layout:".len()..]));
-        if std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(&installed[&key])) {
+        // A link is the person's own, and so is what one leads to.
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && !linked_from(&path, &[&dir])
+            && std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(&installed[&key]))
+        {
             std::fs::remove_file(path)?;
             let _ = std::fs::remove_file(dir.join(".state").join(format!("{}.json", &key["layout:".len()..])));
         }
@@ -406,6 +411,48 @@ pub fn kinds(names: &std::collections::BTreeSet<String>) -> (Vec<String>, usize,
         }
     }
     (builtin, edited, custom)
+}
+
+/// Files that don't count as an edit, but that only a person puts there (.git, .env).
+fn has_hidden(dir: &Path) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        (name.starts_with('.') && name != ".DS_Store") || (e.file_type().is_ok_and(|t| t.is_dir()) && has_hidden(&e.path()))
+    })
+}
+
+/// Whether a layout of the person's, or one they edited, names a mod.
+fn own_layout_names(layouts: &Path, installed: &Installed, name: &str) -> bool {
+    std::fs::read_dir(layouts).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).any(|path| {
+        let key = format!("layout:{}", path.file_stem().unwrap_or_default().to_string_lossy());
+        let ours = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) && !linked_from(&path, &[layouts]);
+        let shipped = ours && installed.get(&key).is_some_and(|was| std::fs::read_to_string(&path).is_ok_and(|text| layout_fingerprint(&text).matches(was)));
+        !shipped && file_names(&path, name)
+    })
+}
+
+/// Whether a link in one of these folders leads to a file.
+pub(crate) fn linked_from(path: &Path, folders: &[&Path]) -> bool {
+    let Ok(path) = path.canonicalize() else { return false };
+    folders.iter().flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten())
+        .any(|e| e.file_type().is_ok_and(|t| t.is_symlink()) && e.path().canonicalize().is_ok_and(|target| target == path))
+}
+
+/// Whether a JSON file has a text that is this name, or a path through it. Yes when there is no telling.
+pub(crate) fn file_names(path: &Path, name: &str) -> bool {
+    fn names(value: &Value, name: &str) -> bool {
+        match value {
+            Value::String(text) => text == name || text.contains(&format!("/{name}")),
+            Value::Array(all) => all.iter().any(|v| names(v, name)),
+            Value::Object(all) => all.values().any(|v| names(v, name)),
+            _ => false,
+        }
+    }
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_or(true, |value| names(&value, name)),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Exactly as installed: every file unchanged and none added.
@@ -610,6 +657,29 @@ pub fn set_shared(key: String, value: Value) {
     if with_shared(|s| s.set(key, value)) {
         bump_revision(&read_key);
         request(Request::Changed);
+    }
+}
+
+/// What the shipped sidebar keeps for each layout, as `["sidebar.folded","main"]`.
+/// Only these: another mod may use such a key for something else.
+const LAYOUT_SHARED: [&str; 2] = ["sidebar.folded", "sidebar.width"];
+
+fn layout_shared_key(what: &str, layout: &str) -> String {
+    json!([what, layout]).to_string()
+}
+
+/// `layout` starts over: what mods kept for it goes too.
+pub fn reset_layout_shared(layout: &str) {
+    for key in LAYOUT_SHARED.map(|what| layout_shared_key(what, layout)) {
+        if shared(&key).is_some_and(|v| !v.is_null()) { set_shared(key, Value::Null); }
+    }
+}
+
+/// A copied layout looks as the original does, whatever had its name before.
+pub fn copy_layout_shared(from: &str, to: &str) {
+    reset_layout_shared(to);
+    for what in LAYOUT_SHARED {
+        if let Some(value) = shared(&layout_shared_key(what, from)).filter(|v| !v.is_null()) { set_shared(layout_shared_key(what, to), value); }
     }
 }
 
@@ -1210,28 +1280,46 @@ fn run_remote_with_limit(machine: &str, command: &str, args: &[String], cwd: Opt
     Ok((code, bytes("stdout")?, bytes("stderr")?))
 }
 
-/// The agents a machine can start (`knownAgents()`), asked at most once a minute.
-fn known_agents(on: Option<String>, list: Vec<Value>) -> Result<Value, String> {
-    type InstalledCache = std::collections::HashMap<Option<String>, (std::time::Instant, Vec<String>, Vec<String>)>;
+type InstalledCache = std::collections::HashMap<Option<String>, (std::time::Instant, Vec<String>, Vec<String>)>;
+
+/// Keeps what a check that began at `started` found, and gives the answer to use: checks can end
+/// out of order, and one that began later saw more.
+fn remember_installed(seen: &mut InstalledCache, on: &Option<String>, started: std::time::Instant, commands: Vec<String>, found: Vec<String>) -> Vec<String> {
+    if let Some((_, _, newer)) = seen.get(on).filter(|(at, checked, _)| *at > started && *checked == commands) {
+        return newer.clone();
+    }
+    seen.insert(on.clone(), (started, commands, found.clone()));
+    found
+}
+
+/// The agents a machine can start (`knownAgents()`), asked at most once a minute unless `fresh`.
+fn known_agents(on: Option<String>, list: Vec<Value>, fresh: bool) -> Result<Value, String> {
     static SEEN: std::sync::Mutex<Option<InstalledCache>> = std::sync::Mutex::new(None);
     let commands: Vec<String> = list.iter().filter_map(|a| a["run"][0].as_str().map(str::to_owned)).collect();
-    let cached = SEEN.lock().ok().and_then(|s| s.as_ref()?.get(&on).filter(|(at, checked, _)| at.elapsed().as_secs() < 60 && checked == &commands).map(|(_, _, v)| v.clone()));
+    let cached = SEEN.lock().ok().and_then(|s| s.as_ref()?.get(&on).filter(|(at, checked, _)| !fresh && at.elapsed().as_secs() < 60 && checked == &commands).map(|(_, _, v)| v.clone()));
     let have = if let Some(cached) = cached { cached } else {
+        let started = std::time::Instant::now();
         let found = crate::programs::installed(&commands, on.as_deref())?;
-        if let Ok(mut s) = SEEN.lock() {
-            s.get_or_insert_with(std::collections::HashMap::new).insert(on.clone(), (std::time::Instant::now(), commands, found.clone()));
+        match SEEN.lock() {
+            Ok(mut s) => remember_installed(s.get_or_insert_default(), &on, started, commands, found),
+            Err(_) => found,
         }
-        found
     };
-    Ok(Value::Array(
-        list.into_iter()
-            .map(|mut a| {
-                let run = a["run"][0].as_str().unwrap_or_default().to_owned();
-                a["installed"] = json!(have.contains(&run));
-                a
-            })
-            .collect(),
-    ))
+    Ok(Value::Array(with_installed(list, &have, on.is_some())))
+}
+
+fn with_installed(list: Vec<Value>, have: &[String], remote: bool) -> Vec<Value> {
+    list.into_iter()
+        .map(|mut a| {
+            let run = a["run"][0].as_str().unwrap_or_default().to_owned();
+            a["installed"] = json!(have.contains(&run));
+            // The command is for this computer's system; another machine may run another.
+            if remote {
+                a.as_object_mut().map(|a| a.remove("install"));
+            }
+            a
+        })
+        .collect()
 }
 
 /// A text file on this machine (or inside the active WSL distribution).
@@ -1506,11 +1594,12 @@ fn module(inst: Instance, copy: u64) -> HostModule {
         })
         .async_function("knownAgents", |a| {
             let on = opt_str(a.get(0), "on");
+            let fresh = a.get(0).map(from_host).is_some_and(|v| v["fresh"] == true);
             // The table is loaded on the window thread; workers have only defaults.
             let list = crate::programs::startable();
             let (tx, rx) = async_channel::bounded(1);
             std::thread::spawn(move || {
-                let _ = tx.send_blocking(known_agents(on, list));
+                let _ = tx.send_blocking(known_agents(on, list, fresh));
             });
             Ok(async move {
                 let agents = rx.recv().await.map_err(|_| HostError::new("the agent check was lost"))?.map_err(HostError::new)?;
@@ -2374,19 +2463,56 @@ mod tests {
         set_shown_copies(Default::default());
     }
 
+    /// A slow check that began before an install ends after a quick one that began later.
+    #[test]
+    fn an_older_agent_check_never_replaces_a_newer_one() {
+        let (mut seen, early) = (InstalledCache::new(), std::time::Instant::now());
+        let late = early + Duration::from_secs(5);
+        let commands = || vec!["claude".to_owned(), "codex".to_owned()];
+        let mut check = |at, found: &[&str]| remember_installed(&mut seen, &None, at, commands(), found.iter().map(|f| f.to_string()).collect());
+        assert_eq!(check(late, &["claude", "codex"]), ["claude", "codex"]);
+        assert_eq!(check(early, &["claude"]), ["claude", "codex"]);
+        assert_eq!(check(late + Duration::from_secs(1), &["claude"]), ["claude"]);
+        assert_eq!(seen[&None].2, ["claude"]);
+    }
+
+    #[test]
+    fn install_commands_stay_on_this_computer() {
+        let list = || vec![json!({"key": "codex", "run": ["codex"], "install": {"command": "x"}})];
+        assert_eq!(with_installed(list(), &[], false)[0]["install"]["command"], "x");
+        let far = with_installed(list(), &["codex".into()], true);
+        assert!(far[0].get("install").is_none() && far[0]["installed"] == true);
+    }
+
     #[cfg(unix)]
     #[test]
     fn known_agents_uses_snapshot_and_refreshes_changed_commands() {
         let snapshot = vec![json!({"key": "claude", "run": ["herdr_issue57_not_installed"]})];
-        let first = std::thread::spawn(move || known_agents(None, snapshot)).join().unwrap().unwrap();
+        let first = std::thread::spawn(move || known_agents(None, snapshot, false)).join().unwrap().unwrap();
         assert_eq!(first[0]["run"], json!(["herdr_issue57_not_installed"]));
         assert_eq!(first[0]["installed"], false);
         let snapshot = vec![json!({"key": "claude", "run": ["printf"]}), json!({"key": "claude-alt", "run": ["printf"]})];
-        let next = std::thread::spawn(move || known_agents(None, snapshot)).join().unwrap().unwrap();
+        let next = std::thread::spawn(move || known_agents(None, snapshot, false)).join().unwrap().unwrap();
         assert_eq!(next.as_array().unwrap().len(), 2);
         assert_eq!(next[0]["installed"], true);
         assert_eq!(next[1]["key"], "claude-alt");
         assert_eq!(next[1]["installed"], true);
+        // An agent installed within the minute: only a fresh check sees it.
+        let root = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
+        let program = root.join(format!("herdr-new-agent-{}", std::process::id()));
+        let _ = std::fs::remove_file(&program);
+        let check = |fresh| {
+            let list = vec![json!({"key": "new", "run": [program.to_string_lossy()], "install": {"command": "x"}})];
+            std::thread::spawn(move || known_agents(None, list, fresh)).join().unwrap().unwrap()
+        };
+        assert_eq!(check(false)[0]["installed"], false);
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert_eq!(check(false)[0]["installed"], false);
+        let found = check(true);
+        std::fs::remove_file(&program).unwrap();
+        assert_eq!(found[0]["installed"], true);
+        assert_eq!(found[0]["install"]["command"], "x");
     }
 
     #[test]
@@ -2625,6 +2751,18 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.join("b.json")).unwrap(), "kept");
         assert!(!dir.join("c.json").exists());
         assert_eq!(std::fs::read_to_string(dir.join(".state/a.json")).unwrap(), "clicks");
+        #[cfg(unix)]
+        {
+            sync_layouts(&root, &[("a", "a2"), ("d", "d1")]).unwrap();
+            std::fs::rename(dir.join("d.json"), root.join("own.json")).unwrap();
+            std::os::unix::fs::symlink("../own.json", dir.join("d.json")).unwrap();
+            sync_layouts(&root, &[("a", "a2")]).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("d.json")).unwrap(), "d1", "a link stays");
+            sync_layouts(&root, &[("a", "a2"), ("e", "e1")]).unwrap();
+            std::os::unix::fs::symlink("e.json", dir.join("mine.json")).unwrap();
+            sync_layouts(&root, &[("a", "a2")]).unwrap();
+            assert_eq!(std::fs::read_to_string(dir.join("mine.json")).unwrap(), "e1", "what a link leads to stays");
+        }
         std::fs::write(dir.join("a.json"), "again").unwrap();
         sync_layouts(&root, &[("a", "a2")]).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a-edited-2.json")).unwrap(), "again");
@@ -2671,6 +2809,32 @@ mod tests {
         assert_eq!(read("b/main.js"), "changed again", "edited dropped defaults stay");
         assert_eq!(read("b-edited/main.js"), "mine", "clones stay untouched");
         assert_eq!(read("d/notes.md"), "my notes", "a dropped default with an added file stays");
+
+        // So do ones with a person's hidden files, and ones their own layouts use.
+        let v5: &[(&str, &[u8])] = &[("c/main.js", b"c2"), ("e/main.js", b"e"), ("f/main.js", b"f"), ("g/main.js", b"g")];
+        sync_defaults(&mods, &record, v5).unwrap();
+        let layouts = root.join("layouts");
+        sync_layouts(&root, &[("shipped", r#"{"content":{"mod":"g"}}"#)]).unwrap();
+        std::fs::create_dir_all(mods.join("e/.git")).unwrap();
+        std::fs::write(layouts.join("mine.json"), r#"{"content":{"mod":"f"}}"#).unwrap();
+        sync_defaults(&mods, &record, v4).unwrap();
+        assert!(mods.join("e/main.js").exists(), "one with a repository in it stays");
+        assert!(mods.join("f/main.js").exists(), "one a personal layout uses stays");
+        assert!(!mods.join("g").exists(), "one only a shipped layout uses goes");
+        sync_defaults(&mods, &record, v4).unwrap();
+        assert!(mods.join("f/main.js").exists(), "it is the person's from then on");
+        #[cfg(unix)]
+        for own in ["shipped.json", "alias.json"] {
+            let _ = std::fs::remove_dir_all(mods.join("g"));
+            sync_defaults(&mods, &record, &[("c/main.js", b"c2"), ("g/main.js", b"g")]).unwrap();
+            if own == "shipped.json" { std::fs::rename(layouts.join(own), root.join("own.json")).unwrap(); }
+            let target = if own == "shipped.json" { "../own.json" } else { "shipped.json" };
+            std::os::unix::fs::symlink(target, layouts.join(own)).unwrap();
+            sync_defaults(&mods, &record, v4).unwrap();
+            assert!(mods.join("g/main.js").exists(), "one a linked layout uses stays ({own})");
+            std::fs::remove_file(layouts.join(own)).unwrap();
+            if own == "shipped.json" { std::fs::rename(root.join("own.json"), layouts.join(own)).unwrap(); }
+        }
 
         std::fs::remove_dir_all(&root).unwrap();
     }

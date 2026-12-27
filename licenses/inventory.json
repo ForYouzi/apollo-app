@@ -5,7 +5,6 @@
     "crates/ghostty-sys/Cargo.toml",
     "crates/herdr-shell/Cargo.toml",
     "crates/herdr-shell/LICENSE-APACHE",
-    "crates/herdr-shell/rquickjs-compat/Cargo.toml",
     "defaults/icons/LICENSES.md",
     "vendor/gpui-kit/Cargo.toml",
     "vendor/gpui-kit/LICENSE-APACHE",
@@ -64,8 +63,13 @@
       ]
     },
     {
+      "name": "LLRT (bundled by quickjs-jit-stdlib)",
+      "source": "https://github.com/longbridge/quickjs-jit/tree/84f0856f704b515aba7e08905abc6666efd7bac1/stdlib",
+      "files": ["licenses/LLRT-NOTICE.txt"]
+    },
+    {
       "name": "QuickJS / quickjs-ng (embedded by quickjs-jit-sys)",
-      "source": "https://github.com/longbridge/quickjs-jit/tree/96593cd7a54440ac060a391b8baea7e9a3cf1393/sys/quickjs",
+      "source": "https://github.com/longbridge/quickjs-jit/tree/84f0856f704b515aba7e08905abc6666efd7bac1/sys/quickjs",
       "files": [
         "licenses/QuickJS.txt",
         "licenses/QuickJS-source.txt"
@@ -155,10 +159,11 @@
       ]
     },
     {
-      "name": "oh-my-pi agent icon",
-      "source": "https://github.com/can1357/oh-my-pi",
+      "name": "Agent icons from Nerd Fonts symbols",
+      "source": "Codicons (https://github.com/microsoft/vscode-codicons, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/), Font Awesome Free icons (https://fontawesome.com, CC BY 4.0) and Material Design Icons (https://pictogrammers.com, Apache-2.0); scaled.",
       "files": [
-        "defaults/icons/LICENSE-oh-my-pi.txt"
+        "assets/fonts/LICENSE-SymbolsNerdFont.txt",
+        "LICENSE"
       ]
     },
     {
@@ -190,23 +195,8 @@
       ]
     },
     {
-      "name": "Pixelated MS Sans Serif fonts (Herdr 98)",
-      "source": "https://github.com/jdan/98.css; unchanged font conversion.",
-      "files": [
-        "defaults/mods/win98/fonts/LICENSE-MSSansSerif.txt",
-        "licenses/CC-BY-SA-3.0.txt"
-      ]
-    },
-    {
-      "name": "PxPlus IBM VGA font (Herdr 98)",
-      "source": "https://int10h.org/oldschool-pc-fonts/",
-      "files": [
-        "defaults/mods/win98/fonts/LICENSE-PxPlus.txt"
-      ]
-    },
-    {
       "name": "Herdr logo artwork",
-      "source": "Ram path adapted from https://github.com/herdrdev/herdr/blob/HEAD/assets/logo.svg (Apache-2.0). Herdr 98 artwork is drawn by defaults/mods/win98/art/generate.ts, under the app's Apache-2.0 license.",
+      "source": "Ram path adapted from https://github.com/herdrdev/herdr/blob/HEAD/assets/logo.svg (Apache-2.0).",
       "files": [
         "LICENSE"
       ]

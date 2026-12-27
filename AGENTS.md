@@ -19,7 +19,8 @@ The brand (name, bundle id, icon, executable) lives in `src/brand.rs`;
 `packaging/Info.plist.in`. The macOS icon is `assets/icons/Apollo.icon` (Icon
 Composer), compiled into the committed `assets/icons/Assets.car` by
 `scripts/mac-icon`; its Dark look keeps the yellow. Rerun the script after
-editing the icon. Internal herdr names stay on purpose: the
+editing the icon. The agents' icons (`defaults/icons/`)
+are apollo-tui's glyphs. Internal herdr names stay on purpose: the
 `herdr-app` command (on Windows the zip ships only `apollo-app.exe`, so the
 command there is `apollo-app`), the settings home `~/.config/herdr-app`, herdr-core,
 and the `HERDR_*` environment variables, so Apollo shares a Herdr setup.
@@ -141,7 +142,9 @@ and land it through a pull request with a **merge commit**, never a squash,
 so the next merge only sees new upstream commits. Apollo has no changelog: when
 Git reports Herdr's `CHANGELOG.md`, `defaults/frame/whatsnew/`,
 `scripts/notes-media*` or `scripts/notes-clips/` as changed there and deleted
-here, keep them deleted. Only then bump and tag.
+here, keep them deleted. The same goes for the Herdr 98 layout: `defaults/mods/win98/`,
+`defaults/layouts/win98.*`, `defaults/themes/win98.json`,
+`scripts/win98-url.test.ts` and `licenses/CC-BY-SA-3.0.txt`. Only then bump and tag.
 
 Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.

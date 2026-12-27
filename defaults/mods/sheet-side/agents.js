@@ -62,7 +62,7 @@ function appIcon(program, size, t) {
     : image(program.icon).size(size).flex_none();
 }
 
-function mark(t, status, compact = false) {
+export function mark(t, status, compact = false) {
   if (status === "blocked") return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
     .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child(compact ? "!" : "Needs you");
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
@@ -295,13 +295,12 @@ export class AgentList {
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     const titles = labelsFor(ordered.map(({ agent }) => agent));
     if (narrow) return ordered.map(({ agent: a }) => {
-      const name = nameOf(a, titles.get(a.address)), pic = appIcon(a.program, 15, t);
-      return h_flex().id(`agent-${a.address}`).h(28).px(7).gap(7).rounded(7).flex_none().items_center().cursor_pointer()
+      const name = nameOf(a, titles.get(a.address));
+      return h_flex().id(`agent-${a.address}`).h(28).px(8).gap(7).rounded(7).flex_none().items_center().cursor_pointer()
         .when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .tooltip([a.space_name, name].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
-        .when(Boolean(pic), el => el.child(pic))
         .child(div().flex_1().min_w(0).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(name))
-        .child(mark(t, a.status, true));
+        .when(a.status !== "idle", el => el.child(mark(t, a.status, true)));
     });
 
     const shown = focused()?.agent;

@@ -80,7 +80,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 
 | File | What it decides | Applied |
 |---|---|---|
-| `layouts/<name>.json` | the window and its whole look: blocks, theme, fonts, backgrounds, pane frames; one file per layout (`main`, `terminals`, `win98`, any you add) | live |
+| `layouts/<name>.json` | the window and its whole look: blocks, theme, fonts, backgrounds, pane frames; one file per layout (`main`, `terminals`, any you add) | live |
 | `keys.json` | what every key does | live |
 | `settings.json` | the person: zoom, sounds, fonts, layout options, worktree directory | live |
 | `mods/<name>/` | panels: small JavaScript programs | live (hot reload) |
@@ -203,7 +203,10 @@ shown one's name. The default is `main` ("Apollo"). Its active tab joins
 the terminal surface, with Files beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
-per space. The welcome sets which of Files and Changes have a button in
+per space. The tab in front is solid in the theme's `ansi4`; the others are tinted with `working`,
+`blocked` or `done`, or with `ansi5` when nothing goes on there. `#2` after a name is the number for
+`tab.select:2`. For a key that goes to the space's last tab, bind `sheet-tabs.last`. On Windows a
+shield marks this computer's tabs while the core runs as administrator. The welcome sets which of Files and Changes have a button in
 shared `"workspace.panels"`. The Changes page (`changes` mod) takes the terminals' place: it is
 beside the tab block in the stack `center`, and its button, Esc and any command of a person that
 goes to a pane show the terminals again. It shows the repository it was opened on in one scroll:
@@ -216,16 +219,17 @@ presses Enter. It can also undo a change, open a file in an editor, and commit o
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
 panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
 tab. Comments and viewed marks are kept per machine and repository in `shared()`.
-`sheet-pane` draws pane headers. There is no
+`sheet-pane` draws pane headers: the pane's name, else what its agent says it is doing; a double-click renames it. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
 
 Under Settings > Look, Pane gaps sets the space between split panes
-(off, 4, 8 or 12), and Sidebar button chooses whether the button folds
-the sidebar to a narrow list of names or hides it. Space marks shows each space as a
+(off, 2, 4, 8 or 12), and Sidebar button chooses whether the button folds
+the sidebar or hides it. Folded, it keeps its width and shows only the names of
+spaces and agents, and who is working, done or needs you. Space marks shows each space as a
 color dot or as a colored square with its first letter or leading emoji,
-also when folded. Helpers sets whether an agent's helpers start shown or
+except when folded. Helpers sets whether an agent's helpers start shown or
 folded; a person's own fold per agent is kept across restarts, and a
 helper that needs you always shows. These choices are saved under
 `settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
@@ -234,7 +238,7 @@ groups remember their folds. The Idle section remembers whether it is
 open. Other agent groups fold for the current session.
 
 Apollo also ships `terminals` ("Terminals", with tabs in the title bar and
-a space picker) and `win98` ("Apollo 98", a desktop in the `win98` mod).
+a space picker).
 Add a layout by writing a new file. The Files panel supports Windows folder paths with spaces,
 parentheses and apostrophes, and preserves Unicode file and folder names
 (including Chinese). Directory links expand as folders; their contents load
@@ -250,7 +254,7 @@ Personal layouts can also use the shipped `spaces`, `agents`, `tabs`,
 **Apollo's own layouts and mods are read-only.** They are replaced whole
 on every start. Use settings.json for look (fonts, sizes, theme, colors,
 sounds), where the layout leaves them unset. Apollo (main) has no look of
-its own, so your settings decide it; Apollo 98 and Terminals bring their own
+its own, so your settings decide it; Terminals brings its own
 look. The theme picker overrides any layout. To change a shipped layout's
 look beyond that, or its structure/code, clone it and edit the clone:
 
@@ -517,10 +521,8 @@ layout's look and a block can differ:
 - `themes/<name>.json`: `{ "background", "foreground", "selection",
   "cursor"?, "ansi": [16 colors], "colors"?: {...} }`, all `#rrggbb`; panel
   colors are derived from these, `colors` overrides them. Apollo ships
-  `apollo` and `atom-one-dark`. The original unedited Atom One Dark and Win98 theme files
-  are upgraded to readable terminal colors; edited theme files are kept.
-  A theme named like a layout (`themes/win98.json`) is
-  that layout's own: Settings offers it only there.
+  `apollo` and `atom-one-dark`. An unedited original Atom One Dark file
+  is upgraded to readable terminal colors; edited theme files are kept.
 - `terminal_line_height`: row height multiplier (default 1, clamped to 0.8..2).
   Text stays centred; joining characters, cursors and images follow the rows.
 - `terminal_cell_width`: column width multiplier (default 1, clamped to 0.8..2),
@@ -541,14 +543,12 @@ layout's look and a block can differ:
   diff's (px at zoom 1); `ui_font`: the mods' (their text sizes are their own,
   in px, and follow zoom). Optional: without them a layout uses settings.json's,
   else Apollo's (JetBrains Mono 14, Geist).
-  Apollo (main) leaves these unset; Terminals sets text size 15, and Apollo 98
-  brings its own fonts.
+  Apollo (main) leaves these unset; Terminals sets text size 15.
   JetBrains Mono, Geist Mono and Geist ship with Apollo; any installed font
   works (a terminal font the machine lacks falls back to JetBrains Mono).
   A layout brings its own fonts: `.ttf`/`.otf` files in a mod's `fonts/`
   folder (or the home's `fonts/`) load at start and on the next look change,
-  so a layout and its mod folder travel together (Apollo 98's do: its pixel
-  fonts are in `mods/win98/fonts/`).
+  so a layout and its mod folder travel together.
 - `font_weight` (100..900): the terminals' text weight. Default 500
   (Medium); 400 is Regular, 300 Light, using the family's nearest face.
 - `font_weight_bold` (100..900): bold terminal weight (default 700), using the nearest face.
@@ -682,10 +682,11 @@ A small layout using the retained sidebar and tab mods:
 ```
 
 Sidebar on the right: swap the two children of `root`. No sidebar: set
-`"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`).
+`"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`, `cmd-b` on macOS).
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
-`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds to 180
-and keeps the names of spaces and agents; below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
+`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds only by
+its button, keeps its width, and then shows nothing but the names of spaces and agents
+and who is working, done or waiting; dragged below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made
@@ -933,7 +934,7 @@ The main ones:
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
-  (sections: `look`, `machines`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
+  (sections: `look`, `machines`, `agents`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
   `app.test_notification` sends a test system notification.
   `app.check_updates` checks for newer Apollo and herdr-core releases on demand,
   even with automatic checks off. Only a successful check reports Up to date;
@@ -1093,6 +1094,9 @@ What's about the user, never a look:
   Clipboard reads (`?`) are never allowed.
 - `restore_agents`: bring Claude Code back in its conversation after a reboot or
   core crash (default `true`; herdr-core 0.1.23). Copilot does so by itself.
+- `hidden_agents`: agents the + menu leaves out, by key (`["codex", "gemini"]`; Settings →
+  Agents). Anything else installed is listed, so a new agent shows by itself. Agents that are
+  running, and other ways to start one, are unaffected.
 - `copy_on_select`: copy a mouse selection to the clipboard on release (default
   `true`). Set `false` to leave the clipboard untouched while keeping the selection
   visible; `terminal.copy` (Cmd+C/Ctrl+Shift+C) still copies it. Where Linux
@@ -1125,7 +1129,7 @@ from one table, so every mod shows the same, and the app's own toasts
 else the program the terminal runs (an interpreter shows what it runs:
 `node .../vite` is Vite, `npx vitest` is Vitest); shells are `shell`,
 anything unlisted is `program` with a color of its own. The built-in table
-has 124 programs (agents, editors, runtimes, tools, databases, infra);
+has 131 programs (agents, editors, runtimes, tools, databases, infra);
 `programs.json` here adds to it or changes entries field by field:
 
 ```json
@@ -1139,6 +1143,10 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
 - `icon`: a path in the home folder. `tint: true` for a one-color glyph
   (drawn in `color` on a tile, or the text color), false for a picture.
 - `match`: other process names (or agents' `app` names) for the entry.
+- `reported`: true for a name other programs have too (`kilo`, `droid`): only
+  what the agent itself reports counts, not the name of the running program.
+- `install`: the vendor's command that installs it, `{ "unix": "…", "windows": "…" }` (PowerShell).
+  Settings → Agents shows the one for this computer, and **Install** runs it in a new tab.
 - `run`: how to start it (`["agent"]` for Cursor), for agents people start
   from a menu: `knownAgents()` lists the entries with one, and whether this
   machine (or another) has them installed. For example, override
@@ -1520,10 +1528,12 @@ All of it is in `herdr.d.ts`. In short:
   locally and remotely. It rejects on timeout, if the program cannot start or the machine cannot be reached.
   `hc(args)` (`hc read <t>` gives a terminal's text),
   `home()`, `appHome()`, `playSound("done" | "blocked" | file)`.
-  `knownAgents({ on })`: the agents people can start (programs.json's
+  `knownAgents({ on, fresh })`: the agents people can start (programs.json's
   `run`), most picked first, each `installed` or not there (asked of the
   shell agents start in; a remote Unix machine's login/interactive shell when supported);
-  rejects if the check fails (failed checks are not cached); start one with `argv: agent.run`.
+  asked at most once a minute unless `fresh`; rejects if the check fails (failed checks are not
+  cached); start one with `argv: agent.run`. On this computer, `install` is its
+  `{ command, argv }`: show the command, then run `argv` in a new tab when the person asks.
   `pickFolder({ prompt })`: the system's folder picker (here only),
   resolves with the folder or null.
   `pickFiles({ prompt, multiple })`: the system's file picker (here only),

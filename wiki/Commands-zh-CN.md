@@ -548,7 +548,7 @@ Ctrl+V：当前聚焦的终端在另一台机器上时，把剪贴板中的图�
 
 ## `app.settings`
 
-打开 Settings。可用的分区有 look、machines、alerts、updates、privacy 和 keyboard（仅 macOS）。
+打开 Settings。可用的分区有 look、machines、agents、alerts、updates、privacy 和 keyboard（仅 macOS）。
 
 | 参数 | 必填 |
 |---|---|

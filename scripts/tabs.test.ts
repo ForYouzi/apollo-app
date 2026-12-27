@@ -178,6 +178,9 @@ test("a shell's title never replaces its tab's name", () => {
 
 const sheetSource = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
 
+const sheetColors = new Function((await readFile(new URL("../defaults/mods/sheet-tabs/colors.js", import.meta.url), "utf8")).replace(/^export /gm, "") + "return { mix, tabColors };")();
+const sheetTheme = { chrome: "#1b1d23", background: "#22252c", foreground: "#d7dae0", ansi4: "#61afef", ansi5: "#c678dd", working: "#e5c07b", blocked: "#e06c75", done: "#98c379" };
+
 function sheetTabs(tabIds: string[], hidden?: string[]) {
   let ids = tabIds;
   const viewport = { width: 0, x: 0 };
@@ -191,7 +194,7 @@ function sheetTabs(tabIds: string[], hidden?: string[]) {
   };
   const path = { move_to: () => path, line_to: () => path, close: () => path, build() {} };
   const globals = {
-    ...values, v_flex: element,
+    ...values, ...sheetColors, v_flex: element, theme: () => sheetTheme, checking: () => true,
     spaces: () => ids.length ? [{ active: true, tabs: ids.map(id => ({ id, named: true, name: id })) }] : [],
     props: () => ({ hidden }), closeOverlay() {},
     run: (_command: string, { id }: { id: string }) => picked.push(id),
@@ -199,7 +202,7 @@ function sheetTabs(tabIds: string[], hidden?: string[]) {
     ScrollHandle: { new: () => scroll },
     PathBuilder: { fill: () => path }, Background: { linear_gradient() {} },
     globalThis: { window: { paint_path: element } },
-    SIDEBAR: { id: "sidebar" }, findNode: () => null, rememberWidth() {}, sidebarMode: () => "rail",
+    SIDEBAR: { id: "sidebar" }, findNode: () => null, widenOldRail() {}, isFolded: () => false, sidebarMode: () => "rail",
   };
   const SheetTabs = new Function(...Object.keys(globals), sheetSource.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(...Object.values(globals));
   const view = new SheetTabs();
