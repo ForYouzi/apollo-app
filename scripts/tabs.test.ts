@@ -178,10 +178,9 @@ test("a shell's title never replaces its tab's name", () => {
 
 const sheetSource = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
 
-const sheetColors = new Function((await readFile(new URL("../defaults/mods/sheet-tabs/colors.js", import.meta.url), "utf8")).replace(/^export /gm, "") + "return { mix, tabColors };")();
 const sheetTheme = { chrome: "#1b1d23", background: "#22252c", foreground: "#d7dae0", ansi4: "#61afef", ansi5: "#c678dd", working: "#e5c07b", blocked: "#e06c75", done: "#98c379" };
 
-function sheetTabs(tabIds: string[], hidden?: string[]) {
+function sheetTabs(tabIds: string[], hidden?: string[], facts: Record<string, object> = {}) {
   let ids = tabIds;
   const viewport = { width: 0, x: 0 };
   const scrolledTo: number[] = [];
@@ -194,15 +193,15 @@ function sheetTabs(tabIds: string[], hidden?: string[]) {
   };
   const path = { move_to: () => path, line_to: () => path, close: () => path, build() {} };
   const globals = {
-    ...values, ...sheetColors, v_flex: element, theme: () => sheetTheme, checking: () => true,
-    spaces: () => ids.length ? [{ active: true, tabs: ids.map(id => ({ id, named: true, name: id })) }] : [],
+    ...values, v_flex: element, theme: () => sheetTheme, checking: () => true,
+    spaces: () => ids.length ? [{ active: true, tabs: ids.map(id => ({ id, named: true, name: id, ...facts[id] })) }] : [],
     props: () => ({ hidden }), closeOverlay() {},
     run: (_command: string, { id }: { id: string }) => picked.push(id),
     openOverlay: ({ props }: { props: { hidden: string[] } }) => overlays.push(props.hidden),
     ScrollHandle: { new: () => scroll },
     PathBuilder: { fill: () => path }, Background: { linear_gradient() {} },
     globalThis: { window: { paint_path: element } },
-    SIDEBAR: { id: "sidebar" }, findNode: () => null, widenOldRail() {}, isFolded: () => false, sidebarMode: () => "rail",
+    SIDEBAR: { id: "sidebar" }, findNode: () => null, widenOldRail() {}, isFolded: () => false, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "",
   };
   const SheetTabs = new Function(...Object.keys(globals), sheetSource.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(...Object.values(globals));
   const view = new SheetTabs();
@@ -284,6 +283,12 @@ test("an empty or collapsed strip leaves no retry timer and measures again when 
   expect(sheet.pending.size).toBe(1);
   sheet.render([]);
   expect(sheet.pending.size).toBe(0);
+});
+
+test("one line marks the tab you are in, and no tab is filled, whatever its agents do", () => {
+  const root = sheetTabs(["a", "b", "c", "d"], undefined, { a: { status: "working" }, b: { active: true, status: "blocked" }, c: { status: "done" } }).render();
+  expect(["a", "b", "c", "d"].map(id => Boolean(root.findById(`tab-${id}`)!.findById("tab-indicator")))).toEqual([false, true, false, false]);
+  for (const id of ["a", "b", "c", "d"]) expect(root.findById(`tab-${id}`)!.calls.bg).toBeUndefined();
 });
 
 test("a long overflow menu scrolls to the keyboard selection in both directions", () => {

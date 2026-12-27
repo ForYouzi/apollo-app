@@ -16,10 +16,10 @@
 
 <p align="center">
   <a href="assets/screenshots/hero.png">
-    <img src="assets/screenshots/hero.png" alt="Apollo with a storefront space open: a dev server logging requests beside a shell showing git status and the project tree" width="100%"/>
+    <img src="assets/screenshots/hero.png" alt="Apollo with a storefront space open: tabs, a dev server beside a shell with git status and the project tree, and a sidebar that lists spaces and which agents work or need you" width="100%"/>
   </a>
   <br/>
-  <sub><b>One space per project.</b> Tabs and split panes inside; the sidebar keeps every space one click away.</sub>
+  <sub><b>One space per project.</b> Tabs and split panes inside; the sidebar keeps every space and agent one click away.</sub>
 </p>
 
 ## Why Apollo
@@ -35,14 +35,14 @@
 <table>
   <tr>
     <td width="50%"><a href="assets/screenshots/diff.png"><img src="assets/screenshots/diff.png" alt="A tests tab showing a colored git diff and passing bun tests" width="100%"/></a><br/><sub><b>Tabs</b> — a dev server in one, your diff and tests in the next.</sub></td>
-    <td width="50%"><a href="assets/screenshots/changes.png"><img src="assets/screenshots/changes.png" alt="The Changes page: a list of files beside a colored diff with changed words marked, a comment under a line, and a button that gives it to Claude" width="100%"/></a><br/><sub><b>Changes</b> — read what your agents changed, comment on lines, and give the comments back.</sub></td>
+    <td width="50%"><a href="assets/screenshots/changes.png"><img src="assets/screenshots/changes.png" alt="The Changes page: a list of files beside a colored diff with changed words marked, a comment under a line, and a button that gives it to an agent" width="100%"/></a><br/><sub><b>Changes</b> — read what your agents changed, comment on lines, and give the comments back.</sub></td>
   </tr>
   <tr>
     <td width="50%"><a href="assets/screenshots/palette.png"><img src="assets/screenshots/palette.png" alt="The command palette open over a split-pane tab" width="100%"/></a><br/><sub><b>Command palette</b> — every action, with its key.</sub></td>
     <td width="50%"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings showing layout and theme choices" width="100%"/></a><br/><sub><b>Layouts and themes</b> — pick a layout; each keeps its own light and dark theme.</sub></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel showing the project folder tree" width="50%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
+    <td colspan="2" align="center"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel with the project's folders beside a terminal" width="50%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
   </tr>
 </table>
 

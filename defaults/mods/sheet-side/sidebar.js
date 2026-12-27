@@ -32,6 +32,12 @@ export function findNode(node, id) {
   return null;
 }
 
+// macOS draws its window buttons over the sidebar's top, as large at every zoom. Without room for
+// the sidebar button beside them, the tab row has it.
+export const buttonFits = (root, width, window, zoom) => window?.platform !== "macos" || window.titlebar === "system" || Boolean(window.fullscreen)
+  || (width - 34) * zoom >= (root?.traffic_lights?.[0] ?? 12) + 64;
+export const buttonLabel = hidden => hidden ? "Show sidebar" : isFolded() ? "Unfold sidebar" : sidebarMode() === "hide" ? "Hide sidebar" : "Fold sidebar";
+
 export function toggleSidebar() {
   const sidebar = findNode(layout(), SIDEBAR.id);
   if (!sidebar) return;

@@ -1,13 +1,12 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, hc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
-import { mix, tabColors } from "./colors.js";
-import { SIDEBAR, findNode, isFolded, setFolded, widenOldRail, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, setFolded, widenOldRail, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
-const TAB_HEIGHT = 35;
+const TAB_HEIGHT = 28;
 
 // An automatic tab name follows the pane's name, then the agent's live title.
 function label(tab, lead) {
@@ -264,7 +263,7 @@ export default class Tabs extends View {
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
-    const restore = sidebar?.hidden ? 28 : 0;
+    const toggle = Boolean(sidebar) && (sidebar.hidden || !buttonFits(root, sidebar.size?.px ?? Infinity, w, settings().zoom)), restore = toggle ? 28 : 0;
     const compact = rowWidth - Math.max(11, lightsPadding) - 12 - captions - restore - 28 < 90;
     const left = Math.max(compact ? 4 : 11, lightsPadding);
     const right = compact ? 4 : 12;
@@ -279,21 +278,21 @@ export default class Tabs extends View {
     const narrowTab = tabWidth < 145;
 
     const stop = (_e, cx) => cx.stop_propagation();
-    const button = (id, icon, label, action, round = false, size = round ? 22 : 28) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
+    const button = (id, icon, label, action, round = false, size = round ? 22 : 24) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
       .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
     const item = (c, i) => {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
       const program = lead?.program;
       const name = label(c, lead);
-      const { fill, over, ink } = tabColors(t, c.active, c.status);
-      const quiet = mix(ink, fill, 0.25);
+      const ink = c.active ? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
-      const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
-        .bg(fill).text_color(ink)
-        .when(c.active, el => el.font_semibold()
+      const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(7).items_center().flex_none().text_size(12.5)
+        .relative().text_color(ink)
+        // The line under it is all that marks the tab you are in.
+        .when(c.active, el => el.font_medium().child(div().id("tab-indicator").absolute().left(squeeze ? 4 : 9).right(squeeze ? 4 : 9).bottom(0).h(2).rounded(1).bg(t.accent))
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 4))).tooltip(name)))
-        .when(!c.active, el => el.hover(s => s.bg(over)))
+        .when(!c.active, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
@@ -301,16 +300,16 @@ export default class Tabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(this.admin) && !space.machine, el => el.child(div().flex_none().tooltip("Runs as administrator").child(svg("mods/sheet-tabs/admin.svg").size(14).text_color(c.active ? ink : t.blocked))))
+        .when(Boolean(this.admin) && !space.machine, el => el.child(div().flex_none().tooltip("Runs as administrator").child(svg("mods/sheet-tabs/admin.svg").size(14).text_color(t.muted))))
         .when(Boolean(program?.icon), el => el.child(div().flex_none()
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))
         // The number of the key that goes there.
-        .when(!squeeze && shown.length > 1, el => el.child(div().flex_none().text_size(11).text_color(quiet).child(`#${i + 1}`)))
+        .when(!squeeze && shown.length > 1, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`#${i + 1}`)))
         .when(!squeeze && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(ink)))
-        .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(ink).spin(900)))
-        .when(!squeeze && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).flex_none().bg(ink)))
-        .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(quiet).hover(s => s.text_color(ink))
+        .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.muted).spin(900)))
+        .when(!squeeze && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).flex_none().bg(t.muted)))
+        .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(t.dim).hover(s => s.text_color(ink))
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
@@ -359,7 +358,7 @@ export default class Tabs extends View {
     };
     const panelButton = (id, label, icon) => {
       const paged = id === "changes" && page, on = paged ? page.on : panel && !panel.hidden && body?.active === id;
-      return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+      return h_flex().id(`panel-${id}`).h(24).px(9).gap(6).flex_none().items_center().rounded(7)
         .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
         .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
@@ -376,10 +375,10 @@ export default class Tabs extends View {
       .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
-      .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(6)
+      .when(toggle, el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
+        .child(Button.new("restore-sidebar").size(24).flex_none().flex().items_center().justify_center().rounded(6)
           .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).focus(s => s.bg(t.selected))
-          .accessibility_label("Show sidebar").tooltip("Show sidebar").on_mouse_down("left", stop)
+          .accessibility_label(buttonLabel(sidebar.hidden)).tooltip(buttonLabel(sidebar.hidden)).on_mouse_down("left", stop)
           .on_click(toggleSidebar).child(svg("mods/workspace-chrome/sidebar.svg").size(15)))))
       .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
       .child(div().relative().flex_initial().min_w(0).h_full()

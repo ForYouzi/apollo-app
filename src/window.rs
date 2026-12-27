@@ -36,6 +36,13 @@ const HANDLE: f32 = 6.0;
 // The three native buttons plus their trailing breathing room (also used by the tabs mod).
 const TRAFFIC_LIGHT_WIDTH: f32 = 64.0;
 
+/// Where macOS draws its window buttons: they keep their size at every zoom, so their middle
+/// moves with the row they sit in.
+fn traffic_lights_at([x, y]: [f32; 2], zoom: f32) -> [f32; 2] {
+    const HALF: f32 = 7.0;
+    [x, ((y + HALF) * zoom - HALF).max(0.0)]
+}
+
 fn traffic_light_divider_inset(n: &Node, axis: Axis, index: usize, macos: bool, zoom: f32) -> f32 {
     if !macos || axis != Axis::Row || n.titlebar != Some(crate::layout::Titlebar::Layout) {
         return 0.0;
@@ -510,6 +517,7 @@ pub struct AppWindow {
     /// looked at in place of its parent. Not saved; the pane keeps its own.
     swapped: HashMap<String, String>,
     float_drag: Option<floats::FloatDrag>,
+    float_select: Option<floats::FloatSelection>,
     pane_drag: Option<pane_drag::PaneDrag>,
     pane_grip_hover: Option<String>,
     /// Each pane's top row the grip sits centered in: its top header, else a strip.
@@ -660,6 +668,7 @@ impl AppWindow {
             agent_focused: None,
             swapped: HashMap::new(),
             float_drag: None,
+            float_select: None,
             pane_drag: None,
             pane_grip_hover: None,
             pane_grip_rows: RefCell::default(),
@@ -1322,6 +1331,7 @@ impl AppWindow {
         };
         self.save();
         self.float_drag = None;
+        self.float_select = None;
         self.pane_drag = None;
         self.float_anims.clear();
         self.float_reveal.clear();
@@ -7310,17 +7320,30 @@ mod tests {
         assert!(super::launch_failure(&serde_json::Value::Null, "").is_none());
     }
 
+    /// At every zoom the window buttons are inside the row, in line with its tabs.
+    #[test]
+    fn traffic_lights_stay_in_their_row_at_every_zoom() {
+        let layout: crate::layout::Node = serde_json::from_str(include_str!("../defaults/layouts/main.json")).unwrap();
+        let Some(crate::layout::Size::Px { px: row }) = layout.children()[0].children()[0].size else { panic!("the sidebar's top has a height") };
+        for zoom in [0.5, 0.7, 1.0, 1.5, 3.0] {
+            let [x, y] = super::traffic_lights_at(layout.traffic_lights.unwrap(), zoom);
+            assert_eq!(x, 12.0);
+            assert!(y >= 0.0 && y + 14.0 <= row * zoom + 0.01, "{zoom}: {y} in {}", row * zoom);
+            assert!((y + 7.0 - (row - 14.0) * zoom).abs() < 0.01, "{zoom}: off the tabs' middle");
+        }
+    }
+
     #[gpui::test]
     fn traffic_light_dividers_start_below_the_toolbar(cx: &mut TestAppContext) {
         use std::{cell::Cell, rc::Rc};
         let mut layout: crate::layout::Node = serde_json::from_str(include_str!("../defaults/layouts/main.json")).unwrap();
         let context = cx.add_empty_window();
         for (macos, titlebar, width, zoom, expected) in [
-            (true, crate::layout::Titlebar::Layout, 44.0, 1.0, 46.0),
-            (true, crate::layout::Titlebar::Layout, 90.0, 0.75, 46.0),
+            (true, crate::layout::Titlebar::Layout, 44.0, 1.0, 35.0),
+            (true, crate::layout::Titlebar::Layout, 90.0, 0.75, 35.0),
             (true, crate::layout::Titlebar::Layout, 60.0, 1.5, 0.0),
-            (true, crate::layout::Titlebar::Layout, 60.0, 1.0, 46.0),
-            (true, crate::layout::Titlebar::Layout, 76.0, 1.0, 46.0),
+            (true, crate::layout::Titlebar::Layout, 60.0, 1.0, 35.0),
+            (true, crate::layout::Titlebar::Layout, 76.0, 1.0, 35.0),
             (true, crate::layout::Titlebar::Layout, 268.0, 1.0, 0.0),
             (false, crate::layout::Titlebar::Layout, 44.0, 1.0, 0.0),
             (true, crate::layout::Titlebar::System, 44.0, 1.0, 0.0),

@@ -1,10 +1,10 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, shared, spaces, theme, updates, window } from "herdr";
+import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, isFolded, findNode, roomy, sidebarMode, toggleSidebar } from "./sidebar.js";
+import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, roomy, toggleSidebar } from "./sidebar.js";
 
 export default class SheetSide extends View {
   init(_props, cx) {
@@ -62,13 +62,13 @@ export default class SheetSide extends View {
   }
 
   top(t, folded, narrow, mac, width) {
-    const label = folded ? "Unfold sidebar" : sidebarMode() === "hide" ? "Hide sidebar" : "Fold sidebar";
-    const toggle = this.button(t, "sheet-sidebar-toggle", "sidebar", label,
+    const toggle = this.button(t, "sheet-sidebar-toggle", "sidebar", buttonLabel(),
       toggleSidebar);
     // The window buttons take this row's left side, so the search field sits under them.
-    // pt(11): the row's middle meets the tab labels' (46 - 35/2), one line across the top.
-    if (narrow || (mac && !window()?.fullscreen)) return h_flex().size_full().pt(11).pr(8).items_center().justify_end().child(toggle);
-    return h_flex().size_full().pt(11).pl(10).pr(8).gap(3).items_center().child(this.search(t, mac, width)).child(toggle);
+    // pt(7): the row's middle meets the tab labels' (35 - 28/2), one line across the top.
+    const room = buttonFits(layout(), width, window(), settings().zoom);
+    if (narrow || (mac && !window()?.fullscreen)) return h_flex().size_full().pt(7).pr(8).items_center().justify_end().when(room, el => el.child(toggle));
+    return h_flex().size_full().pt(7).pl(10).pr(8).gap(3).items_center().child(this.search(t, mac, width)).child(toggle);
   }
 
   // "Agents 12": the window has no status row to count them. Grouped by space, no

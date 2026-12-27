@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, theme, home, openOverlay, window as win } from "herdr";
+import { spaces, panes, run, theme, home, layout, openOverlay, settings, window as win } from "herdr";
 
 const C = {
   tray: "#1d1f22",
@@ -137,8 +137,8 @@ export default class TerminalsBar extends View {
       .size_full()
       .gap(8)
       .items_center()
-      // macOS: the window buttons sit here (the layout's traffic_lights).
-      .when(w.platform === "macos" && w.titlebar === "none" && !w.fullscreen, (el) => el.pl(72))
+      // macOS: the window buttons sit here (the layout's traffic_lights), as wide at every zoom.
+      .when(w.platform === "macos" && w.titlebar === "none" && !w.fullscreen, (el) => el.pl(Math.max(72, ((layout()?.traffic_lights?.[0] ?? 16) + 64) / settings().zoom - 6)))
       .child(
         own(h_flex())
           .id("tm-space")

@@ -81,6 +81,101 @@ fn mod_text_selection_stays_in_its_shell_root(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn mod_clipboard_shortcuts_follow_focus_and_reload(cx: &mut TestAppContext) {
+    use gpui::*;
+    use gpui_base::{TextView, TextViewState, input::{Input, InputState}};
+    use herdr_shell::ShellRoot;
+
+    struct Content {
+        input: Entity<InputState>,
+        text: Entity<TextViewState>,
+        plain: FocusHandle,
+    }
+    impl Render for Content {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().flex_col().size_full()
+                .child(Input::new(&self.input))
+                .child(TextView::new(&self.text).scrollable(false).selectable(true))
+                .child(div().track_focus(&self.plain).child("plain"))
+        }
+    }
+    struct Root(Entity<ShellRoot>);
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().key_context("Herdr layout=main").size_full()
+                .on_action(|action: &herdr_shell::action::ShellAction, _, app| {
+                    assert_eq!(action.id(), "app.help");
+                    app.write_to_clipboard(ClipboardItem::new_string("override".into()));
+                })
+                .child(div().key_context("Mod mod=test").size_full().child(self.0.clone()))
+        }
+    }
+    let install = |keys: &str, app: &mut App| crate::keys::install(crate::keys::parse(keys, app).unwrap(), app);
+    cx.update(herdr_shell::init);
+    cx.update(|app| install(crate::keys::DEFAULTS, app));
+    let text = cx.new(|cx| TextViewState::markdown("selected", cx));
+    let plain = cx.update(|app| app.focus_handle());
+    let mut field = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let input = cx.new(|cx| InputState::new(window, cx));
+        field = Some(input.clone());
+        let content = cx.new(|_| Content { input, text: text.clone(), plain: plain.clone() });
+        Root(cx.new(|cx| ShellRoot::new(content.into(), window, cx)))
+    });
+    cx.run_until_parked();
+    let input = field.unwrap();
+    let (copy, paste, select) = if cfg!(target_os = "macos") { ("cmd-c", "cmd-v", "cmd-a") } else { ("ctrl-c", "ctrl-v", "ctrl-a") };
+    let check_copy = |key: &str, expected: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, app| app.write_to_clipboard(ClipboardItem::new_string("unchanged".into())));
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        let actual = cx.update(|_, app| app.read_from_clipboard().unwrap().text().unwrap());
+        assert_eq!(actual, expected, "{key}");
+    };
+    let shipped = if cfg!(target_os = "macos") {
+        vec![(copy, paste)]
+    } else {
+        vec![(copy, paste), ("ctrl-shift-c", "ctrl-shift-v"), ("ctrl-insert", "shift-insert")]
+    };
+    let custom = r#"{
+        "terminal":{"alt-c":"terminal.copy","alt-v":"terminal.paste","f8":"terminal.copy","f9":"terminal.copy"},
+        "global":{"f6":"terminal.copy","f7":{"command":"terminal.paste"}},
+        "layout:main":{"f2":"terminal.copy","f3":"terminal.paste"},
+        "mod:test":{"f4":{"command":"terminal.copy"},"f5":"terminal.paste","f8":"terminal","f9":"app.help"}
+    }"#;
+    for (reload, aliases) in [(None, shipped), (Some(custom), vec![("alt-c", "alt-v"), ("f2", "f3"), ("f4", "f5"), ("f6", "f7")])] {
+        if let Some(keys) = reload {
+            cx.update(|_, app| install(keys, app));
+        }
+        for (c, v) in aliases {
+            cx.update(|window, app| input.update(app, |input, cx| {
+                input.set_value("field", window, cx);
+                input.focus(window, cx);
+                input.select_all(window, cx);
+            }));
+            cx.run_until_parked();
+            check_copy(c, "field", cx);
+            cx.update(|_, app| app.write_to_clipboard(ClipboardItem::new_string("pasted".into())));
+            cx.simulate_keystrokes(v);
+            cx.run_until_parked();
+            input.read_with(cx, |input, _| assert_eq!(input.value().as_str(), "pasted", "{v}"));
+            check_copy(c, "unchanged", cx);
+
+            cx.update(|window, app| text.read(app).focus_handle().clone().focus(window, app));
+            cx.run_until_parked();
+            cx.simulate_keystrokes(select);
+            check_copy(c, "selected", cx);
+            cx.update(|window, app| plain.focus(window, app));
+            cx.run_until_parked();
+            check_copy(c, "selected", cx);
+            check_copy(copy, "selected", cx);
+        }
+    }
+    check_copy("f8", "unchanged", cx);
+    check_copy("f9", "override", cx);
+}
+
 struct Staged(PathBuf);
 impl Staged {
     fn new() -> Self {
@@ -364,55 +459,6 @@ export default class Panel extends View {
     assert_eq!(marks.get(), 1, "reopening and failed init must reuse evaluated code");
     window.update(cx, |_, window, _| window.remove_window()).unwrap();
     cx.run_until_parked();
-}
-
-/// A tab's colors are worked out from the theme too: its name reads in every state, the one in
-/// front stands out from the row, and one where an agent works never looks like an idle one.
-#[gpui::test]
-fn tabs_can_be_read_and_told_apart_in_every_shipped_theme(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let dir = std::env::temp_dir().join(format!("apollo-tab-colors-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("colors.js"), include_str!("../../defaults/mods/sheet-tabs/colors.js")).unwrap();
-    std::fs::write(dir.join("main.js"), r#"
-        import { View, div } from "gpui-kit";
-        import { themes } from "herdr";
-        import { contrast, tabColors } from "./colors.js";
-        export default class extends View {
-          render() {
-            const bad = [];
-            for (const { name, colors: t } of themes()) {
-              const front = tabColors(t, true, null), all = Object.fromEntries(["idle", "working", "blocked", "done"].map(s => [s, tabColors(t, false, s)]));
-              for (const [state, c] of Object.entries({ front, ...all })) for (const on of [c.fill, c.over])
-                if (contrast(c.ink, on) < 4.5) bad.push(`${name} ${state} ${contrast(c.ink, on).toFixed(2)}`);
-              if (name.startsWith("their ")) continue;
-              if (contrast(front.fill, t.chrome ?? t.background) < 1.8) bad.push(`${name} front ${contrast(front.fill, t.chrome).toFixed(2)}`);
-              for (const state of ["working", "blocked", "done"]) if (all[state].fill === all.idle.fill || all[state].fill === front.fill) bad.push(`${name} ${state} looks idle`);
-            }
-            return div().child(`${themes().length} themes; bad: ${bad.join("; ")}.`);
-          }
-        }
-    "#).unwrap();
-    let mut themes = crate::settings::shipped_themes();
-    assert_eq!(themes.len(), crate::settings::PRESETS.len() + crate::settings::SHIPPED_THEMES.len());
-    // Themes people make can have colors that let light through, or no "#".
-    for color in ["#ffffff00", "#ffffff66", "83a598"] {
-        let (_, mut colors) = themes.iter().find(|(name, _)| name == "apollo").unwrap().clone();
-        for key in ["working", "ansi4", "ansi5"] { colors.insert(key.into(), color.into()); }
-        themes.push((format!("their {color}"), colors));
-    }
-    for (name, colors) in &themes {
-        let mut values = fixture(false, Value::Null, updates("current", "current"));
-        values.insert("themes".into(), json!([{ "name": name, "colors": colors }]));
-        let policy = Policy::new().with_host_module(module(values, Rc::new(RefCell::new(Calls::default())))).unwrap();
-        let window = cx.add_window(|_, _| Empty);
-        let tree = window.update(cx, |_, window, cx| {
-            DescriptionSession::load(ShellRuntime::new_isolated().unwrap(), &dir, policy, window, cx).unwrap().describe(window, cx).unwrap()
-        }).unwrap();
-        window.update(cx, |_, window, _| window.remove_window()).unwrap();
-        assert!(tree.contains("1 themes; bad: ."), "{name}: {tree}");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The diff's colors are worked out from the theme, so every shipped theme has to be readable:
@@ -948,6 +994,32 @@ fn tabs_leave_room_for_macos_traffic_lights(cx: &mut TestAppContext) {
         let root = tree.lines().next().unwrap();
         assert!(root.contains(&format!(".pl[Number({expected}.0)]")), "{platform}/{titlebar}/{fullscreen}/{width}/{lights}: {tree}");
         assert!(tree.contains("tab-tab1"), "first tab must remain visible: {tree}");
+    }
+}
+
+/// The macOS window buttons keep their size when the rest gets smaller.
+#[gpui::test]
+fn nothing_is_drawn_under_macos_window_buttons_at_a_small_zoom(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for (platform, fullscreen, zoom, inset, narrow_toggle) in [("macos", false, 1.0, "74", true), ("macos", false, 0.5, "154", false), ("macos", true, 0.5, "", true), ("linux", false, 0.5, "", true)] {
+        let mut values = fixture(true, json!({"part":"top"}), updates("current", "current"));
+        values.insert("window".into(), json!({"platform":platform,"titlebar":"none","fullscreen":fullscreen,"buttons":false}));
+        values.get_mut("settings").unwrap()["zoom"] = json!(zoom);
+        for (width, toggle) in [(268, true), (120, narrow_toggle)] {
+            values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(width);
+            let tree = describe_with_values(cx, &staged, "mods/sheet-side", values.clone(), None).unwrap();
+            assert_eq!(tree.contains("sheet-sidebar-toggle"), toggle, "{platform} {fullscreen} {zoom} {width}: {tree}");
+            // Always in one of the two rows, and never in both.
+            let tabs = describe_with_values(cx, &staged, "mods/sheet-tabs", values.clone(), None).unwrap();
+            assert_eq!(tabs.contains("restore-sidebar"), !toggle, "{platform} {fullscreen} {zoom} {width}: {tabs}");
+            assert_eq!(tabs.contains("Fold sidebar"), !toggle, "{tabs}");
+        }
+        values.get_mut("layout").unwrap()["traffic_lights"] = json!([16, 18]);
+        let tree = describe_with_values(cx, &staged, "mods/terminals-bar", values, None).unwrap();
+        let root = tree.lines().next().unwrap();
+        assert_eq!(root.contains(".pl["), !inset.is_empty(), "{root}");
+        assert!(root.contains(&format!(".pl[Number({inset}.0)]")) || inset.is_empty(), "{platform} {zoom}: {root}");
     }
 }
 

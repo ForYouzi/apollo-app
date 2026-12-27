@@ -40,7 +40,7 @@ impl AppWindow {
 
     /// Makes the window match the shown layout's title bar. Cheap; runs on every render.
     pub(super) fn apply_titlebar(&mut self, window: &mut Window) {
-        let want = (self.titlebar(), self.chrome.traffic_lights);
+        let want = (self.titlebar(), self.chrome.traffic_lights.map(|at| traffic_lights_at(at, settings::zoom())));
         if self.titlebar_applied == Some(want) {
             return;
         }
