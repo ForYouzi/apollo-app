@@ -200,12 +200,11 @@ export default class Changes extends View {
     const texts = new Map();
     for (const { line, left } of this.rows) if (line) {
       highest = Math.max(highest, line.next ?? line.old, left?.old ?? 0);
-      if (!this.wrap) for (const { text } of left ? [line, left] : [line]) texts.set(text, this.drawn(shown(text)));
+      if (!this.wrap) for (const { text } of left ? [line, left] : [line]) { const seen = shown(text); texts.set(text, [0.6, 1, 1.2].map((wide) => this.drawn(seen, wide))); }
     }
     this.digits = Math.max(2, String(highest).length);
-    // Those that look longest, and those with the most characters, in case some look wider than they are.
-    const most = (by) => [...texts].sort((a, b) => by(b) - by(a)).slice(0, 8);
-    this.longest = [...new Map([...most(([, wide]) => wide), ...most(([text]) => text.length)]).keys()].map(shown);
+    // The longest, whether a wide character is as wide as a plain one here, a square, or two plain ones.
+    this.longest = [...new Set([0, 1, 2].flatMap((k) => [...texts].sort((a, b) => b[1][k] - a[1][k]).slice(0, 8).map(([text]) => shown(text))))];
     if (!before.length) return;
     // The line you were reading stays where it is.
     if (top.index || top.offset) {
@@ -703,10 +702,10 @@ export default class Changes extends View {
     return el.when(this.wrap && text.length > 4, (el) => el.child(div().absolute().top(line).left(0).w_full().when(gutter > 0, (el) => el.text_right()).when(gutter === 0, (el) => el.text_center().text_size(size - 3).line_height(line / (size - 3))).text_color(t.muted).child("↪\n".repeat(Math.min(400, Math.ceil(text.length / 4))))));
   }
 
-  // About how wide a text is drawn, of the text size: a character 0.6, a wide one 1, a combining mark nothing.
-  drawn(text) {
-    const wide = text.match(WIDE) ?? [];
-    return (text.length - wide.reduce((n, c) => n + c.length, 0) - (text.match(/\p{M}/gu)?.length ?? 0)) * 0.6 + wide.length;
+  // About how wide a text is drawn, of the text size: a character 0.6, a wide one 1, a mark or a joiner nothing.
+  drawn(text, wide = 1) {
+    const many = (of) => text.match(of)?.length ?? 0; // A pair of surrogates is one character.
+    return (text.length - many(/[\udc00-\udfff]/g) - many(/[\p{M}\p{Cf}]/gu)) * 0.6 + many(WIDE) * (wide - 0.6);
   }
 
   // Unseen copies say how wide text really is in the font in use: the longest lines, and the

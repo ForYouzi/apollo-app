@@ -504,14 +504,14 @@ mod look {
             }
         }
 
-        // Lines that only look wide don't hide the one that is.
-        write(&short, "a.txt", &format!("{}{}\n", (0..9).map(|i| format!("{}{i}\n", "©".repeat(40))).collect::<String>(), "x".repeat(80)));
-        let mut panel = Panel::open(&short, false, json!({"wide": true}), 1300., 800.);
-        panel.press(700., 600., None);
-        panel.keys("w s");
-        panel.picture("only-looks-wide");
-        assert!(panel.has_bar());
-        drop(panel);
+        // Lines that only look long, by their symbols or how they are stored, don't hide the one that is.
+        for symbol in ["©", "𝔸"] {
+            write(&short, "a.txt", &format!("{}{}\n", (0..9).map(|i| format!("{}{i}\n", symbol.repeat(45))).collect::<String>(), "x".repeat(80)));
+            let mut panel = Panel::open(&short, false, json!({"wide": true}), 1300., 800.);
+            panel.press(700., 600., None);
+            panel.keys("w s");
+            assert!(panel.has_bar(), "{symbol}");
+        }
 
         // A long diff: every line changed, half of them wrapping.
         let long = dir.join("long");
