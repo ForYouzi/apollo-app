@@ -20,7 +20,7 @@ The brand (name, bundle id, icon, executable) lives in `src/brand.rs`;
 Composer), compiled into the committed `assets/icons/Assets.car` by
 `scripts/mac-icon`; its Dark look keeps the yellow. Rerun the script after
 editing the icon. The agents' icons (`defaults/icons/`)
-are apollo-tui's glyphs. Internal herdr names stay on purpose: the
+are apollo-tui's glyphs, in the brand's color where it has one (`tint: false` in `defaults/programs.json`). Internal herdr names stay on purpose: the
 `herdr-app` command (on Windows the zip ships only `apollo-app.exe`, so the
 command there is `apollo-app`), the settings home `~/.config/herdr-app`, herdr-core,
 and the `HERDR_*` environment variables, so Apollo shares a Herdr setup.

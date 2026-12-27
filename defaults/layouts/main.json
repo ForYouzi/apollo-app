@@ -253,7 +253,7 @@
   "titlebar": "none",
   "traffic_lights": [
     12,
-    16
+    14
   ],
   "background": "chrome",
   "terminal_padding": [
@@ -275,7 +275,7 @@
           "id": "sidebar-top",
           "type": "block",
           "size": {
-            "px": 46
+            "px": 35
           },
           "window_drag": true,
           "content": {
@@ -349,7 +349,7 @@
           "id": "tabs",
           "type": "block",
           "size": {
-            "px": 46
+            "px": 35
           },
           "window_drag": true,
           "content": {

@@ -66,9 +66,9 @@ export default class SheetSide extends View {
     const toggle = this.button(t, "sheet-sidebar-toggle", "sidebar", label,
       toggleSidebar);
     // The window buttons take this row's left side, so the search field sits under them.
-    // pt(11): the row's middle meets the tab labels' (46 - 35/2), one line across the top.
-    if (narrow || (mac && !window()?.fullscreen)) return h_flex().size_full().pt(11).pr(8).items_center().justify_end().child(toggle);
-    return h_flex().size_full().pt(11).pl(10).pr(8).gap(3).items_center().child(this.search(t, mac, width)).child(toggle);
+    // pt(7): the row's middle meets the tab labels' (35 - 28/2), one line across the top.
+    if (narrow || (mac && !window()?.fullscreen)) return h_flex().size_full().pt(7).pr(8).items_center().justify_end().child(toggle);
+    return h_flex().size_full().pt(7).pl(10).pr(8).gap(3).items_center().child(this.search(t, mac, width)).child(toggle);
   }
 
   // "Agents 12": the window has no status row to count them. Grouped by space, no

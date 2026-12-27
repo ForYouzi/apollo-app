@@ -642,12 +642,16 @@ mod unix {
     /// whole. One cut short all the same is ended with CAN, however long that has to wait,
     /// so it can't swallow the agent's own output.
     pub fn write(pid: u32, started: SystemTime, wanted: (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
+        let still = || stat(pid).is_ok_and(|s| s.device == wanted && s.started == started);
+        // Asked first: opening another program's terminal can block while that one is closing.
+        if !still() {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
         let path = path(wanted).ok_or(ErrorKind::NotFound)?;
         let mut file = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(path)?;
         let meta = file.metadata()?;
-        // Asked after opening: while the process is on this device, no other terminal can get it.
-        let still = stat(pid).is_ok_and(|s| s.device == wanted && s.started == started);
-        if !still || device(&meta) != Some(wanted) || meta.uid() != unsafe { libc::geteuid() } {
+        // And after opening: while the process is on this device, no other terminal can get it.
+        if !still() || device(&meta) != Some(wanted) || meta.uid() != unsafe { libc::geteuid() } {
             return Err(ErrorKind::PermissionDenied.into());
         }
         let mut waiting: libc::c_int = 0;

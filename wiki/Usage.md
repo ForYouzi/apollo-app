@@ -15,7 +15,7 @@ Claude Code and Copilot come back in the same conversation. Copilot reports how 
 
 On Windows, neither comes back while herdr-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
 
-In the default layout, the tab you are in is solid. The others are tinted: one color while an agent works there, others when it needs you or is done, and one for a tab where nothing goes on. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab or a pane's header to rename it. Right-click a space for **New tab**, **Move up**, **Move down** and more.
+In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab or a pane's header to rename it. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
 In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar button folds the sidebar: it keeps its width and shows only the names of your spaces and agents, and which ones are working, done or need you. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 

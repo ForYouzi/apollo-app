@@ -655,7 +655,10 @@ mod tests {
         for (k, e) in t().programs {
             let icon = e.icon.unwrap_or_else(|| panic!("{k} has no icon"));
             let file = icon.strip_prefix("icons/").unwrap();
-            assert!(DEFAULT_ICONS.iter().any(|(n, _)| *n == file), "{k}: {icon} not shipped");
+            let (_, svg) = DEFAULT_ICONS.iter().find(|(n, _)| *n == file).unwrap_or_else(|| panic!("{k}: {icon} not shipped"));
+            // A picture keeps its own colors; a glyph takes the text color.
+            let glyph = String::from_utf8_lossy(svg).contains("currentColor");
+            assert!(!(glyph && e.tint == Some(false)), "{k} would be black in every theme");
         }
     }
 }

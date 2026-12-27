@@ -366,55 +366,6 @@ export default class Panel extends View {
     cx.run_until_parked();
 }
 
-/// A tab's colors are worked out from the theme too: its name reads in every state, the one in
-/// front stands out from the row, and one where an agent works never looks like an idle one.
-#[gpui::test]
-fn tabs_can_be_read_and_told_apart_in_every_shipped_theme(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let dir = std::env::temp_dir().join(format!("apollo-tab-colors-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("colors.js"), include_str!("../../defaults/mods/sheet-tabs/colors.js")).unwrap();
-    std::fs::write(dir.join("main.js"), r#"
-        import { View, div } from "gpui-kit";
-        import { themes } from "herdr";
-        import { contrast, tabColors } from "./colors.js";
-        export default class extends View {
-          render() {
-            const bad = [];
-            for (const { name, colors: t } of themes()) {
-              const front = tabColors(t, true, null), all = Object.fromEntries(["idle", "working", "blocked", "done"].map(s => [s, tabColors(t, false, s)]));
-              for (const [state, c] of Object.entries({ front, ...all })) for (const on of [c.fill, c.over])
-                if (contrast(c.ink, on) < 4.5) bad.push(`${name} ${state} ${contrast(c.ink, on).toFixed(2)}`);
-              if (name.startsWith("their ")) continue;
-              if (contrast(front.fill, t.chrome ?? t.background) < 1.8) bad.push(`${name} front ${contrast(front.fill, t.chrome).toFixed(2)}`);
-              for (const state of ["working", "blocked", "done"]) if (all[state].fill === all.idle.fill || all[state].fill === front.fill) bad.push(`${name} ${state} looks idle`);
-            }
-            return div().child(`${themes().length} themes; bad: ${bad.join("; ")}.`);
-          }
-        }
-    "#).unwrap();
-    let mut themes = crate::settings::shipped_themes();
-    assert_eq!(themes.len(), crate::settings::PRESETS.len() + crate::settings::SHIPPED_THEMES.len());
-    // Themes people make can have colors that let light through, or no "#".
-    for color in ["#ffffff00", "#ffffff66", "83a598"] {
-        let (_, mut colors) = themes.iter().find(|(name, _)| name == "apollo").unwrap().clone();
-        for key in ["working", "ansi4", "ansi5"] { colors.insert(key.into(), color.into()); }
-        themes.push((format!("their {color}"), colors));
-    }
-    for (name, colors) in &themes {
-        let mut values = fixture(false, Value::Null, updates("current", "current"));
-        values.insert("themes".into(), json!([{ "name": name, "colors": colors }]));
-        let policy = Policy::new().with_host_module(module(values, Rc::new(RefCell::new(Calls::default())))).unwrap();
-        let window = cx.add_window(|_, _| Empty);
-        let tree = window.update(cx, |_, window, cx| {
-            DescriptionSession::load(ShellRuntime::new_isolated().unwrap(), &dir, policy, window, cx).unwrap().describe(window, cx).unwrap()
-        }).unwrap();
-        window.update(cx, |_, window, _| window.remove_window()).unwrap();
-        assert!(tree.contains("1 themes; bad: ."), "{name}: {tree}");
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// The diff's colors are worked out from the theme, so every shipped theme has to be readable:
 /// plain text and each kind of code, on added and removed lines and on their changed words.
 #[gpui::test]

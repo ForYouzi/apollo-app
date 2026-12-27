@@ -203,8 +203,8 @@ shown one's name. The default is `main` ("Apollo"). Its active tab joins
 the terminal surface, with Files beside the panes when open.
 `sheet-side` groups spaces by machine and shows agents and their helpers.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
-per space. The tab in front is solid in the theme's `ansi4`; the others are tinted with `working`,
-`blocked` or `done`, or with `ansi5` when nothing goes on there. `#2` after a name is the number for
+per space. The tab in front has a line under it in the theme's `accent`; a spinner marks a tab where an agent
+works, a dot one that needs the person or is done. `#2` after a name is the number for
 `tab.select:2`. For a key that goes to the space's last tab, bind `sheet-tabs.last`. On Windows a
 shield marks this computer's tabs while the core runs as administrator. The welcome sets which of Files and Changes have a button in
 shared `"workspace.panels"`. The Changes page (`changes` mod) takes the terminals' place: it is
