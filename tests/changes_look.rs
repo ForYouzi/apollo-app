@@ -504,6 +504,15 @@ mod look {
             }
         }
 
+        // Lines that only look wide don't hide the one that is.
+        write(&short, "a.txt", &format!("{}{}\n", (0..9).map(|i| format!("{}{i}\n", "©".repeat(40))).collect::<String>(), "x".repeat(80)));
+        let mut panel = Panel::open(&short, false, json!({"wide": true}), 1300., 800.);
+        panel.press(700., 600., None);
+        panel.keys("w s");
+        panel.picture("only-looks-wide");
+        assert!(panel.has_bar());
+        drop(panel);
+
         // A long diff: every line changed, half of them wrapping.
         let long = dir.join("long");
         let text = |word: &str| (0..2600).map(|i| format!("    let {word}_{i} = compute_the_thing(first_argument, \"text {i}\"{});\n", ", another_value".repeat(i % 5))).collect::<String>();

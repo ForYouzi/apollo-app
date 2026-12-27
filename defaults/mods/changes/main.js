@@ -18,7 +18,7 @@ const WRAP = "changes.wrap", SPLIT = "changes.split", KNOWN = "changes.known"; /
 const TWO = 900; // Old and new beside each other need this width.
 const LABELED = 300, VIEWED = 40, MORE = 33, RESOLVE = [22, 73]; // The part of a file's row, at its right end, that marks it viewed.
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/gu;
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]|\p{Emoji_Presentation}/gu;
 // A line's text on screen: a very long one is cut.
 const shown = (text) => text.length > CUT ? `${text.slice(0, CUT)}… (line cut)` : text;
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
@@ -202,7 +202,10 @@ export default class Changes extends View {
       highest = Math.max(highest, line.next ?? line.old, left?.old ?? 0);
       if (!this.wrap) for (const { text } of left ? [line, left] : [line]) texts.set(text, this.drawn(shown(text)));
     }
-    this.digits = Math.max(2, String(highest).length); this.longest = [...texts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([text]) => shown(text));
+    this.digits = Math.max(2, String(highest).length);
+    // Those that look longest, and those with the most characters, in case some look wider than they are.
+    const most = (by) => [...texts].sort((a, b) => by(b) - by(a)).slice(0, 8);
+    this.longest = [...new Map([...most(([, wide]) => wide), ...most(([text]) => text.length)]).keys()].map(shown);
     if (!before.length) return;
     // The line you were reading stays where it is.
     if (top.index || top.offset) {
@@ -706,7 +709,7 @@ export default class Changes extends View {
     return (text.length - wide.reduce((n, c) => n + c.length, 0) - (text.match(/\p{M}/gu)?.length ?? 0)) * 0.6 + wide.length;
   }
 
-  // Unseen copies say how wide text really is in the font in use: the lines that look longest, and the
+  // Unseen copies say how wide text really is in the font in use: the longest lines, and the
   // one Find is in up to its result and through it.
   measured(zoom) {
     const hit = this.hits[this.hit], [from, to] = hit ? [Math.min(hit.at, CUT), Math.min(hit.at + this.query.length, CUT)] : [0, 0];
