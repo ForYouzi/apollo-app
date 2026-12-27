@@ -181,8 +181,8 @@ test("the + menu leaves out the agents turned off in Settings", async () => {
   const find = (node: any, id: string): any => node?.id === id ? node : (node?.children ?? []).map((child: any) => find(child, id)).find(Boolean);
   const tree = menu.render().node;
   expect(["claude", "codex", "pi"].map(id => Boolean(find(tree, id)))).toEqual([true, false, true]);
-  find(tree, "agents").click();
-  expect(ran).toEqual([["app.settings", { section: "agents" }]]);
+  // Agents are chosen in Settings, not from here.
+  expect(textOf(tree)).not.toContain("Choose agents");
   hidden = ["claude", "codex", "pi"];
   expect(textOf(menu.render().node)).toContain("Every agent is turned off");
 });

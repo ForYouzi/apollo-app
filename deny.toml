@@ -6,6 +6,7 @@ all-features = true
 unmaintained = "workspace"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "LLRT crypto needs rsa's sha2 feature, removed in 0.10.0. Remove this exception when LLRT drops rsa or supports a fixed release." },
+    { id = "RUSTSEC-2026-0724", reason = "zbus is only in Linux builds, which Apollo does not release, through GPUI. The fix needs zbus 6.9 and GPUI's crates still need zbus 5. A program on the same D-Bus can end Apollo's connection to it. Remove this exception when GPUI moves to a fixed zbus." },
     { id = "RUSTSEC-2026-0192", reason = "Herdr shares ttf-parser with GPUI for font parsing. Remove this exception when GPUI and Herdr migrate." },
 ]
 

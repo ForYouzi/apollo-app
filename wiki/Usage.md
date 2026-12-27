@@ -33,7 +33,7 @@ Agents that report status show as:
 | **Done** | finished while you were looking elsewhere |
 | **Idle** | not working, or a finished agent you have looked at |
 
-The **+** button beside the tabs starts an agent. Choose which agents it lists in **Settings → Agents**, or with **Choose agents…** in that menu. An agent you install later is listed until you turn it off. Turning one off does not stop it where it runs. For an agent that is not installed, **Install** runs its vendor's command in a new tab. The page shows that command first. Some agents have no **Install** button, because Apollo knows no command for them.
+The **+** button beside the tabs starts an agent. Choose which agents it lists in **Settings → Agents**. An agent you install later is listed until you turn it off. Turning one off does not stop it where it runs. For an agent that is not installed, **Install** runs its vendor's command in a new tab. The page shows that command first. Some agents have no **Install** button, because Apollo knows no command for them.
 
 Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
 

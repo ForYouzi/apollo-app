@@ -92,7 +92,9 @@ export default class NewMenu extends View {
     const hidden = new Set(settings().hidden_agents ?? []), on = this.agents.filter(a => !hidden.has(a.key));
     const installed = on.filter(a => a.installed);
     const choices = this.failed ? installed : [...installed, ...on.filter(a => !a.installed).slice(0, 2)];
-    return v_flex().min_h(0).w_full().h(Math.min(510, 198 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
+    const said = this.failed || !choices.length;
+    // Every row is 31 high; 175 is the rest: 4 rows, the 30 high heading, the line and the padding.
+    return v_flex().min_h(0).w_full().h(Math.min(510, 175 + (choices.length + (said ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -102,14 +104,13 @@ export default class NewMenu extends View {
         startAgent(agent);
       })
       .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
-      .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
+      .child(div().h(30).flex_none().px(9).pt(8).text_size(11).text_color(t.dim).child("Start an agent"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
           () => startAgent(a), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)))
-        .when(this.failed || !choices.length, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : this.agents.length ? "Every agent is turned off" : "Checking installed agents…"))))
-      .child(this.row("agents", svg("frame/settings/bot.svg").size(14).text_color(t.dim), "Choose agents…", () => run("app.settings", { section: "agents" })))
+        .when(said, el => el.child(h_flex().h(31).flex_none().items_center().px(9).text_size(11).text_color(t.dim).child(this.failed ? "Could not check installed agents" : this.agents.length ? "Every agent is turned off" : "Checking installed agents…"))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
-      .child(this.row("space", div().w(14).child("+"), "New space", () => run("space.new"), shortcut("space.new")))
+      .child(this.row("space", svg("mods/workspace-chrome/plus.svg").size(14), "New space", () => run("space.new"), shortcut("space.new")))
       .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } }), "", Boolean(space)))
       .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)));
   }
