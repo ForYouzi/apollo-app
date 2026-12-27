@@ -18,8 +18,9 @@ const WRAP = "changes.wrap", SPLIT = "changes.split", KNOWN = "changes.known"; /
 const TWO = 900; // Old and new beside each other need this width.
 const LABELED = 300, VIEWED = 40, MORE = 33, RESOLVE = [22, 73]; // The part of a file's row, at its right end, that marks it viewed.
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]|\p{Extended_Pictographic}/gu;
-const columns = (text) => text.length + (text.match(WIDE)?.length ?? 0);
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]|\p{Emoji_Presentation}/gu;
+// A line's text on screen: a very long one is cut.
+const shown = (text) => text.length > CUT ? `${text.slice(0, CUT)}… (line cut)` : text;
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 const nameOf = (agent) => agent.pane_name || agent.program?.name || agent.app || "the agent";
 
@@ -63,6 +64,7 @@ export default class Changes extends View {
     this.handle = cx.focus_handle();
     this.scroll = ListScrollHandle.new({ item_height: 20 });
     this.sideways = ScrollHandle.new(); this.codeWidth = 0;
+    this.widths = { widest: 0, before: 0, through: 0 }; // See `measured`.
     this.words = TextareaState.new({ placeholder: "What should change?", rows: 3 });
     this.words.on("submit", (e, cx) => { if (!e.shift) this.keep(cx); }); // Shift+Enter started a new line.
     this.input = InputState.new({ placeholder: "Commit message" });
@@ -122,8 +124,7 @@ export default class Changes extends View {
 
   get key() { return this.repo.root ? reviewKey(this.repo.on, this.repo.root) : null; }
   get split() { return shared(SPLIT) === true && this.width >= TWO; }
-  // Beside each other, lines always wrap: two sideways scrolls would lose their match.
-  get wrap() { return this.split || shared(WRAP) !== false; }
+  get wrap() { return shared(WRAP) !== false; }
   get unsent() { return this.review.comments.filter((c) => !c.given); }
 
   folded(file) { return this.folds.get(file.path) ?? (isViewed(this.review, file) || file.add + file.del > BIG); }
@@ -195,12 +196,15 @@ export default class Changes extends View {
     this.index = new Map(this.rows.map((row, i) => [row.key, i]));
     // Beside each other, the removed line is found by its own name too.
     this.rows.forEach((row, i) => { if (row.also) this.index.set(row.also, i); });
-    let highest = 0, longest = 0;
+    let highest = 0;
+    const texts = new Map();
     for (const { line, left } of this.rows) if (line) {
       highest = Math.max(highest, line.next ?? line.old, left?.old ?? 0);
-      if (!this.wrap) longest = Math.max(longest, columns(line.text));
+      if (!this.wrap) for (const { text } of left ? [line, left] : [line]) { const seen = shown(text); texts.set(text, [0.6, 1, 1.2].map((wide) => this.drawn(seen, wide))); }
     }
-    this.digits = Math.max(2, String(highest).length); this.longest = Math.min(longest, CUT + 20);
+    this.digits = Math.max(2, String(highest).length);
+    // The longest, whether a wide character is as wide as a plain one here, a square, or two plain ones.
+    this.longest = [...new Set([0, 1, 2].flatMap((k) => [...texts].sort((a, b) => b[1][k] - a[1][k]).slice(0, 8).map(([text]) => shown(text))))];
     if (!before.length) return;
     // The line you were reading stays where it is.
     if (top.index || top.offset) {
@@ -352,6 +356,7 @@ export default class Changes extends View {
     this.build();
     const key = `${lineId(hit.line)}:${hit.file.path}`, i = this.index.get(key) ?? -1;
     this.go(i, cx, true);
+    if (!this.wrap) this.sideways.scroll_to_item(1); // `found`: the area's second child.
     if (i >= 0) this.at = key; // Beside each other, a row has two lines: this is the one found.
   }
 
@@ -673,8 +678,8 @@ export default class Changes extends View {
     }
     if (row.type === "note") return still(mark(div().pl(d.gutter + 14).pr(12).py(4).text_color(t.muted).text_size(size - 1).font_family(d.ui).child(row.text)));
     if (row.type === "comment") return still(mark(this.commentRow(row, d)));
-    if (row.split) return mark(h_flex().w_full().items_stretch().child(this.half(row.left, row, true, i, d)).child(this.half(row.right, row, false, i + this.rows.length, d).border_l(1).border_color(t.border)));
-    const { line } = row, added = line.kind === "+", removed = line.kind === "-", text = line.text.length > CUT ? `${line.text.slice(0, CUT)}… (line cut)` : line.text;
+    if (row.split) return still(mark(h_flex().w_full().items_stretch().child(this.half(row.left, row, true, i, d)).child(this.half(row.right, row, false, i + this.rows.length, d).border_l(1).border_color(t.border))));
+    const { line } = row, added = line.kind === "+", removed = line.kind === "-", text = shown(line.text);
     const code = SelectableText.new(`t:${row.key}`, text || " ", this.runs(line, colors, t), i);
     const arrows = (el) => this.arrows(el, text, d);
     const tint = colors[line.kind].line, solid = tint ? over(tint, d.under) : d.under, beside = d.gutter + d.sign, x = this.sideways.offset().x;
@@ -686,8 +691,9 @@ export default class Changes extends View {
     if (this.wrap) return mark(base.child(signs).child(code.flex_1().min_w(0).pr(14)));
     // Unwrapped, the code slides under its number and sign, which stay at the left edge.
     return mark(base.pl(beside).child(code.flex_1().whitespace_nowrap())
-      .child(signs.absolute().top(0).left(x).h_full().bg(solid))
-      .when(this.codeWidth > 0 && beside + columns(text) * size * 0.6 >= x + this.codeWidth, (el) =>
+      // Two wider, over the row's own edge, or the code would show through there.
+      .child(div().absolute().top(0).left(x - 2).w(2).h_full().bg(solid)).child(signs.absolute().top(0).left(x).h_full().bg(solid))
+      .when(this.codeWidth > 0 && beside + this.drawn(text) * size >= x + this.codeWidth, (el) =>
         el.child(div().absolute().top(0).left(x + this.codeWidth - 16).w(16).h_full().text_center().bg(solid).text_color(t.foreground).child("›"))));
   }
 
@@ -696,16 +702,48 @@ export default class Changes extends View {
     return el.when(this.wrap && text.length > 4, (el) => el.child(div().absolute().top(line).left(0).w_full().when(gutter > 0, (el) => el.text_right()).when(gutter === 0, (el) => el.text_center().text_size(size - 3).line_height(line / (size - 3))).text_color(t.muted).child("↪\n".repeat(Math.min(400, Math.ceil(text.length / 4))))));
   }
 
+  // About how wide a text is drawn, of the text size: a character 0.6, a wide one 1, a mark or a joiner nothing.
+  drawn(text, wide = 1) {
+    const many = (of) => text.match(of)?.length ?? 0; // A pair of surrogates is one character.
+    return (text.length - many(/[\udc00-\udfff]/g) - many(/[\p{M}\p{Cf}]/gu)) * 0.6 + many(WIDE) * (wide - 0.6);
+  }
+
+  // Unseen copies say how wide text really is in the font in use: the longest lines, and the
+  // one Find is in up to its result and through it.
+  measured(zoom) {
+    const hit = this.hits[this.hit], [from, to] = hit ? [Math.min(hit.at, CUT), Math.min(hit.at + this.query.length, CUT)] : [0, 0];
+    const copy = (name, texts, then) => v_flex().id(`changes-${name}`).absolute().top(0).left(0).h(0).overflow_hidden().items_start().opacity(0).whitespace_nowrap()
+      .children(texts.map((text) => div().flex_none().child(text || " "))).on_size_change(({ width }, cx) => { this.widths[name] = width / zoom; then?.(); cx.notify(); });
+    const reveal = () => { if (this.hits[this.hit]) this.sideways.scroll_to_item(1); };
+    return [copy("widest", this.longest), ...hit ? [copy("before", [hit.line.text.slice(0, from)], reveal), copy("through", [hit.line.text.slice(0, to)], reveal)] : []];
+  }
+
+  // How wide the longest line makes the code, 0 when it fits beside the up and down bar. Beside each
+  // other, both sides move by the same amount, so that the lines that belong together stay together.
+  across(d) {
+    const over = this.widths.widest - ((this.split ? this.codeWidth / 2 : this.codeWidth) - d.gutter - d.sign - 14);
+    return this.wrap || !this.codeWidth || over <= 0 ? 0 : this.codeWidth + over + 2;
+  }
+
+  // Where Find's result is, sideways: scrolling to this shows it between the signs and the edge.
+  found(d) {
+    const { before, through } = this.widths;
+    return div().absolute().top(0).left(before).h(1).w(d.gutter + d.sign + (this.split ? this.codeWidth / 2 : 0) + through - before + 28);
+  }
+
   // One side of a row, beside the other. Selecting stays on its side: the right one's order comes after.
   half(line, row, old, order, d) {
     const { t, colors } = d, base = h_flex().flex_1().w("50%").min_w(0).items_start();
     if (!line) return base.bg(t.raised);
-    const text = line.text.length > CUT ? `${line.text.slice(0, CUT)}… (line cut)` : line.text, tint = colors[line.kind].line;
+    const text = shown(line.text), tint = colors[line.kind].line, solid = tint ? over(tint, d.under) : d.under;
+    const x = this.sideways.offset().x, room = this.codeWidth / 2 - d.gutter - d.sign;
+    const code = SelectableText.new(`${old ? "l" : "r"}:${row.key}`, text || " ", this.runs(line, colors, t), order);
     // As tall as its own text, so that it shows no arrows for the other side's lines.
-    return base.bg(tint ? over(tint, d.under) : d.under).child(h_flex().w_full().items_start()
+    return base.bg(solid).child(h_flex().w_full().items_start()
       .child(this.arrows(div().w(d.gutter).flex_none().self_stretch().relative().overflow_hidden().text_color(colors[line.kind].number).child(div().w_full().text_right().child(String((old ? line.old : line.next) ?? ""))), text, d))
       .child(div().w(d.sign).flex_none().text_center().child(line.kind === "+" ? "+" : line.kind === "-" ? "−" : " "))
-      .child(SelectableText.new(`${old ? "l" : "r"}:${row.key}`, text || " ", this.runs(line, colors, t), order).flex_1().min_w(0).pr(14)));
+      .child(this.wrap ? code.flex_1().min_w(0).pr(14) : div().flex_1().min_w(0).relative().overflow_hidden().child(code.ml(-x).whitespace_nowrap())
+        .when(this.drawn(text) * d.size >= x + room, (el) => el.child(div().absolute().top(0).right(0).w(16).h_full().text_center().bg(solid).text_color(t.foreground).child("›")))));
   }
 
   fileRow(file, { t, size }) {
@@ -775,7 +813,7 @@ export default class Changes extends View {
       .when(files.length > 0 && this.width > need + 180, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${viewed}/${files.length} viewed`)))
       .when(files.length > 0 && this.width > (many ? need + 80 : 290), (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${sum("add")}`)).child(div().flex_none().pr(4).text_size(11).text_color(t.ansi1).child(`−${sum("del")}`)))
       .when(files.length > 0 && this.width >= TWO, (el) => el.child(small(this.button("split", "Side by side", t, (cx) => this.toggleSplit(cx), { on: this.split }))))
-      .when(files.length > 0 && !this.split && (!many || this.width > need), (el) => el.child(small(this.button("wrap", "Wrap", t, () => this.toggleWrap(), { on: this.wrap }))))
+      .when(files.length > 0 && (!many || this.width > need), (el) => el.child(small(this.button("wrap", "Wrap", t, () => this.toggleWrap(), { on: this.wrap }))))
       .when(files.length > 0 && this.width > 420, (el) => el.child(small(this.button("find", "Find", t, (cx) => this.finding ? this.endFind(cx) : this.openFind(cx), { on: this.finding }))))
       .when(this.page, (el) => el.child(small(this.button("back", room ? "Back to terminal  Esc" : "Back", t, () => this.leave()))));
   }
@@ -866,6 +904,8 @@ export default class Changes extends View {
   reviewArea(d) {
     const { t } = d, zoom = settings().zoom || 1, n = this.rows.length;
     const rows = list("changes-diff", n, (i) => this.rows[i]?.key ?? String(i), (i) => this.row(i, d)).track_scroll(this.scroll).on_item_click((key) => { this.clicked = key; }).on_item_secondary_click((key) => { this.menued = key; }).size_full();
+    // Its bar has a place of its own under the code, there only while a line is wider than the view.
+    const across = this.across(d), below = across ? 14 : 0;
     return v_flex().id("changes-review").flex_1().min_h(0).min_w(0)
       .on_size_change(({ width }, cx) => { const now = Math.round(width / zoom); if (now !== this.codeWidth) { this.codeWidth = now; cx.notify(); } })
       .on_mouse_down("left", (e) => { this.press = e.position; this.clicked = null; this.handle.focus(); })
@@ -892,8 +932,9 @@ export default class Changes extends View {
       })
       .child(div().h(28).flex_none().border_t(1).border_b(1).border_color(t.border).child(list("changes-bar", 1, () => "bar", () => this.bar(d)).on_item_click((key) => { this.clicked = key; }).size_full()))
       .child(div().flex_1().min_h(0).relative().bg(d.under).font_family(d.font).text_size(d.size).line_height(d.line / d.size)
-        .child(this.wrap ? rows : div().id("changes-diff-x").size_full().overflow_x_scrollbar().track_scroll(this.sideways).child(div().h_full().w_full().min_w(this.longest * d.size * 0.62 + d.gutter + d.sign + 24).child(rows)))
-        .child(Scrollbar.vertical("changes-diff").mode("always").absolute().inset_0()));
+        .children(this.wrap ? [] : this.measured(zoom))
+        .child(this.wrap ? rows : div().id("changes-diff-x").size_full().overflow_x_scrollbar().mode("always").track_scroll(this.sideways).child(div().h_full().w_full().min_w(across).pb(below).child(rows)).child(this.found(d)))
+        .child(Scrollbar.vertical("changes-diff").mode("always").absolute().inset_0().bottom(below)));
   }
 
   render(cx) {

@@ -5,7 +5,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { badge } from "./agents.js";
+import { badge, bar, foldedBar, here, CARD, GAP } from "./agents.js";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -60,6 +60,14 @@ async function both(a, b) {
   const failed = done.find((d) => d.status === "rejected");
   if (failed) throw failed.reason;
   return done.map((d) => d.value);
+}
+
+// How tall the spaces list is: as its content, so that it needs no scrollbar, but at least a quarter
+// of the sidebar's lists or one space, and at most half of them or four spaces. A quarter wins where
+// it is more than four spaces. `chrome` is what stands above the spaces, `one` a space's own height.
+export function listHeight(total, chrome, content, one) {
+  const least = Math.max(total / 4, chrome + one), most = Math.min(total / 2, chrome + 4 * one);
+  return Math.max(least, Math.min(chrome + content, most));
 }
 
 export const PALETTE = [
@@ -413,6 +421,9 @@ export class SpaceList {
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
+    // A card or a tile, with the gap after it.
+    const one = this.one = collapsed ? 38 : CARD + GAP;
+    this.tall = rows.length * one;
     let before = 0;
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
     const loading = m => {
@@ -468,7 +479,7 @@ export class SpaceList {
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
         .child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none()).child(div().min_w(0).truncate().child("New space there"));
-      if (!collapsed && rebuilt) { before += 1; return [head]; }
+      if (!collapsed && rebuilt) { before += 1; this.tall += 28 - mine.length * one; return [head]; }
       const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
         .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
         .child(h_flex().gap(5).items_center()
@@ -478,6 +489,7 @@ export class SpaceList {
             .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
             .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
       const items = [head, ...guidance, ...(folded ? [] : mine.length ? mine.map(draw) : loading(m) ? [loadingRow(m)] : collapsed ? [] : [empty])];
+      this.tall += 28 + (folded ? -mine.length * one : mine.length ? 0 : 28) + (guidance.length ? 52 : 0);
       const first = folded ? -1 : mine.findIndex(r => r.w.active);
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;
@@ -488,7 +500,8 @@ export class SpaceList {
   // Folded: the space's letter in its color, with a dot for how its agents are doing.
   tile({ w, tree }, t, fill) {
     const size = tree ? 24 : 30, emoji = EMOJI.exec(w.name)?.[0];
-    return h_flex().h(size + 8).flex_none().items_center().justify_center()
+    return h_flex().relative().h(size + 8).flex_none().items_center().justify_center()
+      .when(w.active, el => el.child(foldedBar(fill)))
       .child(h_flex().id(`space-${w.id}`).relative().size(size).rounded(8).items_center().justify_center().cursor_pointer()
         .when(w.active, el => el.bg(emoji ? t.selected : fill))
         .hover(s => s.opacity(0.85))
@@ -504,16 +517,16 @@ export class SpaceList {
   }
 
   // Under the name: folder and branch, each behind its icon. They share the line, the folder up to half of
-  // it, so neither pushes the other out; a narrow sidebar gives each its own.
+  // it, so neither pushes the other out. Without room for both, the branch is only in the tooltip.
   where({ w, g, cwd }, t) {
     const part = (icon, text) => h_flex().min_w(0).gap(4).items_center()
       .child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).flex_none()).child(div().min_w(0).truncate().child(text));
-    const folder = part("folder", folderName(cwd, g, w.machine)), branch = g && part("branch", g.branch);
-    const line = (this.narrow ? v_flex() : h_flex().gap(10).items_center()).w_full().min_w(0).text_size(11.5).text_color(t.dim);
-    return line.child(this.narrow || !g ? folder : folder.flex_none().max_w("50%")).when(Boolean(g), el => el.child(branch.flex_initial()));
+    const folder = part("folder", folderName(cwd, g, w.machine)), both = Boolean(g) && !this.narrow;
+    return h_flex().gap(10).items_center().w_full().min_w(0).text_size(11.5).line_height("15px").text_color(t.dim)
+      .child(both ? folder.flex_none().max_w("50%") : folder).when(both, el => el.child(part("branch", g.branch).flex_initial()));
   }
 
-  // A card like an agent's, with the space's color down its edge. A worktree's is set in under its checkout.
+  // A card like an agent's, with a bar in the space's color. A worktree's is set in under its checkout.
   row({ w, i, g, tree, cwd }, t, fill, fromIndex, sp) {
     const on = w.active;
     const letters = lettersOn();
@@ -522,18 +535,16 @@ export class SpaceList {
       .relative()
       .id(`space-${w.id}`)
       .when(Boolean(tree), el => el.ml(this.narrow ? 8 : 16))
-      .pl(15)
-      .pr(8)
-      // The same with or without git: a row that grew when git answers would push the active one out of view.
-      .h(this.narrow ? 64 : 46)
-      .mb(5)
+      .pl(17)
+      .pr(10)
+      .h(CARD)
+      .mb(GAP)
       .flex_none()
       .justify_center()
       .rounded(9)
-      .overflow_hidden()
-      .bg(on ? t.selected : t.raised)
+      .bg(on ? here(t) : t.raised)
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .child(div().absolute().left(0).top(0).bottom(0).w(4).rounded_l(9).bg(fill).opacity(on ? 1 : 0.6))
+      .child(bar(fill, on))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -571,9 +582,9 @@ export class SpaceList {
           .gap(9)
           .items_center()
           .when(letters, el => el.child(letterMark(w.name, fill, 22, 12)))
-          .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(v_flex().flex_1().min_w(0)
             .child(h_flex().w_full().min_w(0).gap(5).items_center()
-              .child(div().flex_1().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(emoji ? w.name.slice(emoji.length).trimStart() : w.name))
+              .child(div().flex_1().min_w(0).truncate().line_height("17px").text_color(on ? t.foreground : t.muted).child(emoji ? w.name.slice(emoji.length).trimStart() : w.name))
               // In a narrow one only the tooltip has them: the name needs the room.
               .when(!this.narrow, el => el.children(this.counts(g).map(text => div().flex_none().text_size(11.5).text_color(t.dim).child(text)))))
             .child(this.where({ w, g, cwd }, t))),

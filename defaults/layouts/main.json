@@ -289,11 +289,10 @@
         {
           "id": "sidebar-lists",
           "type": "column",
+          "resizable": false,
           "divider": {
             "width": 1,
-            "color": "border",
-            "hover": "accent",
-            "active": "accent"
+            "color": "border"
           },
           "children": [
             {
@@ -302,7 +301,7 @@
               "size": {
                 "weight": 1
               },
-              "min": 90,
+              "min": 1,
               "content": {
                 "mod": "sheet-side",
                 "props": {
@@ -316,7 +315,7 @@
               "size": {
                 "weight": 2
               },
-              "min": 90,
+              "min": 1,
               "content": {
                 "mod": "sheet-side",
                 "props": {

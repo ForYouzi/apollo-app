@@ -229,7 +229,7 @@ Under Settings > Look, Pane gaps sets the space between split panes
 the sidebar or hides it. Folded, it is a strip of icons: each space's letter, each agent's
 icon, and a dot for one that works, is done or needs you. At any other width it shows
 everything. Space marks shows each space's
-color down the edge of its card, alone or with a colored square holding its first letter or
+color as a bar on its card, alone or with a colored square holding its first letter or
 leading emoji; folded always shows the square. Helpers sets whether an agent's helpers start shown or
 folded; a person's own fold per agent is kept across restarts, and a
 helper that needs you always shows. These choices are saved under
@@ -689,8 +689,10 @@ Sidebar on the right: swap the two children of `root`. No sidebar: set
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
 `sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
-everything: each space and each agent as a two-line card, the space's with its folder and Git branch.
-Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. On macOS,
+everything: each space and each agent as a two-line card, the space's with its folder and Git
+branch (narrower than 200, the branch is only in the tooltip). Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. The spaces
+list sets its own share of the height: as tall as its spaces, at least a quarter or one space, at
+most half or four spaces. Leave out `"resizable": false` on `sidebar-lists` to drag that line yourself instead. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made

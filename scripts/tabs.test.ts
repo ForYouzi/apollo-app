@@ -138,6 +138,17 @@ test("opening an agent from the + menu leaves the tab label free to follow the s
     expect(label(tab, { program: { name: "bash" } })).toBe("bash");
     expect(label(tab, { program: { key: "codex", name: "Codex", agent: true } })).toBe("Codex");
   }
+
+  // The menu is as tall as its rows: one that is shorter squeezes the agents together.
+  const px = (el: Element, key: string) => Number(el.calls[key]?.[0] ?? 0);
+  const tall = (el: Element): number => px(el, "h") || el.nodes.reduce((sum, child) => sum + tall(child), 0);
+  const agent = (key: string) => ({ key, name: key, run: [key], installed: true });
+  for (const [agents, failed] of [[[], false], [["a"], false], [["a", "b", "c"], false], [["a"], true]] as const) {
+    menu.agents = agents.map(agent);
+    menu.failed = failed;
+    const drawn: Element = menu.render();
+    expect(px(drawn, "h")).toBe(2 * px(drawn, "p") + drawn.nodes.reduce((sum, child) => sum + tall(child) + 2 * px(child, "my"), 0));
+  }
 });
 
 test("a tab Herdr named after its agent follows the agent's session title", () => {
