@@ -503,14 +503,14 @@ export class SpaceList {
     return [g?.ahead > 0 && `\u2191${g.ahead}`, g?.behind > 0 && `\u2193${g.behind}`].filter(Boolean);
   }
 
-  // Under the name: folder and branch, each behind its icon. A narrow sidebar gives them a line
-  // each, and leaves the counts to the tooltip, so nothing pushes either out.
+  // Under the name: folder and branch, each behind its icon. They share the line, the folder up to half of
+  // it, so neither pushes the other out; a narrow sidebar gives each its own.
   where({ w, g, cwd }, t) {
-    const part = (icon, text) => h_flex().flex_initial().min_w(0).gap(4).items_center()
+    const part = (icon, text) => h_flex().min_w(0).gap(4).items_center()
       .child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).flex_none()).child(div().min_w(0).truncate().child(text));
-    const parts = [part("folder", folderName(cwd, g, w.machine)), ...(g ? [part("branch", g.branch)] : [])];
+    const folder = part("folder", folderName(cwd, g, w.machine)), branch = g && part("branch", g.branch);
     const line = (this.narrow ? v_flex() : h_flex().gap(10).items_center()).w_full().min_w(0).text_size(11.5).text_color(t.dim);
-    return line.children(parts).when(!this.narrow, el => el.children(this.counts(g).map(text => div().flex_none().child(text))));
+    return line.child(this.narrow || !g ? folder : folder.flex_none().max_w("50%")).when(Boolean(g), el => el.child(branch.flex_initial()));
   }
 
   // A card like an agent's, with the space's color down its edge. A worktree's is set in under its checkout.
@@ -572,7 +572,10 @@ export class SpaceList {
           .items_center()
           .when(letters, el => el.child(letterMark(w.name, fill, 22, 12)))
           .child(v_flex().flex_1().min_w(0).gap(1)
-            .child(div().w_full().truncate().text_color(on ? t.foreground : t.muted).child(emoji ? w.name.slice(emoji.length).trimStart() : w.name))
+            .child(h_flex().w_full().min_w(0).gap(5).items_center()
+              .child(div().flex_1().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(emoji ? w.name.slice(emoji.length).trimStart() : w.name))
+              // In a narrow one only the tooltip has them: the name needs the room.
+              .when(!this.narrow, el => el.children(this.counts(g).map(text => div().flex_none().text_size(11.5).text_color(t.dim).child(text)))))
             .child(this.where({ w, g, cwd }, t))),
       );
   }
