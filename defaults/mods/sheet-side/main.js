@@ -1,6 +1,6 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, shared, spaces, theme, updates, window } from "herdr";
+import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
@@ -67,7 +67,10 @@ export default class SheetSide extends View {
       toggleSidebar);
     // The window buttons take this row's left side, so the search field sits under them.
     // pt(7): the row's middle meets the tab labels' (35 - 28/2), one line across the top.
-    if (narrow || (mac && !window()?.fullscreen)) return h_flex().size_full().pt(7).pr(8).items_center().justify_end().child(toggle);
+    const buttons = mac && !window()?.fullscreen;
+    // They keep their size, so a narrow sidebar at a small zoom has no room beside them.
+    const room = !buttons || (width - 34) * settings().zoom >= (layout()?.traffic_lights?.[0] ?? 12) + 64;
+    if (narrow || buttons) return h_flex().size_full().pt(7).pr(8).items_center().justify_end().when(room, el => el.child(toggle));
     return h_flex().size_full().pt(7).pl(10).pr(8).gap(3).items_center().child(this.search(t, mac, width)).child(toggle);
   }
 

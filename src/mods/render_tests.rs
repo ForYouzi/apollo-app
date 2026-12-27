@@ -902,6 +902,28 @@ fn tabs_leave_room_for_macos_traffic_lights(cx: &mut TestAppContext) {
     }
 }
 
+/// The macOS window buttons keep their size when the rest gets smaller.
+#[gpui::test]
+fn nothing_is_drawn_under_macos_window_buttons_at_a_small_zoom(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for (platform, fullscreen, zoom, inset, narrow_toggle) in [("macos", false, 1.0, "74", true), ("macos", false, 0.5, "154", false), ("macos", true, 0.5, "", true), ("linux", false, 0.5, "", true)] {
+        let mut values = fixture(true, json!({"part":"top"}), updates("current", "current"));
+        values.insert("window".into(), json!({"platform":platform,"titlebar":"none","fullscreen":fullscreen,"buttons":false}));
+        values.get_mut("settings").unwrap()["zoom"] = json!(zoom);
+        for (width, toggle) in [(268, true), (120, narrow_toggle)] {
+            values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(width);
+            let tree = describe_with_values(cx, &staged, "mods/sheet-side", values.clone(), None).unwrap();
+            assert_eq!(tree.contains("sheet-sidebar-toggle"), toggle, "{platform} {fullscreen} {zoom} {width}: {tree}");
+        }
+        values.get_mut("layout").unwrap()["traffic_lights"] = json!([16, 18]);
+        let tree = describe_with_values(cx, &staged, "mods/terminals-bar", values, None).unwrap();
+        let root = tree.lines().next().unwrap();
+        assert_eq!(root.contains(".pl["), !inset.is_empty(), "{root}");
+        assert!(root.contains(&format!(".pl[Number({inset}.0)]")) || inset.is_empty(), "{platform} {zoom}: {root}");
+    }
+}
+
 #[gpui::test]
 fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
