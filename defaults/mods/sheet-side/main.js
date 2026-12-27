@@ -121,6 +121,7 @@ export default class SheetSide extends View {
   spaceList(t, folded, mac, width) {
     const searchRow = mac && !folded && !window()?.fullscreen;
     const allSpaces = spaces();
+    this.spaces.narrow = width < 240;
     const spaceRows = this.spaces.rows(t, folded, allSpaces);
     const active = allSpaces.find(s => s.active)?.id;
     if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.folded !== folded) {

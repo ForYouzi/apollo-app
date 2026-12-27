@@ -599,10 +599,11 @@ test("space rows keep the full label and omit matching git details after an emoj
 test("the sidebar always says a space's folder and branch, main and matching names included", async () => {
   const side = (await readFile(new URL("../defaults/mods/sheet-side/spaces.js", import.meta.url), "utf8"))
     .replace(/^import .*;\n/gm, "").replace(/^export default /gm, "").replace(/^export /gm, "");
-  const labels: string[] = [], tips: string[] = [];
+  const labels: string[] = [], tips: string[] = [], heights: number[] = [];
   const element: any = new Proxy({}, { get: (_, method) => (...args: any[]) => {
     if (method === "when" && args[0]) args[1](element);
     if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
+    if (method === "h") heights.push(args[0]);
     if (method === "tooltip") tips.push(args[0]);
     return element;
   } });
@@ -611,7 +612,7 @@ test("the sidebar always says a space's folder and branch, main and matching nam
   const view = Object.create(Side.prototype);
   view.pressed = null;
   const row = (name: string, g: unknown, cwd: string, tree = false) => {
-    labels.length = tips.length = 0;
+    labels.length = tips.length = heights.length = 0;
     view.row({ w: { id: "s1", name, machine: null }, i: 0, g, tree, cwd }, new Proxy({}, { get: () => "#000000" }), "#000000", -1, []);
     return [...labels];
   };
@@ -620,6 +621,14 @@ test("the sidebar always says a space's folder and branch, main and matching nam
   expect(tips).toEqual(["storefront \u00b7 /code/storefront \u00b7 main"]);
   expect(row("Login", { ...g, top: "/trees/fix-login", branch: "fix-login", ahead: 2, behind: 1 }, "/trees/fix-login", true))
     .toEqual(["Login", "fix-login", "\u00b7", "fix-login", "\u21912", "\u21931"]);
+  expect(tips).toEqual(["Login \u00b7 /trees/fix-login \u00b7 fix-login \u21912 \u21931"]);
+  expect(heights[0]).toBe(44);
+  // Narrow: a line each, and no counts to push them out.
+  view.narrow = true;
+  expect(row("Login", { ...g, top: "/trees/fix-login", branch: "topic", ahead: 2, behind: 1 }, "/trees/fix-login", true)).toEqual(["Login", "fix-login", "topic"]);
+  expect(tips).toEqual(["Login \u00b7 /trees/fix-login \u00b7 topic \u21912 \u21931"]);
+  expect(heights[0]).toBe(62);
+  view.narrow = false;
   expect(row("notes", null, "/code/notes/")).toEqual(["notes", "notes"]);
   expect(row("~", null, "/Users/me")).toEqual(["~", "~"]);
   expect(folderName("/Users/me", null, "vps")).toBe("me");

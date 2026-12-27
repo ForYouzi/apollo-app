@@ -114,6 +114,7 @@ export class SpaceList {
     this.born = {};
     this.pressed = null;
     this.over = null;
+    this.narrow = false; // too narrow for a folder and a branch on one line
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
@@ -497,14 +498,21 @@ export class SpaceList {
         .children([badge(t, w.status)].filter(Boolean)));
   }
 
-  // Under the name: "herdr \u00b7 spike \u21912 \u21931". Both give way in a narrow sidebar, so neither is lost.
+  // Ahead and behind: "\u21912", "\u21931".
+  counts(g) {
+    return [g?.ahead > 0 && `\u2191${g.ahead}`, g?.behind > 0 && `\u2193${g.behind}`].filter(Boolean);
+  }
+
+  // Under the name: "herdr \u00b7 spike \u21912 \u21931". A narrow sidebar gives folder and branch a line
+  // each, and leaves the counts to the tooltip, so nothing pushes either out.
   where({ w, g, cwd }, t) {
+    const part = text => div().flex_initial().min_w(0).truncate().child(text);
+    const folder = part(folderName(cwd, g, w.machine));
+    if (this.narrow) return v_flex().w_full().min_w(0).text_size(11.5).text_color(t.dim).child(folder.w_full()).when(Boolean(g), el => el.child(part(g.branch).w_full()));
     return h_flex().w_full().min_w(0).gap(4).items_center().text_size(11.5).text_color(t.dim)
-      .child(div().flex_initial().min_w(0).truncate().child(folderName(cwd, g, w.machine)))
-      .when(Boolean(g), el => el.child(div().flex_none().child("\u00b7"))
-        .child(div().flex_initial().min_w(0).truncate().child(g.branch))
-        .when(g.ahead > 0, el => el.child(div().flex_none().child(`\u2191${g.ahead}`)))
-        .when(g.behind > 0, el => el.child(div().flex_none().child(`\u2193${g.behind}`))));
+      .child(folder)
+      .when(Boolean(g), el => el.child(div().flex_none().child("\u00b7")).child(part(g.branch))
+        .children(this.counts(g).map(text => div().flex_none().child(text))));
   }
 
   row({ w, i, g, tree, cwd }, t, fill, fromIndex, sp) {
@@ -515,7 +523,7 @@ export class SpaceList {
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(44)
+      .h(this.narrow && g ? 62 : 44)
       .mb(4)
       .flex_none()
       .justify_center()
@@ -553,7 +561,7 @@ export class SpaceList {
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
-      .tooltip([w.name, g?.top ?? cwd, g?.branch].filter(Boolean).join(" \u00b7 "))
+      .tooltip([w.name, g?.top ?? cwd, [g?.branch, ...this.counts(g)].filter(Boolean).join(" ")].filter(Boolean).join(" \u00b7 "))
       .child(
         h_flex()
           .gap(9)
