@@ -659,6 +659,18 @@ mod tests {
             // A picture keeps its own colors; a glyph takes the text color.
             let glyph = String::from_utf8_lossy(svg).contains("currentColor");
             assert!(!(glyph && e.tint == Some(false)), "{k} would be black in every theme");
+            // One in a single color has to stand out from its tile (the Terminals layout).
+            let svg = String::from_utf8_lossy(svg);
+            let mut colors: Vec<&str> = svg.split("fill=\"#").skip(1).filter_map(|s| s.get(..6)).collect();
+            colors.dedup();
+            if let ([color], Some(tile), Some(false)) = (&colors[..], e.tile.as_deref(), e.tint) {
+                let light = |hex: &str| {
+                    let part = |i: usize| (f32::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0).powf(2.2);
+                    0.2126 * part(0) + 0.7152 * part(2) + 0.0722 * part(4) + 0.05
+                };
+                let (a, b) = (light(color), light(tile.trim_start_matches('#')));
+                assert!(a.max(b) / a.min(b) >= 2.5, "{k}: {color} on {tile}");
+            }
         }
     }
 }

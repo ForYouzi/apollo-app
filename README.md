@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="assets/screenshots/hero.png">
-    <img src="assets/screenshots/hero.png" alt="Apollo with a storefront space open: colored tabs, a dev server beside a shell with git status and the project tree, and a sidebar that lists spaces and which agents work or need you" width="100%"/>
+    <img src="assets/screenshots/hero.png" alt="Apollo with a storefront space open: tabs, a dev server beside a shell with git status and the project tree, and a sidebar that lists spaces and which agents work or need you" width="100%"/>
   </a>
   <br/>
   <sub><b>One space per project.</b> Tabs and split panes inside; the sidebar keeps every space and agent one click away.</sub>

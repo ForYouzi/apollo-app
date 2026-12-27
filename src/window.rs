@@ -36,6 +36,13 @@ const HANDLE: f32 = 6.0;
 // The three native buttons plus their trailing breathing room (also used by the tabs mod).
 const TRAFFIC_LIGHT_WIDTH: f32 = 64.0;
 
+/// Where macOS draws its window buttons: they keep their size at every zoom, so their middle
+/// moves with the row they sit in.
+fn traffic_lights_at([x, y]: [f32; 2], zoom: f32) -> [f32; 2] {
+    const HALF: f32 = 7.0;
+    [x, ((y + HALF) * zoom - HALF).max(0.0)]
+}
+
 fn traffic_light_divider_inset(n: &Node, axis: Axis, index: usize, macos: bool, zoom: f32) -> f32 {
     if !macos || axis != Axis::Row || n.titlebar != Some(crate::layout::Titlebar::Layout) {
         return 0.0;
@@ -7308,6 +7315,19 @@ mod tests {
         record["reason"] = "killed".into();
         assert!(super::launch_failure(&record, "").is_none());
         assert!(super::launch_failure(&serde_json::Value::Null, "").is_none());
+    }
+
+    /// At every zoom the window buttons are inside the row, in line with its tabs.
+    #[test]
+    fn traffic_lights_stay_in_their_row_at_every_zoom() {
+        let layout: crate::layout::Node = serde_json::from_str(include_str!("../defaults/layouts/main.json")).unwrap();
+        let Some(crate::layout::Size::Px { px: row }) = layout.children()[0].children()[0].size else { panic!("the sidebar's top has a height") };
+        for zoom in [0.5, 0.7, 1.0, 1.5, 3.0] {
+            let [x, y] = super::traffic_lights_at(layout.traffic_lights.unwrap(), zoom);
+            assert_eq!(x, 12.0);
+            assert!(y >= 0.0 && y + 14.0 <= row * zoom + 0.01, "{zoom}: {y} in {}", row * zoom);
+            assert!((y + 7.0 - (row - 14.0) * zoom).abs() < 0.01, "{zoom}: off the tabs' middle");
+        }
     }
 
     #[gpui::test]
