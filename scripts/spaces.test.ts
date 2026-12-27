@@ -628,6 +628,8 @@ test("the sidebar always says a space's folder and branch, main and matching nam
   expect(row("Login", { ...g, top: "/trees/fix-login", branch: "topic", ahead: 2, behind: 1 }, "/trees/fix-login", true)).toEqual(["Login", "fix-login", "topic"]);
   expect(tips).toEqual(["Login \u00b7 /trees/fix-login \u00b7 topic \u21912 \u21931"]);
   expect(heights[0]).toBe(62);
+  row("Login", null, "/trees/fix-login");
+  expect(heights[0]).toBe(62);
   view.narrow = false;
   expect(row("notes", null, "/code/notes/")).toEqual(["notes", "notes"]);
   expect(row("~", null, "/Users/me")).toEqual(["~", "~"]);

@@ -523,7 +523,8 @@ export class SpaceList {
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(this.narrow && g ? 62 : 44)
+      // The same with or without git: a row that grew when git answers would push the active one out of view.
+      .h(this.narrow ? 62 : 44)
       .mb(4)
       .flex_none()
       .justify_center()
