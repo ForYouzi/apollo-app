@@ -617,19 +617,19 @@ test("the sidebar always says a space's folder and branch, main and matching nam
     return [...labels];
   };
   const g = { name: "storefront", top: "/code/storefront", branch: "main", ahead: 0, behind: 0 };
-  expect(row("storefront", g, "/code/storefront/src")).toEqual(["storefront", "storefront", "\u00b7", "main"]);
+  expect(row("storefront", g, "/code/storefront/src")).toEqual(["storefront", "storefront", "main"]);
   expect(tips).toEqual(["storefront \u00b7 /code/storefront \u00b7 main"]);
   expect(row("Login", { ...g, top: "/trees/fix-login", branch: "fix-login", ahead: 2, behind: 1 }, "/trees/fix-login", true))
-    .toEqual(["Login", "fix-login", "\u00b7", "fix-login", "\u21912", "\u21931"]);
+    .toEqual(["Login", "fix-login", "fix-login", "\u21912", "\u21931"]);
   expect(tips).toEqual(["Login \u00b7 /trees/fix-login \u00b7 fix-login \u21912 \u21931"]);
-  expect(heights[0]).toBe(44);
+  expect(heights[0]).toBe(46);
   // Narrow: a line each, and no counts to push them out.
   view.narrow = true;
   expect(row("Login", { ...g, top: "/trees/fix-login", branch: "topic", ahead: 2, behind: 1 }, "/trees/fix-login", true)).toEqual(["Login", "fix-login", "topic"]);
   expect(tips).toEqual(["Login \u00b7 /trees/fix-login \u00b7 topic \u21912 \u21931"]);
-  expect(heights[0]).toBe(62);
+  expect(heights[0]).toBe(64);
   row("Login", null, "/trees/fix-login");
-  expect(heights[0]).toBe(62);
+  expect(heights[0]).toBe(64);
   view.narrow = false;
   expect(row("notes", null, "/code/notes/")).toEqual(["notes", "notes"]);
   expect(row("~", null, "/Users/me")).toEqual(["~", "~"]);

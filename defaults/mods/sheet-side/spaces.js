@@ -503,34 +503,37 @@ export class SpaceList {
     return [g?.ahead > 0 && `\u2191${g.ahead}`, g?.behind > 0 && `\u2193${g.behind}`].filter(Boolean);
   }
 
-  // Under the name: "herdr \u00b7 spike \u21912 \u21931". A narrow sidebar gives folder and branch a line
+  // Under the name: folder and branch, each behind its icon. A narrow sidebar gives them a line
   // each, and leaves the counts to the tooltip, so nothing pushes either out.
   where({ w, g, cwd }, t) {
-    const part = text => div().flex_initial().min_w(0).truncate().child(text);
-    const folder = part(folderName(cwd, g, w.machine));
-    if (this.narrow) return v_flex().w_full().min_w(0).text_size(11.5).text_color(t.dim).child(folder.w_full()).when(Boolean(g), el => el.child(part(g.branch).w_full()));
-    return h_flex().w_full().min_w(0).gap(4).items_center().text_size(11.5).text_color(t.dim)
-      .child(folder)
-      .when(Boolean(g), el => el.child(div().flex_none().child("\u00b7")).child(part(g.branch))
-        .children(this.counts(g).map(text => div().flex_none().child(text))));
+    const part = (icon, text) => h_flex().flex_initial().min_w(0).gap(4).items_center()
+      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).flex_none()).child(div().min_w(0).truncate().child(text));
+    const parts = [part("folder", folderName(cwd, g, w.machine)), ...(g ? [part("branch", g.branch)] : [])];
+    const line = (this.narrow ? v_flex() : h_flex().gap(10).items_center()).w_full().min_w(0).text_size(11.5).text_color(t.dim);
+    return line.children(parts).when(!this.narrow, el => el.children(this.counts(g).map(text => div().flex_none().child(text))));
   }
 
+  // A card like an agent's, with the space's color down its edge. A worktree's is set in under its checkout.
   row({ w, i, g, tree, cwd }, t, fill, fromIndex, sp) {
     const on = w.active;
-    const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
+    const emoji = letters && EMOJI.exec(w.name)?.[0];
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
-      .px(8)
+      .when(Boolean(tree), el => el.ml(this.narrow ? 8 : 16))
+      .pl(15)
+      .pr(8)
       // The same with or without git: a row that grew when git answers would push the active one out of view.
-      .h(this.narrow ? 62 : 44)
-      .mb(4)
+      .h(this.narrow ? 64 : 46)
+      .mb(5)
       .flex_none()
       .justify_center()
-      .rounded(7)
-      .when(on, (el) => el.bg(t.selected))
+      .rounded(9)
+      .overflow_hidden()
+      .bg(on ? t.selected : t.raised)
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .child(div().absolute().left(0).top(0).bottom(0).w(4).rounded_l(9).bg(fill).opacity(on ? 1 : 0.6))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
@@ -567,12 +570,9 @@ export class SpaceList {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
-          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
-            .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(v_flex().flex_1().min_w(0)
-            .child(div().w_full().truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+          .when(letters, el => el.child(letterMark(w.name, fill, 22, 12)))
+          .child(v_flex().flex_1().min_w(0).gap(1)
+            .child(div().w_full().truncate().text_color(on ? t.foreground : t.muted).child(emoji ? w.name.slice(emoji.length).trimStart() : w.name))
             .child(this.where({ w, g, cwd }, t))),
       );
   }
