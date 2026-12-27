@@ -595,3 +595,36 @@ test("space rows keep the full label and omit matching git details after an emoj
   expect(rowLabels("✌🏻 topic")).toEqual(["✌🏻", "✌🏻 topic", "herdr-app", "↑2"]);
   expect(rowLabels("🐼 topic", "└─")).toEqual(["🐼 topic", "↑2"]);
 });
+
+test("the sidebar always says a space's folder and branch, main and matching names included", async () => {
+  const side = (await readFile(new URL("../defaults/mods/sheet-side/spaces.js", import.meta.url), "utf8"))
+    .replace(/^import .*;\n/gm, "").replace(/^export default /gm, "").replace(/^export /gm, "");
+  const labels: string[] = [], tips: string[] = [];
+  const element: any = new Proxy({}, { get: (_, method) => (...args: any[]) => {
+    if (method === "when" && args[0]) args[1](element);
+    if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
+    if (method === "tooltip") tips.push(args[0]);
+    return element;
+  } });
+  const [Side, folderName] = new Function("v_flex", "h_flex", "div", "svg", "home", "layoutOptions", `${side}; return [${/class (\w+)/.exec(side)![1]}, folderName];`)(
+    ...Array(4).fill(() => element), () => "/Users/me", () => ({}));
+  const view = Object.create(Side.prototype);
+  view.pressed = null;
+  const row = (name: string, g: unknown, cwd: string, tree = false) => {
+    labels.length = tips.length = 0;
+    view.row({ w: { id: "s1", name, machine: null }, i: 0, g, tree, cwd }, new Proxy({}, { get: () => "#000000" }), "#000000", -1, []);
+    return [...labels];
+  };
+  const g = { name: "storefront", top: "/code/storefront", branch: "main", ahead: 0, behind: 0 };
+  expect(row("storefront", g, "/code/storefront/src")).toEqual(["storefront", "storefront", "\u00b7", "main"]);
+  expect(tips).toEqual(["storefront \u00b7 /code/storefront \u00b7 main"]);
+  expect(row("Login", { ...g, top: "/trees/fix-login", branch: "fix-login", ahead: 2, behind: 1 }, "/trees/fix-login", true))
+    .toEqual(["Login", "fix-login", "\u00b7", "fix-login", "\u21912", "\u21931"]);
+  expect(row("notes", null, "/code/notes/")).toEqual(["notes", "notes"]);
+  expect(row("~", null, "/Users/me")).toEqual(["~", "~"]);
+  expect(folderName("/Users/me", null, "vps")).toBe("me");
+  expect(folderName("C:\\Users\\me\\shop", null, null)).toBe("shop");
+  expect(folderName("C:\\x", { top: "C:/Users/me/shop" }, null)).toBe("shop");
+  expect(folderName("/odd/a\\b", null, null)).toBe("a\\b");
+  expect(folderName("/", null, null)).toBe("/");
+});

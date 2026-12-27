@@ -1,12 +1,12 @@
 // Workspace spaces adapted from Herdr's shipped spaces mod. Worktrees sit under their checkout,
-// grouped by machine when more than one is known. After a space's name, the repo
-// its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
+// grouped by machine when more than one is known. Under a space's name, where its
+// first terminal is now: folder, branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { badge } from "./agents.js";
-import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -31,10 +31,14 @@ function spaceLocations(sp, ps) {
   });
   return { spaceByTab, locations };
 }
-// A space's name and its git tail never shrink below this, so a short one ("api")
-// stays readable instead of turning into an ellipsis next to a long branch.
-const SIDE_MIN = 48;
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
+// The folder a space shows: its checkout, else the folder it's in. Windows paths may use either slash;
+// elsewhere a backslash is part of a name.
+const slashes = (path) => /^([a-z]:[\\/]|\\\\)/i.test(path) ? path.replace(/\\/g, "/") : path;
+export function folderName(cwd, g, machine) {
+  const path = slashes(g?.top ?? cwd ?? "");
+  return !machine && path === slashes(home()) ? "~" : base(path) || path;
+}
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
 // name, or the folder holding a hidden bare repo (<project>/.bare).
 const repoName = (common) => {
@@ -307,7 +311,7 @@ export class SpaceList {
       );
       const name = repoName(repo);
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
+      const info = { name, top, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
       this.git[key] = info;
       if (!on) this.watch(repo, cx);
     } catch {
@@ -356,7 +360,7 @@ export class SpaceList {
       const key = locations[i].key;
       if (!this.shown.has(w.id) && (key in this.git || now - (this.born[w.id] ??= now) > 1500))
         this.shown.add(w.id);
-      return { w, i, g: this.git[key] ?? null };
+      return { w, i, g: this.git[key] ?? null, cwd: locations[i].cwd };
     });
     const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const nested = (r) => r.g?.linked && mains.has(r.g.repo);
@@ -480,35 +484,6 @@ export class SpaceList {
     });
   }
 
-  // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
-  // branch goes when the name already says it (a worktree is named after its branch),
-  // and master/main go: nearly every space is on one. When the row is full, it
-  // and the name both start from their text's width and give way in proportion.
-  gitTail(g, tree, name, t) {
-    const raw = g.branch ?? "detached";
-    const fullName = name.toLowerCase();
-    const emoji = EMOJI.exec(name)?.[0];
-    const label = emoji ? name.slice(emoji.length).trim().toLowerCase() : fullName;
-    const same = (a) => {
-      const text = a.toLowerCase();
-      return text === fullName || text === label;
-    };
-    const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-    const repo = tree || same(g.name) ? "" : g.name;
-    const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
-    return h_flex()
-      .flex_auto()
-      .min_w(where ? SIDE_MIN : 0)
-      .gap(5)
-      .justify_end()
-      .items_center()
-      .text_size(11.5)
-      .text_color(t.dim)
-      .when(Boolean(where), (el) => el.child(div().min_w(0).max_w(110).truncate().tooltip(where).child(where)))
-      .when(g.ahead > 0, (el) => el.child(div().flex_none().child(`\u2191${g.ahead}`)))
-      .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
-  }
-
   // Folded: the space's letter in its color, with a dot for how its agents are doing.
   tile({ w, tree }, t, fill) {
     const size = tree ? 24 : 30, emoji = EMOJI.exec(w.name)?.[0];
@@ -522,7 +497,17 @@ export class SpaceList {
         .children([badge(t, w.status)].filter(Boolean)));
   }
 
-  row({ w, i, g, tree }, t, fill, fromIndex, sp) {
+  // Under the name: "herdr \u00b7 spike \u21912 \u21931". Both give way in a narrow sidebar, so neither is lost.
+  where({ w, g, cwd }, t) {
+    return h_flex().w_full().min_w(0).gap(4).items_center().text_size(11.5).text_color(t.dim)
+      .child(div().flex_initial().min_w(0).truncate().child(folderName(cwd, g, w.machine)))
+      .when(Boolean(g), el => el.child(div().flex_none().child("\u00b7"))
+        .child(div().flex_initial().min_w(0).truncate().child(g.branch))
+        .when(g.ahead > 0, el => el.child(div().flex_none().child(`\u2191${g.ahead}`)))
+        .when(g.behind > 0, el => el.child(div().flex_none().child(`\u2193${g.behind}`))));
+  }
+
+  row({ w, i, g, tree, cwd }, t, fill, fromIndex, sp) {
     const on = w.active;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
@@ -530,7 +515,8 @@ export class SpaceList {
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(tree ? 28 : 30)
+      .h(44)
+      .mb(4)
       .flex_none()
       .justify_center()
       .rounded(7)
@@ -567,7 +553,7 @@ export class SpaceList {
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
-      .tooltip(w.name)
+      .tooltip([w.name, g?.top ?? cwd, g?.branch].filter(Boolean).join(" \u00b7 "))
       .child(
         h_flex()
           .gap(9)
@@ -576,8 +562,9 @@ export class SpaceList {
           .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
           .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().w_full().truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+            .child(this.where({ w, g, cwd }, t))),
       );
   }
 

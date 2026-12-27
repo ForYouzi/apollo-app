@@ -918,6 +918,8 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
             let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
             assert!(tree.contains(always), "{platform} {px} {part}: {tree}");
             for text in full { assert_eq!(tree.contains(text), !folded, "{platform} {px} {part}, {text}: {tree}"); }
+            // A space says its folder at any width it is open.
+            if part == "spaces" { assert_eq!(tree.contains("text \"project\""), !folded, "{platform} {px}: {tree}"); }
             // What the headings and the bottom row hold stays one click away.
             if folded && part == "agents" { for id in ["sheet-new-space", "sheet-machines"] { assert!(tree.contains(id), "{id}: {tree}"); } }
         }
