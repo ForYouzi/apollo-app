@@ -1243,11 +1243,15 @@ impl AppWindow {
 
     /// Makes `name` the shown layout (its file, or its default if missing or
     /// broken), with the person's clicks on it.
-    /// A copy of the default layout from 0.2.1 or 0.2.2 keeps the sidebar too wide for its icons.
+    /// Copies of the default layout made with 0.2.1 or 0.2.2 have a sidebar that can't get as
+    /// narrow as its icons. Only for Apollo's own sidebar, which never rests below 120 unless folded.
     fn let_sidebar_fold(n: &mut Node) {
-        if n.cloned_from.as_ref().is_some_and(|c| matches!(c.version.as_str(), "0.2.1" | "0.2.2"))
-            && let Some(sidebar) = n.find_mut("sidebar")
+        fn shipped(n: &Node) -> bool {
+            matches!(&n.kind, Kind::Block { content: Content::Mod { name, .. }, .. } if name == "sheet-side") || n.children().iter().any(shipped)
+        }
+        if let Some(sidebar) = n.find_mut("sidebar")
             && sidebar.min == Some(120.0)
+            && shipped(sidebar)
         {
             sidebar.min = Some(56.0);
         }
@@ -7334,8 +7338,15 @@ mod tests {
 
     #[test]
     fn a_copy_of_the_default_layout_can_fold_its_sidebar() {
-        for (version, min, now) in [("0.2.2", 120.0, 56.0), ("0.2.1", 120.0, 56.0), ("0.2.2", 200.0, 200.0), ("0.2.3", 120.0, 120.0)] {
-            let mut copy = serde_json::from_str::<serde_json::Value>(include_str!("../defaults/layouts/main.json")).unwrap();
+        let shipped = include_str!("../defaults/layouts/main.json");
+        // A copy of a copy is from this version, and a layout with a sidebar of its own keeps its limit.
+        for (text, version, min, now) in [
+            (shipped.to_owned(), "0.2.2", 120.0, 56.0),
+            (shipped.to_owned(), env!("CARGO_PKG_VERSION"), 120.0, 56.0),
+            (shipped.to_owned(), "0.2.2", 200.0, 200.0),
+            (shipped.replace("\"sheet-side\"", "\"my-side\""), "0.2.2", 120.0, 120.0),
+        ] {
+            let mut copy = serde_json::from_str::<serde_json::Value>(&text).unwrap();
             copy["cloned_from"] = serde_json::json!({ "name": "main", "version": version });
             copy["children"][0]["min"] = serde_json::json!(min);
             let mut copy: crate::layout::Node = serde_json::from_value(copy).unwrap();
