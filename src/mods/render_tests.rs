@@ -915,6 +915,10 @@ fn nothing_is_drawn_under_macos_window_buttons_at_a_small_zoom(cx: &mut TestAppC
             values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(width);
             let tree = describe_with_values(cx, &staged, "mods/sheet-side", values.clone(), None).unwrap();
             assert_eq!(tree.contains("sheet-sidebar-toggle"), toggle, "{platform} {fullscreen} {zoom} {width}: {tree}");
+            // Always in one of the two rows, and never in both.
+            let tabs = describe_with_values(cx, &staged, "mods/sheet-tabs", values.clone(), None).unwrap();
+            assert_eq!(tabs.contains("restore-sidebar"), !toggle, "{platform} {fullscreen} {zoom} {width}: {tabs}");
+            assert_eq!(tabs.contains("Fold sidebar"), !toggle, "{tabs}");
         }
         values.get_mut("layout").unwrap()["traffic_lights"] = json!([16, 18]);
         let tree = describe_with_values(cx, &staged, "mods/terminals-bar", values, None).unwrap();
