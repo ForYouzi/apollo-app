@@ -42,7 +42,8 @@
     <td width="50%"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings showing layout and theme choices" width="100%"/></a><br/><sub><b>Layouts and themes</b> — pick a layout; each keeps its own light and dark theme.</sub></td>
   </tr>
   <tr>
-    <td colspan="2" align="center"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel with the project's folders beside a terminal" width="50%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
+    <td width="50%"><a href="assets/screenshots/folded.png"><img src="assets/screenshots/folded.png" alt="The sidebar folded to a strip: a letter for each space and an icon for each agent, with a dot on those that work or need you" width="100%"/></a><br/><sub><b>Folded sidebar</b> — one click leaves only icons, and a dot shows who needs you.</sub></td>
+    <td width="50%"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel with the project's folders beside a terminal" width="100%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
   </tr>
 </table>
 

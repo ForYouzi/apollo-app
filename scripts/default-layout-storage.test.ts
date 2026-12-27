@@ -217,14 +217,14 @@ test("the sidebar folds to icons, comes back to its width, and takes over an old
   const between = open(80, { [width]: 339 });
   between.toggleSidebar(); between.toggleSidebar();
   expect([between.sidebar.size.px, between.store[width]]).toEqual([339, 339]);
-  expect([56, 57, 87, 88, 119, 120, 339].map(wide.snapped)).toEqual([null, 56, 56, 120, 120, null, null]);
+  expect([56, 57, 87, 88, 119, 120, 339].map(wide.snapped)).toEqual([null, 120, 120, 120, 120, null, null]);
   const hides = open(268, {}, "hide");
   hides.toggleSidebar();
   expect([hides.sidebar.hidden, hides.sidebar.size.px]).toEqual([true, 268]);
 });
 
-test("a drag that folds the sidebar keeps the width it had, and never folds it again by itself", async () => {
-  const h = await harness({ rememberWidth: (width: number) => h.data.set("kept", String(width)), snapped: (width: number) => width < 88 ? 56 : null, resizeSidebar: (px: number) => h.actions.push(["resize", px]) });
+test("a width between the two views is replaced once, and never kept for unfolding", async () => {
+  const h = await harness({ rememberWidth: (width: number) => h.data.set("kept", String(width)), snapped: (width: number) => width < 120 ? 120 : null, resizeSidebar: (px: number) => h.actions.push(["resize", px]) });
   const tabs = h.tabs();
   tabs.settleSidebar(339, h.cx);
   h.expire(350);
@@ -232,7 +232,7 @@ test("a drag that folds the sidebar keeps the width it had, and never folds it a
   tabs.settleSidebar(200, h.cx);
   tabs.settleSidebar(80, h.cx);
   h.expire(350);
-  expect([h.data.get("kept"), h.actions.at(-1)]).toEqual(["339", ["resize", 56]]);
+  expect([h.data.get("kept"), h.actions.at(-1)]).toEqual(["339", ["resize", 120]]);
   tabs.settleSidebar(80, h.cx);
   h.expire(350);
   expect(h.actions.length).toBe(1);

@@ -1243,17 +1243,18 @@ impl AppWindow {
 
     /// Makes `name` the shown layout (its file, or its default if missing or
     /// broken), with the person's clicks on it.
-    /// Copies of the default layout made with 0.2.1 or 0.2.2 have a sidebar that can't get as
-    /// narrow as its icons. Only for Apollo's own sidebar, which never rests below 120 unless folded.
+    /// Copies of the default layout made before 0.2.3 don't say how narrow their sidebar folds, and those
+    /// from 0.2.0 let a drag fold it. Only for Apollo's own sidebar.
     fn let_sidebar_fold(n: &mut Node) {
         fn shipped(n: &Node) -> bool {
             matches!(&n.kind, Kind::Block { content: Content::Mod { name, .. }, .. } if name == "sheet-side") || n.children().iter().any(shipped)
         }
         if let Some(sidebar) = n.find_mut("sidebar")
-            && sidebar.min == Some(120.0)
+            && sidebar.fold.is_none()
             && shipped(sidebar)
         {
-            sidebar.min = Some(56.0);
+            sidebar.fold = Some(56.0);
+            sidebar.min = Some(sidebar.min.unwrap_or(0.0).max(120.0));
         }
     }
 
@@ -5665,15 +5666,16 @@ impl AppWindow {
         (!bound).then_some((a, b, resize))
     }
 
-    fn drag_to(&mut self, pos: Point<Pixels>) {
-        let Some(d) = &self.drag else { return };
+    /// Whether it pulled a folded side open.
+    fn drag_to(&mut self, pos: Point<Pixels>) -> bool {
+        let Some(d) = &self.drag else { return false };
         let (container, index, axis) = (d.container.clone(), d.index, d.axis);
         let node = self.shown_chrome().find(&container)
             .or_else(|| self.model.tabs().find_map(|tab| tab.root.find(&container)));
-        let Some(node) = node else { return };
-        let Some((a, b, resize)) = self.resizable_divider(node, index) else { return };
+        let Some(node) = node else { return false };
+        let Some((a, b, resize)) = self.resizable_divider(node, index) else { return false };
         let bounds = self.bounds.borrow();
-        let (Some(ba), Some(bb)) = (bounds.get(&a.id).copied(), bounds.get(&b.id).copied()) else { return };
+        let (Some(ba), Some(bb)) = (bounds.get(&a.id).copied(), bounds.get(&b.id).copied()) else { return false };
         drop(bounds);
         let (start, p) = match axis {
             Axis::Row => (f32::from(ba.left()), f32::from(pos.x)),
@@ -5688,8 +5690,19 @@ impl AppWindow {
         let (la, lb, start, p) = (la / zoom, lb / zoom, start / zoom, p / zoom);
         let total = la + lb;
         // Squeezed and zero-size siblings cannot both keep the drag minimum.
-        if total <= 48.0 { return; }
+        if total <= 48.0 { return false; }
+        // A folded side stays folded until the pointer pulls it wider than the handle's own reach.
+        let folded = match resize {
+            DividerResize::Before => a.folded().map(|fold| (fold, p - start)),
+            DividerResize::After => b.folded().map(|fold| (fold, total - (p - start))),
+            DividerResize::Both => None,
+        };
+        if folded.is_some_and(|(fold, wanted)| wanted <= fold + HANDLE) { return false; }
         let mut new_a = (p - start).clamp(24.0, total - 24.0);
+        // A side that can fold keeps its `min` on either side of the divider: a drag must not reach the fold.
+        if matches!(resize, DividerResize::After) && b.fold.is_some() && let Some(min) = b.min {
+            new_a = new_a.min(total - min);
+        }
         if let Some(min) = a.min {
             new_a = new_a.max(min);
         }
@@ -5729,6 +5742,7 @@ impl AppWindow {
         } else if let Some(parent) = self.find_node_mut(&container) {
             resize(parent);
         }
+        folded.is_some()
     }
 
     fn render_overlays(&self, viewport: Size<Pixels>, rendered_dividers: &mut HashSet<(String, usize)>, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -6342,7 +6356,7 @@ fn sized(slot: Div, n: &Node, axis: Axis, total_weight: f32) -> Div {
             slot = if row { slot.h_full() } else { slot.w_full() };
         }
     }
-    if let Some(min) = n.min {
+    if let Some(min) = n.smallest() {
         slot = if row { slot.min_w(settings::z(min)) } else { slot.min_h(settings::z(min)) };
     }
     if let Some(max) = n.max {
@@ -6642,7 +6656,10 @@ impl Render for AppWindow {
                     this.finish_divider_drag(window, cx);
                     return;
                 }
-                this.drag_to(ev.position);
+                // Mods see sizes when the drag ends, but one that opens shows its open view at once.
+                if this.drag_to(ev.position) {
+                    this.publish(cx);
+                }
                 cx.notify();
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
@@ -7341,17 +7358,19 @@ mod tests {
         let shipped = include_str!("../defaults/layouts/main.json");
         // A copy of a copy is from this version, and a layout with a sidebar of its own keeps its limit.
         for (text, version, min, now) in [
-            (shipped.to_owned(), "0.2.2", 120.0, 56.0),
-            (shipped.to_owned(), env!("CARGO_PKG_VERSION"), 120.0, 56.0),
-            (shipped.to_owned(), "0.2.2", 200.0, 200.0),
-            (shipped.replace("\"sheet-side\"", "\"my-side\""), "0.2.2", 120.0, 120.0),
+            (shipped.to_owned(), "0.2.0", 44.0, (Some(56.0), 120.0)),
+            (shipped.to_owned(), "0.2.2", 120.0, (Some(56.0), 120.0)),
+            (shipped.to_owned(), env!("CARGO_PKG_VERSION"), 120.0, (Some(56.0), 120.0)),
+            (shipped.to_owned(), "0.2.2", 200.0, (Some(56.0), 200.0)),
+            (shipped.replace("\"sheet-side\"", "\"my-side\""), "0.2.2", 44.0, (None, 44.0)),
         ] {
             let mut copy = serde_json::from_str::<serde_json::Value>(&text).unwrap();
             copy["cloned_from"] = serde_json::json!({ "name": "main", "version": version });
             copy["children"][0]["min"] = serde_json::json!(min);
+            copy["children"][0].as_object_mut().unwrap().remove("fold");
             let mut copy: crate::layout::Node = serde_json::from_value(copy).unwrap();
             super::AppWindow::let_sidebar_fold(&mut copy);
-            assert_eq!(copy.children()[0].min, Some(now), "{version} {min}");
+            assert_eq!((copy.children()[0].fold, copy.children()[0].min.unwrap()), now, "{version} {min}");
         }
     }
 

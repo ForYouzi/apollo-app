@@ -138,8 +138,7 @@ export default class Tabs extends View {
     this.showPanel(value, cx);
   }
 
-  // Once a drag of the sidebar's edge rests, its width is kept for unfolding. Between the two
-  // views it goes to the nearer one.
+  // Once a drag of the sidebar's edge rests, its width is kept for unfolding.
   settleSidebar(width, cx) {
     if (width === this.sidebarWidth) return;
     this.sidebarWidth = width;

@@ -2,7 +2,8 @@ import { layout, layoutOptions, run, setShared, shared } from "herdr";
 
 export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;
-// Folded, the sidebar is this wide and shows icons. At any other width it shows everything.
+// Folded, the sidebar is this wide (the layout's `fold`) and shows icons. Only the button folds it: a drag
+// stops at the narrowest open width (its `min`), and pulling the folded one wider opens it.
 const FOLDED_WIDTH = 56, NARROWEST = 120;
 const unfolded = width => typeof width === "number" && width >= NARROWEST;
 export const sidebarMode = () => layoutOptions().sidebar_button === "hide" ? "hide" : "rail";
@@ -23,8 +24,8 @@ const MARGIN = { id: "sheet-left-margin" };
 export const hideSidebar = () => { run("layout.hide", SIDEBAR); run("layout.show", MARGIN); };
 export const showSidebar = () => { run("layout.show", SIDEBAR); run("layout.hide", MARGIN); };
 
-// Where a drag may not stop: too wide for icons, too narrow for the rest. Gives the width to go to.
-export const snapped = width => width > FOLDED_WIDTH && width < NARROWEST ? width < (FOLDED_WIDTH + NARROWEST) / 2 ? FOLDED_WIDTH : NARROWEST : null;
+// A width saved by an earlier version can be too wide for icons and too narrow for the rest. Gives the one to go to.
+export const snapped = width => width > FOLDED_WIDTH && width < NARROWEST ? NARROWEST : null;
 export const resizeSidebar = resize;
 
 // Earlier versions folded to 44 or 76 pixels, or kept the width and only remembered the fold.

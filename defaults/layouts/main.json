@@ -267,7 +267,8 @@
       "size": {
         "px": 268
       },
-      "min": 56,
+      "min": 120,
+      "fold": 56,
       "max": 480,
       "resizable": false,
       "children": [

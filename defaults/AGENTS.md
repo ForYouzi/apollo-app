@@ -308,7 +308,9 @@ A layout is a tree of nodes. Four types:
 
 Properties any node can have:
 - `id` (unique; commands use it), `size`: `{ "px": 240 }` or `{ "weight": 2 }`
-  (shares of what fixed siblings leave), `min` / `max` (px), `hidden`.
+  (shares of what fixed siblings leave), `min` / `max` (px), `hidden`. `fold` (px, below `min`): a
+  second, narrower size that only `layout.resize` gives; dragging can't reach it, and dragging
+  from it goes to `min` or wider.
 - Paint: `background` (a color; `{ "gradient": ["#2a6cbd", "#0b2a57"], "angle": 165 }`;
   or `{ "image": "backgrounds/sky.jpg", "fit": "cover" | "contain" }`, a path in
   the home folder), `border` (`{ "width": 1, "color": "border" }`), `radius`,
@@ -687,8 +689,8 @@ Sidebar on the right: swap the two children of `root`. No sidebar: set
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
 `sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
-everything: each space and each agent as a two-line card, the space's with its folder and Git branch. A drag that rests between 56 and 120 goes to the
-nearer one. On macOS,
+everything: each space and each agent as a two-line card, the space's with its folder and Git branch.
+Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made

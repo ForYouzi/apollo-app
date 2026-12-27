@@ -292,6 +292,56 @@ fn squeezed_layout_drag(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn only_a_command_folds_a_side_and_a_drag_opens_it() {
+    in_own_process("fold_by_command_only");
+}
+
+#[gpui::test]
+fn fold_by_command_only(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, VisualTestContext, point, px, size};
+    use serde_json::json;
+    if !running_alone("fold_by_command_only") { return; }
+
+    let side = json!({"id":"side","type":"block","size":{"px":268},"min":120,"fold":56,"max":480,"content":{"mod":"fold-probe"}});
+    let main = json!({"id":"main","type":"block","content":{"mod":"fold-probe"}});
+    // The sidebar on the left, then on the right.
+    let layout = |left: bool| json!({"id":"root","type":"row","titlebar":"none","children": if left { [side.clone(), main.clone()] } else { [main.clone(), side.clone()] }});
+    let (view, cx) = open_window(cx, "fold-probe", "export default () => null;", layout(true));
+    cx.simulate_resize(size(px(900.0), px(300.0)));
+    let drawn = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |this, _| (this.chrome.find("side").unwrap().size, f32::from(this.bounds.borrow()["side"].size.width)))
+    };
+    let at = |width: f32| (Some(super::Span::Px { px: width }), width);
+    for left in [true, false] {
+        view.update(cx, |this, cx| { this.chrome = serde_json::from_value(layout(left)).unwrap(); cx.notify(); });
+        assert_eq!(drawn(cx), at(268.0));
+        // Drags the divider so that the sidebar gets this much wider, in steps, looking after each.
+        let drag = |cx: &mut VisualTestContext, steps: &[(f32, f32)]| {
+            let edge = view.read_with(cx, |this, _| { let b = this.bounds.borrow()["side"]; if left { b.right() } else { b.left() } });
+            let spot = |by: f32| point(edge + px(if left { by } else { -by }), px(90.0));
+            cx.simulate_mouse_down(spot(0.0), MouseButton::Left, Modifiers::default());
+            for (by, width) in steps {
+                cx.simulate_mouse_move(spot(*by), MouseButton::Left, Modifiers::default());
+                assert_eq!(drawn(cx), at(*width), "left {left}, by {by}");
+            }
+            cx.simulate_mouse_up(spot(steps.last().unwrap().0), MouseButton::Left, Modifiers::default());
+        };
+        // However far it goes, a drag stops at `min`.
+        drag(cx, &[(-100.0, 168.0), (-160.0, 120.0), (-212.0, 120.0), (-260.0, 120.0)]);
+        // The command folds it, and there it can't get narrower.
+        view.update_in(cx, |this, window, cx| { this.dispatch("layout.resize", &json!({"id":"side","px":56}), false, window, cx); cx.notify(); });
+        assert_eq!(drawn(cx), at(56.0));
+        drag(cx, &[(2.0, 56.0), (-40.0, 56.0)]);
+        // Wider opens it at once, and back stops at `min` again.
+        drag(cx, &[(12.0, 120.0), (100.0, 156.0), (-20.0, 120.0)]);
+        // Older saved widths under the fold are drawn at the fold.
+        view.update_in(cx, |this, window, cx| { this.dispatch("layout.resize", &json!({"id":"side","px":44}), false, window, cx); cx.notify(); });
+        assert_eq!(drawn(cx), (Some(super::Span::Px { px: 44.0 }), 56.0));
+    }
+}
+
+#[test]
 fn divider_drags_respect_only_the_sizes_they_write() {
     in_own_process("divider_option_sizes");
 }
