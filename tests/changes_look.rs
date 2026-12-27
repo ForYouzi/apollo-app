@@ -182,7 +182,12 @@ mod look {
             at.elapsed()
         }
         fn settle(&mut self) {
-            for _ in 0..60 { self.cx.advance_clock(Duration::from_millis(25)); self.cx.run_until_parked(); self.draw(); }
+            for _ in 0..60 {
+                self.cx.advance_clock(Duration::from_millis(25));
+                self.cx.run_until_parked();
+                self.cx.update_window(self.window, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+                self.draw();
+            }
         }
         fn send(&mut self, event: impl InputEvent) {
             let input = event.to_platform_input();
@@ -255,10 +260,22 @@ mod look {
         }
         /// What the page says outside its scroll.
         fn says(&mut self, texts: &[&str]) {
-            let root = self.root.clone();
-            let tree = self.cx.update(|cx| { let view: Entity<herdr_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap(); view.read(cx).snapshot().unwrap().debug_tree() });
+            let tree = self.tree();
             for text in texts { assert!(tree.contains(text), "{text}: {tree}"); }
         }
+        fn tree(&mut self) -> String {
+            let root = self.root.clone();
+            self.cx.update(|cx| { let view: Entity<herdr_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap(); view.read(cx).snapshot().unwrap().debug_tree() })
+        }
+        /// The left/right bar has its place under the code.
+        fn has_bar(&mut self) -> bool { self.tree().contains(".pb[Number(14.0)]") }
+        /// The code between two points of a row: what a drag there selects.
+        fn code(&mut self, y: f32, from: f32, to: f32) -> String {
+            self.press(from, y, Some((to, y)));
+            self.cx.update_window(self.window, |_, window, cx| gpui_base::TextSelection::selected_text(window, cx)).unwrap()
+        }
+        /// The start of one row's code in each half.
+        fn halves(&mut self, y: f32) -> [String; 2] { [283., 814.].map(|x| self.code(y, x, x + 110.)) }
         fn review(&self) -> Value { self.host.shared.borrow().iter().find(|(key, _)| key.starts_with("changes.review")).map(|(_, v)| v.clone()).unwrap_or(Value::Null) }
     }
 
@@ -433,12 +450,19 @@ mod look {
         assert_eq!(panel.host.shared.borrow().get("changes.split"), Some(&json!(true)));
         panel.picture("split");
         // Unwrapped, both sides move sideways together, and its button is there too.
+        assert!(!panel.has_bar(), "wrapped lines need none");
         panel.keys("w");
         panel.says(&["\"Wrap\""]);
+        assert!(panel.has_bar(), "a line is wider than its half");
         panel.picture("split-unwrapped");
+        let still = panel.halves(188.); // An unchanged line, the same on both sides.
+        assert_eq!(still, ["export functio"; 2].map(String::from));
         panel.send(ScrollWheelEvent { position: point(px(700.), px(300.)), delta: ScrollDelta::Pixels(point(px(-160.), px(0.))), ..Default::default() });
         panel.settle();
         panel.picture("split-sideways");
+        let moved = panel.halves(188.);
+        assert!(moved[0].len() > 5 && moved[0] != still[0], "the code moved: {moved:?}");
+        assert_eq!(moved[0], moved[1], "and by the same on both sides");
         panel.keys("w s");
         assert_eq!(panel.host.shared.borrow().get("changes.split"), Some(&json!(false)));
         // The agent answers: what it did since is there by itself.
@@ -452,6 +476,32 @@ mod look {
         panel.tell("open");
         panel.picture("new-committed");
         panel.says(&["New since", "0/1 viewed", "Whole branch"]);
+
+        // Lines that fit have no bar, and one of wide characters is as wide as it is drawn. Find goes to the end of it.
+        let short = dir.join("short");
+        write(&short, "a.txt", "one\n");
+        git(&short, &["init", "-q"]);
+        git(&short, &["add", "-A"]);
+        git(&short, &["commit", "-qm", "start"]);
+        for (text, bar) in [("two words\n".to_owned(), false), (format!("{}end\n", "字".repeat(6000)), true)] {
+            write(&short, "a.txt", &text);
+            let mut panel = Panel::open(&short, false, json!({"wide": true}), 1300., 800.);
+            panel.press(700., 300., None);
+            if bar { panel.keys("escape"); } // The click was on the wrapped line: no comment.
+            panel.keys("w");
+            for split in [false, true] {
+                if split { panel.keys("s"); }
+                assert_eq!(panel.has_bar(), bar, "{bar} {split}");
+                if !bar { continue; }
+                panel.picture(&format!("find-far-{split}"));
+                panel.keys("/ e n d enter");
+                panel.settle();
+                panel.picture(&format!("found-far-{split}"));
+                let found = panel.code(if split { 149. } else { 168. }, 1235., 1296.); // Its row: beside the old one, or under it.
+                assert!(found.starts_with('字') && found.ends_with("end"), "Find shows what it found: {found:?}");
+                panel.keys("escape");
+            }
+        }
 
         // A long diff: every line changed, half of them wrapping.
         let long = dir.join("long");

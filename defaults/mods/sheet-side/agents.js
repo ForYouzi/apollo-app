@@ -64,7 +64,7 @@ function appIcon(program, size, t) {
 }
 
 // Where you are: a tint of the accent, and a bar in the space's own color. Folded, the bar stands at the window's edge.
-export const here = t => `${t.accent}24`;
+export const here = t => { const color = /^#[0-9a-f]{6}/i.exec(t.accent)?.[0]; return color ? `${color}24` : t.selected; }; // A theme's color can have an alpha of its own.
 export const CARD = 42, GAP = 4;
 export const bar = (color, on) => div().absolute().left(6).top(on ? 9 : 12).bottom(on ? 9 : 12).w(3).rounded(2).bg(color).opacity(on ? 1 : 0.55);
 export const foldedBar = color => div().absolute().left(0).top(8).bottom(8).w(4).rounded(2).bg(color);

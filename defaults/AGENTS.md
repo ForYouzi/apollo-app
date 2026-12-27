@@ -689,8 +689,8 @@ Sidebar on the right: swap the two children of `root`. No sidebar: set
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
 `sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
-everything: each space and each agent as a two-line card, the space's with its folder and Git branch.
-Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. The spaces
+everything: each space and each agent as a two-line card, the space's with its folder and Git
+branch (narrower than 200, the branch is only in the tooltip). Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. The spaces
 list sets its own share of the height: as tall as its spaces, at least a quarter or one space, at
 most half or four spaces. Leave out `"resizable": false` on `sidebar-lists` to drag that line yourself instead. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.

@@ -253,6 +253,49 @@ test("choosing what the sidebar button does never folds the sidebar", async () =
   expect(calls).toEqual(["show", "unfold", "hide"]);
 });
 
+test("the spaces list takes the share of the height its spaces need, and never one that can't be", async () => {
+  // The two lists as the window lays them out, and what the sidebar does about it until it rests.
+  const settle = async (total: number, tall: number, change: (lists: any, root: any) => void = () => {}, checked = false) => {
+    const node = (id: string, weight: number) => ({ id, size: { weight } as any, min: 1 });
+    const lists: any = { id: "sidebar-lists", resizable: false, children: [node("spaces", 1), node("agents", 2)] }, root: any = { id: "root", children: [lists] };
+    change(lists, root);
+    const ran: any[] = [], [spaces] = lists.children;
+    const Side = await load("sheet-side", "main.js", "SheetSide", {
+      View: class {}, checking: () => checked, layout: () => root, settings: () => ({ zoom: 1 }),
+      listHeight: await load("sheet-side", "spaces.js", "listHeight"), findNode: (_root: unknown, id: string) => id === "spaces" ? spaces : lists,
+      run: (_name: string, { weight }: any) => { ran.push(weight); spaces.size = { weight }; },
+    });
+    const side = new Side(), height = () => {
+      const shown = lists.children.filter((n: any) => !n.hidden), sum = shown.reduce((n: number, c: any) => n + (c.size?.weight ?? 1), 0);
+      return total * (spaces.size?.weight ?? 1) / sum;
+    };
+    side.spaces = { tall, one: 46 };
+    for (let i = 0; i < 6; i++) {
+      side.measure(height(), { timer: { after: (_ms: number, call: any) => { call({ notify() {} }); } } });
+      side.fit(root, 34);
+    }
+    return { ran, height: Math.round(height()) };
+  };
+  expect(await settle(700, 3 * 46)).toMatchObject({ height: 175 });
+  const three = await settle(500, 3 * 46);
+  expect(three.height).toBe(172);
+  expect(three.ran.length).toBe(1); // Once, then it rests.
+  // A tiny window: every share is a real one, and the agents keep some room.
+  for (const total of [30, 80, 108, 120]) for (const weight of (await settle(total, 4 * 46)).ran) expect(weight > 0 && Number.isFinite(weight)).toBe(true);
+  expect((await settle(500, 3 * 46, (lists) => { lists.children[0].size.weight = 30; })).height).toBe(172); // An older saved share.
+  // Left alone: a line that can be dragged, a size in pixels or from an option, no agents, and `herdr-app check`.
+  for (const change of [
+    (lists: any) => { delete lists.resizable; }, (lists: any) => { lists.children[0].size = { px: 200 }; }, (lists: any) => { lists.children[1].hidden = true; },
+    (_lists: any, root: any) => { root.options = { big: { set: { on: { spaces: { size: { weight: 5 } } } } } }; },
+  ]) expect((await settle(500, 3 * 46, change)).ran).toEqual([]);
+  expect((await settle(500, 3 * 46, () => {}, true)).ran).toEqual([]);
+});
+
+test("where you are keeps its tint with an accent that has an alpha", async () => {
+  const here = await load("sheet-side", "agents.js", "here");
+  expect(["#fabd2f", "#ff990080", "#f90"].map((accent) => here({ accent, selected: "#333333" }))).toEqual(["#fabd2f24", "#ff990024", "#333333"]);
+});
+
 test("folded, an agent's tile shows a helper that needs you", async () => {
   const badges: string[] = [];
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "tooltip") badges.push(args[0]); return el; } });

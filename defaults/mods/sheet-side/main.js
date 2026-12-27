@@ -117,11 +117,14 @@ export default class SheetSide extends View {
   fit(root, chrome) {
     const lists = findNode(root, "sidebar-lists"), node = lists?.children?.find(n => n.id === "spaces"), was = this.measured;
     if (checking() || !was || !node || node.size?.px !== undefined || lists.resizable !== false) return;
+    // A layout option that sets it has the last word.
+    if (Object.values(root.options ?? {}).some(option => Object.values(option.set ?? {}).some(nodes => nodes?.spaces?.size))) return;
     const rest = lists.children.reduce((sum, n) => sum + (n === node || n.hidden ? 0 : n.size?.weight ?? 1), 0);
-    // The height it had, with the share it had then, gives the height of both lists.
-    const total = was.height * (was.weight + rest) / was.weight, height = listHeight(total, chrome, this.spaces.tall, this.spaces.one);
+    if (!(rest > 0 && was.weight > 0)) return;
+    // The height it had, with the share it had then, gives the height of both lists. The agents keep some of it.
+    const total = was.height * (was.weight + rest) / was.weight, height = Math.min(listHeight(total, chrome, this.spaces.tall, this.spaces.one), total * 0.9);
     const weight = Math.round(rest * height / (total - height) * 1000) / 1000, now = node.size?.weight ?? 1;
-    if (rest && Math.abs(height - was.height) > 1.5 && Math.abs(weight - now) > 0.002) run("layout.resize", { id: "spaces", weight });
+    if (weight > 0 && Math.abs(height - was.height) > 1.5 && Math.abs(weight - now) > 0.002) run("layout.resize", { id: "spaces", weight });
   }
 
   // Window drags send a size per frame: the share changes once they rest.
