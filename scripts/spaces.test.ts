@@ -607,8 +607,8 @@ test("the sidebar always says a space's folder and branch, main and matching nam
     if (method === "tooltip") tips.push(args[0]);
     return element;
   } });
-  const [Side, folderName] = new Function("v_flex", "h_flex", "div", "svg", "home", "layoutOptions", `${side}; return [${/class (\w+)/.exec(side)![1]}, folderName];`)(
-    ...Array(4).fill(() => element), () => "/Users/me", () => ({}));
+  const [Side, folderName] = new Function("v_flex", "h_flex", "div", "svg", "home", "layoutOptions", "bar", "here", "CARD", "GAP", `${side}; return [${/class (\w+)/.exec(side)![1]}, folderName];`)(
+    ...Array(4).fill(() => element), () => "/Users/me", () => ({}), () => element, () => "#000000", 42, 4);
   const view = Object.create(Side.prototype);
   view.pressed = null;
   const row = (name: string, g: unknown, cwd: string, tree = false) => {
@@ -622,14 +622,12 @@ test("the sidebar always says a space's folder and branch, main and matching nam
   expect(row("Login", { ...g, top: "/trees/fix-login", branch: "fix-login", ahead: 2, behind: 1 }, "/trees/fix-login", true))
     .toEqual(["Login", "\u21912", "\u21931", "fix-login", "fix-login"]);
   expect(tips).toEqual(["Login \u00b7 /trees/fix-login \u00b7 fix-login \u21912 \u21931"]);
-  expect(heights[0]).toBe(46);
-  // Narrow: a line each, and no counts to push them out.
+  expect(heights[0]).toBe(42);
+  // Narrow: still two lines. The folder stays, and the tooltip has the rest.
   view.narrow = true;
-  expect(row("Login", { ...g, top: "/trees/fix-login", branch: "topic", ahead: 2, behind: 1 }, "/trees/fix-login", true)).toEqual(["Login", "fix-login", "topic"]);
+  expect(row("Login", { ...g, top: "/trees/fix-login", branch: "topic", ahead: 2, behind: 1 }, "/trees/fix-login", true)).toEqual(["Login", "fix-login"]);
   expect(tips).toEqual(["Login \u00b7 /trees/fix-login \u00b7 topic \u21912 \u21931"]);
-  expect(heights[0]).toBe(64);
-  row("Login", null, "/trees/fix-login");
-  expect(heights[0]).toBe(64);
+  expect(heights[0]).toBe(42);
   view.narrow = false;
   expect(row("notes", null, "/code/notes/")).toEqual(["notes", "notes"]);
   expect(row("~", null, "/Users/me")).toEqual(["~", "~"]);
@@ -638,4 +636,16 @@ test("the sidebar always says a space's folder and branch, main and matching nam
   expect(folderName("C:\\x", { top: "C:/Users/me/shop" }, null)).toBe("shop");
   expect(folderName("/odd/a\\b", null, null)).toBe("a\\b");
   expect(folderName("/", null, null)).toBe("/");
+});
+
+test("the spaces list is as tall as its spaces, between its limits", async () => {
+  const source = await readFile(new URL("../defaults/mods/sheet-side/spaces.js", import.meta.url), "utf8");
+  const listHeight = new Function(`${/export (function listHeight[\s\S]*?\n})/.exec(source)![1]}; return listHeight;`)();
+  const tall = (total: number, spaces: number) => listHeight(total, 34, spaces * 46, 46);
+  expect(tall(700, 1)).toBe(175); // A quarter.
+  expect([2, 3, 4].map((n) => tall(480, n))).toEqual([126, 172, 218]); // As its spaces.
+  expect([5, 40].map((n) => tall(700, n))).toEqual([218, 218]); // Four at most.
+  expect(tall(300, 4)).toBe(150); // Half at most.
+  expect([tall(120, 0), tall(120, 3)]).toEqual([80, 80]); // One space at least.
+  expect(tall(1200, 1)).toBe(300); // A quarter is more than four spaces here.
 });

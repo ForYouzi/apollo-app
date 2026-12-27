@@ -122,8 +122,7 @@ export default class Changes extends View {
 
   get key() { return this.repo.root ? reviewKey(this.repo.on, this.repo.root) : null; }
   get split() { return shared(SPLIT) === true && this.width >= TWO; }
-  // Beside each other, lines always wrap: two sideways scrolls would lose their match.
-  get wrap() { return this.split || shared(WRAP) !== false; }
+  get wrap() { return shared(WRAP) !== false; }
   get unsent() { return this.review.comments.filter((c) => !c.given); }
 
   folded(file) { return this.folds.get(file.path) ?? (isViewed(this.review, file) || file.add + file.del > BIG); }
@@ -198,7 +197,7 @@ export default class Changes extends View {
     let highest = 0, longest = 0;
     for (const { line, left } of this.rows) if (line) {
       highest = Math.max(highest, line.next ?? line.old, left?.old ?? 0);
-      if (!this.wrap) longest = Math.max(longest, columns(line.text));
+      if (!this.wrap) longest = Math.max(longest, columns(line.text), left ? columns(left.text) : 0);
     }
     this.digits = Math.max(2, String(highest).length); this.longest = Math.min(longest, CUT + 20);
     if (!before.length) return;
@@ -673,7 +672,7 @@ export default class Changes extends View {
     }
     if (row.type === "note") return still(mark(div().pl(d.gutter + 14).pr(12).py(4).text_color(t.muted).text_size(size - 1).font_family(d.ui).child(row.text)));
     if (row.type === "comment") return still(mark(this.commentRow(row, d)));
-    if (row.split) return mark(h_flex().w_full().items_stretch().child(this.half(row.left, row, true, i, d)).child(this.half(row.right, row, false, i + this.rows.length, d).border_l(1).border_color(t.border)));
+    if (row.split) return still(mark(h_flex().w_full().items_stretch().child(this.half(row.left, row, true, i, d)).child(this.half(row.right, row, false, i + this.rows.length, d).border_l(1).border_color(t.border))));
     const { line } = row, added = line.kind === "+", removed = line.kind === "-", text = line.text.length > CUT ? `${line.text.slice(0, CUT)}… (line cut)` : line.text;
     const code = SelectableText.new(`t:${row.key}`, text || " ", this.runs(line, colors, t), i);
     const arrows = (el) => this.arrows(el, text, d);
@@ -686,7 +685,8 @@ export default class Changes extends View {
     if (this.wrap) return mark(base.child(signs).child(code.flex_1().min_w(0).pr(14)));
     // Unwrapped, the code slides under its number and sign, which stay at the left edge.
     return mark(base.pl(beside).child(code.flex_1().whitespace_nowrap())
-      .child(signs.absolute().top(0).left(x).h_full().bg(solid))
+      // Two wider, over the row's own edge, or the code would show through there.
+      .child(div().absolute().top(0).left(x - 2).w(2).h_full().bg(solid)).child(signs.absolute().top(0).left(x).h_full().bg(solid))
       .when(this.codeWidth > 0 && beside + columns(text) * size * 0.6 >= x + this.codeWidth, (el) =>
         el.child(div().absolute().top(0).left(x + this.codeWidth - 16).w(16).h_full().text_center().bg(solid).text_color(t.foreground).child("›"))));
   }
@@ -696,16 +696,23 @@ export default class Changes extends View {
     return el.when(this.wrap && text.length > 4, (el) => el.child(div().absolute().top(line).left(0).w_full().when(gutter > 0, (el) => el.text_right()).when(gutter === 0, (el) => el.text_center().text_size(size - 3).line_height(line / (size - 3))).text_color(t.muted).child("↪\n".repeat(Math.min(400, Math.ceil(text.length / 4))))));
   }
 
+  // How wide the longest line makes the code. Beside each other, both sides move by the same amount,
+  // so that the lines that belong together stay together.
+  across(d) { return this.longest * d.size * 0.62 + d.gutter + d.sign + 24 + (this.split ? this.codeWidth / 2 : 0); }
+
   // One side of a row, beside the other. Selecting stays on its side: the right one's order comes after.
   half(line, row, old, order, d) {
     const { t, colors } = d, base = h_flex().flex_1().w("50%").min_w(0).items_start();
     if (!line) return base.bg(t.raised);
-    const text = line.text.length > CUT ? `${line.text.slice(0, CUT)}… (line cut)` : line.text, tint = colors[line.kind].line;
+    const text = line.text.length > CUT ? `${line.text.slice(0, CUT)}… (line cut)` : line.text, tint = colors[line.kind].line, solid = tint ? over(tint, d.under) : d.under;
+    const x = this.sideways.offset().x, room = this.codeWidth / 2 - d.gutter - d.sign;
+    const code = SelectableText.new(`${old ? "l" : "r"}:${row.key}`, text || " ", this.runs(line, colors, t), order);
     // As tall as its own text, so that it shows no arrows for the other side's lines.
-    return base.bg(tint ? over(tint, d.under) : d.under).child(h_flex().w_full().items_start()
+    return base.bg(solid).child(h_flex().w_full().items_start()
       .child(this.arrows(div().w(d.gutter).flex_none().self_stretch().relative().overflow_hidden().text_color(colors[line.kind].number).child(div().w_full().text_right().child(String((old ? line.old : line.next) ?? ""))), text, d))
       .child(div().w(d.sign).flex_none().text_center().child(line.kind === "+" ? "+" : line.kind === "-" ? "−" : " "))
-      .child(SelectableText.new(`${old ? "l" : "r"}:${row.key}`, text || " ", this.runs(line, colors, t), order).flex_1().min_w(0).pr(14)));
+      .child(this.wrap ? code.flex_1().min_w(0).pr(14) : div().flex_1().min_w(0).relative().overflow_hidden().child(code.ml(-x).whitespace_nowrap())
+        .when(columns(text) * d.size * 0.6 >= x + room, (el) => el.child(div().absolute().top(0).right(0).w(16).h_full().text_center().bg(solid).text_color(t.foreground).child("›")))));
   }
 
   fileRow(file, { t, size }) {
@@ -775,7 +782,7 @@ export default class Changes extends View {
       .when(files.length > 0 && this.width > need + 180, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${viewed}/${files.length} viewed`)))
       .when(files.length > 0 && this.width > (many ? need + 80 : 290), (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${sum("add")}`)).child(div().flex_none().pr(4).text_size(11).text_color(t.ansi1).child(`−${sum("del")}`)))
       .when(files.length > 0 && this.width >= TWO, (el) => el.child(small(this.button("split", "Side by side", t, (cx) => this.toggleSplit(cx), { on: this.split }))))
-      .when(files.length > 0 && !this.split && (!many || this.width > need), (el) => el.child(small(this.button("wrap", "Wrap", t, () => this.toggleWrap(), { on: this.wrap }))))
+      .when(files.length > 0 && (!many || this.width > need), (el) => el.child(small(this.button("wrap", "Wrap", t, () => this.toggleWrap(), { on: this.wrap }))))
       .when(files.length > 0 && this.width > 420, (el) => el.child(small(this.button("find", "Find", t, (cx) => this.finding ? this.endFind(cx) : this.openFind(cx), { on: this.finding }))))
       .when(this.page, (el) => el.child(small(this.button("back", room ? "Back to terminal  Esc" : "Back", t, () => this.leave()))));
   }
@@ -866,6 +873,8 @@ export default class Changes extends View {
   reviewArea(d) {
     const { t } = d, zoom = settings().zoom || 1, n = this.rows.length;
     const rows = list("changes-diff", n, (i) => this.rows[i]?.key ?? String(i), (i) => this.row(i, d)).track_scroll(this.scroll).on_item_click((key) => { this.clicked = key; }).on_item_secondary_click((key) => { this.menued = key; }).size_full();
+    // Its bar has a place of its own under the code, there only while a line is wider than the view.
+    const across = this.wrap ? 0 : this.across(d), below = across > this.codeWidth ? 14 : 0;
     return v_flex().id("changes-review").flex_1().min_h(0).min_w(0)
       .on_size_change(({ width }, cx) => { const now = Math.round(width / zoom); if (now !== this.codeWidth) { this.codeWidth = now; cx.notify(); } })
       .on_mouse_down("left", (e) => { this.press = e.position; this.clicked = null; this.handle.focus(); })
@@ -892,8 +901,8 @@ export default class Changes extends View {
       })
       .child(div().h(28).flex_none().border_t(1).border_b(1).border_color(t.border).child(list("changes-bar", 1, () => "bar", () => this.bar(d)).on_item_click((key) => { this.clicked = key; }).size_full()))
       .child(div().flex_1().min_h(0).relative().bg(d.under).font_family(d.font).text_size(d.size).line_height(d.line / d.size)
-        .child(this.wrap ? rows : div().id("changes-diff-x").size_full().overflow_x_scrollbar().track_scroll(this.sideways).child(div().h_full().w_full().min_w(this.longest * d.size * 0.62 + d.gutter + d.sign + 24).child(rows)))
-        .child(Scrollbar.vertical("changes-diff").mode("always").absolute().inset_0()));
+        .child(this.wrap ? rows : div().id("changes-diff-x").size_full().overflow_x_scrollbar().mode("always").track_scroll(this.sideways).child(div().h_full().w_full().min_w(across).pb(below).child(rows)))
+        .child(Scrollbar.vertical("changes-diff").mode("always").absolute().inset_0().bottom(below)));
   }
 
   render(cx) {

@@ -3,7 +3,7 @@ import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
-import { SpaceList } from "./spaces.js";
+import { SpaceList, listHeight } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
 
 export default class SheetSide extends View {
@@ -112,6 +112,25 @@ export default class SheetSide extends View {
     if (this.spaces.activeAt >= 0) this.scroll.scroll_to_item(this.spaces.activeAt);
   }
 
+  // Gives the list its share of the height, so that the line under it follows the spaces. Only in a
+  // layout that leaves that line alone (`resizable: false`): where it can be dragged, it stays.
+  fit(root, chrome) {
+    const lists = findNode(root, "sidebar-lists"), node = lists?.children?.find(n => n.id === "spaces"), was = this.measured;
+    if (checking() || !was || !node || node.size?.px !== undefined || lists.resizable !== false) return;
+    const rest = lists.children.reduce((sum, n) => sum + (n === node || n.hidden ? 0 : n.size?.weight ?? 1), 0);
+    // The height it had, with the share it had then, gives the height of both lists.
+    const total = was.height * (was.weight + rest) / was.weight, height = listHeight(total, chrome, this.spaces.tall, this.spaces.one);
+    const weight = Math.round(rest * height / (total - height) * 1000) / 1000, now = node.size?.weight ?? 1;
+    if (rest && Math.abs(height - was.height) > 1.5 && Math.abs(weight - now) > 0.002) run("layout.resize", { id: "spaces", weight });
+  }
+
+  // Window drags send a size per frame: the share changes once they rest.
+  measure(height, cx) {
+    const node = findNode(layout(), "spaces"), now = { height: height / settings().zoom, weight: node?.size?.weight ?? 1 };
+    this.measuring?.cancel();
+    this.measuring = cx.timer.after(this.measured ? 80 : 0, cx => { this.measured = now; cx.notify(); });
+  }
+
   cancelSpaceDrag(cx) {
     if (this.spaces.pressed === null) return;
     this.spaces.pressed = this.spaces.over = null;
@@ -121,8 +140,9 @@ export default class SheetSide extends View {
   spaceList(t, folded, mac, width) {
     const searchRow = mac && !folded && !window()?.fullscreen;
     const allSpaces = spaces();
-    this.spaces.narrow = width < 240;
+    this.spaces.narrow = width < 200;
     const spaceRows = this.spaces.rows(t, folded, allSpaces);
+    this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34);
     const active = allSpaces.find(s => s.active)?.id;
     if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.folded !== folded) {
       this.revealed = active;
@@ -131,6 +151,7 @@ export default class SheetSide extends View {
       this.revealSpace();
     }
     return v_flex().size_full().min_h(0).text_size(13)
+      .on_size_change(({ height }, cx) => this.measure(height, cx))
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
       })

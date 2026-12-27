@@ -432,7 +432,14 @@ mod look {
         panel.keys("s");
         assert_eq!(panel.host.shared.borrow().get("changes.split"), Some(&json!(true)));
         panel.picture("split");
-        panel.keys("s");
+        // Unwrapped, both sides move sideways together, and its button is there too.
+        panel.keys("w");
+        panel.says(&["\"Wrap\""]);
+        panel.picture("split-unwrapped");
+        panel.send(ScrollWheelEvent { position: point(px(700.), px(300.)), delta: ScrollDelta::Pixels(point(px(-160.), px(0.))), ..Default::default() });
+        panel.settle();
+        panel.picture("split-sideways");
+        panel.keys("w s");
         assert_eq!(panel.host.shared.borrow().get("changes.split"), Some(&json!(false)));
         // The agent answers: what it did since is there by itself.
         panel.keys("cmd-enter");

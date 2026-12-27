@@ -259,7 +259,7 @@ test("folded, an agent's tile shows a helper that needs you", async () => {
   const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "idle", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it" };
   const h = await harness({
     agents: () => [agent], terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", status: "blocked", program: {} }],
-    panes: () => [], spaces: () => [], shared: () => null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+    panes: () => [], spaces: () => [], shared: () => null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null, markFill: () => "#fff", div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
   });
   h.agents().rows({ blocked: "#f00", chrome: "#000" }, true);
   expect(badges).toEqual([expect.stringContaining("Needs you")]);

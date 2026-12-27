@@ -1,6 +1,7 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { markFill } from "./spaces.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -61,6 +62,13 @@ function appIcon(program, size, t) {
     ? svg(program.icon).size(size).flex_none().text_color(t.foreground)
     : image(program.icon).size(size).flex_none();
 }
+
+// Where you are: a tint of the accent, and a bar in the space's own color. Folded, the bar stands at the window's edge.
+export const here = t => `${t.accent}24`;
+export const CARD = 42, GAP = 4;
+export const bar = (color, on) => div().absolute().left(6).top(on ? 9 : 12).bottom(on ? 9 : 12).w(3).rounded(2).bg(color).opacity(on ? 1 : 0.55);
+export const foldedBar = color => div().absolute().left(0).top(8).bottom(8).w(4).rounded(2).bg(color);
+const spaceColor = (t, a) => markFill(t, shared("space.colors")?.[a.space]);
 
 // Folded: a dot on the corner says how it is going. Idle needs none.
 export function badge(t, status) {
@@ -208,9 +216,10 @@ export class AgentList {
     // Under a space's own heading, its name would only repeat.
     const where = [byPriority || a.pinned ? a.space_name : null, machine, duration].filter(Boolean).join(" · ");
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
-    return h_flex().id(`agent-${a.address}`).h(46).mb(5).px(10).gap(10).rounded(9).flex_none().items_center()
-      .bg(a.focused ? t.selected : t.raised)
-      .hover(s => s.bg(t.hover)).cursor_pointer()
+    return h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
+      .bg(a.focused ? here(t) : t.raised)
+      .when(!a.focused, el => el.hover(s => s.bg(t.hover))).cursor_pointer()
+      .when(a.focused, el => el.child(bar(spaceColor(t, a), true)))
       .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
@@ -220,9 +229,9 @@ export class AgentList {
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
         .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
-      .child(v_flex().flex_1().min_w(0).gap(1)
-        .child(div().w_full().truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(nameOf(a, { label, detail })))
-        .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size(11.5).text_color(t.dim)
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().w_full().truncate().line_height("17px").text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(nameOf(a, { label, detail })))
+        .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size(11.5).line_height("15px").text_color(t.dim)
           .when(Boolean(word), el => el.child(div().flex_none().text_color(a.status === "idle" ? t.dim : t[a.status]).child(word)).child("·"))
           .child(div().flex_1().min_w(0).truncate().child(where))))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
@@ -303,9 +312,10 @@ export class AgentList {
     // A helper has no tile of its own: its parent's tile shows the family's most urgent status.
     if (folded) return ordered.map(({ agent: a, state }) => {
       const name = nameOf(a, titles.get(a.address));
-      return h_flex().h(42).flex_none().items_center().justify_center()
+      return h_flex().relative().h(42).flex_none().items_center().justify_center()
+        .when(Boolean(a.focused), el => el.child(foldedBar(spaceColor(t, a))))
         .child(h_flex().id(`agent-${a.address}`).relative().size(34).rounded(9).items_center().justify_center().cursor_pointer()
-          .bg(a.focused ? t.selected : t.raised).hover(s => s.bg(t.hover))
+          .bg(a.focused ? here(t) : t.raised).hover(s => s.bg(t.hover))
           .tooltip([name, a.space_name, sections[state]].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
           .child(div().when(state === "idle" && !a.focused, el => el.opacity(0.55))
             .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))

@@ -17,7 +17,7 @@ On Windows, neither comes back while herdr-core runs as administrator. Claude Co
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab or a pane's header to rename it. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar shows spaces and agents as cards. A space's card has its color down the edge, and its folder and Git branch below its name. An agent's card has its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar shows spaces and agents as cards. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. The spaces list is as tall as its spaces, from a quarter to half of the sidebar and up to four spaces. An agent's card has its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
@@ -57,8 +57,8 @@ It puts every changed file in one scroll: source first, then tests, documents an
 
 A view shows only when it has something in it.
 
-- **Long lines** wrap. An arrow (↪) marks each wrapped row. **Wrap** turns this off, and lines scroll sideways instead.
-- **Side by side** puts the old text left and the new text right. It needs a wide window.
+- **Long lines** wrap. An arrow (↪) marks each wrapped row. **Wrap** turns this off: each line stays on one row, and a bar at the bottom scrolls the code left and right. Line numbers and signs stay in view.
+- **Side by side** puts the old text left and the new text right. It needs a wide window. With **Wrap** off, both sides scroll left and right together.
 - **Changed words** are marked inside each changed line.
 - **Hidden code**: click **Show 42 unchanged lines** to read it.
 - **Find** looks in every file of the view, folded ones too. A capital letter makes the search exact. It says when a file can't be searched.
