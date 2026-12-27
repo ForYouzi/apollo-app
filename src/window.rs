@@ -1243,7 +1243,7 @@ impl AppWindow {
 
     /// Makes `name` the shown layout (its file, or its default if missing or
     /// broken), with the person's clicks on it.
-    /// Copies of the default layout made before 0.2.3 don't say how narrow their sidebar folds, and those
+    /// Copies of the default layout made before 0.2.2 don't say how narrow their sidebar folds, and those
     /// from 0.2.0 let a drag fold it. Only for Apollo's own sidebar.
     fn let_sidebar_fold(n: &mut Node) {
         fn shipped(n: &Node) -> bool {
@@ -7358,10 +7358,10 @@ mod tests {
         // A copy of a copy is from this version, and a layout with a sidebar of its own keeps its limit.
         for (text, version, min, now) in [
             (shipped.to_owned(), "0.2.0", 44.0, (Some(56.0), 120.0)),
-            (shipped.to_owned(), "0.2.2", 120.0, (Some(56.0), 120.0)),
+            (shipped.to_owned(), "0.2.1", 120.0, (Some(56.0), 120.0)),
             (shipped.to_owned(), env!("CARGO_PKG_VERSION"), 120.0, (Some(56.0), 120.0)),
-            (shipped.to_owned(), "0.2.2", 200.0, (Some(56.0), 200.0)),
-            (shipped.replace("\"sheet-side\"", "\"my-side\""), "0.2.2", 44.0, (None, 44.0)),
+            (shipped.to_owned(), "0.2.1", 200.0, (Some(56.0), 200.0)),
+            (shipped.replace("\"sheet-side\"", "\"my-side\""), "0.2.1", 44.0, (None, 44.0)),
         ] {
             let mut copy = serde_json::from_str::<serde_json::Value>(&text).unwrap();
             copy["cloned_from"] = serde_json::json!({ "name": "main", "version": version });

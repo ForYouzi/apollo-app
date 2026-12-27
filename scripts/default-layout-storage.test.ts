@@ -201,7 +201,7 @@ test("the sidebar folds to icons, comes back to its width, and takes over an old
   expect([side.sidebar.size.px, side.isFolded(), side.buttonLabel(false)]).toEqual([56, true, "Unfold sidebar"]);
   side.toggleSidebar();
   expect(side.sidebar.size.px).toBe(339);
-  // Folded to 44 or 76 pixels, or with its width kept (0.2.1 and 0.2.2).
+  // Folded to 44 or 76 pixels, or with its width kept (0.2.1).
   const width = '["sidebar.width","main"]', flag = '["sidebar.folded","main"]';
   for (const [px, saved, back] of [[44, { [width]: 300 }, 300], [76, { "sidebar.width": 262 }, 262], [44, {}, 268], [339, { [flag]: true }, 339]] as const) {
     const old = open(px, saved);
