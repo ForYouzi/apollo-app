@@ -172,3 +172,45 @@ test("a click after feedback expires follows the pin state shown by the row", as
   await h.settled();
   expect(h.labels).toEqual([["label", "cloud/t1", "herdr.pinned="], ["label", "cloud/t1", "herdr.pinned="]]);
 });
+
+test("the sidebar folds to icons, comes back to its width, and takes over an older fold", async () => {
+  const source = await readFile(new URL("../defaults/mods/sheet-tabs/sidebar.js", import.meta.url), "utf8");
+  expect(await readFile(new URL("../defaults/mods/sheet-side/sidebar.js", import.meta.url), "utf8")).toBe(source);
+  const open = (px: number, saved: Record<string, unknown> = {}, mode = "rail") => {
+    const sidebar: any = { id: "sidebar", size: { px }, hidden: false }, store: Record<string, any> = { layout: "main", ...saved };
+    const globals = {
+      layout: () => ({ id: "root", children: [sidebar] }), layoutOptions: () => ({ sidebar_button: mode }),
+      shared: (key: string) => store[key] ?? null, setShared: (key: string, value: unknown) => { store[key] = value; },
+      run: (command: string, args: any) => {
+        if (args.id !== "sidebar") return;
+        if (command === "layout.resize") sidebar.size = { px: args.px };
+        else sidebar.hidden = command === "layout.hide";
+      },
+    };
+    const names = ["isFolded", "toggleSidebar", "adoptOldFold", "snapped", "buttonLabel"];
+    const mod = new Function(...Object.keys(globals), `${source.replace(/^import .*;\n/gm, "").replace(/^export /gm, "")}; return { ${names} };`)(...Object.values(globals));
+    return { ...mod, sidebar, store };
+  };
+  const side = open(339);
+  expect([side.isFolded(), side.buttonLabel(false)]).toEqual([false, "Fold sidebar"]);
+  side.toggleSidebar();
+  expect([side.sidebar.size.px, side.isFolded(), side.buttonLabel(false)]).toEqual([56, true, "Unfold sidebar"]);
+  side.toggleSidebar();
+  expect(side.sidebar.size.px).toBe(339);
+  // Folded to 44 or 76 pixels, or with its width kept (0.2.1 and 0.2.2).
+  const width = '["sidebar.width","main"]', flag = '["sidebar.folded","main"]';
+  for (const [px, saved, back] of [[44, { [width]: 300 }, 300], [76, { "sidebar.width": 262 }, 262], [44, {}, 268], [339, { [flag]: true }, 339]] as const) {
+    const old = open(px, saved);
+    old.adoptOldFold(old.sidebar);
+    expect([old.sidebar.size.px, old.store[flag] ?? null]).toEqual([56, null]);
+    old.toggleSidebar();
+    expect(old.sidebar.size.px).toBe(back);
+  }
+  const wide = open(268);
+  wide.adoptOldFold(wide.sidebar);
+  expect(wide.sidebar.size.px).toBe(268);
+  expect([56, 57, 87, 88, 119, 120, 339].map(wide.snapped)).toEqual([null, 56, 56, 120, 120, null, null]);
+  const hides = open(268, {}, "hide");
+  hides.toggleSidebar();
+  expect([hides.sidebar.hidden, hides.sidebar.size.px]).toEqual([true, 268]);
+});

@@ -208,7 +208,7 @@
       "choices": [
         {
           "value": "rail",
-          "label": "Fold to names"
+          "label": "Fold to icons"
         },
         {
           "value": "hide",
@@ -267,7 +267,7 @@
       "size": {
         "px": 268
       },
-      "min": 120,
+      "min": 56,
       "max": 480,
       "resizable": false,
       "children": [

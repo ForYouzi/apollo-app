@@ -135,8 +135,7 @@ try {
     assertPinned(first.terminal);
     const nodes = await clicks();
     assert.notEqual(nodes.panel.hidden, false); // Changes is a page now: its panel closes. Hidden is the default, which is not saved.
-    assert.equal(nodes.sidebar.size.px, 390); // Folded to icons before; now a fold keeps the width.
-    assert.equal((await read("shared.json"))['["sidebar.folded","main"]'], true);
+    assert.equal(nodes.sidebar.size.px, 56); // Still folded to icons, in the current width.
     assert.equal(nodes.panel.size.px, 411);
     assert.deepEqual(await panelChoices(), { [first.space]: "files", [second.space]: null });
     const ages = await read(await sidebarStorePath("agents.changed"));

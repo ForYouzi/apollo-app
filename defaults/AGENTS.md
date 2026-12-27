@@ -226,8 +226,9 @@ show their folder's git branch.
 
 Under Settings > Look, Pane gaps sets the space between split panes
 (off, 2, 4, 8 or 12), and Sidebar button chooses whether the button folds
-the sidebar or hides it. Folded, it keeps its width and shows only the names of
-spaces and agents, and who is working, done or needs you. Space marks shows each space as a
+the sidebar or hides it. Folded, it is a strip of icons: each space's letter, each agent's
+icon, and a dot for one that works, is done or needs you. At any other width it shows
+everything. Space marks shows each space as a
 color dot or as a colored square with its first letter or leading emoji,
 except when folded. Helpers sets whether an agent's helpers start shown or
 folded; a person's own fold per agent is kept across restarts, and a
@@ -685,9 +686,10 @@ A small layout using the retained sidebar and tab mods:
 Sidebar on the right: swap the two children of `root`. No sidebar: set
 `"hidden": true` on `sidebar` (the user can toggle it: `ctrl-shift-b`, `cmd-b` on macOS).
 Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding them resizes
-`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` folds only by
-its button, keeps its width, and then shows nothing but the names of spaces and agents
-and who is working, done or waiting; dragged below 190 it leaves out branches, times and the rows of helpers that don't report a status. On macOS,
+`sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
+`sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
+everything, with each agent as a two-line card. A drag that rests between 56 and 120 goes to the
+nearer one. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made
