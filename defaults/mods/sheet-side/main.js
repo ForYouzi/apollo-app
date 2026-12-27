@@ -118,7 +118,7 @@ export default class SheetSide extends View {
     const lists = findNode(root, "sidebar-lists"), node = lists?.children?.find(n => n.id === "spaces"), was = this.measured;
     if (checking() || !was || !node || node.size?.px !== undefined || lists.resizable !== false) return;
     // A layout option that sets it has the last word.
-    if (Object.values(root.options ?? {}).some(option => Object.values(option.set ?? {}).some(nodes => nodes?.spaces?.size))) return;
+    if (Object.values(root.options ?? {}).some(option => Object.values(option.set ?? {}).some(nodes => "size" in (nodes?.spaces ?? {})))) return;
     const rest = lists.children.reduce((sum, n) => sum + (n === node || n.hidden ? 0 : n.size?.weight ?? 1), 0);
     if (!(rest > 0 && was.weight > 0)) return;
     // The height it had, with the share it had then, gives the height of both lists. The agents keep some of it.

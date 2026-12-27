@@ -455,12 +455,12 @@ mod look {
         panel.says(&["\"Wrap\""]);
         assert!(panel.has_bar(), "a line is wider than its half");
         panel.picture("split-unwrapped");
-        let still = panel.halves(188.); // An unchanged line, the same on both sides.
+        let still = panel.halves(202.); // An unchanged line, the same on both sides.
         assert_eq!(still, ["export functio"; 2].map(String::from));
         panel.send(ScrollWheelEvent { position: point(px(700.), px(300.)), delta: ScrollDelta::Pixels(point(px(-160.), px(0.))), ..Default::default() });
         panel.settle();
         panel.picture("split-sideways");
-        let moved = panel.halves(188.);
+        let moved = panel.halves(202.);
         assert!(moved[0].len() > 5 && moved[0] != still[0], "the code moved: {moved:?}");
         assert_eq!(moved[0], moved[1], "and by the same on both sides");
         panel.keys("w s");
@@ -483,7 +483,8 @@ mod look {
         git(&short, &["init", "-q"]);
         git(&short, &["add", "-A"]);
         git(&short, &["commit", "-qm", "start"]);
-        for (text, bar) in [("two words\n".to_owned(), false), (format!("{}end\n", "字".repeat(6000)), true)] {
+        // Combining marks take no room of their own: this one fits even beside its old line.
+        for (text, bar) in [("two words\n".to_owned(), false), (format!("{}\n", "e\u{301}".repeat(50)), false), (format!("{}end\n", "字".repeat(6000)), true)] {
             write(&short, "a.txt", &text);
             let mut panel = Panel::open(&short, false, json!({"wide": true}), 1300., 800.);
             panel.press(700., 300., None);

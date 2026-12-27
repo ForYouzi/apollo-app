@@ -286,7 +286,7 @@ test("the spaces list takes the share of the height its spaces need, and never o
   // Left alone: a line that can be dragged, a size in pixels or from an option, no agents, and `herdr-app check`.
   for (const change of [
     (lists: any) => { delete lists.resizable; }, (lists: any) => { lists.children[0].size = { px: 200 }; }, (lists: any) => { lists.children[1].hidden = true; },
-    (_lists: any, root: any) => { root.options = { big: { set: { on: { spaces: { size: { weight: 5 } } } } } }; },
+    ...[{ weight: 5 }, null].map((size) => (_lists: any, root: any) => { root.options = { big: { set: { on: { spaces: { size } } } } }; }),
   ]) expect((await settle(500, 3 * 46, change)).ran).toEqual([]);
   expect((await settle(500, 3 * 46, () => {}, true)).ran).toEqual([]);
 });

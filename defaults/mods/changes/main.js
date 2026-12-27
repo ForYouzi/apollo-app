@@ -64,7 +64,7 @@ export default class Changes extends View {
     this.handle = cx.focus_handle();
     this.scroll = ListScrollHandle.new({ item_height: 20 });
     this.sideways = ScrollHandle.new(); this.codeWidth = 0;
-    this.advance = { narrow: 0.6, wide: 1 }; // How wide a character is, of the text size: `samples` measures the font in use.
+    this.widths = { widest: 0, before: 0, through: 0 }; // See `measured`.
     this.words = TextareaState.new({ placeholder: "What should change?", rows: 3 });
     this.words.on("submit", (e, cx) => { if (!e.shift) this.keep(cx); }); // Shift+Enter started a new line.
     this.input = InputState.new({ placeholder: "Commit message" });
@@ -196,12 +196,13 @@ export default class Changes extends View {
     this.index = new Map(this.rows.map((row, i) => [row.key, i]));
     // Beside each other, the removed line is found by its own name too.
     this.rows.forEach((row, i) => { if (row.also) this.index.set(row.also, i); });
-    let highest = 0, longest = 0;
+    let highest = 0;
+    const texts = new Map();
     for (const { line, left } of this.rows) if (line) {
       highest = Math.max(highest, line.next ?? line.old, left?.old ?? 0);
-      if (!this.wrap) longest = Math.max(longest, this.drawn(shown(line.text)), left ? this.drawn(shown(left.text)) : 0);
+      if (!this.wrap) for (const { text } of left ? [line, left] : [line]) texts.set(text, this.drawn(shown(text)));
     }
-    this.digits = Math.max(2, String(highest).length); this.longest = longest;
+    this.digits = Math.max(2, String(highest).length); this.longest = [...texts].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([text]) => shown(text));
     if (!before.length) return;
     // The line you were reading stays where it is.
     if (top.index || top.offset) {
@@ -699,32 +700,33 @@ export default class Changes extends View {
     return el.when(this.wrap && text.length > 4, (el) => el.child(div().absolute().top(line).left(0).w_full().when(gutter > 0, (el) => el.text_right()).when(gutter === 0, (el) => el.text_center().text_size(size - 3).line_height(line / (size - 3))).text_color(t.muted).child("↪\n".repeat(Math.min(400, Math.ceil(text.length / 4))))));
   }
 
-  // How wide a text is drawn, of the text size.
+  // About how wide a text is drawn, of the text size: a character 0.6, a wide one 1, a combining mark nothing.
   drawn(text) {
     const wide = text.match(WIDE) ?? [];
-    return (text.length - wide.reduce((n, c) => n + c.length, 0)) * this.advance.narrow + wide.length * this.advance.wide;
+    return (text.length - wide.reduce((n, c) => n + c.length, 0) - (text.match(/\p{M}/gu)?.length ?? 0)) * 0.6 + wide.length;
   }
 
-  samples(d, zoom) {
-    return Object.entries({ narrow: "0", wide: "\u5b57" }).map(([kind, char]) => div().id(`changes-${kind}`).absolute().top(0).left(0).opacity(0).whitespace_nowrap().child(char.repeat(20))
-      .on_size_change(({ width }, cx) => {
-        const now = width / zoom / d.size / 20;
-        if (!(now > 0) || Math.abs(now - this.advance[kind]) < 0.001) return;
-        this.advance[kind] = now; this.stale = true; cx.notify();
-      }));
+  // Unseen copies say how wide text really is in the font in use: the lines that look longest, and the
+  // one Find is in up to its result and through it.
+  measured(zoom) {
+    const hit = this.hits[this.hit], [from, to] = hit ? [Math.min(hit.at, CUT), Math.min(hit.at + this.query.length, CUT)] : [0, 0];
+    const copy = (name, texts, then) => v_flex().id(`changes-${name}`).absolute().top(0).left(0).h(0).overflow_hidden().items_start().opacity(0).whitespace_nowrap()
+      .children(texts.map((text) => div().flex_none().child(text || " "))).on_size_change(({ width }, cx) => { this.widths[name] = width / zoom; then?.(); cx.notify(); });
+    const reveal = () => { if (this.hits[this.hit]) this.sideways.scroll_to_item(1); };
+    return [copy("widest", this.longest), ...hit ? [copy("before", [hit.line.text.slice(0, from)], reveal), copy("through", [hit.line.text.slice(0, to)], reveal)] : []];
   }
 
   // How wide the longest line makes the code, 0 when it fits beside the up and down bar. Beside each
   // other, both sides move by the same amount, so that the lines that belong together stay together.
   across(d) {
-    const over = this.longest * d.size - ((this.split ? this.codeWidth / 2 : this.codeWidth) - d.gutter - d.sign - 14);
+    const over = this.widths.widest - ((this.split ? this.codeWidth / 2 : this.codeWidth) - d.gutter - d.sign - 14);
     return this.wrap || !this.codeWidth || over <= 0 ? 0 : this.codeWidth + over + 2;
   }
 
   // Where Find's result is, sideways: scrolling to this shows it between the signs and the edge.
   found(d) {
-    const hit = this.hits[this.hit], from = hit ? this.drawn(hit.line.text.slice(0, Math.min(hit.at, CUT))) * d.size : 0;
-    return div().absolute().top(0).left(from).h(1).w(d.gutter + d.sign + (this.split ? this.codeWidth / 2 : 0) + (this.drawn(this.query) + 2) * d.size);
+    const { before, through } = this.widths;
+    return div().absolute().top(0).left(before).h(1).w(d.gutter + d.sign + (this.split ? this.codeWidth / 2 : 0) + through - before + 28);
   }
 
   // One side of a row, beside the other. Selecting stays on its side: the right one's order comes after.
@@ -928,8 +930,9 @@ export default class Changes extends View {
       })
       .child(div().h(28).flex_none().border_t(1).border_b(1).border_color(t.border).child(list("changes-bar", 1, () => "bar", () => this.bar(d)).on_item_click((key) => { this.clicked = key; }).size_full()))
       .child(div().flex_1().min_h(0).relative().bg(d.under).font_family(d.font).text_size(d.size).line_height(d.line / d.size)
+        .children(this.wrap ? [] : this.measured(zoom))
         .child(this.wrap ? rows : div().id("changes-diff-x").size_full().overflow_x_scrollbar().mode("always").track_scroll(this.sideways).child(div().h_full().w_full().min_w(across).pb(below).child(rows)).child(this.found(d)))
-        .child(Scrollbar.vertical("changes-diff").mode("always").absolute().inset_0().bottom(below)).children(this.wrap ? [] : this.samples(d, zoom)));
+        .child(Scrollbar.vertical("changes-diff").mode("always").absolute().inset_0().bottom(below)));
   }
 
   render(cx) {
