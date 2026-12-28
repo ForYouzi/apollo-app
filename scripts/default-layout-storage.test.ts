@@ -325,33 +325,58 @@ test("the sidebar shows boxes while another machine is known, and only then", as
   expect(ran).toEqual([]);
 });
 
-test("both pages of the sidebar keep one record of the machines to connect again", async () => {
-  const old = '{"devbox":{"error":"refused","busy":true},"lab":{"error":"refused"}}', store: Record<string, any> = {};
-  let host: any[] = [{ name: null, connected: true }], live = "machines";
-  const asked: string[][] = [];
+test("both pages of the sidebar work on one record of the machines to connect again", async () => {
+  const old = '{"devbox":{"error":"refused","busy":true},"lab":{"error":"refused","removed":true}}', store: Record<string, any> = {};
+  let host: any[] = [{ name: null, connected: true }], live = "lists", answer: ((r: any) => void) | null = null;
+  const asked: string[] = [];
   const page = async (name: string) => {
-    const timers: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+    const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
       spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host,
-      hc: async (args: string[]) => { asked.push(args); return { code: 0, stdout: '{"machines":[]}' }; },
-      shared: (key: string) => store[key] ?? null, setShared: (key: string, value: any) => { store[key] = structuredClone(value); },
+      hc: (args: string[]) => {
+        if (args[1] === "ls") return Promise.resolve({ code: 1 });
+        asked.push(args.slice(1, 3).join(" "));
+        return new Promise(done => { answer = done; });
+      },
+      shared: (key: string) => structuredClone(store[key] ?? null), setShared: (key: string, value: any) => { store[key] = structuredClone(value); },
       localStorage: { getItem: (key: string) => key === "machines.reconnecting" ? old : null, setItem() {} },
     });
-    const cx = { notify() {}, spawn: (fn: any) => fn(cx), timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
-    return Object.assign(new SpaceList(cx, true, () => live === name), { tick: () => { for (const fn of timers) fn(cx); }, cx });
+    const cx = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
+    const list = new SpaceList(cx, true, () => live === name);
+    return { list, names: () => list.remotes([]), connect: (machine: string) => list.reconnect({ name: machine, target: machine }, cx), tick: () => { for (const fn of timers) fn(cx); }, done: () => Promise.all(tasks) };
   };
+  const reply = async (r: any) => { answer!(r); await new Promise(done => setTimeout(done, 1)); };
   const [lists, boxes] = [await page("lists"), await page("machines")];
-  const names = (list: any) => Object.keys(list.reconnecting);
-  expect([names(boxes), boxes.reconnecting.devbox.busy]).toEqual([["devbox", "lab"], false]); // From before the update.
-  host = [...host, { name: "devbox", connected: true }];
-  asked.length = 0;
-  boxes.reconnect({ name: "devbox", target: "devbox" }, boxes.cx); // Clicked just as it came back.
-  expect(asked.filter(args => args[1] === "rm")).toEqual([]);
+  expect([lists.names(), boxes.names()]).toEqual([["devbox", "lab"], ["devbox", "lab"]]); // From before the update.
+
+  // Asked for on one page; the other one, shown meanwhile, knows and does not ask again.
+  lists.connect("lab");
+  live = "machines";
   boxes.tick();
-  expect([names(boxes), Object.keys(store["sidebar.reconnecting"])]).toEqual([["lab"], ["lab"]]);
-  // The other page, and one made later, know it too.
+  boxes.connect("lab");
+  expect(asked).toEqual(["add lab"]);
+  await reply({ code: 1, stderr: "still refused" });
+  expect(boxes.list.reconnecting.lab.error).toBe("still refused");
+  boxes.connect("lab");
+  expect(asked).toEqual(["add lab", "add lab"]);
+  await reply({ code: 0, stdout: "{}" });
+  expect([boxes.names(), lists.names()]).toEqual([["devbox"], ["devbox"]]);
+
+  // Connect, clicked just as it came back by itself, takes nothing out.
+  host = [...host, { name: "devbox", connected: true }];
+  boxes.connect("devbox");
+  expect(asked.length).toBe(2);
+  boxes.tick();
+  // Both are removed: the page that waited has nothing left to show, from its first draw on.
+  host = [{ name: null, connected: true }];
   live = "lists";
-  lists.tick(); boxes.tick(); lists.tick();
-  expect([names(lists), names(await page("lists"))]).toEqual([["lab"], ["lab"]]);
+  expect([lists.names(), (await page("lists")).names()]).toEqual([[], []]);
+
+  // Closed in the middle of it: it can be tried again after a while.
+  store["sidebar.reconnecting"] = { devbox: { machine: {}, removed: true, busy: Date.now() - 121000 } };
+  lists.connect("devbox");
+  expect(asked.length).toBe(3);
+  await reply({ code: 0, stdout: "{}" });
+  await lists.done();
 });
 
 test("a fold on another machine waits for that machine to load", async () => {

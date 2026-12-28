@@ -1025,6 +1025,14 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
         assert!(!back.contains("machine-connect-devbox") && !back.contains("needs a login") && !back.contains("asleep"), "{old}: {back}");
         assert!(back.contains("\"space-devbox/s1\"") && back.contains("\"sheet-new-space-devbox\""), "{old}: {back}");
     }
+    // A failed repair: the name, Connect, and why on a line of its own.
+    let record = "this.spaces.machines = []; Object.defineProperty(this.spaces, 'reconnecting', { value: { devbox: { machine: { name: 'devbox' }, removed: true, busy: 0, error: 'cannot reach it' } } });";
+    let failed = part(cx, "machines", 268, "connected", "idle", record, &|v| {
+        v.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null}]));
+        v.insert("spaces".into(), json!([]));
+        v.insert("agents".into(), json!([]));
+    });
+    order(&failed, &["\"machine-devbox\"", "text \"devbox\"", "text \"failed \u{b7}\"", "\"machine-connect-devbox\"", "\"machine-error-devbox\"", "text \"cannot reach it\""]);
     // Its box is there even when `hc machine ls` has not answered.
     let silent = part(cx, "machines", 268, "unreachable", "idle", "this.spaces.machines = [];", &|v| { v.insert("spaces".into(), json!([])); v.insert("agents".into(), json!([])); });
     assert!(silent.contains("\"machine-devbox\"") && silent.contains("away 2m"), "{silent}");

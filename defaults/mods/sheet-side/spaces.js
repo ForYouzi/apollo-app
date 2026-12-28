@@ -101,6 +101,8 @@ const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.t
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
 
 const REPAIRS = "sidebar.reconnecting";
+// Being connected right now. Only for so long: Apollo can have been closed in the middle of it.
+const trying = repair => repair?.busy > Date.now() - 120000;
 
 export async function coreMachines() {
   const result = await hc(["machine", "ls", "--json"]);
@@ -130,7 +132,7 @@ export class SpaceList {
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
-    this.loadRepairs();
+    this.importRepairs();
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     if (checking()) return;
     this.refreshMachines(cx);
@@ -138,7 +140,7 @@ export class SpaceList {
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, cx => {
       const paused = !live();
-      if (this.paused && !paused) { this.checked = {}; this.loadRepairs(); } // Shown again: nothing was looked up meanwhile.
+      if (this.paused && !paused) this.checked = {}; // Shown again: nothing was looked up meanwhile.
       this.paused = paused;
       if (!paused) this.repaired(machines().filter(m => m.name && m.connected));
       if (window()?.visible && !paused) this.checkNew(cx);
@@ -149,20 +151,26 @@ export class SpaceList {
     if (this.persist) localStorage.setItem(key, JSON.stringify(value));
   }
 
-  // Machines that are being connected again, or could not be: one record for both of the sidebar's
-  // pages. Before it was shared, each list kept its own.
-  loadRepairs() {
-    let saved = shared(REPAIRS), old = null;
-    if (!saved) { try { old = saved = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "null"); } catch {} }
-    this.reconnecting = {};
-    if (saved && typeof saved === "object" && !Array.isArray(saved)) for (const [name, state] of Object.entries(saved)) this.reconnecting[name] = { ...state, busy: false };
-    if (old && this.persist) setShared(REPAIRS, this.reconnecting);
+  // Machines that are being connected again, or could not be: name -> { machine, removed, busy, error }.
+  // Read afresh each time: the sidebar's two pages work on the same record, also while one of them is at it.
+  get reconnecting() {
+    const saved = shared(REPAIRS);
+    return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
   }
 
-  saveRepair(name) {
+  // `state` null: nothing to repair any more.
+  setRepair(name, state) {
     if (!this.persist) return;
-    const { [name]: _, ...others } = shared(REPAIRS) ?? {}, state = this.reconnecting[name];
+    const { [name]: _, ...others } = this.reconnecting;
     setShared(REPAIRS, state ? { ...others, [name]: state } : others);
+  }
+
+  // Before the record was shared, each list kept its own.
+  importRepairs() {
+    if (!this.persist || shared(REPAIRS)) return;
+    let old = null;
+    try { old = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "null"); } catch {}
+    if (old && typeof old === "object" && !Array.isArray(old)) setShared(REPAIRS, old);
   }
 
   checkNew(cx) {
@@ -246,8 +254,8 @@ export class SpaceList {
 
   // Connected again, perhaps by another version or from a terminal: nothing to repair.
   repaired(connected) {
-    const names = connected.map(m => m.name).filter(name => Object.hasOwn(this.reconnecting, name) && !this.reconnecting[name].busy);
-    for (const name of names) { delete this.reconnecting[name]; this.saveRepair(name); }
+    const open = this.reconnecting;
+    for (const { name } of connected) if (Object.hasOwn(open, name) && !trying(open[name])) this.setRepair(name, null);
   }
 
   rebuilt(machine) {
@@ -257,12 +265,9 @@ export class SpaceList {
   reconnect(machine, cx) {
     const name = machine.name;
     // What asked for it can be old: never take out a machine the window is connected to.
-    if (this.reconnecting[name]?.busy || machines().some(m => m.name === name && m.connected)) return;
-    const state = this.reconnecting[name] ??= { machine, removed: false };
-    state.busy = true;
-    state.error = null;
-    this.saveRepair(name);
-    cx.notify();
+    if (trying(this.reconnecting[name]) || machines().some(m => m.name === name && m.connected)) return;
+    let state = { removed: false, ...this.reconnecting[name], machine, busy: Date.now(), error: null };
+    this.setRepair(name, state);
     cx.spawn(async cx => {
       try {
         const ask = async args => {
@@ -275,8 +280,7 @@ export class SpaceList {
         };
         if (!state.removed) {
           await ask(["machine", "rm", name]);
-          state.removed = true;
-          this.saveRepair(name);
+          this.setRepair(name, state = { ...state, removed: true });
         }
         const args = ["machine", "add"];
         if (machine.via) args.push("--via", machine.target);
@@ -287,12 +291,10 @@ export class SpaceList {
         await ask(args);
         this.folded.delete(name);
         this.save("machines.folded", [...this.folded]);
-        delete this.reconnecting[name];
+        this.setRepair(name, null);
       } catch (e) {
-        state.error = String(e.message ?? e);
-        state.busy = false;
+        this.setRepair(name, { ...state, busy: 0, error: String(e.message ?? e) });
       }
-      this.saveRepair(name);
       this.refreshMachines(cx);
       cx.notify();
     });
@@ -488,7 +490,7 @@ export class SpaceList {
       // The window knows at once that a line is lost; hc's own word for it comes with the next look.
       const word = connected ? "connected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
         ? away.since ? `away ${age(Date.now() - away.since)}` : "away" : (machine?.state ?? "asleep").replace(/_/g, " ");
-      const rebuilt = Boolean(repair?.busy) || (!connected && (this.rebuilt(machine) || Boolean(repair)));
+      const rebuilt = trying(repair) || (!connected && (this.rebuilt(machine) || Boolean(repair)));
       const login = !connected && machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m), status = box && folded ? box.status(m) : null;
       const dot = away ? t.blocked : connected ? t[status] ?? t.ansi2 : t.dim;
@@ -512,12 +514,12 @@ export class SpaceList {
           .when(Boolean(machine?.shadows_network), el => el.child(div().px(4).rounded(3).bg(t.raised).child("SSH")))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().when(Boolean(away), el => el.text_color(t.blocked)).child(word)))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
-            .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
+            .child(div().max_w(140).truncate().child(repair?.error ? box ? "failed ·" : repair.error : "rebuilt ·"))
             .child(div().id(`machine-connect-${m}`).text_color(repair?.error ? t.blocked : t.muted)
               .hover(s => s.text_color(t.foreground))
               .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
               .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
-              .child(repair?.busy ? "Connecting…" : "Connect"))))
+              .child(trying(repair) ? "Connecting…" : "Connect"))))
           .when(connected && !box, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
           .child(div().size(6).rounded(3).flex_none().bg(away ? t.blocked : connected ? t.ansi2 : t.dim))
@@ -526,7 +528,14 @@ export class SpaceList {
         .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
         .child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none()).child(div().min_w(0).truncate().child("New space there"));
-      if (!collapsed && rebuilt) { before += 1; this.tall += 28 - mine.length * one; return box ? this.frame(t, [head], away) : [head]; }
+      if (!collapsed && rebuilt) {
+        before += 1;
+        this.tall += 28 - mine.length * one;
+        // Why it failed, on a line of its own: beside the name it would push that out.
+        const why = box && repair?.error ? [div().id(`machine-error-${m}`).px(8).pb(5).flex_none().min_w(0).truncate().text_size(11.5).line_height("16px").text_color(t.dim).tooltip(repair.error).child(repair.error)] : [];
+        before += why.length;
+        return box ? this.frame(t, [head, ...why], away ?? repair) : [head];
+      }
       const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
         .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
         .child(h_flex().gap(5).items_center()
