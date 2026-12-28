@@ -45,6 +45,10 @@
     <td width="50%"><a href="assets/screenshots/folded.png"><img src="assets/screenshots/folded.png" alt="The sidebar folded to a strip: a letter for each space and an icon for each agent, with a dot on those that work or need you" width="100%"/></a><br/><sub><b>Folded sidebar</b> — one click leaves only icons, and a dot shows who needs you.</sub></td>
     <td width="50%"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel with the project's folders beside a terminal" width="100%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
   </tr>
+  <tr>
+    <td width="50%"><a href="assets/screenshots/remote.png"><img src="assets/screenshots/remote.png" alt="A sidebar with a box for this computer and one for devbox, each with its spaces and agents, beside two terminals whose headers start with devbox and api" width="100%"/></a><br/><sub><b>Other machines</b> — each has a box with its own spaces and agents, and a pane says where it runs.</sub></td>
+    <td width="50%"><a href="assets/screenshots/remote-away.png"><img src="assets/screenshots/remote-away.png" alt="The same window with the connection lost: the devbox box is red and says away 2m, its agents say what they were doing, and a note over the dimmed terminals says Apollo keeps trying" width="100%"/></a><br/><sub><b>Connection lost</b> — see what was going on there, while Apollo keeps trying.</sub></td>
+  </tr>
 </table>
 
 ## Get started
