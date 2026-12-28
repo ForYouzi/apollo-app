@@ -2457,6 +2457,11 @@ impl AppWindow {
         self.save_view();
     }
 
+    fn rename_machine(&mut self, old: &str, new: &str) {
+        crate::mirror::View::rename_machine(&mut self.model, old, new);
+        self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, new));
+    }
+
     fn documents_updated(&mut self, machines: Option<Value>, results: Vec<(String, crate::mirror_sync::Outcome)>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         use crate::mirror_sync::Outcome;
         let mut changed = false;
@@ -2529,14 +2534,25 @@ impl AppWindow {
             let names = kept().filter_map(|m| Some((m["id"].as_str()?.to_owned(), m["name"].as_str()?.to_owned()))).collect::<HashMap<_, _>>();
             // Only the last listing counts: a name can go to another machine in between.
             let before = std::mem::replace(&mut self.machine_names, names.clone());
-            for (id, name) in &names {
-                let Some(old) = before.get(id).filter(|old| *old != name) else { continue };
-                if states.contains_key(old.as_str()) || self.documents.contains_key(name) { continue; }
+            // Names can be passed on, even swapped: first every old one is given up, then the new ones are taken.
+            let mut moved = Vec::new();
+            for (id, old) in before.iter().filter(|(id, old)| names.get(*id) != Some(*old)) {
+                let taken = names.values().any(|name| name == old);
+                if !names.contains_key(id) && !taken { continue; } // Gone: below.
                 let Some(slot) = self.documents.remove(old) else { continue };
-                self.documents.insert(name.to_owned(), slot);
-                crate::mirror::View::rename_machine(&mut self.model, old, name);
-                self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, name));
                 changed = true;
+                match names.get(id) {
+                    Some(new) => {
+                        let between = format!("\0{id}");
+                        self.rename_machine(old, &between);
+                        moved.push((between, new, slot));
+                    }
+                    None => self.model.spaces.retain(|s| s.machine.as_ref() != Some(old)),
+                }
+            }
+            for (between, new, slot) in moved {
+                self.rename_machine(&between, new);
+                self.documents.insert(new.clone(), slot);
             }
             for machine in kept() {
                 let Some(name) = machine["name"].as_str() else { continue };
@@ -9557,6 +9573,45 @@ export default class extends View {
             this.initial_view = Some(serde_json::from_value(json!({"active":"tokyo/s","spaces":{"tokyo/s":"tokyo/t"},"tabs":{},"recent":[],"attention":{}})).unwrap());
             this.documents_updated(listed("kyoto", "c1"), Vec::new(), window, cx);
             assert_eq!(serde_json::to_value(&this.initial_view).unwrap()["active"], "kyoto/s");
+        });
+    }
+
+    #[test]
+    fn a_name_passed_on_does_not_pass_on_the_layout() {
+        in_own_process("machine_names_passed_on");
+    }
+
+    #[gpui::test]
+    fn machine_names_passed_on(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("machine_names_passed_on") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            let listed = |all: &[(&str, &str)]| Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()}));
+            let folders = |this: &super::AppWindow| {
+                let mut all: Vec<_> = this.model.spaces.iter().map(|s| (s.id.clone(), s.folder.clone())).collect();
+                all.sort();
+                all
+            };
+            this.documents_updated(listed(&[("a", "lab"), ("b", "box")]), Vec::new(), window, cx);
+            for (name, folder, version) in [("lab", "/a", 3), ("box", "/b", 8)] {
+                this.model.add_space(&format!("{name}/s"), "", folder, crate::model::Tab::new(&format!("{name}/t"), "", &format!("{name}/p"), &format!("{name}/t1")));
+                this.model.space_mut(&format!("{name}/s")).unwrap().machine = Some(name.into());
+                let slot = this.documents.get_mut(name).unwrap();
+                (slot.available, slot.version) = (true, version);
+            }
+            // Swapped.
+            this.documents_updated(listed(&[("a", "box"), ("b", "lab")]), Vec::new(), window, cx);
+            assert_eq!(folders(this), [("box/s".into(), "/a".to_owned()), ("lab/s".into(), "/b".into())]);
+            assert_eq!((this.documents["box"].version, this.documents["lab"].version), (3, 8));
+            // Renamed, and a new machine takes the old name.
+            this.documents_updated(listed(&[("a", "devbox"), ("b", "lab"), ("c", "box")]), Vec::new(), window, cx);
+            assert_eq!(folders(this), [("devbox/s".into(), "/a".to_owned()), ("lab/s".into(), "/b".into())]);
+            assert_eq!((this.documents["devbox"].version, this.documents["box"].version, this.documents["box"].available), (3, 0, false));
+            // Gone, and a new machine takes its name.
+            this.documents_updated(listed(&[("a", "devbox"), ("d", "lab"), ("c", "box")]), Vec::new(), window, cx);
+            assert_eq!(folders(this), [("devbox/s".into(), "/a".to_owned())]);
+            assert_eq!((this.documents["lab"].version, this.documents["lab"].available), (0, false));
         });
     }
 
