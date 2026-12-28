@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
+import { v_flex, h_flex, Popup } from "gpui-base";
 import { MONO } from "../ui.js";
 import { hc, exec, run, updates, settings, shared, openOverlay, window } from "herdr";
 
@@ -31,17 +31,6 @@ export const herdPage = {
     this.machineBusy = {};
     this.machineResults = {};
     this.wslDistros = [];
-    this.renameInput = InputState.new();
-    this.renameInput.on("focus", (_e, cx) => { this.renameFocused = true; cx.notify(); });
-    this.renameInput.on("blur", (_e, cx) => { this.renameFocused = false; cx.notify(); });
-    this.renameInput.on("change", (_e, cx) => {
-      if (this.machineEdit?.action === "rename") this.machineEdit.name = this.renameInput.value();
-      cx.notify();
-    });
-    this.renameInput.on("submit", (_e, cx) => {
-      const edit = this.machineEdit;
-      if (edit?.action === "rename") this.machineAction(edit.machine, "rename", cx, edit.name);
-    });
   },
 
   enterHerd(cx) {
@@ -84,14 +73,14 @@ export const herdPage = {
     cx.notify();
   },
 
-  openMachineAdd(tab, herdSsh) {
+  openMachineAdd(tab, herdSsh, more) {
     const { width } = globalThis.window.viewport_size();
     const zoom = settings().zoom;
     this.closeWindow();
     openOverlay({
       mod: "machine-add", kind: "dialog", modal: true,
-      width: Math.min(920, Math.max(1, width / zoom - 24)),
-      props: { from: "settings", tab, herdSsh },
+      width: Math.min(more?.rename ? 460 : 920, Math.max(1, width / zoom - 24)),
+      props: { from: "settings", tab, herdSsh, ...more },
     });
   },
 
@@ -135,9 +124,8 @@ export const herdPage = {
     } catch (e) { this.wslListError = `Couldn't list WSL distros: ${String(e)}`; }
   },
 
-  machineAction(machine, action, cx, name) {
+  machineAction(machine, action, cx) {
     if (this.machineBusy[machine]) return;
-    if (action === "rename" && (!name?.trim() || name.trim() === machine)) return;
     this.machineBusy[machine] = action;
     delete this.machineResults[machine];
     this.machineEdit = null;
@@ -145,15 +133,13 @@ export const herdPage = {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const args = ["machine", action, machine];
-        if (action === "rename") args.push(name.trim());
-        const r = await hc(args);
+        const r = await hc(["machine", action, machine]);
         let payload = null;
         try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
         const message = action === "update"
           ? `Updated ${machine}${payload?.version ? ` to hc ${payload.version}` : ""}; its terminals kept running.`
-          : action === "rename" ? `Renamed ${machine} to ${name.trim()}.` : `Removed ${machine}; its terminals keep running there.`;
+          : `Removed ${machine}; its terminals keep running there.`;
         if (action === "update") this.machineResults[machine] = { message, ok: true };
         else this.machineNotice = message;
       } catch (e) {
@@ -193,8 +179,9 @@ export const herdPage = {
     const members = herdEnabled() ? this.herd?.members ?? [] : [];
     const shadow = m.shadows_network && members.find(member => member.name === m.shadows_network);
     const controls = h_flex().max_w_full().flex_wrap().gap(6).items_center();
-    if (busy) controls.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size(12).text_color(t.muted).child(busy === "update" ? "Updating…" : busy === "rename" ? "Renaming…" : "Removing…"));
+    if (busy) controls.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size(12).text_color(t.muted).child(busy === "update" ? "Updating…" : "Removing…"));
     else {
+      if (m.state === "needs_login") controls.child(this.button(t, `st-m-login-${m.name}`, "Sign in", () => this.openMachineAdd("ssh", undefined, { login: m.name }), "primary"));
       if (shadow) {
         if (!this.herdBusy) controls.child(this.button(t, `st-switch-${m.name}`, "Switch to herd", (_e, cx) => {
           this.herdAction(["machine", "rm", "--ssh", m.name], cx, "ssh:" + m.name);
@@ -205,19 +192,11 @@ export const herdPage = {
         })));
       }
       if (this.olderCore(m.version, localVersion)) controls.child(this.button(t, `st-m-update-${m.name}`, "Update", (_e, cx) => this.machineAction(m.name, "update", cx)));
-      for (const [action, label] of [["rename", "Rename"], ["rm", "Remove"]]) {
-        if (action === "rm" && (shadow || edit?.action === "rm")) continue;
-        controls.child(this.button(t, `st-m-${action}-${m.name}`, label, (_e, cx) => {
-          this.machineEdit = { machine: m.name, action, name: m.name };
-          if (action === "rename") {
-            this.renameInput.set_value(m.name);
-            this.renameInput.set_selected_range({ start: 0, end: encodeURIComponent(m.name).replace(/%[0-9A-F]{2}/g, "_").length });
-            this.renameFocused = true;
-            this.renameInput.focus();
-          }
-          cx.notify();
-        }, action === "rm" ? "danger" : "secondary"));
-      }
+      controls.child(this.button(t, `st-m-rename-${m.name}`, "Rename", () => this.openMachineAdd("ssh", undefined, { rename: m.name, target: m.target })));
+      if (!shadow && edit?.action !== "rm") controls.child(this.button(t, `st-m-rm-${m.name}`, "Remove", (_e, cx) => {
+        this.machineEdit = { machine: m.name, action: "rm" };
+        cx.notify();
+      }, "danger"));
     }
     const row = v_flex().w_full().min_h(54).px(16).py(12).gap(8)
       .child(h_flex().gap(12).items_center().flex_wrap()
@@ -232,29 +211,12 @@ export const herdPage = {
           .on_click(() => this.openMachineAdd("ssh")).child("⚠")))
         .child(controls.flex_none())
         .child(div().w(7).h(7).flex_none().rounded(4).bg(color)));
-    if (m.state === "needs_login") {
-      const command = `hc machine login ${m.name}`;
-      row.child(v_flex().gap(5)
-        .child(div().text_size(12.5).text_color(t.danger).child("needs a login: run"))
-        .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).text_size(12.5).font_family(MONO).text_color(t.foreground).child(command))
-          .child(this.button(t, `st-m-login-copy-${m.name}`, this.copied === command ? "Copied" : "Copy", (_e, cx) => {
-            this.copyHerdText(command, cx);
-          }))));
-    }
     if (busy === "update") row.child(div().text_size(12.5).text_color(t.dim).child("Copying this computer's herdr-core. Its terminals keep running."));
     if (edit && !busy) {
       const cancelEdit = (_e, cx) => { this.machineEdit = null; this.handle.focus(); cx.notify(); };
-      if (edit.action === "rm") row.child(this.confirmStrip(t, `st-m-rm-${m.name}-strip`,
+      row.child(this.confirmStrip(t, `st-m-rm-${m.name}-strip`,
         `Remove ${m.name}? Its terminals keep running there.`, cancelEdit,
         (_e, cx) => this.machineAction(m.name, "rm", cx)));
-      else row.child(v_flex().gap(6)
-        .child(div().text_size(12).text_color(t.dim).child("New name (addresses using the old name stop working)"))
-        .child(h_flex().gap(6).items_center()
-          .child(div().flex_1().min_w(0).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .child(Input.new(this.renameInput).w_full().h(32).px(10).rounded(7).border_1()
-              .border_color(this.renameFocused ? t.accent : t.input).bg(t.rail).text_size(13).text_color(t.foreground)))
-          .child(this.button(t, `st-m-cancel-${m.name}`, "Cancel", cancelEdit)).child(this.button(t, `st-m-save-${m.name}`, "Save", (_e, cx) => this.machineAction(m.name, "rename", cx, edit.name)))));
     }
     if (result) row.child(div().text_size(12.5).text_color(result.ok ? t.ansi2 : t.danger).child(result.message));
     const error = this.herdErrors?.["ssh:" + m.name];

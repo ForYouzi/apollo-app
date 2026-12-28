@@ -35,6 +35,10 @@ export function highlightCode(language: string, texts: string[]): Promise<[numbe
  *  are dropped. Rejects when the window has no view of that terminal, or when its program does
  *  not accept pastes (it would run each line). */
 export function pasteText(terminal: string, text: string): Promise<null>;
+/** Types one line of text and Enter into any core terminal, shown or not; control characters are
+ *  dropped. Unlike `hc send`, the text is never on a command line, where other programs could
+ *  read it, so it suits answers such as a password. Rejects when the core does not type it. */
+export function sendText(terminal: string, text: string): Promise<null>;
 /** Writes UTF-8 text only if it still matches expected (null creates a new file).
  * Rejects on a stale snapshot; existing files are replaced atomically. */
 export function writeTextFile(path: string, text: string, expected: string | null): Promise<null>;

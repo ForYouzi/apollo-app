@@ -369,6 +369,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("readTextFile", json!("{}")),
         ("highlightCode", json!([[[0, 2, "keyword"]]])),
         ("pasteText", Value::Null),
+        ("sendText", Value::Null),
         ("writeTextFile", Value::Null),
         ("knownAgents", json!([])),
         ("pickFolder", Value::Null),

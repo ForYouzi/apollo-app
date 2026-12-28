@@ -963,18 +963,24 @@ The main ones:
   is called Your herd and Add a machine opens there. Sign in to start a herd, paste an
   invite to join one, or create a one-time QR and join command for another
   device. Closing an open invite cancels its code. The Over SSH tab lists all
-  named ssh-config hosts in a scrollable list. Machines
-  that need a password, a new host key or herdr-core installed show what to run
-  in your own terminal; the picker updates once it is added. Other machines are
-  added quietly. Update remote cores older than 0.1.13 from Settings → Machines so children started there end with their parent by default.
+  named ssh-config hosts in a scrollable list. Add sets the machine up in the dialog:
+  if herdr-core is missing or too old there, the person is asked before it is put in their home
+  folder there; a password, key passphrase, code or new host's fingerprint is asked for when SSH
+  wants it. An answer goes only to ssh, never on a command line. A question Apollo doesn't know
+  opens the terminal it is in. An install goes on when the dialog closes, and the machine shows in
+  the sidebar when it is done. On Windows (without WSL) herdr-core can't ask, so the dialog says
+  what to do instead. Update remote cores older than 0.1.13 from Settings → Machines so children started there end with their parent by default.
   If a Linux server reports that programs stop at logout, its
   added card warns that agents stop when you disconnect and offers the administrator's
   `sudo loginctl enable-linger -- <user>` command with Copy. A warning mark in
   Settings > Machines and the sidebar opens that card; it clears automatically
   after the administrator enables lingering. Older cores show no warning.
-  Login guidance includes Copy. A machine that needs a login shows
-  `hc machine login <name>` with Copy in Settings > Machines, its sidebar group,
-  the welcome screen and the failed New space toast. If a remote machine was rebuilt
+  A machine that needs a login shows Sign in in Settings > Machines, its sidebar group,
+  the welcome screen and the failed New space toast; it opens the same dialog
+  (`openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: name } })`).
+  A machine is called after its host. Rename in Settings > Machines opens the same dialog with
+  `props: { rename: name, target }`; the name takes small letters, digits, `-`, `_` and `.`, spaces
+  become `-`. Its spaces stay where they are, and addresses start with the new name (`devbox/t7`). If a remote machine was rebuilt
   or replaced and a different core answers there, its sidebar offers Connect:
   explicitly forget the old identity and pair again with the same name and target.
   Other unreachable machines don't offer this.
@@ -1559,7 +1565,8 @@ All of it is in `herdr.d.ts`. In short:
   `pasteText(terminal, text)` puts text in a shown terminal's input as one paste, without Enter
   and without control characters. It rejects when the window has no view of that terminal (show it
   first, with `agent.focus`) or its program takes no pastes. To type and press Enter, use
-  `hc send` instead.
+  `hc send` instead, or `sendText(terminal, text)`: one line and Enter into any core terminal, shown
+  or not, without putting the text on a command line (for an answer such as a password).
 - Files: `readTextFile(path, { on })` (here, or on that machine),
   `writeTextFile(path, text, expected)` (here only), and
   `watchFolder(dir)` (here only; poll a remote space's folder): resolves with the changed paths the next time anything

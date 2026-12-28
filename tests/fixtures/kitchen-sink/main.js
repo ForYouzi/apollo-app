@@ -103,6 +103,7 @@ import {
   readTextFile,
   highlightCode,
   pasteText,
+  sendText,
   writeTextFile,
   knownAgents,
   pickFolder,
@@ -502,6 +503,7 @@ export default class KitchenSink extends View {
       await readTextFile("/fixture/app/settings.json");
       await highlightCode("rs", ["fn main() {}"]);
       await pasteText("t1", "hello");
+      await sendText("t1", "hello");
       await writeTextFile("/fixture/app/ks.txt", "ok", null);
       await knownAgents();
       await pickFolder({ prompt: "Pick" });

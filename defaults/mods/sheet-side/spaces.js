@@ -501,15 +501,16 @@ export class SpaceList {
       const word = connected ? "connected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
         ? away.since ? `away ${age(Date.now() - away.since)}` : "away" : (machine?.state ?? "asleep").replace(/_/g, " ");
       const rebuilt = trying(repair) || (!connected && (this.rebuilt(machine) || Boolean(repair)));
-      const login = !connected && machine?.state === "needs_login" ? `hc machine login ${m}` : null;
+      const login = !connected && machine?.state === "needs_login";
+      const signIn = () => openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: m } });
       const folded = this.folded.has(m), status = box && folded ? box.status(m) : null;
       const dot = away ? t.blocked : connected ? t[status] ?? t.ansi2 : t.dim;
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(8).gap(7).items_center().text_size(11).text_color(t.dim)
-        .when(collapsed, el => el.justify_center().rounded(7).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${word}` : "This computer"))
+        .when(collapsed, el => el.justify_center().rounded(7).tooltip(login ? `${m} needs a login. Click to sign in.` : m ? `${m} · ${word}` : "This computer"))
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
-          if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
+          if (collapsed && login) { signIn(); return; }
           this.setFold(m, !folded);
           cx.notify();
         })
@@ -545,14 +546,11 @@ export class SpaceList {
         before += why.length;
         return box ? this.frame(t, [head, ...why], away ?? repair) : [head];
       }
-      const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
-        .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
-        .child(h_flex().gap(5).items_center()
-          .child(div().flex_1().min_w(0).truncate().tooltip(login).text_size(11).text_color(t.muted).child(login))
-          .child(div().id(`machine-login-copy-${m}`).flex_none().px(5).py(2).rounded(4)
-            .text_size(11).text_color(t.foreground).bg(t.raised).cursor_pointer().hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(login); this.copiedLogin = login; cx.notify(); })
-            .child(this.copiedLogin === login ? "Copied" : "Copy")))] : [];
+      const guidance = !collapsed && login ? [h_flex().h(34).pl(8).pr(5).pb(4).gap(8).items_center().flex_none()
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.blocked).child("Needs a login"))
+        .child(div().id(`machine-login-${m}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
+          .bg(t.raised).text_size(11.5).font_medium().text_color(t.foreground).cursor_pointer().role("button").hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => { cx.stop_propagation(); signIn(); }).child("Sign in"))] : [];
       if (box) {
         const cards = mine.map(r => draw(r, Boolean(away))), helpers = folded ? [] : box.agents(m);
         // Opened while it is away: its core has the spaces, so there is nothing to show yet.
@@ -567,7 +565,7 @@ export class SpaceList {
         return this.frame(t, all, away, collapsed);
       }
       const items = [head, ...guidance, ...(folded ? [] : mine.length ? mine.map(r => draw(r, Boolean(away))) : loading(m) ? [loadingRow(m)] : collapsed ? [] : [empty])];
-      this.tall += 28 + (folded ? -mine.length * one : mine.length ? 0 : 28) + (guidance.length ? 52 : 0);
+      this.tall += 28 + (folded ? -mine.length * one : mine.length ? 0 : 28) + (guidance.length ? 34 : 0);
       const first = folded ? -1 : mine.findIndex(r => r.w.active);
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;

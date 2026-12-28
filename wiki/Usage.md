@@ -132,7 +132,19 @@ Linux and Windows keep Ctrl+A for the shell; bind `terminal.select_all` in `keys
 ## Other machines
 
 Add an SSH machine from **Settings → Machines** or the sidebar's Add machine action.
-Pick a host from your SSH config or type how SSH reaches it.
+Pick a host from your SSH config or type how SSH reaches it, such as `mike@japan` or `ssh -p 2222 mike@japan`.
+
+Apollo then connects and says what it needs:
+
+- **herdr-core is not there yet.** Click **Install and add**. Apollo puts it in your home folder on that machine. It needs no administrator rights, and nothing is installed before you click. You can close the window while it installs.
+- **A new machine.** Compare the fingerprint with the one from the person or service that runs the machine, then click **Trust and connect**.
+- **A password, a key passphrase or a code.** Type it in the box. See [how Apollo handles it](Security-and-Privacy#passwords-for-other-machines).
+- **Another question.** Click **Answer in the terminal** and answer it there.
+
+When SSH wants you to sign in again later, click **Sign in** beside the machine.
+A machine is called after its host. To change that, click **Rename** beside it in **Settings → Machines**. Its terminals keep running, and commands use the new name from then on.
+On Windows without WSL, Apollo cannot ask for a password or trust a new machine. The box says what to do instead.
+
 Spaces on that machine run their terminals there, not on your computer.
 
 Once you have added a machine, the sidebar shows a box for each one, with its own spaces and agents. Click a box's name to close or open it; a closed one still marks an agent that needs you. The header of a remote pane starts with the machine and the space. With only this computer, the sidebar has no boxes.

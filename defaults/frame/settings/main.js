@@ -184,7 +184,7 @@ export default class Settings extends View {
         .child(div().relative().flex_1().min_h(0)
           .id("st-page")
           .on_mouse_down("left", (_e, cx) => {
-            if (!this.picking && !this.renameFocused && !this.handle.is_focused()) this.focus(cx);
+            if (!this.picking && !this.handle.is_focused()) this.focus(cx);
             cx.stop_propagation();
           })
           .child(div().id(scrollId).size_full().overflow_y_scroll().track_scroll(detail ? this.detailScroll : this.rootScroll)

@@ -625,6 +625,8 @@ pub enum Request {
     Run { name: String, args: Value },
     /// `pasteText`: into a terminal the window shows, without Enter.
     PasteText { terminal: String, text: String, reply: async_channel::Sender<Result<(), String>> },
+    /// `sendText`: into any core terminal, with Enter.
+    SendText { terminal: String, text: String, reply: async_channel::Sender<Result<(), String>> },
     OpenOverlay { id: String, spec: Value },
     CloseOverlay { id: String },
     /// The OS window's title; `None` restores the default.
@@ -1568,6 +1570,16 @@ fn module(inst: Instance, copy: u64) -> HostModule {
             request(Request::PasteText { terminal, text, reply });
             Ok(async move {
                 pasted.recv().await.map_err(|_| HostError::new("the window closed"))?.map_err(HostError::new)?;
+                Ok(HostValue::Null)
+            })
+        })
+        .async_function("sendText", |a| {
+            let (terminal, text) = (a.string(0)?.to_owned(), a.string(1)?.to_owned());
+            if checking() { return Err(HostError::new("a check does not type into terminals")); }
+            let (reply, sent) = async_channel::bounded(1);
+            request(Request::SendText { terminal, text, reply });
+            Ok(async move {
+                sent.recv().await.map_err(|_| HostError::new("the window closed"))?.map_err(HostError::new)?;
                 Ok(HostValue::Null)
             })
         })

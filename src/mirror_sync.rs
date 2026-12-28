@@ -17,8 +17,13 @@ pub struct Slot {
     /// When it connected or, while it is not, when that ended.
     pub connected_since: Option<u64>,
     pub pending: Option<mpsc::Receiver<Outcome>>,
+    /// Which request `pending` answers: its machine can get another name meanwhile.
+    pub request: u64,
     pub dirty: bool,
     pub blocked: bool,
+    /// The core did not know it by its name: nothing is sent until a listing says what it is
+    /// called, since another machine can have that name by then.
+    pub unlisted: bool,
     pub error: Option<String>,
     pub notified_error: Option<String>,
     /// Its machine can't be reached: what to tell the person over its terminals.
@@ -45,7 +50,7 @@ impl Slot {
     }
 
     pub fn ready(&self) -> bool {
-        self.connected && self.pending.is_none() && (!self.blocked || self.dirty)
+        self.connected && !self.unlisted && self.pending.is_none() && (!self.blocked || self.dirty)
     }
 
     pub fn connection(&mut self, connected: bool, since: Option<u64>, reason: Option<String>) {
@@ -77,12 +82,16 @@ pub enum Outcome {
     Undecodable(String),
     Blocked(String),
     Unavailable(String),
+    /// The core knows no machine by that name (any more): nothing happened. The next listing
+    /// says whether it is called something else now, or gone.
+    Unknown,
 }
 
 fn rpc_error(error: anyhow::Error) -> Outcome {
     let reason = format!("{error:#}");
     match hc::error_kind(&error) {
         Some("needs_update" | "needs_login") => Outcome::Blocked(reason),
+        Some("machine_unknown") => Outcome::Unknown,
         _ => Outcome::Unavailable(reason),
     }
 }

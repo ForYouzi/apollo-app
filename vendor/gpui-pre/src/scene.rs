@@ -142,6 +142,12 @@ impl Scene {
         self.paint_operations.len()
     }
 
+    /// HERDR: How many places in the drawing order were looked for.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn places(&self) -> usize {
+        self.primitive_bounds.len()
+    }
+
     pub fn push_layer(&mut self) {
         self.layer_stack.push(self.layers.len());
         self.layers.push_back(Layer {

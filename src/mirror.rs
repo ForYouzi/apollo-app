@@ -201,6 +201,34 @@ impl View {
         self.attention.extend(saved.attention.iter().filter(|(id, _)| unloaded(id)).map(|(id, v)| (id.clone(), v.clone())));
     }
 
+    /// The same choices once `old` is called `new`: its ids and addresses start with its name.
+    pub fn renamed(&self, old: &str, new: &str) -> Self {
+        let map = |s: &str| match s.split_once('/') {
+            Some((machine, rest)) if machine == old => format!("{new}/{rest}"),
+            _ => s.to_owned(),
+        };
+        let mut view = self.clone();
+        view.active = view.active.as_deref().map(map);
+        view.spaces = self.spaces.iter().map(|(id, active)| (map(id), active.as_deref().map(map))).collect();
+        view.tabs = self.tabs.iter().map(|(id, t)| (map(id), TabView {
+            focused: t.focused.as_deref().map(map), before: t.before.iter().map(|id| map(id)).collect(), zoomed: t.zoomed.as_deref().map(map), settled: t.settled,
+        })).collect();
+        view.attention = self.attention.iter().map(|(a, s)| (map(a), s.clone())).collect();
+        view
+    }
+
+    /// A machine got another name: its spaces, and what is shown of them, stay as they are.
+    pub fn rename_machine(model: &mut Model, old: &str, new: &str) {
+        let (view, document) = (Self::capture(model).renamed(old, new), Document::capture(model, Some(old)));
+        model.spaces.retain(|s| s.machine.as_deref() != Some(old));
+        model.agents = std::mem::take(&mut model.agents).into_iter().map(|(address, agent)| match address.split_once('/') {
+            Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), agent),
+            _ => (address, agent),
+        }).collect();
+        document.replace(model, Some(new));
+        view.apply(model);
+    }
+
     pub fn apply(&self, model: &mut Model) {
         for s in &mut model.spaces {
             s.active = self.spaces.get(&s.id).cloned().flatten().filter(|id| s.tab(id).is_some()).or_else(|| s.tabs.first().map(|t| t.id.clone()));
@@ -286,6 +314,29 @@ mod tests {
         assert_eq!(doc, Document::capture(&m, Some("mac")));
         assert!(m.space("s").is_some());
         assert!(m.space("mac/s").is_some());
+    }
+    #[test]
+    fn a_renamed_machine_keeps_what_is_shown_of_it() {
+        let mut m = model();
+        Document::capture(&m, None).replace(&mut m, Some("japan"));
+        m.split("japan/p", Axis::Row, "japan/p2", "japan/t2");
+        assert!(m.toggle_zoom("japan/p"));
+        m.active = Some("japan/s".into());
+        m.set_word("japan/t1", Some("done".into()), None, false);
+        m.agents.get_mut("japan/t1").unwrap().seen = false;
+        let document = Document::capture(&m, Some("japan"));
+
+        View::rename_machine(&mut m, "japan", "devbox");
+
+        assert_eq!(m.active.as_deref(), Some("devbox/s"));
+        assert_eq!(m.space("devbox/s").unwrap().machine.as_deref(), Some("devbox"));
+        assert_eq!(m.tab("devbox/t").unwrap().zoomed.as_deref(), Some("devbox/p"));
+        assert_eq!(m.address_of("devbox/p2").as_deref(), Some("devbox/t2"));
+        assert!(!m.agents["devbox/t1"].seen);
+        assert!(!m.agents.contains_key("japan/t1"), "a later rename back must not find what was true before");
+        assert!(m.space("japan/s").is_none());
+        assert!(m.space("s").is_some(), "other machines stay");
+        assert_eq!(document, Document::capture(&m, Some("devbox")), "nothing to save: names are not in the document");
     }
     #[test]
     fn replacement_preserves_valid_view_and_falls_back_when_deleted() {

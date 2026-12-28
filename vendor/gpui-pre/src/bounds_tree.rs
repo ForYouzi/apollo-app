@@ -120,6 +120,15 @@ where
         self.search_stack.clear();
     }
 
+    /// HERDR: How many bounds were inserted.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn len(&self) -> usize {
+        self.nodes
+            .iter()
+            .filter(|node| matches!(node.kind, NodeKind::Leaf { .. }))
+            .count()
+    }
+
     /// Inserts bounds of the given kind into the tree and returns its assigned
     /// ordering.
     ///
