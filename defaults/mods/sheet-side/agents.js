@@ -115,11 +115,17 @@ export class AgentList {
     this.pendingPins = new Map();
     this.writingPins = new Set();
     this.restoringPins = new Set();
-    try { this.changed = JSON.parse(localStorage.getItem("agents.changed") ?? "{}"); }
-    catch { this.changed = {}; }
-    if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
+    this.changed = this.savedChanges();
 
     if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
+  }
+
+  // Agent address -> its status and since when. Another copy of this list may have written it last.
+  savedChanges() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("agents.changed") ?? "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    } catch { return {}; }
   }
 
   restorePins(all) {
@@ -190,6 +196,7 @@ export class AgentList {
   }
 
   track(list, now) {
+    if (this.persist) this.changed = this.savedChanges();
     let dirty = false;
     for (const a of list) {
       const status = a.status === "done" ? "idle" : a.status;

@@ -393,6 +393,18 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   await lists.done();
 });
 
+test("a helper's fold and an agent's time are one thing on both pages of the sidebar", async () => {
+  const h = await harness({ agents: () => [] }), minute = 60000;
+  const [lists, boxes] = [h.agents(), h.agents()], busy = [{ address: "t1", status: "working" }];
+  lists.track(busy, minute);
+  boxes.track(busy, 11 * minute); // Another machine was added meanwhile.
+  expect(boxes.changed.t1.at).toBe(minute);
+  boxes.track([{ address: "t1", status: "idle" }], 12 * minute);
+  boxes.track(busy, 13 * minute);
+  lists.track(busy, 14 * minute); // And removed again.
+  expect(lists.changed.t1.at).toBe(13 * minute);
+});
+
 test("a fold on another machine waits for that machine to load", async () => {
   const h = await harness({ agents: () => [{ address: "t1", status: "idle" }] });
   h.data.set("helpers.folded", '{"devbox/t1":true,"t7":true}');

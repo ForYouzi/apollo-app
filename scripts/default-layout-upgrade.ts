@@ -144,7 +144,9 @@ try {
   assert.equal((await read("layouts/main.json")).preview, "mods/sheet-tabs/preview.svg");
   assert.equal(await file("layouts/main-edited.json").exists(), false);
   const spacesStorePath = await sidebarStorePath("machines.reconnecting");
-  assert.deepEqual(await read(spacesStorePath), oldSpaces);
+  // The sidebar's lists share one store; what is to be connected again is in shared.json for all of them.
+  assert.equal((await read(spacesStorePath))["machines.folded"], oldSpaces["machines.folded"]);
+  assert.deepEqual((await read("shared.json"))["sidebar.reconnecting"], repair);
   assert.equal((await read("shared.json"))["space.colors"][second.space], "#8b5cf6");
   assert.deepEqual(await store("agents"), oldAgents);
   const pinsStorePath = await sidebarStorePath("agents.pendingPins");
@@ -182,7 +184,7 @@ try {
   assertPinned(first.terminal);
 
   // Re-pair while on the old layout. The live new Spaces list must clear its own
-  // stale repair in the same file that received the imported fold and repair.
+  // stale repair.
   sandbox("hc", "machine", "rm", "agent-offline");
   sandbox("hc", "machine", "add", "--name", "offline", "--via", "sh -c", "--session", offlineSession);
 
@@ -195,10 +197,10 @@ try {
     });
     assert.equal(await file("layouts/main-edited.json").exists(), false);
   }
-  await until(async () => assert.deepEqual(await read(spacesStorePath), {
-    "machines.folded": "[null]",
-    "machines.reconnecting": "{}",
-  }));
+  await until(async () => {
+    assert.equal((await read(spacesStorePath))["machines.folded"], "[null]");
+    assert.deepEqual((await read("shared.json"))["sidebar.reconnecting"], {});
+  });
   assert.deepEqual(await store("spaces"), oldSpaces);
   console.log("The live Spaces list cleared the saved repair after reconnect and kept the imported machine fold.");
   run("layout.reset", { name: "main" });

@@ -78,29 +78,12 @@ const AGENTS_MD: &str = include_str!("../defaults/AGENTS.md");
 /// mods. Shipped mods are replaced whole; edits are first moved to a clone.
 pub fn write_workspace() -> std::io::Result<()> {
     let dir = app_dir();
-    for (legacy, destination, keys) in [
-        (
-            "spaces",
-            Instance { name: "sheet-side".into(), props: json!({"part": "spaces"}) },
-            &[("machines.reconnecting", "machines.reconnecting"), ("machines.folded", "machines.folded")][..],
-        ),
-        (
-            "tabs",
-            Instance { name: "sheet-tabs".into(), props: Value::Null },
-            &[("panels", "panels")][..],
-        ),
-        (
-            "agents",
-            Instance { name: "sheet-side".into(), props: json!({"part": "agents"}) },
-            &[("pins", "agents.pendingPins"), ("changed", "agents.changed")][..],
-        ),
-    ] {
-        if let Err(error) = import_shipped_store(&dir, &[(&dir.join("data").join(legacy).join("store.json"), keys)], &destination) {
-            tracing::warn!("cannot import the old {legacy} store: {error}");
-        }
+    let tabs = Instance { name: "sheet-tabs".into(), props: Value::Null };
+    if let Err(error) = import_shipped_store(&dir, "tabs", &tabs, &[("panels", "panels")]) {
+        tracing::warn!("cannot import the old tabs store: {error}");
     }
-    if let Err(error) = import_sidebar_folds(&dir) {
-        tracing::warn!("cannot import the sidebar's folds: {error}");
+    if let Err(error) = import_sidebar_store(&dir) {
+        tracing::warn!("cannot import the sidebar's old stores: {error}");
     }
     std::fs::create_dir_all(mods_dir())?;
     write_if_changed(&dir.join("AGENTS.md"), AGENTS_MD)?;
@@ -120,69 +103,97 @@ pub fn write_workspace() -> std::io::Result<()> {
     sync_defaults(&mods_dir(), &dir.join("installed.json"), DEFAULT_MODS)
 }
 
-/// The sidebar's page with a box per machine starts with the folds of the two lists it stands in for.
-fn import_sidebar_folds(home: &Path) -> std::io::Result<()> {
-    let part = |part: &str| Instance { name: "sheet-side".into(), props: json!({ "part": part }) };
-    let (spaces, agents) = (mod_store_path(home, &part("spaces")), mod_store_path(home, &part("agents")));
-    let folds: &[(&Path, &[(&str, &str)])] = &[
-        (&spaces, &[("machines.reconnecting", "machines.reconnecting"), ("machines.folded", "machines.folded")]),
-        // With the ages: a fold is kept as long as its agent's age is, also before its machine has loaded.
-        (&agents, &[("helpers.folded", "helpers.folded"), ("agents.changed", "agents.changed")]),
+/// The sidebar's lists share one store. Each had its own before, and before that they were the
+/// `spaces` and `agents` mods: the newest there is of each comes along, once.
+fn import_sidebar_store(home: &Path) -> std::io::Result<()> {
+    let path = mod_store_path(home, &Instance { name: "sheet-side".into(), props: json!({ "part": "machines" }) });
+    if path.try_exists()? {
+        return Ok(());
+    }
+    let mut values = serde_json::Map::new();
+    let mut found = false;
+    let own: [(&str, &str, &[&str], &[(&str, &str)]); 2] = [
+        ("spaces", "spaces", &["machines.folded", "machines.reconnecting"], &[("machines.folded", "machines.folded"), ("machines.reconnecting", "machines.reconnecting")]),
+        ("agents", "agents", &["helpers.folded", "agents.changed", "agents.pendingPins"], &[("pins", "agents.pendingPins"), ("changed", "agents.changed")]),
     ];
-    import_shipped_store(home, folds, &part("machines"))
+    for (part, legacy, keys, renamed) in own {
+        let own = home.join("data/sheet-side").join(props_store(&json!({ "part": part })));
+        let read = if own.try_exists()? {
+            read_store(&own, &keys.iter().map(|key| (*key, *key)).collect::<Vec<_>>())
+        } else {
+            read_store(&home.join("data").join(legacy).join("store.json"), renamed)
+        };
+        match read {
+            Ok(Some(old)) => { found = true; values.extend(old); }
+            Ok(None) => {}
+            // One that can't be read does not cost the other.
+            Err(error) => tracing::warn!("cannot read the sidebar's old {part} store: {error}"),
+        }
+    }
+    if found { write_store(&path, &values) } else { Ok(()) }
 }
 
 // Seed a shipped replacement before any view can open its store. A store the
 // replacement has already written stays authoritative across downgrades.
 fn import_shipped_store(
     home: &Path,
-    sources: &[(&Path, &[(&str, &str)])],
+    legacy: &str,
     destination: &Instance,
+    keys: &[(&str, &str)],
 ) -> std::io::Result<()> {
     let path = mod_store_path(home, destination);
     if path.try_exists()? {
         return Ok(());
     }
-    use std::io::Read as _;
-    // Match herdr-shell's storage limits so the new store can be opened.
-    const MAX_STORE_BYTES: u64 = 8 * 1024 * 1024;
-    const MAX_VALUE_BYTES: usize = 1024 * 1024;
-
-    let too_large = || std::io::Error::other("store exceeds the 8 MiB limit");
-    let mut values = serde_json::Map::<String, Value>::new();
-    let mut found = false;
-    for (source, keys) in sources {
-        let file = match std::fs::File::open(source) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        found = true;
-        if file.metadata()?.len() > MAX_STORE_BYTES {
-            return Err(too_large());
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_STORE_BYTES + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_STORE_BYTES {
-            return Err(too_large());
-        }
-        let mut old: serde_json::Map<String, Value> = serde_json::from_slice(&bytes)?;
-        values.extend(keys.iter().filter_map(|&(from, to)| {
-            old.remove(from).filter(Value::is_string).map(|value| (to.into(), value))
-        }));
+    match read_store(&home.join("data").join(legacy).join("store.json"), keys)? {
+        Some(values) => write_store(&path, &values),
+        None => Ok(()),
     }
-    if !found { return Ok(()); }
+}
+
+// Match herdr-shell's storage limits so the new store can be opened.
+const MAX_STORE_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_VALUE_BYTES: usize = 1024 * 1024;
+
+fn store_too_large() -> std::io::Error {
+    std::io::Error::other("store exceeds the 8 MiB limit")
+}
+
+/// The `keys` (from, to) of a store, under their new names. `None`: there is no such store.
+fn read_store(source: &Path, keys: &[(&str, &str)]) -> std::io::Result<Option<serde_json::Map<String, Value>>> {
+    use std::io::Read as _;
+    let file = match std::fs::File::open(source) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if file.metadata()?.len() > MAX_STORE_BYTES {
+        return Err(store_too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_STORE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_STORE_BYTES {
+        return Err(store_too_large());
+    }
+    let mut old: serde_json::Map<String, Value> = serde_json::from_slice(&bytes)?;
+    let values: serde_json::Map<String, Value> = keys.iter().filter_map(|&(from, to)| {
+        old.remove(from).filter(Value::is_string).map(|value| (to.into(), value))
+    }).collect();
     for (key, value) in &values {
         if serde_json::to_vec(value)?.len() > MAX_VALUE_BYTES {
             return Err(std::io::Error::other(format!("store value {key} exceeds the 1 MiB limit")));
         }
     }
-    let bytes = serde_json::to_vec_pretty(&values)?;
+    Ok(Some(values))
+}
+
+fn write_store(path: &Path, values: &serde_json::Map<String, Value>) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(values)?;
     if bytes.len() as u64 > MAX_STORE_BYTES {
-        return Err(too_large());
+        return Err(store_too_large());
     }
     std::fs::create_dir_all(path.parent().unwrap())?;
-    crate::persist::write_atomic(&path, bytes)
+    crate::persist::write_atomic(path, bytes)
 }
 
 static SYNC_NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -1938,15 +1949,24 @@ fn mod_policy(inst: &Instance) -> (u64, herdr_shell::policy::Policy) {
 }
 
 fn mod_store_path(home: &Path, inst: &Instance) -> PathBuf {
+    // The sidebar's two pages show the same spaces and agents: what the person folded, and since when
+    // an agent works, is one thing for all of them.
+    let list = inst.name == "sheet-side" && matches!(inst.props["part"].as_str(), Some("spaces" | "agents" | "machines"));
     let file = if inst.props.is_null() {
         "store.json".to_owned()
+    } else if list {
+        "store-lists.json".to_owned()
     } else {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        inst.props.to_string().hash(&mut h);
-        format!("store-{:016x}.json", h.finish())
+        props_store(&inst.props)
     };
     home.join("data").join(&inst.name).join(file)
+}
+
+fn props_store(props: &Value) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    props.to_string().hash(&mut h);
+    format!("store-{:016x}.json", h.finish())
 }
 
 pub fn handle_link(
@@ -2695,21 +2715,40 @@ mod tests {
     }
 
     #[test]
-    fn the_page_with_boxes_starts_with_the_folds_of_the_lists() {
-        let root = std::env::temp_dir().join(format!("herdr-box-folds-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("data/sheet-side")).unwrap();
-        let part = |part: &str| mod_store_path(&root, &Instance { name: "sheet-side".into(), props: json!({ "part": part }) });
-        let read = || serde_json::from_slice::<Value>(&std::fs::read(part("machines")).unwrap()).unwrap();
-        import_sidebar_folds(&root).unwrap();
-        assert!(!part("machines").exists(), "nothing to bring");
-        std::fs::write(part("spaces"), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{\"old\":{}}"}).to_string()).unwrap();
-        std::fs::write(part("agents"), json!({"helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}", "agents.pendingPins": "[]"}).to_string()).unwrap();
-        import_sidebar_folds(&root).unwrap();
-        assert_eq!(read(), json!({"machines.reconnecting": "{\"old\":{}}", "machines.folded": "[\"devbox\"]", "helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}"}));
-        // Once: what was folded there since stays.
-        std::fs::write(part("machines"), "{}").unwrap();
-        import_sidebar_folds(&root).unwrap();
-        assert_eq!(read(), json!({}));
+    fn the_sidebars_lists_share_one_store_with_what_each_had() {
+        let home = |name: &str| {
+            let root = std::env::temp_dir().join(format!("herdr-sidebar-store-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            for dir in ["data/sheet-side", "data/spaces", "data/agents"] { std::fs::create_dir_all(root.join(dir)).unwrap(); }
+            root
+        };
+        let part = |part: &str| Instance { name: "sheet-side".into(), props: json!({ "part": part }) };
+        let old = |root: &Path, part: &str| root.join("data/sheet-side").join(props_store(&json!({ "part": part })));
+        let root = home("own");
+        let path = mod_store_path(&root, &part("machines"));
+        assert_eq!([mod_store_path(&root, &part("spaces")), mod_store_path(&root, &part("agents"))], [path.clone(), path.clone()]);
+        assert_ne!(mod_store_path(&root, &part("top")), path);
+        let read = |path: &Path| serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap();
+        import_sidebar_store(&root).unwrap();
+        assert!(!path.exists(), "nothing to bring");
+        // Each part's own store, and not what was in the mods before them.
+        std::fs::write(old(&root, "spaces"), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{}"}).to_string()).unwrap();
+        std::fs::write(old(&root, "agents"), json!({"helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}"}).to_string()).unwrap();
+        std::fs::write(root.join("data/agents/store.json"), json!({"pins": "[\"t5\"]", "changed": "{\"t5\":{}}"}).to_string()).unwrap();
+        import_sidebar_store(&root).unwrap();
+        assert_eq!(read(&path), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{}", "helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}"}));
+        // Once: what changed since stays.
+        std::fs::write(&path, "{}").unwrap();
+        import_sidebar_store(&root).unwrap();
+        assert_eq!(read(&path), json!({}));
+        std::fs::remove_dir_all(root).unwrap();
+        // From the mods before them. One that is broken does not cost the other.
+        let root = home("older");
+        let path = mod_store_path(&root, &part("spaces"));
+        std::fs::write(root.join("data/agents/store.json"), json!({"pins": "[\"t5\"]", "changed": "{\"t5\":{}}"}).to_string()).unwrap();
+        std::fs::write(root.join("data/spaces/store.json"), "not a store").unwrap();
+        import_sidebar_store(&root).unwrap();
+        assert_eq!(read(&path), json!({"agents.pendingPins": "[\"t5\"]", "agents.changed": "{\"t5\":{}}"}));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2720,7 +2759,7 @@ mod tests {
         let source = root.join("data/tabs/store.json");
         let destination = Instance { name: "sheet-tabs".into(), props: Value::Null };
         let path = mod_store_path(&root, &destination);
-        let seed = || import_shipped_store(&root, &[(&root.join("data/tabs/store.json"), &[("panels", "panels")])], &destination);
+        let seed = || import_shipped_store(&root, "tabs", &destination, &[("panels", "panels")]);
 
         for data in [
             json!({"panels": "{}", "ignored": "x".repeat(8 * 1024 * 1024)}),

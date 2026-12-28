@@ -133,7 +133,7 @@ export class SpaceList {
     this.machines = [];
     this.machinesLoaded = false;
     this.importRepairs();
-    try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    this.folded = this.savedFolds();
     if (checking()) return;
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => { if (window()?.visible && live()) this.refreshMachines(cx); });
@@ -145,6 +145,11 @@ export class SpaceList {
       if (!paused) this.repaired(machines().filter(m => m.name && m.connected));
       if (window()?.visible && !paused) this.checkNew(cx);
     });
+  }
+
+  // The machines whose rows are folded away. Another copy of this list may have written it last.
+  savedFolds() {
+    try { return new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { return new Set(); }
   }
 
   save(key, value) {
@@ -456,6 +461,7 @@ export class SpaceList {
   // The rows, under a header per machine once one isn't this computer. With `box`, a machine's rows are
   // in a box with its agents: { machines, spaces(m), agents(m), status(m) } gives the parts it lacks.
   grouped(t, collapsed, sp, ms, colors, box) {
+    if (this.persist) this.folded = this.savedFolds();
     const rows = this.ordered(sp, ms);
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = (r, off) => {
