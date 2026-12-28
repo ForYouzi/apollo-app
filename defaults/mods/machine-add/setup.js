@@ -7,9 +7,10 @@ import { exec, run, sendText, settings, terminals, window } from "herdr";
 import { explain, hostOf, question, sameTarget, shortened, shown, sshCommand } from "./questions.js";
 
 const LABEL = "apollo.machine", BY_HAND = "apollo.by-hand";
-// Installs started here, by machine: the window hears of a new terminal a moment later.
+// Installs started here, by machine: { at, address }. The window hears of a new terminal a moment
+// later, and a dialog that closes meanwhile never learns its address.
 const installs = new Map();
-const SETTLED = 1000, UNKNOWN = 4000, LONG = 15000, BACK = 15000; // ms
+const SETTLED = 1000, UNKNOWN = 4000, LONG = 15000, BACK = 15000, STARTING = 10000; // ms
 const SECRET = ["password", "passphrase", "pin", "code"];
 
 async function hc(args, timeout = 60000) {
@@ -23,6 +24,7 @@ function answerIn(screen) {
   const lines = screen.split("\n"), at = lines.findLastIndex((l) => l.startsWith("{"));
   try { return JSON.parse(lines.slice(at).join("")); } catch { return null; }
 }
+const plain = (target) => target.replace(/^ssh:\/\//, "");
 const listed = async () => (await hc(["machine", "ls", "--json"])).value?.machines ?? [];
 
 // Whether ssh is waiting for a secret right now: only then has it turned echo off on its terminal.
@@ -36,6 +38,7 @@ async function waitsForSecret(pid) {
 // herdr-core can't ask on Windows: ssh there does not share a login.
 const canAsk = () => window()?.platform !== "windows" || Boolean(settings()?.wsl);
 
+const isByHand = (t) => Boolean(t?.labels?.[BY_HAND]);
 const isInstall = (t) => Boolean(t.argv?.includes("--install"));
 
 export class Setup {
@@ -62,7 +65,7 @@ export class Setup {
 
   async start() {
     this.to({ at: "connecting" });
-    if (await this.resume()) return;
+    if (!this.login && await this.resumes("start")) return;
     const left = this.running().find((t) => !isInstall(t));
     if (left) await this.end(left.address);
     if (this.login) return this.open(["login", "--json", "--", this.target]);
@@ -85,27 +88,34 @@ export class Setup {
 
   async install() {
     this.to({ at: "installing" });
-    // Another dialog may have started one while this one looked; nothing waits between the two.
-    while (!await this.resume()) if (!installs.has(this.target)) return this.open(["add", "--install", "--json", "--", this.target], true);
+    // Another dialog may start one while this one looks: nothing waits between this check and the start.
+    do if (await this.resumes("install")) return; while (installs.has(plain(this.target)));
+    return this.open(["add", "--install", "--json", "--", this.target], true);
   }
 
   // This machine's hidden terminals on this computer: other screens' are on theirs.
   running() {
-    return terminals().filter((t) => t.labels?.[LABEL] === this.target && t.state === "live" && !t.address.includes("/"));
+    return terminals().filter((t) => sameTarget(t.labels?.[LABEL] ?? "", this.target) && t.state === "live" && !t.address.includes("/"));
   }
 
-  // Picks up an install that still runs, so there is never a second one.
-  async resume() {
-    if (this.login) return false;
-    const entry = installs.get(this.target), started = await entry;
-    let found = this.running().find(isInstall);
-    if (!found && started) found = (await hc(["get", "--json", "--", started])).value;
+  // Whether an install of this machine is already there: then this shows that one. While that is
+  // not certain nothing is started, and `tick` asks again before it goes on with `then`.
+  async resumes(then) {
+    this.then = null;
+    const key = plain(this.target), entry = installs.get(key);
+    let found = this.running().find(isInstall), unsure = false;
+    if (!found && entry?.address) {
+      const { ok, value, error } = await hc(["get", "--json", "--", entry.address]);
+      if (ok) found = value;
+      else unsure = error.kind !== "not_found";
+    } else if (!found && entry) unsure = Date.now() - entry.at < STARTING;
     if (this.closed) return true;
-    if (found?.state !== "live") {
-      if (installs.get(this.target) === entry) installs.delete(this.target);
+    if (found?.state === "live") this.watch(found.address, true, found);
+    else if (unsure) this.then = then;
+    else if (installs.get(key) === entry) {
+      installs.delete(key);
       return false;
-    }
-    this.watch(found.address, true, found);
+    } else return this.resumes(then); // Another dialog started one while this one looked.
     return true;
   }
 
@@ -114,16 +124,21 @@ export class Setup {
     this.to({ at: installing ? "installing" : "signing" });
     const run = (program) => hc(["run", "--json", "--bg", "--no-parent", "--label", `${LABEL}=${this.target}`, "--", program, "machine", ...command]);
     // `hc` is a link that a Windows zip and some packages leave out, or the only name they give.
-    const starting = run("herdr-core").then((r) => r.ok ? r : run("hc"));
-    if (installing) installs.set(this.target, starting.then((r) => r.value?.address));
-    const { ok, value, error } = await starting;
-    if (!ok || !value?.address) return this.fail(installing ? "install" : "sign-in", String(error.message ?? ""));
+    const entry = { at: Date.now(), address: null }, key = plain(this.target);
+    if (installing) installs.set(key, entry);
+    let { ok, value, error } = await run("herdr-core");
+    if (!ok) ({ ok, value, error } = await run("hc"));
+    entry.address = value?.address ?? null;
+    if (!ok || !entry.address) {
+      if (installs.get(key) === entry) installs.delete(key);
+      return this.fail(installing ? "install" : "sign-in", String(error.message ?? ""));
+    }
     this.watch(value.address, installing);
     if (this.closed) this.cancel();
   }
 
   watch(terminal, installing, { labels, created_ms } = {}) {
-    const byHand = Boolean(labels?.[BY_HAND]);
+    const byHand = isByHand({ labels });
     this.began = created_ms ?? Date.now();
     Object.assign(this, { terminal, installing, screen: null, sent: null, from: 0, last: null, declined: null, byHand });
     this.to({ at: byHand ? "by-hand" : installing ? "installing" : "signing" });
@@ -132,9 +147,10 @@ export class Setup {
   // Looks at the terminal. The view calls it a few times a second.
   async tick() {
     const terminal = this.terminal;
-    if (this.looking || this.closed || !(terminal || this.until)) return;
+    if (this.looking || this.closed || !(terminal || this.until || this.then)) return;
     this.looking = true;
     try {
+      if (this.then) return await this[this.then]();
       if (!terminal) return await this.back();
       const { ok, value: record, error } = await hc(["get", "--json", "--", terminal]);
       // Not heard is not ended: only a terminal that is gone, or says so, is.
@@ -143,6 +159,11 @@ export class Setup {
       if (this.closed || this.terminal !== terminal) return;
       const screen = (read?.text ?? "").trimEnd();
       this.pid = record?.pid;
+      // Taken over in another dialog, or before this one opened.
+      if (isByHand(record) && !this.byHand) {
+        this.byHand = true;
+        this.to({ at: "by-hand" });
+      }
       if (record?.state === "live") await this.look(screen);
       else await this.ended(record?.exit_code === 0, screen);
     } finally {
@@ -167,7 +188,6 @@ export class Setup {
       await this.send("n");
     } else if (asked) this.to({ at: "asking", screen, question: asked, again: asked.text === this.last });
     // A login banner stays too, so a question looks like one, or stays long.
-    else if (this.installing && still > LONG && !this.step.said && !/[:?)\]>]$/.test(screen)) this.to({ at: "installing", said: true }); // The person may look.
     else if (still > (/[:?)\]>]$/.test(screen) ? UNKNOWN : this.installing ? Infinity : LONG)) this.to({ at: "unknown", screen, text: shown(screen.split("\n").slice(this.from).join("\n")) });
   }
 
@@ -185,6 +205,7 @@ export class Setup {
     this.answering = true;
     try {
       const { value } = await hc(["read", "--json", "--lines", "400", "--", this.terminal]);
+      if (isByHand((await hc(["get", "--json", "--", this.terminal])).value)) return;
       if (this.closed || this.byHand || this.step.screen !== screen) return;
       const waiting = !SECRET.includes(question.kind) || await waitsForSecret(this.pid);
       if (this.closed || this.byHand || this.step.screen !== screen) return;
@@ -197,11 +218,14 @@ export class Setup {
   }
 
   // The person answers in the terminal itself: from here on nothing is typed for them.
-  takeOver() {
+  async takeOver() {
+    const { terminal } = this;
     this.byHand = true;
-    if (this.terminal) hc(["label", "--json", this.terminal, `${BY_HAND}=1`]); // Also once this dialog was closed.
+    if (!terminal) return null;
+    await hc(["label", "--json", terminal, `${BY_HAND}=1`]); // Every dialog on this terminal sees it.
+    if (this.terminal !== terminal) return null; // It ended meanwhile.
     this.to({ at: "by-hand" });
-    return this.terminal;
+    return terminal;
   }
 
   async ended(ok, screen) {
@@ -209,7 +233,8 @@ export class Setup {
     this.terminal = null;
     await hc(["rm", "--json", "--", terminal]);
     if (this.closed) return;
-    if (installing) installs.delete(this.target);
+    this.installing = false;
+    if (installing) installs.delete(plain(this.target));
     const answer = answerIn(screen);
     if (ok && this.login) {
       // It ends well even when the machine is still not back: its list has the last word.
@@ -235,7 +260,7 @@ export class Setup {
 
   // Someone added it another way meanwhile. An install says itself when it is done.
   async check() {
-    const waits = () => !this.login && !this.closed && !["connecting", "installing", "ready"].includes(this.step.at) && !this.installing;
+    const waits = () => !this.login && !this.closed && !this.installing && (this.terminal || ["missing", "failed"].includes(this.step.at));
     const name = waits() && await this.added();
     if (!name || !waits()) return;
     const { terminal } = this;

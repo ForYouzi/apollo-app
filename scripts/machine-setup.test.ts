@@ -178,7 +178,7 @@ test("a question nobody knows is shown, and once the person answers in the termi
   expect(setup.step.at).toBe("signing");
   await look(setup, 2000);
   expect(setup.step).toMatchObject({ at: "unknown", text: screen });
-  expect(setup.takeOver()).toBe("t9");
+  expect(await setup.takeOver()).toBe("t9");
   screen += ` 1\n${OFFER}`;
   await look(setup, 9000);
   expect(sent).toEqual([]);
@@ -336,21 +336,102 @@ test("another screen's terminals on a machine are left alone", async () => {
   expect(ran).toEqual([]);
 });
 
-test("two dialogs, or a retry, never start a second install", async () => {
+const installsRun = () => calls.filter(([, a]) => a[0] === "run" && a.includes("--install")).length;
+async function missing(target = "devbox") {
   add = () => fails("hc_missing", "");
-  const one = started(), two = started();
-  await Promise.all([one.setup.start(), two.setup.start()]);
-  await Promise.all([one.setup.install(), two.setup.install()]);
-  expect(calls.filter(([, a]) => a[0] === "run").length).toBe(1);
-  expect([one.setup.terminal, two.setup.terminal]).toEqual(["t9", "t9"]);
-  // The core does not answer for a moment: that is no end.
+  const { setup } = started(target);
+  await setup.start();
+  return setup;
+}
+
+test("two dialogs, or a retry, never start a second install", async () => {
+  const one = await missing("mike@x:2222"), two = await missing("ssh://mike@x:2222"); // One machine, written twice.
+  await Promise.all([one.install(), two.install()]);
+  await two.tick();
+  expect(installsRun()).toBe(1);
+  expect([one.terminal, two.terminal]).toEqual(["t9", "t9"]);
+  // The core does not answer for a moment: that is no end, and no reason to start another.
   const usual = answers;
   answers = (cmd, args) => args[0] === "get" ? fails("unavailable", "busy") : usual(cmd, args);
-  await one.setup.tick();
-  expect(one.setup.step.at).toBe("installing");
+  await one.tick();
+  expect(one.step.at).toBe("installing");
+  const three = await missing("mike@x:2222");
+  await three.install();
+  await three.tick();
+  expect(installsRun()).toBe(1);
+  answers = usual;
+  await three.tick();
+  expect(three.terminal).toBe("t9");
+  // Gone is an end.
   answers = (cmd, args) => args[0] === "get" ? fails("not_found", "no terminal") : usual(cmd, args);
-  await one.setup.tick();
-  expect(one.setup.step.at).toBe("failed");
+  await one.tick();
+  expect(one.step.at).toBe("failed");
+});
+
+test("closing while an install starts leaves nothing hanging: the next dialog finds it, or starts one", async () => {
+  const usual = answers;
+  for (const appears of [true, false]) {
+    [calls, live] = [[], []];
+    const target = `box-${appears}`, closing = await missing(target);
+    answers = (cmd, args) => args[0] === "run" ? new Promise(() => {}) : usual(cmd, args); // As the runtime leaves it.
+    closing.install();
+    await Bun.sleep(0);
+    closing.cancel();
+    answers = usual;
+    const next = started(target).setup;
+    await next.start();
+    expect(next.step.at).toBe("connecting");
+    if (appears) live = [{ address: "t7", state: "live", labels: { "apollo.machine": target }, argv: ["herdr-core", "machine", "add", "--install"] }];
+    else setSystemTime(new Date(Date.now() + 11000));
+    await next.tick();
+    expect([next.step.at, next.terminal]).toEqual(appears ? ["installing", "t7"] : ["missing", null]);
+  }
+});
+
+test("a terminal taken over in another dialog is left alone by this one", async () => {
+  const setup = await missing();
+  await setup.install();
+  const usual = answers;
+  answers = (cmd, args) => args[0] === "get" ? json({ address: "t9", state: "live", pid: 77, labels: { "apollo.by-hand": "1" } }) : usual(cmd, args);
+  [screen, echo] = [OFFER, true];
+  await look(setup, 9000);
+  expect(setup.step.at).toBe("by-hand");
+  expect(sent).toEqual([]);
+  // Taken over right while this one asks.
+  answers = usual;
+  add = () => fails("needs_login", "");
+  const asking = started("other").setup;
+  await asking.start();
+  [screen, echo] = ["mike@other's password:", false];
+  await look(asking);
+  answers = (cmd, args) => args[0] === "get" ? json({ state: "live", labels: { "apollo.by-hand": "1" } }) : usual(cmd, args);
+  await asking.answer("hunter2");
+  expect(sent).toEqual([]);
+});
+
+test("adding it another way while the terminal starts, or after a failed install, ends in ready", async () => {
+  add = () => fails("needs_login", "");
+  const start = Promise.withResolvers<Answer>(), usual = answers;
+  answers = (cmd, args) => args[0] === "run" ? start.promise : usual(cmd, args);
+  const { setup } = started();
+  const going = setup.start();
+  await Bun.sleep(0);
+  machines = [{ target: "devbox", name: "devbox" }];
+  await setup.check();
+  start.resolve(json({ address: "t9" }));
+  await going;
+  await setup.check();
+  expect(setup.step).toEqual({ at: "ready", name: "devbox" });
+  expect(ran).toEqual([["terminal.kill", { terminal: "t9" }]]);
+  [answers, machines] = [usual, []];
+  const failed = await missing("late");
+  await failed.install();
+  [screen, exit] = ["", 1];
+  await failed.tick();
+  expect(failed.step.at).toBe("failed");
+  machines = [{ target: "late", name: "late" }];
+  await failed.check();
+  expect(failed.step.at).toBe("ready");
 });
 
 test("an install the person answered by hand is still theirs when the dialog comes back", async () => {
@@ -358,7 +439,7 @@ test("an install the person answered by hand is still theirs when the dialog com
   const first = started();
   await first.setup.start();
   await first.setup.install();
-  first.setup.takeOver();
+  await first.setup.takeOver();
   expect(calls.at(-1)![1]).toEqual(["label", "--json", "t9", "apollo.by-hand=1"]);
   await first.setup.cancel();
   live = [{ address: "t9", state: "live", created_ms: 5, labels: { "apollo.machine": "devbox", "apollo.by-hand": "1" }, argv: ["herdr-core", "machine", "add", "--install"] }];
@@ -377,17 +458,6 @@ test("the name of the new machine comes from herdr-core's answer, not from what 
   [screen, exit] = ['{"name":"other"}\nWelcome\n{"host":"hawk","name":"dev\nbox"}', 0]; // The answer can wrap.
   await setup.tick();
   expect(setup.step.name).toBe("devbox");
-});
-
-test("an install that waits for something unknown lets the person look", async () => {
-  add = () => fails("hc_missing", "");
-  const { setup } = started();
-  await setup.start();
-  await setup.install();
-  expect(setup.step.said).toBeUndefined();
-  screen = "Authorized use only.\nConfirm user presence for key ED25519-SK SHA256:abc";
-  await look(setup, 16000);
-  expect(setup.step).toEqual({ at: "installing", said: true });
 });
 
 test("the same machine is known however its port is written", () => {

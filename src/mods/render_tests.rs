@@ -1813,7 +1813,7 @@ fn every_step_of_a_setup_draws_with_its_words_and_buttons(cx: &mut TestAppContex
         (json!({"at":"signing"}), false, vec!["Signing in to japan…", "Show terminal"], vec!["ma-field"]),
         (json!({"at":"missing","outdated":true}), false, vec!["herdr-core on japan is too old", "Update and add"], vec!["Show terminal"]),
         (json!({"at":"installing"}), false, vec!["Installing herdr-core on japan…", "Connected", "Close"], vec!["Cancel", "Show terminal"]),
-        (json!({"at":"installing","said":true}), false, vec!["Installing herdr-core on japan…", "Show terminal"], vec![]),
+        (json!({"at":"installing","began":1}), false, vec!["Installing herdr-core on japan…", "Show terminal"], vec![]),
         (asking("trust", "?"), false, vec!["First time connecting to japan", "Compare this ED25519 fingerprint", "SHA256:abc", "Trust and connect"], vec!["ma-field"]),
         (asking("password", password), false, vec!["japan wants your password", "japan asks:", password, "ma-field", "Goes only to SSH. Apollo doesn't keep it.", "Sign in"], vec!["on this computer"]),
         (asking("code", "(mike@japan) Verification code:"), false, vec!["japan wants a code", "japan asks:"], vec!["on this computer"]),
@@ -1829,7 +1829,7 @@ fn every_step_of_a_setup_draws_with_its_words_and_buttons(cx: &mut TestAppContex
         (json!({"at":"ready","name":"japan"}), true, vec!["Sign in", "Signed in", "japan is ready", "Done", "Open a space there"], vec!["Add another", "ma-back"]),
     ] {
         // It opens on a machine the fixture knows; then the step is put in its place.
-        let setup = format!("this.open('host', false, cx); this.watch.cancel(); const {{ setup }} = this.box; setup.cancel(); Object.assign(setup, {{ target: '{}', login: {login}, terminal: 't9', step: {step} }}); this.box.arrived();", if login { "japan" } else { "mike@japan" });
+        let setup = format!("this.open('host', false, cx); this.watch.cancel(); const {{ setup }} = this.box; setup.cancel(); Object.assign(setup, {{ target: '{}', login: {login}, terminal: 't9', step: {step} }}); setup.began = setup.step.began; this.box.arrived();", if login { "japan" } else { "mike@japan" });
         let tree = describe(cx, &staged, "mods/machine-add", false, props(), updates("current", "current"), Some(&setup)).unwrap();
         for text in shows { assert!(tree.contains(text), "{step} lacks {text:?}: {tree}"); }
         for text in hides { assert!(!tree.contains(text), "{step} has {text:?}: {tree}"); }

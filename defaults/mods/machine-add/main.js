@@ -1,6 +1,6 @@
 // Add a device to your herd or connect a machine over SSH.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
 import { hc, exec, home, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "herdr";
 import { HerdAdd } from "./herd.js";
 import { SetupBox, iconButton, quietButton } from "./box.js";
@@ -480,7 +480,9 @@ export default class MachineAdd extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(20).font_semibold().child(login ? "Sign in" : "Add a machine"))
         .child(iconButton(t, "ma-esc", "x", login ? "Close Sign in" : "Close Add a machine", (_e, cx) => this.dismiss(cx))))
       .child(this.box.render(t, this.width !== undefined && this.width < 560))
-      .when(notes.length > 0, el => el.child(v_flex().id("ma-notes").w_full().min_h(0).flex_shrink(1).overflow_y_scroll().children(notes)));
+      .when(notes.length > 0, el => el.child(v_flex().relative().w_full().min_h(0).flex_shrink(1)
+        .child(v_flex().id("ma-notes").w_full().min_h(0).flex_shrink(1).overflow_y_scroll().children(notes))
+        .child(Scrollbar.vertical("ma-notes").mode("always").absolute().inset_0())));
   }
 
   render() {

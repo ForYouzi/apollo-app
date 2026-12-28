@@ -28,7 +28,7 @@ function setup() {
     async close() { this.setup.cancelled = true; }
   }
   const values = {
-    View: class {}, div() {}, svg() {}, v_flex() {}, h_flex() {}, iconButton() {}, quietButton() {}, HerdAdd: class {}, Setup, SetupBox, address,
+    View: class {}, div() {}, svg() {}, v_flex() {}, h_flex() {}, Scrollbar: {}, iconButton() {}, quietButton() {}, HerdAdd: class {}, Setup, SetupBox, address,
     InputState: { new: () => ({ on() {}, focus() {}, set_value() {} }) }, Input: {}, settings: () => ({ zoom: 1 }), terminals: () => live,
     home: () => "/home/test", readTextFile: async () => null, shared: () => false,
     theme() {}, props: () => ({ tab: "ssh", overlay: "add" }), closeOverlay: (id: string) => closed.push(id), run() {},

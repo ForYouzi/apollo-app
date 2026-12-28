@@ -36,7 +36,7 @@ export function words(step, x, version, name = x) {
     case "missing": return { done: "Connected", title: step.outdated ? `herdr-core on ${x} is too old` : `herdr-core isn't on ${x} yet`,
       body: (step.outdated ? "Apollo can't talk to that version. " : "Apollo needs it there to run your terminals and agents. ") + puts,
       buttons: [button("Not now", "back"), button(step.outdated ? "Update and add" : "Install and add", "install", true)], focus: "install" };
-    case "installing": return { done: "Connected", busy: true, title: `Installing herdr-core on ${x}…`, clock: true, terminal: Boolean(step.said),
+    case "installing": return { done: "Connected", busy: true, title: `Installing herdr-core on ${x}…`, clock: true, terminal: step.slow,
       body: `This can take a few minutes. You can close this window: ${x} shows up in the sidebar when it is done.`, buttons: [button("Close", "close")] };
     case "asking": {
       const { kind, text, algorithm, fingerprint } = step.question;
@@ -87,7 +87,9 @@ export class SetupBox {
   get words() {
     const { step, target, login } = this.setup;
     const name = step.at === "ready" ? step.name : login ? target : hostOf(target);
-    return words({ ...step, login }, shortened(name), this.version, name);
+    // A quick install needs no look behind it; one that takes long may.
+    const slow = Date.now() - (this.setup.began ?? Date.now()) > 15000;
+    return words({ ...step, login, slow }, shortened(name), this.version, name);
   }
 
   // The setup moved on: called with every new step, before it is drawn.
@@ -111,7 +113,7 @@ export class SetupBox {
     if (to === "back") owner.leave(cx);
     else if (to === "close") owner.dismiss(cx);
     else if (to === "space") { run("space.new", { machine: step.name }); owner.dismiss(cx); }
-    else if (to === "terminal") this.openTerminal();
+    else if (to === "terminal") cx.spawn(() => this.openTerminal());
     else if (to === "install" || (to === "again" && step.during === "install")) cx.spawn(() => setup.install());
     else if (to === "again") cx.spawn(() => setup.start());
     else if (to === "answer") {
@@ -123,9 +125,9 @@ export class SetupBox {
     }
   }
 
-  openTerminal() {
-    const terminal = this.setup.takeOver();
-    if (!terminal) return;
+  async openTerminal() {
+    const terminal = await this.setup.takeOver();
+    if (!terminal || this.closed) return;
     this.overlay = openOverlay({ kind: "dialog", modal: true, width: 0.7, height: 0.6, layout: { type: "column", children: [
       { type: "block", size: { px: 36 }, content: { mod: "machine-add", props: { part: "terminal", name: shortened(hostOf(this.setup.target)) } } },
       { type: "block", content: { terminal } },
@@ -174,7 +176,7 @@ export class SetupBox {
           .font_family(MONO).text_size(11.5).text_color(t.dim).child(from))))
       .when(Boolean(w.done), (el) => el.child(h_flex().flex_none().gap(4).items_center().text_size(12).text_color(t.muted)
         .child(svg(I("check")).size(12).text_color(t.ansi2)).child(w.done)))
-      .when(Boolean(w.terminal && this.setup.terminal), (el) => el.child(this.link(t, "ma-show-terminal", "terminal", "Show terminal", () => this.openTerminal())))
+      .when(Boolean(w.terminal && this.setup.terminal), (el) => el.child(this.link(t, "ma-show-terminal", "terminal", "Show terminal", (_e, cx) => cx.spawn(() => this.openTerminal()))))
       .when(Boolean(w.on), (el) => el.child(div().size(7).flex_none().rounded(4).bg(t.ansi2)));
   }
 
