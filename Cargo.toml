@@ -10,7 +10,7 @@ publish = false
 
 [package]
 name = "herdr-app"
-version = "0.2.3"
+version = "0.2.4"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -47,6 +47,11 @@ harness = false
 [[test]]
 name = "changes_look"
 path = "tests/changes_look.rs"
+harness = false
+
+[[test]]
+name = "machine_look"
+path = "tests/machine_look.rs"
 harness = false
 
 [dev-dependencies]

@@ -27,6 +27,15 @@ The app exposes a local control socket in its home so agents can inspect and dri
 Treat access to that home as access to the window and its commands.
 Remote connections use SSH through the core.
 
+## Passwords for other machines
+
+Apollo asks for a password, a key passphrase, a PIN or a code only when SSH waits for one. The answer goes to SSH in a hidden terminal on your computer. Apollo does not save it, log it or put it on a command line.
+
+A machine cannot pose as your computer. Apollo asks for a key passphrase, or to trust a new machine, only when no text from the machine is around the question. Any other question stays in the terminal, for you to read and answer.
+
+If a machine's identity has changed, Apollo does not connect and offers no button to accept it.
+SSH keeps a login open for 10 minutes after its last use. A key in your SSH agent avoids typing a password again.
+
 ## Updates and signing
 
 Apollo never updates itself, in release builds or source builds. Download new versions from [Apollo's releases](https://github.com/ForYouzi/apollo-app/releases); each release lists SHA-256 checksums in `SHA256SUMS`.

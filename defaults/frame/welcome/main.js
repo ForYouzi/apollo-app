@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
-import { spaces, run, theme, props, closeOverlay, setShared, shared, hc, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "herdr";
+import { spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, hc, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "herdr";
 
 const I = (name) => `frame/welcome/${name}.svg`;
 const W = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -341,7 +341,7 @@ export default class Welcome extends View {
       .child(this.comingFromHerdr(t));
   }
 
-  machineRow(t, icon, name, note, ok) {
+  machineRow(t, icon, name, note, ok, login = false) {
     return h_flex()
       .h(42)
       .px(12)
@@ -351,7 +351,11 @@ export default class Welcome extends View {
       .border_color(t.border)
       .child(svg(W(icon)).size(15).text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(name))
-      .child(div().text_size(12).text_color(t.dim).child(note))
+      .child(div().text_size(12).text_color(login ? t.blocked : t.dim).child(note))
+      .when(login, el => el.child(div().id(`w-login-${name}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
+        .bg(t.raised).text_size(12).font_medium().text_color(t.foreground).cursor_pointer().role("button").hover((s) => s.bg(t.hover))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click(() => openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: name } })).child("Sign in")))
       .child(div().w(8).h(8).rounded(4).bg(ok ? t.ansi2 : t.dim));
   }
 
@@ -361,7 +365,7 @@ export default class Welcome extends View {
       .gap(18)
       .child(this.title(t, "Add your other machines", herd
         ? "Set up Your herd to link your computers and phone with end-to-end encryption, or pick a host from your ssh config."
-        : "Pick a host from your ssh config. Apollo connects, installs herdr-core there if it's missing, and lists that machine in the sidebar with its own spaces."))
+        : "Pick a host from your ssh config. Apollo connects, asks before it installs herdr-core there, and lists that machine in the sidebar with its own spaces."))
       .child(
         v_flex()
           .rounded(12)
@@ -370,11 +374,8 @@ export default class Welcome extends View {
           .bg(t.background)
           .overflow_hidden()
           .child(this.machineRow(t, "monitor", "This computer", "here", true))
-          .children(this.machines.map((m) => v_flex()
-            .child(this.machineRow(t, "server", m.name, m.state === "connected" ? "connected" : (m.state ?? "offline").replace(/_/g, " "), m.state === "connected"))
-            .when(m.state === "needs_login", el => el.child(v_flex().p(12).gap(6)
-              .child(div().text_size(12).text_color(t.blocked).child("needs a login: run"))
-              .child(this.copyLine(t, `hc machine login ${m.name}`, `w-login-copy-${m.name}`))))))
+          .children(this.machines.map((m) => this.machineRow(t, "server", m.name, m.state === "connected" ? "connected" : m.state === "needs_login" ? "Needs a login"
+            : (m.state ?? "offline").replace(/_/g, " "), m.state === "connected", m.state === "needs_login")))
           .child(
             h_flex()
               .id("w-add-machine")

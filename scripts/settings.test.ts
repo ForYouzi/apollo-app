@@ -107,9 +107,10 @@ mock.module("gpui-kit", () => ({ View: class {}, div: makeElement, svg: makeElem
 mock.module("gpui-base", () => ({
   h_flex: makeElement, v_flex: makeElement, TextView: {}, Popup: { new: (id: string, trigger: Rendered) => makeElement().id(id).child(trigger) },
   Scrollbar: { new: makeElement, vertical: makeElement },
-  ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement },
+  ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement }, Button: { new: makeElement },
 }));
 mock.module("herdr", () => ({
+  terminals: () => [], sendText: async () => null,
   theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
   telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
@@ -867,5 +868,7 @@ test("Add a machine closes Settings before opening the settings hand-off", () =>
         props: { from: "settings", tab: "invite", herdSsh: { name: "lab" } },
       })],
     ]);
+    view.openMachineAdd("ssh", undefined, "lab");
+    expect(overlayChanges.at(-1)).toEqual(["open", expect.objectContaining({ mod: "machine-add", props: { from: "settings", tab: "ssh", login: "lab" } })]);
   } finally { Object.assign(globalThis, { window: previous }); }
 });

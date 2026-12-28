@@ -1,11 +1,13 @@
 // Add a device to your herd or connect a machine over SSH.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, TextView } from "gpui-base";
-import { hc, exec, home, readTextFile, shared, theme, props, closeOverlay, run } from "herdr";
+import { v_flex, h_flex, Button, InputState, Input } from "gpui-base";
+import { hc, exec, home, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "herdr";
 import { HerdAdd } from "./herd.js";
+import { SetupBox } from "./box.js";
+import { address, shellArg } from "./questions.js";
+import { Setup } from "./setup.js";
 
 const I = (name) => `mods/workspace-chrome/${name}.svg`;
-const shellArg = (target) => /^[a-z0-9_@%+=:,./-]+$/i.test(target) ? target : "'" + target.replace(/'/g, "'\\''") + "'";
 
 // An Include's files, as ssh finds them: ~ is home, a relative path is
 // under ~/.ssh, and a pattern matches files (through sh; none where there's no sh).
@@ -115,17 +117,18 @@ const herdEnabled = () => Boolean(shared("herd.enabled"));
 export default class MachineAdd extends View {
   init(_props, cx) {
     const options = props();
+    if (options?.part) return; // The bar of the terminal dialog: nothing to keep.
     this.fromSettings = options?.from === "settings";
     this.herdOn = herdEnabled();
     this.tab = !this.herdOn || options?.tab === "ssh" ? "ssh" : "herd";
     this.hosts = null;
     this.added = [];
-    this.state = {}; // target -> "adding" | error text
-    this.pending = new Set();
+    this.box = null; // The machine being set up, in the list's place.
+    this.problem = null; // Why what was typed is no address.
     this.refreshing = false;
     this.typed = "";
     this.input = InputState.new({ placeholder: "user@host" });
-    this.input.on("change", (_e, cx) => { this.typed = this.input.value(); cx.notify(); });
+    this.input.on("change", (_e, cx) => { this.typed = this.input.value(); this.problem = null; cx.notify(); });
     this.input.on("submit", (_e, cx) => this.add(this.typed, cx));
     this.inputFocused = false;
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
@@ -134,19 +137,21 @@ export default class MachineAdd extends View {
     this.opened = {};
     this.handle = cx.focus_handle();
     this.handle.focus();
-    if (this.tab === "herd") this.herd = new HerdAdd(this, options, cx);
-    else cx.timer.after(150, () => { if (this.tab === "ssh") this.input.focus(); });
+    if (options?.login) this.open(options.login, true, cx);
+    else if (this.tab === "herd") this.herd = new HerdAdd(this, options, cx);
+    else cx.timer.after(150, () => { if (this.tab === "ssh" && !this.box) this.input.focus(); });
     cx.spawn(async (cx) => {
       this.hosts = await parseConfig(await readTextFile(`${home()}/.ssh/config`).catch(() => null));
       await this.refresh();
       cx.notify();
     });
     cx.timer.every(3000, (cx) => {
-      if ((!this.pending.size && !this.added.length) || this.refreshing) return;
+      if ((!this.box && !this.added.length) || this.refreshing) return;
       this.refreshing = true;
       cx.spawn(async (cx) => {
         try {
           await this.refresh();
+          await this.box?.setup.check();
           cx.notify();
         } finally {
           this.refreshing = false;
@@ -162,51 +167,77 @@ export default class MachineAdd extends View {
     } catch {
       this.added = [];
     }
-    for (const target of this.pending) {
-      if (!this.isAdded(target)) continue;
-      this.pending.delete(target);
-      delete this.state[target];
-      if (this.typed.trim() === target) {
-        this.input.set_value("");
-        this.typed = "";
-      }
-      await this.checkMac(target);
-    }
   }
 
   isAdded(target) {
     return this.added.some((m) => m.target === target || m.name === target || m.host === target);
   }
 
-  add(target, cx) {
-    target = target.trim();
-    if (!target || this.state[target] === "adding") return;
+  add(text, cx) {
+    if (!text.trim() || this.box) return;
     this.tab = "ssh";
-    this.pending.delete(target);
-    this.state[target] = "adding";
-    cx.notify();
-    cx.spawn(async (cx) => {
-      const r = await hc(["machine", "add", target, "--json"]).catch((e) => ({ code: 1, stderr: String(e), stdout: "" }));
-      let why = null;
-      try {
-        why = r.code === 0 ? null : (JSON.parse(r.stdout || r.stderr).error ?? { message: (r.stderr || r.stdout).trim() });
-      } catch {
-        why = { message: (r.stderr || r.stdout || "it didn't answer").trim() };
-      }
-      if (!why) {
-        delete this.state[target];
-        this.input.set_value("");
-        this.typed = "";
-        await this.refresh();
-        await this.checkMac(target);
-      } else if (["hc_missing", "incompatible", "login_needed", "auth_failed", "host_key"].includes(why.kind) || /password|passphrase|host key|permission denied|login/i.test(why.message ?? "")) {
-        const quoted = shellArg(target);
-        this.pending.add(target);
-        this.state[target] = `Couldn't add ${target} here: it needs you to answer something (a password, a new host key, or installing herdr-core there). Run \`hc machine add ${quoted}\` in a terminal. \`hc machine --help\` shows the options.`;
-      } else this.state[target] = why.message || "it didn't work";
-      await this.refresh();
+    const target = address(text);
+    if (!target) {
+      this.problem = "Only -p and -l work here. Put other SSH options in ~/.ssh/config, then add the machine by its name there.";
+      cx.notify();
+      return;
+    }
+    this.open(target, false, cx);
+  }
+
+  // Shows one machine's setup in the list's place, and keeps it going.
+  open(target, login, cx) {
+    const setup = new Setup(target, { login, changed: () => { this.changed = true; } });
+    this.box = new SetupBox(setup, this, cx);
+    this.box.arrived();
+    let look = 0;
+    this.watch = cx.timer.every(200, (cx) => {
+      const { box } = this;
+      if (!box) return;
+      if (look++ % 2) cx.spawn(() => box.setup.tick());
+      const { step } = box.setup;
+      // The clock of an install moves once a second.
+      if (this.changed) {
+        this.changed = false;
+        if (box.step !== step) box.arrived();
+        box.step = step;
+        if (step.at === "ready") cx.spawn(async (cx) => {
+          await this.refresh();
+          if (!setup.login) await this.checkMac(step.name);
+          cx.notify();
+        });
+      } else if (step.at !== "installing" || look % 5) return;
       cx.notify();
     });
+    cx.spawn(() => setup.start());
+    cx.notify();
+  }
+
+  // Back to the list. A sign-in ends; an install goes on, and its row says so.
+  leave(cx) {
+    if (!this.box || this.box.setup.login) return this.dismiss(cx);
+    const { step } = this.box.setup;
+    this.watch?.cancel?.();
+    this.box.close();
+    this.box = null;
+    if (step.at === "ready") {
+      this.input.set_value("");
+      this.typed = "";
+    }
+    this.input.focus();
+    cx.spawn(async (cx) => { await this.refresh(); cx.notify(); });
+    cx.notify();
+  }
+
+  installing(target) {
+    return terminals().some((t) => t.state === "live" && t.labels?.["apollo.machine"] === target && t.argv?.includes("--install"));
+  }
+
+  // The address in the ssh config, for a machine added by its name there.
+  addressOf(target) {
+    const host = this.hosts?.find((h) => h.alias === target);
+    if (host) return [host.user, host.hostname].filter(Boolean).join("@");
+    return this.added.find((m) => m.name === target)?.target ?? target;
   }
 
   // macOS asks on its own screen before anything reads Desktop, Documents
@@ -302,7 +333,7 @@ export default class MachineAdd extends View {
   }
 
   close() {
-    return this.herd?.close();
+    return Promise.all([this.herd?.close(), this.box?.close()]);
   }
 
   selectTab(tab, cx) {
@@ -331,29 +362,17 @@ export default class MachineAdd extends View {
   }
 
   key(e, cx) {
-    if (e.key === "escape") { this.dismiss(cx); cx.stop_propagation(); }
-  }
-
-  message(t, target) {
-    const text = String(this.state[target]).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const command = `hc machine add ${shellArg(target)}`;
-    return v_flex().gap(5)
-      .child(div().text_size(12).text_color(t.danger).child(TextView.html(`ma-message-${target}`, `<span>${text}</span>`).selectable(true)))
-      .when(this.pending.has(target), (el) => el.child(h_flex().child(div()
-        .id(`ma-copy-${target}`).px(10).py(4).rounded(6).bg(t.control).text_color(t.foreground)
-        .text_size(12).cursor_pointer().hover(s => s.bg(t.controlHover))
-        .on_click((_e, cx) => { cx.write_to_clipboard(command); this.copiedCommand = command; cx.notify(); })
-        .child(this.copiedCommand === command ? "Copied" : "Copy"))));
+    if (e.key === "escape") { this.leave(cx); cx.stop_propagation(); }
   }
 
   row(t, target, label, sub) {
-    const st = this.state[target];
+    const st = this.installing(target);
     const done = this.isAdded(target);
     const machine = this.added.find(m => m.target === target || m.name === target || m.host === target);
     const right = done
       ? h_flex().gap(5).items_center().text_size(12).text_color(t.ansi2).child(svg(I("circle-check")).size(13)).child("Added")
-      : st === "adding"
-        ? h_flex().gap(6).items_center().text_size(12).text_color(t.muted).child(svg(I("spinner")).size(12).text_color(t.working).spin(900)).child("Connecting")
+      : st
+        ? h_flex().gap(6).items_center().text_size(12).text_color(t.muted).child(svg(I("spinner")).size(12).text_color(t.working).spin(900)).child("Installing")
         : div()
               .id(`ma-add-${target}`)
               .px(10)
@@ -370,7 +389,7 @@ export default class MachineAdd extends View {
               .hover((s) => s.bg(t.controlHover))
               .on_click((_e, cx) => this.add(target, cx))
               .child("Add");
-    const idle = !done && !st;
+    const idle = !done; // One that installs shows how far it is.
     return v_flex()
       .flex_none()
       .child(
@@ -387,8 +406,7 @@ export default class MachineAdd extends View {
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(sub ?? ""))
           .child(right),
       )
-      .when(typeof st === "string" && st !== "adding", (el) => el.child(div().px(35).pb(6).child(this.message(t, target))))
-      .when(Boolean(this.macs[target]), (el) => el.child(this.macCard(t, target)))
+      .when(Boolean(this.macs[machine?.name]), (el) => el.child(this.macCard(t, machine.name)))
       .when(machine?.keeps_running_after_logout === false, el => el.child(this.logoutCard(t, machine)));
   }
 
@@ -447,12 +465,53 @@ export default class MachineAdd extends View {
               .child("Add"),
           ),
       )
-      .when(Boolean(this.typed.trim() && this.state[this.typed.trim()]), (el) => el.child(div().pt(6).child(this.message(t, this.typed.trim()))));
+      .when(Boolean(this.problem), (el) => el.child(div().pt(6).text_size(12).line_height("17px").text_color(t.danger).child(this.problem)));
+  }
+
+  // Over the live terminal, when the person answers there: whose it is, and a way out.
+  terminalBar(t) {
+    const { name, overlay } = props();
+    return h_flex().size_full().px(14).gap(9).items_center().bg(t.canvas).border_b(1).border_color(t.border)
+      .child(svg(I("terminal")).size(14).flex_none().text_color(t.muted))
+      .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(`Answer ${name} here`))
+      .child(this.iconButton(t, "ma-terminal-close", "x", "Close the terminal", () => closeOverlay(overlay)));
+  }
+
+  iconButton(t, id, icon, label, action) {
+    return Button.new(id).size(28).min_w(28).rounded(7).flex().items_center().justify_center().border(2).border_color(t.canvas + "00").text_color(t.dim).cursor_pointer()
+      .accessibility_label(label).hover((s) => s.bg(t.controlHover).text_color(t.foreground)).focus((s) => s.border_color(t.foreground).text_color(t.foreground))
+      .on_click(action).child(svg(I(icon)).size(15));
+  }
+
+  // What a machine that was just added needs once.
+  notes(t) {
+    const { step } = this.box.setup;
+    if (step.at !== "ready") return [];
+    const machine = this.added.find((m) => m.name === step.name);
+    return [this.macs[step.name] && this.macCard(t, step.name), machine?.keeps_running_after_logout === false && this.logoutCard(t, machine)].filter(Boolean);
+  }
+
+  setup(t) {
+    const notes = this.notes(t), { login } = this.box.setup;
+    return v_flex().id("machine-add").track_focus(this.handle)
+      .on_key_down((e, cx) => this.key(e, cx))
+      .on_action("overlay.close", (_e, cx) => { this.leave(cx); cx.stop_propagation(); })
+      .on_size_change((size, cx) => { this.width = size.width / (settings()?.zoom || 1); cx.notify(); })
+      .w_full().min_h(0).max_h(620).when(notes.length > 0, el => el.overflow_y_scroll())
+      .p(16).gap(12).bg(t.canvas).text_color(t.foreground)
+      .child(h_flex().flex_none().gap(6).items_center()
+        .when(!login, el => el.child(this.iconButton(t, "ma-back", "chevron-left", "Back to the list", (_e, cx) => this.leave(cx)).ml(-6)))
+        .child(div().flex_1().min_w(0).truncate().text_size(20).font_semibold().child(login ? "Sign in" : "Add a machine"))
+        .child(this.iconButton(t, "ma-esc", "x", login ? "Close Sign in" : "Close Add a machine", (_e, cx) => this.dismiss(cx))))
+      .child(this.box.render(t, this.width !== undefined && this.width < 560))
+      .children(notes);
   }
 
   render() {
     const colors = theme();
     const t = { ...colors, ...surfaces(colors) };
+    if (props()?.part) return this.terminalBar(t);
+    if (this.box) return this.setup(t);
     const title = this.tab === "ssh" ? "Add a machine" : this.herd?.title ?? "Add a machine";
     return v_flex().id("machine-add").track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))

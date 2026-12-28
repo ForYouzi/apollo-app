@@ -350,9 +350,10 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                 "hc" if first == json!(["machine", "ls", "--json"]) => {
                     Some(json!({"code":0,"stdout":"{\"machines\":[{\"name\":\"remote\",\"state\":\"online\"}]}","stderr":""}))
                 }
-                "hc" if first == json!(["machine", "add", "host", "--json"]) => {
-                    Some(json!({"code":1,"stdout":"{\"error\":{\"kind\":\"host_key\",\"message\":\"unknown host key\"}}","stderr":""}))
+                "exec" if first == "hc" && a.get(1).map(from_host) == Some(json!(["machine", "add", "--json", "--", "host"])) => {
+                    Some(json!({"code":1,"stdout":"{\"error\":{\"kind\":\"hc_missing\",\"message\":\"hc is not installed on host\"}}","stderr":""}))
                 }
+                "exec" if first == "hc" && a.get(1).map(from_host) == Some(json!(["--version"])) => Some(json!({"code":0,"stdout":"hc 0.1.23\n","stderr":""})),
                 "hc" if first == json!(["--json", "network", "status"]) => {
                     Some(json!({"code":0,"stdout":"{\"joined\":false,\"admin\":false}","stderr":""}))
                 }
@@ -1776,7 +1777,7 @@ fn machine_picker_keeps_long_lists_scrollable(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn machine_add_needing_input_keeps_the_picker_and_shows_instructions(cx: &mut TestAppContext) {
+fn a_machine_without_the_core_is_offered_the_install_and_nothing_else_happens(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     let calls = Rc::new(RefCell::new(Calls::default()));
@@ -1789,14 +1790,70 @@ fn machine_add_needing_input_keeps_the_picker_and_shows_instructions(cx: &mut Te
     cx.run_until_parked();
     window.update(cx, |_, window, cx| {
         let tree = session.describe(window, cx).unwrap();
-        assert!(tree.contains("machine-add"), "{tree}");
-        assert!(tree.contains("ma-message-host"), "{tree}");
-        assert!(tree.contains("hc machine add host"), "{tree}");
+        for text in ["herdr-core isn't on host yet", "This puts version 0.1.23 in your home folder on host.", "Not now", "Install and add"] {
+            assert!(tree.contains(text), "{text}: {tree}");
+        }
+        assert!(!tree.contains("hc machine add"), "no command to copy: {tree}");
         window.remove_window();
     }).unwrap();
     let calls = calls.borrow();
+    // An install would be `hc run`, which the fixture does not expect.
     assert!(calls.unexpected.is_empty(), "{:?}", calls.unexpected);
-    assert!(!calls.effects.iter().any(|(name, _)| name == "openOverlay" || name == "closeOverlay"), "the picker stays open without a setup dialog");
+    assert!(!calls.effects.iter().any(|(name, _)| name == "openOverlay" || name == "closeOverlay"), "it stays in the dialog");
+}
+
+#[gpui::test]
+fn every_step_of_a_setup_draws_with_its_words_and_buttons(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let asking = |kind: &str, text: &str| json!({"at":"asking","screen":"s","again":false,"question":{"kind":kind,"text":text,"algorithm":"ED25519","fingerprint":"SHA256:abc"}});
+    let password = "mike@japan's password:";
+    for (step, login, shows, hides) in [
+        (json!({"at":"connecting"}), false, vec!["Connecting to japan…", "Cancel"], vec!["ma-field", "Show terminal"]),
+        (json!({"at":"signing"}), false, vec!["Signing in to japan…", "Show terminal"], vec!["ma-field"]),
+        (json!({"at":"missing","outdated":true}), false, vec!["herdr-core on japan is too old", "Update and add"], vec!["Show terminal"]),
+        (json!({"at":"installing"}), false, vec!["Installing herdr-core on japan…", "Connected", "Close"], vec!["Cancel"]),
+        (asking("trust", "?"), false, vec!["First time connecting to japan", "Compare this ED25519 fingerprint", "SHA256:abc", "Trust and connect"], vec!["ma-field"]),
+        (asking("password", password), false, vec!["japan wants your password", "japan asks:", password, "ma-field", "Goes only to SSH. Apollo doesn't keep it.", "Sign in"], vec!["on this computer"]),
+        (asking("code", "(mike@japan) Verification code:"), false, vec!["japan wants a code", "japan asks:"], vec!["on this computer"]),
+        (asking("passphrase", "Enter passphrase for key '/k':"), false, vec!["Unlock your SSH key", "SSH on this computer asks:", "Unlock"], vec!["japan asks:"]),
+        (asking("pin", "Enter PIN for K:"), false, vec!["Enter your security key's PIN", "SSH on this computer asks:"], vec!["japan asks:"]),
+        (asking("touch", "Confirm user presence for key K"), false, vec!["Touch your security key"], vec!["ma-field"]),
+        (json!({"at":"unknown","text":"1. Push\nOption (1-3):"}), false, vec!["japan needs an answer in the terminal", "Option (1-3):", "Answer in the terminal"], vec!["ma-field"]),
+        (json!({"at":"by-hand"}), false, vec!["Signing in to japan in the terminal…"], vec!["ma-field"]),
+        (json!({"at":"failed","during":"connect","title":"japan does not answer","hint":"Check."}), false, vec!["japan does not answer", "Back", "Try again"], vec!["ma-copy"]),
+        (json!({"at":"failed","during":"connect","changed":true,"title":"The identity of japan has changed","hint":"H","command":"ssh-keygen -R japan"}), false, vec!["The identity of japan has changed", "ssh-keygen -R japan", "ma-copy"], vec!["Trust"]),
+        (json!({"at":"failed","during":"install","title":"T","hint":"H","said":"No space left"}), false, vec!["No space left", "Connected"], vec!["ma-copy"]),
+        (json!({"at":"ready","installed":true,"name":"japan"}), false, vec!["japan is ready", "Installed", "Add another", "Open a space there", "ma-back"], vec!["Done"]),
+        (json!({"at":"ready","name":"japan"}), true, vec!["Sign in", "Signed in", "japan is ready", "Done", "Open a space there"], vec!["Add another", "ma-back"]),
+    ] {
+        // It opens on a machine the fixture knows; then the step is put in its place.
+        let setup = format!("this.open('host', false, cx); this.watch.cancel(); const {{ setup }} = this.box; setup.cancel(); Object.assign(setup, {{ target: '{}', login: {login}, terminal: 't9', step: {step} }}); this.box.arrived();", if login { "japan" } else { "mike@japan" });
+        let tree = describe(cx, &staged, "mods/machine-add", false, props(), updates("current", "current"), Some(&setup)).unwrap();
+        for text in shows { assert!(tree.contains(text), "{step} lacks {text:?}: {tree}"); }
+        for text in hides { assert!(!tree.contains(text), "{step} has {text:?}: {tree}"); }
+    }
+}
+
+#[gpui::test]
+fn a_machine_that_needs_a_login_has_a_sign_in_button_everywhere(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let machines = "this.machines = [{name:'cloud', state:'needs_login', target:'host'}];";
+    for (dir, frame, setup, button) in [("mods/spaces", false, machines, "machine-login-cloud"), ("frame/welcome", true, "this.page = 2; this.machines = [{name:'cloud', state:'needs_login', target:'host'}];", "w-login-cloud")] {
+        let tree = describe(cx, &staged, dir, frame, props(), updates("current", "current"), Some(setup)).unwrap();
+        assert!(tree.contains(button) && tree.contains("Sign in") && tree.contains("Needs a login"), "{dir}: {tree}");
+        assert!(!tree.contains("hc machine login"), "{dir}: {tree}");
+    }
+    // The bar over the live terminal, when the person answers there.
+    let mut bar = props();
+    (bar["part"], bar["name"]) = (json!("terminal"), json!("japan"));
+    let tree = describe(cx, &staged, "mods/machine-add", false, bar, updates("current", "current"), None).unwrap();
+    assert!(tree.contains("Answer japan here") && tree.contains("ma-terminal-close") && !tree.contains("Add a machine"), "{tree}");
+    let mut toast = props();
+    toast["body"] = json!("cloud needs login; run hc machine login cloud");
+    let tree = describe(cx, &staged, "mods/toast", false, toast, updates("current", "current"), None).unwrap();
+    assert!(tree.contains("cloud needs a login") && tree.contains("toast-login") && !tree.contains("hc machine login"), "{tree}");
 }
 
 #[gpui::test]

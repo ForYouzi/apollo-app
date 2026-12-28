@@ -3,128 +3,109 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+const { address } = await import("../defaults/mods/machine-add/questions.js");
 const source = (await readFile(new URL("../defaults/mods/machine-add/main.js", import.meta.url), "utf8"))
   .replace("export function surfaces", "function surfaces");
 
-function setup(result: any) {
-  const calls: string[][] = [];
-  const overlays: unknown[] = [];
-  const machines: any[] = [];
-  const probes: unknown[] = [];
-  const timers: ((cx: any) => void)[] = [];
-  let task: Promise<void>;
+// The dialog around a setup; the setup itself is in machine-setup.test.ts.
+function setup() {
+  const opened: any[] = [], closed: string[] = [], probes: unknown[] = [], machines: any[] = [];
+  const timers: ((cx: any) => void)[] = [], tasks: Promise<unknown>[] = [];
+  let live: any[] = [];
+  class Setup {
+    step: any = { at: "connecting" };
+    checks = 0; ticks = 0; cancelled = false;
+    login: boolean; changed: () => void;
+    constructor(public target: string, options: any) { this.login = options.login; this.changed = options.changed; opened.push(this); }
+    async start() {}
+    async tick() { this.ticks++; }
+    async check() { this.checks++; }
+  }
+  class SetupBox {
+    arrivals = 0;
+    constructor(public setup: any, public owner: any) {}
+    arrived() { this.arrivals++; }
+    async close() { this.setup.cancelled = true; }
+  }
   const values = {
-    View: class {}, div() {}, svg() {}, TextView: {}, v_flex() {}, h_flex() {},
-    InputState: { new: () => ({ on() {}, focus() {}, set_value() {} }) }, Input: {},
+    View: class {}, div() {}, svg() {}, v_flex() {}, h_flex() {}, Button: {}, HerdAdd: class {}, Setup, SetupBox, address,
+    InputState: { new: () => ({ on() {}, focus() {}, set_value() {} }) }, Input: {}, settings: () => ({ zoom: 1 }), terminals: () => live,
     home: () => "/home/test", readTextFile: async () => null, shared: () => false,
-    theme() {}, props: () => ({ tab: "ssh" }), closeOverlay() {},
-    openOverlay: (...args: unknown[]) => overlays.push(args),
-    exec: async (_cmd: string, _args: string[], options: any) => {
-      probes.push(options.on);
-      return { stdout: "Darwin\n/remote/herdr-core\n" };
-    },
-    hc: async (args: string[]) => {
-      calls.push(args);
-      if (args[1] === "add") {
-        if (result.code === 0) machines.push({ target: args[2], name: args[2] });
-        return result;
-      }
-      return { code: 0, stdout: JSON.stringify({ machines }) };
-    },
+    theme() {}, props: () => ({ tab: "ssh", overlay: "add" }), closeOverlay: (id: string) => closed.push(id), run() {},
+    exec: async (_cmd: string, _args: string[], options: any) => { probes.push(options.on); return { stdout: "Darwin\n/remote/herdr-core\n" }; },
+    hc: async () => ({ code: 0, stdout: JSON.stringify({ machines }) }),
   };
   const MachineAdd = new Function(...Object.keys(values), source.replace(/^import .*;\n/gm, "").replace("export default class MachineAdd", "return class MachineAdd"))(...Object.values(values));
   const view = new MachineAdd();
   const cx = {
-    notify() {}, focus_handle: () => ({ focus() {} }), spawn(fn: any) { task = fn(cx); },
-    timer: { after() {}, every(_ms: number, fn: any) { timers.push(fn); } },
+    notify() {}, stop_propagation() {}, focus_handle: () => ({ focus() {} }), spawn(fn: any) { tasks.push(Promise.resolve(fn(cx))); },
+    timer: { after() {}, every(_ms: number, fn: any) { timers.push(fn); return { cancel() { timers.splice(timers.indexOf(fn), 1); } }; } },
   };
   view.init({}, cx);
-  return {
-    view, calls, overlays, machines, probes,
-    async add(target = "my-host") {
-      await task;
-      view.typed = target;
-      view.add(` ${target} `, cx);
-      await task;
-    },
-    async poll() { timers.forEach((fn) => fn(cx)); await task; },
-  };
+  const settled = async () => { while (tasks.length) await Promise.all(tasks.splice(0)); };
+  return { view, cx, opened, closed, probes, machines, settled, install(t: any) { live = [t]; },
+    async poll(times = 1) { for (let i = 0; i < times; i++) { [...timers].forEach((fn) => fn(cx)); await settled(); } } };
 }
 
-for (const kind of ["hc_missing", "incompatible", "login_needed", "auth_failed", "host_key"]) {
-  test(`${kind} gives terminal instructions without starting a terminal`, async () => {
-    const s = setup({ code: 1, stdout: JSON.stringify({ error: { kind, message: "needs attention" } }) });
-    await s.add();
-    expect(s.view.state["my-host"]).toContain("Couldn't add my-host here");
-    expect(s.view.state["my-host"]).toContain("`hc machine add my-host`");
-    expect(s.view.state["my-host"]).toContain("`hc machine --help`");
-    expect(s.view.isAdded("my-host")).toBe(false);
-    expect(s.calls.every((args) => args[0] === "machine")).toBe(true);
-    expect(s.overlays).toEqual([]);
-  });
-}
-
-for (const message of ["Enter password", "Enter passphrase", "new host key", "Permission denied", "needs a login"]) {
-  test(`${message} also gives instructions`, async () => {
-    const s = setup({ code: 1, stderr: JSON.stringify({ error: { kind: "other", message } }) });
-    await s.add();
-    expect(s.view.state["my-host"]).toContain("`hc machine add my-host`");
-  });
-}
-
-for (const [target, quoted] of [
-  ["ssh://user@[::1]:2222", "'ssh://user@[::1]:2222'"],
-  ["host';echo $HOME", "'host'\\'';echo $HOME'"],
-]) {
-  test(`instructions quote ${target} as one shell argument`, async () => {
-    const s = setup({ code: 1, stdout: JSON.stringify({ error: { kind: "host_key" } }) });
-    await s.add(target);
-    expect(s.view.state[target]).toContain(`\`hc machine add ${quoted}\``);
-    expect(s.calls.find((args) => args[1] === "add")?.[2]).toBe(target);
-    const shell = Bun.spawnSync(["sh", "-c", `printf '%s' ${quoted}`]);
-    expect(shell.exitCode).toBe(0);
-    expect(shell.stdout.toString()).toBe(target);
-  });
-}
-
-test("pending guidance clears when another terminal adds the host and checks Mac permissions", async () => {
-  const s = setup({ code: 1, stdout: JSON.stringify({ error: { kind: "host_key" } }) });
-  await s.add();
-  await s.poll();
-  expect(s.view.pending.has("my-host")).toBe(true);
-  expect(s.view.state["my-host"]).toContain("hc machine add my-host");
-  expect(s.probes).toEqual([]);
-  s.machines.push({ target: "my-host", name: "remote" });
-  await s.poll();
-  expect(s.view.isAdded("my-host")).toBe(true);
-  expect(s.view.state["my-host"]).toBeUndefined();
-  expect(s.view.pending.size).toBe(0);
-  expect(s.view.typed).toBe("");
-  expect(s.view.macs["my-host"]).toEqual({ name: "remote", core: "/remote/herdr-core" });
-  expect(s.probes).toEqual(["remote"]);
-  const count = s.calls.length;
-  await s.poll();
-  expect(s.calls.length).toBeGreaterThan(count);
+test("Add sets up what was typed, in the list's place, one machine at a time", async () => {
+  const s = setup();
+  s.view.add(" ssh -p 2222 mike@japan ", s.cx);
+  expect(s.opened.map((o) => [o.target, o.login])).toEqual([["mike@japan:2222", false]]);
+  s.view.add("other", s.cx);
+  expect(s.opened.length).toBe(1);
+  await s.poll(4);
+  expect(s.opened[0].ticks).toBe(2);
 });
 
-test("other failures keep their message and do not poll", async () => {
-  const s = setup({ code: 1, stdout: JSON.stringify({ error: { kind: "offline", message: "connection refused" } }) });
-  await s.add();
-  expect(s.view.state["my-host"]).toBe("connection refused");
-  const count = s.calls.length;
-  await s.poll();
-  expect(s.calls.length).toBe(count);
+test("an ssh command Apollo cannot read says so and connects to nothing", () => {
+  const s = setup();
+  s.view.add("ssh -i key mike@japan", s.cx);
+  expect(s.opened).toEqual([]);
+  expect(s.view.problem).toContain("~/.ssh/config");
 });
 
-test("success refreshes the list and clears the typed target without opening anything", async () => {
-  const s = setup({ code: 0, stdout: "{}" });
-  await s.add();
-  expect(s.view.isAdded("my-host")).toBe(true);
-  expect(s.view.state["my-host"]).toBeUndefined();
-  expect(s.view.typed).toBe("");
-  expect(s.probes).toEqual(["my-host"]);
-  expect(s.calls.every((args) => args[0] === "machine")).toBe(true);
-  expect(s.overlays).toEqual([]);
+test("Esc and back leave the setup for the list, × closes, and both end it", async () => {
+  const back = setup();
+  back.view.add("japan", back.cx);
+  back.view.key({ key: "escape" }, back.cx);
+  expect(back.view.box).toBeNull();
+  expect(back.opened[0].cancelled).toBe(true);
+  expect(back.closed).toEqual([]);
+  back.view.key({ key: "escape" }, back.cx);
+  expect(back.closed).toEqual(["add"]);
+  const closing = setup();
+  closing.view.add("japan", closing.cx);
+  closing.view.dismiss(closing.cx);
+  expect(closing.closed).toEqual(["add"]);
+  await closing.view.close();
+  expect(closing.opened[0].cancelled).toBe(true);
+});
+
+test("signing in again has no list to go back to", () => {
+  const s = setup();
+  s.view.open("japan", true, s.cx);
+  s.view.key({ key: "escape" }, s.cx);
+  expect(s.closed).toEqual(["add"]);
+});
+
+test("a machine that is ready is listed, and a Mac is asked for its folders", async () => {
+  const s = setup();
+  s.view.add("mike@japan", s.cx);
+  s.machines.push({ target: "mike@japan", name: "japan" });
+  s.opened[0].step = { at: "ready", name: "japan" };
+  s.opened[0].changed();
+  await s.poll();
+  expect(s.view.isAdded("mike@japan")).toBe(true);
+  expect(s.view.macs.japan).toEqual({ name: "japan", core: "/remote/herdr-core" });
+  expect(s.probes).toEqual(["japan"]);
+  expect(s.opened[0].checks).toBe(1); // Added in another terminal meanwhile: the setup looks for it.
+});
+
+test("a machine whose install goes on without the dialog says so in the list", () => {
+  const s = setup();
+  s.install({ state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add", "--install"] });
+  expect(s.view.installing("devbox")).toBe(true);
+  expect(s.view.installing("build")).toBe(false);
 });
 
 // The ssh config reading with real files and a real sh, started the way Herdr

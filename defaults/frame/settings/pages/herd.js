@@ -84,14 +84,14 @@ export const herdPage = {
     cx.notify();
   },
 
-  openMachineAdd(tab, herdSsh) {
+  openMachineAdd(tab, herdSsh, login) {
     const { width } = globalThis.window.viewport_size();
     const zoom = settings().zoom;
     this.closeWindow();
     openOverlay({
       mod: "machine-add", kind: "dialog", modal: true,
       width: Math.min(920, Math.max(1, width / zoom - 24)),
-      props: { from: "settings", tab, herdSsh },
+      props: { from: "settings", tab, herdSsh, login },
     });
   },
 
@@ -195,6 +195,7 @@ export const herdPage = {
     const controls = h_flex().max_w_full().flex_wrap().gap(6).items_center();
     if (busy) controls.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size(12).text_color(t.muted).child(busy === "update" ? "Updating…" : busy === "rename" ? "Renaming…" : "Removing…"));
     else {
+      if (m.state === "needs_login") controls.child(this.button(t, `st-m-login-${m.name}`, "Sign in", () => this.openMachineAdd("ssh", undefined, m.name), "primary"));
       if (shadow) {
         if (!this.herdBusy) controls.child(this.button(t, `st-switch-${m.name}`, "Switch to herd", (_e, cx) => {
           this.herdAction(["machine", "rm", "--ssh", m.name], cx, "ssh:" + m.name);
@@ -232,16 +233,6 @@ export const herdPage = {
           .on_click(() => this.openMachineAdd("ssh")).child("⚠")))
         .child(controls.flex_none())
         .child(div().w(7).h(7).flex_none().rounded(4).bg(color)));
-    if (m.state === "needs_login") {
-      const command = `hc machine login ${m.name}`;
-      row.child(v_flex().gap(5)
-        .child(div().text_size(12.5).text_color(t.danger).child("needs a login: run"))
-        .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).text_size(12.5).font_family(MONO).text_color(t.foreground).child(command))
-          .child(this.button(t, `st-m-login-copy-${m.name}`, this.copied === command ? "Copied" : "Copy", (_e, cx) => {
-            this.copyHerdText(command, cx);
-          }))));
-    }
     if (busy === "update") row.child(div().text_size(12.5).text_color(t.dim).child("Copying this computer's herdr-core. Its terminals keep running."));
     if (edit && !busy) {
       const cancelEdit = (_e, cx) => { this.machineEdit = null; this.handle.focus(); cx.notify(); };
