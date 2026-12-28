@@ -202,7 +202,7 @@ impl View {
     }
 
     /// The same choices once `old` is called `new`: its ids and addresses start with its name.
-    fn renamed(&self, old: &str, new: &str) -> Self {
+    pub fn renamed(&self, old: &str, new: &str) -> Self {
         let map = |s: &str| match s.split_once('/') {
             Some((machine, rest)) if machine == old => format!("{new}/{rest}"),
             _ => s.to_owned(),
@@ -221,6 +221,10 @@ impl View {
     pub fn rename_machine(model: &mut Model, old: &str, new: &str) {
         let (view, document) = (Self::capture(model).renamed(old, new), Document::capture(model, Some(old)));
         model.spaces.retain(|s| s.machine.as_deref() != Some(old));
+        model.agents = std::mem::take(&mut model.agents).into_iter().map(|(address, agent)| match address.split_once('/') {
+            Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), agent),
+            _ => (address, agent),
+        }).collect();
         document.replace(model, Some(new));
         view.apply(model);
     }
@@ -329,6 +333,7 @@ mod tests {
         assert_eq!(m.tab("devbox/t").unwrap().zoomed.as_deref(), Some("devbox/p"));
         assert_eq!(m.address_of("devbox/p2").as_deref(), Some("devbox/t2"));
         assert!(!m.agents["devbox/t1"].seen);
+        assert!(!m.agents.contains_key("japan/t1"), "a later rename back must not find what was true before");
         assert!(m.space("japan/s").is_none());
         assert!(m.space("s").is_some(), "other machines stay");
         assert_eq!(document, Document::capture(&m, Some("devbox")), "nothing to save: names are not in the document");

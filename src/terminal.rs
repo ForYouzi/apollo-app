@@ -869,10 +869,12 @@ impl TerminalView {
         let clock = usize::from(!self.was_focused);
         let start = OUTPUT_CLOCKS.with(|c| {
             let mut c = c[clock].borrow_mut();
+            // One timer runs while anything waits.
+            let start = c.is_empty();
             if !c.iter().any(|w| w.entity_id() == me.entity_id()) {
                 c.push(me);
             }
-            c.len() == 1
+            start
         });
         if start {
             cx.spawn(async move |_, cx| {
@@ -2884,7 +2886,7 @@ fn row_ops(row: &[vt::Cell], cell: Size<Pixels>, cursor: Option<usize>, window: 
             .with_cell_positions(&positions, width);
         let line = Rc::new(line);
         if let Some(key) = alone {
-            CELL_TEXTS.with_borrow_mut(|(_, texts)| texts.insert(key, line.clone()));
+            CELL_TEXTS.with_borrow_mut(|(_, texts)| if texts.len() < CELL_TEXTS_KEPT { texts.insert(key, line.clone()); });
         }
         ops.push(RowOp::Text { x: start, line, color });
     }
@@ -3234,17 +3236,20 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
             }
         }
     }
-    window.paint_layer(|window| {
+    // In narrowed cells letters reach into the next one, where what comes later covers them.
+    let overlap = settings.terminal_cell_width < 1.0;
+    let layer = |on: bool, window: &mut Window, paint: &mut dyn FnMut(&mut Window)| if on { window.paint_layer(|window| paint(window)) } else { paint(window) };
+    layer(!overlap, window, &mut |window| {
         for (y, row) in painted.iter().enumerate() {
             for op in row.ops.iter() {
-                match op {
+                layer(overlap, window, &mut |window| match op {
                     RowOp::Bg { .. } | RowOp::Decoration { .. } => {}
                     RowOp::Sprite { x, text, color } => crate::sprites::paint(text, Bounds::new(at(*x, y), cell), *color, window, cx),
                     RowOp::Icon { x, offset, font, glyph, size, color } => {
                         let _ = window.paint_glyph(at(*x, y) + *offset, *font, *glyph, *size, *color);
                     }
                     RowOp::Text { x, line, color } => paint_cell_glyphs(line, at(*x, y), *color, metrics, window),
-                }
+                });
             }
         }
     });
@@ -6854,9 +6859,102 @@ mod tests {
         });
     }
 
+    /// The same for letters, with a real font.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn what_a_row_draws_stays_small() {
-        assert!(std::mem::size_of::<super::RowOp>() < 100, "rows move their parts: a shaped line itself is 3 KB");
+    fn colorful_letters_are_drawn_in_a_few_layers() {
+        use super::*;
+        struct Pane(Rc<RefCell<Grid>>);
+        impl Render for Pane {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let grid = self.0.clone();
+                canvas(|_, _, _| {}, move |bounds, _, window, cx| paint_grid(bounds, &grid, true, None, window, cx)).size_full()
+            }
+        }
+        let platform = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(crate::settings::DEFAULT_FONT));
+        TextSystem::new(platform.clone()).add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf"))]).unwrap();
+        let mut cx = HeadlessAppContext::with_platform(platform, Arc::new(()), gpui_platform::current_headless_renderer);
+        let window = cx.open_window(size(px(500.), px(300.)), |window, cx| {
+            let view = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 10), cx));
+            let grid = view.read(cx).grid.clone();
+            grid.borrow_mut().fit(40, 10, size(px(9.), px(18.)), window.scale_factor());
+            for n in 0..400 {
+                grid.borrow_mut().vt.write(format!("\x1b[38;5;{}mg", n % 200).as_bytes());
+            }
+            cx.new(|_| Pane(grid))
+        }).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.painted_places() < 10, "{}", window.painted_places());
+        }).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_text_of_one_cell_is_shaped_once(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        assert!(std::mem::size_of::<RowOp>() < 100, "rows move their parts: a shaped line itself is 3 KB");
+        cx.add_empty_window().update(|window, _| {
+            let cell = |text: &str, bold: bool, fg: u8| vt::Cell { text: text.into(), bold, fg: Rgb(fg, 0, 0), ..Default::default() };
+            let mut lines = |row: &[vt::Cell], width: f32| row_ops(row, size(px(width), px(18.)), None, window).into_iter().filter_map(|op| match op {
+                RowOp::Text { line, color, .. } => Some((line, color)),
+                _ => None,
+            }).collect::<Vec<_>>();
+            let kept = || CELL_TEXTS.with_borrow(|(_, texts)| texts.len());
+            // Colors apart: the text is the same, the color is not. Bold is another text.
+            let row = lines(&[cell("a", false, 1), cell("a", false, 2), cell("a", true, 3)], 9.);
+            assert!(Rc::ptr_eq(&row[0].0, &row[1].0));
+            assert_ne!(row[0].1, row[1].1);
+            assert!(!Rc::ptr_eq(&row[0].0, &row[2].0));
+            assert!(Rc::ptr_eq(&row[0].0, &lines(&[cell("a", false, 9)], 9.)[0].0), "kept for the next row and frame");
+            // Another cell size: nothing old is used.
+            assert!(!Rc::ptr_eq(&row[0].0, &lines(&[cell("a", false, 1)], 10.)[0].0));
+            assert_eq!(kept(), 1);
+            // It never holds more than it may.
+            for start in 0..45u32 {
+                let row: Vec<_> = (0..100).map(|n| cell(&char::from_u32(0x4e00 + start * 100 + n).unwrap().to_string(), false, (n % 2) as u8)).collect();
+                lines(&row, 10.);
+                assert!(kept() <= CELL_TEXTS_KEPT);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn a_busy_terminal_keeps_to_its_clock(cx: &mut gpui::TestAppContext) {
+        use gpui::*;
+        use std::{cell::Cell, rc::Rc, time::Duration};
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx));
+        let notifies = Rc::new(Cell::new(0));
+        let _sub = cx.update(|cx| cx.observe(&terminal, { let n = notifies.clone(); move |_, _| n.set(n.get() + 1) }));
+        cx.run_until_parked();
+        notifies.set(0);
+        let print = |focused: bool, cx: &mut TestAppContext| terminal.update(cx, |terminal, cx| {
+            terminal.was_focused = focused;
+            terminal.mark_shown();
+            terminal.ingest([crate::hc::Stream::Data(b"output\r\n".to_vec())], cx);
+        });
+        // Something every 3 ms for a third of a second.
+        for _ in 0..110 {
+            print(false, cx);
+            cx.executor().advance_clock(Duration::from_millis(3));
+            cx.run_until_parked();
+        }
+        assert!((9..=11).contains(&notifies.get()), "{} draws", notifies.get());
+        // The person goes there while it waits: it is drawn soon, and nothing is left behind.
+        cx.executor().advance_clock(Duration::from_millis(40));
+        cx.run_until_parked();
+        notifies.set(0);
+        print(false, cx);
+        print(true, cx);
+        cx.executor().advance_clock(Duration::from_millis(9));
+        cx.run_until_parked();
+        assert_eq!(notifies.get(), 1);
+        cx.executor().advance_clock(Duration::from_millis(40));
+        cx.run_until_parked();
+        print(false, cx);
+        print(true, cx);
+        cx.update(super::flush_output_clock);
+        cx.run_until_parked();
+        assert!(super::OUTPUT_CLOCKS.with(|c| c.iter().all(|c| c.borrow().is_empty())), "a capture waits for both clocks");
     }
 
     fn bidi_cell(text: &str) -> crate::vt::Cell {

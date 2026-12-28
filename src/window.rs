@@ -602,7 +602,7 @@ pub struct AppWindow {
     pending_terminals: std::collections::BTreeMap<String, PendingTerminalChange>,
     /// Each machine owns a document; the empty key is this core.
     documents: std::collections::BTreeMap<String, crate::mirror_sync::Slot>,
-    /// What each machine is called, by its core's id: a new name for the same id is a rename.
+    /// What each listed machine is called, by its core's id: a new name for the same id is a rename.
     machine_names: HashMap<String, String>,
     initial_view: Option<crate::mirror::View>,
     pointer: Point<Pixels>,
@@ -2388,6 +2388,8 @@ impl AppWindow {
             if write.is_none() && slot.available && !slot.dirty { continue; }
             let (tx, rx) = std::sync::mpsc::channel();
             slot.pending = Some(rx);
+            slot.request = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let request = slot.request;
             slot.dirty = false;
             let work = crate::mirror_sync::Work { machine: machine.clone(), version: slot.version, write };
             let core = self.core.clone();
@@ -2398,12 +2400,18 @@ impl AppWindow {
                 machine
             });
             cx.spawn_in(window, async move |this, cx| {
-                let machine = job.await;
+                let asked = job.await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     if generation != this.core_generation || this.draining { return; }
-                    let result = this.documents.get_mut(&machine).and_then(|s| s.pending.take()).and_then(|rx| rx.try_recv().ok());
-                    if let Some(result) = result
-                        && this.documents_updated(None, vec![(machine, result)], window, cx) { this.sync(window, cx); }
+                    let Some((machine, slot)) = this.documents.iter_mut().find(|(_, s)| s.request == request && s.pending.is_some()) else { return };
+                    let Some(result) = slot.pending.take().and_then(|rx| rx.try_recv().ok()) else { return };
+                    // Renamed before the core got it: nothing happened there, so it goes out again.
+                    if *machine != asked && matches!(result, crate::mirror_sync::Outcome::Unavailable(_) | crate::mirror_sync::Outcome::Blocked(_)) {
+                        slot.dirty = true;
+                        return;
+                    }
+                    let machine = machine.clone();
+                    if this.documents_updated(None, vec![(machine, result)], window, cx) { this.sync(window, cx); }
                 });
             }).detach();
         }
@@ -2518,15 +2526,16 @@ impl AppWindow {
             // Temporary machines are agents' short-lived sandboxes: the app leaves them out.
             let kept = || machines["machines"].as_array().into_iter().flatten().filter(|m| m["temporary"] != true);
             let states = kept().filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
-            for machine in kept() {
-                let (Some(id), Some(name)) = (machine["id"].as_str(), machine["name"].as_str()) else { continue };
-                let Some(old) = self.machine_names.insert(id.to_owned(), name.to_owned()).filter(|old| old != name) else { continue };
+            let names = kept().filter_map(|m| Some((m["id"].as_str()?.to_owned(), m["name"].as_str()?.to_owned()))).collect::<HashMap<_, _>>();
+            // Only the last listing counts: a name can go to another machine in between.
+            let before = std::mem::replace(&mut self.machine_names, names.clone());
+            for (id, name) in &names {
+                let Some(old) = before.get(id).filter(|old| *old != name) else { continue };
                 if states.contains_key(old.as_str()) || self.documents.contains_key(name) { continue; }
-                let Some(mut slot) = self.documents.remove(&old) else { continue };
-                // What is on its way still says the old name: read again instead.
-                (slot.pending, slot.dirty) = (None, true);
+                let Some(slot) = self.documents.remove(old) else { continue };
                 self.documents.insert(name.to_owned(), slot);
-                crate::mirror::View::rename_machine(&mut self.model, &old, name);
+                crate::mirror::View::rename_machine(&mut self.model, old, name);
+                self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, name));
                 changed = true;
             }
             for machine in kept() {
@@ -6163,6 +6172,8 @@ fn recheck(last: Option<&FolderCheck>, cwd: &str, busy: bool, active: bool) -> b
 /// Set once the app starts quitting, the OS ending the session included: the
 /// saved layout stays as it was.
 pub static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Numbers layout requests, to find what one answers.
+static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// The repo a folder is in (a worktree counts as its main checkout's), else the
 /// folder itself, and the branch; and whether it is a repo (or git couldn't say).
@@ -9536,9 +9547,47 @@ export default class extends View {
             assert!(this.require_document(Some("devbox")).is_ok(), "it is not read from nothing again");
             assert!(!this.documents.contains_key("japan"));
 
-            // Another machine in its place is not a rename.
-            this.documents_updated(listed("tokyo", "c2"), Vec::new(), window, cx);
+            // Another machine in its place is not a rename, and neither is the first one's return.
+            this.documents_updated(listed("devbox", "c2"), Vec::new(), window, cx);
+            this.documents_updated(listed("tokyo", "c1"), Vec::new(), window, cx);
             assert_eq!(this.model.spaces.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["s"]);
+
+            // A machine that was away at the start: what was open there is still known.
+            this.initial_view = Some(serde_json::from_value(json!({"active":"tokyo/s","spaces":{"tokyo/s":"tokyo/t"},"tabs":{},"recent":[],"attention":{}})).unwrap());
+            this.documents_updated(listed("kyoto", "c1"), Vec::new(), window, cx);
+            assert_eq!(serde_json::to_value(&this.initial_view).unwrap()["active"], "kyoto/s");
+        });
+    }
+
+    #[test]
+    fn a_layout_change_on_its_way_survives_a_rename() {
+        in_own_process("rename_keeps_a_pending_write");
+    }
+
+    #[gpui::test]
+    fn rename_keeps_a_pending_write(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("rename_keeps_a_pending_write") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            let listed = |name: &str| Some(json!({"machines":[{"id":"c1","name":name,"state":"connected"}]}));
+            this.documents_updated(listed("japan"), Vec::new(), window, cx);
+            this.model.add_space("japan/s", "work", "", crate::model::Tab::new("japan/t", "", "japan/p", "japan/t1"));
+            this.model.space_mut("japan/s").unwrap().machine = Some("japan".into());
+            let slot = this.documents.get_mut("japan").unwrap();
+            (slot.available, slot.version, this.documents_watching) = (true, 3, true);
+            this.flush_documents(false, window, cx);
+            assert!(this.documents["japan"].pending.is_some());
+            this.documents_updated(listed("devbox"), Vec::new(), window, cx);
+            assert!(this.documents["devbox"].pending.is_some(), "its answer is still waited for");
+        });
+        // There is no core here: the write fails, as it does when the core knows the new name only.
+        cx.run_until_parked();
+        view.update_in(cx, |this, _, _| {
+            let slot = &this.documents["devbox"];
+            assert!(slot.pending.is_none() && slot.dirty, "it goes out again");
+            assert_eq!((slot.available, slot.version), (true, 3), "and no older layout is read over it");
+            assert!(this.model.space("devbox/s").is_some());
         });
     }
 

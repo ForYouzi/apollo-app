@@ -17,6 +17,8 @@ pub struct Slot {
     /// When it connected or, while it is not, when that ended.
     pub connected_since: Option<u64>,
     pub pending: Option<mpsc::Receiver<Outcome>>,
+    /// Which request `pending` answers: its machine can get another name meanwhile.
+    pub request: u64,
     pub dirty: bool,
     pub blocked: bool,
     pub error: Option<String>,
