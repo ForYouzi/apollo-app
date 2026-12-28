@@ -9,6 +9,18 @@ Mods can also run programs on connected machines.
 There is no permission prompt for each program or network request. Read a mod before installing it, and treat it like a shell script you would run yourself.
 Layouts can load mods. Check those references too.
 
+## Project mods
+
+A local Git repository can offer views from `.herdr/mods/<name>/` in its main checkout, also while you work in a linked worktree. Review all of them before you accept. They have the same access as your own mods.
+Remote and WSL terminals don't offer project mods.
+
+- **Before you accept:** Apollo reads up to 1,024 entries, 16 levels and 16 MiB, rejects links, and records a SHA-256 hash of the files. Nothing from the repository runs.
+- **When you accept:** Apollo copies those files to `mods/.projects/` in the app home. Only the copies run. Link handlers in them are off.
+- **When the files change:** Apollo asks again, also when some are removed. **Not now** keeps the version you accepted.
+- **When you go to another project:** its palette entries and floating views are hidden. Hidden views keep their state and can still run code.
+
+`project-mods.json` in the app home records the checkout path, what you accepted, the installed names and hashes, and the last version you declined. Copies you edited stay on disk when they are replaced.
+
 ## What stays on disk
 
 The default app home is `~/.config/herdr-app`, including on macOS and Windows (under your user home).

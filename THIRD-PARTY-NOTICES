@@ -2,7 +2,7 @@ Herdr third-party notices
 =========================
 Regenerate with just notices. See licenses/README.md.
 
-Input-SHA256: f2cb32959652a2f7a5d88a74cdb910023350e40a534ffa3f56baae1396aeb8fa Cargo.lock
+Input-SHA256: 2b2e86401d994c67da4e6e5c7ec3493a0f5ec657dda831d8f9c4d727f73b0127 Cargo.lock
 Input-SHA256: 7ea2784ce3572df8894dffcd57c55599074af0c1430675094eb85e85c1f36783 Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
@@ -15899,8 +15899,8 @@ THE SOFTWARE.
 
 ----------------------------------------------------------------------
 MIT License (MIT)
-  zbus 5.19.0 — https://github.com/z-galaxy/zbus/
-  zbus_macros 5.19.0 — https://github.com/z-galaxy/zbus/
+  zbus 5.19.1 — https://github.com/z-galaxy/zbus/
+  zbus_macros 5.19.1 — https://github.com/z-galaxy/zbus/
   zbus_names 4.3.4 — https://github.com/z-galaxy/zbus/
   zbus_xml 5.2.1 — https://github.com/z-galaxy/zbus/
   zvariant 5.15.0 — https://github.com/z-galaxy/zbus/

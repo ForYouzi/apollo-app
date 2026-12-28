@@ -1214,6 +1214,19 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   again after a popup over it closes. Leave with `run("pane.go", {direction})`.
   Without this opt-in, navigation and clicks stay unchanged.
 
+- A local Git project can share views in `.herdr/mods/<name>/main.js` in its
+  main checkout. All its worktrees use that copy. Git submodules do not
+  offer project mods. Apollo asks before copying
+  them into app-home `mods/.projects/` and again when the files change.
+  Edit the project source and leave the installed copies and
+  `project-mods.json` to Apollo. No links, link handlers, layouts or settings.
+  The focused terminal determines which project entries appear in the
+  palette. Unless an entry opens the view, Apollo adds “Open <name>”.
+  Floating views hide outside the project
+  and return with their state. Saved tabs reopen like other mod tabs.
+  Apollo drops notifications from project mods while you’re in another project.
+  Project mods open as windows by default. The fallback entry becomes
+  “Close <name>” while the window is open. Explicit popups and dialogs close on an outside click.
 - `"palette"` in `mod.json` adds entries each time the command palette opens.
   For example, `"palette": [{ "title": "TUI sessions", "command": "mod.open", "args": { "name": "tui-sessions" }, "words": "agents" }]`.
   Use an app command with its required arguments in `args`, or this mod's own
@@ -1258,6 +1271,8 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   default sidebar nests worktree spaces under their repo's and shows each
   space's repo, branch, ahead/behind and uncommitted changes). Shipped mods
   are Apollo's; duplicate with `mod.clone` before editing.
+
+Go to (`picker`) finds tabs by space, tab, program, pane, terminal and sub-agent names or titles. Words can match in any order.
 
 ### Terminal link handlers
 
