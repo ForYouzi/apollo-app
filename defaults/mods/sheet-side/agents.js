@@ -292,11 +292,20 @@ export class AgentList {
       return { ...agent, pinned: request.pinned };
     });
     const listed = new Map(list.map(a => [a.address, a.status]));
+    // With boxes, an agent that one on another machine started is in the box of its own machine, also
+    // when helpers that no box lists are between them.
+    const parents = new Map(all.map(k => [k.address, k.parent]));
+    const elsewhere = k => {
+      if (!boxes || !listed.has(k.address)) return false;
+      const seen = new Set([k.address]);
+      let up = k.parent;
+      while (up && !listed.has(up) && !seen.has(up)) { seen.add(up); up = parents.get(up); }
+      return Boolean(up) && listed.has(up) && machineOf(k) !== machineOf({ address: up });
+    };
     const families = new Map();
     for (const k of all) {
       if (!k.parent || k.state !== "live") continue;
-      // With boxes, an agent another machine's agent started is in the box of its own machine.
-      if (boxes && listed.has(k.address) && machineOf(k) !== machineOf({ address: k.parent })) continue;
+      if (elsewhere(k)) continue;
       if (!families.has(k.parent)) families.set(k.parent, []);
       families.get(k.parent).push(k);
     }
@@ -341,7 +350,7 @@ export class AgentList {
           .tooltip([name, a.space_name, away ? was[a.status] : sections[state], agoOf(away)].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
           .child(div().when(Boolean(away) || (state === "idle" && !a.focused), el => el.opacity(away ? 0.4 : 0.55))
             .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))
-          .children([badge(t, state)].filter(Boolean)));
+          .children([away ? null : badge(t, state)].filter(Boolean)));
     };
 
     const shown = focused()?.agent;

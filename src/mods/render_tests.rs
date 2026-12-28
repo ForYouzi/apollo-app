@@ -1011,6 +1011,17 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     let across = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &helper);
     order(&across, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);
     assert!(!across.contains("\"helper-t1-devbox/t1\""), "{across}");
+    // Also with a helper between them that has no row of its own.
+    let between = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t9","parent":"t1","state":"live"},{"address":"devbox/t1","parent":"devbox/t9","state":"live"}])); };
+    let deep = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &between);
+    order(&deep, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);
+    // A helper here that needs you is no status of its parent there while that is away.
+    let kid = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"devbox/t1","state":"live"},{"address":"t8","parent":"devbox/t1","state":"live","status":"error"}])); };
+    let tile = part(cx, "machines", 56, "unreachable", "idle", "", &|v| { kid(v); v.get_mut("theme").unwrap()["blocked"] = json!("#123456"); });
+    assert!(!tile[tile.find("\"agent-devbox/t1\"").unwrap()..].contains(".bg[Str(\"#123456\")]"), "{tile}");
+    // Its box is there even when `hc machine ls` has not answered.
+    let silent = part(cx, "machines", 268, "unreachable", "idle", "this.spaces.machines = [];", &|v| { v.insert("spaces".into(), json!([])); v.insert("agents".into(), json!([])); });
+    assert!(silent.contains("\"machine-devbox\"") && silent.contains("away 2m"), "{silent}");
     // Folded: the same boxes as icons.
     let strip = tree(cx, 56, "connected", "working", "");
     order(&strip, &["\"machine-local\"", "\"space-s1\"", "\"agent-t1\"", "\"machine-devbox\"", "\"space-devbox/s1\"", "\"agent-devbox/t1\"", "\"sheet-new-space\"", "\"sheet-machines\""]);

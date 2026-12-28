@@ -325,6 +325,26 @@ test("the sidebar shows boxes while another machine is known, and only then", as
   expect(ran).toEqual([]);
 });
 
+test("a machine connected again is nothing to repair, also for the page that is not shown", async () => {
+  const data = new Map([["machines.reconnecting", '{"devbox":{"error":"refused"},"lab":{"error":"refused"}}']]), timers: any[] = [];
+  const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+    spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, hc: async () => ({ code: 1 }),
+    machines: () => [{ name: null, connected: true }, { name: "devbox", connected: true }, { name: "lab", connected: false }],
+    localStorage: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => data.set(key, value) },
+  });
+  new SpaceList({ notify() {}, spawn() {}, timer: { every: (_ms: number, fn: any) => timers.push(fn) } }, true, () => false);
+  for (const fn of timers) fn({});
+  expect(Object.keys(JSON.parse(data.get("machines.reconnecting")!))).toEqual(["lab"]);
+});
+
+test("a fold on another machine waits for that machine to load", async () => {
+  const h = await harness({ agents: () => [{ address: "t1", status: "idle" }] });
+  h.data.set("helpers.folded", '{"devbox/t1":true,"t7":true}');
+  h.data.set("agents.changed", '{"devbox/t1":{"at":1,"status":"idle"}}');
+  h.agents().track([{ address: "t1", status: "idle" }], 5);
+  expect(JSON.parse(h.data.get("helpers.folded")!)).toEqual({ "devbox/t1": true });
+});
+
 test("a spaces list that is not shown looks nothing up, and catches up when it is", async () => {
   let live = true;
   const timers: any[] = [], looked: string[][] = [], change: (() => void)[] = [];

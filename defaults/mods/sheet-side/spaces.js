@@ -140,6 +140,7 @@ export class SpaceList {
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, cx => {
       const paused = !live();
+      this.repaired(machines().filter(m => m.name && m.connected)); // Also while it is not shown.
       if (this.paused && !paused) this.checked = {}; // Shown again: nothing was looked up meanwhile.
       this.paused = paused;
       if (window()?.visible && !paused) this.checkNew(cx);
@@ -222,19 +223,18 @@ export class SpaceList {
         if (known) {
           this.machines = known;
           this.machinesLoaded = true;
-          // Another version may have re-paired the machine while this store was inactive.
-          let repaired = false;
-          for (const machine of known) {
-            if (machine.state !== "connected" || !Object.hasOwn(this.reconnecting, machine.name)) continue;
-            if (this.reconnecting[machine.name].busy) continue;
-            delete this.reconnecting[machine.name];
-            repaired = true;
-          }
-          if (repaired) this.save("machines.reconnecting", this.reconnecting);
+          this.repaired(known.filter(m => m.state === "connected"));
         }
       } catch {}
       cx.notify();
     });
+  }
+
+  // Connected again, perhaps from the sidebar's other page or by another version: nothing to repair.
+  repaired(connected) {
+    const names = connected.map(m => m.name).filter(name => Object.hasOwn(this.reconnecting, name) && !this.reconnecting[name].busy);
+    for (const name of names) delete this.reconnecting[name];
+    if (names.length) this.save("machines.reconnecting", this.reconnecting);
   }
 
   rebuilt(machine) {
@@ -424,7 +424,7 @@ export class SpaceList {
 
   // Every other machine with something to show, by name.
   remotes(sp, more = []) {
-    return [...new Set([...sp.map(s => s.machine), ...more, ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)].filter(Boolean))].sort();
+    return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)].filter(Boolean))].sort();
   }
 
   // One box around a machine's rows. Each row draws its own piece of the frame, so that the list still
