@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 mod activation;
+pub mod remote;
 mod system;
 // SonicTerm's link scanner, as vendored: some of its API is only for its tests.
 #[allow(dead_code, deprecated)]
@@ -415,6 +416,8 @@ pub fn terminal_address<'a>(word: &str, source: &str, live: impl IntoIterator<It
 pub enum Target {
     Url(String),
     File(PathBuf),
+    /// On another machine, where it was seen.
+    Remote { machine: String, path: String, folder: bool },
 }
 
 /// The local path a `file:` URL names: percent-decoded, `localhost` or no host;
@@ -687,8 +690,12 @@ pub struct Resolved<'a> {
 /// unless the file found is named with them.
 pub fn resolved(raw: &str, native: Option<Target>) -> Resolved<'_> {
     // The whole text is the file's name when the file found ends with it (`main.rs:7` exists).
-    let literal = matches!(&native, Some(Target::File(p)) if p.file_name().and_then(|n| n.to_str())
-        .is_some_and(|n| raw.rsplit(['/', '\\']).next() == Some(n)));
+    let name = match &native {
+        Some(Target::File(p)) => p.file_name().and_then(|n| n.to_str()),
+        Some(Target::Remote { path, .. }) => path.rsplit('/').next(),
+        _ => None,
+    };
+    let literal = name.is_some_and(|n| raw.rsplit(['/', '\\']).next() == Some(n));
     let spelling = if literal || has_scheme(raw) { raw } else { without_suffix(raw) };
     Resolved { raw, spelling, native, guest: false, guest_file: None }
 }
@@ -872,7 +879,8 @@ impl Resolved<'_> {
             return native.map(native_click);
         }
 
-        let native = if remote && file_spelling.is_some() { None } else { native };
+        // A remote file only as it was seen there: the same path here is another file.
+        let native = native.filter(|target| !remote || file_spelling.is_none() || matches!(target, Target::Remote { .. }));
         Some(Click { handlers, native })
     }
 }

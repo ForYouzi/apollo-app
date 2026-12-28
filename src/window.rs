@@ -2599,6 +2599,18 @@ impl AppWindow {
 
     // ---- core facts --------------------------------------------------------
 
+    /// A link to a file on another machine: a tab there in its folder, or in the folder itself.
+    /// Beside the terminal it was in, else in the first space on that machine.
+    fn go_to_folder(&mut self, space: Option<String>, machine: &str, path: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = if folder { path } else { path.rsplit_once('/').map_or("/", |(up, _)| if up.is_empty() { "/" } else { up }) };
+        let there = |s: &&model::Space| s.machine.as_deref() == Some(machine);
+        let space = space.and_then(|id| self.model.space(&id)).filter(there).or_else(|| self.model.spaces.iter().find(there)).map(|s| s.id.clone());
+        match space {
+            Some(space) => self.run("tab.new", json!({ "space": space, "folder": folder }), window, cx),
+            None => self.run("space.new", json!({ "machine": machine, "folder": folder }), window, cx),
+        }
+    }
+
     fn handle_link(&mut self, block: &str, address: &str, click: &crate::links::Click, window: &mut Window, cx: &mut Context<Self>) {
         let pane = block.strip_suffix(SWAP).unwrap_or(block);
         let tab = self.model.tab_of(pane);
@@ -2615,6 +2627,7 @@ impl AppWindow {
             (id.clone(), (self.folders.get(id).map(|f| f.dir.clone()), link.clone()))
         }).collect();
         let native = click.native.clone();
+        let space = space.map(|s| s.id.clone());
         let id = mods::new_overlay_id();
         let task_id = id.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -2635,11 +2648,11 @@ impl AppWindow {
                     task.detach();
                 }
                 match result {
-                    Ok(false) => {
-                        if let Some(target) = native {
-                            crate::links::open(target, std::sync::Arc::new(crate::links::SystemOpener));
-                        }
-                    }
+                    Ok(false) => match native {
+                        Some(crate::links::Target::Remote { machine, path, folder }) => this.go_to_folder(space, &machine, &path, folder, window, cx),
+                        Some(target) => crate::links::open(target, std::sync::Arc::new(crate::links::SystemOpener)),
+                        None => {}
+                    },
                     Ok(true) => {}
                     Err((name, error)) => {
                         tracing::warn!(mod_name = %name, "link.js: {error}");
@@ -9692,6 +9705,27 @@ export default class extends View {
             draw(cx);
             assert_eq!((cx.debug_bounds("link-preview"), underlined(cx)), (None, None));
         }
+        // Out of the window with no move outside the terminal, after typing.
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_keystrokes("x");
+        cx.simulate_event(MouseExitEvent { position: at, pressed_button: None, modifiers: Modifiers::default() });
+        cx.simulate_modifiers_change(cmd);
+        draw(cx);
+        assert_eq!((cx.debug_bounds("link-preview"), underlined(cx)), (None, None));
+        // A link over two rows: beside both, from either.
+        term.update(cx, |t, cx| t.ingest_test_output(format!("\x1b[2J\x1b[14;1Hhttps://example.com/{}", "wide/".repeat(25)).as_bytes(), cx));
+        for row in [13, 14] {
+            let to = term.read_with(cx, |t, _| t.test_link(8, row).0);
+            cx.simulate_mouse_move(to, None, cmd);
+            draw(cx);
+            let (rows, line) = term.read_with(cx, |t, _| (t.test_link(0, 0).1, t.test_link(0, 1).0.y - t.test_link(0, 0).0.y));
+            if rows.len() < 2 { continue; } // A pane wide enough for it all.
+            let (first, last) = term.read_with(cx, |t, _| (t.test_link(0, rows[0].0 as usize).0.y, t.test_link(0, rows.last().unwrap().0 as usize).0.y));
+            let shown = cx.debug_bounds("link-preview").unwrap();
+            assert!(shown.bottom() <= first - line / 2.0 || shown.top() >= last + line / 2.0, "{shown:?} covers rows {first:?} to {last:?}");
+        }
+        term.update(cx, |t, cx| t.ingest_test_output(b"\x1b[2J\x1b[1;1HSee notes-of-today.txt", cx));
+        draw(cx);
         // The text changes under the pointer.
         cx.simulate_mouse_move(at, None, cmd);
         draw(cx);
@@ -9703,6 +9737,71 @@ export default class extends View {
         });
         draw(cx);
         assert!(cx.debug_bounds("link-preview").is_none());
+    }
+
+    #[test]
+    fn a_path_on_another_machine_is_shown_and_followed_there() {
+        in_own_process("remote_link_hover");
+    }
+
+    #[gpui::test]
+    fn remote_link_hover(cx: &mut gpui::TestAppContext) {
+        use base64::Engine as _;
+        use gpui::*;
+        use serde_json::json;
+        if !running_alone("remote_link_hover") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"center","type":"block","content":{"tab":"active"}}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let mut tabs = 1;
+        let core = crate::hc::with_test_rpc(move |request| {
+            let params = request["params"].clone();
+            let argv: Vec<_> = params["argv"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
+            send.send((request["method"].as_str().unwrap().to_owned(), params)).unwrap();
+            Some(Ok(if request["method"] == "terminal.run" { { tabs += 1; json!({"address": format!("devbox/t{tabs}")}) } } else if argv.get(2).is_some_and(|s| s == crate::links::remote::PROBE) {
+                // Only these are there. Nothing of the kind is on this computer.
+                let said: String = argv[5..].iter().map(|text| match text.as_str() {
+                    "~/no-such-proj" => "d /home/mike/no-such-proj\n",
+                    "src/no-such-main.rs" => "f /home/mike/no-such-proj/src/no-such-main.rs\n",
+                    _ => "n\n",
+                }).collect();
+                json!({"code":0, "stdout": base64::engine::general_purpose::STANDARD.encode(said)})
+            } else { json!({"code":40}) }))
+        });
+        let term = view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.documents.entry("devbox".into()).or_default().available = true;
+            this.model.add_space("devbox/s", "work", "", crate::model::Tab::new("devbox/t", "", "devbox/p", "devbox/t1"));
+            this.model.space_mut("devbox/s").unwrap().machine = Some("devbox".into());
+            this.sync(window, cx);
+            let term = this.terms["devbox/p"].view.clone();
+            term.update(cx, |t, cx| {
+                t.cwd = Some("/home/mike/no-such-proj".into());
+                t.ingest_test_output(b"\x1b[4;1Hin ~/no-such-proj see src/no-such-main.rs:7 or https://example.com/a or gone/file.rs", cx);
+            });
+            term
+        });
+        fn draw(cx: &mut VisualTestContext) { cx.run_until_parked(); cx.update(|window, cx| window.draw(cx).clear(cx)); }
+        draw(cx);
+        let cmd = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
+        for (col, goes) in [(6, Some("devbox:/home/mike/no-such-proj")), (28, Some("devbox:/home/mike/no-such-proj/src/no-such-main.rs")), (55, Some("https://example.com/a")), (80, None)] {
+            let at = term.read_with(cx, |t, _| t.test_link(col, 3).0);
+            cx.simulate_mouse_move(at, None, cmd);
+            draw(cx);
+            draw(cx); // The answer came.
+            assert_eq!(term.read_with(cx, |t, _| t.test_preview()).as_deref(), goes);
+            assert_eq!(cx.debug_bounds("link-preview").is_some(), goes.is_some());
+        }
+        requests.try_iter().for_each(drop);
+        for (col, folder) in [(28, "/home/mike/no-such-proj/src"), (6, "/home/mike/no-such-proj")] {
+            view.update_in(cx, |this, window, cx| { this.model.select_tab("devbox/t"); this.sync(window, cx); });
+            draw(cx);
+            let at = term.read_with(cx, |t, _| t.test_link(col, 3).0);
+            cx.simulate_click(at, cmd);
+            draw(cx);
+            let started: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.run").map(|(_, params)| (params["on"].clone(), params["cwd"].clone())).collect();
+            assert_eq!(started, [(json!("devbox"), json!(folder))], "a tab in the folder, on that machine");
+        }
+        view.update(cx, |this, _| assert_eq!(this.model.space("devbox/s").unwrap().tabs.len(), 3));
     }
 
     #[test]

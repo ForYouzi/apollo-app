@@ -17,7 +17,7 @@ On Windows, neither comes back while herdr-core runs as administrator. Claude Co
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab or a pane's header to rename it. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar shows spaces and agents as cards. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. The spaces list is as tall as its spaces, from a quarter to half of the sidebar and up to four spaces. An agent's card has its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar shows spaces and agents as cards. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. The spaces list is as tall as its spaces, from a quarter to half of the sidebar and up to four spaces. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
@@ -115,6 +115,7 @@ Committing is off while files have conflicts or a merge or rebase is not finishe
 
 Cmd+click (macOS) or Ctrl+click (Windows and Linux) a URL to open it, or a file path to show the file selected in its folder (Finder or Explorer) instead of opening it.
 Hold the key without clicking to see the link underlined, with its full address or path in a small box beside it. A very long one is cut at the end.
+In a terminal on another machine, the box starts with the machine, such as `devbox:/home/mike/proj`. Click a path there to open a new tab in its folder on that machine. This needs a Unix shell there.
 
 Links are found the way [SonicTerm](https://github.com/D0n9X1n/SonicTerm) finds them:
 

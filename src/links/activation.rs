@@ -61,6 +61,7 @@ pub fn activation(target: &Target) -> Activation {
             file_url_path(u).map_or(Activation::Ignore, |p| activation(&Target::File(p)))
         }
         Target::Url(u) => Activation::OpenUrl(u.clone()),
+        Target::Remote { .. } => Activation::Ignore, // The window goes there: nothing here can show it.
         Target::File(p) => {
             let Ok(p) = std::path::absolute(p) else { return Activation::Ignore };
             if p.exists() {

@@ -74,7 +74,11 @@ struct LinkQuery {
 }
 
 impl LinkQuery {
-    fn resolve(&self, current: impl Fn() -> bool) -> HashMap<links::Candidate, links::Resolution> {
+    /// `on`: the terminal's machine and the core that reaches it; none for this computer's WSL.
+    fn resolve(&self, on: Option<(Arc<Core>, String)>, current: impl Fn() -> bool) -> HashMap<links::Candidate, links::Resolution> {
+        if let Some((core, machine)) = on {
+            return links::remote::resolve(&self.paths, self.cwd.as_deref(), &machine, |argv| core.output(&machine, argv));
+        }
         self.paths.iter().take_while(|_| current()).map(|path| {
             let link = path.resolve_guest(self.cwd.as_deref(), crate::wsl::file_link_paths);
             (path.clone(), link)
@@ -769,6 +773,9 @@ impl TerminalView {
         let g = self.grid.borrow();
         (g.origin + point(g.cell.width * (col as f32 + 0.5), g.cell.height * (row as f32 + 0.5)), g.link_spans.clone())
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_preview(&self) -> Option<String> { self.link.as_ref().and_then(|link| link_preview(link, 600)) }
 
     #[cfg(test)]
     pub(crate) fn ingest_test_output(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
@@ -1496,11 +1503,16 @@ impl TerminalView {
         (terminal, LinkQuery { cwd: self.cwd.clone(), paths })
     }
 
-    /// WSL filesystem checks spawn processes; render only collects candidates and
+    /// The machine to look for this terminal's paths on, when it is not this computer.
+    fn link_machine(&self) -> Option<(Arc<Core>, String)> {
+        let (machine, _) = self.address.split_once('/')?;
+        Some((self.grid.borrow().core.clone(), machine.to_owned()))
+    }
+
+    /// WSL and remote filesystem checks take a process or a trip; render only collects candidates and
     /// reads a view-local result. Clicks reuse it when the query matches.
     fn link_at(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<(LinkTarget, vt::Spans)> {
-        let remote = self.address.contains('/');
-        if remote || crate::wsl::active().is_none() {
+        if !self.address.contains('/') && crate::wsl::active().is_none() {
             return self.native_link_at(pos);
         }
         let (terminal, query) = self.link_query(pos);
@@ -1514,11 +1526,11 @@ impl TerminalView {
         if self.link_resolver.is_none() {
             let generation = self.link_generation.clone();
             let ticket = generation.load(Ordering::Relaxed);
-            let requested = query.clone();
+            let (requested, on) = (query.clone(), self.link_machine());
             self.link_resolver = Some(cx.spawn(async move |this, cx| {
                 let completed = requested.clone();
                 let resolved = cx.background_executor().spawn(async move {
-                    requested.resolve(|| generation.load(Ordering::Relaxed) == ticket)
+                    requested.resolve(on, || generation.load(Ordering::Relaxed) == ticket)
                 }).await;
                 let _ = this.update(cx, |this, cx| {
                     this.link_resolver = None;
@@ -1537,8 +1549,7 @@ impl TerminalView {
     }
 
     fn click_link(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) -> bool {
-        let remote = self.address.contains('/');
-        if remote || crate::wsl::active().is_none() {
+        if !self.address.contains('/') && crate::wsl::active().is_none() {
             if let Some((target, _)) = self.native_link_at(pos) {
                 Self::open_link(target, cx);
                 return true;
@@ -1563,9 +1574,10 @@ impl TerminalView {
             }
             return false;
         }
+        let on = self.link_machine();
         self.link_click_resolver = Some(cx.spawn(async move |this, cx| {
             let requested = query.clone();
-            let resolved = cx.background_executor().spawn(async move { requested.resolve(|| true) }).await;
+            let resolved = cx.background_executor().spawn(async move { requested.resolve(on, || true) }).await;
             let _ = this.update(cx, |this, cx| {
                 let (current_terminal, current) = this.link_query(pos);
                 this.link_click_resolver = None;
@@ -1581,7 +1593,7 @@ impl TerminalView {
 
     fn open_link(target: LinkTarget, cx: &mut Context<Self>) {
         match target {
-            LinkTarget::External(click) if !click.handlers.is_empty() => cx.emit(TerminalEvent::Link(click)),
+            LinkTarget::External(click) if !click.handlers.is_empty() || matches!(click.native, Some(links::Target::Remote { .. })) => cx.emit(TerminalEvent::Link(click)),
             target => {
                 if let Some(address) = follow(target, Arc::new(links::SystemOpener)) {
                     cx.emit(TerminalEvent::Peek(address));
@@ -2016,6 +2028,7 @@ fn link_preview(target: &LinkTarget, longest: usize) -> Option<String> {
     let goes = match &click.native {
         Some(links::Target::Url(url)) => url.clone(),
         Some(links::Target::File(path)) => path.display().to_string(),
+        Some(links::Target::Remote { machine, path, .. }) => format!("{machine}:{path}"),
         None => {
             let link = &click.handlers.first()?.1;
             ["url", "path", "raw"].iter().find_map(|key| link[*key].as_str())?.to_owned()
@@ -3570,18 +3583,28 @@ impl Render for TerminalView {
             // Where the underline starts: right-to-left text shows its columns elsewhere.
             let x = if crate::settings::get().terminal_rtl { g.vt.viewport_row(y).and_then(|row| bidi_row(&row)) } else { None }
                 .and_then(|visual| bidi_visual_runs(&visual.map, x0 as usize, x1 as usize).first().map(|run| run.0)).unwrap_or(x0 as usize);
-            let at = g.origin + point(cell.width * x as f32, cell.height * f32::from(y));
-            // Beside the link, never over it: above, where the pointer doesn't cover it, else below.
-            // It fits in half the window, so there is always room on one side.
-            let (window, gap) = (window.viewport_size(), z(5.0));
-            let widest = (window.width - z(16.0)).min(z(640.0));
-            let (column, line, edges) = (z(7.4), z(17.0), z(12.0));
-            let columns = ((widest - z(20.0)) / column).floor().max(1.0);
-            let lines = ((window.height / 2.0 - cell.height - gap - z(8.0) - edges) / line).floor().max(1.0);
-            let goes = link_preview(link, ((columns * lines) as usize).min(600))?;
-            let height = line * (goes.chars().count() as f32 / columns).ceil() + edges;
-            let above = at.y >= height + gap + z(8.0);
-            Some((goes, widest, if above { Anchor::BottomLeft } else { Anchor::TopLeft }, if above { at - point(px(0.0), gap) } else { at + point(px(0.0), cell.height + gap) }))
+            // Beside all of the link's rows, never over them: above, where the pointer doesn't cover
+            // it, when it fits there. What fits on neither side is cut.
+            let (first, last) = g.link_spans.iter().fold((y, y), |(first, last), span| (first.min(span.0), last.max(span.0)));
+            let (window_size, gap, margin) = (window.viewport_size(), z(5.0), z(8.0));
+            let left = g.origin.x + cell.width * x as f32;
+            let (top, bottom) = (g.origin.y + cell.height * f32::from(first) - gap, g.origin.y + cell.height * f32::from(last + 1) + gap);
+            let (over, under) = (top - margin, window_size.height - bottom - margin);
+            let widest = (window_size.width - margin * 2.0).min(z(640.0));
+            let edges = z(12.0);
+            let run = |len| TextRun { len, font: font(crate::settings::DEFAULT_FONT), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+            let height = |text: &str| {
+                let lines = window.text_system().shape_text(text.to_owned().into(), z(12.0), &[run(text.len())], Some(widest - z(20.0)), None)
+                    .map_or(1, |lines| lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum());
+                z(17.0) * lines as f32 + edges
+            };
+            let mut longest = 600;
+            let mut goes = link_preview(link, longest)?;
+            while longest > 8 && height(&goes) > over.max(under) {
+                longest = longest * 3 / 4;
+                goes = link_preview(link, longest)?;
+            }
+            Some(if height(&goes) <= over { (goes, widest, Anchor::BottomLeft, point(left, top)) } else { (goes, widest, Anchor::TopLeft, point(left, bottom)) })
         });
         let grid = self.grid.clone();
         let grid_paint = self.grid.clone();
@@ -3772,6 +3795,13 @@ impl Render for TerminalView {
                                         }
                                     }
                                 });
+                            }
+                        });
+                        // Out of the window from inside the terminal: no move says so.
+                        let view = selection_view.clone();
+                        window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = view.update(cx, |this, cx| this.pointer_left(cx));
                             }
                         });
                         window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
@@ -4165,7 +4195,7 @@ mod tests {
             let pos = point(px(9.0 * 6.0 + 1.0), px(1.0));
             let (pending, query) = view.link_query(pos);
             assert!(pending.is_none(), "unverified candidates are not yet actionable");
-            let resolved = query.resolve(|| true);
+            let resolved = query.resolve(None, || true);
             let Some((LinkTarget::External(missing), _)) = view.link_at_with(pos, |path| resolved.get(&path).cloned()) else {
                 panic!("missing link handler after resolution");
             };
@@ -4200,7 +4230,7 @@ mod tests {
                 assert_eq!(url.native, Some(links::Target::Url("https://example.test/aaaabbbb!".into())), "{col},{row}");
                 let (pending, query) = view.link_query(pos);
                 assert!(pending.is_none());
-                let resolved = query.resolve(|| true);
+                let resolved = query.resolve(None, || true);
                 assert_eq!(view.link_at_with(pos, |path| resolved.get(&path).cloned()), Some((LinkTarget::External(url), spans)));
             }
         });
@@ -5152,7 +5182,7 @@ mod tests {
         let first = LinkQuery { cwd: Some("/first".into()), paths: vec![links::Candidate::Path("src/main.rs".into())] };
         let second = LinkQuery { cwd: Some("/second".into()), paths: first.paths.clone() };
         let mut cache = LinkCache::default();
-        assert!(first.resolve(|| false).is_empty(), "a stale hover must not start filesystem checks");
+        assert!(first.resolve(None, || false).is_empty(), "a stale hover must not start filesystem checks");
         assert!(cache.request(Some(first.clone())));
         assert!(cache.resolved.is_none());
         assert!(cache.request(Some(second.clone())));

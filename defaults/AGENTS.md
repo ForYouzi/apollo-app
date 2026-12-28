@@ -385,7 +385,9 @@ Properties any node can have:
   layout before changing this field. Other menus are unchanged.
 - Root only: `"link_handlers": ["my-browser", "my-viewer"]` chooses which mods
   handle Ctrl-clicks (Cmd-clicks on macOS) in terminals, in order. Holding the
-  key over a link underlines it and shows its address or path (cut after 600 characters). Clone a
+  key over a link underlines it and shows its address or path (cut after 600 characters). In a terminal
+  on another machine, a path is looked up there, shows as `devbox:/home/me/proj`, and
+  opens as a new tab in its folder there unless a handler takes it. Clone a
   shipped layout before adding link handlers.
 - Root only: `"toast": "my-toast"` chooses the mod that shows notifications
   in In-app mode, including Apollo's own alerts and every `notify()` call.

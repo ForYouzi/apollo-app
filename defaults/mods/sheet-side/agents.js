@@ -72,7 +72,7 @@ function appIcon(program, size, t) {
     : image(program.icon).size(size).flex_none();
 }
 
-// Where you are: a tint of the accent, and a bar in the space's own color. Folded, the bar stands at the window's edge.
+// Every card has a bar in its space's color; where you are, it is full, on a tint of the accent. Folded, the bar stands at the window's edge.
 export const here = t => tint(t.accent, "24") ?? t.selected;
 // A color, see-through. A theme's own can have an alpha already; null for a form this can't change.
 export function tint(color, alpha) { const rgb = /^#[0-9a-f]{6}/i.exec(color)?.[0]; return rgb ? rgb + alpha : null; }
@@ -239,7 +239,7 @@ export class AgentList {
     return h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
       .bg(a.focused ? here(t) : t.raised)
       .when(!a.focused, el => el.hover(s => s.bg(t.hover))).cursor_pointer()
-      .when(a.focused, el => el.child(bar(spaceColor(t, a), true)))
+      .child(bar(spaceColor(t, a), Boolean(a.focused)))
       .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
@@ -353,7 +353,7 @@ export class AgentList {
       return h_flex().relative().h(42).flex_none().items_center().justify_center()
         .when(Boolean(a.focused), el => el.child(foldedBar(spaceColor(t, a))))
         .child(h_flex().id(`agent-${a.address}`).relative().size(34).rounded(9).items_center().justify_center().cursor_pointer()
-          .bg(a.focused ? here(t) : t.raised).hover(s => s.bg(t.hover))
+          .bg(a.focused ? here(t) : tint(spaceColor(t, a), "38") ?? t.raised).hover(s => s.bg(t.hover))
           .tooltip([name, a.space_name, away ? was[a.status] : sections[state], agoOf(away)].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
           .child(div().when(Boolean(away) || (state === "idle" && !a.focused), el => el.opacity(away ? 0.4 : 0.55))
             .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))
