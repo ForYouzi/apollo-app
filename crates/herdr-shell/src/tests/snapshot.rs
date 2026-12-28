@@ -681,6 +681,34 @@ fn a_render_cut_off_once_is_tried_again_without_a_word(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn an_error_that_only_says_interrupted_shows_at_once(cx: &mut TestAppContext) {
+    let source = SLOW_AT_TIMES.replace("SLOW)", "99)").replace("while (true) {}", "throw new Error(\"interrupted\")");
+    let (_runtime, mut context, view) = script_view(cx, &source);
+    render_once(&mut context, &view);
+    view.update(&mut context, |view, _| view.invalidate());
+    render_once(&mut context, &view);
+    assert!(view.read_with(&context, |view, _| view.build_error().is_some()));
+}
+
+/// Changes of its own while it is slow must not leave tries behind for after it gave up.
+#[gpui::test]
+fn a_busy_view_that_is_cut_off_is_not_tried_again_after_it_gave_up(cx: &mut TestAppContext) {
+    let (runtime, mut context, view) = script_view(cx, &SLOW_AT_TIMES.replace("SLOW)", "99)"));
+    render_once(&mut context, &view);
+    for _ in 0..4 {
+        view.update(&mut context, |view, _| view.invalidate());
+        render_once(&mut context, &view);
+    }
+    assert!(view.read_with(&context, |view, _| view.build_error().is_some()));
+    for _ in 0..4 {
+        context.executor().advance_clock(std::time::Duration::from_secs(1));
+        context.run_until_parked();
+        render_once(&mut context, &view);
+    }
+    assert_eq!(runtime.metrics().read().script_renders(), 5, "no try was left waiting");
+}
+
+#[gpui::test]
 fn a_render_that_is_always_cut_off_says_so(cx: &mut TestAppContext) {
     let (runtime, mut context, view) = script_view(cx, &SLOW_AT_TIMES.replace("SLOW)", "99)"));
     render_once(&mut context, &view);
