@@ -68,6 +68,9 @@ pub struct ScriptView {
     /// every frame: a broken render is exactly as frame-coupled as a working one
     /// if the failure re-triggers the build.
     error: Option<String>,
+    /// Builds in a row that were cut off for taking too long. The first few are tried again with
+    /// the last version still up: one slow frame is no reason to tell the reader anything.
+    cut_off: u8,
     /// Whose authority this view's script runs under.
     ///
     /// Captured when the view is constructed rather than read when it is used:
@@ -77,6 +80,9 @@ pub struct ScriptView {
     ownership: ViewOwnership,
     runtime: Rc<ShellRuntime>,
 }
+
+const CUT_OFF_QUIETLY: u8 = 3;
+const CUT_OFF_PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Which cleanup boundary this view owns.
 #[derive(Clone, Copy)]
@@ -126,6 +132,7 @@ impl ScriptView {
             policy,
             theme: None,
             error: None,
+            cut_off: 0,
             ownership,
             runtime,
         }
@@ -259,8 +266,22 @@ impl ScriptView {
                 // before last: dropping it releases its callbacks.
                 self.previous = self.current.replace(snapshot);
                 self.error = None;
+                self.cut_off = 0;
             }
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => {
+                let message = error.to_string();
+                if message.lines().next() == Some("interrupted") && self.current.is_some() && self.cut_off < CUT_OFF_QUIETLY {
+                    self.cut_off += 1;
+                    tracing::debug!(tries = self.cut_off, "a view took too long to build; trying again");
+                    cx.spawn(async move |view, cx| {
+                        cx.background_executor().timer(CUT_OFF_PAUSE).await;
+                        let _ = view.update(cx, |view: &mut Self, cx| if view.cut_off > 0 && !view.retired { view.refresh(cx) });
+                    })
+                    .detach();
+                } else {
+                    self.error = Some(message);
+                }
+            }
         }
     }
 }

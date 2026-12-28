@@ -27,7 +27,7 @@
 - **Spaces, tabs and panes.** Keep each project in its own space, and split terminals side by side.
 - **See which agent needs you.** Agents show as working, blocked or done, across every space.
 - **Terminals outlive the window.** [herdr-core](https://github.com/herdrdev/herdr-core) runs them; close the window and come back later, even over SSH.
-- **Clickable everything.** Ctrl-click (Cmd-click on macOS) to open a URL or reveal a file in its folder, even when a program wraps the link.
+- **Clickable everything.** Hold Ctrl (Cmd on macOS) over a link to see where it goes; click to open the URL or go to the file's folder, even when a program wraps the link.
 - **Make it yours.** Layouts, themes and JavaScript mods change the whole window, not just its colors.
 
 ## A closer look
@@ -48,6 +48,10 @@
   <tr>
     <td width="50%"><a href="assets/screenshots/remote.png"><img src="assets/screenshots/remote.png" alt="A sidebar with a box for this computer and one for devbox, each with its spaces and agents, beside two terminals whose headers start with devbox and api" width="100%"/></a><br/><sub><b>Other machines</b> — each has a box with its own spaces and agents, and a pane says where it runs.</sub></td>
     <td width="50%"><a href="assets/screenshots/remote-away.png"><img src="assets/screenshots/remote-away.png" alt="The same window with the connection lost: the devbox box is red and says away 2m, its agents say what they were doing, and a note over the dimmed terminals says Apollo keeps trying" width="100%"/></a><br/><sub><b>Connection lost</b> — see what was going on there, while Apollo keeps trying.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="assets/screenshots/setup.png"><img src="assets/screenshots/setup.png" alt="Add a machine: build-box is connected, herdr-core isn't there yet, and a button installs it and adds the machine" width="100%"/></a><br/><sub><b>A new machine</b> — sign in and install what it needs, without a terminal.</sub></td>
+    <td width="50%"><a href="assets/screenshots/link.png"><img src="assets/screenshots/link.png" alt="An underlined file name in a terminal on devbox, with a small box over it that shows its full path there" width="100%"/></a><br/><sub><b>Links</b> — see where one goes before you click, also on other machines.</sub></td>
   </tr>
 </table>
 

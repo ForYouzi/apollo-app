@@ -115,7 +115,7 @@ Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢
 
 按住 Cmd 点击（macOS）或 Ctrl 点击（Windows 和 Linux）网址即可打开它；点击文件路径则会在它所在的文件夹（Finder 或资源管理器）中选中该文件，而不是打开它。
 按住该键但不点击时，链接会带下划线，旁边的小框显示完整的网址或路径。过长的内容会在末尾截断。
-在其他机器的终端中，小框以机器名开头，例如 `devbox:/home/mike/proj`。在那里点击路径，会在那台机器上该路径所在的文件夹中打开一个新标签页。这需要那台机器有 Unix shell。
+在其他机器的终端中，小框以机器名开头，例如 `devbox:/home/sam/proj`。在那里点击路径，会在那台机器上该路径所在的文件夹中打开一个新标签页。这需要那台机器有 Unix shell。
 
 识别链接的方式与 [SonicTerm](https://github.com/D0n9X1n/SonicTerm) 相同：
 
@@ -134,7 +134,7 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 ## 其他机器
 
 在 **Settings → Machines** 或侧边栏的 Add machine 操作中添加 SSH 机器。
-从 SSH 配置中选择一台主机，或输入 SSH 连接它的方式，例如 `mike@japan` 或 `ssh -p 2222 mike@japan`。
+从 SSH 配置中选择一台主机，或输入 SSH 连接它的方式，例如 `sam@lisbon` 或 `ssh -p 2222 sam@lisbon`。
 
 随后 Apollo 会连接，并说明还需要什么：
 

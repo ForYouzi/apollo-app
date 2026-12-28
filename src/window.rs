@@ -9902,17 +9902,17 @@ export default class extends View {
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
         view.update_in(cx, |this, window, cx| {
             let listed = |name: &str, id: &str| Some(json!({"machines":[{"id":id,"name":name,"state":"connected"}]}));
-            this.documents_updated(listed("japan", "c1"), Vec::new(), window, cx);
+            this.documents_updated(listed("lisbon", "c1"), Vec::new(), window, cx);
             this.model.add_space("s", "local", "", crate::model::Tab::new("t", "", "p", "t1"));
-            this.model.add_space("japan/s", "work", "", crate::model::Tab::new("japan/t", "", "japan/p", "japan/t1"));
-            this.model.space_mut("japan/s").unwrap().machine = Some("japan".into());
-            this.documents.get_mut("japan").unwrap().available = true;
+            this.model.add_space("lisbon/s", "work", "", crate::model::Tab::new("lisbon/t", "", "lisbon/p", "lisbon/t1"));
+            this.model.space_mut("lisbon/s").unwrap().machine = Some("lisbon".into());
+            this.documents.get_mut("lisbon").unwrap().available = true;
 
             assert!(this.documents_updated(listed("devbox", "c1"), Vec::new(), window, cx));
             assert_eq!(this.model.active.as_deref(), Some("devbox/s"), "the person stays where they were");
             assert_eq!(this.model.address_of("devbox/p").as_deref(), Some("devbox/t1"));
             assert!(this.require_document(Some("devbox")).is_ok(), "it is not read from nothing again");
-            assert!(!this.documents.contains_key("japan"));
+            assert!(!this.documents.contains_key("lisbon"));
 
             // Another machine in its place is not a rename, and neither is the first one's return.
             this.documents_updated(listed("devbox", "c2"), Vec::new(), window, cx);
@@ -10087,8 +10087,8 @@ export default class extends View {
             Some(Ok(if request["method"] == "terminal.run" { { tabs += 1; json!({"address": format!("devbox/t{tabs}")}) } } else if argv.get(2).is_some_and(|s| s == crate::links::remote::PROBE) {
                 // Only these are there. Nothing of the kind is on this computer.
                 let said: String = argv[5..].iter().map(|text| match text.as_str() {
-                    "~/no-such-proj" => "d /home/mike/no-such-proj\n",
-                    "src/no-such-main.rs" => "f /home/mike/no-such-proj/src/no-such-main.rs\n",
+                    "~/no-such-proj" => "d /home/sam/no-such-proj\n",
+                    "src/no-such-main.rs" => "f /home/sam/no-such-proj/src/no-such-main.rs\n",
                     _ => "n\n",
                 }).collect();
                 json!({"code":0, "stdout": base64::engine::general_purpose::STANDARD.encode(said)})
@@ -10102,7 +10102,7 @@ export default class extends View {
             this.sync(window, cx);
             let term = this.terms["devbox/p"].view.clone();
             term.update(cx, |t, cx| {
-                t.cwd = Some("/home/mike/no-such-proj".into());
+                t.cwd = Some("/home/sam/no-such-proj".into());
                 t.ingest_test_output(b"\x1b[4;1Hin ~/no-such-proj see src/no-such-main.rs:7 or https://example.com/a or gone/file.rs", cx);
             });
             term
@@ -10110,7 +10110,7 @@ export default class extends View {
         fn draw(cx: &mut VisualTestContext) { cx.run_until_parked(); cx.update(|window, cx| window.draw(cx).clear(cx)); }
         draw(cx);
         let cmd = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
-        for (col, goes) in [(6, Some("devbox:/home/mike/no-such-proj")), (28, Some("devbox:/home/mike/no-such-proj/src/no-such-main.rs")), (55, Some("https://example.com/a")), (80, None)] {
+        for (col, goes) in [(6, Some("devbox:/home/sam/no-such-proj")), (28, Some("devbox:/home/sam/no-such-proj/src/no-such-main.rs")), (55, Some("https://example.com/a")), (80, None)] {
             let at = term.read_with(cx, |t, _| t.test_link(col, 3).0);
             cx.simulate_mouse_move(at, None, cmd);
             draw(cx);
@@ -10119,7 +10119,7 @@ export default class extends View {
             assert_eq!(cx.debug_bounds("link-preview").is_some(), goes.is_some());
         }
         requests.try_iter().for_each(drop);
-        for (col, folder) in [(28, "/home/mike/no-such-proj/src"), (6, "/home/mike/no-such-proj")] {
+        for (col, folder) in [(28, "/home/sam/no-such-proj/src"), (6, "/home/sam/no-such-proj")] {
             view.update_in(cx, |this, window, cx| { this.model.select_tab("devbox/t"); this.sync(window, cx); });
             draw(cx);
             let at = term.read_with(cx, |t, _| t.test_link(col, 3).0);
@@ -10143,13 +10143,13 @@ export default class extends View {
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
         let listed = |name: &str| Some(json!({"machines":[{"id":"c1","name":name,"state":"connected"}]}));
         view.update_in(cx, |this, window, cx| {
-            this.documents_updated(listed("japan"), Vec::new(), window, cx);
-            this.model.add_space("japan/s", "work", "", crate::model::Tab::new("japan/t", "", "japan/p", "japan/t1"));
-            this.model.space_mut("japan/s").unwrap().machine = Some("japan".into());
-            let slot = this.documents.get_mut("japan").unwrap();
+            this.documents_updated(listed("lisbon"), Vec::new(), window, cx);
+            this.model.add_space("lisbon/s", "work", "", crate::model::Tab::new("lisbon/t", "", "lisbon/p", "lisbon/t1"));
+            this.model.space_mut("lisbon/s").unwrap().machine = Some("lisbon".into());
+            let slot = this.documents.get_mut("lisbon").unwrap();
             (slot.available, slot.version, this.documents_watching) = (true, 3, true);
             this.flush_documents(false, window, cx);
-            assert!(this.documents["japan"].pending.is_some());
+            assert!(this.documents["lisbon"].pending.is_some());
             this.documents_updated(listed("devbox"), Vec::new(), window, cx);
             assert!(this.documents["devbox"].pending.is_some(), "its answer is still waited for");
         });

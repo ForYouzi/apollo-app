@@ -115,7 +115,7 @@ Committing is off while files have conflicts or a merge or rebase is not finishe
 
 Cmd+click (macOS) or Ctrl+click (Windows and Linux) a URL to open it, or a file path to show the file selected in its folder (Finder or Explorer) instead of opening it.
 Hold the key without clicking to see the link underlined, with its full address or path in a small box beside it. A very long one is cut at the end.
-In a terminal on another machine, the box starts with the machine, such as `devbox:/home/mike/proj`. Click a path there to open a new tab in its folder on that machine. This needs a Unix shell there.
+In a terminal on another machine, the box starts with the machine, such as `devbox:/home/sam/proj`. Click a path there to open a new tab in its folder on that machine. This needs a Unix shell there.
 
 Links are found the way [SonicTerm](https://github.com/D0n9X1n/SonicTerm) finds them:
 
@@ -134,7 +134,7 @@ Linux and Windows keep Ctrl+A for the shell; bind `terminal.select_all` in `keys
 ## Other machines
 
 Add an SSH machine from **Settings → Machines** or the sidebar's Add machine action.
-Pick a host from your SSH config or type how SSH reaches it, such as `mike@japan` or `ssh -p 2222 mike@japan`.
+Pick a host from your SSH config or type how SSH reaches it, such as `sam@lisbon` or `ssh -p 2222 sam@lisbon`.
 
 Apollo then connects and says what it needs:
 
