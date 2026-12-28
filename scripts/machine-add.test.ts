@@ -28,7 +28,7 @@ function setup() {
     async close() { this.setup.cancelled = true; }
   }
   const values = {
-    View: class {}, div() {}, svg() {}, v_flex() {}, h_flex() {}, Scrollbar: {}, iconButton() {}, quietButton() {}, HerdAdd: class {}, Setup, SetupBox, address,
+    View: class {}, div() {}, svg() {}, v_flex() {}, h_flex() {}, Scrollbar: {}, iconButton() {}, quietButton() {}, HerdAdd: class {}, Setup, SetupBox, address, RenameMachine: class {},
     InputState: { new: () => ({ on() {}, focus() {}, set_value() {} }) }, Input: {}, settings: () => ({ zoom: 1 }), terminals: () => live,
     home: () => "/home/test", readTextFile: async () => null, shared: () => false,
     theme() {}, props: () => ({ tab: "ssh", overlay: "add" }), closeOverlay: (id: string) => closed.push(id), run() {},
@@ -345,4 +345,38 @@ test("Escape from the Settings hand-off cancels the invite and returns to Your h
   await screen.settled();
   expect(screen.closed).toEqual(["add"]);
   expect(screen.returned).toEqual([["app.settings", { section: "machines" }]]);
+});
+
+test("Rename opens on the name alone, and says why one is not taken", async () => {
+  const calls: string[][] = [], events: Record<string, (e: any, cx: any) => void> = {};
+  let typed = "japan", answer: any = { code: 0, stdout: "{}" }, focused = 0, closed = 0;
+  const src = (await readFile(new URL("../defaults/mods/machine-add/rename.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
+  const inputs = { InputState: { new: () => ({ on(e: string, fn: any) { events[e] = fn; }, value: () => typed, set_selected_range() {}, focus() { focused++; } }) },
+    hc: async (args: string[]) => { calls.push(args); return answer; } };
+  const RenameMachine = new Function(...Object.keys(inputs), `${src}; return RenameMachine;`)(...Object.values(inputs));
+  const tasks: Promise<unknown>[] = [], cx: any = { notify() {}, spawn(fn: any) { tasks.push(fn(cx)); } };
+  const view = new RenameMachine("japan", "mike@japan", () => closed++);
+  const type = (text: string) => { typed = text; events.change!({}, cx); };
+  expect(focused).toBe(1);
+  // The same name: nothing to do. An empty one: nothing happens.
+  events.submit!({}, cx);
+  expect([calls.length, closed]).toEqual([0, 1]);
+  type("  ");
+  view.save(cx);
+  expect([calls.length, closed]).toEqual([0, 1]);
+  answer = { code: 1, stderr: JSON.stringify({ error: { kind: "name_taken", message: "x" } }) };
+  type("Dev Box");
+  view.save(cx);
+  view.save(cx); // While it saves, once is enough.
+  await Promise.all(tasks);
+  expect(calls).toEqual([["machine", "rename", "--json", "--", "japan", "dev-box"]]);
+  expect(view.problem).toBe("Another machine is already called dev-box.");
+  expect(closed).toBe(1);
+  type("devbox");
+  expect(view.problem).toBeNull();
+  answer = { code: 0, stdout: "{}" };
+  view.save(cx);
+  await Promise.all(tasks);
+  expect(calls.at(-1)).toEqual(["machine", "rename", "--json", "--", "japan", "devbox"]);
+  expect(closed).toBe(2);
 });

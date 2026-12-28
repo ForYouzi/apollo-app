@@ -142,6 +142,7 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 - **其他问题。** 点击 **Answer in the terminal**，在终端里回答。
 
 以后 SSH 需要你重新登录时，点击该机器旁边的 **Sign in**。
+机器默认以主机名命名。要改名，请在 **Settings → Machines** 中点击它旁边的 **Rename**。它的终端会继续运行，之后的命令使用新名称。
 在没有 WSL 的 Windows 上，Apollo 不能询问密码，也不能信任新机器。框中会说明该怎么做。
 
 该机器上的空间在那台机器上运行终端，而不是在你的电脑上。

@@ -868,7 +868,9 @@ test("Add a machine closes Settings before opening the settings hand-off", () =>
         props: { from: "settings", tab: "invite", herdSsh: { name: "lab" } },
       })],
     ]);
-    view.openMachineAdd("ssh", undefined, "lab");
+    view.openMachineAdd("ssh", undefined, { login: "lab" });
     expect(overlayChanges.at(-1)).toEqual(["open", expect.objectContaining({ mod: "machine-add", props: { from: "settings", tab: "ssh", login: "lab" } })]);
+    view.openMachineAdd("ssh", undefined, { rename: "lab", target: "can@lab" });
+    expect(overlayChanges.at(-1)).toEqual(["open", expect.objectContaining({ width: 460, props: { from: "settings", tab: "ssh", rename: "lab", target: "can@lab" } })]);
   } finally { Object.assign(globalThis, { window: previous }); }
 });

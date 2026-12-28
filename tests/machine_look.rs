@@ -297,6 +297,19 @@ mod look {
             assert_eq!(fake.borrow().sent, ["yes", "wrong", "hunter", "n"], "hc's own offer is declined and asked in our words");
         }
 
+        // From Settings, Machines: another name for a machine.
+        for light in [false, true] {
+            let (mut panel, _, calls) = open(Fake { added: true, ..Fake::default() }, light, (560., 420.), json!({"rename":"japan","target":"mike@japan","overlay":"add","from":"settings"}));
+            panel.picture(if light { "rename-light" } else { "rename" });
+            panel.keys("D e v space b o x");
+            assert!(panel.tree().contains("Saved as dev-box."), "typing replaces the old name: {}", panel.tree());
+            panel.picture(if light { "rename-typed-light" } else { "rename-typed" });
+            panel.keys("enter");
+            panel.settle(4);
+            assert_eq!(calls.borrow()[0][0], "closeOverlay");
+            assert_eq!(calls.borrow()[1], json!(["run", "app.settings", {"section":"machines"}]), "back to the list of machines");
+        }
+
         // Narrow, and what goes wrong.
         let (mut panel, _, calls) = open(Fake::default(), false, (460., 620.), ssh_tab());
         panel.keys("m i k e @ j a p a n enter");

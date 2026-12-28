@@ -5,6 +5,7 @@ import { hc, exec, home, readTextFile, settings, shared, terminals, theme, props
 import { HerdAdd } from "./herd.js";
 import { SetupBox, iconButton, quietButton } from "./box.js";
 import { address, shellArg } from "./questions.js";
+import { RenameMachine } from "./rename.js";
 import { Setup } from "./setup.js";
 
 const I = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -136,6 +137,10 @@ export default class MachineAdd extends View {
     this.macs = {}; // target -> { name, core } for an added Mac
     this.opened = {};
     this.handle = cx.focus_handle();
+    if (options?.rename) {
+      this.rename = new RenameMachine(options.rename, options.target, (cx) => this.dismiss(cx));
+      return;
+    }
     this.handle.focus();
     if (options?.login) this.open(options.login, true, cx);
     else if (this.tab === "herd") this.herd = new HerdAdd(this, options, cx);
@@ -490,6 +495,10 @@ export default class MachineAdd extends View {
     const t = { ...colors, ...surfaces(colors) };
     if (props()?.part) return this.terminalBar(t);
     if (this.box) return this.setup(t);
+    if (this.rename) return v_flex().id("machine-add").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { this.dismiss(cx); cx.stop_propagation(); } })
+      .on_action("overlay.close", (_e, cx) => { this.dismiss(cx); cx.stop_propagation(); })
+      .w_full().min_h(0).p(16).bg(t.canvas).text_color(t.foreground).child(this.rename.render(t));
     const title = this.tab === "ssh" ? "Add a machine" : this.herd?.title ?? "Add a machine";
     return v_flex().id("machine-add").track_focus(this.handle)
       .on_key_down((e, cx) => this.key(e, cx))

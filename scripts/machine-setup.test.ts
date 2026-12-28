@@ -404,7 +404,11 @@ test("a terminal taken over in another dialog is left alone by this one", async 
   await asking.start();
   [screen, echo] = ["mike@other's password:", false];
   await look(asking);
-  answers = (cmd, args) => args[0] === "get" ? json({ state: "live", labels: { "apollo.by-hand": "1" } }) : usual(cmd, args);
+  let taken = false; // By the time ssh is seen waiting, someone opened the terminal.
+  answers = (cmd, args) => {
+    if (cmd === "sh") taken = true;
+    return args[0] === "get" ? json({ state: "live", labels: taken ? { "apollo.by-hand": "1" } : {} }) : usual(cmd, args);
+  };
   await asking.answer("hunter2");
   expect(sent).toEqual([]);
   // Whose it is cannot be told: nothing goes out, and the terminal does not open.

@@ -142,6 +142,7 @@ Apollo then connects and says what it needs:
 - **Another question.** Click **Answer in the terminal** and answer it there.
 
 When SSH wants you to sign in again later, click **Sign in** beside the machine.
+A machine is called after its host. To change that, click **Rename** beside it in **Settings → Machines**. Its terminals keep running, and commands use the new name from then on.
 On Windows without WSL, Apollo cannot ask for a password or trust a new machine. The box says what to do instead.
 
 Spaces on that machine run their terminals there, not on your computer.

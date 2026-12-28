@@ -3332,6 +3332,12 @@ impl Window {
         self.scene_animation_interval.get()
     }
 
+    /// HERDR: How many places in the drawing order the most recently rendered frame looked for.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_places(&self) -> usize {
+        self.rendered_frame.scene.places()
+    }
+
     /// Returns the quads in the most recently rendered frame's scene, so tests can assert on
     /// painted output without rasterizing the frame. Quad bounds are in scaled pixels and are
     /// not clipped; each quad carries the content mask it will be clipped to when drawn. Quads

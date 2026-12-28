@@ -977,7 +977,10 @@ The main ones:
   after the administrator enables lingering. Older cores show no warning.
   A machine that needs a login shows Sign in in Settings > Machines, its sidebar group,
   the welcome screen and the failed New space toast; it opens the same dialog
-  (`openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: name } })`). If a remote machine was rebuilt
+  (`openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: name } })`).
+  A machine is called after its host. Rename in Settings > Machines opens the same dialog with
+  `props: { rename: name, target }`; the name takes small letters, digits, `-`, `_` and `.`, spaces
+  become `-`. Its spaces stay where they are, and addresses start with the new name (`devbox/t7`). If a remote machine was rebuilt
   or replaced and a different core answers there, its sidebar offers Connect:
   explicitly forget the old identity and pair again with the same name and target.
   Other unreachable machines don't offer this.

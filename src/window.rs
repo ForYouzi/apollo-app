@@ -602,6 +602,8 @@ pub struct AppWindow {
     pending_terminals: std::collections::BTreeMap<String, PendingTerminalChange>,
     /// Each machine owns a document; the empty key is this core.
     documents: std::collections::BTreeMap<String, crate::mirror_sync::Slot>,
+    /// What each machine is called, by its core's id: a new name for the same id is a rename.
+    machine_names: HashMap<String, String>,
     initial_view: Option<crate::mirror::View>,
     pointer: Point<Pixels>,
     /// Where a press on a `window_drag` node started, until it moves the window.
@@ -733,6 +735,7 @@ impl AppWindow {
                 local.connection(true, None, None);
                 [(String::new(), local)].into()
             },
+            machine_names: HashMap::new(),
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
             pointer: Point::default(),
             drag_from: None,
@@ -2515,6 +2518,17 @@ impl AppWindow {
             // Temporary machines are agents' short-lived sandboxes: the app leaves them out.
             let kept = || machines["machines"].as_array().into_iter().flatten().filter(|m| m["temporary"] != true);
             let states = kept().filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
+            for machine in kept() {
+                let (Some(id), Some(name)) = (machine["id"].as_str(), machine["name"].as_str()) else { continue };
+                let Some(old) = self.machine_names.insert(id.to_owned(), name.to_owned()).filter(|old| old != name) else { continue };
+                if states.contains_key(old.as_str()) || self.documents.contains_key(name) { continue; }
+                let Some(mut slot) = self.documents.remove(&old) else { continue };
+                // What is on its way still says the old name: read again instead.
+                (slot.pending, slot.dirty) = (None, true);
+                self.documents.insert(name.to_owned(), slot);
+                crate::mirror::View::rename_machine(&mut self.model, &old, name);
+                changed = true;
+            }
             for machine in kept() {
                 let Some(name) = machine["name"].as_str() else { continue };
                 let state = machine["state"].as_str().unwrap_or("unavailable");
@@ -9495,6 +9509,36 @@ export default class extends View {
                 this.documents_updated(Some(json!({"machines":[{"name":"devbox","state":state,"since_ms":1}]})), Vec::new(), window, cx);
                 assert_eq!((this.away_notice("t1").is_some(), this.away_notice("devbox/t1").is_some()), (false, noted), "{state}");
             }
+        });
+    }
+
+    #[test]
+    fn renaming_a_machine_keeps_its_spaces_on_screen() {
+        in_own_process("machine_rename_keeps_spaces");
+    }
+
+    #[gpui::test]
+    fn machine_rename_keeps_spaces(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("machine_rename_keeps_spaces") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            let listed = |name: &str, id: &str| Some(json!({"machines":[{"id":id,"name":name,"state":"connected"}]}));
+            this.documents_updated(listed("japan", "c1"), Vec::new(), window, cx);
+            this.model.add_space("s", "local", "", crate::model::Tab::new("t", "", "p", "t1"));
+            this.model.add_space("japan/s", "work", "", crate::model::Tab::new("japan/t", "", "japan/p", "japan/t1"));
+            this.model.space_mut("japan/s").unwrap().machine = Some("japan".into());
+            this.documents.get_mut("japan").unwrap().available = true;
+
+            assert!(this.documents_updated(listed("devbox", "c1"), Vec::new(), window, cx));
+            assert_eq!(this.model.active.as_deref(), Some("devbox/s"), "the person stays where they were");
+            assert_eq!(this.model.address_of("devbox/p").as_deref(), Some("devbox/t1"));
+            assert!(this.require_document(Some("devbox")).is_ok(), "it is not read from nothing again");
+            assert!(!this.documents.contains_key("japan"));
+
+            // Another machine in its place is not a rename.
+            this.documents_updated(listed("tokyo", "c2"), Vec::new(), window, cx);
+            assert_eq!(this.model.spaces.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["s"]);
         });
     }
 
