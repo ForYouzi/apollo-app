@@ -205,7 +205,8 @@ function sheetTabs(tabIds: string[], hidden?: string[], facts: Record<string, ob
   const path = { move_to: () => path, line_to: () => path, close: () => path, build() {} };
   const globals = {
     ...values, v_flex: element, theme: () => sheetTheme, checking: () => true,
-    spaces: () => ids.length ? [{ active: true, tabs: ids.map(id => ({ id, named: true, name: id, ...facts[id] })) }] : [],
+    machines: () => [{ name: null, connected: true }, { name: "devbox", connected: true }, { name: "lab", connected: false }],
+    spaces: () => ids.length ? [{ active: true, ...facts.space, tabs: ids.map(id => ({ id, named: true, name: id, ...facts[id] })) }] : [],
     props: () => ({ hidden }), closeOverlay() {},
     run: (_command: string, { id }: { id: string }) => picked.push(id),
     openOverlay: ({ props }: { props: { hidden: string[] } }) => overlays.push(props.hidden),
@@ -311,4 +312,10 @@ test("a long overflow menu scrolls to the keyboard selection in both directions"
   for (const key of ["up", "down", "down", "up", "up", "enter"]) press({ key }, sheet.cx);
   expect(sheet.scrolledTo).toEqual([11, 0, 1, 0, 11]);
   expect(sheet.picked).toEqual(["tab-11"]);
+});
+
+test("a tab says how it is going, but not while its machine is away", () => {
+  const spins = (root: Element): number => (root.calls.spin ? 1 : 0) + root.nodes.reduce((sum, child) => sum + (child?.nodes ? spins(child) : 0), 0);
+  const shown = (machine: string | null) => spins(sheetTabs(["a", "b"], undefined, { space: { machine }, b: { status: "working" } }).render());
+  expect([shown(null), shown("devbox"), shown("lab")]).toEqual([1, 1, 0]);
 });

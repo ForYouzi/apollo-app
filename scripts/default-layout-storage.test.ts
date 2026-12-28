@@ -291,8 +291,158 @@ test("the spaces list takes the share of the height its spaces need, and never o
   expect((await settle(500, 3 * 46, () => {}, true)).ran).toEqual([]);
 });
 
+test("the sidebar shows boxes while another machine is known, and only then", async () => {
+  let known: any[] = [], active: string | undefined = "sidebar-lists", checked = false;
+  const ran: any[] = [], page = () => ({ id: "sidebar-body", type: "stack", active, children: [{ id: "sidebar-lists" }, { id: "sidebar-machines" }] });
+  const sidebar = async (part: string, root: () => any, spaces?: any) => {
+    const side = new (await load("sheet-side", "main.js", "SheetSide", {
+      View: class {}, checking: () => checked, machines: () => [{ name: null, layout: "ready" }, ...known], findNode: () => root(),
+      run: (name: string, args: any) => { ran.push([name, args.stack, args.child]); active = args.child; },
+    }))();
+    return Object.assign(side, { part, spaces });
+  };
+  const list = { machinesLoaded: false, machines: [] as any[], reconnecting: {} as any };
+  const top = await sidebar("top", page);
+  let boxes = await sidebar("machines", page, list);
+  // The top is always drawn, the boxes while they are shown.
+  const show = () => { ran.length = 0; for (let i = 0; i < 3; i++) { top.showPage({}); if (active === "sidebar-machines") boxes.showPage({}); } return ran.map(call => call[2]); };
+  expect(show()).toEqual([]); // Only this computer: as it was.
+  known = [{ name: "devbox", layout: "unavailable" }];
+  expect(show()).toEqual(["sidebar-machines"]);
+  // Opened again: the window does not know its machines yet, and the boxes stay rather than flash away.
+  known = [];
+  boxes = await sidebar("machines", page, list);
+  expect(show()).toEqual([]);
+  // Taken out to be connected again, and that failed: its box still has Connect.
+  Object.assign(list, { machinesLoaded: true, reconnecting: { devbox: { error: "refused" } } });
+  expect(show()).toEqual([]);
+  list.reconnecting = {};
+  expect(show()).toEqual(["sidebar-lists"]);
+  // The last one is removed: back at once, whatever hc's last list still says.
+  known = [{ name: "devbox", layout: "ready" }];
+  expect(show()).toEqual(["sidebar-machines"]);
+  list.machines = [{ name: "devbox" }];
+  known = [];
+  expect(show()).toEqual(["sidebar-lists"]);
+  known = [{ name: "devbox", layout: "ready" }];
+  checked = true;
+  expect(show()).toEqual([]); // `herdr-app check` changes nothing.
+  // A layout of the person's own, without the two pages, stays as it is.
+  checked = false;
+  (await sidebar("top", () => null)).showPage({});
+  expect(ran).toEqual([]);
+});
+
+test("both pages of the sidebar work on one record of the machines to connect again", async () => {
+  const old = '{"devbox":{"error":"refused","busy":true},"lab":{"error":"refused","removed":true}}', store: Record<string, any> = {};
+  let host: any[] = [{ name: null, connected: true }], live = "lists", listed = true, answer: ((r: any) => void) | null = null;
+  const asked: string[] = [], local = new Map([["machines.reconnecting", old], ["machines.folded", '["lab"]']]);
+  const page = async (name: string) => {
+    const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+      spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host,
+      hc: (args: string[]) => {
+        // hc's list, from when devbox was still there and rebuilt.
+        if (args[1] === "ls") return Promise.resolve(listed ? { code: 0, stdout: JSON.stringify({ machines: [{ name: "devbox", state: "unreachable", why: 'a different core answers there ("new")' }] }) } : { code: 1 });
+        asked.push(args.slice(1, 3).join(" "));
+        return new Promise(done => { answer = done; });
+      },
+      shared: (key: string) => structuredClone(store[key] ?? null), setShared: (key: string, value: any) => { store[key] = structuredClone(value); },
+      localStorage: { getItem: (key: string) => local.get(key) ?? null, setItem: (key: string, value: string) => local.set(key, value) },
+    });
+    const cx = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
+    const list = new SpaceList(cx, true, () => live === name);
+    return { list, names: () => list.remotes([]), connect: (machine: string) => list.reconnect({ name: machine, target: machine }, cx), tick: () => { for (const fn of timers) fn(cx); }, done: () => Promise.all(tasks) };
+  };
+  const reply = async (r: any) => { answer!(r); await new Promise(done => setTimeout(done, 1)); };
+  const [lists, boxes] = [await page("lists"), await page("machines")];
+  await new Promise(done => setTimeout(done, 1));
+  expect(lists.list.machines.length).toBe(1);
+  listed = false; // From here on it does not answer.
+  expect([lists.names(), boxes.names()]).toEqual([["devbox", "lab"], ["devbox", "lab"]]); // From before the update.
+
+  // Asked for on one page; the other one, shown meanwhile, knows and does not ask again.
+  lists.connect("lab");
+  live = "machines";
+  boxes.tick();
+  boxes.connect("lab");
+  expect(asked).toEqual(["add lab"]);
+  await reply({ code: 1, stderr: "still refused" });
+  expect(boxes.list.reconnecting.lab.error).toBe("still refused");
+  boxes.connect("lab");
+  expect(asked).toEqual(["add lab", "add lab"]);
+  lists.list.setFold("vps", true); // On the other page, while it is at it.
+  await reply({ code: 0, stdout: "{}" });
+  expect(JSON.parse(local.get("machines.folded")!)).toEqual(["vps"]); // Only its own box opens.
+  expect([boxes.names(), lists.names()]).toEqual([["devbox"], ["devbox"]]);
+
+  // Connect, clicked just as it came back by itself, takes nothing out.
+  host = [...host, { name: "devbox", connected: true }];
+  boxes.connect("devbox");
+  expect(asked.length).toBe(2);
+  boxes.tick();
+  // Both are removed: the page that waited has nothing left to show, from its first draw on.
+  host = [{ name: null, connected: true }];
+  live = "lists";
+  expect([lists.names(), (await page("lists")).names()]).toEqual([[], []]);
+  for (let i = 0; i < 3; i++) lists.tick();
+  expect(lists.names()).toEqual([]);
+
+  // Closed in the middle of it: it can be tried again after a while.
+  store["sidebar.reconnecting"] = { devbox: { machine: {}, removed: true, busy: Date.now() - 121000 } };
+  lists.connect("devbox");
+  expect(asked.length).toBe(3);
+  await reply({ code: 0, stdout: "{}" });
+  await lists.done();
+});
+
+test("a helper's fold and an agent's time are one thing on both pages of the sidebar", async () => {
+  const h = await harness({ agents: () => [] }), minute = 60000;
+  const [lists, boxes] = [h.agents(), h.agents()], busy = [{ address: "t1", status: "working" }];
+  lists.track(busy, minute);
+  boxes.track(busy, 11 * minute); // Another machine was added meanwhile.
+  expect(boxes.changed.t1.at).toBe(minute);
+  boxes.track([{ address: "t1", status: "idle" }], 12 * minute);
+  boxes.track(busy, 13 * minute);
+  lists.track(busy, 14 * minute); // And removed again.
+  expect(lists.changed.t1.at).toBe(13 * minute);
+});
+
+test("a fold on another machine waits for that machine to load", async () => {
+  const h = await harness({ agents: () => [{ address: "t1", status: "idle" }] });
+  h.data.set("helpers.folded", '{"devbox/t1":true,"t7":true}');
+  h.data.set("agents.changed", '{"devbox/t1":{"at":1,"status":"idle"}}');
+  h.agents().track([{ address: "t1", status: "idle" }], 5);
+  expect(JSON.parse(h.data.get("helpers.folded")!)).toEqual({ "devbox/t1": true });
+});
+
+test("a spaces list that is not shown looks nothing up, and catches up when it is", async () => {
+  let live = true;
+  const timers: any[] = [], looked: string[][] = [], change: (() => void)[] = [];
+  const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+    spaces: () => [{ id: "s1", name: "a", folder: "/r", machine: null, tabs: [] }], panes: () => [], machines: () => [{ name: null, layout: "ready" }],
+    window: () => ({ visible: true, active: true }), checking: () => false, localStorage: { getItem: () => null, setItem() {} },
+    shared: () => null, setShared() {}, hc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
+    watchFolder: () => Object.assign(new Promise<void>(done => change.push(done)), { cancel() {} }),
+  });
+  const tasks: Promise<void>[] = [], cx: any = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
+  const list = new SpaceList(cx, false, () => live), tick = async () => { for (const fn of timers) fn(cx); await new Promise(done => setTimeout(done, 5)); };
+  const check = list.check.bind(list);
+  list.check = (key: string, cx: any) => { looked.push(JSON.parse(key)); return check(key, cx); };
+  await tick();
+  expect(looked.length).toBe(1);
+  live = false;
+  change.splice(0).forEach(done => done()); // An edit in the repository.
+  await tick();
+  expect([looked.length, change.length]).toEqual([1, 0]);
+  live = true;
+  await tick();
+  expect([looked.length, change.length]).toEqual([2, 1]);
+});
+
 test("where you are keeps its tint with an accent that has an alpha", async () => {
   const here = await load("sheet-side", "agents.js", "here");
+  const tint = await load("sheet-side", "agents.js", "tint");
+  expect(["#fb4934", "#ff990080", "tomato"].map((color) => tint(color, "55"))).toEqual(["#fb493455", "#ff990055", null]);
   expect(["#fabd2f", "#ff990080", "#f90"].map((accent) => here({ accent, selected: "#333333" }))).toEqual(["#fabd2f24", "#ff990024", "#333333"]);
 });
 

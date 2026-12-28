@@ -1,10 +1,15 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
-import { AgentList, groupedBySpace } from "./agents.js";
+import { agents, checking, hc, keys, layout, machines, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
+import { AgentList, awayOf, groupedBySpace, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
+
+// The sidebar's two pages: the lists as they are for this computer alone, and a box per machine.
+const LISTS = "sidebar-lists", MACHINES = "sidebar-machines";
+const body = root => { const node = findNode(root, "sidebar-body"); return node?.children?.some(n => n.id === MACHINES) ? node : null; };
+const urgent = ["blocked", "done", "working"];
 
 export default class SheetSide extends View {
   init(_props, cx) {
@@ -12,10 +17,11 @@ export default class SheetSide extends View {
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
     const persist = !checking();
-    if (this.part === "spaces") {
-      this.spaces = new SpaceList(cx, persist);
+    if (this.part === "spaces" || this.part === "machines") {
+      this.spaces = new SpaceList(cx, persist, () => { const page = body(layout()); return !page || (page.active === MACHINES) === (this.part === "machines"); });
       this.scroll = ScrollHandle.new();
-    } else if (this.part === "agents") {
+    }
+    if (this.part === "agents" || this.part === "machines") {
       this.agents = new AgentList(cx, persist);
       if (shared("herd.enabled") && persist && !shared("herd.discoveryDismissed")) {
         const refresh = cx => {
@@ -74,9 +80,8 @@ export default class SheetSide extends View {
 
   // "Agents 12": the window has no status row to count them. Grouped by space, no
   // "Needs you" group says how many need you, so the heading does.
-  agentsTitle(t) {
-    const list = agents();
-    const needs = groupedBySpace() ? list.filter(a => a.status === "blocked").length : 0;
+  agentsTitle(t, list = agents()) {
+    const needs = groupedBySpace() ? list.filter(a => a.status === "blocked" && !awayOf(machineOf(a))).length : 0;
     return h_flex().gap(6).items_center().child("Agents")
       .when(list.length > 0, el => el.child(div().text_color(t.dim).opacity(0.8).child(String(list.length))))
       .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`)));
@@ -140,12 +145,55 @@ export default class SheetSide extends View {
     cx.notify();
   }
 
+  // Boxes once another machine is known. Only their own page goes back: it knows when a machine that
+  // was taken out to be connected again still waits for that.
+  showPage(root) {
+    const page = body(root), other = machines().some(m => m.name);
+    if (!page || checking()) return;
+    if (other) this.seen = true;
+    // Just opened, the window does not know its machines yet: then hc has to say that there are none.
+    const list = this.spaces, none = this.seen || (list?.machinesLoaded && !list.machines.length);
+    const done = none && !Object.keys(list?.reconnecting ?? {}).length;
+    const want = other ? MACHINES : this.part === "machines" && done ? LISTS : null;
+    if (want && (page.active ?? LISTS) !== want) run("layout.select", { stack: page.id, child: want });
+  }
+
+  sortButton(t, id) {
+    const grouped = groupedBySpace();
+    return this.button(t, id, grouped ? "layers" : "clock", `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
+      () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
+  }
+
+  // What each machine's box holds beside its spaces.
+  boxes(t, folded, sp) {
+    const list = agents(), of = m => list.filter(a => machineOf(a) === m);
+    const names = [null, ...this.spaces.remotes(sp, list.map(machineOf))];
+    const rows = this.agents.rows(t, folded, names);
+    return {
+      machines: names,
+      status: m => urgent.find(status => of(m).some(a => a.status === status)) ?? null,
+      spaces: (m, connected) => this.heading(t, "Spaces")
+        .when(connected, el => el.child(this.button(t, `sheet-new-space-${m ?? "local"}`, "plus", "New space", () => run("space.new", { machine: m ?? "" })))),
+      agents: m => {
+        const cards = rows[names.indexOf(m)] ?? [];
+        return folded || !cards.length ? cards : [this.heading(t, this.agentsTitle(t, of(m))).child(this.sortButton(t, `sheet-agent-sort-${m ?? "local"}`)), ...cards];
+      },
+    };
+  }
+
+  stripButtons(t) {
+    return v_flex().flex_none().pt(6).items_center().gap(2)
+      .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))).child(this.machines(t, true));
+  }
+
   spaceList(t, folded, mac, width) {
+    const boxed = this.part === "machines";
+    if (boxed) this.showPage(layout());
     const searchRow = mac && !folded && !window()?.fullscreen;
     const allSpaces = spaces();
     this.spaces.narrow = width < 200;
-    const spaceRows = this.spaces.rows(t, folded, allSpaces);
-    this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34);
+    const spaceRows = this.spaces.rows(t, folded, allSpaces, boxed ? this.boxes(t, folded, allSpaces) : null);
+    if (!boxed) this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34);
     const active = allSpaces.find(s => s.active)?.id;
     if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.folded !== folded) {
       this.revealed = active;
@@ -154,14 +202,14 @@ export default class SheetSide extends View {
       this.revealSpace();
     }
     return v_flex().size_full().min_h(0).text_size(13)
-      .on_size_change(({ height }, cx) => this.measure(height, cx))
+      .when(!boxed, el => el.on_size_change(({ height }, cx) => this.measure(height, cx)))
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
       })
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
-      .when(!folded, el => el.child(this.heading(t, "Spaces").mt(1).mx(8)
+      .when(!folded && !boxed, el => el.child(this.heading(t, "Spaces").mt(1).mx(8)
         .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")))))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(folded ? 0 : 8)
+      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(boxed ? folded ? 5 : 6 : folded ? 0 : 8).when(boxed, el => el.pt(8))
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
           if (this.spaces.activeAt < 0) return;
@@ -169,7 +217,9 @@ export default class SheetSide extends View {
           cx.notify();
         })
         .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
-        .children(spaceRows));
+        .children(spaceRows))
+      .when(boxed && folded, el => el.child(this.stripButtons(t)))
+      .when(boxed && !folded && this.unpaired && !shared("herd.discoveryDismissed"), el => el.child(this.herdDiscovery(t)));
   }
 
   herdDiscovery(t) {
@@ -185,10 +235,7 @@ export default class SheetSide extends View {
   }
 
   agentList(t, folded) {
-    const grouped = groupedBySpace();
-    const sort = this.button(t, "sheet-agent-sort", grouped ? "layers" : "clock",
-      `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
-      () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
+    const sort = this.sortButton(t, "sheet-agent-sort");
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!folded, el => el.child(this.heading(t, this.agentsTitle(t)).mx(8).mt(6).child(sort)))
       .when(!folded && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
@@ -196,8 +243,7 @@ export default class SheetSide extends View {
         .child("Agents show up here once they report their status.")))
       .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(folded ? 0 : 8).when(folded, el => el.pt(6))
         .overflow_y_scrollbar().mode("hover").children(this.agents.rows(t, folded)))
-      .when(folded, el => el.child(v_flex().flex_none().pt(6).items_center().gap(2)
-        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))).child(this.machines(t, true))))
+      .when(folded, el => el.child(this.stripButtons(t)))
       .when(!folded && this.unpaired && !shared("herd.discoveryDismissed"), el => el.child(this.herdDiscovery(t)));
   }
 
@@ -209,7 +255,7 @@ export default class SheetSide extends View {
     const width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
     const folded = isFolded();
     switch (this.part) {
-      case "top": return this.top(t, folded, window()?.platform === "macos", width);
+      case "top": this.showPage(root); return this.top(t, folded, window()?.platform === "macos", width);
       case "foot": return this.footer(t, folded);
       case "agents": return this.agents ? this.agentList(t, folded) : div().size_full();
       default: return this.spaces ? this.spaceList(t, folded, window()?.platform === "macos", width) : div().size_full();

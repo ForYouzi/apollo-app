@@ -905,7 +905,7 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         assert!(tree.contains(expected), "{tree}");
     }
     let layout: Value = serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap();
-    let lists = &layout["children"][0]["children"][1]["children"];
+    let lists = &layout["children"][0]["children"][1]["children"][0]["children"];
     assert_eq!((&lists[0]["size"]["weight"], &lists[1]["size"]["weight"]), (&json!(1), &json!(2)), "a third for spaces, the rest for agents");
     // Folded it is icons, and only then: any wider, everything is there, however narrow.
     for (platform, px) in ["macos", "windows", "linux"].into_iter().flat_map(|p| [56, 120, 190, 268, 480].map(|px| (p, px))) {
@@ -924,6 +924,126 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
             if folded && part == "agents" { for id in ["sheet-new-space", "sheet-machines"] { assert!(tree.contains(id), "{id}: {tree}"); } }
         }
     }
+}
+
+/// A pane on another machine names it and the space, and claims no status while that is away.
+#[gpui::test]
+fn a_pane_on_another_machine_says_so(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for (terminal, layout, named, needs) in [("t1", "ready", false, true), ("devbox/t1", "ready", true, true), ("devbox/t1", "unavailable", true, false)] {
+        let mut values = fixture(true, json!({"pane":"p1"}), updates("current", "current"));
+        values.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null},{"name":"devbox","layout":layout,"connected":layout == "ready","since":1}]));
+        values.insert("spaces".into(), json!([{"id":"s1","name":"api","tabs":[{"id":"c1"}]}]));
+        values.insert("panes".into(), json!([{"pane":"p1","tab":"c1","terminal":terminal,"focused":true,"status":"blocked","cwd":"/far/api","name":null,"title":null,"program":{"key":"pi","name":"Pi","agent":true}}]));
+        let tree = describe_with_values(cx, &staged, "mods/sheet-pane", values, None).unwrap();
+        assert_eq!((tree.contains("text \"devbox\""), tree.contains("text \"api\"")), (named, named), "{terminal} {layout}: {tree}");
+        assert_eq!(tree.contains("text \"Needs you\""), needs, "{terminal} {layout}: {tree}");
+    }
+}
+
+/// Another machine: a box for each, with its own spaces and agents. While one is away nothing on it
+/// says how it is now.
+#[gpui::test]
+fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 150_000;
+    let part = |cx: &mut TestAppContext, part: &str, px: i64, state: &str, status: &str, more: &str, change: &dyn Fn(&mut BTreeMap<String, Value>)| {
+        let mut values = fixture(true, json!({"part":part}), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null},
+            {"name":"devbox","layout":if state == "connected" { "ready" } else { "unavailable" },"connected":state == "connected","since":since}]));
+        values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(px);
+        values.insert("spaces".into(), json!([
+            {"id":"s1","index":1,"name":"Local","folder":"/fixture/project","machine":null,"active":false,"status":"idle","tabs":[]},
+            {"id":"devbox/s1","index":2,"name":"Far","folder":"/far/api","machine":"devbox","active":true,"status":status,"tabs":[]}]));
+        let program = json!({"key":"pi","name":"Pi","icon":null,"tint":true,"agent":true});
+        let agent = |address: &str, space: &str, name: &str| json!({"address":address,"space":space,"space_name":name,"title":format!("{name} task"),"status":status,"seq":1,"pinned":false,"focused":false,"program":program});
+        values.insert("agents".into(), json!([agent("devbox/t1", "devbox/s1", "Far"), agent("t1", "s1", "Local")]));
+        values.insert("terminals".into(), json!([]));
+        values.insert("panes".into(), json!([]));
+        change(&mut values);
+        let setup = format!("if (this.spaces) this.spaces.machines = [{{name:'devbox', state:'{state}'}}];{more}");
+        describe_with_values(cx, &staged, "mods/sheet-side", values, Some(&setup)).unwrap()
+    };
+    let tree = |cx: &mut TestAppContext, px: i64, state: &str, status: &str, more: &str| part(cx, "machines", px, state, status, more, &|_| {});
+    let tree_of = |cx: &mut TestAppContext, state: &str, change: &dyn Fn(&mut BTreeMap<String, Value>)| part(cx, "machines", 268, state, "blocked", "", change);
+    let order = |tree: &str, ids: &[&str]| {
+        let at: Vec<_> = ids.iter().map(|id| tree.find(id).unwrap_or_else(|| panic!("{id}: {tree}"))).collect();
+        assert!(at.is_sorted(), "{ids:?} at {at:?}: {tree}");
+    };
+    let open = tree(cx, 268, "connected", "blocked", "");
+    order(&open, &["\"machine-local\"", "\"sheet-new-space-local\"", "\"space-s1\"", "\"sheet-agent-sort-local\"", "\"agent-t1\"",
+        "\"machine-devbox\"", "\"sheet-new-space-devbox\"", "\"space-devbox/s1\"", "\"sheet-agent-sort-devbox\"", "\"agent-devbox/t1\""]);
+    assert_eq!(open.matches("text \"Needs you\"").count(), 2, "{open}");
+    // Two and a half minutes ago the line went: only what it was then is known. Here it still says it.
+    let away = tree(cx, 268, "unreachable", "blocked", "");
+    assert_eq!((away.matches("text \"Needs you\"").count(), away.matches("text \"Was waiting\"").count()), (1, 1), "{away}");
+    for text in ["away 2m", "Far \u{b7} 2m ago"] { assert!(away.contains(text), "{text}: {away}"); }
+    assert!(!away.contains("\"sheet-new-space-devbox\""), "no new space while it is away: {away}");
+    // They keep their order: what needed you stays first.
+    let two = tree_of(cx, "unreachable", &|v| {
+        let mut second = v["agents"][0].clone();
+        second["address"] = json!("devbox/t2");
+        second["status"] = json!("working");
+        v.get_mut("agents").unwrap().as_array_mut().unwrap().insert(0, second);
+    });
+    order(&two, &["\"agent-devbox/t1\"", "\"agent-devbox/t2\""]);
+    // The window knows first: hc's list can still say it is connected.
+    let early = tree(cx, 268, "unreachable", "working", "this.spaces.machines[0].state = 'connected';");
+    assert!(early.contains("away 2m") && early.contains("text \"Was working\""), "{early}");
+    let trying = tree(cx, 268, "connecting", "working", "");
+    assert!(trying.contains("text \"connecting\"") && trying.contains("text \"Was working\""), "{trying}");
+    // Folded, the tooltips say it.
+    let gone = tree(cx, 56, "unreachable", "working", "");
+    for text in ["devbox \u{b7} away 2m", "Was working \u{b7} 2m ago"] { assert!(gone.contains(text), "{text}: {gone}"); }
+    // A theme's color can have an alpha of its own.
+    let faint = part(cx, "machines", 268, "unreachable", "blocked", "", &|v| v.get_mut("theme").unwrap()["blocked"] = json!("#ff990080"));
+    assert!(faint.contains("#ff990055") && !faint.contains("#ff99008055"), "{faint}");
+    // A layout of the person's own keeps its two lists, and they claim nothing either.
+    for px in [268, 56] {
+        let list = part(cx, "agents", px, "unreachable", "working", "", &|_| {});
+        assert!(list.contains("Was working") && !list[list.find("\"agent-devbox/t1\"").unwrap()..].contains("text \"Working\""), "{px}: {list}");
+    }
+    // What an agent here started there is in its own machine's box, whatever this one shows.
+    let helper = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t1","parent":"t1","state":"live"}])); };
+    let across = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &helper);
+    order(&across, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);
+    assert!(!across.contains("\"helper-t1-devbox/t1\""), "{across}");
+    // Also with a helper between them that has no row of its own.
+    let between = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t9","parent":"t1","state":"live"},{"address":"devbox/t1","parent":"devbox/t9","state":"live"}])); };
+    let deep = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &between);
+    order(&deep, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);
+    // A helper here that needs you is no status of its parent there while that is away.
+    let kid = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"devbox/t1","state":"live"},{"address":"t8","parent":"devbox/t1","state":"live","status":"error"}])); };
+    let tile = part(cx, "machines", 56, "unreachable", "idle", "", &|v| { kid(v); v.get_mut("theme").unwrap()["blocked"] = json!("#123456"); });
+    assert!(!tile[tile.find("\"agent-devbox/t1\"").unwrap()..].contains(".bg[Str(\"#123456\")]"), "{tile}");
+    // The window is connected, whatever hc's last list said of it: nothing to repair, and its work shows.
+    for old in ["{name:'devbox', state:'unreachable', why:'a different core answers there (\"new\")'}", "{name:'devbox', state:'needs_login'}", ""] {
+        let back = tree(cx, 268, "connected", "working", &format!("this.spaces.machines = [{old}];"));
+        assert!(!back.contains("machine-connect-devbox") && !back.contains("needs a login") && !back.contains("asleep"), "{old}: {back}");
+        assert!(back.contains("\"space-devbox/s1\"") && back.contains("\"sheet-new-space-devbox\""), "{old}: {back}");
+    }
+    // A failed repair: the name, Connect, and why on a line of its own.
+    let record = "this.spaces.machines = []; Object.defineProperty(this.spaces, 'reconnecting', { value: { devbox: { machine: { name: 'devbox' }, removed: true, busy: 0, error: 'cannot reach it' } } });";
+    let failed = part(cx, "machines", 268, "connected", "idle", record, &|v| {
+        v.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null}]));
+        v.insert("spaces".into(), json!([]));
+        v.insert("agents".into(), json!([]));
+    });
+    order(&failed, &["\"machine-devbox\"", "text \"devbox\"", "text \"failed \u{b7}\"", "\"machine-connect-devbox\"", "\"machine-error-devbox\"", "text \"cannot reach it\""]);
+    // Its box is there even when `hc machine ls` has not answered.
+    let silent = part(cx, "machines", 268, "unreachable", "idle", "this.spaces.machines = [];", &|v| { v.insert("spaces".into(), json!([])); v.insert("agents".into(), json!([])); });
+    assert!(silent.contains("\"machine-devbox\"") && silent.contains("away 2m"), "{silent}");
+    // Folded: the same boxes as icons.
+    let strip = tree(cx, 56, "connected", "working", "");
+    order(&strip, &["\"machine-local\"", "\"space-s1\"", "\"agent-t1\"", "\"machine-devbox\"", "\"space-devbox/s1\"", "\"agent-devbox/t1\"", "\"sheet-new-space\"", "\"sheet-machines\""]);
+    assert!(!strip.contains("text \"Spaces\""), "{strip}");
+    // A closed box says that something in it needs you.
+    let closed = tree(cx, 268, "connected", "blocked", "this.spaces.folded.add('devbox');");
+    assert!(!closed.contains("\"agent-devbox/t1\"") && closed.contains("\"agent-t1\""), "{closed}");
+    assert!(closed[closed.find("\"machine-devbox\"").unwrap()..].contains("text \"!\""), "{closed}");
 }
 
 /// A mod's localStorage write lands on the executor; one that lands after the

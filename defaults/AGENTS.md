@@ -201,7 +201,12 @@ Each file is one whole window. `layout.switch` (`ctrl-shift-l`, `cmd-shift-l` on
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. The default is `main` ("Apollo"). Its active tab joins
 the terminal surface, with Files beside the panes when open.
-`sheet-side` groups spaces by machine and shows agents and their helpers.
+`sheet-side` lists the spaces, and below them the agents and their helpers. Once another machine
+is known (`machines()`), the stack `sidebar-body` shows `sidebar-machines` instead of
+`sidebar-lists`: a box per machine with its own spaces and agents. While a machine is away
+(`connected` false in `machines()`) its box is dimmed, agents there say what they were doing
+(`Was working`) and for how long it has been away, and a note over its terminals says so. `sheet-pane` puts the machine and the space before a remote
+pane's name.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
 per space. The tab in front has a line under it in the theme's `accent`; a spinner marks a tab where an agent
 works, a dot one that needs the person or is done. `#2` after a name is the number for

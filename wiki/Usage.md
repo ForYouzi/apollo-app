@@ -135,6 +135,10 @@ Add an SSH machine from **Settings → Machines** or the sidebar's Add machine a
 Pick a host from your SSH config or type how SSH reaches it.
 Spaces on that machine run their terminals there, not on your computer.
 
+Once you have added a machine, the sidebar shows a box for each one, with its own spaces and agents. Click a box's name to close or open it; a closed one still marks an agent that needs you. The header of a remote pane starts with the machine and the space. With only this computer, the sidebar has no boxes.
+
+When a machine cannot be reached, its box says **away** and for how long. What runs there is dimmed and says what it was doing, such as **Was working**. A note over its terminals says that Apollo keeps trying, or what you have to do.
+
 Each machine keeps its spaces, tabs and splits in its core. Connected screens share that structure and the live terminals, but keep their own focus and zoom.
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.
 

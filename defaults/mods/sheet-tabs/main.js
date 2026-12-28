@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, hc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+import { machines, spaces, panes, checking, hc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
 import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, adoptOldFold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -48,6 +48,12 @@ function savedPanels() {
     if (panels && typeof panels === "object" && !Array.isArray(panels)) return panels;
   } catch {}
   return {};
+}
+
+// While a space's machine is away, nothing says how its tabs are now.
+function tabsOf(space) {
+  const tabs = space?.tabs ?? [];
+  return space?.machine && machines().some(m => m.name === space.machine && !m.connected) ? tabs.map(tab => ({ ...tab, status: null })) : tabs;
 }
 
 export default class Tabs extends View {
@@ -218,7 +224,7 @@ export default class Tabs extends View {
   renderMenu(t) {
     const close = () => closeOverlay(props().overlay);
     const allPanes = panes();
-    const tabs = (spaces().find(s => s.active)?.tabs ?? []).filter(tab => this.menu.ids.includes(tab.id));
+    const tabs = tabsOf(spaces().find(s => s.active)).filter(tab => this.menu.ids.includes(tab.id));
     const pick = tab => { close(); run("tab.select", { id: tab.id }); };
     return v_flex().id("hidden-tabs").track_focus(this.menu.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .when(tabs.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.menu.scroll))
@@ -250,7 +256,7 @@ export default class Tabs extends View {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
     const space = spaces().find(p => p.active);
-    const shown = space?.tabs ?? [];
+    const shown = tabsOf(space);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
