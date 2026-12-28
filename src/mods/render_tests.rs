@@ -948,12 +948,13 @@ fn a_pane_on_another_machine_says_so(cx: &mut TestAppContext) {
 fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 150_000;
+    // Two and a half minutes before each drawing: on a slow machine this test takes longer than the half.
+    let since = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 150_000;
     let part = |cx: &mut TestAppContext, part: &str, px: i64, state: &str, status: &str, more: &str, change: &dyn Fn(&mut BTreeMap<String, Value>)| {
         let mut values = fixture(true, json!({"part":part}), updates("current", "current"));
         values.insert("checking".into(), json!(true));
         values.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null},
-            {"name":"devbox","layout":if state == "connected" { "ready" } else { "unavailable" },"connected":state == "connected","since":since}]));
+            {"name":"devbox","layout":if state == "connected" { "ready" } else { "unavailable" },"connected":state == "connected","since":since()}]));
         values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(px);
         values.insert("spaces".into(), json!([
             {"id":"s1","index":1,"name":"Local","folder":"/fixture/project","machine":null,"active":false,"status":"idle","tabs":[]},
