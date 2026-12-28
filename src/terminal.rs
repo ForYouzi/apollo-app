@@ -1475,6 +1475,14 @@ impl TerminalView {
     }
 
     /// The pointer is over the pane: pressing or letting go of the link key redraws it.
+    fn pointer_left(&mut self, cx: &mut Context<Self>) {
+        self.grid.borrow_mut().hover = None;
+        self.clear_link_query();
+        if self.link.is_some() {
+            cx.notify();
+        }
+    }
+
     pub fn hovered(&self) -> bool {
         self.grid.borrow().hover.is_some()
     }
@@ -2001,10 +2009,9 @@ fn mouse_mods(m: Modifiers) -> GhosttyMods {
     mods
 }
 
-/// Where a link goes, for the box beside it. A program chose the text of a link, not of this:
-/// what could reorder or hide part of it shows as its code.
-fn link_preview(target: &LinkTarget) -> Option<String> {
-    const LONGEST: usize = 600;
+/// Where a link goes, in at most `longest` characters, for the box beside it. A program chose the
+/// text of a link, not of this: what could reorder or hide part of it shows as its code.
+fn link_preview(target: &LinkTarget, longest: usize) -> Option<String> {
     let LinkTarget::External(click) = target else { return None };
     let goes = match &click.native {
         Some(links::Target::Url(url)) => url.clone(),
@@ -2014,16 +2021,25 @@ fn link_preview(target: &LinkTarget) -> Option<String> {
             ["url", "path", "raw"].iter().find_map(|key| link[*key].as_str())?.to_owned()
         }
     };
-    let hidden = |c: char| c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
-    let mut shown = String::new();
-    for (n, c) in goes.chars().enumerate() {
-        if n == LONGEST {
+    let (mut shown, mut length) = (String::new(), 0);
+    for c in goes.chars() {
+        let part: String = if unseen(c) { c.escape_unicode().collect() } else { c.into() };
+        length += part.chars().count();
+        if length > longest {
+            while shown.chars().count() >= longest { shown.pop(); }
             shown.push('…');
             break;
         }
-        if hidden(c) { shown.extend(c.escape_unicode()); } else { shown.push(c); }
+        shown.push_str(&part);
     }
     Some(shown).filter(|s| !s.is_empty())
+}
+
+/// Whether a character shows as nothing, as a plain space, or turns the text around it.
+fn unseen(c: char) -> bool {
+    c.is_control() || (c.is_whitespace() && c != ' ') || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+        | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 fn link_mods(m: &Modifiers) -> bool {
@@ -3546,15 +3562,26 @@ impl Render for TerminalView {
         let (link, spans) = found.unzip();
         self.link = link;
         self.grid.borrow_mut().link_spans = spans.unwrap_or_default();
-        let preview = self.link.as_ref().and_then(link_preview).and_then(|goes| {
+        let preview = self.link.as_ref().and_then(|link| {
+            use crate::settings::z;
             let g = self.grid.borrow();
             let row = hover.map(|pos| (f32::from(pos.y - g.origin.y) / f32::from(cell.height)) as u16);
-            let &(y, x, _) = g.link_spans.iter().find(|span| Some(span.0) == row).or(g.link_spans.first())?;
-            let at = g.origin + point(cell.width * f32::from(x), cell.height * f32::from(y));
-            // Above the link, where the pointer doesn't cover it; below when there is no room.
-            let gap = crate::settings::z(5.0);
-            let above = at.y > crate::settings::z(56.0);
-            Some((goes, if above { Anchor::BottomLeft } else { Anchor::TopLeft }, if above { at - point(px(0.0), gap) } else { at + point(px(0.0), cell.height + gap) }))
+            let &(y, x0, x1) = g.link_spans.iter().find(|span| Some(span.0) == row).or(g.link_spans.first())?;
+            // Where the underline starts: right-to-left text shows its columns elsewhere.
+            let x = if crate::settings::get().terminal_rtl { g.vt.viewport_row(y).and_then(|row| bidi_row(&row)) } else { None }
+                .and_then(|visual| bidi_visual_runs(&visual.map, x0 as usize, x1 as usize).first().map(|run| run.0)).unwrap_or(x0 as usize);
+            let at = g.origin + point(cell.width * x as f32, cell.height * f32::from(y));
+            // Beside the link, never over it: above, where the pointer doesn't cover it, else below.
+            // It fits in half the window, so there is always room on one side.
+            let (window, gap) = (window.viewport_size(), z(5.0));
+            let widest = (window.width - z(16.0)).min(z(640.0));
+            let (column, line, edges) = (z(7.4), z(17.0), z(12.0));
+            let columns = ((widest - z(20.0)) / column).floor().max(1.0);
+            let lines = ((window.height / 2.0 - cell.height - gap - z(8.0) - edges) / line).floor().max(1.0);
+            let goes = link_preview(link, ((columns * lines) as usize).min(600))?;
+            let height = line * (goes.chars().count() as f32 / columns).ceil() + edges;
+            let above = at.y >= height + gap + z(8.0);
+            Some((goes, widest, if above { Anchor::BottomLeft } else { Anchor::TopLeft }, if above { at - point(px(0.0), gap) } else { at + point(px(0.0), cell.height + gap) }))
         });
         let grid = self.grid.clone();
         let grid_paint = self.grid.clone();
@@ -3611,13 +3638,10 @@ impl Render for TerminalView {
             .on_drop(cx.listener(Self::dropped_from_mod))
             .on_scroll(cx.listener(Self::scroll))
             .when(self.link.is_some(), |d| d.cursor_pointer())
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !hovered {
-                    this.grid.borrow_mut().hover = None;
-                    this.clear_link_query();
-                    if this.link.is_some() {
-                        cx.notify();
-                    }
+            .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                // Typing ends GPUI's hover too, but the pointer is still there: Cmd shows its link.
+                if !hovered && !window.last_input_was_keyboard() {
+                    this.pointer_left(cx);
                 }
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -3719,6 +3743,7 @@ impl Render for TerminalView {
                         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
                                 let _ = view.update(cx, |this, cx| {
+                                    if !bounds.contains(&ev.position) { this.pointer_left(cx); }
                                     if this.scrollbar_grab.is_some() {
                                         if ev.pressed_button != Some(MouseButton::Left) {
                                             this.scrollbar_grab = None;
@@ -3779,9 +3804,8 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
-            .when_some(preview, |d, (goes, anchor, at)| {
+            .when_some(preview, |d, (goes, widest, anchor, at)| {
                 use crate::settings::{color, z};
-                let widest = (window.viewport_size().width - z(16.0)).min(z(640.0));
                 d.child(deferred(anchored().anchor(anchor).position(at).snap_to_window_with_margin(z(8.0)).child(
                     div()
                         .debug_selector(|| "link-preview".into())
@@ -4021,17 +4045,24 @@ mod tests {
     fn a_link_preview_says_where_it_goes_and_nothing_else() {
         use super::{LinkTarget, link_preview};
         use crate::links::{Click, Target};
-        let native = |target| link_preview(&LinkTarget::External(Click { handlers: Vec::new(), native: Some(target) }));
+        let native = |target| link_preview(&LinkTarget::External(Click { handlers: Vec::new(), native: Some(target) }), 600);
         assert_eq!(native(Target::File("/Users/me/Workspace/app".into())).as_deref(), Some("/Users/me/Workspace/app"));
         assert_eq!(native(Target::Url("https://example.com/a?b=1&c=2".into())).as_deref(), Some("https://example.com/a?b=1&c=2"));
         // What turns text around, hides or breaks it is spelled out.
         assert_eq!(native(Target::Url("https://a.com/\u{202e}moc.b\u{200b}\n".into())).as_deref(), Some("https://a.com/\\u{202e}moc.b\\u{200b}\\u{a}"));
-        assert_eq!(native(Target::Url("x".repeat(5000))).unwrap().chars().count(), 601);
+        assert_eq!(native(Target::File("/tmp/a\u{34f}b\u{e0061}\u{a0}c".into())).as_deref(), Some("/tmp/a\\u{34f}b\\u{e0061}\\u{a0}c"));
+        assert_eq!(native(Target::File("/tmp/中文 é👍".into())).as_deref(), Some("/tmp/中文 é👍"));
+        // No longer than asked, codes included.
+        for long in ["x".repeat(600), "x".repeat(601), "\u{200b}".repeat(300)] {
+            let shown = native(Target::Url(long.clone())).unwrap();
+            assert!(shown.chars().count() <= 600);
+            assert_eq!(shown.ends_with('…'), long != "x".repeat(600));
+        }
         // A mod opens it: the address it gets.
-        let handled = |link| link_preview(&LinkTarget::External(Click { handlers: vec![("m".into(), link)], native: None }));
+        let handled = |link| link_preview(&LinkTarget::External(Click { handlers: vec![("m".into(), link)], native: None }), 600);
         assert_eq!(handled(json!({"kind":"file","raw":"src/a.rs:3","path":"/srv/src/a.rs"})).as_deref(), Some("/srv/src/a.rs"));
         assert_eq!(handled(json!({"kind":"file","raw":"src/a.rs:3","path":null})).as_deref(), Some("src/a.rs:3"));
-        assert_eq!(link_preview(&LinkTarget::Terminal("t7".into())), None);
+        assert_eq!(link_preview(&LinkTarget::Terminal("t7".into()), 600), None);
     }
 
     #[test]

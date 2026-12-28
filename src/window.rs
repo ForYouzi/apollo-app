@@ -9643,35 +9643,66 @@ export default class extends View {
         use gpui::*;
         if !running_alone("link_preview_on_hover") { return; }
         let (view, cx) = open_window(cx, "unused", "", serde_json::json!({"id":"center","type":"block","content":{"tab":"active"}}));
-        let folder = std::fs::canonicalize(crate::mods::app_dir()).unwrap();
+        let folder = crate::mods::app_dir();
+        std::fs::write(folder.join("notes-of-today.txt"), "").unwrap();
+        let long = format!("https://example.com/{}", "long/".repeat(200));
         let term = view.update_in(cx, |this, window, cx| {
             this.model.add_space("s", "", "", crate::model::Tab::new("t", "", "p", "t1"));
             this.sync(window, cx);
             let term = this.terms["p"].view.clone();
-            // On the first line, and lower down: the box is under the one and over the other.
-            let line = format!("Path {}", folder.display());
-            term.update(cx, |t, cx| t.ingest_test_output(format!("{line}\r\n\n\n\n\n\n\n\n{line}").as_bytes(), cx));
+            term.update(cx, |t, cx| {
+                t.cwd = Some(folder.clone());
+                let link = |n: usize| format!("\x1b[{n};1HSee notes-of-today.txt and \x1b]8;;{long}\x1b\\a long address\x1b]8;;\x1b\\");
+                t.ingest_test_output(format!("{}{}{}", link(1), link(4), link(12)).as_bytes(), cx);
+            });
             term
         });
-        let mut draw = |cx: &mut VisualTestContext| { cx.run_until_parked(); cx.update(|window, cx| window.draw(cx).clear(cx)); };
+        fn draw(cx: &mut VisualTestContext) { cx.run_until_parked(); cx.update(|window, cx| window.draw(cx).clear(cx)); }
         draw(cx);
         let cmd = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
-        for (row, below) in [(0, true), (8, false)] {
-            let (at, _) = term.read_with(cx, |t, _| t.test_link(8, row));
+        let underlined = |cx: &mut VisualTestContext| term.read_with(cx, |t, _| t.test_link(0, 0).1.first().map(|span| span.0));
+        let screen = cx.update(|window, _| Bounds::new(Point::default(), window.viewport_size()));
+        for (col, row) in [(8, 0), (8, 11), (32, 0), (32, 3), (32, 11)] {
+            let (at, _) = term.read_with(cx, |t, _| t.test_link(col, row));
             cx.simulate_mouse_move(at, None, Modifiers::default());
             draw(cx);
             assert!(cx.debug_bounds("link-preview").is_none(), "nothing without the key");
+            // Typing doesn't move the pointer away.
+            cx.simulate_keystrokes("x");
+            draw(cx);
             cx.simulate_modifiers_change(cmd);
             draw(cx);
             let shown = cx.debug_bounds("link-preview").expect("the key alone shows it, the pointer at rest");
-            assert_eq!(term.read_with(cx, |t, _| t.test_link(0, 0).1[0].0), row as u16, "and underlines the link");
-            assert!(!shown.contains(&at), "it does not cover what is pointed at");
-            assert_eq!(shown.top() > at.y, below);
+            assert_eq!(underlined(cx), Some(row as u16), "and underlines the link");
+            let line = term.read_with(cx, |t, _| t.test_link(col, row + 1).0.y - at.y);
+            assert!(shown.bottom() <= at.y - line / 2.0 || shown.top() >= at.y + line / 2.0, "{shown:?} covers the link at {at:?}");
+            assert!(screen.contains(&shown.origin) && screen.contains(&shown.bottom_right()), "{shown:?} is outside {screen:?}");
             cx.simulate_modifiers_change(Modifiers::default());
             draw(cx);
-            assert!(cx.debug_bounds("link-preview").is_none());
-            assert!(term.read_with(cx, |t, _| t.test_link(0, 0).1.is_empty()));
+            assert_eq!((cx.debug_bounds("link-preview"), underlined(cx)), (None, None));
         }
+        // Off the link, then out of the terminal after typing, with the key held.
+        let at = term.read_with(cx, |t, _| t.test_link(8, 0).0);
+        for away in [term.read_with(cx, |t, _| t.test_link(1, 5).0), point(px(-5.), px(-5.))] {
+            cx.simulate_mouse_move(at, None, cmd);
+            draw(cx);
+            assert!(cx.debug_bounds("link-preview").is_some());
+            cx.simulate_keystrokes("x");
+            cx.simulate_mouse_move(away, None, cmd);
+            draw(cx);
+            assert_eq!((cx.debug_bounds("link-preview"), underlined(cx)), (None, None));
+        }
+        // The text changes under the pointer.
+        cx.simulate_mouse_move(at, None, cmd);
+        draw(cx);
+        assert!(cx.debug_bounds("link-preview").is_some());
+        view.update_in(cx, |_, window, cx| {
+            term.update(cx, |t, cx| t.ingest_test_output(b"\x1b[2J", cx));
+            term.update(cx, |_, cx| cx.notify());
+            window.refresh();
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("link-preview").is_none());
     }
 
     #[test]

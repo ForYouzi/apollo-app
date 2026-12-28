@@ -113,8 +113,8 @@ Committing is off while files have conflicts or a merge or rebase is not finishe
 
 ## Links and paths
 
-Cmd+click (macOS) or Ctrl+click (Windows) a URL to open it, or a file path to show the file selected in its folder (Finder or Explorer) instead of opening it.
-Hold the key without clicking to see the link underlined, with its full address or path in a small box beside it.
+Cmd+click (macOS) or Ctrl+click (Windows and Linux) a URL to open it, or a file path to show the file selected in its folder (Finder or Explorer) instead of opening it.
+Hold the key without clicking to see the link underlined, with its full address or path in a small box beside it. A very long one is cut at the end.
 
 Links are found the way [SonicTerm](https://github.com/D0n9X1n/SonicTerm) finds them:
 
