@@ -3242,7 +3242,9 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
     layer(!overlap, window, &mut |window| {
         for (y, row) in painted.iter().enumerate() {
             for op in row.ops.iter() {
-                layer(overlap, window, &mut |window| match op {
+                // A slanted letter leans into the next cell too, and a block there covers it.
+                let over = overlap || matches!(op, RowOp::Sprite { x, .. } if *x > 0 && row.cells.get(x - 1).is_some_and(|c| c.italic));
+                layer(over, window, &mut |window| match op {
                     RowOp::Bg { .. } | RowOp::Decoration { .. } => {}
                     RowOp::Sprite { x, text, color } => crate::sprites::paint(text, Bounds::new(at(*x, y), cell), *color, window, cx),
                     RowOp::Icon { x, offset, font, glyph, size, color } => {

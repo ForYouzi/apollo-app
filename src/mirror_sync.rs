@@ -79,12 +79,16 @@ pub enum Outcome {
     Undecodable(String),
     Blocked(String),
     Unavailable(String),
+    /// The core knows no machine by that name (any more): nothing happened. The next listing
+    /// says whether it is called something else now, or gone.
+    Unknown,
 }
 
 fn rpc_error(error: anyhow::Error) -> Outcome {
     let reason = format!("{error:#}");
     match hc::error_kind(&error) {
         Some("needs_update" | "needs_login") => Outcome::Blocked(reason),
+        Some("machine_unknown") => Outcome::Unknown,
         _ => Outcome::Unavailable(reason),
     }
 }

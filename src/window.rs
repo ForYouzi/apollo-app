@@ -2400,16 +2400,11 @@ impl AppWindow {
                 machine
             });
             cx.spawn_in(window, async move |this, cx| {
-                let asked = job.await;
+                job.await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     if generation != this.core_generation || this.draining { return; }
                     let Some((machine, slot)) = this.documents.iter_mut().find(|(_, s)| s.request == request && s.pending.is_some()) else { return };
                     let Some(result) = slot.pending.take().and_then(|rx| rx.try_recv().ok()) else { return };
-                    // Renamed before the core got it: nothing happened there, so it goes out again.
-                    if *machine != asked && matches!(result, crate::mirror_sync::Outcome::Unavailable(_) | crate::mirror_sync::Outcome::Blocked(_)) {
-                        slot.dirty = true;
-                        return;
-                    }
                     let machine = machine.clone();
                     if this.documents_updated(None, vec![(machine, result)], window, cx) { this.sync(window, cx); }
                 });
@@ -2488,6 +2483,10 @@ impl AppWindow {
                     let projection = crate::mirror::Document::capture(&self.model, (!machine.is_empty()).then_some(machine.as_str()));
                     let conflict = projection != d;
                     (d, v, true, conflict)
+                }
+                Outcome::Unknown => {
+                    slot.dirty = true; // What it was asked goes out again, under the name it has then.
+                    continue;
                 }
                 error @ (Outcome::Unavailable(_) | Outcome::Undecodable(_) | Outcome::Blocked(_)) => {
                     let blocked = !matches!(&error, Outcome::Unavailable(_));
@@ -9569,8 +9568,8 @@ export default class extends View {
         use serde_json::json;
         if !running_alone("rename_keeps_a_pending_write") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let listed = |name: &str| Some(json!({"machines":[{"id":"c1","name":name,"state":"connected"}]}));
         view.update_in(cx, |this, window, cx| {
-            let listed = |name: &str| Some(json!({"machines":[{"id":"c1","name":name,"state":"connected"}]}));
             this.documents_updated(listed("japan"), Vec::new(), window, cx);
             this.model.add_space("japan/s", "work", "", crate::model::Tab::new("japan/t", "", "japan/p", "japan/t1"));
             this.model.space_mut("japan/s").unwrap().machine = Some("japan".into());
@@ -9581,13 +9580,19 @@ export default class extends View {
             this.documents_updated(listed("devbox"), Vec::new(), window, cx);
             assert!(this.documents["devbox"].pending.is_some(), "its answer is still waited for");
         });
-        // There is no core here: the write fails, as it does when the core knows the new name only.
         cx.run_until_parked();
-        view.update_in(cx, |this, _, _| {
-            let slot = &this.documents["devbox"];
-            assert!(slot.pending.is_none() && slot.dirty, "it goes out again");
-            assert_eq!((slot.available, slot.version), (true, 3), "and no older layout is read over it");
-            assert!(this.model.space("devbox/s").is_some());
+        view.update_in(cx, |this, window, cx| {
+            assert!(this.documents["devbox"].pending.is_none(), "its answer found the machine");
+            // The core refuses the old name, before or after the window hears of the new one.
+            for name in ["devbox", "kyoto"] {
+                let slot = this.documents.get_mut("devbox").unwrap();
+                (slot.available, slot.dirty) = (true, false);
+                this.documents_updated(None, vec![("devbox".into(), crate::mirror_sync::Outcome::Unknown)], window, cx);
+                this.documents_updated(listed(name), Vec::new(), window, cx);
+                let slot = &this.documents[name];
+                assert_eq!((slot.available, slot.dirty, slot.version), (true, true, 3), "it goes out again, and no older layout is read over it");
+                assert!(this.model.space(&format!("{name}/s")).is_some());
+            }
         });
     }
 
