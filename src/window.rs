@@ -4770,6 +4770,15 @@ impl AppWindow {
                 let pasted = self.shown_terminal_view(&terminal, window, cx).and_then(|view| view.update(cx, |view, _| view.paste_text(&text)));
                 let _ = reply.try_send(pasted);
             }
+            Request::SendText { terminal, text, reply } => {
+                let core = self.core.clone();
+                // Off the window's thread: the core may wait for the terminal to settle.
+                cx.background_executor().spawn(async move {
+                    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                    let sent = core.call("terminal.send", json!({ "terminal": terminal, "text": text }));
+                    let _ = reply.try_send(sent.map(|_| ()).map_err(|e| e.root_cause().to_string()));
+                }).detach();
+            }
             Request::OpenOverlay { id, spec } => self.open_overlay(id, spec, window, cx),
             Request::CloseOverlay { id } => self.close_overlay(&id, window, cx),
             Request::SetWindowTitle(title) => window.set_window_title(title.as_deref().unwrap_or(crate::brand::NAME)),
@@ -9339,6 +9348,35 @@ export default class extends View {
         assert_eq!(seen.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["machine.exec", "terminal.run", "terminal.run", "terminal.run", "terminal.run"]);
         for (_, params) in &seen { assert_eq!(params["on"], "box"); }
         for (_, params) in &seen[1..] { assert_eq!(params["env"]["TMUX"], ""); }
+    }
+
+    #[test]
+    fn text_a_mod_sends_goes_over_the_core_connection_and_never_into_an_error() {
+        in_own_process("sent_text");
+    }
+
+    #[gpui::test]
+    fn sent_text(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("sent_text") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::hc::with_test_rpc(move |request| {
+            if request["method"] != "terminal.send" { return Some(Ok(json!({}))); }
+            send.send(request["params"].clone()).unwrap();
+            Some(if request["params"]["terminal"] == "t1" { Ok(json!({})) } else { Err(json!({"message":"no terminal t2","data":{"kind":"unknown_terminal"}})) })
+        });
+        view.update_in(cx, |this, _, _| this.core = core);
+        for (terminal, want) in [("t1", Ok(())), ("t2", Err("no terminal t2".to_owned()))] {
+            let (reply, sent) = async_channel::bounded(1);
+            view.update_in(cx, |this, window, cx| {
+                this.handle(crate::mods::Request::SendText { terminal: terminal.into(), text: "open\u{1b} se\nsame".into(), reply }, window, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(sent.try_recv().unwrap(), want);
+        }
+        let seen: Vec<_> = requests.try_iter().collect();
+        assert_eq!(seen, [json!({"terminal":"t1","text":"open sesame"}), json!({"terminal":"t2","text":"open sesame"})], "one line, without control characters");
     }
 
     #[test]

@@ -1559,7 +1559,8 @@ All of it is in `herdr.d.ts`. In short:
   `pasteText(terminal, text)` puts text in a shown terminal's input as one paste, without Enter
   and without control characters. It rejects when the window has no view of that terminal (show it
   first, with `agent.focus`) or its program takes no pastes. To type and press Enter, use
-  `hc send` instead.
+  `hc send` instead, or `sendText(terminal, text)`: one line and Enter into any core terminal, shown
+  or not, without putting the text on a command line (for an answer such as a password).
 - Files: `readTextFile(path, { on })` (here, or on that machine),
   `writeTextFile(path, text, expected)` (here only), and
   `watchFolder(dir)` (here only; poll a remote space's folder): resolves with the changed paths the next time anything

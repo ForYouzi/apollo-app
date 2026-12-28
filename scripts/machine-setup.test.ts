@@ -1,0 +1,352 @@
+// Setting up a machine, against a stand-in for herdr-core and its hidden terminal. The screens are
+// what OpenSSH 10.5 and herdr-core 0.1.23 really print.
+import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
+
+type Answer = { code: number; stdout: string; stderr: string };
+let calls: [string, string[]][] = [], sent: string[][] = [], ran: any[] = [], live: any[] = [], app: any = {};
+const json = (value: unknown, code = 0): Answer => ({ code, stdout: JSON.stringify(value), stderr: "" });
+const fails = (kind: string, message: string) => json({ error: { kind, message } }, 1);
+let answers: (cmd: string, args: string[]) => Answer | Promise<Answer>;
+let typing: (text: string) => void;
+
+mock.module("herdr", () => ({
+  exec: async (cmd: string, args: string[]) => { calls.push([cmd, args]); return answers(cmd, args); },
+  sendText: async (terminal: string, text: string) => { sent.push([terminal, text]); typing(text); return null; },
+  run: (name: string, args: unknown) => { ran.push([name, args]); return null; },
+  terminals: () => live, settings: () => ({ wsl: app.wsl }), window: () => ({ platform: app.platform }),
+}));
+const { Setup } = await import("../defaults/mods/machine-add/setup.js");
+const { address, explain, question, shellArg, shown } = await import("../defaults/mods/machine-add/questions.js");
+
+const TRUST = `The authenticity of host '[127.0.0.1]:22022 ([127.0.0.1]:22022)' can't be established.
+ED25519 key fingerprint is: SHA256:+v8XkEwMl6xiiIbgIAQNycws7PYvbd/ZvNv56YyQN5I
+This key is not known by any other names.
+Are you sure you want to continue connecting (yes/no/[fingerprint])?`;
+const TRUSTED = `${TRUST} yes
+Warning: Permanently added '[127.0.0.1]:22022' (ED25519) to the list of known hosts.`;
+const PASSPHRASE = "Enter passphrase for key '/Users/mike/.ssh/id_ed25519':";
+const OFFER = "devbox has no hc. Copy this hc (0.1.23) there? [Y/n]";
+
+// A hidden terminal: its screen, whether ssh turned echo off, and how it ended.
+let screen = "", echo = true, exit: number | null = null, add: (args: string[]) => Answer, machines: any[] = [], names = ["herdr-core", "hc"];
+beforeEach(() => {
+  setSystemTime(new Date("2026-12-28T10:00:00Z"));
+  [calls, sent, ran, live, machines, app] = [[], [], [], [], [], { platform: "macos" }];
+  [screen, echo, exit, names] = ["", true, null, ["herdr-core", "hc"]];
+  add = () => fails("needs_login", "devbox wants a login typed by a person (a password or a code)");
+  typing = () => {};
+  answers = (cmd, args) => {
+    if (cmd === "ssh") return { code: 0, stdout: "", stderr: "OpenSSH_10.5p1, LibreSSL 3.3.6\n" };
+    if (cmd === "sh") return { code: 0, stdout: `lflags: icanon isig iexten ${echo ? "echo" : "-echo"} echoe\n`, stderr: "" };
+    if (args[0] === "machine") return args[1] === "ls" ? json({ machines }) : add(args);
+    if (args[0] === "run") return names.includes(args[args.indexOf("--") + 1]) ? json({ address: "t9" }) : fails("spawn_failed", "cannot start");
+    if (args[0] === "get") return json({ state: exit === null ? "live" : "finished", exit_code: exit, pid: 77 });
+    if (args[0] === "read") return json({ text: screen });
+    return json({});
+  };
+});
+afterEach(() => { setSystemTime(); });
+
+function started(target = "devbox", options = {}) {
+  const steps: any[] = [];
+  const setup: any = new Setup(target, { ...options, changed: () => steps.push(setup.step) });
+  return { setup, steps };
+}
+// Looks at the terminal until what is on it has settled, `ms` later.
+async function look(setup: any, ms = 1500) {
+  await setup.tick();
+  setSystemTime(new Date(Date.now() + ms));
+  await setup.tick();
+}
+
+test("a machine without herdr-core is not touched before the person agrees, then installed", async () => {
+  add = (args) => args.includes("--install") ? json({}) : fails("hc_missing", "hc is not installed on devbox");
+  const { setup } = started();
+  await setup.start();
+  expect(setup.step).toEqual({ at: "missing", outdated: false });
+  expect(calls.some(([, args]) => args.includes("--install") || args[0] === "run")).toBe(false);
+  await setup.install();
+  expect(setup.step.at).toBe("installing");
+  expect(calls.at(-1)![1]).toEqual(["run", "--json", "--bg", "--no-parent", "--label", "apollo.machine=devbox", "--", "herdr-core", "machine", "add", "--install", "--json", "--", "devbox"]);
+  [screen, exit] = ['devbox now has hc 0.1.23\n{"host":"hawk","name":"dev"}', 0];
+  await setup.tick();
+  expect(setup.step).toEqual({ at: "ready", installed: true, name: "dev" });
+  expect(calls.at(-1)![1]).toEqual(["rm", "--json", "--", "t9"]);
+});
+
+test("one that is too old offers an update, and one that is ready is just added", async () => {
+  add = () => fails("incompatible", "hc on devbox speaks another protocol generation");
+  const old = started();
+  await old.setup.start();
+  expect(old.setup.step).toEqual({ at: "missing", outdated: true });
+  add = () => json({ name: "devbox" });
+  const ready = started();
+  await ready.setup.start();
+  expect(ready.setup.step).toEqual({ at: "ready", name: "devbox" });
+});
+
+test("trust, a wrong and a right passphrase, then back to the install step", async () => {
+  add = () => fails("unreachable", "cannot reach devbox: Host key verification failed.");
+  const { setup } = started();
+  await setup.start();
+  expect(setup.step.at).toBe("signing");
+  screen = TRUST;
+  await look(setup);
+  expect(setup.step.question).toMatchObject({ kind: "trust", algorithm: "ED25519", fingerprint: "SHA256:+v8XkEwMl6xiiIbgIAQNycws7PYvbd/ZvNv56YyQN5I" });
+  typing = () => { [screen, echo] = [`${TRUSTED}\n${PASSPHRASE}`, false]; };
+  await setup.answer("ignored");
+  await look(setup);
+  expect(setup.step).toMatchObject({ at: "asking", again: false, question: { kind: "passphrase", key: "/Users/mike/.ssh/id_ed25519" } });
+  typing = () => { screen += `\n${PASSPHRASE}`; };
+  await setup.answer("wrong");
+  await look(setup);
+  expect(setup.step.again).toBe(true);
+  typing = () => { [screen, echo] = [`${screen}\n${OFFER}`, true]; };
+  await setup.answer("open sesame");
+  typing = () => { [screen, exit] = [`${screen} n\n{"error":{"kind":"hc_missing"}}`, 1]; };
+  await look(setup); // herdr-core's own offer: declined, and asked in our words.
+  await setup.tick();
+  expect(setup.step).toEqual({ at: "missing", outdated: false });
+  expect(sent).toEqual([["t9", "yes"], ["t9", "wrong"], ["t9", "open sesame"], ["t9", "n"]]);
+  // No answer was ever on a command line.
+  expect(JSON.stringify(calls)).not.toContain("sesame");
+  expect(JSON.stringify(calls)).not.toContain("wrong");
+});
+
+test("a question counts only once it stays", async () => {
+  const { setup } = started();
+  await setup.start();
+  [screen, echo] = ["mike@devbox's password:", false];
+  await look(setup, 500);
+  expect(setup.step.at).toBe("signing");
+  await look(setup, 600);
+  expect(setup.step.question.kind).toBe("password");
+});
+
+test("nothing is sent when the screen moved on, or ssh stopped waiting", async () => {
+  for (const change of [() => { screen += "\nConnection closed by 10.0.0.12"; }, () => { echo = true; }]) {
+    const { setup } = started();
+    await setup.start();
+    [screen, echo] = ["mike@devbox's password:", false];
+    await look(setup);
+    expect(setup.step.at).toBe("asking");
+    change();
+    await setup.answer("hunter2");
+    expect(sent).toEqual([]);
+    expect(setup.step.at).toBe("signing");
+  }
+});
+
+test("text a server prints to look like a question of this computer is never drawn as one", async () => {
+  const marked = { marked: true };
+  // Exactly the question, as a banner: ssh is not waiting, so echo is on.
+  const { setup } = started();
+  await setup.start();
+  screen = PASSPHRASE;
+  await look(setup, 5000);
+  expect(setup.step).toMatchObject({ at: "unknown", text: PASSPHRASE });
+  await setup.answer("open sesame");
+  expect(sent).toEqual([]);
+  // Around it, in one, or marked as the server's.
+  for (const fake of [`Welcome to devbox\n${PASSPHRASE}`, `(mike@devbox) \n${PASSPHRASE}`, `(mike@devbox) ${PASSPHRASE}`,
+    "Enter passphrase for key '/Users/mike/.ssh/id_ed25519' (mike@devbox) :", `Welcome\n${TRUST}`, "Hello\nEnter PIN for ED25519-SK key /k:"]) {
+    expect(question(fake, marked)).toBeNull();
+  }
+  // An ssh that does not mark a server's questions is not trusted with a passphrase or PIN.
+  expect(question(PASSPHRASE, { marked: false })).toBeNull();
+  expect(question("Enter PIN for ED25519-SK key /k:", { marked: false })).toBeNull();
+  // What was answered before does not count as around it.
+  expect(question(`Welcome\nmike@jump's password:\n${PASSPHRASE}`, { ...marked, from: 2 })).toMatchObject({ kind: "passphrase" });
+});
+
+test("the questions ssh asks are known, and others are not guessed", () => {
+  for (const [text, kind] of [["mike@japan's password:", "password"], ["(mike@japan) Password:", "password"], ["(mike@japan) Password for mike@japan:", "password"],
+    ["(mike@japan) Verification code:", "code"], ["(mike@japan) One-time password (OATH) for `mike':", null], ["Enter PIN for ED25519-SK key /Users/mike/.ssh/id_sk:", "pin"],
+    ["Confirm user presence for key ED25519-SK SHA256:abc", "touch"], [OFFER, "offer"], ["devbox has an hc too old to talk to. Copy this hc (0.1.23) there? [Y/n]", "offer"],
+    ["Passcode or option (1-3):", null], ["Last login: Mon Dec 28", null], ["", null]] as const) {
+    expect(question(text)?.kind ?? null, text).toBe(kind);
+  }
+});
+
+test("a question nobody knows is shown, and once the person answers in the terminal nothing is typed for them", async () => {
+  const { setup } = started();
+  await setup.start();
+  screen = "Duo two-factor login for mike\n1. Duo Push\nPasscode or option (1-3):";
+  await look(setup, 3000);
+  expect(setup.step.at).toBe("signing");
+  await look(setup, 2000);
+  expect(setup.step).toMatchObject({ at: "unknown", text: screen });
+  expect(setup.takeOver()).toBe("t9");
+  screen += ` 1\n${OFFER}`;
+  await look(setup, 9000);
+  expect(sent).toEqual([]);
+  [screen, exit] = [`${screen} y\n{"name":"devbox"}`, 0];
+  await setup.tick();
+  expect(setup.step).toMatchObject({ at: "ready", name: "devbox" });
+});
+
+test("a login banner is not a question, also not during an install", async () => {
+  add = () => fails("hc_missing", "hc is not installed on devbox");
+  const { setup } = started();
+  await setup.start();
+  await setup.install();
+  screen = "Authorized use only.";
+  await look(setup, 60000);
+  expect(setup.step.at).toBe("installing");
+  // The login lapsed meanwhile: asked for as at first.
+  [screen, echo] = ["mike@devbox's password:", false];
+  await look(setup);
+  expect(setup.step.question.kind).toBe("password");
+});
+
+test("more than a screen of banner does not hide the question", async () => {
+  const { setup } = started();
+  await setup.start();
+  [screen, echo] = [`${"Authorized use only.\n".repeat(80)}mike@devbox's password:`, false];
+  await look(setup);
+  expect(setup.step.question.kind).toBe("password");
+  expect(calls.filter(([, a]) => a[0] === "read").every(([, a]) => a.includes("--json"))).toBe(true);
+});
+
+test("leaving a sign-in ends its terminal, leaving an install does not", async () => {
+  const signing = started();
+  await signing.setup.start();
+  await signing.setup.cancel();
+  expect(ran).toEqual([["terminal.kill", { terminal: "t9" }]]);
+  expect(calls.at(-1)![1]).toEqual(["rm", "--json", "--", "t9"]);
+  const count = signing.steps.length;
+  await signing.setup.tick();
+  expect(signing.steps.length).toBe(count);
+  [ran, add] = [[], () => fails("hc_missing", "")];
+  const installing = started();
+  await installing.setup.start();
+  await installing.setup.install();
+  await installing.setup.cancel();
+  expect(ran).toEqual([]);
+});
+
+test("leaving while the terminal is still starting ends it too", async () => {
+  const start = Promise.withResolvers<Answer>(), usual = answers;
+  answers = (cmd, args) => args[0] === "run" ? start.promise : usual(cmd, args);
+  const { setup } = started();
+  const going = setup.start();
+  await Bun.sleep(0);
+  setup.cancel();
+  start.resolve(json({ address: "t9" }));
+  await going;
+  expect(ran).toEqual([["terminal.kill", { terminal: "t9" }]]);
+});
+
+test("an install that still runs is picked up again, and a sign-in left behind is ended first", async () => {
+  live = [{ address: "t4", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add", "--install", "--json", "--", "devbox"] },
+    { address: "t5", state: "live", labels: { "apollo.machine": "other" }, argv: ["herdr-core", "machine", "add"] }];
+  const again = started();
+  await again.setup.start();
+  expect(again.setup.step.at).toBe("installing");
+  expect(again.setup.terminal).toBe("t4");
+  expect(calls).toEqual([]);
+  live = [{ address: "t6", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add", "--json", "--", "devbox"] }];
+  await started().setup.start();
+  expect(ran).toEqual([["terminal.kill", { terminal: "t6" }]]);
+});
+
+test("a core with only one of its names is found", async () => {
+  names = ["hc"];
+  const { setup } = started();
+  await setup.start();
+  expect(calls.filter(([, a]) => a[0] === "run").map(([, a]) => a[a.indexOf("--") + 1])).toEqual(["herdr-core", "hc"]);
+  expect(setup.terminal).toBe("t9");
+});
+
+test("signing in again is done only when the machine is back", async () => {
+  const again = async (state: string, wait = 0) => {
+    [screen, exit, machines] = [`{"state":"${state}"}`, null, [{ name: "japan", state, why: "no route" }]];
+    const { setup } = started("japan", { login: true });
+    await setup.start();
+    exit = 0;
+    await setup.tick();
+    setSystemTime(new Date(Date.now() + wait));
+    await setup.tick();
+    return setup.step;
+  };
+  expect(await again("connected")).toEqual({ at: "ready", name: "japan" });
+  expect(calls.find(([, a]) => a[0] === "run")![1].slice(-5)).toEqual(["machine", "login", "--json", "--", "japan"]);
+  expect((await again("needs_login")).title).toBe("japan did not accept the sign-in");
+  expect((await again("connecting")).at).toBe("connecting");
+  expect((await again("unreachable", 20000)).at).toBe("failed");
+});
+
+test("failures say what happened and what to do; a changed identity can only be forgotten by hand", async () => {
+  for (const [message, title] of [["ssh: Could not resolve hostname japan: nodename nor servname provided", "Can't find japan"], ["ssh: connect to host japan port 22: Connection refused", "japan does not accept SSH"],
+    ["ssh: connect to host japan port 22: Operation timed out", "japan does not answer"], ["mike@japan: Permission denied (publickey,password).", "japan did not accept the sign-in"], ["odd \u202etrouble", "Couldn't connect to japan"]]) {
+    add = () => fails("unreachable", message);
+    const { setup } = started("mike@japan");
+    await setup.start();
+    expect(setup.step).toMatchObject({ at: "failed", during: "connect", title });
+    expect(setup.step.hint).not.toContain("\u202e");
+  }
+  const changed = explain("@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.", "mike@it's.odd");
+  expect(changed.changed).toBe(true);
+  const quoted = Bun.spawnSync(["sh", "-c", `printf %s ${changed.command.slice("ssh-keygen -R ".length)}`]);
+  expect(quoted.stdout.toString()).toBe("it's.odd");
+});
+
+test("an install that fails says so apart from ssh", async () => {
+  add = () => fails("hc_missing", "");
+  const { setup } = started("mike@japan");
+  await setup.start();
+  await setup.install();
+  [screen, exit] = ['{"error":{"kind":"install_failed","message":"on mike@japan: No space left on device"}}', 1];
+  await setup.tick();
+  expect(setup.step).toMatchObject({ at: "failed", during: "install", title: "Couldn't install herdr-core on japan", said: "on mike@japan: No space left on device" });
+});
+
+test("someone adds it another way meanwhile", async () => {
+  add = () => fails("unreachable", "ssh: connect to host japan port 22: Connection refused");
+  const { setup } = started("japan");
+  await setup.start();
+  await setup.check();
+  expect(setup.step.at).toBe("failed");
+  machines = [{ target: "japan", name: "remote" }];
+  await setup.check();
+  expect(setup.step).toEqual({ at: "ready", name: "remote" });
+});
+
+test("Windows says what to do instead of asking, and WSL asks", async () => {
+  app = { platform: "windows" };
+  const login = started("mike@japan");
+  await login.setup.start();
+  expect(login.setup.step).toMatchObject({ at: "failed", title: "japan needs an SSH key", command: "ssh-add" });
+  add = () => fails("unreachable", "cannot reach mike@japan: Host key verification failed.");
+  for (const [target, said] of [["ssh://user@[::1]:2222", "ssh 'ssh://user@[::1]:2222'"], ["mike@japan", "ssh mike@japan"]]) {
+    const host = started(target);
+    await host.setup.start();
+    expect(host.setup.step.command).toBe(said);
+    expect(host.setup.step.changed).toBeUndefined();
+  }
+  expect(calls.some(([, a]) => a[0] === "run")).toBe(false);
+  app = { platform: "windows", wsl: "Ubuntu" };
+  const wsl = started();
+  await wsl.setup.start();
+  expect(wsl.setup.step.at).toBe("signing");
+});
+
+test("an address goes to herdr-core as one argument after --, whatever it is", async () => {
+  for (const target of ["ssh://user@[::1]:2222", "host';echo $HOME", "--help"]) {
+    calls = [];
+    await started(target).setup.start();
+    expect(calls[0][1]).toEqual(["machine", "add", "--json", "--", target]);
+    expect(Bun.spawnSync(["sh", "-c", `printf %s ${shellArg(target)}`]).stdout.toString()).toBe(target);
+  }
+});
+
+test("what people paste is read as an address", () => {
+  for (const [text, want] of [["  mike@japan ", "mike@japan"], ["ssh mike@japan", "mike@japan"], ["ssh -p 2222 mike@japan", "mike@japan:2222"], ["ssh -p2222 -l mike japan", "mike@japan:2222"],
+    ["ssh japan", "japan"], ["ssh", "ssh"], ["ssh -i key japan", null], ["ssh japan uptime", null], ["ssh -p 22", null]] as const) expect(address(text), text).toBe(want);
+});
+
+test("text from another machine is safe to show", () => {
+  expect(shown("a\u001b[31mb\u202e\n\n  c  \n")).toBe("a[31mb\nc");
+  expect(shown("x\n".repeat(50)).split("\n").length).toBe(6);
+  expect(shown("y".repeat(5000)).length).toBe(600);
+});
