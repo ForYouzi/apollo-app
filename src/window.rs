@@ -5793,6 +5793,8 @@ impl AppWindow {
                 // Esc stays with terminals (agents use it to interrupt) and windows.
                 .when(o.layout.is_none() && o.kind.modal_keys(), |d| d.key_context("Overlay"))
                 .when(sized(o.size.width), |d| d.w(w))
+                // A small window, or a big zoom: never wider than the window.
+                .when(o.kind == OverlayKind::Dialog, |d| d.debug_selector(|| "DIALOG".into()).max_w((viewport.width - inset).max(px(1.0))))
                 .when(sized(o.size.height), |d| if o.fit { d.max_h(h) } else { d.h(h) })
                 .when(!o.bare, |d| d.bg(c("popover")).border_1().border_color(c("border")).rounded(settings::z(8.0)).shadow_lg())
                 .overflow_hidden()
@@ -7445,6 +7447,24 @@ mod tests {
         }
         layout.traffic_lights = None;
         assert_eq!(super::traffic_light_divider_inset(&layout, crate::layout::Axis::Row, 0, true, 1.0), 0.0);
+    }
+
+    #[test]
+    fn a_dialog_is_never_wider_than_its_window() {
+        in_own_process("narrow_dialog");
+    }
+
+    #[gpui::test]
+    fn narrow_dialog(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("narrow_dialog") { return; }
+        let (view, cx) = open_window(cx, "zz-wide", "import {View,div} from 'gpui-kit'; export default class A extends View { render() { return div().w_full().h(40); } }", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| this.open_overlay("wide".into(), json!({"kind":"dialog","mod":"zz-wide","width":620}), window, cx));
+        for (window, want) in [(900.0, 620.0), (460.0, 444.0)] {
+            cx.simulate_resize(size(px(window), px(600.0)));
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("DIALOG").unwrap().size.width, px(want), "in {window}");
+        }
     }
 
     #[gpui::test]

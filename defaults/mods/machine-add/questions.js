@@ -13,6 +13,15 @@ export function shown(text, lines = 6) {
 export const hostOf = (target) => target.replace(/^ssh:\/\//, "").replace(/^.*@/, "").replace(/:\d+$/, "");
 export const shortened = (name) => name.length <= 30 ? name : `${name.slice(0, 15)}…${name.slice(-12)}`;
 
+const portOf = (target) => target.match(/^[^:[\]]+:(\d+)$/)?.[1];
+// herdr-core keeps an address with a port as ssh://; both mean the same machine.
+export const sameTarget = (a, b) => a.replace(/^ssh:\/\//, "") === b.replace(/^ssh:\/\//, "");
+// The command a person types for an address: ssh knows ssh://host:port, but not host:port.
+export function sshCommand(target) {
+  const port = portOf(target);
+  return port ? `ssh -p ${port} ${shellArg(target.slice(0, -port.length - 1))}` : `ssh ${shellArg(target)}`;
+}
+
 // How ssh reaches a machine, from what people paste: `ssh -p 2222 mike@japan` too.
 export function address(text) {
   const words = text.trim().split(/\s+/);
@@ -36,7 +45,7 @@ const OURS = [
   /^The authenticity of host .+ can't be established\.$/, /^\S+ key fingerprint is:? .+$/, /^This key is not known by any other names\.?$/,
   /^This host key is known by the following other names\/addresses:$/, /^\S+known_hosts\d?:\d+: .+$/, /^(No m|M)atching host key fingerprint found in DNS\.$/,
   /^Are you sure you want to continue connecting /, /^Warning: Permanently added .+ to the list of known hosts\.$/,
-  /^Enter passphrase for /, /^Enter PIN for /, /^\*\* (WARNING: connection is not using a post-quantum|This session may be vulnerable|The server may need to be upgraded)/,
+  /^Enter passphrase for /, /^Enter PIN for /, /^Confirm user presence for key /, /^\*\* (WARNING: connection is not using a post-quantum|This session may be vulnerable|The server may need to be upgraded)/,
 ];
 
 // The question a screen ends with, or null. Only forms OpenSSH and herdr-core are known to use:
@@ -57,7 +66,7 @@ export function question(screen, { from = 0, marked = true } = {}) {
   const passphrase = text.match(/^Enter passphrase for (?:key )?['"]?(.+?)['"]?:$/);
   if (passphrase) return ours && marked ? { kind: "passphrase", text, key: passphrase[1] } : null;
   if (/^Enter PIN for .+:$/.test(text)) return ours && marked ? { kind: "pin", text } : null;
-  if (/^Confirm user presence for key /.test(text)) return { kind: "touch", text };
+  if (/^Confirm user presence for key /.test(text)) return ours && marked ? { kind: "touch", text } : null;
   if (/\bpassword(?: for [^:]+)?:$/i.test(text)) return { kind: "password", text };
   // A menu ("Passcode or option (1-3):") needs what is above it, so it is for the terminal.
   if (/\b(code|passcode|otp|token)\b[^:]*:$/i.test(text) && !/\boption\b/i.test(text)) return { kind: "code", text };
@@ -69,7 +78,7 @@ export function explain(error, target) {
   const has = (...texts) => texts.some((t) => error.includes(t));
   const name = hostOf(target), host = shortened(name);
   if (has("REMOTE HOST IDENTIFICATION HAS CHANGED")) {
-    const named = error.match(/ssh-keygen .*-R ['"]?([^\s'"]+)/)?.[1] ?? name;
+    const named = error.match(/ssh-keygen .*-R ['"]?([^\s'"]+)/)?.[1] ?? (portOf(target) ? `[${name}]:${portOf(target)}` : name);
     return {
       changed: true, title: `The identity of ${host} has changed`,
       hint: "It was reinstalled, or someone is in between. Apollo did not connect. If you know why it changed, run this in a terminal, then try again:",

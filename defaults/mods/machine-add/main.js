@@ -1,9 +1,9 @@
 // Add a device to your herd or connect a machine over SSH.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Button, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { hc, exec, home, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "herdr";
 import { HerdAdd } from "./herd.js";
-import { SetupBox } from "./box.js";
+import { SetupBox, iconButton, quietButton } from "./box.js";
 import { address, shellArg } from "./questions.js";
 import { Setup } from "./setup.js";
 
@@ -187,7 +187,7 @@ export default class MachineAdd extends View {
 
   // Shows one machine's setup in the list's place, and keeps it going.
   open(target, login, cx) {
-    const setup = new Setup(target, { login, changed: () => { this.changed = true; } });
+    const setup = new Setup(target, { login, changed: () => { this.changed = true; this.box?.arrived(); } });
     this.box = new SetupBox(setup, this, cx);
     this.box.arrived();
     let look = 0;
@@ -199,8 +199,6 @@ export default class MachineAdd extends View {
       // The clock of an install moves once a second.
       if (this.changed) {
         this.changed = false;
-        if (box.step !== step) box.arrived();
-        box.step = step;
         if (step.at === "ready") cx.spawn(async (cx) => {
           await this.refresh();
           if (!setup.login) await this.checkMac(step.name);
@@ -261,10 +259,8 @@ export default class MachineAdd extends View {
       .child(div().text_size(12.5).text_color(t.muted).child(`Run this on ${m.name} once:`))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).text_size(12).text_color(t.foreground).child(command))
-        .child(div().id(`ma-logout-copy-${m.name}`).px(10).py(4).rounded(6).bg(t.control).text_color(t.foreground)
-          .text_size(12).cursor_pointer().hover(s => s.bg(t.controlHover))
-          .on_click((_e, cx) => { cx.write_to_clipboard(command); this.copiedCommand = command; cx.notify(); })
-          .child(this.copiedCommand === command ? "Copied" : "Copy")));
+        .child(quietButton(t, `ma-logout-copy-${m.name}`, this.copiedCommand === command ? "Copied" : "Copy", t.canvas,
+          (_e, cx) => { cx.write_to_clipboard(command); this.copiedCommand = command; cx.notify(); })));
   }
 
   macCard(t, target) {
@@ -292,25 +288,11 @@ export default class MachineAdd extends View {
           .gap(8)
           .items_center()
           .child(
-            div()
-              .id(`ma-mac-${target}`)
-              .h(28)
-              .px(12)
-              .flex()
-              .items_center()
-              .rounded(7)
-              .bg(t.accent)
-              .text_color(t.accent_foreground)
-              .text_size(12)
-              .font_medium()
-              .cursor_pointer()
-              .hover((s) => s.opacity(0.88))
-              .on_click((_e, cx) => {
-                exec("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"], { on: mac.name }).catch(() => null);
-                this.opened[target] = true;
-                cx.notify();
-              })
-              .child(`Open the setting on ${mac.name}`),
+            quietButton(t, `ma-mac-${target}`, `Open the setting on ${mac.name}`, t.canvas, (_e, cx) => {
+              exec("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"], { on: mac.name }).catch(() => null);
+              this.opened[target] = true;
+              cx.notify();
+            }),
           )
           .when(Boolean(this.opened[target]), (el) => el.child(div().text_size(12).text_color(t.dim).child("It's open on the Mac's screen."))),
       );
@@ -474,13 +456,7 @@ export default class MachineAdd extends View {
     return h_flex().size_full().px(14).gap(9).items_center().bg(t.canvas).border_b(1).border_color(t.border)
       .child(svg(I("terminal")).size(14).flex_none().text_color(t.muted))
       .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(`Answer ${name} here`))
-      .child(this.iconButton(t, "ma-terminal-close", "x", "Close the terminal", () => closeOverlay(overlay)));
-  }
-
-  iconButton(t, id, icon, label, action) {
-    return Button.new(id).size(28).min_w(28).rounded(7).flex().items_center().justify_center().border(2).border_color(t.canvas + "00").text_color(t.dim).cursor_pointer()
-      .accessibility_label(label).hover((s) => s.bg(t.controlHover).text_color(t.foreground)).focus((s) => s.border_color(t.foreground).text_color(t.foreground))
-      .on_click(action).child(svg(I(icon)).size(15));
+      .child(iconButton(t, "ma-terminal-close", "x", "Close the terminal", () => closeOverlay(overlay)));
   }
 
   // What a machine that was just added needs once.
@@ -497,14 +473,14 @@ export default class MachineAdd extends View {
       .on_key_down((e, cx) => this.key(e, cx))
       .on_action("overlay.close", (_e, cx) => { this.leave(cx); cx.stop_propagation(); })
       .on_size_change((size, cx) => { this.width = size.width / (settings()?.zoom || 1); cx.notify(); })
-      .w_full().min_h(0).max_h(620).when(notes.length > 0, el => el.overflow_y_scroll())
+      .w_full().min_h(0).max_h(620)
       .p(16).gap(12).bg(t.canvas).text_color(t.foreground)
       .child(h_flex().flex_none().gap(6).items_center()
-        .when(!login, el => el.child(this.iconButton(t, "ma-back", "chevron-left", "Back to the list", (_e, cx) => this.leave(cx)).ml(-6)))
+        .when(!login, el => el.child(iconButton(t, "ma-back", "chevron-left", "Back to the list", (_e, cx) => this.leave(cx)).ml(-6)))
         .child(div().flex_1().min_w(0).truncate().text_size(20).font_semibold().child(login ? "Sign in" : "Add a machine"))
-        .child(this.iconButton(t, "ma-esc", "x", login ? "Close Sign in" : "Close Add a machine", (_e, cx) => this.dismiss(cx))))
+        .child(iconButton(t, "ma-esc", "x", login ? "Close Sign in" : "Close Add a machine", (_e, cx) => this.dismiss(cx))))
       .child(this.box.render(t, this.width !== undefined && this.width < 560))
-      .children(notes);
+      .when(notes.length > 0, el => el.child(v_flex().id("ma-notes").w_full().min_h(0).flex_shrink(1).overflow_y_scroll().children(notes)));
   }
 
   render() {

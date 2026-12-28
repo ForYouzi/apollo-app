@@ -12,19 +12,35 @@ const TITLES = {
   passphrase: () => ["Unlock your SSH key", "Unlock"], pin: () => ["Enter your security key's PIN", "Continue"],
 };
 
+// A control with a focus ring that keeps a gap, so it shows on any color. `on`: what is under it.
+export function ringed(t, id, on, action) {
+  return Button.new(id).flex_none().m(-3).p(1).rounded(11).border(2).border_color(on + "00").cursor_pointer()
+    .focus((s) => s.border_color(t.foreground)).on_click(action);
+}
+
+export function quietButton(t, id, label, on, action) {
+  return ringed(t, id, on, action).child(h_flex().h(26).px(10).items_center().rounded(7).border_1().border_color(t.input).bg(t.control)
+    .text_size(12).font_medium().text_color(t.foreground).whitespace_nowrap().hover((s) => s.bg(t.controlHover)).child(label));
+}
+
+export function iconButton(t, id, icon, label, action) {
+  return ringed(t, id, t.canvas, action).accessibility_label(label).child(div().size(28).rounded(7).flex().items_center().justify_center()
+    .text_color(t.dim).hover((s) => s.bg(t.controlHover).text_color(t.foreground)).child(svg(I(icon)).size(15)));
+}
+
 // What each step says and offers. `focus`: where the keyboard starts; `to`: what a button does.
-export function words(step, x, version) {
+export function words(step, x, version, name = x) {
   const puts = `This puts ${version ? `version ${version}` : "this computer's version"} in your home folder on ${x}. No administrator rights needed.`;
   const button = (label, to, primary = false) => ({ label, to, primary });
   switch (step.at) {
     case "missing": return { done: "Connected", title: step.outdated ? `herdr-core on ${x} is too old` : `herdr-core isn't on ${x} yet`,
       body: (step.outdated ? "Apollo can't talk to that version. " : "Apollo needs it there to run your terminals and agents. ") + puts,
       buttons: [button("Not now", "back"), button(step.outdated ? "Update and add" : "Install and add", "install", true)], focus: "install" };
-    case "installing": return { done: "Connected", busy: true, title: `Installing herdr-core on ${x}…`, clock: true, terminal: true,
+    case "installing": return { done: "Connected", busy: true, title: `Installing herdr-core on ${x}…`, clock: true, terminal: Boolean(step.said),
       body: `This can take a few minutes. You can close this window: ${x} shows up in the sidebar when it is done.`, buttons: [button("Close", "close")] };
     case "asking": {
       const { kind, text, algorithm, fingerprint } = step.question;
-      if (kind === "trust") return { terminal: true, whole: true, title: `First time connecting to ${x}`,
+      if (kind === "trust") return { terminal: true, whole: true, title: `First time connecting to ${name}`,
         body: `Compare this ${algorithm} fingerprint with the one from the person or service that runs it. If they differ, cancel.`,
         facts: fingerprint, copy: true, buttons: [button("Cancel", "back"), button("Trust and connect", "answer", true)] };
       const asker = kind === "password" || kind === "code" ? `${x} asks:` : "SSH on this computer asks:";
@@ -71,7 +87,7 @@ export class SetupBox {
   get words() {
     const { step, target, login } = this.setup;
     const name = step.at === "ready" ? step.name : login ? target : hostOf(target);
-    return words({ ...step, login }, shortened(name), this.version);
+    return words({ ...step, login }, shortened(name), this.version, name);
   }
 
   // The setup moved on: called with every new step, before it is drawn.
@@ -80,6 +96,7 @@ export class SetupBox {
     this.since = Date.now();
     this.typed = "";
     this.shown = false;
+    if (this.setup.step.at === "by-hand") return; // The keyboard is in the terminal.
     const { focus } = this.words;
     if (focus === "field") {
       this.fresh();
@@ -87,15 +104,15 @@ export class SetupBox {
     } else (this.handles[focus] ?? this.handles.whole).focus();
   }
 
-  // Right after a step came, a key or click meant for the one before does nothing.
+  // Right after a step came, a key or click meant for the one before does nothing. (Esc and × always work.)
   act(to, cx) {
     const { setup, owner } = this, { step } = setup;
-    if ((this.drawn !== step || Date.now() - this.since < 500) && to !== "back" && to !== "close") return;
+    if (this.drawn !== step || Date.now() - this.since < 500) return;
     if (to === "back") owner.leave(cx);
     else if (to === "close") owner.dismiss(cx);
     else if (to === "space") { run("space.new", { machine: step.name }); owner.dismiss(cx); }
     else if (to === "terminal") this.openTerminal();
-    else if (to === "install" || (to === "again" && step.during === "install")) { this.started = Date.now(); cx.spawn(() => setup.install()); }
+    else if (to === "install" || (to === "again" && step.during === "install")) cx.spawn(() => setup.install());
     else if (to === "again") cx.spawn(() => setup.start());
     else if (to === "answer") {
       if (step.at !== "asking" || (this.words.field && !this.typed)) return;
@@ -126,18 +143,15 @@ export class SetupBox {
   button(t, { label, to, primary, icon }) {
     const off = to === "answer" && this.words.field && !this.typed;
     const [bg, fg, border] = off ? [t.canvas, t.dim, t.border] : primary ? [t.accent, t.accent_foreground, t.accent] : [t.control, t.foreground, t.input];
-    // The ring keeps a gap, so it shows on the accent color too.
-    return Button.new(`ma-${to}`).track_focus(this.handles[to]).tab_index(0).disabled(Boolean(off)).flex_none().m(-3).p(1).rounded(11).border(2).border_color(t.card)
-      .focus((s) => s.border_color(t.foreground)).when(!off, (el) => el.cursor_pointer().on_click((_e, cx) => this.act(to, cx)))
+    return ringed(t, `ma-${to}`, t.card, (_e, cx) => this.act(to, cx)).track_focus(this.handles[to]).tab_index(0).disabled(Boolean(off))
       .child(h_flex().h(32).px(14).gap(7).items_center().justify_center().rounded(8).border_1().border_color(border).bg(bg).text_color(fg)
         .text_size(12.5).font_medium().whitespace_nowrap().when(!off, (el) => el.hover((s) => primary ? s.opacity(0.9) : s.bg(t.controlHover)))
         .when(Boolean(icon), (el) => el.child(svg(I(icon)).size(13).flex_none())).child(label));
   }
 
   link(t, id, icon, label, action) {
-    return Button.new(id).flex_none().h(28).px(6).mx(-8).rounded(7).border(2).border_color(t.card + "00").cursor_pointer().text_size(12).text_color(t.dim)
-      .hover((s) => s.text_color(t.foreground)).focus((s) => s.border_color(t.foreground).text_color(t.foreground)).on_click(action)
-      .child(h_flex().h_full().gap(6).items_center().when(Boolean(icon), (el) => el.child(svg(I(icon)).size(13).flex_none())).child(label));
+    return ringed(t, id, t.card, action).child(h_flex().h(26).px(6).gap(6).items_center().rounded(7).text_size(12).text_color(t.dim)
+      .hover((s) => s.text_color(t.foreground)).when(Boolean(icon), (el) => el.child(svg(I(icon)).size(13).flex_none())).child(label));
   }
 
   // SSH's or the machine's own words: a fingerprint, a command, an error.
@@ -145,10 +159,8 @@ export class SetupBox {
     return h_flex().w_full().min_h(36).pl(12).pr(6).py(5).gap(8).items_center().rounded(8).bg(t.canvas).border_1().border_color(t.border)
       .child(v_flex().flex_1().min_w(0).children(text.split("\n").map((line) =>
         div().w_full().min_w(0).font_family(MONO).text_size(12).line_height("18px").text_color(t.foreground).child(line))))
-      .when(Boolean(copy), (el) => el.child(Button.new("ma-copy").flex_none().h(28).px(10).rounded(7).border(2).border_color(t.control).bg(t.control)
-        .text_size(12).font_medium().text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.controlHover)).focus((s) => s.border_color(t.foreground))
-        .on_click((_e, cx) => { cx.write_to_clipboard(text); this.copied = text; cx.notify(); })
-        .child(h_flex().h_full().items_center().child(this.copied === text ? "Copied" : "Copy"))));
+      .when(Boolean(copy), (el) => el.child(quietButton(t, "ma-copy", this.copied === text ? "Copied" : "Copy", t.canvas,
+        (_e, cx) => { cx.write_to_clipboard(text); this.copied = text; cx.notify(); })));
   }
 
   header(t, w) {
@@ -177,7 +189,7 @@ export class SetupBox {
           this.field.set_masked(!this.shown);
           this.field.focus();
           cx.notify();
-        }).mx(0)))
+        })))
       .child(again && !this.typed
         ? h_flex().gap(6).items_center().text_color(t.danger).child(svg(I("x")).size(13).flex_none()).child(div().text_size(12).line_height("17px").child("That didn't work. Try again."))
         : div().text_size(12).line_height("17px").text_color(t.dim).child("Goes only to SSH. Apollo doesn't keep it."));
@@ -192,14 +204,14 @@ export class SetupBox {
 
   render(t, narrow) {
     this.drawn = this.setup.step;
-    const w = this.words, more = this.more(t), seconds = Math.max(0, Math.floor((Date.now() - (this.started ?? Date.now())) / 1000));
+    const w = this.words, more = this.more(t), seconds = Math.max(0, Math.floor((Date.now() - (this.setup.began ?? Date.now())) / 1000));
     const said = v_flex().w_full().gap(w.asks ? 6 : 10)
       .child(v_flex().w_full().gap(4)
         .child(h_flex().gap(8).items_start()
           .when(Boolean(w.busy), (el) => el.child(div().h(22).flex().items_center().child(svg(I("spinner")).size(14).flex_none().text_color(t.working).spin(900))))
           .when(Boolean(w.icon), (el) => el.child(div().h(22).flex().items_center().child(svg(I(w.icon)).size(15).flex_none().text_color(w.on ? t.ansi2 : t.danger))))
           .child(div().flex_1().min_w(0).text_size(15).line_height("22px").text_color(t.foreground).child(w.title))
-          .when(Boolean(w.clock && this.started), (el) => el.child(div().flex_none().font_family(MONO).text_size(12).line_height("22px").text_color(t.dim)
+          .when(Boolean(w.clock && this.setup.began), (el) => el.child(div().flex_none().font_family(MONO).text_size(12).line_height("22px").text_color(t.dim)
             .child(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`))))
         .when(Boolean(w.body), (el) => el.child(div().text_size(13).line_height("19px").text_color(t.muted).child(w.body))))
       .when(Boolean(w.facts), (el) => el.child(this.facts(t, w.facts, w.copy)))

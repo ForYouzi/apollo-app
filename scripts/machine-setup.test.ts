@@ -15,8 +15,9 @@ mock.module("herdr", () => ({
   run: (name: string, args: unknown) => { ran.push([name, args]); return null; },
   terminals: () => live, settings: () => ({ wsl: app.wsl }), window: () => ({ platform: app.platform }),
 }));
-const { Setup } = await import("../defaults/mods/machine-add/setup.js");
-const { address, explain, question, shellArg, shown } = await import("../defaults/mods/machine-add/questions.js");
+// Installs in progress are remembered by the module: every test gets its own.
+let Setup: any, fresh = 0;
+const { address, explain, question, sameTarget, shellArg, shown, sshCommand } = await import("../defaults/mods/machine-add/questions.js");
 
 const TRUST = `The authenticity of host '[127.0.0.1]:22022 ([127.0.0.1]:22022)' can't be established.
 ED25519 key fingerprint is: SHA256:+v8XkEwMl6xiiIbgIAQNycws7PYvbd/ZvNv56YyQN5I
@@ -29,7 +30,8 @@ const OFFER = "devbox has no hc. Copy this hc (0.1.23) there? [Y/n]";
 
 // A hidden terminal: its screen, whether ssh turned echo off, and how it ended.
 let screen = "", echo = true, exit: number | null = null, add: (args: string[]) => Answer, machines: any[] = [], names = ["herdr-core", "hc"];
-beforeEach(() => {
+beforeEach(async () => {
+  ({ Setup } = await import(`../defaults/mods/machine-add/setup.js?${fresh++}`));
   setSystemTime(new Date("2026-12-28T10:00:00Z"));
   [calls, sent, ran, live, machines, app] = [[], [], [], [], [], { platform: "macos" }];
   [screen, echo, exit, names] = ["", true, null, ["herdr-core", "hc"]];
@@ -40,7 +42,7 @@ beforeEach(() => {
     if (cmd === "sh") return { code: 0, stdout: `lflags: icanon isig iexten ${echo ? "echo" : "-echo"} echoe\n`, stderr: "" };
     if (args[0] === "machine") return args[1] === "ls" ? json({ machines }) : add(args);
     if (args[0] === "run") return names.includes(args[args.indexOf("--") + 1]) ? json({ address: "t9" }) : fails("spawn_failed", "cannot start");
-    if (args[0] === "get") return json({ state: exit === null ? "live" : "finished", exit_code: exit, pid: 77 });
+    if (args[0] === "get") return json({ address: args.at(-1), state: exit === null ? "live" : "finished", exit_code: exit, pid: 77 });
     if (args[0] === "read") return json({ text: screen });
     return json({});
   };
@@ -149,7 +151,7 @@ test("text a server prints to look like a question of this computer is never dra
   expect(sent).toEqual([]);
   // Around it, in one, or marked as the server's.
   for (const fake of [`Welcome to devbox\n${PASSPHRASE}`, `(mike@devbox) \n${PASSPHRASE}`, `(mike@devbox) ${PASSPHRASE}`,
-    "Enter passphrase for key '/Users/mike/.ssh/id_ed25519' (mike@devbox) :", `Welcome\n${TRUST}`, "Hello\nEnter PIN for ED25519-SK key /k:"]) {
+    "Enter passphrase for key '/Users/mike/.ssh/id_ed25519' (mike@devbox) :", `Welcome\n${TRUST}`, "Hello\nConfirm user presence for key ED25519-SK SHA256:abc", "Hello\nEnter PIN for ED25519-SK key /k:"]) {
     expect(question(fake, marked)).toBeNull();
   }
   // An ssh that does not mark a server's questions is not trusted with a passphrase or PIN.
@@ -193,6 +195,7 @@ test("a login banner is not a question, also not during an install", async () =>
   screen = "Authorized use only.";
   await look(setup, 60000);
   expect(setup.step.at).toBe("installing");
+  expect(setup.step.text).toBeUndefined();
   // The login lapsed meanwhile: asked for as at first.
   [screen, echo] = ["mike@devbox's password:", false];
   await look(setup);
@@ -307,9 +310,91 @@ test("someone adds it another way meanwhile", async () => {
   await setup.start();
   await setup.check();
   expect(setup.step.at).toBe("failed");
+  machines = [{ target: "elsewhere", name: "japan" }]; // Another machine that only has that name.
+  await setup.check();
+  expect(setup.step.at).toBe("failed");
   machines = [{ target: "japan", name: "remote" }];
   await setup.check();
   expect(setup.step).toEqual({ at: "ready", name: "remote" });
+  // Also while this one still asks: its terminal goes. herdr-core writes a port its own way.
+  add = () => fails("needs_login", "");
+  const asking = started("mike@japan:2222");
+  await asking.setup.start();
+  machines = [{ target: "ssh://mike@japan:2222", name: "two" }];
+  await asking.setup.check();
+  expect(asking.setup.step).toEqual({ at: "ready", name: "two" });
+  expect(ran).toEqual([["terminal.kill", { terminal: "t9" }]]);
+});
+
+test("another screen's terminals on a machine are left alone", async () => {
+  add = () => fails("hc_missing", "");
+  live = [{ address: "remote/t9", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add", "--install"] },
+    { address: "remote/t8", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add"] }];
+  const { setup } = started();
+  await setup.start();
+  expect(setup.step.at).toBe("missing");
+  expect(ran).toEqual([]);
+});
+
+test("two dialogs, or a retry, never start a second install", async () => {
+  add = () => fails("hc_missing", "");
+  const one = started(), two = started();
+  await Promise.all([one.setup.start(), two.setup.start()]);
+  await Promise.all([one.setup.install(), two.setup.install()]);
+  expect(calls.filter(([, a]) => a[0] === "run").length).toBe(1);
+  expect([one.setup.terminal, two.setup.terminal]).toEqual(["t9", "t9"]);
+  // The core does not answer for a moment: that is no end.
+  const usual = answers;
+  answers = (cmd, args) => args[0] === "get" ? fails("unavailable", "busy") : usual(cmd, args);
+  await one.setup.tick();
+  expect(one.setup.step.at).toBe("installing");
+  answers = (cmd, args) => args[0] === "get" ? fails("not_found", "no terminal") : usual(cmd, args);
+  await one.setup.tick();
+  expect(one.setup.step.at).toBe("failed");
+});
+
+test("an install the person answered by hand is still theirs when the dialog comes back", async () => {
+  add = () => fails("hc_missing", "");
+  const first = started();
+  await first.setup.start();
+  await first.setup.install();
+  first.setup.takeOver();
+  expect(calls.at(-1)![1]).toEqual(["label", "--json", "t9", "apollo.by-hand=1"]);
+  await first.setup.cancel();
+  live = [{ address: "t9", state: "live", created_ms: 5, labels: { "apollo.machine": "devbox", "apollo.by-hand": "1" }, argv: ["herdr-core", "machine", "add", "--install"] }];
+  const again = started();
+  await again.setup.start();
+  expect(again.setup.step.at).toBe("by-hand");
+  expect(again.setup.began).toBe(5);
+  screen = OFFER;
+  await look(again.setup, 9000);
+  expect(sent).toEqual([]);
+});
+
+test("the name of the new machine comes from herdr-core's answer, not from what a server prints", async () => {
+  const { setup } = started();
+  await setup.start();
+  [screen, exit] = ['{"name":"other"}\nWelcome\n{"host":"hawk","name":"dev\nbox"}', 0]; // The answer can wrap.
+  await setup.tick();
+  expect(setup.step.name).toBe("devbox");
+});
+
+test("an install that waits for something unknown lets the person look", async () => {
+  add = () => fails("hc_missing", "");
+  const { setup } = started();
+  await setup.start();
+  await setup.install();
+  expect(setup.step.said).toBeUndefined();
+  screen = "Authorized use only.\nConfirm user presence for key ED25519-SK SHA256:abc";
+  await look(setup, 16000);
+  expect(setup.step).toEqual({ at: "installing", said: true });
+});
+
+test("the same machine is known however its port is written", () => {
+  expect(sameTarget("ssh://can@x:2222", "can@x:2222")).toBe(true);
+  expect(sameTarget("can@x", "can@y")).toBe(false);
+  expect(sshCommand("mike@japan")).toBe("ssh mike@japan");
+  expect(explain("REMOTE HOST IDENTIFICATION HAS CHANGED", "mike@japan:2222").command).toBe("ssh-keygen -R '[japan]:2222'");
 });
 
 test("Windows says what to do instead of asking, and WSL asks", async () => {
@@ -318,7 +403,7 @@ test("Windows says what to do instead of asking, and WSL asks", async () => {
   await login.setup.start();
   expect(login.setup.step).toMatchObject({ at: "failed", title: "japan needs an SSH key", command: "ssh-add" });
   add = () => fails("unreachable", "cannot reach mike@japan: Host key verification failed.");
-  for (const [target, said] of [["ssh://user@[::1]:2222", "ssh 'ssh://user@[::1]:2222'"], ["mike@japan", "ssh mike@japan"]]) {
+  for (const [target, said] of [["ssh://user@[::1]:2222", "ssh 'ssh://user@[::1]:2222'"], ["mike@japan", "ssh mike@japan"], ["mike@japan:2222", "ssh -p 2222 mike@japan"]]) {
     const host = started(target);
     await host.setup.start();
     expect(host.setup.step.command).toBe(said);
