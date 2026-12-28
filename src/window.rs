@@ -9634,6 +9634,47 @@ export default class extends View {
     }
 
     #[test]
+    fn holding_cmd_over_a_link_shows_where_it_goes() {
+        in_own_process("link_preview_on_hover");
+    }
+
+    #[gpui::test]
+    fn link_preview_on_hover(cx: &mut gpui::TestAppContext) {
+        use gpui::*;
+        if !running_alone("link_preview_on_hover") { return; }
+        let (view, cx) = open_window(cx, "unused", "", serde_json::json!({"id":"center","type":"block","content":{"tab":"active"}}));
+        let folder = std::fs::canonicalize(crate::mods::app_dir()).unwrap();
+        let term = view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "", "", crate::model::Tab::new("t", "", "p", "t1"));
+            this.sync(window, cx);
+            let term = this.terms["p"].view.clone();
+            // On the first line, and lower down: the box is under the one and over the other.
+            let line = format!("Path {}", folder.display());
+            term.update(cx, |t, cx| t.ingest_test_output(format!("{line}\r\n\n\n\n\n\n\n\n{line}").as_bytes(), cx));
+            term
+        });
+        let mut draw = |cx: &mut VisualTestContext| { cx.run_until_parked(); cx.update(|window, cx| window.draw(cx).clear(cx)); };
+        draw(cx);
+        let cmd = if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() };
+        for (row, below) in [(0, true), (8, false)] {
+            let (at, _) = term.read_with(cx, |t, _| t.test_link(8, row));
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            draw(cx);
+            assert!(cx.debug_bounds("link-preview").is_none(), "nothing without the key");
+            cx.simulate_modifiers_change(cmd);
+            draw(cx);
+            let shown = cx.debug_bounds("link-preview").expect("the key alone shows it, the pointer at rest");
+            assert_eq!(term.read_with(cx, |t, _| t.test_link(0, 0).1[0].0), row as u16, "and underlines the link");
+            assert!(!shown.contains(&at), "it does not cover what is pointed at");
+            assert_eq!(shown.top() > at.y, below);
+            cx.simulate_modifiers_change(Modifiers::default());
+            draw(cx);
+            assert!(cx.debug_bounds("link-preview").is_none());
+            assert!(term.read_with(cx, |t, _| t.test_link(0, 0).1.is_empty()));
+        }
+    }
+
+    #[test]
     fn a_layout_change_on_its_way_survives_a_rename() {
         in_own_process("rename_keeps_a_pending_write");
     }

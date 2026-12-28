@@ -763,6 +763,13 @@ impl TerminalView {
         }).detach();
     }
 
+    /// The middle of a cell in the window, and the cells underlined as a link.
+    #[cfg(test)]
+    pub(crate) fn test_link(&self, col: usize, row: usize) -> (Point<Pixels>, vt::Spans) {
+        let g = self.grid.borrow();
+        (g.origin + point(g.cell.width * (col as f32 + 0.5), g.cell.height * (row as f32 + 0.5)), g.link_spans.clone())
+    }
+
     #[cfg(test)]
     pub(crate) fn ingest_test_output(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         assert!(self.ingest([Stream::Data(bytes.to_vec())], cx));
@@ -1992,6 +1999,31 @@ fn mouse_mods(m: Modifiers) -> GhosttyMods {
         mods |= GHOSTTY_MODS_CTRL as GhosttyMods;
     }
     mods
+}
+
+/// Where a link goes, for the box beside it. A program chose the text of a link, not of this:
+/// what could reorder or hide part of it shows as its code.
+fn link_preview(target: &LinkTarget) -> Option<String> {
+    const LONGEST: usize = 600;
+    let LinkTarget::External(click) = target else { return None };
+    let goes = match &click.native {
+        Some(links::Target::Url(url)) => url.clone(),
+        Some(links::Target::File(path)) => path.display().to_string(),
+        None => {
+            let link = &click.handlers.first()?.1;
+            ["url", "path", "raw"].iter().find_map(|key| link[*key].as_str())?.to_owned()
+        }
+    };
+    let hidden = |c: char| c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+    let mut shown = String::new();
+    for (n, c) in goes.chars().enumerate() {
+        if n == LONGEST {
+            shown.push('…');
+            break;
+        }
+        if hidden(c) { shown.extend(c.escape_unicode()); } else { shown.push(c); }
+    }
+    Some(shown).filter(|s| !s.is_empty())
 }
 
 fn link_mods(m: &Modifiers) -> bool {
@@ -3313,9 +3345,9 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
         (g.painted, g.painted_with) = (painted, with);
     }
 
+    let link_color = crate::settings::color("accent");
     for &(y, x0, x1) in &link_spans {
         let Some(row) = frame.rows.get(y as usize) else { continue };
-        let color = row.get(x0 as usize).map_or(hsla(vt::theme().fg), |c| hsla(c.fg));
         let (x0, x1) = (x0 as usize, (x1 as usize + 1).min(row.len()));
         if x0 >= x1 {
             continue;
@@ -3323,7 +3355,7 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
         let runs = visual_row(y as usize).map(|visual| bidi_visual_runs(&visual.map, x0, x1 - 1));
         for &(from, to) in runs.as_deref().unwrap_or(&[(x0, x1 - 1)]) {
             let line = Bounds::new(at(from, y as usize) + point(px(0.0), metrics.underline), size(cell.width * (to + 1 - from) as f32, metrics.underline_thickness));
-            window.paint_quad(fill(snap_box(line), color));
+            window.paint_quad(fill(snap_box(line), link_color));
         }
     }
 
@@ -3514,6 +3546,16 @@ impl Render for TerminalView {
         let (link, spans) = found.unzip();
         self.link = link;
         self.grid.borrow_mut().link_spans = spans.unwrap_or_default();
+        let preview = self.link.as_ref().and_then(link_preview).and_then(|goes| {
+            let g = self.grid.borrow();
+            let row = hover.map(|pos| (f32::from(pos.y - g.origin.y) / f32::from(cell.height)) as u16);
+            let &(y, x, _) = g.link_spans.iter().find(|span| Some(span.0) == row).or(g.link_spans.first())?;
+            let at = g.origin + point(cell.width * f32::from(x), cell.height * f32::from(y));
+            // Above the link, where the pointer doesn't cover it; below when there is no room.
+            let gap = crate::settings::z(5.0);
+            let above = at.y > crate::settings::z(56.0);
+            Some((goes, if above { Anchor::BottomLeft } else { Anchor::TopLeft }, if above { at - point(px(0.0), gap) } else { at + point(px(0.0), cell.height + gap) }))
+        });
         let grid = self.grid.clone();
         let grid_paint = self.grid.clone();
         let fit_view = cx.entity().downgrade();
@@ -3737,6 +3779,27 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            .when_some(preview, |d, (goes, anchor, at)| {
+                use crate::settings::{color, z};
+                let widest = (window.viewport_size().width - z(16.0)).min(z(640.0));
+                d.child(deferred(anchored().anchor(anchor).position(at).snap_to_window_with_margin(z(8.0)).child(
+                    div()
+                        .debug_selector(|| "link-preview".into())
+                        .max_w(widest)
+                        .px(z(9.0))
+                        .py(z(5.0))
+                        .rounded(z(7.0))
+                        .border_1()
+                        .border_color(color("border"))
+                        .bg(color("popover"))
+                        .shadow_md()
+                        .font_family(crate::settings::DEFAULT_FONT)
+                        .text_size(z(12.0))
+                        .line_height(z(17.0))
+                        .text_color(color("foreground"))
+                        .child(goes),
+                )))
+            })
             .when(show_fit, |d| {
                 use crate::settings::color;
                 d.child(
@@ -3952,6 +4015,23 @@ mod tests {
         fn open_url(&self, url: &str) {
             self.send(crate::links::Call::OpenUrl(url.into()));
         }
+    }
+
+    #[test]
+    fn a_link_preview_says_where_it_goes_and_nothing_else() {
+        use super::{LinkTarget, link_preview};
+        use crate::links::{Click, Target};
+        let native = |target| link_preview(&LinkTarget::External(Click { handlers: Vec::new(), native: Some(target) }));
+        assert_eq!(native(Target::File("/Users/me/Workspace/app".into())).as_deref(), Some("/Users/me/Workspace/app"));
+        assert_eq!(native(Target::Url("https://example.com/a?b=1&c=2".into())).as_deref(), Some("https://example.com/a?b=1&c=2"));
+        // What turns text around, hides or breaks it is spelled out.
+        assert_eq!(native(Target::Url("https://a.com/\u{202e}moc.b\u{200b}\n".into())).as_deref(), Some("https://a.com/\\u{202e}moc.b\\u{200b}\\u{a}"));
+        assert_eq!(native(Target::Url("x".repeat(5000))).unwrap().chars().count(), 601);
+        // A mod opens it: the address it gets.
+        let handled = |link| link_preview(&LinkTarget::External(Click { handlers: vec![("m".into(), link)], native: None }));
+        assert_eq!(handled(json!({"kind":"file","raw":"src/a.rs:3","path":"/srv/src/a.rs"})).as_deref(), Some("/srv/src/a.rs"));
+        assert_eq!(handled(json!({"kind":"file","raw":"src/a.rs:3","path":null})).as_deref(), Some("src/a.rs:3"));
+        assert_eq!(link_preview(&LinkTarget::Terminal("t7".into())), None);
     }
 
     #[test]

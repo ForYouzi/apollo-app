@@ -114,6 +114,7 @@ Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢
 ## 链接与路径
 
 按住 Cmd 点击（macOS）或 Ctrl 点击（Windows）网址即可打开它；点击文件路径则会在它所在的文件夹（Finder 或资源管理器）中选中该文件，而不是打开它。
+按住该键但不点击时，链接会带下划线，旁边的小框显示完整的网址或路径。
 
 识别链接的方式与 [SonicTerm](https://github.com/D0n9X1n/SonicTerm) 相同：
 
