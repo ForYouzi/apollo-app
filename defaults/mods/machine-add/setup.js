@@ -10,7 +10,7 @@ const LABEL = "apollo.machine", BY_HAND = "apollo.by-hand";
 // Installs started here, by machine: { at, address }. The window hears of a new terminal a moment
 // later, and a dialog that closes meanwhile never learns its address.
 const installs = new Map();
-const SETTLED = 1000, UNKNOWN = 4000, LONG = 15000, BACK = 15000, STARTING = 10000; // ms
+const SETTLED = 1000, UNKNOWN = 4000, LONG = 15000, BACK = 15000, LAUNCH = 10000; // ms
 const SECRET = ["password", "passphrase", "pin", "code"];
 
 async function hc(args, timeout = 60000) {
@@ -108,7 +108,7 @@ export class Setup {
       const { ok, value, error } = await hc(["get", "--json", "--", entry.address]);
       if (ok) found = value;
       else unsure = error.kind !== "not_found";
-    } else if (!found && entry) unsure = Date.now() - entry.at < STARTING;
+    } else if (!found && entry) unsure = Date.now() - entry.at < 2 * LAUNCH + 1000;
     if (this.closed) return true;
     if (found?.state === "live") this.watch(found.address, true, found);
     else if (unsure) this.then = then;
@@ -122,7 +122,7 @@ export class Setup {
   async open(command, installing = false) {
     this.until = null;
     this.to({ at: installing ? "installing" : "signing" });
-    const run = (program) => hc(["run", "--json", "--bg", "--no-parent", "--label", `${LABEL}=${this.target}`, "--", program, "machine", ...command]);
+    const run = (program) => hc(["run", "--json", "--bg", "--no-parent", "--label", `${LABEL}=${this.target}`, "--", program, "machine", ...command], LAUNCH);
     // `hc` is a link that a Windows zip and some packages leave out, or the only name they give.
     const entry = { at: Date.now(), address: null }, key = plain(this.target);
     if (installing) installs.set(key, entry);
@@ -205,11 +205,10 @@ export class Setup {
     this.answering = true;
     try {
       const { value } = await hc(["read", "--json", "--lines", "400", "--", this.terminal]);
-      if (isByHand((await hc(["get", "--json", "--", this.terminal])).value)) return;
-      if (this.closed || this.byHand || this.step.screen !== screen) return;
       const waiting = !SECRET.includes(question.kind) || await waitsForSecret(this.pid);
-      if (this.closed || this.byHand || this.step.screen !== screen) return;
-      if ((value?.text ?? "").trimEnd() !== screen || !waiting) return this.to({ at: this.installing ? "installing" : "signing" });
+      const { ok, value: record } = await hc(["get", "--json", "--", this.terminal]); // Last: whose terminal it is now.
+      if (this.closed || this.byHand || isByHand(record) || this.step.screen !== screen) return;
+      if (!ok || (value?.text ?? "").trimEnd() !== screen || !waiting) return this.to({ at: this.installing ? "installing" : "signing" });
       this.last = question.text;
       await this.send(question.kind === "trust" ? "yes" : text);
     } finally {
@@ -220,10 +219,11 @@ export class Setup {
   // The person answers in the terminal itself: from here on nothing is typed for them.
   async takeOver() {
     const { terminal } = this;
-    this.byHand = true;
     if (!terminal) return null;
-    await hc(["label", "--json", terminal, `${BY_HAND}=1`]); // Every dialog on this terminal sees it.
-    if (this.terminal !== terminal) return null; // It ended meanwhile.
+    // Every dialog on this terminal sees the label. Without it another could still type, so it does not open.
+    const { ok } = await hc(["label", "--json", terminal, `${BY_HAND}=1`]);
+    if (!ok || this.terminal !== terminal) return null;
+    this.byHand = true;
     this.to({ at: "by-hand" });
     return terminal;
   }

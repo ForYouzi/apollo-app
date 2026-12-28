@@ -382,7 +382,7 @@ test("closing while an install starts leaves nothing hanging: the next dialog fi
     await next.start();
     expect(next.step.at).toBe("connecting");
     if (appears) live = [{ address: "t7", state: "live", labels: { "apollo.machine": target }, argv: ["herdr-core", "machine", "add", "--install"] }];
-    else setSystemTime(new Date(Date.now() + 11000));
+    else setSystemTime(new Date(Date.now() + 22000));
     await next.tick();
     expect([next.step.at, next.terminal]).toEqual(appears ? ["installing", "t7"] : ["missing", null]);
   }
@@ -407,6 +407,29 @@ test("a terminal taken over in another dialog is left alone by this one", async 
   answers = (cmd, args) => args[0] === "get" ? json({ state: "live", labels: { "apollo.by-hand": "1" } }) : usual(cmd, args);
   await asking.answer("hunter2");
   expect(sent).toEqual([]);
+  // Whose it is cannot be told: nothing goes out, and the terminal does not open.
+  answers = (cmd, args) => ["get", "label"].includes(args[0]) ? fails("unavailable", "busy") : usual(cmd, args);
+  await asking.answer("hunter2");
+  expect(sent).toEqual([]);
+  expect(asking.step.at).toBe("signing");
+  expect(await asking.takeOver()).toBeNull();
+  expect(asking.byHand).toBe(false);
+});
+
+test("a launch that takes long is still the only one", async () => {
+  const usual = answers, start = Promise.withResolvers<Answer>(), one = await missing(), two = await missing();
+  answers = (cmd, args) => args[0] === "run" ? start.promise : usual(cmd, args);
+  const going = one.install();
+  await Bun.sleep(0);
+  setSystemTime(new Date(Date.now() + 11000));
+  await two.install();
+  await two.tick();
+  expect(installsRun()).toBe(1);
+  start.resolve(json({ address: "t9" }));
+  await going;
+  await two.tick();
+  expect([one.terminal, two.terminal]).toEqual(["t9", "t9"]);
+  expect(installsRun()).toBe(1);
 });
 
 test("adding it another way while the terminal starts, or after a failed install, ends in ready", async () => {
