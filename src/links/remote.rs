@@ -19,9 +19,11 @@ for p do
     /*) f=$p ;;
     *) f=${here:+$here/$p} ;;
   esac
+  # After a symlink, `..` is its target's parent, as for every program that opens the path.
+  case $f in *..*) as=-P ;; *) as=-L ;; esac
   if [ -z "$f" ]; then echo n
-  elif [ -d "$f" ]; then d=$(cd -- "$f" 2>/dev/null && pwd) || d=$f; printf 'd %s\n' "$d"
-  elif [ -e "$f" ]; then d=${f%/*}; d=$(cd -- "${d:-/}" 2>/dev/null && pwd) || d=${f%/*}; printf 'f %s/%s\n' "${d%/}" "${f##*/}"
+  elif [ -d "$f" ]; then d=$(cd $as -- "$f" 2>/dev/null && pwd $as) || d=$f; printf 'd %s\n' "$d"
+  elif [ -e "$f" ]; then d=${f%/*}; d=$(cd $as -- "${d:-/}" 2>/dev/null && pwd $as) || d=${f%/*}; printf 'f %s/%s\n' "${d%/}" "${f##*/}"
   else echo n
   fi
 done"#;
@@ -81,6 +83,8 @@ mod tests {
         let root = std::fs::canonicalize(std::env::temp_dir()).unwrap().join(format!("apollo-remote-links-{}", std::process::id()));
         for dir in ["home/proj/src", "home/with space"] { std::fs::create_dir_all(root.join(dir)).unwrap(); }
         for file in ["home/proj/src/main.rs", "home/$(touch pwned)", "home/it's"] { std::fs::write(root.join(file), "").unwrap(); }
+        std::fs::create_dir_all(root.join("far/deep")).unwrap();
+        std::os::unix::fs::symlink(root.join("far/deep"), root.join("home/link")).unwrap();
         let (home, cwd) = (root.join("home"), root.join("home/proj"));
         let at = |rest: &str| home.join(rest).to_str().unwrap().to_owned();
         let look = |candidates: &[Candidate]| resolve(candidates, Some(&cwd), "devbox", |argv| {
@@ -99,6 +103,8 @@ mod tests {
             ("../with space", there(at("with space"), true)),
             ("~/it's", there(at("it's"), false)),
             ("~/$(touch pwned)", there(at("$(touch pwned)"), false)),
+            ("~/link", there(at("link"), true)),
+            ("~/link/..", there(root.join("far").to_str().unwrap().into(), true)),
             ("src/gone.rs", None),
             ("$SECRET/x", None),
             ("; touch pwned", None),

@@ -1626,7 +1626,8 @@ impl TerminalView {
         let mut target = None;
         use vt::LinkScan;
         let remote = self.address.contains('/');
-        let style = if !remote && crate::wsl::active().is_some() { links::PathStyle::Posix } else { links::PathStyle::native() };
+        // Another machine is looked at with its Unix shell, so its paths are Unix paths.
+        let style = if remote || crate::wsl::active().is_some() { links::PathStyle::Posix } else { links::PathStyle::native() };
         let hit = g.vt.link_at(col, row, |text, at, scan| {
             if scan == LinkScan::Exact {
                 // The wrapper proved the entire URL, including its trailing punctuation.
@@ -3604,6 +3605,7 @@ impl Render for TerminalView {
                 longest = longest * 3 / 4;
                 goes = link_preview(link, longest)?;
             }
+            if height(&goes) > over.max(under) { return None; } // The link itself fills the window.
             Some(if height(&goes) <= over { (goes, widest, Anchor::BottomLeft, point(left, top)) } else { (goes, widest, Anchor::TopLeft, point(left, bottom)) })
         });
         let grid = self.grid.clone();
