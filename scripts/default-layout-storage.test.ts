@@ -336,7 +336,7 @@ test("the sidebar shows boxes while another machine is known, and only then", as
 test("both pages of the sidebar work on one record of the machines to connect again", async () => {
   const old = '{"devbox":{"error":"refused","busy":true},"lab":{"error":"refused","removed":true}}', store: Record<string, any> = {};
   let host: any[] = [{ name: null, connected: true }], live = "lists", listed = true, answer: ((r: any) => void) | null = null;
-  const asked: string[] = [];
+  const asked: string[] = [], local = new Map([["machines.reconnecting", old], ["machines.folded", '["lab"]']]);
   const page = async (name: string) => {
     const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
       spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host,
@@ -347,7 +347,7 @@ test("both pages of the sidebar work on one record of the machines to connect ag
         return new Promise(done => { answer = done; });
       },
       shared: (key: string) => structuredClone(store[key] ?? null), setShared: (key: string, value: any) => { store[key] = structuredClone(value); },
-      localStorage: { getItem: (key: string) => key === "machines.reconnecting" ? old : null, setItem() {} },
+      localStorage: { getItem: (key: string) => local.get(key) ?? null, setItem: (key: string, value: string) => local.set(key, value) },
     });
     const cx = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
     const list = new SpaceList(cx, true, () => live === name);
@@ -370,7 +370,9 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   expect(boxes.list.reconnecting.lab.error).toBe("still refused");
   boxes.connect("lab");
   expect(asked).toEqual(["add lab", "add lab"]);
+  lists.list.setFold("vps", true); // On the other page, while it is at it.
   await reply({ code: 0, stdout: "{}" });
+  expect(JSON.parse(local.get("machines.folded")!)).toEqual(["vps"]); // Only its own box opens.
   expect([boxes.names(), lists.names()]).toEqual([["devbox"], ["devbox"]]);
 
   // Connect, clicked just as it came back by itself, takes nothing out.

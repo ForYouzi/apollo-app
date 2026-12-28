@@ -152,8 +152,12 @@ export class SpaceList {
     try { return new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { return new Set(); }
   }
 
-  save(key, value) {
-    if (this.persist) localStorage.setItem(key, JSON.stringify(value));
+  // One machine's fold, on what is saved now: this list may have been behind the other page meanwhile.
+  setFold(name, folded) {
+    if (this.persist) this.folded = this.savedFolds();
+    if (folded) this.folded.add(name);
+    else this.folded.delete(name);
+    if (this.persist) localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
   }
 
   // Machines that are being connected again, or could not be: name -> { machine, removed, busy, error }.
@@ -294,8 +298,7 @@ export class SpaceList {
         if (machine.session) args.push("--session", machine.session);
         if (machine.temporary) args.push("--temp");
         await ask(args);
-        this.folded.delete(name);
-        this.save("machines.folded", [...this.folded]);
+        this.setFold(name, false);
         this.setRepair(name, null);
       } catch (e) {
         this.setRepair(name, { ...state, busy: 0, error: String(e.message ?? e) });
@@ -507,8 +510,7 @@ export class SpaceList {
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
-          folded ? this.folded.delete(m) : this.folded.add(m);
-          this.save("machines.folded", [...this.folded]);
+          this.setFold(m, !folded);
           cx.notify();
         })
         .when(!collapsed && machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
