@@ -276,6 +276,17 @@ test("picker explains only the words missing from the row, across panes and live
   expect(commands).toEqual([["tab.select", { id: "a" }]]);
 });
 
+test("picker finds a tab by its program when the pane has a name", () => {
+  const view = picker(0);
+  testSpaces = [{ id: "s", name: "Studio", status: "working", tabs: [{ id: "a", name: "1", named: false }] }];
+  testPanes = [{ tab: "a", terminal: "t1", title: "main.rs", name: "Review", program: { name: "Neovim", key: "nvim" } }];
+  const row = find(search(view, "neovim"), "pk-a");
+  expect([row.nodes[1].nodes, row.nodes[2].nodes]).toEqual([["Review"], ["Neovim"]]);
+  // The row says so already: no hint.
+  testPanes[0].name = null;
+  expect(find(search(view, "neovim"), "pk-a").nodes[1].nodes).toEqual(["Neovim"]);
+});
+
 test("picker stops search at another pane even in a cycle and keeps team counts", () => {
   const view = picker(0);
   testSpaces = [{ name: "Studio", status: "working", tabs: [{ id: "a", name: "1" }, { id: "b", name: "2" }] }];

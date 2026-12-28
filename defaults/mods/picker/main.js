@@ -142,7 +142,7 @@ export default class Picker extends View {
         if (words.length) {
           const names = [ctx.name];
           for (const p of own) {
-            names.push(p.title, p.name);
+            names.push(p.title, p.name, p.program?.name); // A named pane hides its program.
             const term = terms.get(p.terminal);
             if (!term) continue;
             names.push(term.title, term.name);
