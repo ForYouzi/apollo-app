@@ -21,6 +21,9 @@ pub struct Slot {
     pub request: u64,
     pub dirty: bool,
     pub blocked: bool,
+    /// The core did not know it by its name: nothing is sent until a listing says what it is
+    /// called, since another machine can have that name by then.
+    pub unlisted: bool,
     pub error: Option<String>,
     pub notified_error: Option<String>,
     /// Its machine can't be reached: what to tell the person over its terminals.
@@ -47,7 +50,7 @@ impl Slot {
     }
 
     pub fn ready(&self) -> bool {
-        self.connected && self.pending.is_none() && (!self.blocked || self.dirty)
+        self.connected && !self.unlisted && self.pending.is_none() && (!self.blocked || self.dirty)
     }
 
     pub fn connection(&mut self, connected: bool, since: Option<u64>, reason: Option<String>) {

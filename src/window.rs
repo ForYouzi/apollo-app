@@ -2485,7 +2485,8 @@ impl AppWindow {
                     (d, v, true, conflict)
                 }
                 Outcome::Unknown => {
-                    slot.dirty = true; // What it was asked goes out again, under the name it has then.
+                    // What it was asked goes out again, under the name it has then.
+                    (slot.dirty, slot.unlisted) = (true, true);
                     continue;
                 }
                 error @ (Outcome::Unavailable(_) | Outcome::Undecodable(_) | Outcome::Blocked(_)) => {
@@ -2546,6 +2547,7 @@ impl AppWindow {
                     _ => format!("{name} is {state}"),
                 }));
                 let slot = self.documents.entry(name.to_owned()).or_default();
+                slot.unlisted = false;
                 slot.away = crate::mirror_sync::away(state, machine["why"].as_str(), reason.as_deref());
                 slot.connection(state == "connected", machine["since_ms"].as_u64(), reason);
                 slot.legacy_child_lifetime = crate::hc::legacy_child_lifetime(&machine["version"]);
@@ -9588,8 +9590,11 @@ export default class extends View {
                 let slot = this.documents.get_mut("devbox").unwrap();
                 (slot.available, slot.dirty) = (true, false);
                 this.documents_updated(None, vec![("devbox".into(), crate::mirror_sync::Outcome::Unknown)], window, cx);
+                this.flush_documents(true, window, cx);
+                assert!(this.documents["devbox"].pending.is_none(), "not to whoever has the old name now");
                 this.documents_updated(listed(name), Vec::new(), window, cx);
                 let slot = &this.documents[name];
+                assert!(slot.ready());
                 assert_eq!((slot.available, slot.dirty, slot.version), (true, true, 3), "it goes out again, and no older layout is read over it");
                 assert!(this.model.space(&format!("{name}/s")).is_some());
             }
