@@ -302,7 +302,8 @@ test("the sidebar shows boxes while another machine is known, and only then", as
     return Object.assign(side, { part, spaces });
   };
   const list = { machinesLoaded: false, machines: [] as any[], reconnecting: {} as any };
-  const [top, boxes] = [await sidebar("top", page), await sidebar("machines", page, list)];
+  const top = await sidebar("top", page);
+  let boxes = await sidebar("machines", page, list);
   // The top is always drawn, the boxes while they are shown.
   const show = () => { ran.length = 0; for (let i = 0; i < 3; i++) { top.showPage({}); if (active === "sidebar-machines") boxes.showPage({}); } return ran.map(call => call[2]); };
   expect(show()).toEqual([]); // Only this computer: as it was.
@@ -310,11 +311,18 @@ test("the sidebar shows boxes while another machine is known, and only then", as
   expect(show()).toEqual(["sidebar-machines"]);
   // Opened again: the window does not know its machines yet, and the boxes stay rather than flash away.
   known = [];
+  boxes = await sidebar("machines", page, list);
   expect(show()).toEqual([]);
   // Taken out to be connected again, and that failed: its box still has Connect.
   Object.assign(list, { machinesLoaded: true, reconnecting: { devbox: { error: "refused" } } });
   expect(show()).toEqual([]);
   list.reconnecting = {};
+  expect(show()).toEqual(["sidebar-lists"]);
+  // The last one is removed: back at once, whatever hc's last list still says.
+  known = [{ name: "devbox", layout: "ready" }];
+  expect(show()).toEqual(["sidebar-machines"]);
+  list.machines = [{ name: "devbox" }];
+  known = [];
   expect(show()).toEqual(["sidebar-lists"]);
   known = [{ name: "devbox", layout: "ready" }];
   checked = true;
@@ -327,13 +335,14 @@ test("the sidebar shows boxes while another machine is known, and only then", as
 
 test("both pages of the sidebar work on one record of the machines to connect again", async () => {
   const old = '{"devbox":{"error":"refused","busy":true},"lab":{"error":"refused","removed":true}}', store: Record<string, any> = {};
-  let host: any[] = [{ name: null, connected: true }], live = "lists", answer: ((r: any) => void) | null = null;
+  let host: any[] = [{ name: null, connected: true }], live = "lists", listed = true, answer: ((r: any) => void) | null = null;
   const asked: string[] = [];
   const page = async (name: string) => {
     const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
       spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host,
       hc: (args: string[]) => {
-        if (args[1] === "ls") return Promise.resolve({ code: 1 });
+        // hc's list, from when devbox was still there and rebuilt.
+        if (args[1] === "ls") return Promise.resolve(listed ? { code: 0, stdout: JSON.stringify({ machines: [{ name: "devbox", state: "unreachable", why: 'a different core answers there ("new")' }] }) } : { code: 1 });
         asked.push(args.slice(1, 3).join(" "));
         return new Promise(done => { answer = done; });
       },
@@ -346,6 +355,9 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   };
   const reply = async (r: any) => { answer!(r); await new Promise(done => setTimeout(done, 1)); };
   const [lists, boxes] = [await page("lists"), await page("machines")];
+  await new Promise(done => setTimeout(done, 1));
+  expect(lists.list.machines.length).toBe(1);
+  listed = false; // From here on it does not answer.
   expect([lists.names(), boxes.names()]).toEqual([["devbox", "lab"], ["devbox", "lab"]]); // From before the update.
 
   // Asked for on one page; the other one, shown meanwhile, knows and does not ask again.
@@ -370,6 +382,8 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   host = [{ name: null, connected: true }];
   live = "lists";
   expect([lists.names(), (await page("lists")).names()]).toEqual([[], []]);
+  for (let i = 0; i < 3; i++) lists.tick();
+  expect(lists.names()).toEqual([]);
 
   // Closed in the middle of it: it can be tried again after a while.
   store["sidebar.reconnecting"] = { devbox: { machine: {}, removed: true, busy: Date.now() - 121000 } };

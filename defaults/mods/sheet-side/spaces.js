@@ -140,7 +140,7 @@ export class SpaceList {
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, cx => {
       const paused = !live();
-      if (this.paused && !paused) this.checked = {}; // Shown again: nothing was looked up meanwhile.
+      if (this.paused && !paused) { this.checked = {}; this.refreshMachines(cx); } // Shown again: nothing was looked up meanwhile.
       this.paused = paused;
       if (!paused) this.repaired(machines().filter(m => m.name && m.connected));
       if (window()?.visible && !paused) this.checkNew(cx);
@@ -438,9 +438,10 @@ export class SpaceList {
     return out.filter(r => this.shown.has(r.w.id));
   }
 
-  // Every other machine with something to show, by name.
+  // Every other machine with something to show, by name. Which there are, the window says: `this.machines`
+  // is hc's last answer, and only adds how each one is.
   remotes(sp, more = []) {
-    return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)].filter(Boolean))].sort();
+    return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name), ...Object.keys(this.reconnecting)].filter(Boolean))].sort();
   }
 
   // One box around a machine's rows. Each row draws its own piece of the frame, so that the list still

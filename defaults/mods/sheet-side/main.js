@@ -150,7 +150,10 @@ export default class SheetSide extends View {
   showPage(root) {
     const page = body(root), other = machines().some(m => m.name);
     if (!page || checking()) return;
-    const list = this.spaces, done = list?.machinesLoaded && !list.machines.length && !Object.keys(list.reconnecting).length;
+    if (other) this.seen = true;
+    // Just opened, the window does not know its machines yet: then hc has to say that there are none.
+    const list = this.spaces, none = this.seen || (list?.machinesLoaded && !list.machines.length);
+    const done = none && !Object.keys(list?.reconnecting ?? {}).length;
     const want = other ? MACHINES : this.part === "machines" && done ? LISTS : null;
     if (want && (page.active ?? LISTS) !== want) run("layout.select", { stack: page.id, child: want });
   }
