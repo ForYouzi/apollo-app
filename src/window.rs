@@ -2541,13 +2541,18 @@ impl AppWindow {
                 if !names.contains_key(id) && !taken { continue; } // Gone: below.
                 let Some(slot) = self.documents.remove(old) else { continue };
                 changed = true;
+                let on = |address: &str, machine: &str| address.split_once('/').is_some_and(|(m, _)| m == machine);
+                // A view stays with the terminal it was opened on, which may answer to another address now.
+                self.terms.retain(|_, term| !on(&term.address, old));
+                self.written_seen.retain(|address, _| !on(address, old));
+                let between = format!("\0{id}");
+                self.rename_machine(old, &between);
                 match names.get(id) {
-                    Some(new) => {
-                        let between = format!("\0{id}");
-                        self.rename_machine(old, &between);
-                        moved.push((between, new, slot));
+                    Some(new) => moved.push((between, new, slot)),
+                    None => {
+                        self.model.spaces.retain(|s| s.machine.as_ref() != Some(&between));
+                        self.model.agents.retain(|address, _| !on(address, &between));
                     }
-                    None => self.model.spaces.retain(|s| s.machine.as_ref() != Some(old)),
                 }
             }
             for (between, new, slot) in moved {
@@ -9600,8 +9605,15 @@ export default class extends View {
                 let slot = this.documents.get_mut(name).unwrap();
                 (slot.available, slot.version) = (true, version);
             }
+            this.sync(window, cx);
+            let view = |this: &super::AppWindow, pane: &str| this.terms[pane].view.entity_id();
+            let (lab, own) = (view(this, "lab/p"), this.terms.len());
+            this.model.agents.insert("lab/t1".into(), crate::model::Agent { turn: 5, ..Default::default() });
             // Swapped.
             this.documents_updated(listed(&[("a", "box"), ("b", "lab")]), Vec::new(), window, cx);
+            this.sync(window, cx);
+            assert!(this.terms.len() == own && view(this, "lab/p") != lab, "what is typed there goes to the machine that is called so now");
+            assert_eq!((this.model.agents["box/t1"].turn, this.model.agents.get("lab/t1").map_or(0, |a| a.turn)), (5, 0));
             assert_eq!(folders(this), [("box/s".into(), "/a".to_owned()), ("lab/s".into(), "/b".into())]);
             assert_eq!((this.documents["box"].version, this.documents["lab"].version), (3, 8));
             // Renamed, and a new machine takes the old name.
@@ -9611,6 +9623,7 @@ export default class extends View {
             // Gone, and a new machine takes its name.
             this.documents_updated(listed(&[("a", "devbox"), ("d", "lab"), ("c", "box")]), Vec::new(), window, cx);
             assert_eq!(folders(this), [("devbox/s".into(), "/a".to_owned())]);
+            assert!(!this.model.agents.keys().any(|a| a.starts_with("lab/") || a.starts_with('\0')));
             assert_eq!((this.documents["lab"].version, this.documents["lab"].available), (0, false));
         });
     }
