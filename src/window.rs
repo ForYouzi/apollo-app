@@ -1903,11 +1903,7 @@ impl AppWindow {
         }
         let gone: Vec<String> = self.terms.keys().filter(|id| !want_terms.contains(*id)).cloned().collect();
         for id in gone {
-            if let Some(t) = self.terms.remove(&id) {
-                mods::untrack_pane_view(&id);
-                t.view.read(cx).detach();
-                self.publish_selection(&t.address, window, cx);
-            }
+            self.close_view(&id, window, cx);
         }
 
         // A mod copy lives while its slot is in the layout, hidden or not (an
@@ -2457,6 +2453,14 @@ impl AppWindow {
         self.save_view();
     }
 
+    /// Lets go of a terminal's view; the terminal runs on.
+    fn close_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.terms.remove(id) else { return };
+        mods::untrack_pane_view(id);
+        t.view.read(cx).detach();
+        self.publish_selection(&t.address, window, cx);
+    }
+
     fn rename_machine(&mut self, old: &str, new: &str) {
         crate::mirror::View::rename_machine(&mut self.model, old, new);
         self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, new));
@@ -2543,7 +2547,8 @@ impl AppWindow {
                 changed = true;
                 let on = |address: &str, machine: &str| address.split_once('/').is_some_and(|(m, _)| m == machine);
                 // A view stays with the terminal it was opened on, which may answer to another address now.
-                self.terms.retain(|_, term| !on(&term.address, old));
+                let stale: Vec<_> = self.terms.iter().filter(|(_, term)| on(&term.address, old)).map(|(id, _)| id.clone()).collect();
+                for id in stale { self.close_view(&id, window, cx); }
                 self.written_seen.retain(|address, _| !on(address, old));
                 let between = format!("\0{id}");
                 self.rename_machine(old, &between);
