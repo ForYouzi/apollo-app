@@ -163,8 +163,10 @@ export interface SpaceInfo {
 }
 
 /** Machines' layout documents on this connection. Null names this computer.
- * Loading ends after the first read, including failures; unavailable includes offline cores. */
-export function machines(): { name: string | null; layout: "loading" | "ready" | "unavailable" }[];
+ * Loading ends after the first read, including failures; unavailable includes offline cores.
+ * `connected` false: what is known of it is from before. `since`: when it connected or, while it is
+ * not connected, when that ended (Unix ms), null when unknown. */
+export function machines(): { name: string | null; layout: "loading" | "ready" | "unavailable"; connected: boolean; since: number | null }[];
 
 /** Spaces in order. Mods re-render when they change. */
 export function spaces(): SpaceInfo[];

@@ -95,9 +95,12 @@ pub fn write_workspace() -> std::io::Result<()> {
             &[("pins", "agents.pendingPins"), ("changed", "agents.changed")][..],
         ),
     ] {
-        if let Err(error) = import_shipped_store(&dir, legacy, &destination, keys) {
+        if let Err(error) = import_shipped_store(&dir, &[(&dir.join("data").join(legacy).join("store.json"), keys)], &destination) {
             tracing::warn!("cannot import the old {legacy} store: {error}");
         }
+    }
+    if let Err(error) = import_sidebar_folds(&dir) {
+        tracing::warn!("cannot import the sidebar's folds: {error}");
     }
     std::fs::create_dir_all(mods_dir())?;
     write_if_changed(&dir.join("AGENTS.md"), AGENTS_MD)?;
@@ -117,42 +120,57 @@ pub fn write_workspace() -> std::io::Result<()> {
     sync_defaults(&mods_dir(), &dir.join("installed.json"), DEFAULT_MODS)
 }
 
+/// The sidebar's page with a box per machine starts with the folds of the two lists it stands in for.
+fn import_sidebar_folds(home: &Path) -> std::io::Result<()> {
+    let part = |part: &str| Instance { name: "sheet-side".into(), props: json!({ "part": part }) };
+    let (spaces, agents) = (mod_store_path(home, &part("spaces")), mod_store_path(home, &part("agents")));
+    let folds: &[(&Path, &[(&str, &str)])] = &[
+        (&spaces, &[("machines.reconnecting", "machines.reconnecting"), ("machines.folded", "machines.folded")]),
+        (&agents, &[("helpers.folded", "helpers.folded")]),
+    ];
+    import_shipped_store(home, folds, &part("machines"))
+}
+
 // Seed a shipped replacement before any view can open its store. A store the
 // replacement has already written stays authoritative across downgrades.
 fn import_shipped_store(
     home: &Path,
-    legacy: &str,
+    sources: &[(&Path, &[(&str, &str)])],
     destination: &Instance,
-    keys: &[(&str, &str)],
 ) -> std::io::Result<()> {
     let path = mod_store_path(home, destination);
     if path.try_exists()? {
         return Ok(());
     }
-    let source = home.join("data").join(legacy).join("store.json");
     use std::io::Read as _;
     // Match herdr-shell's storage limits so the new store can be opened.
     const MAX_STORE_BYTES: u64 = 8 * 1024 * 1024;
     const MAX_VALUE_BYTES: usize = 1024 * 1024;
 
-    let file = match std::fs::File::open(source) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
     let too_large = || std::io::Error::other("store exceeds the 8 MiB limit");
-    if file.metadata()?.len() > MAX_STORE_BYTES {
-        return Err(too_large());
+    let mut values = serde_json::Map::<String, Value>::new();
+    let mut found = false;
+    for (source, keys) in sources {
+        let file = match std::fs::File::open(source) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        found = true;
+        if file.metadata()?.len() > MAX_STORE_BYTES {
+            return Err(too_large());
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_STORE_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > MAX_STORE_BYTES {
+            return Err(too_large());
+        }
+        let mut old: serde_json::Map<String, Value> = serde_json::from_slice(&bytes)?;
+        values.extend(keys.iter().filter_map(|&(from, to)| {
+            old.remove(from).filter(Value::is_string).map(|value| (to.into(), value))
+        }));
     }
-    let mut bytes = Vec::new();
-    file.take(MAX_STORE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_STORE_BYTES {
-        return Err(too_large());
-    }
-    let mut old: serde_json::Map<String, Value> = serde_json::from_slice(&bytes)?;
-    let values: serde_json::Map<String, Value> = keys.iter().filter_map(|&(from, to)| {
-        old.remove(from).filter(Value::is_string).map(|value| (to.into(), value))
-    }).collect();
+    if !found { return Ok(()); }
     for (key, value) in &values {
         if serde_json::to_vec(value)?.len() > MAX_VALUE_BYTES {
             return Err(std::io::Error::other(format!("store value {key} exceeds the 1 MiB limit")));
@@ -2676,13 +2694,32 @@ mod tests {
     }
 
     #[test]
+    fn the_page_with_boxes_starts_with_the_folds_of_the_lists() {
+        let root = std::env::temp_dir().join(format!("herdr-box-folds-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("data/sheet-side")).unwrap();
+        let part = |part: &str| mod_store_path(&root, &Instance { name: "sheet-side".into(), props: json!({ "part": part }) });
+        let read = || serde_json::from_slice::<Value>(&std::fs::read(part("machines")).unwrap()).unwrap();
+        import_sidebar_folds(&root).unwrap();
+        assert!(!part("machines").exists(), "nothing to bring");
+        std::fs::write(part("spaces"), json!({"machines.folded": "[\"devbox\"]", "other": "x"}).to_string()).unwrap();
+        std::fs::write(part("agents"), json!({"helpers.folded": "{\"t1\":true}", "agents.changed": "{}"}).to_string()).unwrap();
+        import_sidebar_folds(&root).unwrap();
+        assert_eq!(read(), json!({"machines.folded": "[\"devbox\"]", "helpers.folded": "{\"t1\":true}"}));
+        // Once: what was folded there since stays.
+        std::fs::write(part("machines"), "{}").unwrap();
+        import_sidebar_folds(&root).unwrap();
+        assert_eq!(read(), json!({}));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn oversized_legacy_stores_do_not_create_a_replacement() {
         let root = std::env::temp_dir().join(format!("herdr-legacy-store-size-{}", std::process::id()));
         std::fs::create_dir_all(root.join("data/tabs")).unwrap();
         let source = root.join("data/tabs/store.json");
         let destination = Instance { name: "sheet-tabs".into(), props: Value::Null };
         let path = mod_store_path(&root, &destination);
-        let seed = || import_shipped_store(&root, "tabs", &destination, &[("panels", "panels")]);
+        let seed = || import_shipped_store(&root, &[(&root.join("data/tabs/store.json"), &[("panels", "panels")])], &destination);
 
         for data in [
             json!({"panels": "{}", "ignored": "x".repeat(8 * 1024 * 1024)}),

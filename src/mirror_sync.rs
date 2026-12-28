@@ -14,12 +14,27 @@ pub struct Slot {
     pub read_attempted: bool,
     pub connected: bool,
     pub legacy_child_lifetime: bool,
-    connected_since: Option<u64>,
+    /// When it connected or, while it is not, when that ended.
+    pub connected_since: Option<u64>,
     pub pending: Option<mpsc::Receiver<Outcome>>,
     pub dirty: bool,
     pub blocked: bool,
     pub error: Option<String>,
     pub notified_error: Option<String>,
+    /// Its machine can't be reached: what to tell the person over its terminals.
+    pub away: Option<String>,
+}
+
+/// What a machine in this state (`hc machine ls`) means for the terminals shown from it.
+pub fn away(state: &str, why: Option<&str>, reason: Option<&str>) -> Option<String> {
+    match state {
+        "connected" => None,
+        "connecting" => Some("Connecting to it.".into()),
+        "needs_update" | "needs_login" => reason.map(str::to_owned),
+        // It never comes back by itself: another core has that place now.
+        _ if why.is_some_and(|why| why.starts_with("a different core answers there")) => Some("It was rebuilt or replaced. Connect to the new one in the sidebar.".into()),
+        _ => Some("Trying again by itself. Agents there keep running if it is on.".into()),
+    }
 }
 
 impl Slot {
@@ -114,6 +129,15 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machine_that_is_away_says_what_happens_next() {
+        assert_eq!(away("connected", None, None), None);
+        assert_eq!(away("connecting", None, Some("x")).as_deref(), Some("Connecting to it."));
+        assert_eq!(away("needs_login", None, Some("devbox needs login")).as_deref(), Some("devbox needs login"));
+        assert!(away("unreachable", Some("connect to devbox: timed out"), Some("x")).unwrap().starts_with("Trying again by itself."));
+        assert!(away("unreachable", Some("a different core answers there (\"new\")"), Some("x")).unwrap().contains("rebuilt or replaced"));
+    }
 
     #[test]
     fn layout_loading_ends_on_read_failure_and_restarts_on_reconnect() {

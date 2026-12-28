@@ -2306,7 +2306,7 @@ impl AppWindow {
                 "pane": pane, "agent": self.shown_agent(), "cwd": cwd }))
         });
         let machines = self.documents.iter().map(|(name, slot)| json!({
-            "name": (!name.is_empty()).then_some(name), "layout": slot.layout(),
+            "name": (!name.is_empty()).then_some(name), "layout": slot.layout(), "connected": slot.connected, "since": slot.connected_since,
         })).collect();
         let mut changed = mods::publish_machines(Value::Array(machines));
         changed |= mods::publish_spaces(Value::Array(spaces));
@@ -2524,6 +2524,7 @@ impl AppWindow {
                     _ => format!("{name} is {state}"),
                 }));
                 let slot = self.documents.entry(name.to_owned()).or_default();
+                slot.away = crate::mirror_sync::away(state, machine["why"].as_str(), reason.as_deref());
                 slot.connection(state == "connected", machine["since_ms"].as_u64(), reason);
                 slot.legacy_child_lifetime = crate::hc::legacy_child_lifetime(&machine["version"]);
             }
@@ -5441,7 +5442,9 @@ impl AppWindow {
                                 cx.notify();
                             }
                         }))
+                        .relative()
                         .child(shown_terminal(&t.view, cx))
+                        .children(self.away_notice(&t.address))
                         .into_any_element()
                 }
                 None => div().into_any_element(),
@@ -5449,7 +5452,7 @@ impl AppWindow {
             Content::Mod { .. } => self.render_slot(&n.id, cx),
             Content::Agent { .. } => match self.shown_agent() {
                 Some(addr) => match self.agent_view(&n.id, &addr) {
-                    Some(t) => div().size_full().child(shown_terminal(&t.view, cx)).into_any_element(),
+                    Some(t) => div().size_full().relative().child(shown_terminal(&t.view, cx)).children(self.away_notice(&t.address)).into_any_element(),
                     None => div().into_any_element(),
                 },
                 None => div()
@@ -5503,6 +5506,20 @@ impl AppWindow {
                 }
             },
         }
+    }
+
+    /// Over a terminal whose machine can't be reached: what it shows is old, and why.
+    fn away_notice(&self, address: &str) -> Option<AnyElement> {
+        let (machine, _) = address.split_once('/')?;
+        let body = self.documents.get(machine)?.away.clone()?;
+        let warn = c("blocked");
+        // A veil instead of a see-through terminal: a cached view would keep its old opacity.
+        Some(div().absolute().inset_0().flex().flex_col().justify_end().p(settings::z(12.0)).bg(c("background").opacity(0.6))
+            .child(div().flex().flex_col().px(settings::z(14.0)).py(settings::z(8.0)).rounded(settings::z(9.0)).min_w_0()
+                .bg(c("raised")).border_1().border_color(warn.opacity(0.4))
+                .child(div().text_size(settings::z(13.0)).text_color(c("foreground")).child(format!("{machine} is away")))
+                .child(div().text_size(settings::z(11.5)).text_color(c("dim")).whitespace_normal().child(body)))
+            .into_any_element())
     }
 
     fn render_slot(&self, slot: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -9402,6 +9419,24 @@ export default class extends View {
         cx.run_until_parked();
         view.update_in(cx, |this, _, _| {
             assert!(this.overlays.iter().any(|overlay| overlay.kind == super::OverlayKind::Toast));
+        });
+    }
+
+    #[test]
+    fn a_terminal_on_a_machine_that_is_away_says_so() {
+        in_own_process("away_notice_over_terminals");
+    }
+
+    #[gpui::test]
+    fn away_notice_over_terminals(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("away_notice_over_terminals") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            for (state, noted) in [("connected", false), ("unreachable", true), ("connecting", true), ("needs_login", true), ("connected", false)] {
+                this.documents_updated(Some(json!({"machines":[{"name":"devbox","state":state,"since_ms":1}]})), Vec::new(), window, cx);
+                assert_eq!((this.away_notice("t1").is_some(), this.away_notice("devbox/t1").is_some()), (false, noted), "{state}");
+            }
         });
     }
 

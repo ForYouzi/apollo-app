@@ -291,8 +291,68 @@ test("the spaces list takes the share of the height its spaces need, and never o
   expect((await settle(500, 3 * 46, () => {}, true)).ran).toEqual([]);
 });
 
+test("the sidebar shows boxes while another machine is known, and only then", async () => {
+  let known: any[] = [], active: string | undefined = "sidebar-lists", checked = false;
+  const ran: any[] = [], page = () => ({ id: "sidebar-body", type: "stack", active, children: [{ id: "sidebar-lists" }, { id: "sidebar-machines" }] });
+  const sidebar = async (part: string, root: () => any, spaces?: any) => {
+    const side = new (await load("sheet-side", "main.js", "SheetSide", {
+      View: class {}, checking: () => checked, machines: () => [{ name: null, layout: "ready" }, ...known], findNode: () => root(),
+      run: (name: string, args: any) => { ran.push([name, args.stack, args.child]); active = args.child; },
+    }))();
+    return Object.assign(side, { part, spaces });
+  };
+  const list = { machinesLoaded: false, machines: [] as any[], reconnecting: {} as any };
+  const [top, boxes] = [await sidebar("top", page), await sidebar("machines", page, list)];
+  // The top is always drawn, the boxes while they are shown.
+  const show = () => { ran.length = 0; for (let i = 0; i < 3; i++) { top.showPage({}); if (active === "sidebar-machines") boxes.showPage({}); } return ran.map(call => call[2]); };
+  expect(show()).toEqual([]); // Only this computer: as it was.
+  known = [{ name: "devbox", layout: "unavailable" }];
+  expect(show()).toEqual(["sidebar-machines"]);
+  // Opened again: the window does not know its machines yet, and the boxes stay rather than flash away.
+  known = [];
+  expect(show()).toEqual([]);
+  // Taken out to be connected again, and that failed: its box still has Connect.
+  Object.assign(list, { machinesLoaded: true, reconnecting: { devbox: { error: "refused" } } });
+  expect(show()).toEqual([]);
+  list.reconnecting = {};
+  expect(show()).toEqual(["sidebar-lists"]);
+  known = [{ name: "devbox", layout: "ready" }];
+  checked = true;
+  expect(show()).toEqual([]); // `herdr-app check` changes nothing.
+  // A layout of the person's own, without the two pages, stays as it is.
+  checked = false;
+  (await sidebar("top", () => null)).showPage({});
+  expect(ran).toEqual([]);
+});
+
+test("a spaces list that is not shown looks nothing up, and catches up when it is", async () => {
+  let live = true;
+  const timers: any[] = [], looked: string[][] = [], change: (() => void)[] = [];
+  const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+    spaces: () => [{ id: "s1", name: "a", folder: "/r", machine: null, tabs: [] }], panes: () => [], machines: () => [{ name: null, layout: "ready" }],
+    window: () => ({ visible: true, active: true }), checking: () => false, localStorage: { getItem: () => null, setItem() {} },
+    hc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
+    watchFolder: () => Object.assign(new Promise<void>(done => change.push(done)), { cancel() {} }),
+  });
+  const tasks: Promise<void>[] = [], cx: any = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
+  const list = new SpaceList(cx, false, () => live), tick = async () => { for (const fn of timers) fn(cx); await new Promise(done => setTimeout(done, 5)); };
+  const check = list.check.bind(list);
+  list.check = (key: string, cx: any) => { looked.push(JSON.parse(key)); return check(key, cx); };
+  await tick();
+  expect(looked.length).toBe(1);
+  live = false;
+  change.splice(0).forEach(done => done()); // An edit in the repository.
+  await tick();
+  expect([looked.length, change.length]).toEqual([1, 0]);
+  live = true;
+  await tick();
+  expect([looked.length, change.length]).toEqual([2, 1]);
+});
+
 test("where you are keeps its tint with an accent that has an alpha", async () => {
   const here = await load("sheet-side", "agents.js", "here");
+  const tint = await load("sheet-side", "agents.js", "tint");
+  expect(["#fb4934", "#ff990080", "tomato"].map((color) => tint(color, "55"))).toEqual(["#fb493455", "#ff990055", null]);
   expect(["#fabd2f", "#ff990080", "#f90"].map((accent) => here({ accent, selected: "#333333" }))).toEqual(["#fabd2f24", "#ff990024", "#333333"]);
 });
 
