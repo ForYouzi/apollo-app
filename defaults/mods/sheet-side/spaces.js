@@ -100,6 +100,8 @@ const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.t
 // selector, modifier or joiner can signal that we matched only part of a glyph.
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
 
+const REPAIRS = "sidebar.reconnecting";
+
 export async function coreMachines() {
   const result = await hc(["machine", "ls", "--json"]);
   return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
@@ -128,11 +130,7 @@ export class SpaceList {
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
-    try {
-      this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
-      if (!this.reconnecting || typeof this.reconnecting !== "object" || Array.isArray(this.reconnecting)) this.reconnecting = {};
-      for (const state of Object.values(this.reconnecting)) state.busy = false;
-    } catch { this.reconnecting = {}; }
+    this.loadRepairs();
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     if (checking()) return;
     this.refreshMachines(cx);
@@ -140,15 +138,31 @@ export class SpaceList {
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, cx => {
       const paused = !live();
-      this.repaired(machines().filter(m => m.name && m.connected)); // Also while it is not shown.
-      if (this.paused && !paused) this.checked = {}; // Shown again: nothing was looked up meanwhile.
+      if (this.paused && !paused) { this.checked = {}; this.loadRepairs(); } // Shown again: nothing was looked up meanwhile.
       this.paused = paused;
+      if (!paused) this.repaired(machines().filter(m => m.name && m.connected));
       if (window()?.visible && !paused) this.checkNew(cx);
     });
   }
 
   save(key, value) {
     if (this.persist) localStorage.setItem(key, JSON.stringify(value));
+  }
+
+  // Machines that are being connected again, or could not be: one record for both of the sidebar's
+  // pages. Before it was shared, each list kept its own.
+  loadRepairs() {
+    let saved = shared(REPAIRS), old = null;
+    if (!saved) { try { old = saved = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "null"); } catch {} }
+    this.reconnecting = {};
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) for (const [name, state] of Object.entries(saved)) this.reconnecting[name] = { ...state, busy: false };
+    if (old && this.persist) setShared(REPAIRS, this.reconnecting);
+  }
+
+  saveRepair(name) {
+    if (!this.persist) return;
+    const { [name]: _, ...others } = shared(REPAIRS) ?? {}, state = this.reconnecting[name];
+    setShared(REPAIRS, state ? { ...others, [name]: state } : others);
   }
 
   checkNew(cx) {
@@ -230,11 +244,10 @@ export class SpaceList {
     });
   }
 
-  // Connected again, perhaps from the sidebar's other page or by another version: nothing to repair.
+  // Connected again, perhaps by another version or from a terminal: nothing to repair.
   repaired(connected) {
     const names = connected.map(m => m.name).filter(name => Object.hasOwn(this.reconnecting, name) && !this.reconnecting[name].busy);
-    for (const name of names) delete this.reconnecting[name];
-    if (names.length) this.save("machines.reconnecting", this.reconnecting);
+    for (const name of names) { delete this.reconnecting[name]; this.saveRepair(name); }
   }
 
   rebuilt(machine) {
@@ -243,11 +256,12 @@ export class SpaceList {
 
   reconnect(machine, cx) {
     const name = machine.name;
-    if (this.reconnecting[name]?.busy) return;
+    // What asked for it can be old: never take out a machine the window is connected to.
+    if (this.reconnecting[name]?.busy || machines().some(m => m.name === name && m.connected)) return;
     const state = this.reconnecting[name] ??= { machine, removed: false };
     state.busy = true;
     state.error = null;
-    this.save("machines.reconnecting", this.reconnecting);
+    this.saveRepair(name);
     cx.notify();
     cx.spawn(async cx => {
       try {
@@ -262,7 +276,7 @@ export class SpaceList {
         if (!state.removed) {
           await ask(["machine", "rm", name]);
           state.removed = true;
-          this.save("machines.reconnecting", this.reconnecting);
+          this.saveRepair(name);
         }
         const args = ["machine", "add"];
         if (machine.via) args.push("--via", machine.target);
@@ -278,7 +292,7 @@ export class SpaceList {
         state.error = String(e.message ?? e);
         state.busy = false;
       }
-      this.save("machines.reconnecting", this.reconnecting);
+      this.saveRepair(name);
       this.refreshMachines(cx);
       cx.notify();
     });
@@ -469,12 +483,13 @@ export class SpaceList {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
-      const away = awayOf(m), connected = !m || (!away && machine?.state === "connected");
+      // The window's own connection has the last word: hc's list is from its last look.
+      const on = ms.find(k => k.name === m)?.connected, away = awayOf(m), connected = !m || (on ?? machine?.state === "connected");
       // The window knows at once that a line is lost; hc's own word for it comes with the next look.
       const word = connected ? "connected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
         ? away.since ? `away ${age(Date.now() - away.since)}` : "away" : (machine?.state ?? "asleep").replace(/_/g, " ");
-      const rebuilt = this.rebuilt(machine) || !!repair;
-      const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
+      const rebuilt = Boolean(repair?.busy) || (!connected && (this.rebuilt(machine) || Boolean(repair)));
+      const login = !connected && machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m), status = box && folded ? box.status(m) : null;
       const dot = away ? t.blocked : connected ? t[status] ?? t.ansi2 : t.dim;
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();

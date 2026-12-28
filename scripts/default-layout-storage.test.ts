@@ -325,16 +325,33 @@ test("the sidebar shows boxes while another machine is known, and only then", as
   expect(ran).toEqual([]);
 });
 
-test("a machine connected again is nothing to repair, also for the page that is not shown", async () => {
-  const data = new Map([["machines.reconnecting", '{"devbox":{"error":"refused"},"lab":{"error":"refused"}}']]), timers: any[] = [];
-  const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
-    spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, hc: async () => ({ code: 1 }),
-    machines: () => [{ name: null, connected: true }, { name: "devbox", connected: true }, { name: "lab", connected: false }],
-    localStorage: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => data.set(key, value) },
-  });
-  new SpaceList({ notify() {}, spawn() {}, timer: { every: (_ms: number, fn: any) => timers.push(fn) } }, true, () => false);
-  for (const fn of timers) fn({});
-  expect(Object.keys(JSON.parse(data.get("machines.reconnecting")!))).toEqual(["lab"]);
+test("both pages of the sidebar keep one record of the machines to connect again", async () => {
+  const old = '{"devbox":{"error":"refused","busy":true},"lab":{"error":"refused"}}', store: Record<string, any> = {};
+  let host: any[] = [{ name: null, connected: true }], live = "machines";
+  const asked: string[][] = [];
+  const page = async (name: string) => {
+    const timers: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+      spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host,
+      hc: async (args: string[]) => { asked.push(args); return { code: 0, stdout: '{"machines":[]}' }; },
+      shared: (key: string) => store[key] ?? null, setShared: (key: string, value: any) => { store[key] = structuredClone(value); },
+      localStorage: { getItem: (key: string) => key === "machines.reconnecting" ? old : null, setItem() {} },
+    });
+    const cx = { notify() {}, spawn: (fn: any) => fn(cx), timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
+    return Object.assign(new SpaceList(cx, true, () => live === name), { tick: () => { for (const fn of timers) fn(cx); }, cx });
+  };
+  const [lists, boxes] = [await page("lists"), await page("machines")];
+  const names = (list: any) => Object.keys(list.reconnecting);
+  expect([names(boxes), boxes.reconnecting.devbox.busy]).toEqual([["devbox", "lab"], false]); // From before the update.
+  host = [...host, { name: "devbox", connected: true }];
+  asked.length = 0;
+  boxes.reconnect({ name: "devbox", target: "devbox" }, boxes.cx); // Clicked just as it came back.
+  expect(asked.filter(args => args[1] === "rm")).toEqual([]);
+  boxes.tick();
+  expect([names(boxes), Object.keys(store["sidebar.reconnecting"])]).toEqual([["lab"], ["lab"]]);
+  // The other page, and one made later, know it too.
+  live = "lists";
+  lists.tick(); boxes.tick(); lists.tick();
+  expect([names(lists), names(await page("lists"))]).toEqual([["lab"], ["lab"]]);
 });
 
 test("a fold on another machine waits for that machine to load", async () => {
@@ -351,7 +368,7 @@ test("a spaces list that is not shown looks nothing up, and catches up when it i
   const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
     spaces: () => [{ id: "s1", name: "a", folder: "/r", machine: null, tabs: [] }], panes: () => [], machines: () => [{ name: null, layout: "ready" }],
     window: () => ({ visible: true, active: true }), checking: () => false, localStorage: { getItem: () => null, setItem() {} },
-    hc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
+    shared: () => null, setShared() {}, hc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
     watchFolder: () => Object.assign(new Promise<void>(done => change.push(done)), { cancel() {} }),
   });
   const tasks: Promise<void>[] = [], cx: any = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };

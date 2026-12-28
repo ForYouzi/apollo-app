@@ -125,7 +125,7 @@ fn import_sidebar_folds(home: &Path) -> std::io::Result<()> {
     let part = |part: &str| Instance { name: "sheet-side".into(), props: json!({ "part": part }) };
     let (spaces, agents) = (mod_store_path(home, &part("spaces")), mod_store_path(home, &part("agents")));
     let folds: &[(&Path, &[(&str, &str)])] = &[
-        (&spaces, &[("machines.folded", "machines.folded")]),
+        (&spaces, &[("machines.reconnecting", "machines.reconnecting"), ("machines.folded", "machines.folded")]),
         // With the ages: a fold is kept as long as its agent's age is, also before its machine has loaded.
         (&agents, &[("helpers.folded", "helpers.folded"), ("agents.changed", "agents.changed")]),
     ];
@@ -2705,8 +2705,7 @@ mod tests {
         std::fs::write(part("spaces"), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{\"old\":{}}"}).to_string()).unwrap();
         std::fs::write(part("agents"), json!({"helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}", "agents.pendingPins": "[]"}).to_string()).unwrap();
         import_sidebar_folds(&root).unwrap();
-        // A machine still to be connected again stays with the list that shows it.
-        assert_eq!(read(), json!({"machines.folded": "[\"devbox\"]", "helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}"}));
+        assert_eq!(read(), json!({"machines.reconnecting": "{\"old\":{}}", "machines.folded": "[\"devbox\"]", "helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}"}));
         // Once: what was folded there since stays.
         std::fs::write(part("machines"), "{}").unwrap();
         import_sidebar_folds(&root).unwrap();

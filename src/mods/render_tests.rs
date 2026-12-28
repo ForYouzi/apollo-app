@@ -1019,6 +1019,12 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     let kid = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"devbox/t1","state":"live"},{"address":"t8","parent":"devbox/t1","state":"live","status":"error"}])); };
     let tile = part(cx, "machines", 56, "unreachable", "idle", "", &|v| { kid(v); v.get_mut("theme").unwrap()["blocked"] = json!("#123456"); });
     assert!(!tile[tile.find("\"agent-devbox/t1\"").unwrap()..].contains(".bg[Str(\"#123456\")]"), "{tile}");
+    // The window is connected, whatever hc's last list said of it: nothing to repair, and its work shows.
+    for old in ["{name:'devbox', state:'unreachable', why:'a different core answers there (\"new\")'}", "{name:'devbox', state:'needs_login'}", ""] {
+        let back = tree(cx, 268, "connected", "working", &format!("this.spaces.machines = [{old}];"));
+        assert!(!back.contains("machine-connect-devbox") && !back.contains("needs a login") && !back.contains("asleep"), "{old}: {back}");
+        assert!(back.contains("\"space-devbox/s1\"") && back.contains("\"sheet-new-space-devbox\""), "{old}: {back}");
+    }
     // Its box is there even when `hc machine ls` has not answered.
     let silent = part(cx, "machines", 268, "unreachable", "idle", "this.spaces.machines = [];", &|v| { v.insert("spaces".into(), json!([])); v.insert("agents".into(), json!([])); });
     assert!(silent.contains("\"machine-devbox\"") && silent.contains("away 2m"), "{silent}");
