@@ -14,7 +14,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 # The version to look like: v0.2.5, with only this test added.
-before=BASE_COMMIT
+before=4b254f7ab1e2af78b7290bf139c45a35fabf7015
 
 take() {
   local bin=$1 out=$2 kind failed=0 runs=()

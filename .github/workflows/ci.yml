@@ -6,7 +6,8 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # The branch of v1.0.0 has no pull request yet: remove it here before the merge.
+    branches: [main, feat/v1.0.0]
   # No paths-ignore here: CI is required to merge, so every PR needs it.
   pull_request:
 
@@ -190,6 +191,36 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.herdr-shell.opt-level=0' \
             --test shot_pixels
+      # v1.0.0 must look like v0.2.5 (ForYouzi/apollo-core#7, U1): both are drawn here and compared.
+      - name: Restore the old version's pictures program
+        if: matrix.platform == 'linux-x86_64'
+        id: look
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/look/before-*
+          key: look-${{ matrix.platform }}-${{ hashFiles('scripts/look') }}
+      - name: The window looks as in v0.2.5
+        if: matrix.platform == 'linux-x86_64'
+        run: |
+          scripts/look ci \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.herdr-shell.opt-level=0'
+      - name: Save the old version's pictures program
+        if: always() && matrix.platform == 'linux-x86_64' && steps.look.outputs.cache-hit != 'true' && hashFiles('target/look/before-*') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/look/before-*
+          key: ${{ steps.look.outputs.cache-primary-key }}
+      - name: Keep the pictures
+        if: always() && matrix.platform == 'linux-x86_64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: look
+          path: |
+            target/look/old
+            target/look/new
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Test vendored gpui-base
         if: matrix.platform == 'linux-x86_64'
         run: bash scripts/test-base --no-opt -- --test-threads 4
