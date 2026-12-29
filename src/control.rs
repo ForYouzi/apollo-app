@@ -159,7 +159,8 @@ fn parse_args(rest: &[String]) -> Result<Value, String> {
                 let value = it.next().ok_or_else(|| format!("--{key} needs a value"))?;
                 let v = serde_json::from_str::<Value>(value).ok().filter(|v| !v.is_string())
                     // A name stays one, also when it is made of digits.
-                    .filter(|v| !matches!(key, "machine" | "name") || v.is_null())
+                    // Left out is another machine, so `--machine null` is a machine called that.
+                    .filter(|v| match key { "machine" => false, "name" => v.is_null(), _ => true })
                     .unwrap_or_else(|| Value::String(value.clone()));
                 out.insert(key.to_owned(), v);
             }
@@ -212,6 +213,9 @@ mod tests {
     fn flag_values_that_parse_as_json_are_json() {
         let args: Vec<String> = ["--name", "eng-123", "--focus", "false", "--argv", r#"["claude"]"#].map(String::from).into();
         assert_eq!(parse_args(&args).unwrap(), json!({ "name": "eng-123", "focus": false, "argv": ["claude"] }));
+        // A machine is always a name: `null` there would mean the one in front.
+        let args: Vec<String> = ["--machine", "null", "--name", "null", "--confirmed", "true"].map(String::from).into();
+        assert_eq!(parse_args(&args).unwrap(), json!({ "machine": "null", "name": null, "confirmed": true }));
     }
 
     #[test]

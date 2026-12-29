@@ -56,8 +56,13 @@ function labelsFor(list) {
   return labels;
 }
 
-// What a helper's row calls it: the name its pane was given, else its own.
-const called = k => panes().find(p => p.terminal === k.address)?.name || k.name || k.template || k.program?.name || k.address;
+// What a helper's row calls it: the name it was given, on its tab while it is alone there or on its
+// pane, else its own.
+const called = k => {
+  const pane = panes().find(p => p.terminal === k.address), tab = pane && spaces().flatMap(s => s.tabs ?? []).find(tab => tab.id === pane.tab);
+  const alone = tab?.named && agents().filter(a => a.tab === tab.id).length < 2;
+  return (alone && tab.name) || pane?.name || k.name || k.template || k.program?.name || k.address;
+};
 
 // What a row calls its agent. A tab's number says less than the program.
 const nameOf = (a, { label, detail }) => detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);

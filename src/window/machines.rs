@@ -187,6 +187,8 @@ impl AppWindow {
                         let machine = self.machine_arg(args).unwrap_or_default();
                         move |this, result, window, cx| match result {
                             Err(failure) if person && failure.kind == "needs_login" => Some(this.machine_dialog(json!({ "login": machine }), window, cx)),
+                            // What it takes to connect: a core this one can talk to.
+                            Err(failure) if person && failure.kind == "needs_update" => Some(this.machine_command("machine.update", &json!({ "machine": machine }), true, &mut None, window, cx)),
                             _ => None,
                         }
                     }, window, cx);

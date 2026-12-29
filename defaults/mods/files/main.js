@@ -88,7 +88,7 @@ export default class Files extends View {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
     // The row the keyboard is on, null until it is used here.
-    this.at = null; this.handle = cx.focus_handle(); this.scroll = ScrollHandle.new();
+    this.at = null; this.keys = false; this.handle = cx.focus_handle(); this.scroll = ScrollHandle.new();
     cx.spawn(async cx => {
       for (;;) {
         const command = await nextCommand();
@@ -96,7 +96,7 @@ export default class Files extends View {
       }
     });
     this.refresh(cx);
-    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    cx.timer.every(500, cx => { if (this.checkKeys()) cx.notify(); this.refreshIfDue(cx); });
   }
 
   refreshIfDue(cx) {
@@ -218,19 +218,28 @@ export default class Files extends View {
     });
   }
 
-  // The keyboard comes here: to the file on show, else to the tree.
+  // The keyboard comes here: to the file on show, else to the list.
   take(cx) {
+    this.keys = true;
     if (this.code) this.code.focus();
-    else { this.at ??= this.list()[0]?.path ?? null; this.handle.focus(); }
+    else { this.at ??= this.last ?? this.list()[0]?.path ?? null; this.handle.focus(); }
     cx.notify();
   }
 
-  // A click browses without taking the keyboard from the terminal, unless it was here already.
-  clicked() { if (this.at === null && !this.code) this.leave(); }
+  // Whether the person took the keyboard elsewhere, such as with a click in a terminal.
+  checkKeys() {
+    if (this.keys && this.handle.is_focused()) this.held = true;
+    else if (this.held && !this.file) {
+      this.last = this.at;
+      this.held = this.keys = false; this.at = null;
+      return true;
+    }
+    return false;
+  }
 
   // Back to the pane the person came from.
   leave() {
-    this.at = null;
+    this.held = this.keys = false; this.last = this.at; this.at = null;
     const f = focused();
     if (f?.pane) run("pane.focus", { pane: f.pane });
     else if (f?.terminal) run("pane.focus", { terminal: f.terminal });
@@ -325,7 +334,7 @@ export default class Files extends View {
     return this.list().map(({ path, name, dir, open, depth }) => {
       const mark = this.marks[under(this.root, path)];
       return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(path === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => { if (this.at !== null) this.at = path; if (dir) this.toggle(path, cx); else this.show(path, cx); this.clicked(); })
+        .on_click((_e, cx) => { if (this.keys) this.at = path; if (dir) this.toggle(path, cx); else this.show(path, cx); })
         .child(dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files/${dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(name))
@@ -336,16 +345,18 @@ export default class Files extends View {
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
+    this.checkKeys();
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size("normal")
-      .track_focus(this.handle).on_key_down((e, cx) => this.onKey(e, cx)).on_mouse_up("left", () => this.clicked())
+      // Only while the keyboard is here: a click in the list browses, and the terminal keeps the keys.
+      .when(this.keys, el => el.track_focus(this.handle)).on_key_down((e, cx) => this.onKey(e, cx))
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size("normal"))
         .when(!bare, el => el.border_b(1).border_color(t.border))
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); this.clicked(); cx.notify(); }).child("←")))
+        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); if (this.keys) this.handle.focus(); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size("small").text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(this.rows(t))

@@ -199,9 +199,10 @@ function hereEntries() {
   const parent = own?.parent && live.find((k) => k.address === own.parent);
   if (parent) add("Agent", `Send back to ${parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
   const shown = new Set(panes().map((p) => p.terminal));
-  for (const k of live) {
-    if (!k.parent || k.state !== "live" || shown.has(k.address)) continue;
-    const name = k.name || k.template || k.program?.name || k.address;
+  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = k => k.name || k.template || k.program?.name || k.address;
+  for (const k of helpers) {
+    // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
+    const name = helpers.some(other => other !== k && named(other) === named(k)) ? `${named(k)} (${k.address})` : named(k);
     add("Agent", `Peek at helper: ${name}`, "terminal.peek", { terminal: k.address }, "sub-agent");
     add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", { terminal: k.address }, "sub-agent");
     add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", { terminal: k.address }, "sub-agent stop");

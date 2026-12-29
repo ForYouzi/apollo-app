@@ -56,9 +56,14 @@ fn a_bare_url_without_a_proven_end_opens_nothing() {
     // One blank cell at the edge: the program didn't break it.
     let vt = hard(31, 10, &[one.into(), "next".into()]);
     assert_eq!(at(&vt, 0, 4).as_deref(), Some(one));
-    // A host cut in two could be anyone's.
+    // A host cut in two could be anyone's, and so could its first half.
     let vt = hard(14, 10, &["https://exampl".into(), "e.com/a".into()]);
-    assert_ne!(at(&vt, 0, 4).as_deref(), Some("https://example.com/a"));
+    assert_eq!([at(&vt, 0, 4), at(&vt, 1, 2)], [None, None]);
+    // A whole host before another link, or before nothing, stays one.
+    for next in ["https://b.com", ""] {
+        let vt = hard(14, 10, &["https://ab.com".into(), next.into()]);
+        assert_eq!(at(&vt, 0, 4).as_deref(), Some("https://ab.com"), "before {next:?}");
+    }
 }
 
 #[test]
@@ -89,6 +94,12 @@ fn a_url_through_the_edge_joins_on_the_full_screen_view_only() {
     assert_eq!(spans(&vt, 1, 0), vec![(0, 9, 29), (1, 0, 29), (2, 0, 10)]);
     let vt = hard(30, 8, &rows);
     assert_ne!(at(&vt, 0, 12).as_deref(), Some(URL));
+    // Longer than a link may be: nothing opens, least of all its first row.
+    let long = format!("curl https://example.com/{}", "a".repeat(4200));
+    let rows: Vec<String> = long.as_bytes().chunks(160).map(|c| String::from_utf8(c.to_vec()).unwrap()).collect();
+    let mut vt = Vt::new(160, 30);
+    vt.write(format!("{ALT}{}", rows.join("\r\n")).as_bytes());
+    assert_eq!([at(&vt, 0, 12), at(&vt, 3, 12)], [None, None]);
 }
 
 #[test]

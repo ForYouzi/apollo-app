@@ -84,6 +84,14 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// What a helper's row calls it: the name it was given, on its tab while it is alone there or on its
+// pane, else its own.
+const called = k => {
+  const pane = panes().find(p => p.terminal === k.address), tab = pane && spaces().flatMap(s => s.tabs ?? []).find(tab => tab.id === pane.tab);
+  const alone = tab?.named && agents().filter(a => a.tab === tab.id).length < 2;
+  return (alone && tab.name) || pane?.name || k.name || k.template || k.program?.name || k.address;
+};
+
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu) return;
@@ -212,7 +220,7 @@ export default class Agents extends View {
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(panes().find(p => p.terminal === k.address)?.name || k.name || k.template || k.program?.name || k.address))
+      .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(called(k)))
       .child(this.status(t, { status: st }, compact));
   }
 

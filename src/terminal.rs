@@ -1493,7 +1493,14 @@ impl TerminalView {
         let told = self.link.as_ref().and_then(|_| {
             let g = self.grid.borrow();
             let &(row, first, last) = g.link_spans.first()?;
-            let (col, row) = if last + 1 < g.vt.cols { (last + 1, row) } else if first > 0 { (first - 1, row) } else { (0, row.checked_sub(1)?) };
+            let &(end, _, right) = g.link_spans.last()?;
+            // Beside its first row, above it, else beside its last row or below it.
+            let (col, row) = if last + 1 < g.vt.cols { (last + 1, row) }
+                else if first > 0 { (first - 1, row) }
+                else if let Some(above) = row.checked_sub(1) { (0, above) }
+                else if right + 1 < g.vt.cols { (right + 1, end) }
+                else if end + 1 < g.vt.rows { (0, end + 1) }
+                else { return None };
             Some(g.origin + point(g.cell.width * (f32::from(col) + 0.5), g.cell.height * (f32::from(row) + 0.5)))
         });
         if told == self.kept_away { return; }
@@ -5588,7 +5595,7 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div().size_full().bg(rgb(0x000000)).child(canvas(
                     |_, _, _| {},
-                    |_, _, window, cx| {
+                    |_, _, window, _| {
                         let cell = cell_size(window);
                         for (y, text) in ["🕹", "🖥", "🌡", "🕹\u{fe0f}", "🖥\u{fe0f}", "🌡\u{fe0f}", "M"].iter().enumerate() {
                             let wide = text.contains('\u{fe0f}');
@@ -5596,8 +5603,10 @@ mod tests {
                             if wide { row.push(vt::Cell::default()); }
                             row.push(vt::Cell { text: "a".into(), fg: vt::Rgb(255, 255, 255), ..Default::default() });
                             for op in row_ops(&row, cell, None, window) {
-                                if let RowOp::Text { x, line, .. } = op {
-                                    line.paint(point(px(4.) + cell.width * x as f32, cell.height * y as f32), cell.height, TextAlign::Left, None, window, cx).unwrap();
+                                if let RowOp::Text { x, line, color } = op {
+                                    let origin = point(px(4.) + cell.width * x as f32, cell.height * y as f32);
+                                    let baseline = (cell.height - line.ascent - line.descent) / 2.0 + line.ascent;
+                                    paint_cell_glyphs(&line, origin, color, CellMetrics { size: cell, glyph_x: px(0.), baseline, ..cell_metrics(window) }, window);
                                 }
                             }
                         }

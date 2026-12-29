@@ -306,6 +306,7 @@ impl Bare {
 fn bare_url(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
     let parts = match bare(vt, (y, x), top, Bare::Url) {
         Joined::Whole(parts) => parts,
+        Joined::None if host_cut(vt, y, x) => return Joined::Unproven,
         other => return other,
     };
     let joined: String = parts.iter().flat_map(|(_, cells)| cells).map(|c| c.ch).collect();
@@ -321,6 +322,15 @@ fn bare_url(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
     }
     let parts = slice(&parts, 0..url.end);
     if holds(&parts, y, x) { Joined::Whole(parts) } else { Joined::None }
+}
+
+/// Whether the pointer is on a URL whose row ends inside its host, with more of it on the next: the
+/// row alone would open a host of someone else's choosing.
+fn host_cut(vt: &Vt, y: u32, x: u16) -> bool {
+    let Some(first) = token(vt, y, true).filter(|t| t.edge && holds(&vec![(y, t.cells.clone())], y, x)) else { return false };
+    let text = first.text();
+    let Some(host) = ["https://", "http://"].into_iter().find_map(|s| text.get(..s.len()).filter(|t| t.eq_ignore_ascii_case(s)).map(|_| &text[s.len()..])) else { return false };
+    !host.contains(['/', '?', '#']) && token(vt, y + 1, false).is_some_and(|t| !t.continues && t.first == first.start && !t.cells.is_empty() && !Bare::Url.starts_new(&t.text()))
 }
 
 /// Without a proven end a path still has its rows' own text to try.
@@ -435,12 +445,16 @@ fn flush(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
         parts.push((below, r.cells[..end].to_vec()));
     }
     let joined: String = parts.iter().flat_map(|(_, cells)| cells).map(|c| c.ch).collect();
+    // Too long for a link: the scanner finds none in it, and its first row alone would open.
+    if parts.len() > 1 && joined.len() > MAX_LINK_BYTES {
+        return if joined.contains("://") { Joined::Unproven } else { Joined::None };
+    }
     for url in crate::links::url_spans(&joined) {
         let found = slice(&parts, url.clone());
         if found.len() < 2 || !holds(&found, y, x) {
             continue;
         }
-        if joined.len() > MAX_LINK_BYTES || (down && url.end == joined.len()) || joined[url.clone()].matches("://").count() > 1 {
+        if (down && url.end == joined.len()) || joined[url.clone()].matches("://").count() > 1 {
             return Joined::Unproven;
         }
         return if joined[url].starts_with("file:") { Joined::File(found) } else { Joined::Whole(found) };

@@ -10217,6 +10217,17 @@ export default class extends View {
             assert_eq!((cx.debug_bounds("link-preview"), underlined(cx)), (None, None));
             assert_eq!(term.read_with(cx, |t, _| t.test_kept_away()), None, "and hears where it is again");
         }
+        // A link that fills the first row leaves no room beside or above it: the program hears of a place after it.
+        term.update(cx, |t, cx| t.ingest_test_output(format!("\x1b[2J\x1b[H{}", &long[..400]).as_bytes(), cx));
+        let at = term.read_with(cx, |t, _| t.test_link(5, 0).0);
+        cx.simulate_mouse_move(at, None, cmd);
+        draw(cx);
+        let (away, spans) = term.read_with(cx, |t, _| (t.test_kept_away().expect("told a place"), t.test_link(0, 0).1));
+        assert!(spans.len() > 1 && spans[0].1 == 0, "{spans:?}");
+        assert!(!spans.iter().any(|&(y, first, last)| away.1 == y && (first..=last).contains(&away.0)), "{away:?} is on {spans:?}");
+        cx.simulate_modifiers_change(Modifiers::default());
+        term.update(cx, |t, cx| t.ingest_test_output(b"\x1b[2J\x1b[HSee notes-of-today.txt", cx));
+        draw(cx);
         // Off the link, then out of the terminal after typing, with the key held.
         let at = term.read_with(cx, |t, _| t.test_link(8, 0).0);
         for away in [term.read_with(cx, |t, _| t.test_link(1, 5).0), point(px(-5.), px(-5.))] {
