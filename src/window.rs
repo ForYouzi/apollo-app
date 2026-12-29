@@ -6,6 +6,8 @@
 
 use crate::hc::Core;
 mod corners;
+#[cfg(test)]
+mod look;
 mod floats;
 mod movable;
 mod pane_drag;

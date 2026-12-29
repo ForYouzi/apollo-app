@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Pictures of the window, drawn into images: nothing opens on a screen (src/window/look.rs).
+#
+#   scripts/look take <test program> <folder>   draw every screen
+#   scripts/look compare <test program> <before> <after>
+#                                               every pixel that differs, outside the rectangles in
+#                                               tests/look-differences.txt, is an error
+#
+#   scripts/look ci <cargo flags>               all of it: builds v0.2.5 and this version, draws both on
+#                                               this machine, and compares
+#
+# The test program is what `cargo test --no-run` built. Every run has the same folders, PATH, time
+# zone and clock, so two runs of one program give the same bytes.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+# The version to look like: v0.2.5, with only this test added.
+before=BASE_COMMIT
+
+take() {
+  local bin=$1 out=$2 kind failed=0 runs=()
+  mkdir -p "$out"
+  bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
+  out=$(cd "$out" && pwd)
+  for kind in dark light small big; do
+    draw "$bin" "$out" $kind &
+    runs+=($!)
+  done
+  for kind in "${runs[@]}"; do wait "$kind" || failed=1; done
+  rm -rf /tmp/apollo-look
+  return $failed
+}
+
+# One kind of picture, in folders of its own: their names are in the pictures.
+draw() {
+  local bin=$1 out=$2 kind=$3 root=/tmp/apollo-look/$3 core
+  rm -rf "$root"
+  mkdir -p "$root/user/code" "$root/bin" "$root/home" "$root/tmp"
+  echo '{"machines":[]}' >"$root/bin/machines.json"
+  # No program of the person's answers here. `hc` and `apc` are the core's command, for mods.
+  for core in hc apc; do
+    printf '#!/bin/sh\ncase "$*" in *"machine ls"*) cat "%s/machines.json" ;; *) echo "{}" ;; esac\n' "$root/bin" >"$root/bin/$core"
+    chmod +x "$root/bin/$core"
+  done
+  repos "$root/user/code"
+  env -i HOME="$root/user" PATH="$root/bin:/usr/bin:/bin" SHELL=/bin/sh LANG=C.UTF-8 TZ=UTC TMPDIR="$root/tmp" \
+    GIT_CONFIG_NOSYSTEM=1 \
+    HERDR_APP_HOME="$root/home" APOLLO_APP_HOME="$root/home" \
+    HERDR_APP_NO_UPDATE=1 APOLLO_APP_NO_UPDATE=1 HERDR_APP_NO_SOUND=1 APOLLO_APP_NO_SOUND=1 \
+    APOLLO_LOOK="$out" APOLLO_LOOK_KIND="$kind" \
+    "$bin" --exact window::look::pictures --nocapture --test-threads=1
+}
+
+# The projects the terminals are in.
+repos() {
+  local repo
+  for repo in storefront api; do
+    mkdir -p "$1/$repo/src"
+    (
+      cd "$1/$repo"
+      export HOME=$1/.. GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_DATE='2025-01-01T00:00:00Z' GIT_COMMITTER_DATE='2025-01-01T00:00:00Z'
+      git init -q -b main
+      git config user.name Sam && git config user.email sam@example.com
+      printf '# %s\n' "$repo" >README.md
+      printf 'pub fn total(prices: &[u32], discount: u32) -> u32 {\n    let sum: u32 = prices.iter().sum();\n    sum - discount - discount\n}\n' >src/cart.rs
+      git add . && git commit -qm 'first'
+      printf 'pub fn total(prices: &[u32], discount: u32) -> u32 {\n    let sum: u32 = prices.iter().sum();\n    sum - discount\n}\n' >src/cart.rs
+      printf 'notes\n' >notes.txt
+    )
+  done
+}
+
+compare() {
+  local bin=$1
+  APOLLO_LOOK_COMPARE="$2:$3" APOLLO_LOOK_DIFFERENCES="$here/tests/look-differences.txt" \
+    "$bin" --exact window::look::compare --nocapture --test-threads=1
+}
+
+# The test program of a checkout, built if need be: program <folder> <package flags> <cargo flags>
+program() {
+  local dir=$1 packages=$2
+  shift 2
+  # shellcheck disable=SC2086
+  (cd "$dir" && cargo test --locked $packages "$@" --no-run --message-format=json-render-diagnostics) |
+    jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1
+}
+
+ci() {
+  local work=$here/target/look old new built
+  mkdir -p "$work"
+  new=$(program "$here" "$PKGS" "$@")
+  old=$work/before-$before
+  if [[ ! -x $old ]]; then
+    git -C "$here" fetch --depth 1 origin "$before"
+    git -C "$here" worktree add --force --detach "$work/src" "$before"
+    cp -R "$here/vendor/ghostty/." "$work/src/vendor/ghostty/"
+    built=$(CARGO_TARGET_DIR=$here/target program "$work/src" "-p herdr-app -p herdr-shell" "$@")
+    cp "$built" "$old.tmp"
+    strip "$old.tmp"
+    mv "$old.tmp" "$old"
+    git -C "$here" worktree remove --force "$work/src"
+  fi
+  rm -rf "$work/old" "$work/new"
+  take "$old" "$work/old"
+  take "$new" "$work/new"
+  compare "$new" "$work/old" "$work/new"
+}
+
+case ${1:-} in
+  take | compare | ci) "$@" ;;
+  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

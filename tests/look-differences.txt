@@ -1,0 +1,5 @@
+# Where v1.0.0 may look different from v0.2.5 (scripts/look, src/window/look.rs):
+#   <picture>: <x>,<y>,<width>,<height> ... | <why: the line of U2 in ForYouzi/apollo-core#7>
+#   <picture>: gone | <why>
+#   <picture>: new | <why>
+# In pixels of the picture. A name without -dark, -light, -small or -big is for each of them.

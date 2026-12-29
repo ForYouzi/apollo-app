@@ -742,6 +742,30 @@ pub fn with_test_rpc(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Va
     core
 }
 
+/// A core for pictures of the window (window/look.rs): `answer` gets every call, and may put
+/// bytes on a stream before it answers.
+#[cfg(test)]
+pub(crate) fn stand_in(hello: Value, mut answer: impl FnMut(&str, &Value, &mut dyn FnMut(u32, Vec<u8>)) -> std::result::Result<Value, Value> + Send + 'static) -> Arc<Core> {
+    let (mut core, frames) = test_core(false);
+    Arc::get_mut(&mut core).unwrap().hello = hello;
+    let routes = core.routes.clone();
+    std::thread::spawn(move || {
+        for frame in frames {
+            if frame[..5] != [0, 0, 0, 0, DATA] { continue; }
+            let request: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
+            let result = answer(request["method"].as_str().unwrap(), &request["params"], &mut |channel, bytes| {
+                let mut routes = routes.lock().unwrap();
+                match routes.streams.get(&channel) {
+                    Some(stream) => drop(stream.try_send(Stream::Data(bytes))),
+                    None => routes.early.entry(channel).or_default().push(Stream::Data(bytes)),
+                }
+            });
+            if let Some(reply) = routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()) { let _ = reply.send(result); }
+        }
+    });
+    core
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
