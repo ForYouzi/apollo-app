@@ -5673,9 +5673,9 @@ impl AppWindow {
                                 .flex().flex_col().items_center().gap(settings::z(8.0))
                                 .p(settings::z(12.0)).text_center().whitespace_normal()
                                 .when(opacity < 1.0, |d| d.bg(surface).rounded(radius))
-                                .child(div().text_size(settings::z(16.0)).font_weight(FontWeight::SEMIBOLD)
+                                .child(div().text_size(settings::Text::Big.size()).font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c("foreground")).child("No space open"))
-                                .child(div().w_full().text_size(settings::z(13.0)).text_color(c("muted")).child(hint)))
+                                .child(div().w_full().text_size(settings::Text::Normal.size()).text_color(c("muted")).child(hint)))
                             .into_any_element()
                     }
                 };
@@ -5700,8 +5700,8 @@ impl AppWindow {
         Some(div().absolute().inset_0().flex().flex_col().justify_end().p(settings::z(12.0)).bg(c("background").opacity(0.6))
             .child(div().flex().flex_col().px(settings::z(14.0)).py(settings::z(8.0)).rounded(settings::z(9.0)).min_w_0()
                 .bg(c("raised")).border_1().border_color(warn.opacity(0.4))
-                .child(div().text_size(settings::z(13.0)).text_color(c("foreground")).child(format!("{} is away", machines::label(machine))))
-                .child(div().text_size(settings::z(11.5)).text_color(c("dim")).whitespace_normal().child(body)))
+                .child(div().text_size(settings::Text::Normal.size()).text_color(c("foreground")).child(format!("{} is away", machines::label(machine))))
+                .child(div().text_size(settings::Text::Small.size()).text_color(c("dim")).whitespace_normal().child(body)))
             .into_any_element())
     }
 
@@ -5747,7 +5747,7 @@ impl AppWindow {
                 .id(SharedString::from(format!("err-{slot}")))
                 .size_full()
                 .p_2()
-                .text_xs()
+                .text_size(settings::Text::Small.size())
                 .text_color(c("blocked"))
                 .overflow_y_scroll()
                 .child(format!("{} did not load:\n\n{}\n\nFix the files; {} retries on save.", inst.name, error.as_deref().unwrap_or("?"), crate::brand::NAME))
@@ -5760,7 +5760,7 @@ impl AppWindow {
     fn builtin_tabs(&self, n: &Node, cx: &mut Context<Self>) -> AnyElement {
         let active = n.active_child().map(|c| c.id.clone());
         let stack = n.id.clone();
-        let mut row = div().size_full().flex().flex_row().bg(c("surface")).text_xs();
+        let mut row = div().size_full().flex().flex_row().bg(c("surface")).text_size(settings::Text::Small.size());
         for (i, ch) in n.children().iter().enumerate() {
             let (s, id) = (stack.clone(), ch.id.clone());
             let on = active.as_deref() == Some(ch.id.as_str());
@@ -6052,7 +6052,7 @@ impl AppWindow {
         let update_error = core.error.filter(|error| core.managed.is_none() && self.core_update_error_dismissed.as_ref() != Some(error)).map(|error| {
             div().flex_none()
                 .max_w(settings::z(540.0)).p(settings::z(12.0)).rounded_lg().bg(c("popover"))
-                .border_1().border_color(c("border")).text_size(settings::z(13.0)).text_color(c("foreground"))
+                .border_1().border_color(c("border")).text_size(settings::Text::Normal.size()).text_color(c("foreground"))
                 .occlude().flex().items_center().gap(settings::z(8.0))
                 .child(div().id("core-update-error").flex_1().min_w_0().cursor_pointer()
                     .on_click(cx.listener(|this, _, w, cx| this.run("app.settings", json!({ "section": "updates" }), w, cx)))
@@ -6195,7 +6195,7 @@ impl AppWindow {
             .rounded_full()
             .shadow_lg()
             .occlude()
-            .text_size(settings::z(13.0))
+            .text_size(settings::Text::Normal.size())
             .child(div().text_color(c("foreground")).child(label.clone()))
             .when(app_ready, |pill| pill.child(
                 div()

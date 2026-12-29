@@ -82,7 +82,7 @@ impl Render for TooltipLabel {
             .border_1()
             .border_color(colors.border)
             .rounded(radius.md)
-            .text_sm()
+            .text_size(crate::value::text_size("small").unwrap_or_default())
             .child(self.text.clone())
     }
 }

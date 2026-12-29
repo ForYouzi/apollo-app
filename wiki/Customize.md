@@ -5,6 +5,16 @@ Open **Settings** to change fonts, colors, sounds and other preferences.
 
 **Settings → Look** also adjusts terminal line height, cell width and scroll speed. All default to 100%; layouts can override them with `terminal_line_height` (0.8–2), `terminal_cell_width` (0.8–2) and `terminal_scroll_speed` (0.1–5).
 
+Apollo draws its own text (panels, menus, dialogs, link previews) in the interface font and in three sizes. **Settings → Look** scales each one from 80% to 130%:
+
+| Setting | In `settings.json` | Used for |
+| --- | --- | --- |
+| Big text | `ui_text_big` | Titles |
+| Normal text | `ui_text_normal` | Names, buttons and what you type |
+| Small text | `ui_text_small` | Labels, hints and status |
+
+A layout can override them. Terminals, diffs and the file viewer keep the terminal font and size. Zoom scales everything.
+
 For right-to-left terminal text, set `"terminal_rtl": true` in `settings.json`. This is off by default.
 
 ## Layouts and themes

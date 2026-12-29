@@ -12,7 +12,7 @@ async function core(args, timeout = 15000) {
 }
 
 function text(t, content) {
-  return div().text_size(12.5).line_height("18px").text_color(t.muted).child(content);
+  return div().text_size("normal").line_height(1.4).text_color(t.muted).child(content);
 }
 
 function button(t, id, label, action, { primary = false, selected = false, disabled = false } = {}) {
@@ -20,7 +20,7 @@ function button(t, id, label, action, { primary = false, selected = false, disab
     .bg(primary ? t.accent : t.control).text_color(primary ? t.accent_foreground : t.foreground)
     .when(!primary, el => el.border_1().border_color(selected ? t.accent : t.border))
     .when(selected, el => el.text_color(t.accent))
-    .text_size(12).font_medium()
+    .text_size("small").font_medium()
     .when(disabled, el => el.opacity(0.45))
     .when(!disabled, el => el.cursor_pointer().hover(s => primary ? s.opacity(0.9) : s.bg(t.controlHover)).on_click(action))
     .child(label);
@@ -33,7 +33,7 @@ function card(t) {
 function field(t, label, state) {
   return v_flex().flex_1().min_w(0).gap(4).child(text(t, label))
     .child(Input.new(state).h(32).px(9).items_center().rounded(7).border_1()
-      .border_color(t.input).bg(t.canvas).text_size(13).text_color(t.foreground));
+      .border_color(t.input).bg(t.canvas).text_size("normal").text_color(t.foreground));
 }
 
 // Core returns unit squares with a four-module quiet zone. Paint that geometry
@@ -355,7 +355,7 @@ export class HerdAdd {
           .child(div().font_semibold().child("Invite a computer or phone"))
           .child(text(t, "Scan with your phone, or paste the code in Apollo on another computer."))
           .child(h_flex().gap(6).items_center().p(7).rounded(7).border_1().border_color(t.border).bg(t.canvas)
-            .child(div().flex_1().min_w(0).truncate().font_family("JetBrains Mono").text_size(12).child(command))
+            .child(div().flex_1().min_w(0).truncate().text_size("small").child(command))
             .child(button(t, "herd-copy", this.copied ? "Copied" : "Copy", (_e, cx) => {
               cx.write_to_clipboard(command); this.copied = true; cx.notify();
             }, { primary: true })))

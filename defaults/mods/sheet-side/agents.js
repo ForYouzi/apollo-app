@@ -95,7 +95,7 @@ export function badge(t, status) {
 
 export function mark(t, status, compact = false) {
   if (status === "blocked") return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
-    .bg(tint(t.blocked, "26") ?? t.raised).text_color(t.blocked).text_size(10.5).font_semibold().child(compact ? "!" : "Needs you");
+    .bg(tint(t.blocked, "26") ?? t.raised).text_color(t.blocked).text_size("small").font_semibold().child(compact ? "!" : "Needs you");
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
   if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
   const dot = div().size(7).rounded_full();
@@ -256,12 +256,12 @@ export class AgentList {
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().when(away, icon => icon.opacity(0.4)).child(pic)
         .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().w_full().truncate().line_height("17px").text_color(away ? t.dim : a.status === "idle" && !a.focused ? t.muted : t.foreground).child(nameOf(a, { label, detail })))
-        .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size(11.5).line_height("15px").text_color(t.dim)
+        .child(div().w_full().truncate().line_height(1.3).text_color(away ? t.dim : a.status === "idle" && !a.focused ? t.muted : t.foreground).child(nameOf(a, { label, detail })))
+        .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size("small").line_height(1.3).text_color(t.dim)
           .when(Boolean(word), el => el.child(div().flex_none().text_color(ink).child(word)).child("·"))
           .child(div().flex_1().min_w(0).truncate().child(where))))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
-        .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
+        .text_size("small").text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
         .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
@@ -382,7 +382,7 @@ export class AgentList {
       return groups.flatMap(({ id, label, members }) => {
         const open = !label || !this.folded.has(id);
         const top = members.reduce((top, { agent }) => urgency(known(agent)) > urgency(top) ? known(agent) : top, null);
-        const header = label && h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size(11.5)
+        const header = label && h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size("small")
           .text_color(t.dim).child(div().font_medium().truncate().child(label))
           .when(!open, el => el.child(div().text_color(t.dim).child(String(members.length))))
           .rounded(7).hover(s => s.bg(t.hover)).cursor_pointer()

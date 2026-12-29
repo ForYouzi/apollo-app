@@ -25,7 +25,7 @@ export const keyboardPage = {
         .hover((s) => s.bg(t.rowHover))
         .on_click((_e, cx) => this.change((p) => { p.option_as_alt = value; }, cx, "option"))
         .child(div().text_color(on ? t.accent : t.muted).child(on ? "◉" : "○"))
-        .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(label));
+        .child(div().text_size("normal").font_medium().text_color(t.foreground).child(label));
     });
     if (this.settingsErrors?.option) rows.push(div().px(16).py(8).child(this.notice(t, this.settingsErrors.option)));
     return this.group(t, "Option key", rows, "Use Option for terminal shortcuts or to type accents and special characters.");

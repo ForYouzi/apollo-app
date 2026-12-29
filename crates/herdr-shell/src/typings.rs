@@ -692,6 +692,7 @@ enum Argument {
     Length,
     DefiniteLength,
     AbsoluteLength,
+    TextSize,
     Color,
     Number,
     /// Nothing the probe recognizes. Emitted as `never` rather than `any` so a
@@ -707,6 +708,7 @@ impl Argument {
             Argument::Length => "Length",
             Argument::DefiniteLength => "DefiniteLength",
             Argument::AbsoluteLength => "AbsoluteLength",
+            Argument::TextSize => "TextSize",
             Argument::Color => "Color",
             Argument::Number => "number",
             Argument::Unrecognized => "never",
@@ -730,6 +732,9 @@ fn argument_of(name: &str) -> Argument {
     }
     if name == "font_weight" {
         return Argument::Number;
+    }
+    if name == "text_size" {
+        return Argument::TextSize;
     }
     let accepts = |value: Bridged| style::apply_param(name, &[value], StyleRefinement::default());
 
@@ -936,6 +941,13 @@ const VALUE_TYPES: &str = r#"  /**
 
   /** A length with no percentage and no `"auto"`: pixels or rems. */
   export type AbsoluteLength = number | `${number}px` | `${number}rem`;
+
+  /**
+   * A text size. The names are the interface's own sizes, each scaled by the
+   * person's setting: `"small"` for labels and hints, `"normal"` for names,
+   * buttons and what people type, `"big"` for titles.
+   */
+  export type TextSize = AbsoluteLength | "small" | "normal" | "big";
 
   /** A layout axis, mirroring `gpui::Axis`. */
   export type Axis = "horizontal" | "vertical";
@@ -4397,7 +4409,7 @@ mod tests {
             "    p<Self extends Element>(this: Self, value: DefiniteLength): Self;",
             "    gap<Self extends Element>(this: Self, value: DefiniteLength): Self;",
             "    rounded<Self extends Element>(this: Self, value: AbsoluteLength): Self;",
-            "    text_size<Self extends Element>(this: Self, value: AbsoluteLength): Self;",
+            "    text_size<Self extends Element>(this: Self, value: TextSize): Self;",
             "    font_weight<Self extends Element>(this: Self, value: number): Self;",
             "    opacity<Self extends Element>(this: Self, value: number): Self;",
             "    flex_grow<Self extends Element>(this: Self, value: number): Self;",

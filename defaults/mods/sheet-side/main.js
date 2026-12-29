@@ -63,8 +63,8 @@ export default class SheetSide extends View {
       .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))
       .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).child("Search or run"))
-      .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size(11).child(hint)));
+      .child(div().flex_1().min_w(0).truncate().text_size("normal").child("Search or run"))
+      .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size("small").child(hint)));
   }
 
   top(t, folded, mac, width) {
@@ -89,7 +89,7 @@ export default class SheetSide extends View {
 
   heading(t, title) {
     return h_flex().h(30).flex_none().px(8).items_center().justify_between()
-      .text_size(11.5).font_medium().text_color(t.dim).child(title);
+      .text_size("small").font_medium().text_color(t.dim).child(title);
   }
 
   machines(t, small) {
@@ -98,7 +98,7 @@ export default class SheetSide extends View {
     const open = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320, props: { menu: "machines" } });
     if (small) return this.button(t, "sheet-machines", glyph, label, open);
     return h_flex().id("sheet-machines").h(28).min_w(0).tooltip(label).px(8).gap(9).items_center().rounded(7)
-      .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(open)
+      .text_size("normal").text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(open)
       .child(icon(glyph, 15)).child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13));
   }
 
@@ -201,7 +201,7 @@ export default class SheetSide extends View {
       this.folded = folded;
       this.revealSpace();
     }
-    return v_flex().size_full().min_h(0).text_size(13)
+    return v_flex().size_full().min_h(0).text_size("normal")
       .when(!boxed, el => el.on_size_change(({ height }, cx) => this.measure(height, cx)))
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
@@ -226,19 +226,19 @@ export default class SheetSide extends View {
     return v_flex().id("herd-discovery").flex_none().mx(8).mb(7).p(8).gap(4).rounded(8)
       .bg(t.raised).border_1().border_color(t.border)
       .child(h_flex().items_start().gap(5)
-        .child(div().flex_1().min_w(0).font_medium().text_size(12).text_color(t.foreground).child("Reach your spaces from anywhere"))
+        .child(div().flex_1().min_w(0).font_medium().text_size("small").text_color(t.foreground).child("Reach your spaces from anywhere"))
         .child(this.button(t, "herd-discovery-dismiss", "x", "Dismiss herd setup", () => setShared("herd.discoveryDismissed", true)).size(19)))
-      .child(div().text_size(11.5).line_height("15px").text_color(t.muted).child("Pair your phone or other computers without SSH config."))
-      .child(div().id("herd-discovery-setup").self_start().px(7).py(3).rounded(5).bg(t.hover).text_size(11.5)
+      .child(div().text_size("small").line_height(1.3).text_color(t.muted).child("Pair your phone or other computers without SSH config."))
+      .child(div().id("herd-discovery-setup").self_start().px(7).py(3).rounded(5).bg(t.hover).text_size("small")
         .text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.selected))
         .on_click(() => run("mod.open", { name: "machine-add" })).child("Set up"));
   }
 
   agentList(t, folded) {
     const sort = this.sortButton(t, "sheet-agent-sort");
-    return v_flex().size_full().min_h(0).text_size(13)
+    return v_flex().size_full().min_h(0).text_size("normal")
       .when(!folded, el => el.child(this.heading(t, this.agentsTitle(t)).mx(8).mt(6).child(sort)))
-      .when(!folded && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
+      .when(!folded && agents().length === 0, el => el.child(div().px(16).text_size("small").line_height(1.4).text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
       .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(folded ? 0 : 8).when(folded, el => el.pt(6))

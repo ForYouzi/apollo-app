@@ -41,6 +41,13 @@ declare module "gpui-kit" {
   /** A length with no percentage and no `"auto"`: pixels or rems. */
   export type AbsoluteLength = number | `${number}px` | `${number}rem`;
 
+  /**
+   * A text size. The names are the interface's own sizes, each scaled by the
+   * person's setting: `"small"` for labels and hints, `"normal"` for names,
+   * buttons and what people type, `"big"` for titles.
+   */
+  export type TextSize = AbsoluteLength | "small" | "normal" | "big";
+
   /** A layout axis, mirroring `gpui::Axis`. */
   export type Axis = "horizontal" | "vertical";
 
@@ -1476,8 +1483,8 @@ declare module "gpui-kit" {
     text_bg<Self extends Element>(this: Self, value: Color): Self;
     /** Sets the text colour, which children inherit. */
     text_color<Self extends Element>(this: Self, value: Color): Self;
-    /** Sets the font size. */
-    text_size<Self extends Element>(this: Self, value: AbsoluteLength): Self;
+    /** Sets the font size: `"small"` (labels, hints), `"normal"` (names, buttons, what people type) or `"big"` (titles), which follow the person's text size settings, or a length. */
+    text_size<Self extends Element>(this: Self, value: TextSize): Self;
     /** Sets the top offset of a positioned element. */
     top<Self extends Element>(this: Self, value: Length): Self;
     /** Sets the width. */

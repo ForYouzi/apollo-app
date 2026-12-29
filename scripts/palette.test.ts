@@ -285,8 +285,14 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   expect([by("Disconnect DevBox").name, by("Disconnect DevBox").args]).toEqual(["machine.disconnect", { machine: "devbox" }]);
   const view = Object.assign(new Palette(), { recent: [] }), does = (title: string) => { ran.length = 0; view.go(by(title)); return [...ran]; };
   expect(does("Rename lab")).toEqual([["machine.rename", { machine: "lab" }]]);
-  expect(does("Open Files")).toEqual([["layout.select", { stack: "body", child: "files" }], ["layout.show", { id: "panel" }]]);
-  expect(does("Open Changes")).toEqual([["layout.select", { stack: "center", child: "changes" }], ["changes.open", {}]]);
+  expect(does("Show files")).toEqual([["layout.select", { stack: "body", child: "files" }], ["layout.show", { id: "panel" }], ["files.open", {}]]);
+  expect(does("Show Git changes")).toEqual([["layout.select", { stack: "center", child: "changes" }], ["changes.open", {}]]);
+  // Open already: they can be hidden, and the keyboard can go there.
+  const [, center, panel] = app.layout.children;
+  center.active = "changes"; panel.hidden = false;
+  const open = entries().map((e: any) => e.title);
+  for (const title of ["Hide files", "Go to files", "Hide Git changes", "Find in Git changes…", "Next changed file", "Previous changed file"]) expect(open).toContain(title);
+  center.active = "main"; panel.hidden = true;
   expect(does("Group agents by space")).toEqual([["agent.sort", { by: "space" }]]);
   expect(does("New worktree…")).toEqual([{ mod: "worktree", kind: "dialog", width: 440, height: 260, props: { space: "b", action: "new" } }]);
   // A machine that needs a newer core is not connected, and can be updated.

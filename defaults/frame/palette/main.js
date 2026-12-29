@@ -176,10 +176,12 @@ function hereEntries() {
     if (node?.id === "sidebar") add("Window", node.hidden ? "Show sidebar" : "Hide sidebar", "layout.toggle", { id: "sidebar" }, "toggle");
     if (!stack?.id || stack.type !== "stack" || !["files", "changes"].includes(page)) continue;
     const beside = stack.children.find((c) => c.content?.tab), holder = up.at(-2);
-    const on = stack.active === node.id && !holder?.hidden, name = page[0].toUpperCase() + page.slice(1);
-    const steps = !on ? [["layout.select", { stack: stack.id, child: node.id }], ...(holder?.hidden ? [["layout.show", { id: holder.id }]] : []), ...(page === "changes" ? [["changes.open", {}]] : [])]
+    const on = stack.active === node.id && !holder?.hidden, name = page === "files" ? "files" : "Git changes";
+    const steps = !on ? [["layout.select", { stack: stack.id, child: node.id }], ...(holder?.hidden ? [["layout.show", { id: holder.id }]] : []), [`${page}.open`, {}]]
       : beside ? [["layout.select", { stack: stack.id, child: beside.id }]] : [["layout.hide", { id: holder?.id }]];
-    list.push({ name: `page.${page}`, args: {}, group: "Window", title: `${on ? "Close" : "Open"} ${name}`, words: page === "files" ? "folder tree panel" : "git diff review panel", steps });
+    list.push({ name: `page.${page}`, args: {}, group: "Window", title: `${on ? "Hide" : "Show"} ${name}`, words: `open close ${page === "files" ? "folder tree explorer panel" : "diff review commit panel"}`, steps });
+    if (on && page === "files") add("Window", "Go to files", "files.open", {}, "focus folder tree panel");
+    if (on && page === "changes") for (const [title, command] of [["Find in Git changes…", "find"], ["Next changed file", "next"], ["Previous changed file", "previous"]]) add("Window", title, `changes.${command}`, {}, "diff review search");
   }
   const all = spaces(), at = all.findIndex((s) => s.active), space = all[at];
   if (space) {
@@ -475,7 +477,7 @@ export default class Palette extends View {
     const list = [];
     rows.forEach((r, i) => {
       const { head, title, row } = tops[i];
-      if (head && visible(title, row)) list.push(place(h_flex(), title, row).px(14).pb(4).items_end().text_size(11).font_semibold().text_color(t.dim).child(r.head));
+      if (head && visible(title, row)) list.push(place(h_flex(), title, row).px(14).pb(4).items_end().text_size("small").font_semibold().text_color(t.dim).child(r.head));
       if (!visible(row, row + ROW_H)) return;
       const on = i === this.at;
       const k = keyOf(r.e, bound);
@@ -488,13 +490,13 @@ export default class Palette extends View {
           .items_center()
           .rounded(7)
           .cursor_pointer()
-          .text_size(12.8)
+          .text_size("normal")
           .when(on, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .on_click(() => this.go(r.e))
           .child(div().flex_1().min_w(0).child(this.title(t, r.e.title, r.hits, on)))
-          .when(Boolean(this.query), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(r.e.group)))
-          .when(Boolean(k), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(formatShortcut(k, mac)))),
+          .when(Boolean(this.query), (el) => el.child(div().text_size("small").text_color(t.dim).child(r.e.group)))
+          .when(Boolean(k), (el) => el.child(div().flex_none().text_size("small").text_color(t.dim).child(formatShortcut(k, mac)))),
       );
     });
     return v_flex()
@@ -529,8 +531,8 @@ export default class Palette extends View {
           .border_color(t.accent)
           .bg(t.background)
           .child(svg(win()?.platform === "macos" ? "frame/palette/command.svg" : "mods/workspace-chrome/search.svg").size(16).text_color(t.dim))
-          .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground))
-          .child(div().text_size(11).text_color(t.dim).child("Esc")),
+          .child(Input.new(this.input).flex_1().h_full().text_size("normal").text_color(t.foreground))
+          .child(div().text_size("small").text_color(t.dim).child("Esc")),
       )
       .child(
         rows.length
@@ -549,7 +551,7 @@ export default class Palette extends View {
                 cx.notify();
               })
               .children(fixed ? list : [v_flex().children(list)])
-          : div().px(16).py(14).text_size(13).text_color(t.dim).child(`Nothing matches "${this.query}". Places are in the picker.`),
+          : div().px(16).py(14).text_size("normal").text_color(t.dim).child(`Nothing matches "${this.query}". Places are in the picker.`),
       );
   }
 }

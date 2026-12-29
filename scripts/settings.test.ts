@@ -891,3 +891,13 @@ test("Add a machine closes Settings before opening the settings hand-off", () =>
     expect(overlayChanges.at(-1)).toEqual(["open", expect.objectContaining({ width: 460, props: { from: "settings", tab: "ssh", rename: "lab", target: "can@lab" } })]);
   } finally { Object.assign(globalThis, { window: previous }); }
 });
+
+test("every text of the interface is small, normal or big, in the interface font", async () => {
+  const { Glob } = await import("bun");
+  const root = new URL("../defaults/", import.meta.url).pathname, fixed: string[] = [];
+  for (const file of new Glob("{mods,frame}/**/*.js").scanSync(root)) {
+    const text = await Bun.file(root + file).text();
+    for (const [use] of text.matchAll(/\.text_size\(\s*[\d.]+\s*\)|\.font_family\("[^"]*"\)|\.text_(xs|sm|base|lg|xl)\(\)/g)) fixed.push(`${file}: ${use}`);
+  }
+  expect(fixed).toEqual([]);
+});

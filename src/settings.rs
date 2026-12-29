@@ -461,6 +461,11 @@ pub struct Person {
     /// The panels' font (their sizes follow zoom).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ui_font: Option<String>,
+    /// The panels' text sizes, each 0.8..1.3 of the designed one: labels and hints,
+    /// names and buttons, titles.
+    pub ui_text_small: f32,
+    pub ui_text_normal: f32,
+    pub ui_text_big: f32,
     /// Anonymous usage data (telemetry.rs). On unless set to false.
     #[serde(skip_serializing_if = "is_true")]
     pub telemetry: bool,
@@ -566,6 +571,9 @@ impl Default for Person {
             terminal_cell_width: 1.0,
             terminal_scroll_speed: 1.0,
             ui_font: None,
+            ui_text_small: 1.0,
+            ui_text_normal: 1.0,
+            ui_text_big: 1.0,
             telemetry: true,
             clipboard_write: true,
             copy_on_select: true,
@@ -617,7 +625,12 @@ pub struct Settings {
     /// Wheel and trackpad scroll multiplier, 0.1..5.
     pub terminal_scroll_speed: f32,
     pub ui_font_family: String,
+    /// `ui_text_normal` in px.
     pub ui_font_size: f32,
+    /// The panels' text sizes, 0.8..1.3 of the designed ones.
+    pub ui_text_small: f32,
+    pub ui_text_normal: f32,
+    pub ui_text_big: f32,
     /// How big the whole app is drawn (1 = as designed). The zoom keys change it.
     pub zoom: f32,
     /// The theme showing: a preset or a file in themes/.
@@ -678,7 +691,10 @@ impl Default for Settings {
             terminal_cell_width: 1.0,
             terminal_scroll_speed: 1.0,
             ui_font_family: "Geist".into(),
-            ui_font_size: 13.0,
+            ui_font_size: Text::Normal.designed(),
+            ui_text_small: 1.0,
+            ui_text_normal: 1.0,
+            ui_text_big: 1.0,
             zoom: 1.0,
             theme: DEFAULT_DARK.into(),
             theme_light: DEFAULT_LIGHT.into(),
@@ -714,6 +730,8 @@ impl Settings {
             Some(c) => (c.pick(false).to_owned(), c.pick(true).to_owned()),
             None => (DEFAULT_LIGHT.to_owned(), DEFAULT_DARK.to_owned()),
         };
+        let text = |look: Option<f32>, person: f32| look.unwrap_or(person).clamp(TEXT_MIN, TEXT_MAX);
+        let ui_text_normal = text(look.ui_text_normal, person.ui_text_normal);
         Settings {
             // The layout's own, else the person's, else Herdr's.
             font_family: look.font.clone().or(person.font.clone()).unwrap_or(d.font_family),
@@ -726,7 +744,10 @@ impl Settings {
             terminal_cell_width: look.terminal_cell_width.unwrap_or(person.terminal_cell_width).clamp(0.8, 2.0),
             terminal_scroll_speed: look.terminal_scroll_speed.unwrap_or(person.terminal_scroll_speed).clamp(0.1, 5.0),
             ui_font_family: look.ui_font.clone().or(person.ui_font.clone()).unwrap_or(d.ui_font_family),
-            ui_font_size: d.ui_font_size,
+            ui_font_size: Text::Normal.designed() * ui_text_normal,
+            ui_text_small: text(look.ui_text_small, person.ui_text_small),
+            ui_text_normal,
+            ui_text_big: text(look.ui_text_big, person.ui_text_big),
             zoom: person.zoom,
             theme: if dark { theme_dark.clone() } else { theme_light.clone() },
             theme_light,
@@ -1029,6 +1050,7 @@ pub fn set(s: Settings) -> bool {
             return false;
         }
         herdr_shell::set_pixel_scale(s.zoom);
+        herdr_shell::set_text_sizes([Text::Small, Text::Normal, Text::Big].map(|t| t.designed() * t.scale(&s)));
         *c.borrow_mut() = (Rc::new(s), Rc::new(theme));
         true
     })
@@ -1075,6 +1097,44 @@ pub fn zoom() -> f32 {
 /// A designed size in px, at the current zoom.
 pub fn z(v: f32) -> Pixels {
     px(v * zoom())
+}
+
+/// How far the panels' text sizes go from the designed ones.
+const TEXT_MIN: f32 = 0.8;
+const TEXT_MAX: f32 = 1.3;
+
+/// The interface's text sizes: every text Apollo draws around the terminals is one of these.
+#[derive(Clone, Copy)]
+pub enum Text {
+    /// Labels, hints and status.
+    Small,
+    /// Names, buttons and what people type.
+    Normal,
+    /// Titles.
+    Big,
+}
+
+impl Text {
+    const fn designed(self) -> f32 {
+        match self {
+            Text::Small => 11.5,
+            Text::Normal => 13.0,
+            Text::Big => 16.0,
+        }
+    }
+
+    fn scale(self, s: &Settings) -> f32 {
+        match self {
+            Text::Small => s.ui_text_small,
+            Text::Normal => s.ui_text_normal,
+            Text::Big => s.ui_text_big,
+        }
+    }
+
+    /// In px, at the person's size and the current zoom.
+    pub fn size(self) -> Pixels {
+        z(self.designed() * self.scale(&get()))
+    }
 }
 
 pub fn font_size() -> f32 {
@@ -1303,6 +1363,19 @@ mod tests {
         assert_eq!(Settings::compose(&person, &look, true).terminal_cell_width, 0.8);
         let person = Person { terminal_cell_width: 5.0, ..default };
         assert_eq!(Settings::compose(&person, &none, true).terminal_cell_width, 2.0);
+    }
+
+    #[test]
+    fn text_sizes_default_inherit_override_and_clamp() {
+        let default: Person = serde_json::from_str("{}").unwrap();
+        let none = crate::layout::Look::default();
+        let sizes = |s: &Settings| (s.ui_text_small, s.ui_text_normal, s.ui_text_big, s.ui_font_size);
+        assert_eq!(sizes(&Settings::compose(&default, &none, true)), (1.0, 1.0, 1.0, 13.0));
+        let person: Person = serde_json::from_str(r#"{"ui_text_small":1.1,"ui_text_normal":1.2,"ui_text_big":9}"#).unwrap();
+        let person: Person = serde_json::from_value(serde_json::to_value(&person).unwrap()).unwrap();
+        assert_eq!(sizes(&Settings::compose(&person, &none, true)), (1.1, 1.2, 1.3, 13.0 * 1.2));
+        let look: crate::layout::Look = serde_json::from_str(r#"{"ui_text_small":0.1,"ui_text_big":0.9}"#).unwrap();
+        assert_eq!(sizes(&Settings::compose(&person, &look, true)), (0.8, 1.2, 0.9, 13.0 * 1.2));
     }
 
     #[test]

@@ -35,12 +35,12 @@ export default class Toast extends View {
         v_flex()
           .flex_1()
           .overflow_hidden()
-          .child(text(login ? `${machineLabel(login[1])} needs a login` : p.title ?? "").font_semibold().text_size(13).text_color(t.foreground))
-          .when(!login && Boolean(p.body), (el) => el.child(text(p.body).text_size(12).text_color(t.muted)))
-          .when(Boolean(login), (el) => el.child(text("SSH asks you to sign in again.").text_size(12).text_color(t.muted))),
+          .child(text(login ? `${machineLabel(login[1])} needs a login` : p.title ?? "").font_semibold().text_size("normal").text_color(t.foreground))
+          .when(!login && Boolean(p.body), (el) => el.child(text(p.body).text_size("small").text_color(t.muted)))
+          .when(Boolean(login), (el) => el.child(text("SSH asks you to sign in again.").text_size("small").text_color(t.muted))),
       )
       .when(Boolean(login), (el) => el.child(div().id("toast-login").flex_none().h(24).px(9).flex().items_center().rounded(6)
-        .border_1().border_color(t.input).bg(t.raised).text_size(12).font_medium().text_color(t.foreground).cursor_pointer().role("button").hover((s) => s.bg(t.hover))
+        .border_1().border_color(t.input).bg(t.raised).text_size("small").font_medium().text_color(t.foreground).cursor_pointer().role("button").hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
           cx.stop_propagation();
           openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: login[1] } });

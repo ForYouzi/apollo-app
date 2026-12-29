@@ -64,7 +64,7 @@ export const agentsPage = {
       .when(this.agentsFailed, el => el.child(h_flex().gap(12).items_center()
         .child(this.notice(t, "Could not check which agents are installed."))
         .child(this.button(t, "st-agents-retry", "Try again", (_e, cx) => { this.checkAgents(cx); cx.notify(); }))))
-      .when(!list.length && !this.agentsFailed, el => el.child(div().text_size(12.5).text_color(t.muted).child("Checking installed agents…")))
+      .when(!list.length && !this.agentsFailed, el => el.child(div().text_size("normal").text_color(t.muted).child("Checking installed agents…")))
       .when(here.length > 0, el => el.child(this.group(t, "Installed on this computer", here,
         "The + button beside the tabs lists the agents that are on. Turning one off stops nothing that is running.")))
       .when(others.length > 0, el => el.child(this.group(t, "Not installed on this computer", others,

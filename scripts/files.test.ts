@@ -166,3 +166,37 @@ test("Files uses guest shell only for WSL or remote folders on Windows", async (
     }
   }
 });
+
+test("Files works from the keyboard and gives it back", async () => {
+  const ran: unknown[] = [], focus: string[] = [], scrolled: number[] = [];
+  const Files = new Function("View", "ScrollHandle", "nextCommand", "run", "focused", "window", "spaces", "panes", "readTextFile", "theme", "EditorState",
+    `${source.replace(/^import .*;$/gm, "").replace("export default class", "class")}; return Files;`)(
+    class {}, { new: () => ({ scroll_to_item: (i: number) => scrolled.push(i) }) }, () => new Promise(() => {}), (...args: unknown[]) => ran.push(args),
+    () => ({ pane: "p1", terminal: "t1" }), () => ({}), () => [], () => [], async () => "text", () => ({}), { new: () => ({ focus: () => focus.push("file"), release() {} }) },
+  );
+  const files = new Files(), tasks: Promise<void>[] = [], cx: any = { notify() {}, stop_propagation() {}, spawn: (f: Function) => { tasks.push(f(cx)); }, focus_handle: () => ({ focus: () => focus.push("tree") }), timer: { every() {} } };
+  files.refresh = () => {};
+  files.init({}, cx);
+  files.current = () => true;
+  files.root = "/r";
+  files.entries = new Map([["", [{ name: "src", dir: true }, { name: "a.txt", dir: false }]], ["src", [{ name: "b.txt", dir: false }]]]);
+  const press = (key: string, modifiers = {}) => files.onKey({ key, modifiers }, cx);
+  // A click alone does not take the keyboard from the terminal.
+  files.clicked();
+  expect(ran).toEqual([["pane.focus", { pane: "p1" }]]);
+  files.take(cx);
+  expect([files.at, focus]).toEqual(["src", ["tree"]]);
+  press("up"); expect(files.at).toBe("src");
+  press("right"); expect(files.folders.has("src")).toBe(true);
+  press("right"); expect(files.at).toBe("src/b.txt");
+  press("left"); expect(files.at).toBe("src");
+  press("end"); expect(files.at).toBe("a.txt");
+  press("home"); press("left"); expect(files.folders.has("src")).toBe(false);
+  press("down", { control: true }); expect(files.at).toBe("src");
+  press("down"); press("enter");
+  await Promise.all(tasks.slice(1));
+  expect([files.file, focus.at(-1), scrolled.at(-1)]).toEqual(["a.txt", "file", 1]);
+  // Esc: from the file to the list, then to the terminal.
+  press("escape"); expect([files.file, files.at, focus.at(-1)]).toEqual([null, "a.txt", "tree"]);
+  press("escape"); expect([files.at, ran.length]).toEqual([null, 2]);
+});

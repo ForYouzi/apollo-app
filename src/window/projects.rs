@@ -377,7 +377,7 @@ impl AppWindow {
         };
         Some(div().occlude().w(settings::z(360.0)).flex_none().flex().flex_col().gap(settings::z(6.0))
             .p(settings::z(14.0)).rounded_lg().bg(c("popover")).border_1().border_color(c("border"))
-            .text_size(settings::z(13.0)).text_color(c("foreground"))
+            .text_size(settings::Text::Normal.size()).text_color(c("foreground"))
             .child(title).child(div().text_color(c("dim")).child(offer.repo.clone()))
             .child(if count == 0 { "Remove all project mods".into() } else { offer.names.join(", ") })
             .child("These mods can run programs as you.")

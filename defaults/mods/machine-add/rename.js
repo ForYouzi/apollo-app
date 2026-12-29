@@ -66,22 +66,22 @@ export class RenameMachine {
     const [bg, fg, border] = off ? [t.canvas, t.dim, t.border] : [t.accent, t.accent_foreground, t.accent];
     return v_flex().w_full().min_h(0).gap(12)
       .child(h_flex().flex_none().gap(6).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(20).font_semibold().child(`Rename ${this.was}`))
+        .child(div().flex_1().min_w(0).truncate().text_size("big").font_semibold().child(`Rename ${this.was}`))
         .child(iconButton(t, "ma-esc", "x", "Close Rename", (_e, cx) => this.done(cx))))
       .child(v_flex().w_full().rounded(11).border_1().border_color(t.border).bg(t.card).overflow_hidden()
         .child(h_flex().w_full().h(40).px(14).gap(9).items_center().border_b(1).border_color(t.border)
           .child(svg("mods/workspace-chrome/server.svg").size(15).flex_none().text_color(t.muted))
-          .child(div().flex_1().min_w(0).truncate().font_family("JetBrains Mono").text_size(12).text_color(t.dim).child(this.target ?? this.name)))
+          .child(div().flex_1().min_w(0).truncate().text_size("small").text_color(t.dim).child(this.target ?? this.name)))
         .child(v_flex().w_full().px(14).pt(14).pb(14).gap(6)
-          .child(div().text_size(12).line_height("17px").text_color(t.dim).child("Name in Apollo"))
+          .child(div().text_size("small").line_height(1.3).text_color(t.dim).child("Name in Apollo"))
           .child(h_flex().w_full().h(36).px(12).items_center().rounded(8).bg(t.canvas).border(1.5).border_color(this.problem ? t.danger : this.typing ? t.accent : t.dim)
-            .child(Input.new(this.input).id("ma-name").flex_1().min_w(0).text_size(13).text_color(t.foreground)))
-          .child(div().text_size(12).line_height("17px").text_color(this.problem ? t.danger : t.dim).child(this.problem
+            .child(Input.new(this.input).id("ma-name").flex_1().min_w(0).text_size("normal").text_color(t.foreground)))
+          .child(div().text_size("small").line_height(1.3).text_color(this.problem ? t.danger : t.dim).child(this.problem
             ?? (name && name !== this.text.trim() ? `Commands use ${name}.` : "Its terminals keep running. Commands use the new name from then on.")))
           .child(h_flex().w_full().pt(8).justify_end().gap(8).items_center()
             .child(quietButton(t, "ma-cancel", "Cancel", t.card, (_e, cx) => this.done(cx)))
             .child(ringed(t, "ma-save", t.card, (_e, cx) => this.save(cx)).disabled(off)
               .child(h_flex().h(26).px(14).items_center().rounded(7).border_1().border_color(border).bg(bg).text_color(fg)
-                .text_size(12).font_medium().whitespace_nowrap().child(this.saving ? "Saving…" : "Save"))))));
+                .text_size("small").font_medium().whitespace_nowrap().child(this.saving ? "Saving…" : "Save"))))));
   }
 }

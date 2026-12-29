@@ -673,10 +673,10 @@ export default class Changes extends View {
     if (row.type === "file") return still(mark(this.fileRow(row.file, d)));
     if (row.type === "gap") {
       const n = row.to === null ? null : row.to - row.from + 1;
-      return still(mark(h_flex().h(size + 12).pl(d.gutter + 14).items_center().text_color(t.muted).text_size(size - 1).font_family(d.ui)
+      return still(mark(h_flex().h(size + 12).pl(d.gutter + 14).items_center().text_color(t.muted).text_size("small").font_family(d.ui)
         .child(div().truncate().child(n === null ? "↕ Show the rest of the file" : `↕ Show ${count(n, "unchanged line")}`))));
     }
-    if (row.type === "note") return still(mark(div().pl(d.gutter + 14).pr(12).py(4).text_color(t.muted).text_size(size - 1).font_family(d.ui).child(row.text)));
+    if (row.type === "note") return still(mark(div().pl(d.gutter + 14).pr(12).py(4).text_color(t.muted).text_size("small").font_family(d.ui).child(row.text)));
     if (row.type === "comment") return still(mark(this.commentRow(row, d)));
     if (row.split) return still(mark(h_flex().w_full().items_stretch().child(this.half(row.left, row, true, i, d)).child(this.half(row.right, row, false, i + this.rows.length, d).border_l(1).border_color(t.border))));
     const { line } = row, added = line.kind === "+", removed = line.kind === "-", text = shown(line.text);
@@ -746,34 +746,34 @@ export default class Changes extends View {
         .when(this.drawn(text) * d.size >= x + room, (el) => el.child(div().absolute().top(0).right(0).w(16).h_full().text_center().bg(solid).text_color(t.foreground).child("›")))));
   }
 
-  fileRow(file, { t, size }) {
+  fileRow(file, { t, ui }) {
     const parts = file.path.split("/"), name = parts.pop(), viewed = isViewed(this.review, file), comments = this.review.comments.filter((c) => c.path === file.path).length;
     const color = file.status === "A" ? t.ansi2 : file.status === "D" || file.status === "U" ? t.ansi1 : t.ansi3;
-    return h_flex().h(32).pl(8).pr(10).gap(6).items_center().bg(t.raised).border_t(1).border_b(1).border_color(t.border).text_size(size)
+    return h_flex().h(32).pl(8).pr(10).gap(6).items_center().bg(t.raised).border_t(1).border_b(1).border_color(t.border).font_family(ui).text_size("normal")
       .child(svg(`mods/files/chevron-${this.folded(file) ? "right" : "down"}.svg`).size(12).flex_none().text_color(t.muted))
-      .child(div().w(12).flex_none().text_color(color).child(file.status))
+      .child(div().min_w(12).flex_none().text_color(color).child(file.status))
       .child(h_flex().flex_1().min_w(0)
         .child(div().max_w("100%").flex_none().truncate().font_medium().child(name))
         .child(div().min_w(0).flex_shrink(1).pl(8).truncate().text_color(t.muted).child(parts.join("/"))))
-      .when(comments > 0 && this.width > 420, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(count(comments, "comment"))))
-      .when(wasViewed(this.review, file), (el) => el.child(div().flex_none().text_size(11).text_color(t.accent).child("Changed")))
+      .when(comments > 0 && this.width > 420, (el) => el.child(div().flex_none().text_size("small").text_color(t.muted).child(count(comments, "comment"))))
+      .when(wasViewed(this.review, file), (el) => el.child(div().flex_none().text_size("small").text_color(t.accent).child("Changed")))
       .when(this.width > 220, (el) => el
-        .when(file.add > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${file.add}`)))
-        .when(file.del > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${file.del}`))))
-      .when(Boolean(file.hash) && this.width > LABELED, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child("Viewed")))
+        .when(file.add > 0, (el) => el.child(div().flex_none().text_size("small").text_color(t.ansi2).child(`+${file.add}`)))
+        .when(file.del > 0, (el) => el.child(div().flex_none().text_size("small").text_color(t.ansi1).child(`−${file.del}`))))
+      .when(Boolean(file.hash) && this.width > LABELED, (el) => el.child(div().flex_none().text_size("small").text_color(t.muted).child("Viewed")))
       .when(Boolean(file.hash), (el) => el.child(this.check(viewed, t)))
       .when(Boolean(file.status), (el) => el.child(div().w(20).flex_none().text_center().text_color(t.muted).child("⋯")));
   }
 
   check(on, t) {
-    return h_flex().size(16).flex_none().items_center().justify_center().rounded(4).border_1().border_color(on ? t.accent : t.muted).text_size(11).when(on, (el) => el.bg(t.accent).text_color(t.accent_foreground).child("✓"));
+    return h_flex().size(16).flex_none().items_center().justify_center().rounded(4).border_1().border_color(on ? t.accent : t.muted).text_size("small").when(on, (el) => el.bg(t.accent).text_color(t.accent_foreground).child("✓"));
   }
 
   commentRow({ comment, changed, hidden, at }, { t, gutter, sign, ui }) {
     const { given } = comment;
     return div().pl(Math.min(gutter + sign, 60)).pr(16).py(5).child(
-      v_flex().w_full().px(10).py(7).gap(3).rounded(8).bg(t.raised).border_1().border_color(given ? t.border : t.accent).font_family(ui).text_size(13).line_height(1.4)
-        .child(h_flex().w_full().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : comment.draft ? "Draft, not added yet" : "Not given yet", ...given ? changed === null ? [] : [changed ? "Code changed since" : "No change here"] : changed ? ["Line changed since"] : [], ...hidden ? [`on line ${at}, folded away`] : []].join(" · "))).when(Boolean(given), (el) => el.child(div().flex_none().underline().child("Ask again"))).child(div().flex_none().underline().child(given ? "Resolve" : "Edit")))
+      v_flex().w_full().px(10).py(7).gap(3).rounded(8).bg(t.raised).border_1().border_color(given ? t.border : t.accent).font_family(ui).text_size("normal").line_height(1.4)
+        .child(h_flex().w_full().gap(8).text_size("small").text_color(t.muted).child(div().flex_1().min_w(0).truncate().child([given ? `Put in ${given.to}'s message box, ${clock(given.at)}` : comment.draft ? "Draft, not added yet" : "Not given yet", ...given ? changed === null ? [] : [changed ? "Code changed since" : "No change here"] : changed ? ["Line changed since"] : [], ...hidden ? [`on line ${at}, folded away`] : []].join(" · "))).when(Boolean(given), (el) => el.child(div().flex_none().underline().child("Ask again"))).child(div().flex_none().underline().child(given ? "Resolve" : "Edit")))
         .child(div().w_full().child(comment.body)));
   }
 
@@ -783,7 +783,7 @@ export default class Changes extends View {
     if (!file) return div();
     // While the file's own row is right below, its name and box are there already.
     const at = this.repo.files.indexOf(file), below = this.atHeader, parts = file.path.split("/"), name = parts.pop();
-    return h_flex().w_full().h(28).pl(12).pr(16).gap(8).items_center().text_size(12)
+    return h_flex().w_full().h(28).pl(12).pr(16).gap(8).items_center().text_size("small")
       .child(div().flex_none().text_color(t.muted).child(at < 0 ? "–" : `${at + 1} of ${this.repo.files.length}`))
       .when(below, (el) => el.child(div().flex_1()).child(div().flex_none().text_color(t.muted).child(left ? `${left} left to view` : "All viewed")))
       .when(!below, (el) => el.child(h_flex().flex_1().min_w(0).child(div().max_w("100%").flex_none().truncate().child(name)).child(div().min_w(0).flex_shrink(1).pl(6).truncate().text_color(t.muted).child(parts.join("/")))))
@@ -792,7 +792,7 @@ export default class Changes extends View {
   }
 
   button(id, label, t, act, { solid = false, on = false, off = false } = {}) {
-    return div().id(id).h(28).px(10).flex().flex_none().items_center().rounded(7).text_size(12)
+    return div().id(id).h(28).px(10).flex().flex_none().items_center().rounded(7).text_size("small")
       .border_1().border_color(on ? t.accent : solid && !off ? t.solid : t.raised).when(on, (el) => el.font_medium())
       .bg(solid && !off ? t.solid : on ? t.selected : t.raised).text_color(off ? t.dim : solid ? t.solid_foreground : t.foreground)
       .when(!off, (el) => el.cursor_pointer().on_click((_e, cx) => act(cx))).child(label);
@@ -805,13 +805,13 @@ export default class Changes extends View {
     const need = many ? views.length * 110 + 330 : 420, room = this.width >= need + 120;
     const small = (el) => el.h(26).px(9);
     return h_flex().h(bare ? 36 : 42).flex_none().pl(14).pr(8).gap(6).items_center().border_b(1).border_color(t.border)
-      .when(!many, (el) => el.child(div().flex_none().pr(4).text_size(12.5).font_medium().child("Changes")))
+      .when(!many, (el) => el.child(div().flex_none().pr(4).text_size("normal").font_medium().child("Changes")))
       .when(many, (el) => el.children(views.map(([id, label, brief]) => small(this.button(`view-${id}`, `${room ? label : brief} · ${counts[id]}`, t, (cx) => { this.repo.choose(id, cx); cx.notify(); }, { on: id === view })))))
-      .when(view === "branch" && Boolean(base) && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size(11).text_color(t.muted).child(`since ${base?.name} ${base?.commit.slice(0, 7)}`)))
-      .when(view === "new" && rewritten && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size(11).text_color(t.muted).child("Your last look was on other commits, so this can hold older work")))
+      .when(view === "branch" && Boolean(base) && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size("small").text_color(t.muted).child(`since ${base?.name} ${base?.commit.slice(0, 7)}`)))
+      .when(view === "new" && rewritten && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size("small").text_color(t.muted).child("Your last look was on other commits, so this can hold older work")))
       .child(div().flex_1())
-      .when(files.length > 0 && this.width > need + 180, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(`${viewed}/${files.length} viewed`)))
-      .when(files.length > 0 && this.width > (many ? need + 80 : 290), (el) => el.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${sum("add")}`)).child(div().flex_none().pr(4).text_size(11).text_color(t.ansi1).child(`−${sum("del")}`)))
+      .when(files.length > 0 && this.width > need + 180, (el) => el.child(div().flex_none().text_size("small").text_color(t.muted).child(`${viewed}/${files.length} viewed`)))
+      .when(files.length > 0 && this.width > (many ? need + 80 : 290), (el) => el.child(div().flex_none().text_size("small").text_color(t.ansi2).child(`+${sum("add")}`)).child(div().flex_none().pr(4).text_size("small").text_color(t.ansi1).child(`−${sum("del")}`)))
       .when(files.length > 0 && this.width >= TWO, (el) => el.child(small(this.button("split", "Side by side", t, (cx) => this.toggleSplit(cx), { on: this.split }))))
       .when(files.length > 0 && (!many || this.width > need), (el) => el.child(small(this.button("wrap", "Wrap", t, () => this.toggleWrap(), { on: this.wrap }))))
       .when(files.length > 0 && this.width > 420, (el) => el.child(small(this.button("find", "Find", t, (cx) => this.finding ? this.endFind(cx) : this.openFind(cx), { on: this.finding }))))
@@ -821,8 +821,8 @@ export default class Changes extends View {
   findBar(t) {
     const n = this.hits.length, unread = this.unread ? ` · ${count(this.unread, "file")} can't be searched` : "";
     return h_flex().h(38).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border)
-      .child(this.field("find-box", this.box, Input.new(this.box).h_full().text_size(12.5).text_color(t.foreground), t).h(28).max_w(420))
-      .child(div().flex_none().text_size(11.5).text_color(t.muted).child(this.query ? `${n ? `${this.hit + 1} of ${n}` : "Nothing found"}${unread}` : "Enter: next · Shift+Enter: previous"))
+      .child(this.field("find-box", this.box, Input.new(this.box).h_full().text_size("normal").text_color(t.foreground), t).h(28).max_w(420))
+      .child(div().flex_none().text_size("small").text_color(t.muted).child(this.query ? `${n ? `${this.hit + 1} of ${n}` : "Nothing found"}${unread}` : "Enter: next · Shift+Enter: previous"))
       .when(n > 1, (el) => el.child(this.button("find-previous", "Previous", t, (cx) => this.next(-1, cx))).child(this.button("find-next", "Next", t, (cx) => this.next(1, cx))))
       .child(div().flex_1())
       .child(this.button("find-close", "Close", t, (cx) => this.endFind(cx)));
@@ -844,14 +844,14 @@ export default class Changes extends View {
     for (const c of this.review.comments) said.set(c.path, (said.get(c.path) ?? 0) + 1);
     return v_flex().id("changes-files").w(240).h_full().flex_none().p(6).border_r(1).border_color(t.border).overflow_y_scrollbar().children(this.repo.files.map((f) => {
       const parts = f.path.split("/"), name = parts.pop(), viewed = isViewed(this.review, f);
-      return h_flex().id(`goto-${f.path}`).h(28).flex_none().px(8).gap(6).items_center().rounded(7).cursor_pointer().text_size(12.5).text_color(viewed ? t.muted : t.foreground).when(f === now, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+      return h_flex().id(`goto-${f.path}`).h(28).flex_none().px(8).gap(6).items_center().rounded(7).cursor_pointer().text_size("normal").text_color(viewed ? t.muted : t.foreground).when(f === now, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { const i = this.index.get(`f:${f.path}`); if (i !== undefined) this.go(i, cx, true); })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); cx.spawn((cx) => this.menuFor({ type: "file", key: `f:${f.path}`, file: f }, false, cx)); })
-        .child(div().w(12).flex_none().text_size(11).text_color(f.status === "A" ? t.ansi2 : f.status === "M" ? t.ansi3 : t.ansi1).child(f.status))
-        .child(h_flex().flex_1().min_w(0).child(div().max_w("100%").flex_none().truncate().child(name)).child(div().min_w(0).flex_shrink(1).pl(6).truncate().text_size(11).text_color(t.muted).child(parts.join("/"))))
-        .when(said.has(f.path), (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child(count(said.get(f.path), "comment"))))
+        .child(div().w(12).flex_none().text_size("small").text_color(f.status === "A" ? t.ansi2 : f.status === "M" ? t.ansi3 : t.ansi1).child(f.status))
+        .child(h_flex().flex_1().min_w(0).child(div().max_w("100%").flex_none().truncate().child(name)).child(div().min_w(0).flex_shrink(1).pl(6).truncate().text_size("small").text_color(t.muted).child(parts.join("/"))))
+        .when(said.has(f.path), (el) => el.child(div().flex_none().text_size("small").text_color(t.muted).child(count(said.get(f.path), "comment"))))
         .when(wasViewed(this.review, f), (el) => el.child(div().size(6).flex_none().rounded(3).bg(t.accent)))
-        .when(viewed, (el) => el.child(div().flex_none().text_size(11).child("✓")));
+        .when(viewed, (el) => el.child(div().flex_none().text_size("small").child("✓")));
     }));
   }
 
@@ -860,14 +860,14 @@ export default class Changes extends View {
     const foot = v_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border);
     if (asking) {
       const name = asking.file.path.split("/").pop(), at = asking.line ? this.span(asking.lines, name) : asking.file.status === "A" ? `${name}, a new file: this removes it` : `every change in ${name}`;
-      return foot.child(div().w_full().text_size(12.5).child(`Undo ${at}? You can put it back.`)).child(h_flex().gap(8)
+      return foot.child(div().w_full().text_size("normal").child(`Undo ${at}? You can put it back.`)).child(h_flex().gap(8)
         .child(this.button("undo", "Undo", t, (cx) => this.undo(cx), { solid: true })).child(this.button("undo-no", "Cancel", t, (cx) => { this.asking = null; cx.notify(); })));
     }
     if (target) {
       const { saved, made } = target, { line, path } = saved ?? made;
       return foot
-        .child(h_flex().gap(8).text_size(11).text_color(t.muted).child(div().flex_1().min_w(0).truncate().child(`Comment on line ${line} of ${path.split("/").pop()}`)).when(this.width > 340, (el) => el.child(div().flex_none().child("Enter adds it · Shift+Enter: new line"))))
-        .child(field("comment-words", this.words, Textarea.new(this.words).w_full().text_size(13).text_color(t.foreground)).py(6))
+        .child(h_flex().gap(8).text_size("small").text_color(t.muted).child(div().flex_1().min_w(0).truncate().child(`Comment on line ${line} of ${path.split("/").pop()}`)).when(this.width > 340, (el) => el.child(div().flex_none().child("Enter adds it · Shift+Enter: new line"))))
+        .child(field("comment-words", this.words, Textarea.new(this.words).w_full().text_size("normal").text_color(t.foreground)).py(6))
         .child(h_flex().gap(8).items_center()
           .child(this.button("comment-add", saved?.given ? "Ask again" : saved ? "Save" : "Add comment", t, (cx) => this.keep(cx), { solid: true }))
           .child(this.button("comment-close", "Close", t, (cx) => { this.leaveWords(); this.handle.focus(); cx.notify(); }))
@@ -882,21 +882,21 @@ export default class Changes extends View {
     const elsewhere = repo.view !== "uncommitted" && repo.counts.uncommitted > 0;
     if (!unsent.length && !commits && !back && !elsewhere && !repo.conflicts && (this.review.comments.length > 0 || shared(KNOWN) === true || !this.rows.length)) return div();
     return foot
-      .when(back, (el) => el.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size(12.5).child(undone?.comment ? `Comment removed: ${undone.comment.body.split("\n")[0]}` : `Undone: ${undone?.one ? "one change in " : ""}${undone?.path}`))
+      .when(back, (el) => el.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).truncate().text_size("normal").child(undone?.comment ? `Comment removed: ${undone.comment.body.split("\n")[0]}` : `Undone: ${undone?.one ? "one change in " : ""}${undone?.path}`))
         .child(this.button("put-back", "Put back", t, (cx) => this.putBack(cx))).child(this.button("undone-ok", "Done", t, (cx) => { this.undone = null; cx.notify(); }))))
       .when(unsent.length > 0, (el) => el
         .when(this.choosing, (el) => el.children(found.map((a) => h_flex().id(`give-${a.address}`).h(28).px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.give(a, cx))
-          .child(div().flex_none().child(nameOf(a))).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(a.title || a.tab_name || "")))))
+          .child(div().flex_none().child(nameOf(a))).child(div().flex_1().min_w(0).truncate().text_size("small").text_color(t.muted).child(a.title || a.tab_name || "")))))
         .child(h_flex().gap(8).items_center()
           .child(this.button("give", this.giving ? "Giving…" : !found.length ? `Copy ${count(unsent.length, "comment")}` : `Give ${this.width > 300 ? count(unsent.length, "comment") : unsent.length} to ${found.length === 1 ? nameOf(found[0]) : "…"}`, t, (cx) => this.hand(cx), { solid: true, off: this.giving }).min_w(0).flex_shrink(1))
           .child(div().flex_1())
           .when(commits && !this.committing && !this.message.trim(), (el) => el.child(this.button("commit-open", "Commit…", t, (cx) => { this.committing = true; this.typeIn(this.input); cx.notify(); })))))
       .when(elsewhere && !unsent.length && !back, (el) => el.child(h_flex().child(div().flex_1()).child(this.button("to-commit", `Commit ${count(repo.counts.uncommitted, "uncommitted file")}…`, t, (cx) => { repo.choose("uncommitted", cx); this.committing = true; cx.notify(); }))))
       .when(commits && (!unsent.length || this.committing || Boolean(this.message.trim())), (el) => el.child(h_flex().gap(8)
-        .child(field("commit-message", this.input, Input.new(this.input).h_full().text_size(12).text_color(t.foreground)).h(32))
+        .child(field("commit-message", this.input, Input.new(this.input).h_full().text_size("small").text_color(t.foreground)).h(32))
         .child(this.button("commit", repo.busy ? "Working…" : some ? `Commit ${some.length} viewed` : repo.limited ? `Commit all ${repo.counts.uncommitted}` : "Commit all", t, (cx) => this.commit(cx), { solid: true, off: !ready }).h(32))))
-      .when(this.rows.length > 0 && !this.review.comments.length && shared(KNOWN) !== true, (el) => el.child(div().truncate().text_size(11).text_color(t.muted).child("Click a line to comment on it. Right-click for more.")))
-      .when(repo.conflicts, (el) => el.child(div().text_size(11).text_color(t.muted).child("Resolve the conflicts before committing.")));
+      .when(this.rows.length > 0 && !this.review.comments.length && shared(KNOWN) !== true, (el) => el.child(div().truncate().text_size("small").text_color(t.muted).child("Click a line to comment on it. Right-click for more.")))
+      .when(repo.conflicts, (el) => el.child(div().text_size("small").text_color(t.muted).child("Resolve the conflicts before committing.")));
   }
 
   // Rows can't have handlers. The list says which row was clicked; the release that follows says
@@ -946,21 +946,21 @@ export default class Changes extends View {
     if (this.painted?.under !== under || this.painted.theme !== JSON.stringify(t)) this.painted = { under, theme: JSON.stringify(t), colors: paint(t, under) };
     const numbers = this.width === 0 || this.width >= 240;
     const d = { t, size, under, colors: this.painted.colors, line: Math.round(size * 1.43), gutter: numbers ? Math.ceil((this.digits ?? 2) * size * 0.62) + 8 : 0, sign: Math.ceil(size * 1.3), font: settings().font_family ?? "JetBrains Mono", ui: settings().ui_font_family ?? "Geist" };
-    return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+    return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size("normal")
       .bg(under).when(!bare && !this.wide, (el) => el.rounded(10).border_1().border_color(t.border))
       .track_focus(this.handle)
       .on_size_change(({ width }, cx) => { const now = Math.round(width / (settings().zoom || 1)); if (now !== this.width) { this.width = now; cx.notify(); } })
       .on_key_down((e, cx) => this.onKey(e, cx))
       .child(this.header(t, bare))
       .when(Boolean(this.finding), (el) => el.child(this.findBar(t)))
-      .when(limited, (el) => el.child(div().px(14).py(4).text_size(11).text_color(t.muted).child("Showing the first 1,000 changed files")))
+      .when(limited, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child("Showing the first 1,000 changed files")))
       .child(this.rows.length
         ? h_flex().flex_1().min_h(0).items_stretch().when(this.width >= 720, (el) => el.child(this.fileList(t))).child(this.reviewArea(d))
         : div().flex_1().p(14).text_color(t.muted).child(error || waiting || (loading ? "Loading changes…" : root ? this.repo.view === "new" ? "Nothing new since your last look" : "No changes" : "No folder")))
-      .when(Boolean(error) && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size(11).text_color(t.ansi1).child(error)))
-      .when(Boolean(waiting) && !error && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size(11).text_color(t.muted).child(waiting)))
-      .when(Boolean(this.hint), (el) => el.child(div().px(14).pb(8).text_size(12).text_color(t.foreground).child(this.hint)))
-      .when(Boolean(this.note), (el) => el.child(div().px(14).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
+      .when(Boolean(error) && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.ansi1).child(error)))
+      .when(Boolean(waiting) && !error && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child(waiting)))
+      .when(Boolean(this.hint), (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.foreground).child(this.hint)))
+      .when(Boolean(this.note), (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.ansi1).child(this.note)))
       .when(Boolean(root), (el) => el.child(this.footer(t)));
   }
 }

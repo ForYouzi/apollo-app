@@ -47,7 +47,9 @@ An address such as `t7` means a terminal on the same machine as the terminal sho
 
 ## Files and changes
 
-**Files** shows the space's folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both open from the tab bar.
+**Files** shows the space's folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both open from the tab bar, or from the command palette with **Show files** and **Show Git changes**, which also puts the keyboard there.
+
+In **Files**, ↑ and ↓ move, → and ← open and close a folder, Enter opens a file or a folder, and Esc goes back: from a file to the list, from the list to the terminal.
 
 ## Reviewing changes
 
@@ -118,7 +120,7 @@ Committing is off while files have conflicts or a merge or rebase is not finishe
 ## Links and paths
 
 Cmd+click (macOS) or Ctrl+click (Windows and Linux) a URL to open it, or a file path to show the file selected in its folder (Finder or Explorer) instead of opening it.
-Hold the key without clicking to see the link underlined, with its full address or path in a small box beside it. A very long one is cut at the end. Some programs, such as Claude Code, show a box of their own when you point at a link. Holding the key replaces it with Apollo's.
+Hold the key without clicking to see the link underlined, with its full address or path in a small box beside it. A very long one is cut at the end. Some programs, such as Claude Code, show a box of their own when you point at a link. Holding the key replaces it with Apollo's. A plain click goes to the program.
 In a terminal on another machine, the box starts with the machine, such as `devbox:/home/sam/proj`. Click a path there to open a new tab in its folder on that machine. This needs a Unix shell there.
 
 Links are found the way [SonicTerm](https://github.com/D0n9X1n/SonicTerm) finds them:
@@ -127,7 +129,17 @@ Links are found the way [SonicTerm](https://github.com/D0n9X1n/SonicTerm) finds 
 - Paths that exist: absolute, `~/`, `./`, relative and bare names (in the terminal's folder), `$HOME/…`, Windows drive and `\\server\share` paths, paths with spaces or in quotes.
 - `file.rs:12:3` and `file.rs:12-20`, and paths inside `Read(…)`, `[label](…)` or `key=…`.
 
-A URL a program breaks across rows still opens whole when brackets close it: `(https://…` / `…)`, and a markdown link in Claude Code's numbered diff or markdown view.
+A link a program breaks across rows still opens whole:
+
+- A URL that brackets close: `(https://…` / `…)`, and a URL in Claude Code's numbered diff or markdown view.
+- A URL or an absolute path that starts its row (a bullet may come first), fills it to the right edge, and goes on below its first letter. A path must exist.
+- In a full-screen program such as tmux, a URL that runs through the right edge into the next row.
+
+When Apollo can't tell where a broken URL ends, it links nothing instead of a cut-off address.
+
+## Which terminal programs see
+
+Apollo tells programs that it is `kitty`: `TERM_PROGRAM` is `kitty`, and the terminal answers `kitty apollo <version>` when a program asks (XTVERSION). `TERM` is `xterm-256color`. Programs don't know Apollo's name, and this one makes them use what Apollo can do, such as images. Claude Code shows images only under a name that starts with `kitty` or `ghostty`, and under `ghostty` it also opens links on a plain click. A terminal that is already running keeps the name it started with.
 
 ## Selecting text
 

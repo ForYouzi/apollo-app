@@ -120,9 +120,9 @@ export const lookPage = {
       .child(this.layoutTile(t, current, true, title).w(162).max_w_full().child(this.layoutThumbnail(t, current, 86)))
       .child(v_flex().flex_grow(1).flex_basis(125).min_w(0).gap(5)
         .child(h_flex().items_center().flex_wrap().gap(8)
-          .child(div().text_size(15).font_semibold().text_color(t.foreground).child(title))
-          .child(div().px(7).py(2).rounded(6).bg(t.control).text_size(11).font_medium().text_color(t.accent).child("In use")))
-        .when(!options, (el) => el.child(div().text_size(12).text_color(t.muted).child("This layout has no options."))));
+          .child(div().text_size("big").font_semibold().text_color(t.foreground).child(title))
+          .child(div().px(7).py(2).rounded(6).bg(t.control).text_size("small").font_medium().text_color(t.accent).child("In use")))
+        .when(!options, (el) => el.child(div().text_size("small").text_color(t.muted).child("This layout has no options."))));
     return v_flex().w_full().gap(20)
       .child(this.group(t, "Layout", options ? [active, options] : [active]))
       .when(others.length > 0, (el) => el.child(v_flex().w_full()
@@ -134,7 +134,7 @@ export const lookPage = {
               .w(98)
               .max_w_full()
               .child(this.layoutThumbnail(t, name, 50))
-              .child(div().w_full().truncate().text_size(12).text_color(t.muted).child(title));
+              .child(div().w_full().truncate().text_size("small").text_color(t.muted).child(title));
           })))));
   },
 
@@ -163,8 +163,8 @@ export const lookPage = {
     return v_flex()
       .w_full()
       .child(h_flex().px(16).pt(10).gap(8).flex_wrap().items_center()
-        .child(div().text_size(12).font_medium().text_color(t.muted).child(`${title} options`))
-        .child(div().text_size(12).text_color(t.muted).child("Only affects this layout.")))
+        .child(div().text_size("small").font_medium().text_color(t.muted).child(`${title} options`))
+        .child(div().text_size("small").text_color(t.muted).child("Only affects this layout.")))
       .child(this.rows(t, entries.map(([key, option]) => {
         const id = `st-opt-${key}`;
         const value = Object.hasOwn(active, key) ? active[key] : option.default;
@@ -205,7 +205,7 @@ export const lookPage = {
             .px(12)
             .py(4)
             .rounded(6)
-            .text_size(13)
+            .text_size("normal")
             .when(selected === value, (el) => el.bg(t.control).text_color(t.foreground).border_1().border_color(t.border))
             .when(selected !== value, (el) => el.text_color(enabled ? t.muted : t.dim))
             .when(enabled, (el) => el.cursor_pointer()
@@ -266,7 +266,7 @@ export const lookPage = {
                 .child(h_flex().gap(4).child(dot(c.accent)).child(dot(c.ansi1)).child(dot(c.ansi2)).child(dot(c.ansi3)).child(dot(c.ansi5))),
             )
             .child(
-              div().w_full().truncate().text_center().text_size(11).text_color(on ? t.foreground : t.muted).child(label),
+              div().w_full().truncate().text_center().text_size("small").text_color(on ? t.foreground : t.muted).child(label),
             );
         }),
       );
@@ -295,7 +295,7 @@ export const lookPage = {
         else this.handle.focus();
         cx.notify();
       })
-      .child(div().font_family(family).text_size(13.5).text_color(t.foreground).child(family));
+      .child(div().font_family(family).text_size("normal").text_color(t.foreground).child(family));
     return Popup.new(`st-fp-${which}`, trigger)
       .when(open, (el) => el.content(this.fontList(t, which, def)));
   },
@@ -321,7 +321,7 @@ export const lookPage = {
         .cursor_pointer()
         .hover((s) => s.bg(t.rowHover))
         .on_click(onClick)
-        .child(div().font_family(family).text_size(13.5).text_color(t.foreground).child(label));
+        .child(div().font_family(family).text_size("normal").text_color(t.foreground).child(label));
     return v_flex()
       .id(`st-font-list-${which}`)
       .w(360)
@@ -342,7 +342,7 @@ export const lookPage = {
           .py(8)
           .border_b(1)
           .border_color(t.border)
-          .text_size(13)
+          .text_size("normal")
           .child(Input.new(this.fontInput).h(28).text_color(t.foreground)),
       )
       .child(
@@ -383,6 +383,17 @@ export const lookPage = {
       );
     const fontSize = p.font_size ?? 14;
     const fontWeight = p.font_weight ?? 500;
+    // A share of the designed size. The sample shows what the text it's for looks like.
+    const scaleRow = ([key, title, min, max, step, hint, sample]) => {
+      const by = (d) => (_e, cx) => this.change((q) => (q[key] = Math.max(min, Math.min(max, Math.round(Math.round(((q[key] ?? 1) + d) / step) * step * 100) / 100))), cx, key);
+      const stepper = this.stepper(t, `st-${key}`, `${Math.round((p[key] ?? 1) * 100)}%`, by(-step), by(step));
+      return this.row(
+        t, title,
+        own(key, s[key], 1) ? override : hint ?? null,
+        sample ? h_flex().gap(12).items_center().child(div().text_size(sample).text_color(t.muted).child("Aa")).child(stepper) : stepper,
+        key,
+      );
+    };
     const typography = [
       this.row(
         t,
@@ -406,16 +417,13 @@ export const lookPage = {
         ["terminal_line_height", "Terminal line height", 0.8, 2, 0.1],
         ["terminal_cell_width", "Terminal cell width", 0.8, 2, 0.05],
         ["terminal_scroll_speed", "Terminal scroll speed", 0.1, 5, 0.1],
-      ].map(([key, title, min, max, step]) => {
-        const by = (d) => (_e, cx) => this.change((q) => (q[key] = Math.max(min, Math.min(max, Math.round(Math.round(((q[key] ?? 1) + d) / step) * step * 100) / 100))), cx, key);
-        return this.row(
-          t, title,
-          own(key, s[key], 1) ? override : null,
-          this.stepper(t, `st-${key}`, `${Math.round((p[key] ?? 1) * 100)}%`, by(-step), by(step)),
-          key,
-        );
-      }),
+      ].map(scaleRow),
       fontRow("ui_font", null, "Interface font", s.ui_font_family, DEFAULT_UI_FONT),
+      ...[
+        ["ui_text_big", "Big text", 0.8, 1.3, 0.05, "Titles.", "big"],
+        ["ui_text_normal", "Normal text", 0.8, 1.3, 0.05, "Names, buttons and what you type.", "normal"],
+        ["ui_text_small", "Small text", 0.8, 1.3, 0.05, "Labels, hints and status.", "small"],
+      ].map(scaleRow),
     ];
     return v_flex()
       .w_full()

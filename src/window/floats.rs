@@ -147,7 +147,7 @@ impl AppWindow {
                 .p_2()
                 .rounded(settings::z(8.0))
                 .bg(c("popover"))
-                .text_xs()
+                .text_size(crate::settings::Text::Small.size())
                 .text_color(c("blocked"))
                 .child(format!("{} did not load: {e}", inst.name))
                 .into_any_element(),

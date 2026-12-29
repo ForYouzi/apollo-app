@@ -484,7 +484,7 @@ export class SpaceList {
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
         || sp.some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).items_center().when(collapsed, el => el.justify_center()).text_size("small").text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length && !box) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       this.activeAt = rows.findIndex(r => r.w.active);
@@ -508,7 +508,7 @@ export class SpaceList {
       const folded = this.folded.has(m), status = box && folded ? box.status(m) : null;
       const dot = away ? t.blocked : connected ? t[status] ?? t.ansi2 : t.dim;
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7).text_size(11).text_color(t.dim)
+      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7).text_size("small").text_color(t.dim)
         .when(collapsed, el => el.justify_center().tooltip(login ? `${title} needs a login. Click to sign in.` : off ? `${title} · ${word}. Click to connect.` : m ? `${title} · ${word}` : title))
         .on_mouse_down("right", () => openMenu("machine", { machine: m }))
         .cursor_pointer().hover(s => s.bg(t.hover))
@@ -539,28 +539,28 @@ export class SpaceList {
           .child(div().size(6).rounded(3).flex_none().bg(away ? t.blocked : connected ? t.ansi2 : t.dim))
           .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7)
-        .text_size(12).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+        .text_size("small").text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
         .child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none()).child(div().min_w(0).truncate().child("New space there"));
       if (!collapsed && rebuilt) {
         before += 1;
         this.tall += 28 - mine.length * one;
         // Why it failed, on a line of its own: beside the name it would push that out.
-        const why = box && repair?.error ? [div().id(`machine-error-${m}`).px(8).pb(5).flex_none().min_w(0).truncate().text_size(11.5).line_height("16px").text_color(t.dim).tooltip(repair.error).child(repair.error)] : [];
+        const why = box && repair?.error ? [div().id(`machine-error-${m}`).px(8).pb(5).flex_none().min_w(0).truncate().text_size("small").line_height(1.4).text_color(t.dim).tooltip(repair.error).child(repair.error)] : [];
         before += why.length;
         return box ? this.frame(t, [head, ...why], away ?? repair) : [head];
       }
       const guidance = !collapsed && (login || off) ? [h_flex().h(34).pl(8).pr(5).pb(4).gap(8).items_center().flex_none()
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(off ? t.dim : t.blocked).child(off ? "Disconnected" : "Needs a login"))
+        .child(div().flex_1().min_w(0).truncate().text_size("small").text_color(off ? t.dim : t.blocked).child(off ? "Disconnected" : "Needs a login"))
         .child(div().id(`machine-${off ? "connect" : "login"}-${m}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
-          .bg(t.raised).text_size(11.5).font_medium().text_color(t.foreground).cursor_pointer().role("button").hover(s => s.bg(t.hover))
+          .bg(t.raised).text_size("small").font_medium().text_color(t.foreground).cursor_pointer().role("button").hover(s => s.bg(t.hover))
           .on_click((_e, cx) => { cx.stop_propagation(); off ? connect() : signIn(); }).child(off ? "Connect" : "Sign in"))] : [];
       if (box) {
         const cards = mine.map(r => draw(r, Boolean(away))), helpers = folded ? [] : box.agents(m);
         // Opened while it is away: its core has the spaces, so there is nothing to show yet.
         const unknown = Boolean(away) && !mine.length && !guidance.length;
         const inside = folded ? guidance : [...(collapsed || unknown || off ? [] : [box.spaces(m, connected)]), ...guidance,
-          ...(mine.length ? cards : unknown && !collapsed ? [div().px(8).pb(5).flex_none().text_size(11.5).line_height("16px").text_color(t.dim).child("Its spaces show here once it is back.")]
+          ...(mine.length ? cards : unknown && !collapsed ? [div().px(8).pb(5).flex_none().text_size("small").line_height(1.4).text_color(t.dim).child("Its spaces show here once it is back.")]
             : loading(m) ? [loadingRow(m)] : collapsed || !connected ? [] : [empty]),
           ...(helpers.length ? [div().h(1).mx(collapsed ? 6 : 8).mt(collapsed ? 3 : 2).flex_none().bg(t.border), ...helpers] : [])];
         const all = [head, ...inside], at = folded ? -1 : all.indexOf(cards[mine.findIndex(r => r.w.active)]);
@@ -603,7 +603,7 @@ export class SpaceList {
     const part = (icon, text) => h_flex().min_w(0).gap(4).items_center()
       .child(svg(`mods/workspace-chrome/${icon}.svg`).size(11).flex_none()).child(div().min_w(0).truncate().child(text));
     const folder = part("folder", folderName(cwd, g, w.machine)), both = Boolean(g) && !this.narrow;
-    return h_flex().gap(10).items_center().w_full().min_w(0).text_size(11.5).line_height("15px").text_color(t.dim)
+    return h_flex().gap(10).items_center().w_full().min_w(0).text_size("small").line_height(1.3).text_color(t.dim)
       .child(both ? folder.flex_none().max_w("50%") : folder).when(both, el => el.child(part("branch", g.branch).flex_initial()));
   }
 
@@ -665,9 +665,9 @@ export class SpaceList {
           .when(letters, el => el.child(letterMark(w.name, fill, 22, 12)))
           .child(v_flex().flex_1().min_w(0)
             .child(h_flex().w_full().min_w(0).gap(5).items_center()
-              .child(div().flex_1().min_w(0).truncate().line_height("17px").text_color(on ? t.foreground : t.muted).child(emoji ? w.name.slice(emoji.length).trimStart() : w.name))
+              .child(div().flex_1().min_w(0).truncate().line_height(1.3).text_color(on ? t.foreground : t.muted).child(emoji ? w.name.slice(emoji.length).trimStart() : w.name))
               // In a narrow one only the tooltip has them: the name needs the room.
-              .when(!this.narrow, el => el.children(this.counts(g).map(text => div().flex_none().text_size(11.5).text_color(t.dim).child(text)))))
+              .when(!this.narrow, el => el.children(this.counts(g).map(text => div().flex_none().text_size("small").text_color(t.dim).child(text)))))
             .child(this.where({ w, g, cwd }, t))),
       );
   }

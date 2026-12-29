@@ -38,14 +38,14 @@ export default class Confirm extends View {
       .gap(12)
       .rounded(8)
       .bg(t.popover)
-      .text_size(13)
-      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child(p.title ?? "Are you sure?")).child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .text_size("normal")
+      .child(h_flex().items_center().child(div().flex_1().text_size("big").font_semibold().text_color(t.foreground).child(p.title ?? "Are you sure?")).child(div().text_size("small").text_color(t.dim).child("Esc")))
       .child(div().flex_1().min_h(0).overflow_y_scrollbar().text_color(t.muted).child(p.detail ?? ""))
       .child(
         h_flex()
           .justify_end()
           .gap(8)
-          .text_size(12)
+          .text_size("small")
           .child(button("no", "Cancel", t.raised, t.foreground, () => closeOverlay(props().overlay)))
           .child(button("yes", "Confirm", t.solid, t.solid_foreground, () => this.yes())),
       );

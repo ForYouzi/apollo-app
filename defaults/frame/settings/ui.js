@@ -1,7 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 
-export const MONO = "JetBrains Mono";
 
 function rgb(hex) {
   const value = hex.slice(1, 7);
@@ -76,13 +75,13 @@ export function palette(t) {
 
 export const ui = {
   notice(t, message) {
-    return div().text_size(12.5).text_color(t.danger).child(message);
+    return div().text_size("normal").text_color(t.danger).child(message);
   },
 
   confirmStrip(t, id, message, cancel, confirm) {
     return h_flex().id(id).w_full().gap(12).justify_between().items_center().flex_wrap()
       .child(message ? div().flex_grow(1).flex_basis(185).min_w(0)
-        .text_size(12).line_height("17px").text_color(t.muted).child(message) : div().flex_grow(1))
+        .text_size("small").line_height(1.3).text_color(t.muted).child(message) : div().flex_grow(1))
       .child(h_flex().flex_none().gap(8).items_center()
         .child(this.button(t, id + "-cancel", "Cancel", cancel))
         .child(this.button(t, id + "-confirm", "Confirm", confirm, "confirm")));
@@ -90,12 +89,12 @@ export const ui = {
 
   heading(t, title, hint) {
     return h_flex().items_center().justify_between().gap(8).flex_wrap().px(2).pb(6)
-      .child(div().text_size(12).line_height("16px").font_medium().text_color(t.dim).child(title))
-      .when(hint !== undefined, el => el.child(div().text_size(11.5).text_color(t.dim).child(String(hint))));
+      .child(div().text_size("small").line_height(1.4).font_medium().text_color(t.dim).child(title))
+      .when(hint !== undefined, el => el.child(div().text_size("small").text_color(t.dim).child(String(hint))));
   },
 
   caption(t, text) {
-    return div().px(2).pt(8).text_size(12).line_height("17px").text_color(t.muted).child(text);
+    return div().px(2).pt(8).text_size("small").line_height(1.3).text_color(t.muted).child(text);
   },
 
   rows(t, rows) {
@@ -117,7 +116,7 @@ export const ui = {
     const color = tone === "accent" ? t.accent : tone === "warn" ? t.working : t.muted;
     const bg = tone === "warn" ? t.working + "1a" : tone === "accent" ? t.accent + "1a" : t.control;
     return div().flex_none().px(6).py(1).rounded(4).bg(bg)
-      .text_size(10.5).font_medium().text_color(color).child(label);
+      .text_size("small").font_medium().text_color(color).child(label);
   },
 
   iconBox(t, name) {
@@ -130,8 +129,8 @@ export const ui = {
     const error = this.settingsErrors?.[errorKey];
     return h_flex().w_full().min_h(44).px(14).py(9).gap(12).items_center().flex_wrap()
       .child(v_flex().flex_grow(1).flex_basis(130).min_w(0).gap(2)
-        .child(div().text_size(13).font_medium().text_color(t.foreground).child(title))
-        .when(Boolean(about), el => el.child(div().text_size(11.5).line_height("16px").text_color(t.muted).child(about)))
+        .child(div().text_size("normal").font_medium().text_color(t.foreground).child(title))
+        .when(Boolean(about), el => el.child(div().text_size("small").line_height(1.4).text_color(t.muted).child(about)))
         .when(Boolean(error), el => el.child(this.notice(t, error))))
       .when(Boolean(control), el => el.child(div().flex_none().max_w_full().child(control)));
   },
@@ -141,7 +140,7 @@ export const ui = {
     const danger = kind === "danger";
     const confirm = kind === "confirm";
     return div().id(id).flex_none().px(10).h(26).rounded(6).flex().items_center().justify_center()
-      .text_size(12).font_medium().whitespace_nowrap()
+      .text_size("small").font_medium().whitespace_nowrap()
       .when(primary, el => el.bg(t.solid ?? t.foreground).text_color(t.solid_foreground ?? t.canvas).font_semibold())
       .when(confirm, el => el.bg(t.dangerFill).text_color("#ffffff").font_semibold())
       .when(danger, el => el.text_color(t.danger))
@@ -161,12 +160,12 @@ export const ui = {
   stepper(t, id, value, onMinus, onPlus) {
     const button = (key, label, action) =>
       div().id(`${id}-${key}`).w(28).h(28).flex().items_center().justify_center()
-        .cursor_pointer().text_size(15).text_color(t.dim)
+        .cursor_pointer().text_size("big").text_color(t.dim)
         .hover(s => s.bg(t.controlHover).text_color(t.foreground))
         .on_click(action).child(label);
     return h_flex().items_center().rounded(7).border_1().border_color(t.border).bg(t.control).overflow_hidden()
       .child(button("minus", "−", onMinus))
-      .child(div().w(54).text_size(12).font_family(MONO).text_color(t.foreground)
+      .child(div().w(54).text_size("small").text_color(t.foreground)
         .border_x(1).border_color(t.subtleBorder).flex().justify_center().child(value))
       .child(button("plus", "+", onPlus));
   },
@@ -186,7 +185,7 @@ export const ui = {
       .children(options.map(([value, label]) => {
         const selected = current === value;
         return div().id(`${id}-${label}`).px(10).h(24).flex().items_center().rounded(6)
-          .text_size(12.5).font_medium().text_color(selected ? t.foreground : t.muted).cursor_pointer()
+          .text_size("normal").font_medium().text_color(selected ? t.foreground : t.muted).cursor_pointer()
           .when(selected, el => el.bg(t.control).border_1().border_color(t.border))
           .hover(s => s.bg(t.controlHover).text_color(t.foreground))
           .on_click((_e, cx) => select(value, cx)).child(label);

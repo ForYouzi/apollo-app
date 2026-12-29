@@ -22,7 +22,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
   let now = 1, made = 0;
   const sleepers: { at: number, wake: () => void }[] = [];
   const watches = new Set<(paths: string[]) => void>();
-  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "replaced", "splitDiff", "tidy", "unquote", "script",
+  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "replaced", "splitDiff", "tidy", "unquote", "script", "ScrollHandle", "nextCommand",
     source.replace(/^import .*;\n/gm, "").replace("export default class", "return class").replace("export class Repo", "return class Repo").replace("export function", "function"))(
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
@@ -67,6 +67,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
       const files = last.get(root) ?? [], id = (++made).toString(16).padStart(40, "0"), none = "0".repeat(40);
       return { ok: true, code: null, error: "", out: `\n${id}\n\n\n${"e".repeat(40)}\n\nrefs/heads/main\n${none}\n=\n${files.map(f => `:000000 100644 ${none} ${id} A\t${f}\n`).join("")}=\n=\n=\n=\n=\n=\n=\n=\n.\n` };
     },
+    { new: () => ({}) }, () => new Promise(() => {}),
   );
   const Repo = define(source), view = new Repo(() => ({ cwd: at.cwd, on: null }), () => {});
   const ticks: ((cx: unknown) => void)[] = [];

@@ -2565,7 +2565,7 @@ fn glyph_x(cell_width: f32, face_width: f32) -> f32 {
 }
 
 /// Where a cell's shaped text paints from: its baseline on the cell's, moved across by `glyph_x`.
-fn text_origin(line: &ShapedLine, origin: Point<Pixels>, metrics: CellMetrics) -> Point<Pixels> {
+fn text_origin(line: &LineLayout, origin: Point<Pixels>, metrics: CellMetrics) -> Point<Pixels> {
     let gpui_baseline = (metrics.size.height - line.ascent - line.descent) / 2.0 + line.ascent;
     origin + point(metrics.glyph_x, metrics.baseline - gpui_baseline)
 }
@@ -2577,7 +2577,7 @@ fn paint_cell_text(line: &ShapedLine, origin: Point<Pixels>, metrics: CellMetric
 
 /// A row's text in one color. `ShapedLine::paint` gives every line a layer of its own, which has to
 /// find its place among all the others: far too slow with a color per cell.
-fn paint_cell_glyphs(line: &ShapedLine, origin: Point<Pixels>, color: Hsla, metrics: CellMetrics, window: &mut Window) {
+fn paint_cell_glyphs(line: &LineLayout, origin: Point<Pixels>, color: Hsla, metrics: CellMetrics, window: &mut Window) {
     let baseline = text_origin(line, origin, metrics) + point(px(0.0), (metrics.size.height - line.ascent - line.descent) / 2.0 + line.ascent);
     for run in &line.runs {
         for glyph in &run.glyphs {
@@ -2806,13 +2806,28 @@ fn bidi_shaping_order(row: &[vt::Cell], range: std::ops::Range<usize>, map: Opti
     order
 }
 
+/// A shaped text's glyphs. A `ShapedLine` keeps 3 KB more for decorations, even for one letter,
+/// and the cells draw their own.
+struct CellText {
+    layout: Arc<LineLayout>,
+    #[cfg(test)]
+    text: SharedString,
+}
+
+impl std::ops::Deref for CellText {
+    type Target = LineLayout;
+
+    fn deref(&self) -> &LineLayout {
+        &self.layout
+    }
+}
+
 /// One piece of a row's drawing, in cells from the row's start.
 enum RowOp {
     Bg { from: usize, to: usize, color: Hsla, selected: bool },
     Sprite { x: usize, text: String, color: Hsla },
     Icon { x: usize, offset: Point<Pixels>, font: FontId, glyph: GlyphId, size: Pixels, color: Hsla },
-    /// Shared: a shaped line is several kilobytes, and rows of one-cell texts hold hundreds.
-    Text { x: usize, line: Rc<ShapedLine>, color: Hsla },
+    Text { x: usize, line: Rc<CellText>, color: Hsla },
     /// An underline in its style and color, a strikethrough in the text's color.
     Decoration { from: usize, to: usize, underline: Option<(vt::Underline, Hsla)>, strike: Option<Hsla> },
 }
@@ -2848,15 +2863,17 @@ fn keep_rows(
 }
 
 /// Text of a single cell, by text, bold, italic and size.
-type CellTexts = HashMap<(String, bool, bool, u32), Rc<ShapedLine>>;
+type CellTexts = HashMap<(String, bool, bool, u32), Rc<CellText>>;
 
 thread_local! {
     /// Shaped once and kept: wide characters and cells with colors of their own are texts of one
     /// cell, and GPUI forgets a text that was not drawn for a frame. For one font setup at a time.
     static CELL_TEXTS: RefCell<(Option<(Font, Font, u64, bool, Size<Pixels>)>, CellTexts)> = RefCell::default();
 }
-/// Room for a Chinese page's characters: some 12 MB at most.
+/// Room for a Chinese page's characters: some 2 MB at most.
 const CELL_TEXTS_KEPT: usize = 4096;
+/// The link preview's line height, of its text size.
+const PREVIEW_LINE: f32 = 1.45;
 
 /// A row's drawing: its backgrounds, merged into runs of one color, then its
 /// text in runs of one style (wide characters, sprites and icons on their own),
@@ -2987,7 +3004,11 @@ fn row_ops(row: &[vt::Cell], cell: Size<Pixels>, cursor: Option<usize>, window: 
         let width = cell.width * if c.wide { 2.0 } else { (x - start) as f32 };
         let line = window.text_system().shape_line(text.into(), font_size, &[run], None)
             .with_cell_positions(&positions, width);
-        let line = Rc::new(line);
+        let line = Rc::new(CellText {
+            layout: Arc::clone(&line),
+            #[cfg(test)]
+            text: line.text.clone(),
+        });
         if let Some(key) = alone {
             CELL_TEXTS.with_borrow_mut(|(_, texts)| if texts.len() < CELL_TEXTS_KEPT { texts.insert(key, line.clone()); });
         }
@@ -3619,7 +3640,7 @@ impl Render for TerminalView {
         self.grid.borrow_mut().link_spans = spans.unwrap_or_default();
         self.keep_pointer_away(hover);
         let preview = self.link.as_ref().and_then(|link| {
-            use crate::settings::z;
+            use crate::settings::{Text, z};
             let g = self.grid.borrow();
             let row = hover.map(|pos| (f32::from(pos.y - g.origin.y) / f32::from(cell.height)) as u16);
             let &(y, x0, x1) = g.link_spans.iter().find(|span| Some(span.0) == row).or(g.link_spans.first())?;
@@ -3637,9 +3658,9 @@ impl Render for TerminalView {
             let edges = z(12.0);
             let run = |len| TextRun { len, font: font(crate::settings::get().ui_font_family.clone()), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
             let height = |text: &str| {
-                let lines = window.text_system().shape_text(text.to_owned().into(), z(12.0), &[run(text.len())], Some(widest - z(20.0)), None)
+                let lines = window.text_system().shape_text(text.to_owned().into(), Text::Small.size(), &[run(text.len())], Some(widest - z(20.0)), None)
                     .map_or(1, |lines| lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum());
-                z(17.0) * lines as f32 + edges
+                (Text::Small.size() * PREVIEW_LINE).round() * lines as f32 + edges
             };
             let mut longest = 600;
             let mut goes = link_preview(link, longest)?;
@@ -3879,7 +3900,7 @@ impl Render for TerminalView {
                 .size_full(),
             )
             .when_some(preview, |d, (goes, widest, anchor, at)| {
-                use crate::settings::{color, z};
+                use crate::settings::{Text, color, z};
                 d.child(deferred(anchored().anchor(anchor).position(at).snap_to_window_with_margin(z(8.0)).child(
                     div()
                         .debug_selector(|| "link-preview".into())
@@ -3893,8 +3914,8 @@ impl Render for TerminalView {
                         .shadow_md()
                         // The person's own font for the interface, as in every other box Apollo draws.
                         .font_family(crate::settings::get().ui_font_family.clone())
-                        .text_size(z(12.0))
-                        .line_height(z(17.0))
+                        .text_size(Text::Small.size())
+                        .line_height((Text::Small.size() * PREVIEW_LINE).round())
                         .text_color(color("foreground"))
                         .child(goes),
                 )))
@@ -3923,7 +3944,7 @@ impl Render for TerminalView {
                                 .border_color(color("border"))
                                 .bg(color("popover"))
                                 .shadow_md()
-                                .text_xs()
+                                .text_size(crate::settings::Text::Small.size())
                                 .text_color(color("foreground"))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(div().flex_none().size(px(6.0)).rounded_full().bg(color("accent")))
@@ -3986,7 +4007,7 @@ impl Render for TerminalView {
                                             .pl_1()
                                             .whitespace_nowrap()
                                             .text_ellipsis()
-                                            .text_xs()
+                                            .text_size(crate::settings::Text::Small.size())
                                             .text_color(crate::settings::color("muted"))
                                             .child(search_label),
                                     ),
@@ -4061,7 +4082,7 @@ impl Render for TerminalView {
                         .rounded_md()
                         .bg(crate::settings::color("raised"))
                         .text_color(hsla(vt::theme().fg))
-                        .text_xs()
+                        .text_size(crate::settings::Text::Small.size())
                         .child(format!("[{why}]")),
                 )
             })
@@ -4076,7 +4097,7 @@ impl Render for TerminalView {
                         .rounded_md()
                         .bg(crate::settings::color("raised"))
                         .text_color(hsla(vt::theme().fg))
-                        .text_xs()
+                        .text_size(crate::settings::Text::Small.size())
                         .child(*label),
                 )
             })
@@ -7123,7 +7144,7 @@ mod tests {
     #[gpui::test]
     fn a_text_of_one_cell_is_shaped_once(cx: &mut gpui::TestAppContext) {
         use super::*;
-        assert!(std::mem::size_of::<RowOp>() < 100, "rows move their parts: a shaped line itself is 3 KB");
+        assert!(std::mem::size_of::<RowOp>() < 100, "rows move their parts: the glyphs are shared");
         cx.add_empty_window().update(|window, _| {
             let cell = |text: &str, bold: bool, fg: u8| vt::Cell { text: text.into(), bold, fg: Rgb(fg, 0, 0), ..Default::default() };
             let mut lines = |row: &[vt::Cell], width: f32| row_ops(row, size(px(width), px(18.)), None, window).into_iter().filter_map(|op| match op {

@@ -1,5 +1,11 @@
 // HERDR: built-in pure-Rust syntax highlighting for script editors, adapted from Base's showcase.
-use std::{collections::HashMap, num::NonZeroUsize, ops::Range, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    num::NonZeroUsize,
+    ops::Range,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use gpui::{Context, HighlightStyle, SharedString, Window};
 use gpui_base::input::{
@@ -10,16 +16,65 @@ use syntect::{
     util::LinesWithEndings,
 };
 
-/// Loading the default syntax definitions deserializes a few megabytes, so share
-/// one set across every highlighter instance.
-static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
+/// The syntax definitions, shared by every highlighter. Each language used compiles its patterns
+/// into them, some 10 MB apiece that syntect never frees, so a set nothing used for `KEPT` is let
+/// go. The next use loads it again: a few tens of milliseconds, less than colouring a file takes.
+struct Syntaxes {
+    set: Option<Arc<SyntaxSet>>,
+    used: Instant,
+}
+
+static SYNTAXES: Mutex<Option<Syntaxes>> = Mutex::new(None);
+const KEPT: Duration = Duration::from_secs(20);
+
+fn syntaxes() -> Arc<SyntaxSet> {
+    let mut held = SYNTAXES.lock().unwrap_or_else(|e| e.into_inner());
+    let watched = held.as_ref().is_some_and(|held| held.set.is_some());
+    let syntaxes = held.get_or_insert_with(|| Syntaxes { set: None, used: Instant::now() });
+    syntaxes.used = Instant::now();
+    let set = syntaxes
+        .set
+        .get_or_insert_with(|| Arc::new(SyntaxSet::load_defaults_newlines()))
+        .clone();
+    if !watched {
+        std::thread::spawn(|| {
+            while let Some(left) = release_syntaxes(KEPT) {
+                std::thread::sleep(left);
+            }
+        });
+    }
+    set
+}
+
+/// Lets the set go when nothing used it for `idle`; otherwise, how long until then.
+fn release_syntaxes(idle: Duration) -> Option<Duration> {
+    let mut held = SYNTAXES.lock().unwrap_or_else(|e| e.into_inner());
+    let syntaxes = held.as_mut()?;
+    if let Some(left) = idle.checked_sub(syntaxes.used.elapsed()).filter(|left| !left.is_zero()) {
+        return Some(left);
+    }
+    let set = syntaxes.set.take();
+    drop(held);
+    drop(set);
+    // The allocator keeps freed pages for later; hand these back.
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: A null zone means every zone, and a zero goal as much as possible.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+    None
+}
 
 /// A small, WASM-compatible example adapter for Base's parser-independent
 /// highlighting API. Syntect identifies scopes; the application-owned resolver
 /// supplies all colors and font styles.
 pub(crate) struct SyntectHighlighter {
     language: SharedString,
-    syntax: &'static SyntaxReference,
+    /// The syntax's name in the set, which may be loaded again between two uses.
+    syntax: String,
     /// Non-overlapping highlights, ordered by start offset.
     highlights: Vec<(Range<usize>, &'static str)>,
     fold_ranges: Vec<FoldRange>,
@@ -32,7 +87,7 @@ const MAX_TOKENS_PER_LINE: usize = 8192;
 
 impl SyntectHighlighter {
     pub(crate) fn new(language: &str) -> Option<Self> {
-        let syntax = find_syntax(language)?;
+        let syntax = find_syntax(&syntaxes(), language)?.name.clone();
 
         Some(Self {
             language: language.to_owned().into(),
@@ -48,7 +103,7 @@ impl SyntectHighlighter {
             return;
         }
 
-        let markdown = self.syntax.name == "Markdown";
+        let markdown = self.syntax == "Markdown";
         let mut names = scopes.scopes.iter().rev().filter_map(|scope| {
             *self
                 .semantic_names
@@ -74,14 +129,16 @@ impl SyntectHighlighter {
     }
 
     fn reparse(&mut self, text: &str) {
-        let mut parser = ParseState::new(self.syntax);
+        let set = syntaxes();
+        let Some(syntax) = set.find_syntax_by_name(&self.syntax) else { return };
+        let mut parser = ParseState::new(syntax);
         let mut lines = Vec::new();
         let mut base = 0;
         self.highlights.clear();
 
         let limit = NonZeroUsize::new(MAX_TOKENS_PER_LINE);
         for line in LinesWithEndings::from(text) {
-            if let Ok(parsed) = parser.parse_line_with_limit(line, &SYNTAX_SET, limit) {
+            if let Ok(parsed) = parser.parse_line_with_limit(line, &set, limit) {
                 // Corrections are one-based since the last reset. Later replays win.
                 for (number, ops) in parsed.replayed {
                     if let Some(index) = number.checked_sub(1)
@@ -93,7 +150,7 @@ impl SyntectHighlighter {
                 lines.push((line.len(), Some(parsed.ops)));
             } else {
                 lines.push((line.len(), None));
-                parser = ParseState::new(self.syntax);
+                parser = ParseState::new(syntax);
                 base = lines.len();
             }
         }
@@ -179,10 +236,9 @@ pub fn highlight(language: &str, text: &str) -> Vec<(usize, usize, &'static str)
     out
 }
 
-fn find_syntax(language: &str) -> Option<&'static SyntaxReference> {
-    SYNTAX_SET
-        .find_syntax_by_token(language)
-        .or_else(|| SYNTAX_SET.find_syntax_by_extension(language))
+fn find_syntax<'a>(set: &'a SyntaxSet, language: &str) -> Option<&'a SyntaxReference> {
+    set.find_syntax_by_token(language)
+        .or_else(|| set.find_syntax_by_extension(language))
 }
 
 impl InputHighlighter for SyntectHighlighter {
@@ -448,9 +504,9 @@ mod tests {
         let styles = SyntaxStyles(HashMap::from([("string".into(), color)]));
         assert_eq!(styles.style("string.escape").unwrap().color, Some(color));
         assert!(styles.style("keyword").is_some());
-        assert!(find_syntax("rust").is_some());
-        assert!(find_syntax("rs").is_some());
-        assert!(find_syntax("unknown-language").is_none());
+        assert!(find_syntax(&syntaxes(), "rust").is_some());
+        assert!(find_syntax(&syntaxes(), "rs").is_some());
+        assert!(find_syntax(&syntaxes(), "unknown-language").is_none());
     }
 
     // HERDR
@@ -514,6 +570,21 @@ mod tests {
         let mut expected = highlight_names("js", "/*\n");
         expected.extend(highlight_names("js", "const answer = 42;"));
         assert_eq!(highlight_names("js", &text), expected);
+    }
+
+    #[test]
+    fn an_unused_syntax_set_is_let_go_and_comes_back() {
+        // Alone: every highlighter shares the set.
+        let mut highlighter = SyntectHighlighter::new("rust").unwrap();
+        let old = Arc::downgrade(&syntaxes());
+        assert!(release_syntaxes(KEPT).is_some_and(|left| left <= KEPT), "used just now");
+        // Another test may use it in between, so try until nobody did.
+        while old.upgrade().is_some() {
+            assert!(release_syntaxes(Duration::ZERO).is_none());
+        }
+        highlighter.reparse("fn main() {}");
+        assert!(!highlighter.highlights.is_empty(), "an editor that was open keeps working");
+        assert!(!highlight("js", "const a = 1;").is_empty());
     }
 
     #[test]

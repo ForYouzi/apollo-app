@@ -1,7 +1,7 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { v_flex, h_flex, Editor, EditorState, ScrollHandle } from "gpui-base";
+import { spaces, panes, focused, exec, nextCommand, readTextFile, run, watchFolder, theme, settings, window, props } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -87,6 +87,14 @@ export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
+    // The row the keyboard is on, null until it is used here.
+    this.at = null; this.handle = cx.focus_handle(); this.scroll = ScrollHandle.new();
+    cx.spawn(async cx => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "open" || command === "focus") this.take(cx);
+      }
+    });
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
@@ -210,6 +218,55 @@ export default class Files extends View {
     });
   }
 
+  // The keyboard comes here: to the file on show, else to the tree.
+  take(cx) {
+    if (this.code) this.code.focus();
+    else { this.at ??= this.list()[0]?.path ?? null; this.handle.focus(); }
+    cx.notify();
+  }
+
+  // A click browses without taking the keyboard from the terminal, unless it was here already.
+  clicked() { if (this.at === null && !this.code) this.leave(); }
+
+  // Back to the pane the person came from.
+  leave() {
+    this.at = null;
+    const f = focused();
+    if (f?.pane) run("pane.focus", { pane: f.pane });
+    else if (f?.terminal) run("pane.focus", { terminal: f.terminal });
+  }
+
+  move(to, list, cx) {
+    const i = Math.max(0, Math.min(list.length - 1, to));
+    this.at = list[i]?.path ?? null;
+    this.scroll.scroll_to_item(i);
+    cx.notify();
+  }
+
+  onKey(e, cx) {
+    const { key, modifiers: m = {} } = e;
+    if (m.platform || m.control || m.alt) return;
+    if (this.file) {
+      if (key !== "escape") return;
+      this.show(null); this.handle.focus();
+      cx.stop_propagation(); cx.notify();
+      return;
+    }
+    const list = this.list(), i = list.findIndex(row => row.path === this.at), row = list[i];
+    if (key === "escape") this.leave();
+    else if (key === "down") this.move(i + 1, list, cx);
+    else if (key === "up") this.move(i - 1, list, cx);
+    else if (key === "home") this.move(0, list, cx);
+    else if (key === "end") this.move(list.length - 1, list, cx);
+    else if (key === "right" && row?.dir) { if (row.open) this.move(i + 1, list, cx); else this.toggle(row.path, cx); }
+    else if (key === "left" && row) {
+      if (row.dir && row.open) this.toggle(row.path, cx);
+      else if (row.depth) this.move(list.findIndex(other => row.path.startsWith(other.path + "/") && other.depth === row.depth - 1), list, cx);
+    } else if ((key === "enter" || key === "space") && row) { if (row.dir) this.toggle(row.path, cx); else this.show(row.path, cx, true); }
+    else return;
+    cx.stop_propagation(); cx.notify();
+  }
+
   toggle(path, cx) {
     if (this.folders.has(path)) {
       for (const folder of [...this.folders]) if (folder === path || folder.startsWith(path + "/")) {
@@ -231,7 +288,8 @@ export default class Files extends View {
     cx.notify();
   }
 
-  show(path, cx) {
+  // `keys`: the keyboard goes into the file too.
+  show(path, cx, keys) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null;
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
@@ -245,25 +303,34 @@ export default class Files extends View {
         this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
           value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        if (keys) this.code.focus();
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
   }
 
-  rows(prefix, depth, out, t) {
+  // The rows on show, folders open or not, in order.
+  list(prefix = "", depth = 0, out = []) {
     if (out.length >= TOTAL || depth > 40) return out;
-    for (const entry of this.entries.get(prefix) ?? []) {
+    for (const { name, dir } of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
-      out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
-        .child(entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
-        .child(svg(`mods/files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().min_w(0).truncate().child(entry.name))
-        .when(Boolean(mark), el => el.child(div().text_size(11).text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark))));
-      if (entry.dir && open) this.rows(path, depth + 1, out, t);
+      const path = prefix ? `${prefix}/${name}` : name, open = this.folders.has(path);
+      out.push({ path, name, dir, open, depth });
+      if (dir && open) this.list(path, depth + 1, out);
     }
     return out;
+  }
+
+  rows(t) {
+    return this.list().map(({ path, name, dir, open, depth }) => {
+      const mark = this.marks[under(this.root, path)];
+      return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(path === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => { if (this.at !== null) this.at = path; if (dir) this.toggle(path, cx); else this.show(path, cx); this.clicked(); })
+        .child(dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
+        .child(svg(`mods/files/${dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
+        .child(div().flex_1().min_w(0).truncate().child(name))
+        .when(Boolean(mark), el => el.child(div().text_size("small").text_color(mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.blocked).child(mark)));
+    });
   }
 
   render(cx) {
@@ -272,17 +339,18 @@ export default class Files extends View {
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
-    return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+    return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size("normal")
+      .track_focus(this.handle).on_key_down((e, cx) => this.onKey(e, cx)).on_mouse_up("left", () => this.clicked())
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
-        .when(bare, el => el.text_size(12.5))
+        .when(bare, el => el.text_size("normal"))
         .when(!bare, el => el.border_b(1).border_color(t.border))
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
+        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); this.clicked(); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
-        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
-        .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size("small").text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(this.rows(t))
+        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size("small").text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+        .when(this.limited, el => el.child(div().p(8).text_size("small").text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
