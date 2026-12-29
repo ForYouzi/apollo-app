@@ -1361,22 +1361,39 @@ impl Vt {
         let (text, spots) = link_text(&rows);
         let at = spots.iter().position(|s| s.y == hovered && s.x <= col && col < s.x + s.width)?;
         let hit = self.link_in(&text, &spots, top, at, &mut find, LinkScan::Plain);
-        if spots[at].uri.is_some() {
-            return hit;
+        if let Some(uri) = &spots[at].uri {
+            return hit.map(|mut hit| {
+                hardwrap::marked(self, uri, top, &mut hit.spans);
+                hit
+            });
         }
-        // A URL a program broke across rows, proven by the wrapper around it.
+        // A link a program broke across rows, proven by how the rows lie.
+        let broken = |parts: hardwrap::Parts| {
+            let (mut text, mut spots) = (String::new(), Vec::new());
+            for (y, cells) in parts {
+                for c in cells {
+                    spots.push(Spot { y, x: c.x, width: c.width, byte: text.len(), uri: None });
+                    text.push(c.ch);
+                }
+            }
+            let at = spots.iter().position(|s| s.y == hovered && s.x <= col && col < s.x + s.width)?;
+            Some((text, spots, at))
+        };
         match hardwrap::link(self, hovered, col, top) {
             hardwrap::Joined::Whole(parts) => {
-                let (mut text, mut spots) = (String::new(), Vec::new());
-                for (y, cells) in parts {
-                    for c in cells {
-                        spots.push(Spot { y, x: c.x, width: c.width, byte: text.len(), uri: None });
-                        text.push(c.ch);
-                    }
-                }
-                let at = spots.iter().position(|s| s.y == hovered && s.x <= col && col < s.x + s.width)?;
+                let (text, spots, at) = broken(parts)?;
                 // The rows spell exactly this URL: no scan may trim it.
                 return self.link_in(&text, &spots, top, at, &mut find, LinkScan::Exact);
+            }
+            hardwrap::Joined::File(parts) => {
+                let (text, spots, at) = broken(parts)?;
+                return self.link_in(&text, &spots, top, at, &mut find, LinkScan::Joined);
+            }
+            hardwrap::Joined::Path(parts) => {
+                let (text, spots, at) = broken(parts)?;
+                if let Some(found) = self.link_in(&text, &spots, top, at, &mut find, LinkScan::Joined) {
+                    return Some(found);
+                }
             }
             hardwrap::Joined::Unproven => return None,
             hardwrap::Joined::None => {}

@@ -5,7 +5,11 @@
 //! (`path_target_hardwrap_markdown.rs`, `_delimited.rs`, `_layout.rs` at
 //! origin/main 3284d2e9, from 1008de56): any URL in one numbered line of
 //! Claude Code's diff or markdown box. A joined URL opens whole, exactly as
-//! the rows spell it, or not at all; never a prefix.
+//! the rows spell it, or not at all; never a prefix. `bare` is
+//! `bare_hardwrap_in` (`path_target_hardwrap_paths.rs` at d714c7f2): a URL or an
+//! absolute path that starts its row and that the program broke at the edge.
+//! `flush` is the full-screen half of `logical_path_scan_in` for URLs, and
+//! `marked` the full-screen half of `hyperlink_hover_cells`.
 
 #[path = "hardwrap_delimited.rs"]
 mod delimited;
@@ -61,6 +65,10 @@ pub(super) type Parts = Vec<(u32, Vec<Cell>)>;
 pub(super) enum Joined {
     /// A whole URL across rows.
     Whole(Parts),
+    /// A `file:` URL across rows: only a file that exists proves it.
+    File(Parts),
+    /// An absolute path across rows, if the file exists.
+    Path(Parts),
     /// The pointer is on a wrapped URL whose end wasn't found: its first row
     /// alone would open the wrong address.
     Unproven,
@@ -70,10 +78,8 @@ pub(super) enum Joined {
 
 /// The URL a program broke across rows under (`y`, `x`), looking no higher than `top`.
 pub(super) fn link(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
-    match edge(vt, y, x, top) {
-        Joined::None => numbered(vt, y, x, top),
-        found => found,
-    }
+    let rules: [fn(&Vt, u32, u16, u32) -> Joined; 5] = [edge, numbered, bare_url, flush, bare_path];
+    rules.into_iter().map(|rule| rule(vt, y, x, top)).find(|found| *found != Joined::None).unwrap_or(Joined::None)
 }
 
 struct Hard {
@@ -211,6 +217,275 @@ fn edge_chain(vt: &Vt, (first_y, first_start): (u32, usize), closer: char, (y, x
         }
     }
     refuse(&parts)
+}
+
+// ---- a URL or path that starts its row, with nothing around it ---------------
+
+/// Bullets a program may put before the text it breaks.
+const BULLETS: [&str; 4] = ["⏺ ", "- ", "* ", "• "];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bare {
+    Url,
+    Path,
+}
+
+/// The first text of a row, up to a blank or anything no broken link holds.
+struct Token {
+    /// The column of the row's first text, and of the token (after a bullet).
+    first: u16,
+    start: u16,
+    cells: Vec<Cell>,
+    /// More text follows it on the row.
+    trailing: bool,
+    /// It runs to the last column.
+    edge: bool,
+    continues: bool,
+}
+
+impl Token {
+    fn text(&self) -> String {
+        self.cells.iter().map(|c| c.ch).collect()
+    }
+}
+
+/// The index after one bullet (`- `, `⏺ `, `12. `) at `from`, or `from`.
+fn after_bullet(cells: &[Cell], from: usize) -> usize {
+    let spells = |p: &str| cells.get(from..from + p.chars().count()).is_some_and(|c| c.iter().map(|c| c.ch).eq(p.chars()));
+    if let Some(bullet) = BULLETS.iter().find(|b| spells(b)) {
+        return from + bullet.chars().count();
+    }
+    let digits = cells[from..].iter().take_while(|c| c.ch.is_ascii_digit()).count();
+    let dot = from + digits;
+    let numbered = (1..=3).contains(&digits) && cells.get(dot).is_some_and(|c| c.ch == '.') && cells.get(dot + 1).is_some_and(Cell::blank);
+    if numbered { dot + 2 } else { from }
+}
+
+fn token(vt: &Vt, y: u32, bullet: bool) -> Option<Token> {
+    let r = row(vt, y)?;
+    let first = r.cells.iter().position(|c| !c.blank())?;
+    let start = if bullet { after_bullet(&r.cells, first) } else { first };
+    let end = r.cells[start..].iter().position(Cell::breaks).map_or(r.cells.len(), |i| start + i);
+    let trailing = r.cells[end..].iter().any(|c| !c.blank());
+    Some(Token {
+        first: r.cells[first].x,
+        start: r.cells.get(start)?.x,
+        edge: !trailing && r.cells[start..end].last().is_some_and(|c| c.x + c.width == vt.cols),
+        cells: r.cells[start..end].to_vec(),
+        trailing,
+        continues: r.continues,
+    })
+}
+
+fn drive(text: &str) -> bool {
+    let b = text.as_bytes();
+    b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
+}
+
+impl Bare {
+    /// Whether a row's token can be the first of a broken link: a URL whose host is all there, or
+    /// a path from the root, home or a drive (never a network path).
+    fn opens(self, text: &str) -> bool {
+        let scheme = |s: &str| text.get(..s.len()).is_some_and(|t| t.eq_ignore_ascii_case(s));
+        match self {
+            Bare::Url if scheme("file://") => text[7..].contains('/'),
+            Bare::Url => {
+                let Some(rest) = ["https://", "http://"].into_iter().find(|s| scheme(s)).map(|s| &text[s.len()..]) else { return false };
+                rest.find(['/', '?', '#']).is_some_and(|i| i > 0 && rest.as_bytes()[i] == b'/')
+            }
+            Bare::Path => (text.starts_with('/') && !text.starts_with("//") && text.len() > 1) || text.starts_with("~/") || drive(text),
+        }
+    }
+
+    /// Whether a lower row's token is another link, not more of this one.
+    fn starts_new(self, text: &str) -> bool {
+        text.contains("://") || (self == Bare::Path && (text.starts_with("~/") || drive(text) || text.starts_with("\\\\")))
+    }
+}
+
+fn bare_url(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
+    let parts = match bare(vt, (y, x), top, Bare::Url) {
+        Joined::Whole(parts) => parts,
+        other => return other,
+    };
+    let joined: String = parts.iter().flat_map(|(_, cells)| cells).map(|c| c.ch).collect();
+    let found = url_scan::find_urls(&joined);
+    // One URL from the start, that reaches the last row.
+    let last = parts.last().map_or(0, |(_, cells)| cells.len());
+    let [url] = found.as_slice() else { return Joined::Unproven };
+    if url.start != 0 || joined.matches("://").count() != 1 || joined.len() - url.end >= last {
+        return Joined::Unproven;
+    }
+    if joined.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("file:")) {
+        return Joined::File(parts);
+    }
+    let parts = slice(&parts, 0..url.end);
+    if holds(&parts, y, x) { Joined::Whole(parts) } else { Joined::None }
+}
+
+/// Without a proven end a path still has its rows' own text to try.
+fn bare_path(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
+    match bare(vt, (y, x), top, Bare::Path) {
+        Joined::Whole(parts) => Joined::Path(parts),
+        _ => Joined::None,
+    }
+}
+
+/// The cells `range` of all of `parts`; they are ASCII, so a cell is a byte.
+fn slice(parts: &Parts, range: std::ops::Range<usize>) -> Parts {
+    let mut at = 0;
+    let mut out = Parts::new();
+    for (y, cells) in parts {
+        let from = range.start.saturating_sub(at).min(cells.len());
+        let to = range.end.saturating_sub(at).min(cells.len());
+        at += cells.len();
+        if from < to {
+            out.push((*y, cells[from..to].to_vec()));
+        }
+    }
+    out
+}
+
+/// Every row but the last ends at the last column, and every lower row starts at the first
+/// token's column.
+fn bare(vt: &Vt, (y, x): (u32, u16), top: u32, kind: Bare) -> Joined {
+    let highest = y.saturating_sub(MAX_LINK_ROWS as u32 - 1).max(top);
+    let mut first = y;
+    while first > highest {
+        let (Some(lower), Some(upper)) = (token(vt, first, false), token(vt, first - 1, true)) else { break };
+        if lower.continues || !upper.edge || lower.first != upper.start {
+            break;
+        }
+        first -= 1;
+    }
+    for start_y in first..=y {
+        let Some(opener) = token(vt, start_y, true).filter(|t| !t.continues && t.edge && kind.opens(&t.text())) else { continue };
+        match bare_chain(vt, start_y, opener, (y, x), kind) {
+            Joined::None => {}
+            found => return found,
+        }
+    }
+    Joined::None
+}
+
+fn bare_chain(vt: &Vt, first_y: u32, opener: Token, (y, x): (u32, u16), kind: Bare) -> Joined {
+    let column = opener.start;
+    let mut bytes = opener.cells.len();
+    let mut parts: Parts = vec![(first_y, opener.cells)];
+    let file = parts[0].1.iter().take(5).map(|c| c.ch.to_ascii_lowercase()).eq("file:".chars());
+    // The next row must go on with the link before its missing end can refuse it. A file that
+    // exists proves a `file:` URL, so its rows keep their own text to try.
+    let refuse = |parts: &Parts| if parts.len() > 1 && !file && holds(parts, y, x) { Joined::Unproven } else { Joined::None };
+    for row_y in first_y + 1..first_y + MAX_LINK_ROWS as u32 {
+        let next = token(vt, row_y, false).filter(|t| !t.continues && t.first == column && !t.cells.is_empty() && !kind.starts_new(&t.text()));
+        let Some(next) = next else { return refuse(&parts) };
+        bytes += next.cells.len();
+        parts.push((row_y, next.cells));
+        if bytes > MAX_LINK_BYTES || next.trailing {
+            return refuse(&parts);
+        }
+        if !next.edge {
+            return if holds(&parts, y, x) { Joined::Whole(parts) } else { Joined::None };
+        }
+    }
+    refuse(&parts)
+}
+
+// ---- the full-screen view ------------------------------------------------------
+
+/// Text a full-screen program may go on with on the next row: not a blank, a border or a rule.
+fn runs_on(c: &Cell) -> bool {
+    c.plain() && c.ch.is_ascii() && !c.ch.is_whitespace() && !c.ch.is_control()
+}
+
+/// A full-screen program (tmux) goes on with a line by moving the cursor, which records no wrap:
+/// a URL that fills the last column runs on where the next row starts with text.
+fn flush(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
+    if !super::active_screen_is_alt(vt.term) {
+        return Joined::None;
+    }
+    let Some(r) = row(vt, y) else { return Joined::None };
+    let Some(at) = r.cells.iter().position(|c| c.x <= x && x < c.x + c.width).filter(|i| runs_on(&r.cells[*i])) else { return Joined::None };
+    let start = r.cells[..at].iter().rposition(|c| !runs_on(c)).map_or(0, |i| i + 1);
+    let end = r.cells[at..].iter().position(|c| !runs_on(c)).map_or(r.cells.len(), |i| at + i);
+    let (mut up, mut down) = (start == 0, end == r.cells.len());
+    let mut parts: Parts = vec![(y, r.cells[start..end].to_vec())];
+    while up && parts[0].0 > top && parts.len() < MAX_LINK_ROWS {
+        let above = parts[0].0 - 1;
+        let Some(r) = row(vt, above) else { break };
+        let start = r.cells.iter().rposition(|c| !runs_on(c)).map_or(0, |i| i + 1);
+        if start == r.cells.len() {
+            break;
+        }
+        up = start == 0;
+        parts.insert(0, (above, r.cells[start..].to_vec()));
+    }
+    while down && parts.len() < MAX_LINK_ROWS {
+        let below = parts[parts.len() - 1].0 + 1;
+        let Some(r) = row(vt, below) else {
+            down = false;
+            break;
+        };
+        let end = r.cells.iter().position(|c| !runs_on(c)).unwrap_or(r.cells.len());
+        if end == 0 {
+            down = false;
+            break;
+        }
+        down = end == r.cells.len();
+        parts.push((below, r.cells[..end].to_vec()));
+    }
+    let joined: String = parts.iter().flat_map(|(_, cells)| cells).map(|c| c.ch).collect();
+    for url in crate::links::url_spans(&joined) {
+        let found = slice(&parts, url.clone());
+        if found.len() < 2 || !holds(&found, y, x) {
+            continue;
+        }
+        if joined.len() > MAX_LINK_BYTES || (down && url.end == joined.len()) || joined[url.clone()].matches("://").count() > 1 {
+            return Joined::Unproven;
+        }
+        return if joined[url].starts_with("file:") { Joined::File(found) } else { Joined::Whole(found) };
+    }
+    Joined::None
+}
+
+/// Adds the other rows of the marked link (OSC 8) shown at `spans`: full-screen programs such as
+/// Claude Code break a long one themselves, with an indent of at most eight cells and at most two
+/// blank cells at the edge. Short links repeated on rows below each other leave more, and stay apart.
+pub(super) fn marked(vt: &Vt, uri: &str, top: u32, spans: &mut super::Spans) {
+    const MARGIN: u16 = 2;
+    if !super::active_screen_is_alt(vt.term) {
+        return;
+    }
+    let blank = |r: &Row, i: usize| r.text[r.spots[i].byte..].starts_with(' ');
+    let same = |r: &Row, i: usize| r.spots[i].uri.as_deref() == Some(uri);
+    // The row's last text ends within `MARGIN` of the edge, and is this link.
+    let tail = |r: &Row| {
+        let last = (0..r.spots.len()).rev().find(|i| !blank(r, *i))?;
+        let end = r.spots[last].x + r.spots[last].width;
+        let start = (0..=last).rev().take_while(|i| same(r, *i)).last()?;
+        (vt.cols.saturating_sub(end) <= MARGIN).then(|| (r.spots[start].x, end - 1))
+    };
+    // The row's first text is at most `MAX_INDENT` in, and is this link.
+    let head = |r: &Row| {
+        let first = (0..r.spots.len()).find(|i| !blank(r, *i))?;
+        let end = (first..r.spots.len()).take_while(|i| same(r, *i)).last()?;
+        (r.spots[first].x <= MAX_INDENT).then(|| (r.spots[first].x, r.spots[end].x + r.spots[end].width - 1))
+    };
+    let at = |y: u16| vt.link_row(top + u32::from(y));
+    while let Some(&(y, start, _)) = spans.first().filter(|(y, ..)| *y > 0 && spans.len() < MAX_LINK_ROWS) {
+        if at(y).and_then(|r| head(&r)).is_none_or(|(x, _)| x != start) {
+            break;
+        }
+        let Some((from, to)) = at(y - 1).and_then(|r| tail(&r)) else { break };
+        spans.insert(0, (y - 1, from, to));
+    }
+    while let Some(&(y, _, end)) = spans.last().filter(|(y, ..)| *y + 1 < vt.rows && spans.len() < MAX_LINK_ROWS) {
+        if at(y).and_then(|r| tail(&r)).is_none_or(|(_, x)| x != end) {
+            break;
+        }
+        let Some((from, to)) = at(y + 1).and_then(|r| head(&r)) else { break };
+        spans.push((y + 1, from, to));
+    }
 }
 
 // ---- Claude Code's numbered box ---------------------------------------------
@@ -1006,6 +1281,10 @@ thread_local! {
 #[cfg(test)]
 #[path = "hardwrap_tests.rs"]
 mod hardwrap_tests;
+
+#[cfg(test)]
+#[path = "hardwrap_bare_tests.rs"]
+mod hardwrap_bare_tests;
 
 #[cfg(test)]
 #[path = "hardwrap_box_tests.rs"]
