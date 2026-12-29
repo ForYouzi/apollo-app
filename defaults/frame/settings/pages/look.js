@@ -384,12 +384,12 @@ export const lookPage = {
     const fontSize = p.font_size ?? 14;
     const fontWeight = p.font_weight ?? 500;
     // A share of the designed size. The sample shows what the text it's for looks like.
-    const scaleRow = ([key, title, min, max, step, hint, sample]) => {
-      const by = (d) => (_e, cx) => this.change((q) => (q[key] = Math.max(min, Math.min(max, Math.round(Math.round(((q[key] ?? 1) + d) / step) * step * 100) / 100))), cx, key);
-      const stepper = this.stepper(t, `st-${key}`, `${Math.round((p[key] ?? 1) * 100)}%`, by(-step), by(step));
+    const scaleRow = ([key, title, min, max, step, hint, sample, def = 1]) => {
+      const by = (d) => (_e, cx) => this.change((q) => (q[key] = Math.max(min, Math.min(max, Math.round(Math.round(((q[key] ?? def) + d) / step) * step * 100) / 100))), cx, key);
+      const stepper = this.stepper(t, `st-${key}`, `${Math.round((p[key] ?? def) * 100)}%`, by(-step), by(step));
       return this.row(
         t, title,
-        own(key, s[key], 1) ? override : hint ?? null,
+        own(key, s[key], def) ? override : hint ?? null,
         sample ? h_flex().gap(12).items_center().child(div().text_size(sample).text_color(t.muted).child("Aa")).child(stepper) : stepper,
         key,
       );
@@ -420,9 +420,9 @@ export const lookPage = {
       ].map(scaleRow),
       fontRow("ui_font", null, "Interface font", s.ui_font_family, DEFAULT_UI_FONT),
       ...[
-        ["ui_text_big", "Big text", 0.8, 1.3, 0.05, "Titles.", "big"],
-        ["ui_text_normal", "Normal text", 0.8, 1.3, 0.05, "Names, buttons and what you type.", "normal"],
-        ["ui_text_small", "Small text", 0.8, 1.3, 0.05, "Labels, hints and status.", "small"],
+        ["ui_text_normal", "Normal text", 0.7, 1.5, 0.05, "Names, buttons and what you type. Small and big text follow it.", "normal"],
+        ["ui_text_small", "Small text", 0.7, 1.5, 0.05, "Labels, hints and status, as a share of normal text.", "small", 0.85],
+        ["ui_text_big", "Big text", 0.7, 1.5, 0.05, "Titles, as a share of normal text.", "big", 1.1],
       ].map(scaleRow),
     ];
     return v_flex()

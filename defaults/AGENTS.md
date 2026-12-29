@@ -541,9 +541,10 @@ layout's look and a block can differ:
 - `terminal_cell_width`: column width multiplier (default 1, clamped to 0.8..2),
   like Ghostty's `adjust-cell-width` as a percentage (`-5%` is 0.95). Glyphs
   are placed in their cells as Ghostty places them.
-- `ui_text_small`, `ui_text_normal`, `ui_text_big`: how big the panels' text is,
-  as a share of the designed size (default 1, clamped to 0.8..1.3). Small is labels,
-  hints and status; normal is names, buttons and what people type; big is titles.
+- `ui_text_normal` (default 1), `ui_text_small` (default 0.85) and `ui_text_big`
+  (default 1.1), each clamped to 0.7..1.5: how big the panels' text is. Normal is
+  names, buttons and what people type, as a share of the designed 13 px. Small
+  (labels, hints and status) and big (titles) are shares of normal, so they follow it.
   Terminals, diffs and the file viewer keep the terminal's font and size. In a mod
   write `text_size("small")`, `text_size("normal")` or `text_size("big")` instead of
   a number, and `line_height(1.4)` (a share) instead of pixels, so text follows these.
@@ -1081,7 +1082,7 @@ What's about the user, never a look:
   layout leaves them unset.
 - `font`, `font_size`, `font_weight`, `font_weight_bold`, `ui_font`: used where
   the layout doesn't set its own. Apollo (main) leaves these unset. Bigger panels: `zoom`.
-- `ui_text_small`, `ui_text_normal`, `ui_text_big` (default 1, 0.8..1.3): the size
+- `ui_text_normal` (default 1), `ui_text_small` (0.85), `ui_text_big` (1.1): the size
   of the panels' labels, names and titles, used where the layout leaves them unset.
 - `font_ligatures`: programming ligatures are off by default; set `true` to
   enable them in terminal fonts such as JetBrains Mono and Fira Code. The cursor
