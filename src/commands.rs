@@ -77,6 +77,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("terminal.search", &[], "Search the focused terminal's screen and scrollback; the find bar and query stay with that terminal."),
     cmd("agent.focus", &[req("terminal")], "Show an agent (sub-agents too)."),
     cmd("agent.rename", &[opt("terminal"), opt("name")], "Name an agent (default: the focused one; asks the person when no name; an empty name: called by its own title again)."),
+    cmd("agent.sort", &[req("by")], "Order the agent lists: by \"space\", or by \"priority\" (those that need you first)."),
     cmd("agent.interrupt", &[opt("terminal")], "Press an agent's stop key (default: the focused one)."),
     // Other machines. `machine` defaults to the shown space's, else to the only one.
     cmd("machine.add", &[opt("target")], "Add a machine by how ssh reaches it (user@host): a dialog that signs in and installs herdr-core for the person; a script only adds one that is ready."),

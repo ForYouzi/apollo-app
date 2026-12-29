@@ -611,7 +611,7 @@ pub struct AppWindow {
     /// What each listed machine is called, by its core's id: a new name for the same id is a rename.
     machine_names: HashMap<String, String>,
     /// Machines being disconnected: until a listing leaves one out, it says nothing about coming back.
-    machines_leaving: HashSet<String>,
+    machines_leaving: HashMap<String, Instant>,
     initial_view: Option<crate::mirror::View>,
     pointer: Point<Pixels>,
     /// Where a press on a `window_drag` node started, until it moves the window.
@@ -745,7 +745,7 @@ impl AppWindow {
                 [(String::new(), local)].into()
             },
             machine_names: HashMap::new(),
-            machines_leaving: HashSet::new(),
+            machines_leaving: HashMap::new(),
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
             pointer: Point::default(),
             drag_from: None,
@@ -2330,7 +2330,7 @@ impl AppWindow {
         let machines = self.documents.iter().map(|(name, slot)| json!({
             "name": (!name.is_empty()).then_some(name), "layout": slot.layout(), "connected": slot.connected, "since": slot.connected_since,
             "off": false,
-        })).chain(machines::disconnected()).collect();
+        })).chain(machines::disconnected(|name| self.documents.contains_key(name))).collect();
         let mut changed = mods::publish_machines(Value::Array(machines));
         changed |= mods::publish_spaces(Value::Array(spaces));
         changed |= mods::publish_agents(Value::Array(agents));
@@ -3424,7 +3424,19 @@ impl AppWindow {
         }
         if !self.live.contains_key(addr) { return Err(format!("no running terminal {addr:?}")); }
         if self.changing_terminals.contains(addr) { return Err("This terminal already has a pane change in progress.".into()); }
-        let space = self.model.active_space().map(|p| p.id.clone()).ok_or("no space to keep it in")?;
+        let mut space = self.model.active_space().map(|p| p.id.clone()).ok_or("no space to keep it in")?;
+        let its = addr.split_once('/').map(|(m, _)| m);
+        // A tab goes to the terminal's own machine: beside the nearest one that started it, else in the first space.
+        if place == "tab" && self.machine_of(&space).as_deref() != its {
+            let (mut up, mut seen) = (Some(addr.to_owned()), HashSet::new());
+            let mut beside = None;
+            while let Some(at) = up.filter(|at| seen.insert(at.clone())) {
+                beside = self.model.pane_of(&at).and_then(|p| self.model.space_of(&p)).filter(|s| s.machine.as_deref() == its).map(|s| s.id.clone());
+                if beside.is_some() { break; }
+                up = self.live.get(&at).and_then(|r| r["parent"].as_str()).map(str::to_owned);
+            }
+            space = beside.or_else(|| self.model.spaces.iter().find(|s| s.machine.as_deref() == its).map(|s| s.id.clone())).ok_or("That machine has no space to keep it in.")?;
+        }
         let machine = self.machine_of(&space);
         if addr.split_once('/').map(|(m, _)| m) != machine.as_deref() {
             return Err("A terminal's pane must stay on its own machine.".into());
@@ -3681,8 +3693,12 @@ impl AppWindow {
         if let Some(arg) = crate::commands::missing(command, &args) {
             return json!({ "error": format!("{name} needs {arg}") });
         }
+        if name == "agent.interrupt" {
+            if person { crate::telemetry::command(command.name); }
+            return self.agent_interrupt(&args, reply, window, cx);
+        }
         if name == "agent.rename" {
-            let Some(terminal) = self.agent_arg(&args) else { return json!({ "error": "no agent to rename" }) };
+            let Some(terminal) = self.agent_arg(&args, window, cx) else { return json!({ "error": "no agent to rename" }) };
             let Some((name, target, _)) = self.agent_name(&terminal) else { return json!({ "error": format!("no agent {terminal:?} in a tab") }) };
             let args = json!({ (if name == "tab.rename" { "id" } else { "pane" }): target, "name": args["name"] });
             return self.run_command(name, args, person, reply, window, cx);
@@ -3802,7 +3818,7 @@ impl AppWindow {
                 ("rename space", "empty: named after its folder", current)
             }
             "agent.rename" => {
-                let terminal = self.agent_arg(&args);
+                let terminal = self.agent_arg(&args, window, cx);
                 let current = terminal.as_deref().and_then(|t| self.agent_name(t)).map(|(_, _, name)| name);
                 args["terminal"] = json!(terminal);
                 ("rename agent", "empty: its own title", current)
@@ -4090,14 +4106,13 @@ impl AppWindow {
                     })
                     .detach();
             }
-            "agent.interrupt" => {
-                let Some(t) = self.agent_arg(a).filter(|t| self.live.contains_key(t)) else { return self.fail("no agent to interrupt") };
-                let core = self.core.clone();
-                cx.background_executor().spawn(async move {
-                    if let Err(e) = core.call_timeout("terminal.interrupt", json!({ "terminal": t, "timeout": 1 }), Duration::from_secs(12)) {
-                        tracing::warn!("interrupt: {e:#}");
-                    }
-                }).detach();
+            "agent.sort" => {
+                let by = match Self::arg(a, "by") {
+                    Some("space") => "grouped",
+                    Some("priority") => "priority",
+                    other => return self.fail(format!("agent.sort by is \"space\" or \"priority\", not {other:?}")),
+                };
+                mods::set_shared("agents.sort".into(), json!(by));
             }
             "terminal.kill" => {
                 let t = Self::arg(a, "terminal").unwrap_or_default();
@@ -9988,15 +10003,27 @@ export default class extends View {
         run(cx, "machine.rename", json!({"machine":"lab","name":" Big  Lab "}));
         assert_eq!(asked(), [("machine.rename".into(), json!({"machine":"lab","new_name":"big-lab"}))]);
         assert_eq!((super::machines::label("big-lab"), super::machines::label("lab")), ("Big Lab".into(), "lab".into()));
+        assert!(run(cx, "machine.remove", json!({"machine":123,"confirmed":true}))["error"].as_str().unwrap().contains("name"), "never another one");
 
         // Disconnected, it stays known, also when an older listing comes in late.
         assert!(run(cx, "machine.disconnect", json!({"machine":"DevBox"})).get("error").is_none());
         assert_eq!(asked().iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), ["machine.list", "machine.rm"]);
-        let off = || super::machines::disconnected().map(|m| m["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let off = || super::machines::disconnected(|_| false).map(|m| m["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         for names in [&["devbox", "lab"][..], &["lab"]] {
             view.update_in(cx, |this, window, cx| { this.documents_updated(listed(names), Vec::new(), window, cx); });
             assert_eq!(off(), ["devbox"]);
         }
+        // Disconnected, its name is still taken, also for one herdr-core knows.
+        assert!(run(cx, "machine.rename", json!({"machine":"lab","name":"DevBox"}))["error"].as_str().unwrap().contains("already"));
+        assert!(run(cx, "machine.rename", json!({"machine":"devbox","name":"Bad/Host"}))["error"].as_str().unwrap().contains("32"));
+        // Its colors and what was open there go along with a new name, and back.
+        crate::mods::set_shared("space.colors".into(), json!({"devbox/s":"ansi5"}));
+        view.update_in(cx, |this, _, _| this.initial_view = Some(serde_json::from_value(json!({"active":"devbox/s","spaces":{"devbox/s":"devbox/t"},"tabs":{},"recent":[],"attention":{}})).unwrap()));
+        run(cx, "machine.rename", json!({"machine":"devbox","name":"Den"}));
+        assert_eq!((off(), crate::mods::shared("space.colors").unwrap()), (vec!["den".into()], json!({"den/s":"ansi5"})));
+        view.update_in(cx, |this, _, _| assert_eq!(serde_json::to_value(&this.initial_view).unwrap()["active"], "den/s"));
+        run(cx, "machine.rename", json!({"machine":"den","name":"DevBox"}));
+        assert_eq!(asked().len(), 0);
         run(cx, "machine.connect", json!({"machine":"devbox"}));
         assert_eq!(asked(), [("machine.add".into(), json!({"name":"devbox","target":"sam@devbox","session":null}))]);
         assert!(off().is_empty());
@@ -10046,6 +10073,8 @@ export default class extends View {
             assert_eq!(this.run_as("space.color", json!({"id":"s","color":"Blue"}), false, window, cx), json!({"ok":true}));
             assert_eq!(crate::mods::shared("space.colors").unwrap()["s"], "ansi4");
             assert!(this.run_as("space.color", json!({"color":"mud"}), false, window, cx).get("error").is_some());
+            this.run_as("agent.sort", json!({"by":"space"}), false, window, cx);
+            assert_eq!(crate::mods::shared("agents.sort").unwrap(), "grouped");
         });
     }
 

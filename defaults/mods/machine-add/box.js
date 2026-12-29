@@ -167,7 +167,7 @@ export class SetupBox {
   }
 
   header(t, w) {
-    const { target, login } = this.setup, name = login ? target : hostOf(target);
+    const { target, login, again } = this.setup, known = login ? target : again?.name, name = known ? machineLabel(known) : hostOf(target);
     const from = this.owner.addressOf(target);
     return h_flex().flex_none().w_full().min_h(40).px(14).py(6).gap(9).items_center().border_b(1).border_color(t.border)
       .child(svg(I("server")).size(15).flex_none().text_color(t.muted))

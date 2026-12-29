@@ -89,5 +89,6 @@
   "Disconnect a machine. Its terminals keep running there, and it stays in the sidebar until it is connected again.": "断开一台机器。它的终端在那里继续运行，它会留在侧边栏中，直到重新连接。",
   "Name a machine, upper case and spaces too (asks the person when no name). Commands and addresses use the name in small letters, with - for a space.": "为机器命名，可以使用大写字母和空格（没有名称时询问用户）。命令和地址使用小写的名称，并用 - 代替空格。",
   "Copy this computer's herdr-core to a machine. Its terminals keep running.": "把这台电脑的 herdr-core 复制到一台机器。它的终端会继续运行。",
-  "Forget a machine (asks first unless confirmed). Its terminals keep running there.": "忘记一台机器（除非已确认，否则先询问）。它的终端在那里继续运行。"
+  "Forget a machine (asks first unless confirmed). Its terminals keep running there.": "忘记一台机器（除非已确认，否则先询问）。它的终端在那里继续运行。",
+  "Order the agent lists: by \"space\", or by \"priority\" (those that need you first).": "设置智能体列表的顺序：按空间（\"space\"），或按优先级（\"priority\"，需要你的排在前面）。"
 }

@@ -6,6 +6,7 @@ import { iconButton, quietButton, ringed } from "./box.js";
 
 // herdr-core takes small letters and no spaces. Apollo keeps the name as it was typed, and shows that.
 export const cleanName = (text) => text.trim().toLowerCase().replace(/\s+/g, "-");
+const RULES = "Use up to 32 letters, digits, spaces, - _ or . and start with a letter or digit. Names like t7 are for terminals.";
 const typedName = (text) => text.trim().replace(/\s+/g, " ");
 
 export class RenameMachine {
@@ -27,9 +28,12 @@ export class RenameMachine {
     if (!this.ready) return;
     const name = cleanName(this.text), typed = typedName(this.text);
     if (typed === this.was) return this.done(cx);
+    // herdr-core does not know the disconnected ones, and would give their names away.
+    if (name !== this.name && machines().some((m) => m.name === name)) return this.refuse(`Another machine is already called ${name}.`, cx);
     // Only how it reads changes, or it is disconnected: herdr-core has nothing to say.
-    if (name === this.name || machines().some((m) => m.name === this.name && m.off)) {
-      if (name !== this.name && machines().some((m) => m.name === name)) return this.refuse(`Another machine is already called ${name}.`, cx);
+    const off = machines().some((m) => m.name === this.name && m.off);
+    if (off && (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(name) || /^t\d/.test(name))) return this.refuse(RULES, cx);
+    if (off || name === this.name) {
       run("machine.rename", { machine: this.name, name: typed });
       return this.done(cx);
     }
@@ -46,7 +50,7 @@ export class RenameMachine {
       let error;
       try { error = JSON.parse(r.stdout || r.stderr).error; } catch {}
       this.refuse(error?.kind === "name_taken" ? `Another machine is already called ${name}.`
-        : error?.message?.startsWith("bad name") ? "Use up to 32 letters, digits, - _ or . and start with a letter or digit. Names like t7 are for terminals."
+        : error?.message?.startsWith("bad name") ? RULES
         : error?.message || (r.stderr || r.stdout || "").trim() || "herdr-core didn't answer.", cx);
     });
   }

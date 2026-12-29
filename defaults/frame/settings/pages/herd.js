@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup } from "gpui-base";
 import { MONO } from "../ui.js";
-import { hc, exec, machineLabel, machines, run, updates, settings, shared, openOverlay, window } from "herdr";
+import { hc, exec, machineLabel, machines, run, updates, settings, setShared, shared, openOverlay, window } from "herdr";
 
 async function herdCommand(args) {
   const r = await hc(["--json", ...args]);
@@ -141,7 +141,11 @@ export const herdPage = {
           ? `Updated ${machineLabel(machine)}${payload?.version ? ` to hc ${payload.version}` : ""}; its terminals kept running.`
           : `Removed ${machineLabel(machine)}; its terminals keep running there.`;
         if (action === "update") this.machineResults[machine] = { message, ok: true };
-        else this.machineNotice = message;
+        else {
+          this.machineNotice = message;
+          const { [machine]: _, ...names } = shared("machines.names") ?? {};
+          setShared("machines.names", names);
+        }
       } catch (e) {
         this.machineResults[machine] = { message: String(e), ok: false };
       } finally {

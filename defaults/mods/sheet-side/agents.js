@@ -56,6 +56,9 @@ function labelsFor(list) {
   return labels;
 }
 
+// What a helper's row calls it: the name its pane was given, else its own.
+const called = k => panes().find(p => p.terminal === k.address)?.name || k.name || k.template || k.program?.name || k.address;
+
 // What a row calls its agent. A tab's number says less than the program.
 const nameOf = (a, { label, detail }) => detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
 
@@ -285,7 +288,7 @@ export class AgentList {
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
+      .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(called(k)))
       .child(mark(t, status, byPriority));
   }
 

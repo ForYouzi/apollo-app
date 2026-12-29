@@ -24,6 +24,7 @@ fn reply_timeout(cmd: &Value) -> Duration {
             // after up to 3s for the core's environment (Core::terminal_env).
             return Duration::from_secs(45);
         }
+        if action == "agent.interrupt" { return Duration::from_secs(75); }
         if action == "machine.update" { return Duration::from_secs(605); }
         // Dialing a machine takes as long as ssh takes to give up.
         if action.starts_with("machine.") { return Duration::from_secs(75); }
@@ -156,7 +157,10 @@ fn parse_args(rest: &[String]) -> Result<Value, String> {
             while let Some(flag) = it.next() {
                 let key = flag.strip_prefix("--").ok_or_else(|| format!("expected --<arg>, got {flag:?}"))?;
                 let value = it.next().ok_or_else(|| format!("--{key} needs a value"))?;
-                let v = serde_json::from_str::<Value>(value).ok().filter(|v| !v.is_string()).unwrap_or_else(|| Value::String(value.clone()));
+                let v = serde_json::from_str::<Value>(value).ok().filter(|v| !v.is_string())
+                    // A name stays one, also when it is made of digits.
+                    .filter(|v| !matches!(key, "machine" | "name") || v.is_null())
+                    .unwrap_or_else(|| Value::String(value.clone()));
                 out.insert(key.to_owned(), v);
             }
             Ok(Value::Object(out))

@@ -480,9 +480,34 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("helper", { terminal: "t2" })).toEqual(["Peek: terminal.peek", "Keep as a tab: terminal.keep", "Interrupt: agent.interrupt", "End: terminal.kill"]);
   machines = [{ name: null, connected: true }, { name: "devbox", connected: true, off: false }];
   expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
+  machines[1] = { name: "devbox", connected: false, off: false };
+  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
   machines[1] = { name: "devbox", connected: false, off: true };
   expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Remove: machine.remove"]);
   expect(menu("machine", { machine: null })).toEqual(["New space: space.new", "Add a machine: machine.add"]);
+});
+
+test("a right-click on an agent's card, its tile and a helper opens their menu, and a helper goes by the name it was given", async () => {
+  let handlers: Record<string, any> = {}, texts: string[] = [];
+  const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => {
+    if (key === "on_mouse_down") handlers[args[0]] = [...(handlers[args[0]] ?? []), args[1]];
+    if (key === "child" && typeof args[0] === "string") texts.push(args[0]);
+    return el;
+  } });
+  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "working", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it" };
+  const opened: any[] = [];
+  const h = await harness({
+    agents: () => [agent], terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", name: "tests", program: {} }],
+    panes: () => [{ terminal: "t2", tab: "b2", name: "Unit Tests" }], spaces: () => [], shared: () => null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null, markFill: () => "#fff",
+    openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+  });
+  for (const [folded, want] of [[false, [["agent", "t1"], ["helper", "t2"]]], [true, [["agent", "t1"]]]] as const) {
+    [handlers, texts, opened.length] = [{}, [], 0];
+    h.agents().rows({ blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, folded);
+    for (const open of handlers.right) open();
+    expect(opened.map((o) => [o.mod, o.props.tab, o.props.target.terminal])).toEqual(want.map(([tab, terminal]) => ["menu", tab, terminal]));
+    if (!folded) expect(texts).toContain("Unit Tests");
+  }
 });
 
 test("folded, an agent's tile shows a helper that needs you", async () => {

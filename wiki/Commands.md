@@ -410,6 +410,14 @@ Name an agent (default: the focused one; asks the person when no name; an empty 
 | `terminal` | no |
 | `name` | no |
 
+## `agent.sort`
+
+Order the agent lists: by "space", or by "priority" (those that need you first).
+
+| Argument | Required |
+|---|---|
+| `by` | yes |
+
 ## `agent.interrupt`
 
 Press an agent's stop key (default: the focused one).

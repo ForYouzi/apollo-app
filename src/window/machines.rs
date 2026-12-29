@@ -42,17 +42,27 @@ fn set_label(name: &str, typed: &str) {
     set_entry(NAMES, name, (typed != name).then(|| json!(typed)));
 }
 
-/// Disconnected machines, as `machines()` lists them.
-pub(super) fn disconnected() -> impl Iterator<Item = Value> {
-    entries(OFF).into_iter().map(|(name, how)| json!({
+/// Why herdr-core would refuse a name, or None. It says so itself, except while a machine is disconnected.
+fn refused(name: &str) -> Option<&'static str> {
+    let known = name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b));
+    let bytes = name.as_bytes();
+    let id = bytes.len() > 1 && bytes[0] == b't' && bytes[1].is_ascii_digit();
+    (!known || id || !(1..=32).contains(&bytes.len()) || !bytes[0].is_ascii_alphanumeric())
+        .then_some("use up to 32 letters, digits, spaces, - _ or . and start with a letter or digit; names like t7 are for terminals")
+}
+
+/// Disconnected machines, as `machines()` lists them, but for those `listed` has.
+pub(super) fn disconnected(listed: impl Fn(&str) -> bool) -> impl Iterator<Item = Value> {
+    entries(OFF).into_iter().filter(move |(name, _)| !listed(name)).map(|(name, how)| json!({
         "name": name, "layout": "unavailable", "connected": false, "since": how["since"], "off": true,
     }))
 }
 
 /// A machine that is listed again, by whatever way, is no longer disconnected. True when one was.
-pub(super) fn returned(leaving: &mut HashSet<String>, listed: impl Fn(&str) -> bool) -> bool {
-    leaving.retain(|name| listed(name));
-    let back: Vec<_> = entries(OFF).into_iter().map(|(name, _)| name).filter(|name| listed(name) && !leaving.contains(name)).collect();
+pub(super) fn returned(leaving: &mut HashMap<String, Instant>, listed: impl Fn(&str) -> bool) -> bool {
+    // Listings that were on their way are in within seconds. A later one that still has it is right.
+    leaving.retain(|name, left| listed(name) && left.elapsed() < Duration::from_secs(5));
+    let back: Vec<_> = entries(OFF).into_iter().map(|(name, _)| name).filter(|name| listed(name) && !leaving.contains_key(name)).collect();
     for name in &back { set_entry(OFF, name, None); }
     !back.is_empty()
 }
@@ -102,8 +112,8 @@ fn can_set_up(failure: &Failure) -> bool {
 
 impl AppWindow {
     /// The agent a command is about: the one it names, else the focused terminal.
-    pub(super) fn agent_arg(&self, args: &Value) -> Option<String> {
-        Self::owned(args, "terminal").or_else(|| self.model.address_of(&self.model.focused_pane()?))
+    pub(super) fn agent_arg(&self, args: &Value, window: &Window, cx: &App) -> Option<String> {
+        Self::owned(args, "terminal").or_else(|| self.focused_terminal(window, cx).map(|t| t.address.clone())).or_else(|| self.model.address_of(&self.model.focused_pane()?))
     }
 
     /// Where an agent's name is kept, and what it is now: its tab's while it is alone in a named
@@ -111,7 +121,7 @@ impl AppWindow {
     pub(super) fn agent_name(&self, terminal: &str) -> Option<(&'static str, String, String)> {
         let pane = self.model.pane_of(terminal)?;
         let tab = self.model.tab_of(&pane)?;
-        let agents = model::addresses(&tab.root).iter().filter(|a| self.model.agents.get(*a).is_some_and(|a| a.app.is_some())).count();
+        let agents = model::addresses(&tab.root).iter().filter(|a| self.model.status(a).is_some()).count();
         let title = tab.root.find(&pane)?.title.clone().unwrap_or_default();
         if agents < 2 && !tab.name.is_empty() { return Some(("tab.rename", tab.id.clone(), tab.name.clone())); }
         Some(("pane.rename", pane, title))
@@ -120,6 +130,7 @@ impl AppWindow {
     /// The machine a command is about, as herdr-core calls it.
     fn machine_arg(&self, args: &Value) -> Result<String, String> {
         let known: std::collections::BTreeSet<String> = self.documents.keys().filter(|name| !name.is_empty()).cloned().chain(entries(OFF).into_iter().map(|(name, _)| name)).collect();
+        if !args["machine"].is_null() && !args["machine"].is_string() { return Err("machine is a name, in quotes".into()); }
         if let Some(asked) = Self::arg(args, "machine").filter(|m| !m.trim().is_empty()) {
             return known.get(asked).or_else(|| known.get(&plain(asked))).cloned().ok_or_else(|| format!("no machine {asked:?}; known: {}", known.iter().cloned().collect::<Vec<_>>().join(", ")));
         }
@@ -183,11 +194,11 @@ impl AppWindow {
             }
             "machine.disconnect" => {
                 if off.is_some() { return json!({ "ok": true }); }
-                self.machines_leaving.insert(machine.clone());
                 self.machine_job(name, machine, reply, { let machine = target.clone(); move |core| disconnect(core, &machine) }, move |this, result, _, cx| {
-                    match result {
-                        Ok(how) => { set_entry(OFF, &target, Some(how.clone())); this.publish(cx); }
-                        Err(_) => { this.machines_leaving.remove(&target); }
+                    if let Ok(how) = result {
+                        this.machines_leaving.insert(target.clone(), Instant::now());
+                        set_entry(OFF, &target, Some(how.clone()));
+                        this.publish(cx);
                     }
                     None
                 }, window, cx);
@@ -199,10 +210,15 @@ impl AppWindow {
                 };
                 let new = plain(&typed);
                 if new.is_empty() { return json!({ "error": "machine.rename needs name" }); }
+                // herdr-core does not know the disconnected ones, and would give their names away.
+                if new != machine && (self.documents.contains_key(&new) || entries(OFF).contains_key(&new)) { return json!({ "error": format!("another machine is already called {new}") }); }
                 if new == machine {
                     set_label(&machine, &typed);
                 } else if let Some(how) = off {
-                    if self.documents.contains_key(&new) || entries(OFF).contains_key(&new) { return json!({ "error": format!("another machine is already called {new}") }); }
+                    if let Some(why) = refused(&new) { return json!({ "error": why }); }
+                    // What was open there, and its spaces' colors, are kept under its name.
+                    self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(&machine, &new));
+                    recolor(|name| (name == machine).then_some(new.as_str()));
                     set_entry(OFF, &machine, None);
                     set_entry(OFF, &new, Some(how));
                     set_entry(NAMES, &machine, None);
@@ -249,6 +265,13 @@ impl AppWindow {
         json!({ "ok": true })
     }
 
+    /// Presses an agent's stop key, and says whether the core could.
+    pub(super) fn agent_interrupt(&mut self, args: &Value, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
+        let Some(terminal) = self.agent_arg(args, window, cx).filter(|t| self.live.contains_key(t)) else { return json!({ "error": "no agent to interrupt" }) };
+        self.machine_job("agent.interrupt", terminal.clone(), reply, move |core| call(core, "terminal.interrupt", json!({ "terminal": terminal, "timeout": 1 })), |_, _, _, _| None, window, cx);
+        json!({ "ok": true })
+    }
+
     /// Does `work` off the UI thread, then `then` in the window. What went wrong is the answer to a
     /// script, and a notice for the person, unless `then` takes care of it.
     #[allow(clippy::too_many_arguments)]
@@ -272,7 +295,7 @@ impl AppWindow {
                         if reply.is_none() && !this.draining {
                             let what = match name.as_str() {
                                 "machine.connect" => "connect to", "machine.disconnect" => "disconnect", "machine.rename" => "rename",
-                                "machine.update" => "update herdr-core on", "machine.remove" => "remove", _ => "add",
+                                "machine.update" => "update herdr-core on", "machine.remove" => "remove", "agent.interrupt" => "interrupt", _ => "add",
                             };
                             this.error_notice(&format!("Couldn't {what} {}", label(&machine)), &failure.message, window, cx);
                         }

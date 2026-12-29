@@ -9,7 +9,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exists, readdir, readFile } from "fs/promises";
-import { agents, appHome, commands, focused, machineLabel, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, setShared, shared, window as win } from "herdr";
+import { agents, appHome, commands, focused, machineLabel, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "herdr";
 
 // The list keeps one height while you move: rows and group titles have fixed
 // heights, and the window shows as many as fit in LIST_H.
@@ -71,7 +71,7 @@ const HIDDEN = new Set([
   "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep",
   "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
   "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
-  "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek",
+  "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
   // One entry for each machine instead (`hereEntries`).
   "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove",
   "app.palette", "app.hide", "app.hide_others", "app.show_all", "app.theme", "app.settings",
@@ -202,9 +202,16 @@ function hereEntries() {
     const name = k.name || k.template || k.program?.name || k.address;
     add("Agent", `Peek at helper: ${name}`, "terminal.peek", { terminal: k.address }, "sub-agent");
     add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", { terminal: k.address }, "sub-agent");
+    add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", { terminal: k.address }, "sub-agent stop");
+    add("Agent", `End helper: ${name}`, "terminal.kill", { terminal: k.address }, "sub-agent kill close");
   }
   const grouped = shared("agents.sort") === "grouped";
-  add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agents.sort", { grouped: !grouped }, "order list");
+  add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
+  if (own) {
+    const program = own.labels?.["herdr.right-click"] === "program";
+    add("Pane", program ? "Use Apollo right-click menu" : "Send right-clicks to pane", "terminal.right_click", { terminal, to: program ? "menu" : "program" }, "mouse");
+  }
+  if (space?.machine) add("Space", "New space on this computer", "space.new", { machine: "" }, "workspace local");
   for (const { name: machine, connected, off } of machines()) {
     if (!machine) continue;
     const label = machineLabel(machine), words = `remote ssh server ${machine}`;
@@ -212,7 +219,7 @@ function hereEntries() {
     else add("Machine", `Connect ${label}`, "machine.connect", { machine }, words);
     if (!off) add("Machine", `Disconnect ${label}`, "machine.disconnect", { machine }, words);
     add("Machine", `Rename ${label}`, "machine.rename", { machine }, `${words} name`);
-    if (connected) add("Machine", `Update herdr-core on ${label}`, "machine.update", { machine }, words);
+    if (!off) add("Machine", `Update herdr-core on ${label}`, "machine.update", { machine }, words);
     add("Machine", `Remove ${label}`, "machine.remove", { machine }, `${words} forget delete`);
   }
   return list;
@@ -380,7 +387,6 @@ export default class Palette extends View {
     this.close();
     if (e.open) openOverlay(e.open);
     else if (e.steps) for (const [name, args] of e.steps) run(name, args);
-    else if (e.name === "agents.sort") setShared("agents.sort", e.args.grouped ? "grouped" : "priority");
     else if (e.name === "mod.clone" && !e.args.name) {
       openOverlay({ mod: "prompt", kind: "dialog", width: 380, props: {
         title: "Duplicate mod", hint: "Mod to copy; creates <name>-copy",

@@ -104,7 +104,7 @@ function items(p, git) {
       return [
         ...(m?.connected ? [["New space there", "space.new", { machine }]] : [["Connect", "machine.connect", { machine }]]),
         ["Rename", "machine.rename", { machine }],
-        ...(m?.connected ? [["Update herdr-core", "machine.update", { machine }]] : []),
+        ...(m && !m.off ? [["Update herdr-core", "machine.update", { machine }]] : []),
         ...(m?.off ? [] : [["Disconnect", "machine.disconnect", { machine }]]),
         ["Remove", "machine.remove", { machine }],
       ];

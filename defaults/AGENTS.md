@@ -849,7 +849,7 @@ The main ones:
   `machine.add` from a script only adds a machine that needs no sign-in and no install.
   A disconnected machine is not in `hc machine ls` (herdr-core can only forget one), but Apollo keeps
   how to reach it: it is in `machines()` with `off: true`, and its terminals keep running there.
-  Names may have upper case and spaces ("Dev Box"): that is what Apollo shows and
+  Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
   `machineLabel(name)` gives. Commands, addresses and `--on` take the name herdr-core has,
   in small letters with - for a space (`dev-box`).
 - Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?}` (argv: an
@@ -945,6 +945,7 @@ The main ones:
   `agent.rename {terminal?, name}` names an agent as the lists show it ("": its own title again):
   it renames the agent's pane, or its tab when it is alone in a tab that has a name.
   `agent.interrupt {terminal?}` presses its stop key. Both default to the focused terminal.
+  `agent.sort {by: "space" | "priority"}` orders the agent lists.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
   kept on the terminal as `herdr.pinned`, so every Apollo client shows it, and
   gone when the terminal ends; read it as `agents()` `pinned`). Copy, paste, paste-image and implicit

@@ -390,11 +390,14 @@ test("Rename opens on the name alone, and says why one is not taken", async () =
   type("Lisbon");
   view.save(cx);
   expect([calls.length - asked, ran.at(-1)]).toEqual([0, ["machine.rename", { machine: "lisbon", name: "Lisbon" }]]);
-  // Disconnected, herdr-core does not know it: a name that is taken is refused here.
-  off = true;
+  // A name that is taken is refused here: herdr-core does not know the disconnected ones.
   type("lab");
   view.save(cx);
+  off = true;
   expect([view.problem, ran.length]).toEqual(["Another machine is already called lab.", 1]);
+  type("Bad/Host");
+  view.save(cx);
+  expect([view.problem!.startsWith("Use up to 32"), ran.length]).toEqual([true, 1]);
   type("Porto");
   view.save(cx);
   expect([calls.length - asked, ran.at(-1)]).toEqual([0, ["machine.rename", { machine: "lisbon", name: "Porto" }]]);
