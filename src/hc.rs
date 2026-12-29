@@ -554,7 +554,15 @@ impl Core {
     /// What a terminal adds to the environment of the core it starts on. Takes up to 3 s:
     /// ask once per launch, not per try (control.rs waits for all of it).
     pub fn terminal_env(&self, on: Option<&str>) -> Value {
-        let mut env = json!({"TERM": "xterm-256color", "COLORTERM": "truecolor", "TERM_PROGRAM": "herdr"});
+        // The core tells programs this name, also when they ask the terminal itself (XTVERSION). They
+        // don't know Apollo, so it is the name of a terminal that can do the same: images, marked
+        // links, the kitty keyboard. Not `ghostty`: there, Claude Code opens links on a plain click.
+        let mut env = json!({
+            "TERM": "xterm-256color",
+            "COLORTERM": "truecolor",
+            "TERM_PROGRAM": "kitty",
+            "TERM_PROGRAM_VERSION": concat!("apollo ", env!("CARGO_PKG_VERSION")),
+        });
         for name in self.inherited_multiplexer(on) {
             env[*name] = "".into();
         }
@@ -939,6 +947,8 @@ mod tests {
             let sent: Vec<Value> = rx.try_iter().collect();
             assert_eq!(sent.iter().map(|r| (&r["method"], &r["params"]["on"])).collect::<Vec<_>>(),
                 [(&json!("machine.exec"), &json!("box")), (&json!("terminal.run"), &json!("box"))]);
+            // The core would turn `herdr` into `ghostty`, where Claude Code opens links on a plain click.
+            assert_eq!(sent[1]["params"]["env"]["TERM_PROGRAM"], "kitty");
             for name in ["TMUX", "TMUX_PANE", "STY"] {
                 let expected = emptied.contains(&name).then(|| json!(""));
                 assert_eq!(sent[1]["params"]["env"].get(name), expected.as_ref(), "{name} after {reply:?}");
