@@ -420,9 +420,9 @@ export const lookPage = {
       ].map(scaleRow),
       fontRow("ui_font", null, "Interface font", s.ui_font_family, DEFAULT_UI_FONT),
       ...[
-        ["ui_text_normal", "Normal text", 0.7, 1.5, 0.05, "Names, buttons and what you type. Small and big text follow it.", "normal"],
-        ["ui_text_small", "Small text", 0.7, 1.5, 0.05, "Labels, hints and status, as a share of normal text.", "small"],
-        ["ui_text_big", "Big text", 0.7, 1.5, 0.05, "Titles, as a share of normal text.", "big"],
+        ["ui_text_normal", "Normal text", 0.7, 1.5, 0.05, "Names of spaces, agents, tabs and files, menus, buttons, the command palette and what you type.", "normal"],
+        ["ui_text_small", "Small text", 0.7, 1.5, 0.05, "Section headings, folders and branches, agent status, counts, keys, hints, messages and link previews.", "small"],
+        ["ui_text_big", "Big text", 0.7, 1.5, 0.05, "Titles of pages and dialogs, such as Settings, Add a machine and Keybinds.", "big"],
       ].map(scaleRow),
     ];
     return v_flex()
@@ -436,6 +436,6 @@ export const lookPage = {
         this.row(t, "Dark", null, this.themePicker(t, false)),
         this.row(t, "Light", null, this.themePicker(t, true)),
       ], "For the layout you're in: each layout keeps its own light and dark theme."))
-      .child(this.group(t, "Size and fonts", typography));
+      .child(this.group(t, "Size and fonts", typography, "Small and big text are shares of normal text: change that one and all three follow."));
   },
 };

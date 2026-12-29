@@ -9,9 +9,9 @@ Apollo 自己的文字（面板、菜单、对话框、链接预览）使用界�
 
 | 设置 | `settings.json` 中的名称 | 默认值 | 用于 |
 | --- | --- | --- | --- |
-| Normal text | `ui_text_normal` | 100% | 名称、按钮和你输入的内容 |
-| Small text | `ui_text_small` | 正常文字的 100% | 标签、提示和状态 |
-| Big text | `ui_text_big` | 正常文字的 100% | 标题 |
+| Normal text | `ui_text_normal` | 100% | 空间、智能体、标签页和文件的名称、菜单、按钮、命令面板和你输入的内容 |
+| Small text | `ui_text_small` | 正常文字的 100% | 分区标题、文件夹和分支、智能体状态、数量、按键、提示、消息和链接预览 |
+| Big text | `ui_text_big` | 正常文字的 100% | 页面和对话框的标题，例如 Settings、Add a machine 和 Keybinds |
 
 小字和大字跟随正常文字：把正常文字调大，三种都会变大。在 `settings.json` 中，90% 写作 `0.9`。
 
