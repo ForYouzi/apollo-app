@@ -10,7 +10,7 @@ Apollo draws its own text (panels, menus, dialogs, link previews) in the interfa
 | Setting | In `settings.json` | Default | Used for |
 | --- | --- | --- | --- |
 | Normal text | `ui_text_normal` | 100% | Names, buttons and what you type |
-| Small text | `ui_text_small` | 90% of normal | Labels, hints and status |
+| Small text | `ui_text_small` | 100% of normal | Labels, hints and status |
 | Big text | `ui_text_big` | 100% of normal | Titles |
 
 Small and big text follow normal text: make it bigger and all three grow. In `settings.json`, write 90% as `0.9`.

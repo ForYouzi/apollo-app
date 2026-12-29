@@ -474,8 +474,8 @@ export function sendFeedback(body: import("gpui-kit").HostValue, images?: string
 /** What the app runs with: the shown layout's look (theme name, fonts, sizes, terminal
  *  padding and opacity, terminal_line_height, terminal_cell_width and terminal_scroll_speed) with the
  *  person's zoom and sounds. terminal_line_height and terminal_cell_width: number, default 1, clamped
- *  to 0.8..2; terminal_scroll_speed: number, default 1, clamped to 0.1..5. ui_text_normal
- *  (default 1), ui_text_small (0.9) and ui_text_big (1): number, clamped to 0.7..1.5: the sizes
+ *  to 0.8..2; terminal_scroll_speed: number, default 1, clamped to 0.1..5. ui_text_normal,
+ *  ui_text_small and ui_text_big: number, default 1, clamped to 0.7..1.5: the sizes
  *  of `text_size("normal" | "small" | "big")`; small and big are shares of normal. Layout values override
  *  settings.json.
  *  On Windows, `wsl` is the active WSL distribution name when

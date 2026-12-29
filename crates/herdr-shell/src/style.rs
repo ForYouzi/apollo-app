@@ -705,10 +705,10 @@ mod tests {
             apply_param("text_size", &[arg], StyleRefinement::default()).unwrap().text.font_size
         };
         let named = |name: &str| size(Bridged::Str(name.into()));
-        assert_eq!(["small", "normal", "big"].map(named), [11.7, 13., 13.].map(|v| Some(px(v).into())));
+        assert_eq!(["small", "normal", "big"].map(named), [13., 13., 13.].map(|v| Some(px(v).into())));
         crate::value::set_text_sizes([10., 14., 20.]);
         let now = ["small", "normal", "big"].map(named);
-        crate::value::set_text_sizes([11.7, 13., 13.]);
+        crate::value::set_text_sizes([13., 13., 13.]);
         assert_eq!(now, [10., 14., 20.].map(|v| Some(px(v).into())));
         assert_eq!(size(Bridged::Number(12.)), Some(px(12.).into()));
         assert_eq!(size(Bridged::Str("12px".into())), Some(px(12.).into()));

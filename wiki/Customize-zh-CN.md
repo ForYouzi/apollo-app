@@ -10,7 +10,7 @@ Apollo 自己的文字（面板、菜单、对话框、链接预览）使用界�
 | 设置 | `settings.json` 中的名称 | 默认值 | 用于 |
 | --- | --- | --- | --- |
 | Normal text | `ui_text_normal` | 100% | 名称、按钮和你输入的内容 |
-| Small text | `ui_text_small` | 正常文字的 90% | 标签、提示和状态 |
+| Small text | `ui_text_small` | 正常文字的 100% | 标签、提示和状态 |
 | Big text | `ui_text_big` | 正常文字的 100% | 标题 |
 
 小字和大字跟随正常文字：把正常文字调大，三种都会变大。在 `settings.json` 中，90% 写作 `0.9`。

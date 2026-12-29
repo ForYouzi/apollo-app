@@ -571,9 +571,9 @@ impl Default for Person {
             terminal_cell_width: 1.0,
             terminal_scroll_speed: 1.0,
             ui_font: None,
-            ui_text_small: Text::SMALL,
+            ui_text_small: 1.0,
             ui_text_normal: 1.0,
-            ui_text_big: Text::BIG,
+            ui_text_big: 1.0,
             telemetry: true,
             clipboard_write: true,
             copy_on_select: true,
@@ -692,9 +692,9 @@ impl Default for Settings {
             terminal_scroll_speed: 1.0,
             ui_font_family: "Geist".into(),
             ui_font_size: Text::DESIGNED,
-            ui_text_small: Text::SMALL,
+            ui_text_small: 1.0,
             ui_text_normal: 1.0,
-            ui_text_big: Text::BIG,
+            ui_text_big: 1.0,
             zoom: 1.0,
             theme: DEFAULT_DARK.into(),
             theme_light: DEFAULT_LIGHT.into(),
@@ -1117,9 +1117,6 @@ pub enum Text {
 impl Text {
     /// Normal text, in px.
     const DESIGNED: f32 = 13.0;
-    /// Small and big text, as shares of normal, unless the person sets them.
-    const SMALL: f32 = 0.9;
-    const BIG: f32 = 1.0;
 
     /// Of the designed size: small and big follow normal.
     fn scale(self, s: &Settings) -> f32 {
@@ -1370,7 +1367,7 @@ mod tests {
         let default: Person = serde_json::from_str("{}").unwrap();
         let none = crate::layout::Look::default();
         let sizes = |s: &Settings| (s.ui_text_small, s.ui_text_normal, s.ui_text_big, s.ui_font_size);
-        assert_eq!(sizes(&Settings::compose(&default, &none, true)), (0.9, 1.0, 1.0, 13.0));
+        assert_eq!(sizes(&Settings::compose(&default, &none, true)), (1.0, 1.0, 1.0, 13.0));
         let person: Person = serde_json::from_str(r#"{"ui_text_small":1.1,"ui_text_normal":1.2,"ui_text_big":9}"#).unwrap();
         let person: Person = serde_json::from_value(serde_json::to_value(&person).unwrap()).unwrap();
         assert_eq!(sizes(&Settings::compose(&person, &none, true)), (1.1, 1.2, 1.5, 13.0 * 1.2));
