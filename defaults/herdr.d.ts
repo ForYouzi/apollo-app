@@ -74,7 +74,7 @@ export function playSound(sound: string): null;
  * A rename without a name is asked for;
  * "" gives the space or tab Apollo's automatic name again. The main ones:
  * Spaces: space.new {name?, folder?, tab?, argv?, task?, machine?, focus?}, space.close {id?}, space.rename {id?, name},
- *   space.move {id, index}, space.select {index | id}, space.next, space.prev.
+ *   space.color {id?, color}, space.move {id, index}, space.select {index | id}, space.next, space.prev.
  * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
  *   tab.close {id?}, tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
@@ -100,7 +100,8 @@ export function playSound(sound: string): null;
  *   terminal.select_all {terminal?} (whole screen and scrollback, or only the alternate screen; Cmd+A on macOS).
  *   terminal.right_click {to: "program" | "menu", terminal?} (right-clicks to a program that takes the mouse; Shift: the menu).
  *   terminal.scroll {lines | pages | to: "top" | "bottom", terminal?} (Apollo's view of the history: negative goes up; pages may be fractional).
- * Agents: agent.next, agent.prev, agent.select {index} (1 = first), agent.focus {terminal} (sub-agents too).
+ * Machines: machine.add {target?}, machine.connect | disconnect | update {machine?}, machine.rename {machine?, name}, machine.remove {machine?}.
+ * Agents: agent.rename {terminal?, name}, agent.interrupt {terminal?}, agent.next, agent.prev, agent.select {index} (1 = first), agent.focus {terminal} (sub-agents too).
  * Layout (the shown layout's nodes by id): layout.toggle|show|hide {id}, layout.resize {id, px | weight},
  *   layout.select {stack, child}, layout.set {layout} (personal trees; shipped layouts: click/look fields only), layout.switch {name?} (no name: the next one).
  *   layout.clone {name, as?} duplicates and switches; mod.clone {name, as?} duplicates a mod.
@@ -169,8 +170,13 @@ export interface SpaceInfo {
 /** Machines' layout documents on this connection. Null names this computer.
  * Loading ends after the first read, including failures; unavailable includes offline cores.
  * `connected` false: what is known of it is from before. `since`: when it connected or, while it is
- * not connected, when that ended (Unix ms), null when unknown. */
-export function machines(): { name: string | null; layout: "loading" | "ready" | "unavailable"; connected: boolean; since: number | null }[];
+ * not connected, when that ended (Unix ms), null when unknown. `off`: the person disconnected it
+ * (machine.disconnect); nothing else is known of it until machine.connect. */
+export function machines(): { name: string | null; layout: "loading" | "ready" | "unavailable"; connected: boolean; since: number | null; off: boolean }[];
+
+/** What to call a machine for people: its name as it was typed ("DevBox"). Commands, addresses and
+ *  `on` take the name itself ("devbox"). Live. */
+export function machineLabel(name: string): string;
 
 /** Spaces in order. Mods re-render when they change. */
 export function spaces(): SpaceInfo[];

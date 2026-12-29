@@ -205,7 +205,9 @@ the terminal surface, with Files beside the panes when open.
 is known (`machines()`), the stack `sidebar-body` shows `sidebar-machines` instead of
 `sidebar-lists`: a box per machine with its own spaces and agents. While a machine is away
 (`connected` false in `machines()`) its box is dimmed, agents there say what they were doing
-(`Was working`) and for how long it has been away, and a note over its terminals says so. `sheet-pane` puts the machine and the space before a remote
+(`Was working`) and for how long it has been away, and a note over its terminals says so. One the
+person disconnected keeps its box, with a Connect button. Right-clicking a space, an agent, a helper or a
+machine opens its menu; the command palette has the same actions for what is shown and for every machine. `sheet-pane` puts the machine and the space before a remote
 pane's name.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
 per space. The tab in front has a line under it in the theme's `accent`; a spinner marks a tab where an agent
@@ -837,8 +839,19 @@ The main ones:
   the focused terminal's folder when that terminal is on the same machine,
   else in that machine's home),
   `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": Apollo's name again),
+  `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
+- Other machines: `machine.add {target?}`, `machine.connect {machine?}`, `machine.disconnect {machine?}`,
+  `machine.rename {machine?, name}`, `machine.update {machine?}` (copies this computer's
+  herdr-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown
+  space's, else to the only one there is. Scripts get the result or the error, and no dialog:
+  `machine.add` from a script only adds a machine that needs no sign-in and no install.
+  A disconnected machine is not in `hc machine ls` (herdr-core can only forget one), but Apollo keeps
+  how to reach it: it is in `machines()` with `off: true`, and its terminals keep running there.
+  Names may have upper case and spaces ("Dev Box"): that is what Apollo shows and
+  `machineLabel(name)` gives. Commands, addresses and `--on` take the name herdr-core has,
+  in small letters with - for a space (`dev-box`).
 - Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?}` (argv: an
   agent to run, task: its first message). Agents run in your interactive
   shell (including fish), which stays open after the agent exits. A terminal
@@ -929,6 +942,9 @@ The main ones:
   so output doesn't move an existing position unless history is pruned or reflowed.
   Selection endpoints are inclusive: start is the anchor, end is the moving end, even when reversed.
   Selection is null when absent or when no terminal view is attached.
+  `agent.rename {terminal?, name}` names an agent as the lists show it ("": its own title again):
+  it renames the agent's pane, or its tab when it is alone in a tab that has a name.
+  `agent.interrupt {terminal?}` presses its stop key. Both default to the focused terminal.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
   kept on the terminal as `herdr.pinned`, so every Apollo client shows it, and
   gone when the terminal ends; read it as `agents()` `pinned`). Copy, paste, paste-image and implicit

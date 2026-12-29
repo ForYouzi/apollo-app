@@ -120,6 +120,7 @@ mod look {
             let calls = calls.clone();
             module = module.function(name, move |a| { calls.borrow_mut().push(json!([name, from_host(a.value(0)?), a.get(1).map(from_host)])); Ok(if name == "openOverlay" { "o1".into() } else { HostValue::Null }) });
         }
+        module = module.function("machineLabel", |a| Ok(a.string(0)?.into())).function("machines", |_| Ok(HostValue::Array(vec![])));
         let (exec, hc, send) = (fake.clone(), fake.clone(), fake.clone());
         module
             .async_function("exec", move |a| Ok(std::future::ready(Ok(output(&exec, a.string(0)?, &strings(a.value(1)?))))))
@@ -302,10 +303,11 @@ mod look {
             let (mut panel, _, calls) = open(Fake { added: true, ..Fake::default() }, light, (560., 420.), json!({"rename":"lisbon","target":"sam@lisbon","overlay":"add","from":"settings"}));
             panel.picture(if light { "rename-light" } else { "rename" });
             panel.keys("D e v space b o x");
-            assert!(panel.tree().contains("Saved as dev-box."), "typing replaces the old name: {}", panel.tree());
+            assert!(panel.tree().contains("Commands use dev-box."), "typing replaces the old name: {}", panel.tree());
             panel.picture(if light { "rename-typed-light" } else { "rename-typed" });
             panel.keys("enter");
             panel.settle(4);
+            assert_eq!(calls.borrow_mut().remove(0), json!(["setShared", "machines.names", {"dev-box":"Dev box"}]), "shown as it was typed");
             assert_eq!(calls.borrow()[0][0], "closeOverlay");
             assert_eq!(calls.borrow()[1], json!(["run", "app.settings", {"section":"machines"}]), "back to the list of machines");
         }

@@ -17,6 +17,8 @@ On Windows, neither comes back while herdr-core runs as administrator. Claude Co
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab or a pane's header to rename it. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
+The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has Apollo's actions by name, so you can keep your hands on the keyboard. It also has what the right-click menus of spaces, agents and machines do. Most of these are [commands](Commands) too: run one with `herdr-app do`, or bind a key to it in `keys.json`.
+
 In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar shows spaces and agents as cards. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. The spaces list is as tall as its spaces, from a quarter to half of the sidebar and up to four spaces. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
@@ -37,7 +39,9 @@ The **+** button beside the tabs starts an agent. Choose which agents it lists i
 
 Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
 
-Click an agent to see it. A worker without a pane opens in **peek**, over your tab. Keep it as a tab if you want it beside your other work.
+Right-click an agent to rename it, pin it to the top, interrupt it, split its pane or close it. An agent you name keeps that name; choose **Use its own title** to go back.
+
+Click an agent to see it. A worker without a pane opens in **peek**, over your tab. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
 
@@ -133,7 +137,7 @@ Linux and Windows keep Ctrl+A for the shell; bind `terminal.select_all` in `keys
 
 ## Other machines
 
-Add an SSH machine from **Settings → Machines** or the sidebar's Add machine action.
+Add an SSH machine from **Settings → Machines**, the sidebar's Add a machine action or the command palette.
 Pick a host from your SSH config or type how SSH reaches it, such as `sam@lisbon` or `ssh -p 2222 sam@lisbon`.
 
 Apollo then connects and says what it needs:
@@ -144,7 +148,14 @@ Apollo then connects and says what it needs:
 - **Another question.** Click **Answer in the terminal** and answer it there.
 
 When SSH wants you to sign in again later, click **Sign in** beside the machine.
-A machine is called after its host. To change that, click **Rename** beside it in **Settings → Machines**. Its terminals keep running, and commands use the new name from then on.
+
+Right-click a machine in the sidebar to manage it. The command palette and **Settings → Machines** have the same actions:
+
+- **Rename.** A machine is called after its host. Give it any name, such as `Dev Box`. Apollo shows it as you typed it; commands and addresses use it in small letters, with `-` for a space: `dev-box`. Its terminals keep running.
+- **Disconnect.** Apollo lets go of the machine. Its terminals and agents keep running there, and its box stays in the sidebar. Click **Connect** to get everything back. Until then `hc` on this computer does not know the machine either.
+- **Update herdr-core.** Copies this computer's herdr-core to the machine. Its terminals keep running.
+- **Remove.** Apollo forgets the machine. Its terminals keep running there.
+
 On Windows without WSL, Apollo cannot ask for a password or trust a new machine. The box says what to do instead.
 
 Spaces on that machine run their terminals there, not on your computer.

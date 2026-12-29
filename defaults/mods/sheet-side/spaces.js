@@ -5,8 +5,8 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { age, awayOf, badge, bar, foldedBar, here, mark, tint, CARD, GAP } from "./agents.js";
-import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
+import { age, awayOf, badge, bar, foldedBar, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
+import { spaces, machines, machineLabel, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -496,21 +496,25 @@ export class SpaceList {
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
       // The window's own connection has the last word: hc's list is from its last look.
-      const on = ms.find(k => k.name === m)?.connected, away = awayOf(m), connected = !m || (on ?? machine?.state === "connected");
+      const known = ms.find(k => k.name === m), off = Boolean(known?.off), title = m ? machineLabel(m) : "This computer";
+      const on = known?.connected, away = awayOf(m), connected = !m || (on ?? machine?.state === "connected");
       // The window knows at once that a line is lost; hc's own word for it comes with the next look.
-      const word = connected ? "connected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
+      const word = connected ? "connected" : off ? "disconnected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
         ? away.since ? `away ${age(Date.now() - away.since)}` : "away" : (machine?.state ?? "asleep").replace(/_/g, " ");
       const rebuilt = trying(repair) || (!connected && (this.rebuilt(machine) || Boolean(repair)));
       const login = !connected && machine?.state === "needs_login";
       const signIn = () => openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: m } });
+      const connect = () => run("machine.connect", { machine: m });
       const folded = this.folded.has(m), status = box && folded ? box.status(m) : null;
       const dot = away ? t.blocked : connected ? t[status] ?? t.ansi2 : t.dim;
       const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(8).gap(7).items_center().text_size(11).text_color(t.dim)
-        .when(collapsed, el => el.justify_center().rounded(7).tooltip(login ? `${m} needs a login. Click to sign in.` : m ? `${m} · ${word}` : "This computer"))
+      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7).text_size(11).text_color(t.dim)
+        .when(collapsed, el => el.justify_center().tooltip(login ? `${title} needs a login. Click to sign in.` : off ? `${title} · ${word}. Click to connect.` : m ? `${title} · ${word}` : title))
+        .on_mouse_down("right", () => openMenu("machine", { machine: m }))
         .cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
           if (collapsed && login) { signIn(); return; }
+          if (collapsed && off) { connect(); return; }
           this.setFold(m, !folded);
           cx.notify();
         })
@@ -519,10 +523,10 @@ export class SpaceList {
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { tab: "ssh" } }); }).child("⚠")))
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon)
           .when(Boolean(m) || Boolean(status), el => el.child(div().absolute().right(-3).bottom(-2).size(6).rounded(3).bg(dot)))))
-        .when(!collapsed, el => el.child(icon).child(div().flex_1().min_w(0).truncate().when(Boolean(box) && !away, el => el.text_color(t.foreground)).child(m ?? "This computer"))
+        .when(!collapsed, el => el.child(icon).child(div().flex_1().min_w(0).truncate().when(Boolean(box) && !away, el => el.text_color(t.foreground)).child(title))
           .when(Boolean(status) && !away, el => el.child(mark(t, status, true)))
           .when(Boolean(machine?.shadows_network), el => el.child(div().px(4).rounded(3).bg(t.raised).child("SSH")))
-          .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().when(Boolean(away), el => el.text_color(t.blocked)).child(word)))
+          .when(!connected && !rebuilt && !login && !off, el => el.child(div().flex_none().when(Boolean(away), el => el.text_color(t.blocked)).child(word)))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().child(repair?.error ? box ? "failed ·" : repair.error : "rebuilt ·"))
             .child(div().id(`machine-connect-${m}`).text_color(repair?.error ? t.blocked : t.muted)
@@ -546,16 +550,16 @@ export class SpaceList {
         before += why.length;
         return box ? this.frame(t, [head, ...why], away ?? repair) : [head];
       }
-      const guidance = !collapsed && login ? [h_flex().h(34).pl(8).pr(5).pb(4).gap(8).items_center().flex_none()
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.blocked).child("Needs a login"))
-        .child(div().id(`machine-login-${m}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
+      const guidance = !collapsed && (login || off) ? [h_flex().h(34).pl(8).pr(5).pb(4).gap(8).items_center().flex_none()
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(off ? t.dim : t.blocked).child(off ? "Disconnected" : "Needs a login"))
+        .child(div().id(`machine-${off ? "connect" : "login"}-${m}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
           .bg(t.raised).text_size(11.5).font_medium().text_color(t.foreground).cursor_pointer().role("button").hover(s => s.bg(t.hover))
-          .on_click((_e, cx) => { cx.stop_propagation(); signIn(); }).child("Sign in"))] : [];
+          .on_click((_e, cx) => { cx.stop_propagation(); off ? connect() : signIn(); }).child(off ? "Connect" : "Sign in"))] : [];
       if (box) {
         const cards = mine.map(r => draw(r, Boolean(away))), helpers = folded ? [] : box.agents(m);
         // Opened while it is away: its core has the spaces, so there is nothing to show yet.
         const unknown = Boolean(away) && !mine.length && !guidance.length;
-        const inside = folded ? guidance : [...(collapsed || unknown ? [] : [box.spaces(m, connected)]), ...guidance,
+        const inside = folded ? guidance : [...(collapsed || unknown || off ? [] : [box.spaces(m, connected)]), ...guidance,
           ...(mine.length ? cards : unknown && !collapsed ? [div().px(8).pb(5).flex_none().text_size(11.5).line_height("16px").text_color(t.dim).child("Its spaces show here once it is back.")]
             : loading(m) ? [loadingRow(m)] : collapsed || !connected ? [] : [empty]),
           ...(helpers.length ? [div().h(1).mx(collapsed ? 6 : 8).mt(collapsed ? 3 : 2).flex_none().bg(t.border), ...helpers] : [])];
@@ -564,8 +568,8 @@ export class SpaceList {
         before += all.length;
         return this.frame(t, all, away, collapsed);
       }
-      const items = [head, ...guidance, ...(folded ? [] : mine.length ? mine.map(r => draw(r, Boolean(away))) : loading(m) ? [loadingRow(m)] : collapsed ? [] : [empty])];
-      this.tall += 28 + (folded ? -mine.length * one : mine.length ? 0 : 28) + (guidance.length ? 34 : 0);
+      const items = [head, ...guidance, ...(folded ? [] : mine.length ? mine.map(r => draw(r, Boolean(away))) : loading(m) ? [loadingRow(m)] : collapsed || off ? [] : [empty])];
+      this.tall += 28 + (folded ? -mine.length * one : mine.length || off ? 0 : 28) + (guidance.length ? 34 : 0);
       const first = folded ? -1 : mine.findIndex(r => r.w.active);
       if (first >= 0) this.activeAt = before + 1 + guidance.length + first;
       before += items.length;

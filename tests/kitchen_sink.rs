@@ -317,6 +317,11 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         });
     }
     {
+        let labels = state.clone();
+        module = module.function("machineLabel", move |a| {
+            labels.borrow_mut().called.insert("machineLabel".into());
+            Ok(a.string(0)?.into())
+        });
         let state = state.clone();
         module = module.function("shared", move |a| {
             state.borrow_mut().called.insert("shared".into());

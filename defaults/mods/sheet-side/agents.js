@@ -1,6 +1,6 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, machines, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { agents, terminals, panes, focused, spaces, machines, machineLabel, hc, openOverlay, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
 import { markFill } from "./spaces.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -12,9 +12,11 @@ export const machineOf = a => a.address.includes("/") ? a.address.split("/")[0] 
 // A machine that can't be reached: { since } (null: unknown). What is known of it is from before then.
 export function awayOf(m) {
   const host = m ? machines().find(k => k.name === m) : null;
-  return host && !host.connected ? { since: host.since ?? null } : null;
+  return host && !host.connected && !host.off ? { since: host.since ?? null } : null;
 }
 const agoOf = away => away?.since ? `${age(Date.now() - away.since)} ago` : null;
+// The right-click menu of an agent, a helper or a machine.
+export const openMenu = (tab, target) => openOverlay({ mod: "menu", kind: "popup", width: 216, height: 320, props: { tab, target } });
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
 
 // Keep the same title rules as the shipped Agents list.
@@ -234,19 +236,20 @@ export class AgentList {
     const pic = appIcon(a.program, 18, t);
     const word = away ? was[a.status] : sections[a.status], ink = away || a.status === "idle" ? t.dim : t[a.status];
     // Under a space's own heading, its name would only repeat.
-    const where = [byPriority || a.pinned ? a.space_name : null, boxed ? null : machine, duration].filter(Boolean).join(" · ");
+    const where = [byPriority || a.pinned ? a.space_name : null, boxed || !machine ? null : machineLabel(machine), duration].filter(Boolean).join(" · ");
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     return h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
       .bg(a.focused ? here(t) : t.raised)
       .when(!a.focused, el => el.hover(s => s.bg(t.hover))).cursor_pointer()
       .child(bar(spaceColor(t, a), Boolean(a.focused)))
-      .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
+      .tooltip([a.space_name, detail, machine && machineLabel(machine)].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
+      .on_mouse_down("right", () => openMenu("agent", { terminal: a.address }))
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().when(away, icon => icon.opacity(0.4)).child(pic)
         .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
       .child(v_flex().flex_1().min_w(0)
@@ -277,6 +280,7 @@ export class AgentList {
     return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
+      .on_mouse_down("right", () => openMenu("helper", { terminal: k.address }))
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
@@ -355,6 +359,7 @@ export class AgentList {
         .child(h_flex().id(`agent-${a.address}`).relative().size(34).rounded(9).items_center().justify_center().cursor_pointer()
           .bg(a.focused ? here(t) : tint(spaceColor(t, a), "38") ?? t.raised).hover(s => s.bg(t.hover))
           .tooltip([name, a.space_name, away ? was[a.status] : sections[state], agoOf(away)].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
+          .on_mouse_down("right", () => openMenu("agent", { terminal: a.address }))
           .child(div().when(Boolean(away) || (state === "idle" && !a.focused), el => el.opacity(away ? 0.4 : 0.55))
             .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))
           .children([away ? null : badge(t, state)].filter(Boolean)));

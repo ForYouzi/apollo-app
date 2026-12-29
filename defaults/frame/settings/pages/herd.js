@@ -1,7 +1,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup } from "gpui-base";
 import { MONO } from "../ui.js";
-import { hc, exec, run, updates, settings, shared, openOverlay, window } from "herdr";
+import { hc, exec, machineLabel, machines, run, updates, settings, shared, openOverlay, window } from "herdr";
 
 async function herdCommand(args) {
   const r = await hc(["--json", ...args]);
@@ -138,8 +138,8 @@ export const herdPage = {
         try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
         const message = action === "update"
-          ? `Updated ${machine}${payload?.version ? ` to hc ${payload.version}` : ""}; its terminals kept running.`
-          : `Removed ${machine}; its terminals keep running there.`;
+          ? `Updated ${machineLabel(machine)}${payload?.version ? ` to hc ${payload.version}` : ""}; its terminals kept running.`
+          : `Removed ${machineLabel(machine)}; its terminals keep running there.`;
         if (action === "update") this.machineResults[machine] = { message, ok: true };
         else this.machineNotice = message;
       } catch (e) {
@@ -193,6 +193,7 @@ export const herdPage = {
       }
       if (this.olderCore(m.version, localVersion)) controls.child(this.button(t, `st-m-update-${m.name}`, "Update", (_e, cx) => this.machineAction(m.name, "update", cx)));
       controls.child(this.button(t, `st-m-rename-${m.name}`, "Rename", () => this.openMachineAdd("ssh", undefined, { rename: m.name, target: m.target })));
+      if (!shadow) controls.child(this.button(t, `st-m-off-${m.name}`, "Disconnect", () => run("machine.disconnect", { machine: m.name })));
       if (!shadow && edit?.action !== "rm") controls.child(this.button(t, `st-m-rm-${m.name}`, "Remove", (_e, cx) => {
         this.machineEdit = { machine: m.name, action: "rm" };
         cx.notify();
@@ -203,7 +204,7 @@ export const herdPage = {
         .child(this.iconBox(t, "server"))
         .child(v_flex().flex_grow(1).flex_basis(130).min_w(0).gap(3)
           .child(h_flex().gap(6).items_center()
-            .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(m.name))
+            .child(div().text_size(13.5).font_medium().text_color(t.foreground).child(machineLabel(m.name)))
             .child(this.pill(t, "SSH")))
           .child(div().text_size(12).line_height("17px").text_color(t.muted).child(`${m.target ?? ""}${shadow ? " · Also in your herd" : ""} · ${state} · ${m.version ? `hc ${m.version}` : "hc version unknown"}`)))
         .when(m.keeps_running_after_logout === false, el => el.child(div().id(`st-m-logout-${m.name}`)
@@ -215,13 +216,21 @@ export const herdPage = {
     if (edit && !busy) {
       const cancelEdit = (_e, cx) => { this.machineEdit = null; this.handle.focus(); cx.notify(); };
       row.child(this.confirmStrip(t, `st-m-rm-${m.name}-strip`,
-        `Remove ${m.name}? Its terminals keep running there.`, cancelEdit,
+        `Remove ${machineLabel(m.name)}? Its terminals keep running there.`, cancelEdit,
         (_e, cx) => this.machineAction(m.name, "rm", cx)));
     }
     if (result) row.child(div().text_size(12.5).text_color(result.ok ? t.ansi2 : t.danger).child(result.message));
     const error = this.herdErrors?.["ssh:" + m.name];
     if (error) row.child(this.notice(t, error));
     return row;
+  },
+
+  // A machine the person disconnected: herdr-core does not list it, Apollo keeps how to reach it.
+  offRow(t, { name }) {
+    return this.row(t, machineLabel(name), "Disconnected. Its terminals keep running there.", h_flex().flex_none().gap(6).items_center()
+      .child(this.button(t, `st-m-on-${name}`, "Connect", () => run("machine.connect", { machine: name }), "primary"))
+      .child(this.button(t, `st-m-rename-${name}`, "Rename", () => run("machine.rename", { machine: name })))
+      .child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger")));
   },
 
   selectWsl(value, cx) {
@@ -529,11 +538,13 @@ export const herdPage = {
         this.row(t, "This computer", localAbout, localControl).id("st-local-machine"),
         ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
         ...remote.map(m => this.machineRow(t, m, version)),
+        ...machines().filter(m => m.off).map(m => this.offRow(t, m)),
       ];
-      const needsFooter = !this.machineList || remote.length === 0 || this.machineError || this.machineNotice;
+      const none = this.machineList && remote.length === 0 && !machines().some(m => m.off);
+      const needsFooter = !this.machineList || none || this.machineError || this.machineNotice;
       const plainFooter = v_flex().w_full().min_h(52).px(16).py(12).gap(8).justify_center()
         .when(this.machineList === null && !this.machineError, (el) => el.child(h_flex().gap(8).items_center().child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size(12).text_color(t.muted).child("Reading machines…"))))
-        .when(this.machineList && remote.length === 0, (el) => el.child(div().text_size(12).text_color(t.muted).child("No other machines yet.")))
+        .when(none, (el) => el.child(div().text_size(12).text_color(t.muted).child("No other machines yet.")))
         .when(Boolean(this.machineError), (el) => el.child(div().text_size(12).text_color(t.danger).child(this.machineError)))
         .when(Boolean(this.machineNotice), (el) => el.child(div().text_size(12).text_color(t.ansi2).child(this.machineNotice)));
       return this.group(t, "Machines", needsFooter ? [...plainRows, plainFooter] : plainRows);
@@ -560,14 +571,16 @@ export const herdPage = {
       ...members.filter(m => !m.is_self && m.inbound !== "nobody" && !m.blocked && !hidden.has(m.key)
         && !ssh.some(s => s.shadows_network === m.name)).map(m => this.memberRow(t, m, remote)),
       ...ssh.map(m => this.machineRow(t, m, version)),
+      ...machines().filter(m => m.off).map(m => this.offRow(t, m)),
     ];
+    const none = this.machineList && remote.length === 0 && !machines().some(m => m.off);
     const showFooter = (this.machineList === null && !this.machineError)
-      || (this.machineList && remote.length === 0)
+      || none
       || Boolean(this.machineError)
       || Boolean(this.machineNotice);
     const footer = showFooter ? [v_flex().w_full().min_h(44).px(16).py(10).gap(6).justify_center()
       .when(this.machineList === null && !this.machineError, (el) => el.child(h_flex().gap(8).items_center().child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size(12).text_color(t.muted).child("Reading machines…"))))
-      .when(this.machineList && remote.length === 0, (el) => el.child(div().text_size(12).text_color(t.muted).child("No other machines yet.")))
+      .when(none, (el) => el.child(div().text_size(12).text_color(t.muted).child("No other machines yet.")))
       .when(Boolean(this.machineError), (el) => el.child(div().text_size(12).text_color(t.danger).child(this.machineError)))
       .when(Boolean(this.machineNotice), (el) => el.child(div().text_size(12).text_color(t.ansi2).child(this.machineNotice)))] : [];
     const devices = members.filter(m => !m.is_self && m.inbound === "nobody");

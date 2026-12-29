@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
-import { spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, hc, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "herdr";
+import { machineLabel, spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, hc, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "herdr";
 
 const I = (name) => `frame/welcome/${name}.svg`;
 const W = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -350,7 +350,7 @@ export default class Welcome extends View {
       .border_b(1)
       .border_color(t.border)
       .child(svg(W(icon)).size(15).text_color(t.muted))
-      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(name))
+      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(machineLabel(name)))
       .child(div().text_size(12).text_color(login ? t.blocked : t.dim).child(note))
       .when(login, el => el.child(div().id(`w-login-${name}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
         .bg(t.raised).text_size(12).font_medium().text_color(t.foreground).cursor_pointer().role("button").hover((s) => s.bg(t.hover))

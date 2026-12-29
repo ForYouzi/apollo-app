@@ -2,7 +2,7 @@
 // its header, one question or one choice at a time below.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Button, Input, InputState, Scrollbar, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, openOverlay, run } from "herdr";
+import { closeOverlay, exec, machineLabel, openOverlay, run } from "herdr";
 import { hostOf, shortened } from "./questions.js";
 
 const I = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -85,8 +85,9 @@ export class SetupBox {
   }
 
   get words() {
-    const { step, target, login } = this.setup;
-    const name = step.at === "ready" ? step.name : login ? target : hostOf(target);
+    const { step, target, login, again } = this.setup;
+    const known = step.at === "ready" ? step.name : login ? target : again?.name;
+    const name = known ? machineLabel(known) : hostOf(target);
     // A quick install needs no look behind it; one that takes long may.
     const slow = Date.now() - (this.setup.began ?? Date.now()) > 15000;
     return words({ ...step, login, slow }, shortened(name), this.version, name);

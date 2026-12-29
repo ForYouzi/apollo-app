@@ -13,6 +13,7 @@ mock.module("herdr", () => ({
   exec: async (cmd: string, args: string[]) => { calls.push([cmd, args]); return answers(cmd, args); },
   sendText: async (terminal: string, text: string) => { sent.push([terminal, text]); typing(text); return null; },
   run: (name: string, args: unknown) => { ran.push([name, args]); return null; },
+  machineLabel: (name: string) => app.labels?.[name] ?? name,
   terminals: () => live, settings: () => ({ wsl: app.wsl }), window: () => ({ platform: app.platform }),
 }));
 // Installs in progress are remembered by the module: every test gets its own.
@@ -520,6 +521,19 @@ test("an address goes to herdr-core as one argument after --, whatever it is", a
     expect(calls[0][1]).toEqual(["machine", "add", "--json", "--", target]);
     expect(Bun.spawnSync(["sh", "-c", `printf %s ${shellArg(target)}`]).stdout.toString()).toBe(target);
   }
+});
+
+test("a machine that was disconnected comes back under its name and session, also when it needs an install", async () => {
+  const again = { name: "devbox", session: "work" };
+  await started("sam@lisbon", { again }).setup.start();
+  expect(calls[0][1]).toEqual(["machine", "add", "--json", "--name", "devbox", "--session", "work", "--", "sam@lisbon"]);
+  app.labels = { devbox: "DevBox" };
+  add = () => fails("hc_missing", "hc is not installed");
+  const { setup } = started("sam@lisbon", { again });
+  await setup.start();
+  expect([setup.step.at, setup.x]).toEqual(["missing", "DevBox"]);
+  await setup.install();
+  expect(calls.findLast(([, a]) => a[0] === "run")![1].slice(-10)).toEqual(["machine", "add", "--install", "--json", "--name", "devbox", "--session", "work", "--", "sam@lisbon"]);
 });
 
 test("what people paste is read as an address", () => {

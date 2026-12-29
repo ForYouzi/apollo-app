@@ -9,7 +9,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exists, readdir, readFile } from "fs/promises";
-import { appHome, commands, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "herdr";
+import { agents, appHome, commands, focused, machineLabel, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, setShared, shared, window as win } from "herdr";
 
 // The list keeps one height while you move: rows and group titles have fixed
 // heights, and the window shows as many as fit in LIST_H.
@@ -19,7 +19,7 @@ const SHOWN = 10;
 const ROW_H = 32;
 const HEAD_H = 26;
 const LIST_H = SHOWN * ROW_H;
-const GROUPS = ["Recent", "Tab", "Pane", "Space", "Layout", "Terminal", "Agent", "Window", "Mod", "App"];
+const GROUPS = ["Recent", "Tab", "Pane", "Space", "Agent", "Machine", "Layout", "Terminal", "Window", "Mod", "App"];
 
 // The palette's names for commands: [command, args, group, title, keywords].
 const NAMED = [
@@ -47,8 +47,11 @@ const NAMED = [
   ["terminal.open", {}, "Terminal", "New terminal", "shell"],
   ["terminal.copy", {}, "Terminal", "Copy", "clipboard"],
   ["terminal.paste", {}, "Terminal", "Paste", "clipboard"],
+  ["agent.rename", {}, "Agent", "Rename agent", "name title"],
+  ["agent.interrupt", {}, "Agent", "Interrupt agent", "stop cancel"],
   ["agent.next", {}, "Agent", "Next agent", ""],
   ["agent.prev", {}, "Agent", "Previous agent", ""],
+  ["machine.add", {}, "Machine", "Add a machine", "remote ssh server connect devbox"],
   ["window.minimize", {}, "Window", "Minimize window", ""],
   ["window.maximize", {}, "Window", "Maximize window", "restore"],
   ["window.close", {}, "Window", "Close window", "quit"],
@@ -68,7 +71,9 @@ const HIDDEN = new Set([
   "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep",
   "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
   "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
-  "tab.settle", "tab.unsettle",
+  "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek",
+  // One entry for each machine instead (`hereEntries`).
+  "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove",
   "app.palette", "app.hide", "app.hide_others", "app.show_all", "app.theme", "app.settings",
 ]);
 
@@ -157,6 +162,62 @@ function projectEntries(projects) {
   });
 }
 
+const COLORS = ["cyan", "yellow", "blue", "magenta", "green", "red"];
+
+// What the right-click menus do, for what is shown now and for each machine: the keyboard is enough.
+// `open` opens a dialog instead of running a command.
+function hereEntries() {
+  const list = [];
+  const add = (group, title, name, args, words = "", open) => list.push({ name, args, group, title, words, open });
+  // The parts of this layout that can be hidden, and the pages beside the terminals.
+  const walk = (node, up = []) => [{ node, up }, ...(node?.children ?? []).flatMap((c) => walk(c, [...up, node]))];
+  for (const { node, up } of walk(layout())) {
+    const stack = up.at(-1), page = node?.content?.mod;
+    if (node?.id === "sidebar") add("Window", node.hidden ? "Show sidebar" : "Hide sidebar", "layout.toggle", { id: "sidebar" }, "toggle");
+    if (!stack?.id || stack.type !== "stack" || !["files", "changes"].includes(page)) continue;
+    const beside = stack.children.find((c) => c.content?.tab), holder = up.at(-2);
+    const on = stack.active === node.id && !holder?.hidden, name = page[0].toUpperCase() + page.slice(1);
+    const steps = !on ? [["layout.select", { stack: stack.id, child: node.id }], ...(holder?.hidden ? [["layout.show", { id: holder.id }]] : []), ...(page === "changes" ? [["changes.open", {}]] : [])]
+      : beside ? [["layout.select", { stack: stack.id, child: beside.id }]] : [["layout.hide", { id: holder?.id }]];
+    list.push({ name: `page.${page}`, args: {}, group: "Window", title: `${on ? "Close" : "Open"} ${name}`, words: page === "files" ? "folder tree panel" : "git diff review panel", steps });
+  }
+  const all = spaces(), at = all.findIndex((s) => s.active), space = all[at];
+  if (space) {
+    const mine = (s) => s && (s.machine ?? null) === (space.machine ?? null);
+    if (mine(all[at - 1])) add("Space", "Move space up", "space.move", { id: space.id, index: at }, "order");
+    if (mine(all[at + 1])) add("Space", "Move space down", "space.move", { id: space.id, index: at + 2 }, "order");
+    if (space.named) add("Space", "Use folder name for space", "space.rename", { id: space.id, name: "" }, "automatic");
+    for (const color of COLORS) add("Space", `Space color: ${color}`, "space.color", { id: space.id, color });
+    for (const action of ["new", "open", "remove"]) add("Space", `${action[0].toUpperCase()}${action.slice(1)} worktree…`, `worktree.${action}`, { space: space.id }, "git branch checkout",
+      { mod: "worktree", kind: "dialog", ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: { space: space.id, action } });
+  }
+  const here = focused(), terminal = here?.terminal, live = terminals(), own = live.find((k) => k.address === terminal);
+  const agent = agents().find((a) => a.address === terminal);
+  if (agent) add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
+  const parent = own?.parent && live.find((k) => k.address === own.parent);
+  if (parent) add("Agent", `Send back to ${parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  const shown = new Set(panes().map((p) => p.terminal));
+  for (const k of live) {
+    if (!k.parent || k.state !== "live" || shown.has(k.address)) continue;
+    const name = k.name || k.template || k.program?.name || k.address;
+    add("Agent", `Peek at helper: ${name}`, "terminal.peek", { terminal: k.address }, "sub-agent");
+    add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", { terminal: k.address }, "sub-agent");
+  }
+  const grouped = shared("agents.sort") === "grouped";
+  add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agents.sort", { grouped: !grouped }, "order list");
+  for (const { name: machine, connected, off } of machines()) {
+    if (!machine) continue;
+    const label = machineLabel(machine), words = `remote ssh server ${machine}`;
+    if (connected) add("Machine", `New space on ${label}`, "space.new", { machine }, words);
+    else add("Machine", `Connect ${label}`, "machine.connect", { machine }, words);
+    if (!off) add("Machine", `Disconnect ${label}`, "machine.disconnect", { machine }, words);
+    add("Machine", `Rename ${label}`, "machine.rename", { machine }, `${words} name`);
+    if (connected) add("Machine", `Update herdr-core on ${label}`, "machine.update", { machine }, words);
+    add("Machine", `Remove ${label}`, "machine.remove", { machine }, `${words} forget delete`);
+  }
+  return list;
+}
+
 function entries(mods = []) {
   const known = new Map(commands().map((c) => [c.name, c]));
   const mac = win()?.platform === "macos";
@@ -175,6 +236,7 @@ function entries(mods = []) {
     if (Boolean(light) === dark) continue;
     list.push({ name: "app.theme", args: { name }, group: "App", title: `Theme: ${name.replace(/-/g, " ")}`, words: "colors look" });
   }
+  list.push({ name: "app.settings", args: { section: "machines" }, group: "Machine", title: "Manage machines", words: "settings remote ssh" }, ...hereEntries());
   // Anything new in the app shows up too, until it gets a better name here.
   const named = new Set(NAMED.map(([n]) => n));
   for (const c of known.values()) {
@@ -316,7 +378,10 @@ export default class Palette extends View {
     this.recent = [e.id, ...this.recent.filter((r) => r !== e.id)].slice(0, 20);
     localStorage.setItem("recent", JSON.stringify(this.recent));
     this.close();
-    if (e.name === "mod.clone" && !e.args.name) {
+    if (e.open) openOverlay(e.open);
+    else if (e.steps) for (const [name, args] of e.steps) run(name, args);
+    else if (e.name === "agents.sort") setShared("agents.sort", e.args.grouped ? "grouped" : "priority");
+    else if (e.name === "mod.clone" && !e.args.name) {
       openOverlay({ mod: "prompt", kind: "dialog", width: 380, props: {
         title: "Duplicate mod", hint: "Mod to copy; creates <name>-copy",
         command: { name: "mod.clone", args: {} },

@@ -1,7 +1,7 @@
 // Add a device to your herd or connect a machine over SSH.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { hc, exec, home, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "herdr";
+import { hc, exec, home, machineLabel, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "herdr";
 import { HerdAdd } from "./herd.js";
 import { SetupBox, iconButton, quietButton } from "./box.js";
 import { address, shellArg } from "./questions.js";
@@ -138,11 +138,13 @@ export default class MachineAdd extends View {
     this.opened = {};
     this.handle = cx.focus_handle();
     if (options?.rename) {
-      this.rename = new RenameMachine(options.rename, options.target, (cx) => this.dismiss(cx));
+      this.rename = new RenameMachine(options.rename, options.target ?? null, (cx) => this.dismiss(cx));
       return;
     }
     this.handle.focus();
     if (options?.login) this.open(options.login, true, cx);
+    else if (options?.connect) this.open(options.connect.target, false, cx, options.connect);
+    else if (options?.address) this.add(options.address, cx);
     else if (this.tab === "herd") this.herd = new HerdAdd(this, options, cx);
     else cx.timer.after(150, () => { if (this.tab === "ssh" && !this.box) this.input.focus(); });
     cx.spawn(async (cx) => {
@@ -191,8 +193,8 @@ export default class MachineAdd extends View {
   }
 
   // Shows one machine's setup in the list's place, and keeps it going.
-  open(target, login, cx) {
-    const setup = new Setup(target, { login, changed: () => { this.changed = true; this.box?.arrived(); } });
+  open(target, login, cx, again = null) {
+    const setup = new Setup(target, { login, again, changed: () => { this.changed = true; this.box?.arrived(); } });
     this.box = new SetupBox(setup, this, cx);
     this.box.arrived();
     let look = 0;
@@ -258,10 +260,10 @@ export default class MachineAdd extends View {
     const command = `sudo loginctl enable-linger -- ${shellArg(m.logout_linger_user ?? "<user>")}`;
     return v_flex().id(`ma-logout-${m.name}`).mx(10).mb(8).p(12).gap(8).rounded(10)
       .bg(t.blocked + "14").border_1().border_color(t.blocked + "40")
-      .child(div().text_size(12.8).font_semibold().text_color(t.foreground).child(`Agents on ${m.name} stop when you disconnect`))
+      .child(div().text_size(12.8).font_semibold().text_color(t.foreground).child(`Agents on ${machineLabel(m.name)} stop when you disconnect`))
       .child(div().text_size(12.5).line_height("18px").text_color(t.muted)
         .child("The server ends your programs when your last login closes, for example when your laptop sleeps."))
-      .child(div().text_size(12.5).text_color(t.muted).child(`Run this on ${m.name} once:`))
+      .child(div().text_size(12.5).text_color(t.muted).child(`Run this on ${machineLabel(m.name)} once:`))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).text_size(12).text_color(t.foreground).child(command))
         .child(quietButton(t, `ma-logout-copy-${m.name}`, this.copiedCommand === command ? "Copied" : "Copy", t.canvas,
@@ -279,7 +281,7 @@ export default class MachineAdd extends View {
       .bg(t.blocked + "14")
       .border_1()
       .border_color(t.blocked + "40")
-      .child(div().text_size(12.8).font_semibold().text_color(t.foreground).child(`${mac.name} is a Mac: allow its folders once`))
+      .child(div().text_size(12.8).font_semibold().text_color(t.foreground).child(`${machineLabel(mac.name)} is a Mac: allow its folders once`))
       .child(
         div()
           .text_size(12.5)
@@ -293,7 +295,7 @@ export default class MachineAdd extends View {
           .gap(8)
           .items_center()
           .child(
-            quietButton(t, `ma-mac-${target}`, `Open the setting on ${mac.name}`, t.canvas, (_e, cx) => {
+            quietButton(t, `ma-mac-${target}`, `Open the setting on ${machineLabel(mac.name)}`, t.canvas, (_e, cx) => {
               exec("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"], { on: mac.name }).catch(() => null);
               this.opened[target] = true;
               cx.notify();
@@ -415,7 +417,7 @@ export default class MachineAdd extends View {
           ),
       )
       .when(this.added.length > 0, el => el.child(v_flex().id("ma-added").max_h(280).min_h(0).overflow_y_scroll()
-        .children(this.added.map(m => this.row(t, m.target, m.name, m.target)))))
+        .children(this.added.map(m => this.row(t, m.target, machineLabel(m.name), m.target)))))
       .child(div().pt(14).pb(6).text_size(11.5).font_medium().text_color(t.dim).child("Or type how ssh reaches it"))
       .child(
         h_flex()

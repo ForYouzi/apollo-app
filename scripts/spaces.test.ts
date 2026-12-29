@@ -26,7 +26,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
     if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
     return element;
   } });
-  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", `${source}; return Spaces;`)(
+  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "machineLabel", `${source}; return Spaces;`)(
     class {},
     async (args: string[]) => {
       calls.push(args);
@@ -41,7 +41,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
       moves.push(args);
     },
     ...Array(4).fill(() => element), () => null, () => availability, execGit, () => ({ active: true }), watch,
-    ScrollHandle, theme, () => env.layout, () => {},
+    ScrollHandle, theme, () => env.layout, () => {}, (name: string) => name.toUpperCase(),
   );
   const view = new Spaces();
   view.reconnecting = {};
@@ -512,6 +512,15 @@ test("a folded machine's active space has no row to reveal", () => {
   h.view.folded = new Set(["cloud"]);
   h.view.render();
   expect(h.view.scroll.calls).toEqual([]);
+});
+
+test("a disconnected machine stays in the list under the name it was given, with a way back", () => {
+  const h = withHandle(scrollHarness(spaceList(["a"], "a")));
+  h.view.render();
+  expect(h.labels).not.toContain("Disconnected");
+  h.availability.push({ name: "cloud", layout: "unavailable", off: true } as any);
+  h.view.render();
+  for (const text of ["CLOUD", "Disconnected", "Connect"]) expect(h.labels).toContain(text);
 });
 
 test("the narrow rail reveals the same child", () => {

@@ -464,6 +464,27 @@ test("every agent has its space's color, as the space's card does, and only your
   expect(seen).toContainEqual(["bg", "#22222238"]);
 });
 
+test("the right-click menus of agents, helpers and machines offer what applies", async () => {
+  let agents: any[] = [], machines: any[] = [];
+  const items = await load("menu", "main.js", "items", {
+    View: class {}, agents: () => agents, machines: () => machines, panes: () => [], terminals: () => [{ address: "t1" }, { address: "t2", parent: "t1" }],
+    spaces: () => [{ tabs: [{ id: "b1", named: true }, { id: "b2" }] }],
+  });
+  const menu = (tab: string, target: any) => items({ tab, target }).map(([label, command]: string[]) => `${label}: ${command}`);
+  const agent = { address: "t1", pane: "p1", tab: "b1", status: "idle", pinned: false };
+  agents = [agent];
+  expect(menu("agent", { terminal: "t1" })).toEqual(["Rename: agent.rename", "Use its own title: agent.rename", "Pin to the top: terminal.pin", "Split right: pane.split", "Split down: pane.split", "Close: pane.close"]);
+  agents = [{ ...agent, tab: "b2", status: "working", pinned: true }];
+  expect(menu("agent", { terminal: "t1" })).toEqual(["Rename: agent.rename", "Unpin: terminal.pin", "Interrupt: agent.interrupt", "Split right: pane.split", "Split down: pane.split", "Close: pane.close"]);
+  expect(menu("agent", { terminal: "gone" })).toEqual([]);
+  expect(menu("helper", { terminal: "t2" })).toEqual(["Peek: terminal.peek", "Keep as a tab: terminal.keep", "Interrupt: agent.interrupt", "End: terminal.kill"]);
+  machines = [{ name: null, connected: true }, { name: "devbox", connected: true, off: false }];
+  expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
+  machines[1] = { name: "devbox", connected: false, off: true };
+  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Remove: machine.remove"]);
+  expect(menu("machine", { machine: null })).toEqual(["New space: space.new", "Add a machine: machine.add"]);
+});
+
 test("folded, an agent's tile shows a helper that needs you", async () => {
   const badges: string[] = [];
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "tooltip") badges.push(args[0]); return el; } });

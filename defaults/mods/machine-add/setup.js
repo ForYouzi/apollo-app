@@ -3,7 +3,7 @@
 // herdr-core says what is missing as JSON, but asks for passwords and trust only in a terminal.
 // So signing in and installing run it in a hidden one: this reads its screen, and sends what the
 // person answers over the app's own connection to the core.
-import { exec, run, sendText, settings, terminals, window } from "herdr";
+import { exec, machineLabel, run, sendText, settings, terminals, window } from "herdr";
 import { explain, hostOf, question, sameTarget, shortened, shown, sshCommand } from "./questions.js";
 
 const LABEL = "apollo.machine", BY_HAND = "apollo.by-hand";
@@ -42,13 +42,23 @@ const isByHand = (t) => Boolean(t?.labels?.[BY_HAND]);
 const isInstall = (t) => Boolean(t.argv?.includes("--install"));
 
 export class Setup {
-  // `login`: a machine added before, to sign in to again.
-  constructor(target, { login = false, changed }) {
-    Object.assign(this, { target, login, changed, terminal: null, step: { at: "connecting" } });
+  // `login`: a machine added before, to sign in to again. `again`: the name and the session of one
+  // that was disconnected.
+  constructor(target, { login = false, again = null, changed }) {
+    Object.assign(this, { target, login, again, changed, terminal: null, step: { at: "connecting" } });
+  }
+
+  // `machine add` with `options`, under the name it had.
+  adding(...options) {
+    const { name, session } = this.again ?? {};
+    return ["add", ...options, "--json", ...(name ? ["--name", name] : []), ...(session ? ["--session", session] : []), "--", this.target];
   }
 
   // What to call it in a sentence.
-  get x() { return shortened(this.login ? this.target : hostOf(this.target)); }
+  get x() {
+    const known = this.login ? this.target : this.again?.name;
+    return shortened(known ? machineLabel(known) : hostOf(this.target));
+  }
 
   to(step) {
     if (this.closed) return;
@@ -69,12 +79,12 @@ export class Setup {
     const left = this.running().find((t) => !isInstall(t));
     if (left) await this.end(left.address);
     if (this.login) return this.open(["login", "--json", "--", this.target]);
-    const { ok, value, error } = await hc(["machine", "add", "--json", "--", this.target]);
+    const { ok, value, error } = await hc(["machine", ...this.adding()]);
     if (this.closed) return;
     const text = String(error.message ?? ""), untrusted = text.includes("Host key verification failed");
     if (ok) this.to({ at: "ready", name: value.name });
     else if (error.kind === "hc_missing" || error.kind === "incompatible") this.to({ at: "missing", outdated: error.kind === "incompatible" });
-    else if (canAsk() && (untrusted || error.kind === "needs_login")) return this.open(["add", "--json", "--", this.target]);
+    else if (canAsk() && (untrusted || error.kind === "needs_login")) return this.open(this.adding());
     else if (untrusted) this.to({ at: "failed", during: "sign-in", title: `Can't tell if this is ${this.x}`,
       hint: "It is new to this computer, or its identity changed. Connect once in a terminal, and read what ssh says before you trust it:", command: sshCommand(this.target) });
     else if (error.kind === "needs_login") this.needsKey();
@@ -90,7 +100,7 @@ export class Setup {
     this.to({ at: "installing" });
     // Another dialog may start one while this one looks: nothing waits between this check and the start.
     do if (await this.resumes("install")) return; while (installs.has(plain(this.target)));
-    return this.open(["add", "--install", "--json", "--", this.target], true);
+    return this.open(this.adding("--install"), true);
   }
 
   // This machine's hidden terminals on this computer: other screens' are on theirs.

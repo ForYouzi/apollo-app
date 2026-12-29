@@ -24,6 +24,9 @@ fn reply_timeout(cmd: &Value) -> Duration {
             // after up to 3s for the core's environment (Core::terminal_env).
             return Duration::from_secs(45);
         }
+        if action == "machine.update" { return Duration::from_secs(605); }
+        // Dialing a machine takes as long as ssh takes to give up.
+        if action.starts_with("machine.") { return Duration::from_secs(75); }
     }
     Duration::from_secs(5)
 }

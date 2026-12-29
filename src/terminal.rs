@@ -2025,7 +2025,7 @@ fn link_preview(target: &LinkTarget, longest: usize) -> Option<String> {
     let goes = match &click.native {
         Some(links::Target::Url(url)) => url.clone(),
         Some(links::Target::File(path)) => path.display().to_string(),
-        Some(links::Target::Remote { machine, path, .. }) => format!("{machine}:{path}"),
+        Some(links::Target::Remote { machine, path, .. }) => format!("{}:{path}", crate::window::machines::label(machine)),
         None => {
             let link = &click.handlers.first()?.1;
             ["url", "path", "raw"].iter().find_map(|key| link[*key].as_str())?.to_owned()

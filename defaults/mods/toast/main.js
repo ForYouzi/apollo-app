@@ -4,7 +4,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { props, closeOverlay, openOverlay, run, theme } from "herdr";
+import { machineLabel, props, closeOverlay, openOverlay, run, theme } from "herdr";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
@@ -35,7 +35,7 @@ export default class Toast extends View {
         v_flex()
           .flex_1()
           .overflow_hidden()
-          .child(text(login ? `${login[1]} needs a login` : p.title ?? "").font_semibold().text_size(13).text_color(t.foreground))
+          .child(text(login ? `${machineLabel(login[1])} needs a login` : p.title ?? "").font_semibold().text_size(13).text_color(t.foreground))
           .when(!login && Boolean(p.body), (el) => el.child(text(p.body).text_size(12).text_color(t.muted)))
           .when(Boolean(login), (el) => el.child(text("SSH asks you to sign in again.").text_size(12).text_color(t.muted))),
       )

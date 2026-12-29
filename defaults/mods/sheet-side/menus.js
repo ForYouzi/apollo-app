@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, hc, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
+import { closeOverlay, exec, hc, keys, machineLabel, machines, openOverlay, panes, props, run, shared, spaces, window } from "herdr";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
@@ -99,10 +99,11 @@ export class SidebarMenu {
     }
     return [
       ...[...next].map(([name, space]) => ({
-        label: name ?? "This computer", icon: name ? "server" : "monitor", checked: name === active,
+        label: name ? machineLabel(name) : "This computer", icon: name ? "server" : "monitor", checked: name === active,
         action: () => {
           close();
-          if (space) run("space.select", { id: space.id });
+          if (machines().some(m => m.name === name && m.off)) run("machine.connect", { machine: name });
+          else if (space) run("space.select", { id: space.id });
           else run("space.new", { machine: name ?? "" });
         },
       })),
@@ -113,7 +114,7 @@ export class SidebarMenu {
         } },
         { label: "Your herd settings", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
       ] : [
-        { label: "Add a machine", icon: "plus", separated: true, action: () => { close(); run("mod.open", { name: "machine-add" }); } },
+        { label: "Add a machine", icon: "plus", separated: true, action: () => { close(); run("machine.add"); } },
         { label: "Manage machines", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
       ]),
     ];
@@ -154,7 +155,7 @@ export class SidebarMenu {
 
   chooseColor(token) {
     const id = this.options.space;
-    if (spaces().some(s => s.id === id)) setShared("space.colors", { ...(shared("space.colors") ?? {}), [id]: token });
+    if (spaces().some(s => s.id === id)) run("space.color", { id, color: token });
     closeOverlay(props().overlay);
   }
 

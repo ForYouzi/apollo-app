@@ -349,10 +349,12 @@ test("Escape from the Settings hand-off cancels the invite and returns to Your h
 
 test("Rename opens on the name alone, and says why one is not taken", async () => {
   const calls: string[][] = [], events: Record<string, (e: any, cx: any) => void> = {};
-  let typed = "lisbon", answer: any = { code: 0, stdout: "{}" }, focused = 0, closed = 0;
+  let typed = "lisbon", answer: any = { code: 0, stdout: "{}" }, focused = 0, closed = 0, names: any = {}, off = false;
+  const ran: unknown[] = [];
   const src = (await readFile(new URL("../defaults/mods/machine-add/rename.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
   const inputs = { InputState: { new: () => ({ on(e: string, fn: any) { events[e] = fn; }, value: () => typed, set_selected_range() {}, focus() { focused++; } }) },
-    hc: async (args: string[]) => { calls.push(args); return answer; } };
+    hc: async (args: string[]) => { calls.push(args); return answer; }, machineLabel: (name: string) => names[name] ?? name,
+    machines: () => [{ name: "lisbon", off }, { name: "lab" }], shared: () => names, setShared: (_key: string, value: any) => { names = value; }, run: (...args: unknown[]) => ran.push(args) };
   const RenameMachine = new Function(...Object.keys(inputs), `${src}; return RenameMachine;`)(...Object.values(inputs));
   const tasks: Promise<unknown>[] = [], cx: any = { notify() {}, spawn(fn: any) { tasks.push(fn(cx)); } };
   const view = new RenameMachine("lisbon", "sam@lisbon", () => closed++);
@@ -378,5 +380,22 @@ test("Rename opens on the name alone, and says why one is not taken", async () =
   view.save(cx);
   await Promise.all(tasks);
   expect(calls.at(-1)).toEqual(["machine", "rename", "--json", "--", "lisbon", "devbox"]);
-  expect(closed).toBe(2);
+  expect([closed, names]).toEqual([2, {}]);
+  // Upper case stays, here: herdr-core gets small letters.
+  type("Dev Box");
+  view.save(cx);
+  await Promise.all(tasks);
+  expect([calls.at(-1)!.at(-1), names]).toEqual(["dev-box", { "dev-box": "Dev Box" }]);
+  const asked = calls.length;
+  type("Lisbon");
+  view.save(cx);
+  expect([calls.length - asked, ran.at(-1)]).toEqual([0, ["machine.rename", { machine: "lisbon", name: "Lisbon" }]]);
+  // Disconnected, herdr-core does not know it: a name that is taken is refused here.
+  off = true;
+  type("lab");
+  view.save(cx);
+  expect([view.problem, ran.length]).toEqual(["Another machine is already called lab.", 1]);
+  type("Porto");
+  view.save(cx);
+  expect([calls.length - asked, ran.at(-1)]).toEqual([0, ["machine.rename", { machine: "lisbon", name: "Porto" }]]);
 });
