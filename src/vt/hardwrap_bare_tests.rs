@@ -103,11 +103,15 @@ fn a_url_through_the_edge_joins_on_the_full_screen_view_only() {
         assert_eq!([at(&vt, 0, 12), at(&vt, 3, 12)], [None, None], "{start}");
     }
     // A host cut in two opens from neither row, at the start of a row or not.
-    for rows in [["https://exampl", "e.com/a"], ["go https://exa", "mple.com/a"]] {
+    for rows in [["https://exampl", "e.com/a"], ["HTTPS://exampl", "e.com/a"], ["go https://exa", "mple.com/a"]] {
         let mut vt = Vt::new(14, 8);
         vt.write(format!("{ALT}{}", rows.join("\r\n")).as_bytes());
         assert_eq!([at(&vt, 0, 6), at(&vt, 1, 2)], [None, None], "{rows:?}");
     }
+    // The terminal wrapped it itself: that is known, wherever it fell.
+    let mut vt = Vt::new(14, 8);
+    vt.write(format!("{ALT}https://example.com/a").as_bytes());
+    assert_eq!([at(&vt, 0, 6), at(&vt, 1, 2)], [Some("https://example.com/a".into()), Some("https://example.com/a".into())]);
 }
 
 #[test]

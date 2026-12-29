@@ -454,9 +454,11 @@ fn flush(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
         if found.len() < 2 || !holds(&found, y, x) {
             continue;
         }
-        // A host cut in two could be anyone's, as in `host_cut`.
-        let first: String = found[0].1.iter().map(|c| c.ch).collect();
-        let cut = ["https://", "http://"].iter().any(|s| joined[url.clone()].starts_with(s) && !first.get(s.len()..).is_some_and(|host| host.contains(['/', '?', '#'])));
+        // A host cut in two could be anyone's, as in `host_cut`. Only where the program broke the row:
+        // a wrap the terminal recorded is no guess.
+        let mut head = String::new();
+        let broken = found[..found.len() - 1].iter().any(|(y, cells)| { head.extend(cells.iter().map(|c| c.ch)); !vt.wraps(*y) });
+        let cut = broken && ["https://", "http://"].iter().any(|s| head.get(..s.len()).is_some_and(|t| t.eq_ignore_ascii_case(s)) && !head[s.len()..].contains(['/', '?', '#']));
         if cut || (down && url.end == joined.len()) || joined[url.clone()].matches("://").count() > 1 {
             return Joined::Unproven;
         }
