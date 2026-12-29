@@ -3635,7 +3635,7 @@ impl Render for TerminalView {
             let (over, under) = (top - margin, window_size.height - bottom - margin);
             let widest = (window_size.width - margin * 2.0).min(z(640.0));
             let edges = z(12.0);
-            let run = |len| TextRun { len, font: font(crate::settings::DEFAULT_FONT), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+            let run = |len| TextRun { len, font: font(crate::settings::get().ui_font_family.clone()), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
             let height = |text: &str| {
                 let lines = window.text_system().shape_text(text.to_owned().into(), z(12.0), &[run(text.len())], Some(widest - z(20.0)), None)
                     .map_or(1, |lines| lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum());
@@ -3891,7 +3891,8 @@ impl Render for TerminalView {
                         .border_color(color("border"))
                         .bg(color("popover"))
                         .shadow_md()
-                        .font_family(crate::settings::DEFAULT_FONT)
+                        // The person's own font for the interface, as in every other box Apollo draws.
+                        .font_family(crate::settings::get().ui_font_family.clone())
                         .text_size(z(12.0))
                         .line_height(z(17.0))
                         .text_color(color("foreground"))
