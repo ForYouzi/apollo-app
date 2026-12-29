@@ -6,8 +6,8 @@ import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
 
-// The sidebar's two pages: the lists as they are for this computer alone, and a box per machine.
-const LISTS = "sidebar-lists", MACHINES = "sidebar-machines";
+// The sidebar's page: a box per machine, with its spaces and its agents. A layout can have the two lists instead.
+const MACHINES = "sidebar-machines";
 const body = root => { const node = findNode(root, "sidebar-body"); return node?.children?.some(n => n.id === MACHINES) ? node : null; };
 const urgent = ["blocked", "done", "working"];
 
@@ -146,17 +146,11 @@ export default class SheetSide extends View {
     cx.notify();
   }
 
-  // Boxes once another machine is known. Only their own page goes back: it knows when a machine that
-  // was taken out to be connected again still waits for that.
+  // One list from top to bottom: a box per machine, this computer's too. A window that was closed on
+  // the two lists of before goes there.
   showPage(root) {
-    const page = body(root), other = machines().some(m => m.name);
-    if (!page || checking()) return;
-    if (other) this.seen = true;
-    // Just opened, the window does not know its machines yet: then hc has to say that there are none.
-    const list = this.spaces, none = this.seen || (list?.machinesLoaded && !list.machines.length);
-    const done = none && !Object.keys(list?.reconnecting ?? {}).length;
-    const want = other ? MACHINES : this.part === "machines" && done ? LISTS : null;
-    if (want && (page.active ?? LISTS) !== want) run("layout.select", { stack: page.id, child: want });
+    const page = body(root);
+    if (page && !checking() && page.active !== MACHINES) run("layout.select", { stack: page.id, child: MACHINES });
   }
 
   sortButton(t, id) {

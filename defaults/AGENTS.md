@@ -201,9 +201,10 @@ Each file is one whole window. `layout.switch` (`ctrl-shift-l`, `cmd-shift-l` on
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. The default is `main` ("Apollo"). Its active tab joins
 the terminal surface, with Files beside the panes when open.
-`sheet-side` lists the spaces, and below them the agents and their helpers. Once another machine
-is known (`machines()`), the stack `sidebar-body` shows `sidebar-machines` instead of
-`sidebar-lists`: a box per machine with its own spaces and agents. While a machine is away
+`sheet-side` is one list from top to bottom: a box per machine, this computer's first, with its
+spaces and below them its agents and their helpers (`sidebar-machines` in the stack `sidebar-body`).
+A layout of your own can have the two lists apart instead: blocks with `"part": "spaces"` and
+`"part": "agents"`, as in `sidebar-lists`, without the stack around them. While a machine is away
 (`connected` false in `machines()`) its box is dimmed, agents there say what they were doing
 (`Was working`) and for how long it has been away, and a note over its terminals says so. One the
 person disconnected keeps its box, with a Connect button. Right-clicking a space, an agent, a helper or a
@@ -708,8 +709,8 @@ Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
 `sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
 everything: each space and each agent as a two-line card, the space's with its folder and Git
-branch (narrower than 200, the branch is only in the tooltip). Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. The spaces
-list sets its own share of the height: as tall as its spaces, so that neither list
+branch (narrower than 200, the branch is only in the tooltip). Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. Where
+spaces and agents are lists of their own, the spaces list sets its share of the height: as tall as its spaces, so that neither list
 scrolls where both fit. Where they don't, it has at most half or four spaces, and at least one. Leave out `"resizable": false` on `sidebar-lists` to drag that line yourself instead. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 

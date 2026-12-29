@@ -293,44 +293,24 @@ test("the spaces list takes the share of the height its spaces need, and never o
   expect((await settle(500, 3 * 46, () => {}, true)).ran).toEqual([]);
 });
 
-test("the sidebar shows boxes while another machine is known, and only then", async () => {
-  let known: any[] = [], active: string | undefined = "sidebar-lists", checked = false;
+test("the sidebar is one list, with a box per machine, also with this computer alone", async () => {
+  let active: string | undefined = "sidebar-lists", checked = false;
   const ran: any[] = [], page = () => ({ id: "sidebar-body", type: "stack", active, children: [{ id: "sidebar-lists" }, { id: "sidebar-machines" }] });
-  const sidebar = async (part: string, root: () => any, spaces?: any) => {
+  const sidebar = async (part: string, root: () => any) => {
     const side = new (await load("sheet-side", "main.js", "SheetSide", {
-      View: class {}, checking: () => checked, machines: () => [{ name: null, layout: "ready" }, ...known], findNode: () => root(),
+      View: class {}, checking: () => checked, findNode: () => root(),
       run: (name: string, args: any) => { ran.push([name, args.stack, args.child]); active = args.child; },
     }))();
-    return Object.assign(side, { part, spaces });
+    return Object.assign(side, { part });
   };
-  const list = { machinesLoaded: false, machines: [] as any[], reconnecting: {} as any };
-  const top = await sidebar("top", page);
-  let boxes = await sidebar("machines", page, list);
-  // The top is always drawn, the boxes while they are shown.
+  const top = await sidebar("top", page), boxes = await sidebar("machines", page);
   const show = () => { ran.length = 0; for (let i = 0; i < 3; i++) { top.showPage({}); if (active === "sidebar-machines") boxes.showPage({}); } return ran.map(call => call[2]); };
-  expect(show()).toEqual([]); // Only this computer: as it was.
-  known = [{ name: "devbox", layout: "unavailable" }];
-  expect(show()).toEqual(["sidebar-machines"]);
-  // Opened again: the window does not know its machines yet, and the boxes stay rather than flash away.
-  known = [];
-  boxes = await sidebar("machines", page, list);
-  expect(show()).toEqual([]);
-  // Taken out to be connected again, and that failed: its box still has Connect.
-  Object.assign(list, { machinesLoaded: true, reconnecting: { devbox: { error: "refused" } } });
-  expect(show()).toEqual([]);
-  list.reconnecting = {};
-  expect(show()).toEqual(["sidebar-lists"]);
-  // The last one is removed: back at once, whatever hc's last list still says.
-  known = [{ name: "devbox", layout: "ready" }];
-  expect(show()).toEqual(["sidebar-machines"]);
-  list.machines = [{ name: "devbox" }];
-  known = [];
-  expect(show()).toEqual(["sidebar-lists"]);
-  known = [{ name: "devbox", layout: "ready" }];
   checked = true;
   expect(show()).toEqual([]); // `herdr-app check` changes nothing.
-  // A layout of the person's own, without the two pages, stays as it is.
   checked = false;
+  expect(show()).toEqual(["sidebar-machines"]); // From a window closed on the two lists; once, then it rests.
+  expect(show()).toEqual([]);
+  // A layout of the person's own, without the two pages, stays as it is.
   (await sidebar("top", () => null)).showPage({});
   expect(ran).toEqual([]);
 });

@@ -289,7 +289,7 @@
         {
           "id": "sidebar-body",
           "type": "stack",
-          "active": "sidebar-lists",
+          "active": "sidebar-machines",
           "header": null,
           "children": [
             {

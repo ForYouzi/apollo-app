@@ -19,7 +19,7 @@ In the default layout, a line marks the tab you are in. A spinner shows that an 
 
 The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has Apollo's actions by name, so you can keep your hands on the keyboard. It also has what the right-click menus of spaces, agents and machines do. Most of these are [commands](Commands) too: run one with `herdr-app do`, or bind a key to it in `keys.json`.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar shows spaces and agents as cards. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. The spaces list is as tall as its spaces and takes what the agents leave free, so neither list scrolls while both fit. When they do not fit, it shows up to four spaces in at most half of the sidebar. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar is one list: a box for this computer, and one for each other machine, with its spaces and agents as cards. It scrolls as a whole, and only when it does not fit. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
@@ -172,7 +172,7 @@ On Windows without WSL, Apollo cannot ask for a password or trust a new machine.
 
 Spaces on that machine run their terminals there, not on your computer.
 
-Once you have added a machine, the sidebar shows a box for each one, with its own spaces and agents. Click a box's name to close or open it; a closed one still marks an agent that needs you. The header of a remote pane starts with the machine and the space. With only this computer, the sidebar has no boxes.
+Each machine you add gets its own box in the sidebar, with its spaces and agents. Click a box's name to close or open it; a closed one still marks an agent that needs you. The header of a remote pane starts with the machine and the space.
 
 When a machine cannot be reached, its box says **away** and for how long. What runs there is dimmed and says what it was doing, such as **Was working**. A note over its terminals says that Apollo keeps trying, or what you have to do.
 
