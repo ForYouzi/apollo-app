@@ -24,10 +24,10 @@ const AGE: u64 = 7 * 12 * 3_600_000;
 fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
     let hello = json!({
         "version": "9.9.9", "generation": 1, "core": { "id": "here", "name": "here" },
-        "features": ["size_control", "automatic_input"], "methods": crate::hc::USES,
+        "features": ["size_control", "automatic_input"], "methods": crate::apc::USES,
     });
     let mut channel = 0;
-    crate::hc::stand_in(hello, move |method, params, stream| {
+    crate::apc::stand_in(hello, move |method, params, stream| {
         let mut w = world.lock().unwrap();
         let on = params["on"].as_str().unwrap_or_default().to_owned();
         Ok(match method {
@@ -217,7 +217,7 @@ impl Look {
 
 fn world(code: &str) -> World {
     let at = |folder: &str| format!("{code}/{folder}");
-    let label = |space: &str, tab: &str| json!({ "herdr.space": space, "herdr.tab": tab });
+    let label = |space: &str, tab: &str| json!({ "apollo.space": space, "apollo.tab": tab });
     let mut helper = terminal("t5", "Check the totals", &at("storefront"), &["claude"], Some(("claude-code", "working")), json!({}));
     helper["parent"] = "t1".into();
     World {
@@ -252,7 +252,7 @@ fn world(code: &str) -> World {
 /// What the other machine has: a space with an agent.
 fn devbox(world: &mut World, state: &str) {
     let on = |id: &str| format!("devbox/{id}");
-    let labels = json!({ "herdr.space": "infra", "herdr.tab": "deploy" });
+    let labels = json!({ "apollo.space": "infra", "apollo.tab": "deploy" });
     if world.terminals.iter().all(|t| t["address"] != on("t1")) {
         world.terminals.push(terminal(&on("t1"), "Move the database", "/srv/infra", &["claude"], Some(("claude-code", "working")), labels));
         world.screens.insert(on("t1"), "\x1b[32m●\x1b[0m Copying the tables.\r\n".into());
@@ -290,7 +290,7 @@ fn pictures() {
         .map(|(agent, status)| (agent.to_owned(), json!({ "status": status, "at": model::now_ms() - AGE }))).collect();
     std::fs::write(store, json!({ "agents.changed": Value::Object(since).to_string() }).to_string()).unwrap();
     let world = Arc::new(Mutex::new(world(code.to_str().unwrap())));
-    let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(herdr_shell::AppAssets::new(mods::app_dir())), gpui_platform::current_headless_renderer);
+    let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(apollo_shell::AppAssets::new(mods::app_dir())), gpui_platform::current_headless_renderer);
     cx.allow_parking();
     let requests = cx.update(|cx| {
         cx.set_reduce_motion(true);
@@ -329,7 +329,7 @@ fn pictures() {
 
 /// The screens shown instead of the window until a core runs.
 fn setup(cx: &mut HeadlessAppContext, out: &std::path::Path, kind: &str) {
-    use crate::{hc::Mismatch, setup::Need};
+    use crate::{apc::Mismatch, setup::Need};
     for (name, need) in [
         ("install", Need::Install),
         ("connect", Need::Connect("the core pipe cannot be accessed\n\ntry again without elevation".into())),
@@ -542,12 +542,13 @@ fn differences(before: &std::path::Path, after: &std::path::Path, allowed: &str)
         let rule = [name.as_str(), name.rsplit_once('-').unwrap().0].into_iter().find(|n| rules.contains_key(n));
         let what = rule.map_or("", |n| rules[n]);
         let ok = match (old.contains(name), new.contains(name)) {
-            (true, false) => what == "gone",
-            (false, true) => what == "new",
+            (true, false) => { used.extend(rule); what == "gone" }
+            (false, true) => { used.extend(rule); what == "new" }
             _ => {
                 let open = |dir: &std::path::Path| image::open(dir.join(format!("{name}.png"))).unwrap().into_rgba8();
                 let (a, b) = (open(before), open(after));
                 if a == b { continue; }
+                used.extend(rule);
                 let areas: Vec<Vec<u32>> = what.split_whitespace().map(|r| r.split(',').filter_map(|n| n.parse().ok()).collect()).filter(|r: &Vec<u32>| r.len() == 4).collect();
                 let free = |x: u32, y: u32| areas.iter().any(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]);
                 if a.dimensions() != b.dimensions() {
@@ -565,7 +566,6 @@ fn differences(before: &std::path::Path, after: &std::path::Path, allowed: &str)
             }
         };
         if !ok { wrong.push(format!("{name}: {}", if old.contains(name) { "gone" } else { "new" })); }
-        used.extend(rule);
     }
     // A rule nothing needs would excuse the next mistake.
     wrong.extend(rules.keys().filter(|n| !used.contains(*n)).map(|n| format!("{n}: a rule for it, but nothing differs")));

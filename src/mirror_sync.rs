@@ -1,6 +1,6 @@
 //! Latest-state CAS flushing, with one request per machine and no operation queue.
 use crate::{
-    hc::{self, Core},
+    apc::{self, Core},
     mirror::Document,
 };
 use serde_json::json;
@@ -30,7 +30,7 @@ pub struct Slot {
     pub away: Option<String>,
 }
 
-/// What a machine in this state (`hc machine ls`) means for the terminals shown from it.
+/// What a machine in this state (`apc machine ls`) means for the terminals shown from it.
 pub fn away(state: &str, why: Option<&str>, reason: Option<&str>) -> Option<String> {
     match state {
         "connected" => None,
@@ -89,7 +89,7 @@ pub enum Outcome {
 
 fn rpc_error(error: anyhow::Error) -> Outcome {
     let reason = format!("{error:#}");
-    match hc::error_kind(&error) {
+    match apc::error_kind(&error) {
         Some("needs_update" | "needs_login") => Outcome::Blocked(reason),
         Some("machine_unknown") => Outcome::Unknown,
         _ => Outcome::Unavailable(reason),
@@ -98,7 +98,7 @@ fn rpc_error(error: anyhow::Error) -> Outcome {
 
 fn read(core: &Core, machine: &str, timeout: Duration) -> Result<(Document, u64), Outcome> {
     let on = (!machine.is_empty()).then_some(machine);
-    let result = core.call_timeout("doc.get", json!({"name":"herdr-app", "on":on}), timeout).map_err(rpc_error)?;
+    let result = core.call_timeout("doc.get", json!({"name":"apollo-app", "on":on}), timeout).map_err(rpc_error)?;
     let document = if result["value"].is_null() {
         Document::default()
     } else {
@@ -116,12 +116,12 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
     let on = (!work.machine.is_empty()).then_some(work.machine.as_str());
     let deadline = std::time::Instant::now() + timeout;
     let result = match work.write {
-        Some(document) => match core.call_timeout("doc.set", json!({"name":"herdr-app", "on":on, "version":work.version, "value":document}), timeout) {
+        Some(document) => match core.call_timeout("doc.set", json!({"name":"apollo-app", "on":on, "version":work.version, "value":document}), timeout) {
             Ok(v) => match v["version"].as_u64() {
                 Some(version) => Outcome::Written(document, version),
                 None => Outcome::Undecodable("Layout write returned no version".into()),
             },
-            Err(e) if hc::error_kind(&e) == Some("conflict") => match read(core, &work.machine, deadline.saturating_duration_since(std::time::Instant::now())) {
+            Err(e) if apc::error_kind(&e) == Some("conflict") => match read(core, &work.machine, deadline.saturating_duration_since(std::time::Instant::now())) {
                 Ok((d, v)) => Outcome::Conflict(d, v),
                 Err(e) => e,
             },
@@ -216,10 +216,10 @@ mod tests {
     #[test]
     fn login_and_update_errors_keep_the_real_reason_and_hint() {
         for kind in ["needs_login", "needs_update"] {
-            let error = anyhow::Error::new(hc::RpcError(json!({"message":"cannot use machine", "data":{"kind":kind,"hint":"run hc machine login"}})));
+            let error = anyhow::Error::new(apc::RpcError(json!({"message":"cannot use machine", "data":{"kind":kind,"hint":"run apc machine login"}})));
             let Outcome::Blocked(reason) = rpc_error(error) else { panic!("must not retry this error on a timer") };
             assert!(reason.contains("cannot use machine"));
-            assert!(reason.contains("run hc machine login"));
+            assert!(reason.contains("run apc machine login"));
         }
     }
 }

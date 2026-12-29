@@ -1,5 +1,5 @@
 //! Anonymous usage data: one small report per install per UTC day, so we
-//! know how Herdr is used. Never what's in a terminal, never from the core,
+//! know how Apollo is used. Never what's in a terminal, never from the core,
 //! never free text: every field is a number, a bucket, a yes/no or a name
 //! from a list the app ships (anything else is `other`).
 //!
@@ -9,14 +9,14 @@
 //! and sends it. Nothing here may affect the app: it runs off the UI thread,
 //! never waits on anything, and every error just loses data.
 //!
-//! Apollo collects and sends nothing: no Apollo build sets `HERDR_APP_RELEASE`,
+//! Apollo collects and sends nothing: no Apollo build sets `APOLLO_APP_RELEASE`,
 //! so there is no endpoint, and then no worker starts (`off_because` is
-//! `APOLLO`). Its home is Herdr's (`~/.config/herdr-app`), so it never writes,
-//! reads or deletes `telemetry/` there: a released Herdr would send what it
-//! found. Only `HERDR_TELEMETRY_URL` (a test server) turns the rest on:
+//! `APOLLO`). Its home is Apollo's (`~/.config/apollo-app`), so it never writes,
+//! reads or deletes `telemetry/` there: a released Apollo would send what it
+//! found. Only `APOLLO_TELEMETRY_URL` (a test server) turns the rest on:
 //!
 //! On unless settings.json says `"telemetry": false` (that also deletes the
-//! id and anything not sent yet). `DO_NOT_TRACK`, `HERDR_TELEMETRY=0` and CI
+//! id and anything not sent yet). `DO_NOT_TRACK`, `APOLLO_TELEMETRY=0` and CI
 //! turn it off for one run.
 
 use serde::{Deserialize, Serialize};
@@ -89,7 +89,7 @@ fn env_off() -> Option<&'static str> {
 }
 
 /// `APOLLO` when this build has nowhere to send: it then collects nothing and never
-/// touches `telemetry/` (it may be Herdr's, in the home both share). Else the env's reason.
+/// touches `telemetry/` (it may be Apollo's, in the home both share). Else the env's reason.
 fn off_reason(env: Option<&'static str>, endpoint: Option<&str>) -> Option<&'static str> {
     if endpoint.is_none() { Some("APOLLO") } else { env }
 }
@@ -105,8 +105,8 @@ fn read_env_off() -> Option<&'static str> {
     if set("DO_NOT_TRACK").is_some_and(truthy) {
         return Some("DO_NOT_TRACK");
     }
-    if set("HERDR_TELEMETRY").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")) {
-        return Some("HERDR_TELEMETRY");
+    if set("APOLLO_TELEMETRY").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")) {
+        return Some("APOLLO_TELEMETRY");
     }
     const CI: &[&str] = &["CI", "GITHUB_ACTIONS", "GITLAB_CI", "CIRCLECI", "BUILDKITE", "JENKINS_URL", "TEAMCITY_VERSION"];
     CI.iter().any(|k| set(k).is_some()).then_some("CI")
@@ -114,9 +114,9 @@ fn read_env_off() -> Option<&'static str> {
 
 /// Where reports go, if this build sends at all.
 fn endpoint() -> Option<String> {
-    match std::env::var("HERDR_TELEMETRY_URL").ok().filter(|u| !u.is_empty()) {
+    match std::env::var("APOLLO_TELEMETRY_URL").ok().filter(|u| !u.is_empty()) {
         Some(url) => Some(url),
-        None => option_env!("HERDR_APP_RELEASE").map(|_| ENDPOINT.to_owned()),
+        None => option_env!("APOLLO_APP_RELEASE").map(|_| ENDPOINT.to_owned()),
     }
 }
 
@@ -219,7 +219,7 @@ pub fn start(setting: bool) {
 }
 
 /// Runs the worker on its own thread over `dir`; the thread, if one started. None
-/// when the build has no endpoint: a worker that is off wipes `dir`, Herdr's data too.
+/// when the build has no endpoint: a worker that is off wipes `dir`, Apollo's data too.
 fn launch(dir: PathBuf, rx: Receiver<(u64, Event)>) -> Option<std::thread::JoinHandle<()>> {
     if endpoint().is_none() {
         return None;
@@ -348,7 +348,7 @@ fn startup_bucket(ms: u64) -> &'static str {
 
 /// A release version (`0.2.0`, `0.2.0-rc.1`), else `other`: never a free string.
 pub(crate) fn version(v: &str) -> String {
-    let v = v.trim().trim_start_matches("hc ").trim_start_matches('v');
+    let v = v.trim().trim_start_matches("apc ").trim_start_matches('v');
     let number = |s: &str| !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit());
     let (core, pre) = v.split_once('-').map_or((v, None), |(c, p)| (c, Some(p)));
     let parts: Vec<&str> = core.split('.').collect();
@@ -759,10 +759,10 @@ mod tests {
     #[test]
     fn versions_are_releases_or_other() {
         assert_eq!(version("0.2.0"), "0.2.0");
-        assert_eq!(version("hc 0.1.5"), "0.1.5");
+        assert_eq!(version("apc 0.1.5"), "0.1.5");
         assert_eq!(version("0.2.0-rc.1"), "0.2.0-rc.1");
         assert_eq!(version("0.2.0-my/secret path"), "other");
-        assert_eq!(version("hc 0.1.5-acmeclient"), "other");
+        assert_eq!(version("apc 0.1.5-acmeclient"), "other");
         assert_eq!(version("0.1.5-rc.x"), "other");
         assert_eq!(version("dev"), "other");
     }
@@ -780,23 +780,23 @@ mod tests {
         assert_eq!(build_off_status(true)["sends"], false);
     }
 
-    /// Apollo shares Herdr's home (`~/.config/herdr-app`), and a released Herdr sends
+    /// Apollo shares Apollo's home (`~/.config/apollo-app`), and a released Apollo sends
     /// whatever day and queue it finds there. A build with no endpoint never touches it.
     #[test]
     fn a_build_without_an_endpoint_leaves_the_shared_telemetry_alone() {
-        assert!(endpoint().is_none(), "run without HERDR_TELEMETRY_URL");
-        let root = std::env::temp_dir().join(format!("herdr-telemetry-shared-{}", std::process::id()));
+        assert!(endpoint().is_none(), "run without APOLLO_TELEMETRY_URL");
+        let root = std::env::temp_dir().join(format!("apollo-telemetry-shared-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        // Herdr's own data, from before Apollo ever ran.
-        let herdr = root.join("herdr").join("telemetry");
-        std::fs::create_dir_all(herdr.join("queue")).unwrap();
+        // Apollo's own data, from before Apollo ever ran.
+        let apollo = root.join("apollo").join("telemetry");
+        std::fs::create_dir_all(apollo.join("queue")).unwrap();
         let today = br#"{"day":"2026-11-09","startups":3}"#;
         let queued = br#"{"v":1,"day":"2026-11-08","install":"0123456789abcdef0123456789abcdef"}"#;
-        std::fs::write(herdr.join("today.json"), today).unwrap();
-        std::fs::write(herdr.join("queue").join("2026-11-08.json"), queued).unwrap();
+        std::fs::write(apollo.join("today.json"), today).unwrap();
+        std::fs::write(apollo.join("queue").join("2026-11-08.json"), queued).unwrap();
         // A home Apollo has to itself.
         let fresh = root.join("fresh").join("telemetry");
-        for dir in [&herdr, &fresh] {
+        for dir in [&apollo, &fresh] {
             let (tx, rx) = std::sync::mpsc::sync_channel(8);
             let worker = launch(dir.clone(), rx);
             let epoch = EPOCH.load(Ordering::SeqCst);
@@ -808,9 +808,9 @@ mod tests {
                 worker.join().unwrap();
             }
         }
-        assert_eq!(std::fs::read(herdr.join("today.json")).unwrap(), today);
-        assert_eq!(std::fs::read(herdr.join("queue").join("2026-11-08.json")).unwrap(), queued);
-        let names: Vec<_> = std::fs::read_dir(&herdr).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(std::fs::read(apollo.join("today.json")).unwrap(), today);
+        assert_eq!(std::fs::read(apollo.join("queue").join("2026-11-08.json")).unwrap(), queued);
+        let names: Vec<_> = std::fs::read_dir(&apollo).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(names.len(), 2, "{names:?}");
         assert!(!fresh.exists(), "a fresh home got a telemetry folder");
         let _ = std::fs::remove_dir_all(&root);
@@ -827,7 +827,7 @@ mod tests {
             ..Observation::default()
         };
         day.observe(o, &["main", "terminals"]);
-        day.core = Some("hc /home/me/build".into());
+        day.core = Some("apc /home/me/build".into());
         let text = day.report("0123456789abcdef0123456789abcdef").to_string();
         for leak in ["secret", "private", "/home", "my-theme", "frame-"] {
             assert!(!text.contains(leak), "{leak} leaked: {text}");

@@ -110,7 +110,7 @@ mock.module("gpui-base", () => ({
   Scrollbar: { new: makeElement, vertical: makeElement },
   ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement }, Button: { new: makeElement },
 }));
-mock.module("herdr", () => ({
+mock.module("apollo", () => ({
   terminals: () => [], sendText: async () => null, machineLabel: (name: string) => name, machines: () => offMachines, agents: () => [],
   theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
   telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
@@ -119,7 +119,7 @@ mock.module("herdr", () => ({
   nextCommand: () => new Promise(() => {}),
   window: () => ({ platform }),
   updates: () => status,
-  hc: async (args: string[]) => herdHc ? herdHc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
+  apc: async (args: string[]) => herdHc ? herdHc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
   exec: async () => {
     if (wslList instanceof Error) throw wslList;
     return wslList;
@@ -213,7 +213,7 @@ test("Apollo offers a Releases link separately from core updates, even with chec
     control(tree, "st-app-update")!.click!(null, {});
     control(tree, "st-core-update")!.click!(null, {});
     expect(commands).toEqual(["app.update", "app.update_core"]);
-    status.off_because = "HERDR_APP_NO_UPDATE";
+    status.off_because = "APOLLO_APP_NO_UPDATE";
     const disabled = view.updates({});
     expect(control(disabled, "st-core-update")).toBeUndefined();
     expect(control(disabled, "st-check-updates")).toBeUndefined();
@@ -647,12 +647,12 @@ test("Settings WSL Restart runs app.restart without requesting an update", () =>
 });
 
 test("Settings saves the chosen distro at once and keeps what else settings.json holds", async () => {
-  resetDisk('{"font":"Geist","core":"/home/Name With Space/hc"}');
+  resetDisk('{"font":"Geist","core":"/home/Name With Space/apc"}');
   const view = new Settings();
   view.handle = { focus() {} };
   await view.load();
   await settled((cx) => view.selectWsl("Ubuntu", cx));
-  const expected = { font: "Geist", core: "/home/Name With Space/hc", wsl: "Ubuntu" };
+  const expected = { font: "Geist", core: "/home/Name With Space/apc", wsl: "Ubuntu" };
   expect(view.person).toEqual(expected);
   expect(JSON.parse(disk.raw!)).toEqual(expected);
 });

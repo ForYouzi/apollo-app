@@ -169,7 +169,7 @@ pub enum ActivationPolicy {
     Regular,
     /// Run without foreground application UI while retaining the ability to open windows.
     Accessory,
-    /// HERDR: Never activate or show foreground application UI (for command-line checks).
+    /// APOLLO: Never activate or show foreground application UI (for command-line checks).
     Prohibited,
 }
 
@@ -1539,7 +1539,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Renders the given scene to a texture and returns the pixel data as an RGBA image.
     /// This does not present the frame to screen - useful for visual testing where we want
     /// to capture what would be rendered without displaying it or requiring the window to be visible.
-    // HERDR: expose frame capture under render-to-image without test-support.
+    // APOLLO: expose frame capture under render-to-image without test-support.
     #[cfg(any(test, feature = "test-support", feature = "render-to-image"))]
     fn render_to_image(&self, _scene: &Scene) -> Result<RgbaImage> {
         anyhow::bail!("render_to_image not implemented for this platform")
@@ -1641,7 +1641,7 @@ pub trait PlatformTextSystem: Send + Sync {
     fn font_id(&self, descriptor: &Font) -> Result<FontId>;
     /// Prewarm any system font caches needed to shape text.
     fn prewarm_fonts(&self, _font_ids: &[FontId]) {}
-    /// HERDR: Read an OpenType table from the selected face for terminal metrics.
+    /// APOLLO: Read an OpenType table from the selected face for terminal metrics.
     fn font_table(&self, _font_id: FontId, _tag: [u8; 4]) -> Option<Vec<u8>> {
         None
     }
@@ -1653,7 +1653,7 @@ pub trait PlatformTextSystem: Send + Sync {
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>>;
     /// Get the glyph ID for a character.
     fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId>;
-    /// HERDR: Whether this backend's color glyph pixels depend on the run foreground.
+    /// APOLLO: Whether this backend's color glyph pixels depend on the run foreground.
     fn glyph_uses_foreground(&self, _params: &RenderGlyphParams) -> bool {
         false
     }
@@ -1896,7 +1896,7 @@ pub trait PlatformAtlas {
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>>;
     fn remove(&self, key: &AtlasKey);
-    /// HERDR: Remove every cached size of SVG assets at or beneath this path.
+    /// APOLLO: Remove every cached size of SVG assets at or beneath this path.
     fn remove_svg(&self, path: &str);
 
     #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -1975,7 +1975,7 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
         }
     }
 
-    /// HERDR: Remove SVGs at or beneath this path, releasing all their atlas tiles.
+    /// APOLLO: Remove SVGs at or beneath this path, releasing all their atlas tiles.
     pub fn remove_svg(&mut self, path: &str) {
         self.tiles_by_key.retain(|key, tile| {
             if matches!(key, AtlasKey::Svg(params) if std::path::Path::new(params.path.as_ref()).starts_with(path))
@@ -3546,7 +3546,7 @@ pub(crate) fn decode_gif_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
     decode_animated_frames(decoder, "GIF", false)
 }
 
-// HERDR: decode only frame 0 eagerly for ImageAssetLoader; remaining frames decode lazily on display.
+// APOLLO: decode only frame 0 eagerly for ImageAssetLoader; remaining frames decode lazily on display.
 pub(crate) fn decode_gif_first_frame(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
     let decoder = GifDecoder::new(Cursor::new(bytes))?;
     decode_animated_frames(decoder, "GIF", true)
@@ -3563,7 +3563,7 @@ pub(crate) fn decode_webp_image(bytes: &[u8]) -> Result<SmallVec<[Frame; 1]>> {
     }
 }
 
-// HERDR: decode only frame 0 eagerly for animated WebP; return whether animation frames exist.
+// APOLLO: decode only frame 0 eagerly for animated WebP; return whether animation frames exist.
 pub(crate) fn decode_webp_first_frame(bytes: &[u8]) -> Result<(SmallVec<[Frame; 1]>, bool)> {
     let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
 

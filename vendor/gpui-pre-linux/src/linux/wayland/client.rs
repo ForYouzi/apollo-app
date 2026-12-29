@@ -1020,7 +1020,7 @@ impl WaylandConnection {
         globals.contents().with_list(|list| -> anyhow::Result<()> {
             for global in list {
                 match &global.interface[..] {
-                    // HERDR: Until multi-seat support exists, keep all input devices on the first seat.
+                    // APOLLO: Until multi-seat support exists, keep all input devices on the first seat.
                     "wl_seat" if seat.is_none() => {
                         seat = Some(globals.registry().bind::<wl_seat::WlSeat, _, _>(
                             global.name,
@@ -1500,7 +1500,7 @@ impl WaylandConnection {
     pub(crate) fn read_from_primary(&self) -> Option<gpui::ClipboardItem> {
         let mut state = self.0.borrow_mut();
         if state.globals.primary_selection_manager.is_none() {
-            // HERDR: Some compositors, including WSLg, only offer the regular clipboard.
+            // APOLLO: Some compositors, including WSLg, only offer the regular clipboard.
             state.clipboard.read()
         } else {
             state.clipboard.read_primary()
@@ -1626,7 +1626,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 interface,
                 version,
             } => match &interface[..] {
-                // HERDR: A new seat must not replace the seat used by our input and data devices.
+                // APOLLO: A new seat must not replace the seat used by our input and data devices.
                 "wl_seat" => {}
                 "wl_output" => {
                     let Ok(version) = wl_output_version(version) else {
@@ -2199,7 +2199,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                             let composing = compose.status() == xkb::Status::Composing;
                             state.compose_state = Some(compose);
                             if composing {
-                                // HERDR: a dead key's physical US key must not reach Kitty input.
+                                // APOLLO: a dead key's physical US key must not reach Kitty input.
                                 state.repeat.current_id += 1;
                                 state.repeat.current_keycode = None;
                                 return;
@@ -2253,7 +2253,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
 
                         drop(state);
                         if let Some(text) = composed_text {
-                            // HERDR: Commit through IME so the marked accent is replaced and cleared.
+                            // APOLLO: Commit through IME so the marked accent is replaced and cleared.
                             focused_window.handle_ime(ImeInput::InsertText(text));
                         } else {
                             focused_window.handle_input(input);

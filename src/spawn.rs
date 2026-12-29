@@ -1,5 +1,5 @@
 //! Starting programs. The app has no console on Windows, so each console
-//! program it starts (git, hc, curl) would open a window of its own.
+//! program it starts (git, apc, curl) would open a window of its own.
 
 use std::ffi::OsStr;
 use std::process::Command;
@@ -72,7 +72,7 @@ mod tests {
     /// app's session, and leads a process group of its own.
     #[test]
     fn without_a_terminal_commands_start_without_forking_the_app() {
-        const CHILD: &str = "HERDR_TEST_NO_TERMINAL";
+        const CHILD: &str = "APOLLO_TEST_NO_TERMINAL";
         if std::env::var_os(CHILD).is_some() {
             // SAFETY: registers a handler that only bumps an atomic.
             unsafe { libc::pthread_atfork(Some(count_fork), None, None) };

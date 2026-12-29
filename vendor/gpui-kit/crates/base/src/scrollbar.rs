@@ -1828,7 +1828,7 @@ impl Element for Scrollbar {
                             let scroll_handle = self.scroll_handle.clone();
 
                             move |event: &MouseDownEvent, phase, window, cx| {
-                                // HERDR (B27): keep non-primary mouse buttons working on Scrollbar
+                                // APOLLO (B27): keep non-primary mouse buttons working on Scrollbar
                                 // (matching 1ccf011) while retaining the hitbox occlusion check.
                                 if phase.bubble() && bar_hitbox.is_hovered(window) {
                                     cx.stop_propagation();
@@ -1943,7 +1943,7 @@ impl Element for Scrollbar {
                         let scroll_handle = self.scroll_handle.clone();
 
                         move |event: &MouseUpEvent, phase, _, cx| {
-                            // HERDR (B27): end drag for any mouse button (matching 1ccf011).
+                            // APOLLO (B27): end drag for any mouse button (matching 1ccf011).
                             if phase.bubble() && state.get().dragged_axis == Some(axis) {
                                 scroll_handle.set_offset(active_geometry.drag_offset(
                                     axis,
@@ -3356,7 +3356,7 @@ mod tests {
 
     #[gpui::test]
     fn non_primary_buttons_still_drag_and_jump_scrollbar(cx: &mut TestAppContext) {
-        // HERDR (B27): keep right/middle clicks working on Scrollbar (matching 1ccf011)
+        // APOLLO (B27): keep right/middle clicks working on Scrollbar (matching 1ccf011)
         // while retaining hitbox occlusion.
         let (cx, handle) = harness(
             cx,

@@ -93,7 +93,7 @@ ci() {
     git -C "$here" fetch --depth 1 origin "$before"
     git -C "$here" worktree add --force --detach "$work/src" "$before"
     cp -R "$here/vendor/ghostty/." "$work/src/vendor/ghostty/"
-    built=$(CARGO_TARGET_DIR=$here/target program "$work/src" "-p herdr-app -p herdr-shell" "$@")
+    built=$(CARGO_TARGET_DIR=$here/target program "$work/src" "-p herdr-app -p herdr-shell" "${@//apollo-shell/herdr-shell}")
     cp "$built" "$old.tmp"
     strip "$old.tmp"
     mv "$old.tmp" "$old"

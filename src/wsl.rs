@@ -1,8 +1,8 @@
 //! Running "This computer" inside a WSL distribution on Windows.
 //!
-//! When `wsl` is set in `settings.json` on Windows, `herdr-core` (`hc`), local
+//! When `wsl` is set in `settings.json` on Windows, `apollo-core` (`apc`), local
 //! terminals, and local mod commands run inside that distribution via `wsl.exe`
-//! while `herdr-app` itself and `~/.config/herdr-app` stay on the Windows host.
+//! while `apollo-app` itself and `~/.config/apollo-app` stay on the Windows host.
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -136,7 +136,7 @@ fn env() -> Option<Env> {
 }
 
 fn query_env(distro: &str) -> Result<Env, String> {
-    let script = r#"s=${SHELL:-/bin/sh}; printf '%s\n%s\n' "$HOME" "$s"; "$s" -lic 'printf "\nherdr-path:%s\n" "$PATH"' 2>/dev/null || "$s" -lc 'printf "\nherdr-path:%s\n" "$PATH"' 2>/dev/null || printf '\nherdr-path:%s\n' "$PATH""#;
+    let script = r#"s=${SHELL:-/bin/sh}; printf '%s\n%s\n' "$HOME" "$s"; "$s" -lic 'printf "\napollo-path:%s\n" "$PATH"' 2>/dev/null || "$s" -lc 'printf "\napollo-path:%s\n" "$PATH"' 2>/dev/null || printf '\napollo-path:%s\n' "$PATH""#;
     let mut command = host_command();
     command.args(["-d", distro, "--cd", "~", "-e", "sh", "-c", script]);
     let out = run_wsl_timed(command, WSL_TIMEOUT)?;
@@ -155,7 +155,7 @@ fn query_env(distro: &str) -> Result<Env, String> {
         .unwrap_or("/bin/sh")
         .to_owned();
     let login_path = lines
-        .filter_map(|line| line.strip_prefix("herdr-path:"))
+        .filter_map(|line| line.strip_prefix("apollo-path:"))
         .last()
         .unwrap_or("/usr/local/bin:/usr/bin:/bin");
     let path = merge_linux_path(home, login_path);
@@ -190,7 +190,7 @@ fn run_wsl_input(mut command: Command, timeout: Duration, input: Option<&[u8]>) 
     let io_error = |e: std::io::Error| format!("Cannot run WSL: {e}");
     let capture = |stream| -> Result<OutputFile, String> {
         let path = std::env::temp_dir().join(format!(
-            "herdr-wsl-env-{}-{}-{}-{stream}",
+            "apollo-wsl-env-{}-{}-{}-{stream}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -363,18 +363,18 @@ pub fn keep_awake(start: bool) {
     let script = r#"
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$lock = [Threading.Mutex]::new($false, 'Local\HerdrAppWslKeepAwake')
+$lock = [Threading.Mutex]::new($false, 'Local\ApolloAppWslKeepAwake')
 if (!$lock.WaitOne(5000)) { return }
 try {
-    $distro = $env:HERDR_WSL_DISTRO
+    $distro = $env:APOLLO_WSL_DISTRO
     if ($distro -match '[\s"]') {
         $distro = '"' + ($distro -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
     }
-    $arguments = '-d ' + $distro + ' --exec sh -c "exec tail -f /dev/null" herdr-app-keep-awake'
+    $arguments = '-d ' + $distro + ' --exec sh -c "exec tail -f /dev/null" apollo-app-keep-awake'
     $session = (Get-Process -Id $PID).SessionId
     $keepers = Get-CimInstance Win32_Process -Filter "Name = 'wsl.exe' AND SessionId = $session" |
         Where-Object { $_.CommandLine -and $_.CommandLine.TrimEnd().EndsWith(" $arguments", [StringComparison]::OrdinalIgnoreCase) }
-    if ($env:HERDR_WSL_AWAKE -eq '1') {
+    if ($env:APOLLO_WSL_AWAKE -eq '1') {
         if (!$keepers) {
             Start-Process "$env:SystemRoot\System32\wsl.exe" -ArgumentList $arguments -WindowStyle Hidden
         }
@@ -390,8 +390,8 @@ try {
         .encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
     if let Err(error) = crate::spawn::command("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &script])
-        .env("HERDR_WSL_DISTRO", distro)
-        .env("HERDR_WSL_AWAKE", if start { "1" } else { "0" })
+        .env("APOLLO_WSL_DISTRO", distro)
+        .env("APOLLO_WSL_AWAKE", if start { "1" } else { "0" })
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
@@ -439,7 +439,7 @@ pub fn command(program: impl AsRef<OsStr>, cwd: Option<&str>) -> Command {
     }
     // WSL does not inherit arbitrary host variables. Preserve the core session
     // explicitly, without replacing the guest's HOME or other Linux settings.
-    append_session(&mut c, std::env::var_os("HC_SESSION"));
+    append_session(&mut c, std::env::var_os("APC_SESSION"));
     if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
         let dir = guest_path(Path::new(dir), distro).unwrap_or_else(|| dir.to_owned());
         c.args(["/bin/sh", "-c", EXEC_IN_DIR, "sh", &dir]);
@@ -450,7 +450,7 @@ pub fn command(program: impl AsRef<OsStr>, cwd: Option<&str>) -> Command {
 
 fn append_session(command: &mut Command, session: Option<std::ffi::OsString>) {
     if let Some(session) = session {
-        let mut assignment = std::ffi::OsString::from("HC_SESSION=");
+        let mut assignment = std::ffi::OsString::from("APC_SESSION=");
         assignment.push(session);
         command.arg(assignment);
     }
@@ -490,7 +490,7 @@ fn find_core_script() -> &'static str {
     SCRIPT.get_or_init(|| include_str!("wsl/find-core.sh").replace("\r\n", "\n"))
 }
 
-/// Finds `herdr-core` (`hc`) inside the active WSL distribution.
+/// Finds `apollo-core` (`apc`) inside the active WSL distribution.
 pub fn find_core(configured: Option<&str>) -> Result<Option<PathBuf>, String> {
     probe_core(OsStr::new(configured.unwrap_or("")), "find").map(|bin| bin.map(PathBuf::from))
 }
@@ -513,7 +513,7 @@ fn core_probe_result(out: &Output) -> Result<Option<String>, String> {
         .lines()
         .next()
         .filter(|s| !s.is_empty())
-        .ok_or("WSL returned an empty herdr-core probe; check the selected distribution.")?;
+        .ok_or("WSL returned an empty apollo-core probe; check the selected distribution.")?;
     Ok(Some(found.to_owned()))
 }
 
@@ -522,7 +522,7 @@ pub fn version(bin: &Path) -> Result<Option<String>, String> {
     probe_core(bin.as_os_str(), "version")
 }
 
-/// Installs the Linux `herdr-core` release inside the active WSL distribution.
+/// Installs the Linux `apollo-core` release inside the active WSL distribution.
 pub fn install_core(releases: &str) -> Result<PathBuf, String> {
     environment()?;
     let mut cmd = command("sh", None);
@@ -542,7 +542,7 @@ pub fn install_core(releases: &str) -> Result<PathBuf, String> {
         });
     }
     probe_core(OsStr::new(""), "installed")?.map(PathBuf::from)
-        .ok_or_else(|| "installed in WSL, but herdr-core doesn't run".into())
+        .ok_or_else(|| "installed in WSL, but apollo-core doesn't run".into())
 }
 
 /// Decodes output from `wsl.exe`, handling both UTF-8 and UTF-16LE.
@@ -736,7 +736,7 @@ mod tests {
         append_session(&mut cmd, None);
         assert_eq!(cmd.get_args().count(), 0);
         append_session(&mut cmd, Some("session 日本語 $HOME; x".into()));
-        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["HC_SESSION=session 日本語 $HOME; x"]);
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["APC_SESSION=session 日本語 $HOME; x"]);
     }
 
     #[cfg(target_os = "linux")]
@@ -744,7 +744,7 @@ mod tests {
     fn guest_saves_preserve_modes_links_and_reject_stale_content() {
         let _guard = CAPTURE_TESTS.lock().unwrap();
         use std::os::unix::{ffi::OsStrExt, fs::{PermissionsExt, symlink}};
-        let root = std::env::temp_dir().join(format!("herdr-guest-save-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let root = std::env::temp_dir().join(format!("apollo-guest-save-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(&root).unwrap();
         let save = |path: &Path, text: &str, expected| write_text_with(Command::new("sh"), path.to_str().unwrap(), text, expected);
         for mode in [0o600, 0o755] {
@@ -755,7 +755,7 @@ mod tests {
             let xattr = b"project";
             // SAFETY: the path, name and payload remain valid for the call.
             let set = unsafe {
-                libc::setxattr(c_path.as_ptr(), c"user.herdr-test".as_ptr(), xattr.as_ptr().cast(), xattr.len(), 0)
+                libc::setxattr(c_path.as_ptr(), c"user.apollo-test".as_ptr(), xattr.as_ptr().cast(), xattr.len(), 0)
             };
             assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
             let link = root.join(format!("link-{mode}"));
@@ -766,7 +766,7 @@ mod tests {
             let mut copied = [0u8; 7];
             // SAFETY: the output buffer is writable for the size passed.
             let read = unsafe {
-                libc::getxattr(c_path.as_ptr(), c"user.herdr-test".as_ptr(), copied.as_mut_ptr().cast(), copied.len())
+                libc::getxattr(c_path.as_ptr(), c"user.apollo-test".as_ptr(), copied.as_mut_ptr().cast(), copied.len())
             };
             assert_eq!(read, xattr.len() as isize, "{}", std::io::Error::last_os_error());
             assert_eq!(&copied, xattr);
@@ -775,7 +775,7 @@ mod tests {
             assert!(save(&path, "bad", None).is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\0日本語\n");
         }
-        assert!(!std::fs::read_dir(&root).unwrap().any(|p| p.unwrap().file_name().to_string_lossy().starts_with(".herdr-app-write")));
+        assert!(!std::fs::read_dir(&root).unwrap().any(|p| p.unwrap().file_name().to_string_lossy().starts_with(".apollo-app-write")));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -904,8 +904,8 @@ mod tests {
                 .contains("distribution unavailable")
         );
         assert_eq!(
-            core_probe_result(&output(0, b"/home/test/hc\n")),
-            Ok(Some("/home/test/hc".into()))
+            core_probe_result(&output(0, b"/home/test/apc\n")),
+            Ok(Some("/home/test/apc".into()))
         );
         assert!(core_probe_result(&output(0, b"")).is_err());
     }
@@ -922,7 +922,7 @@ mod tests {
             .filter(|e| {
                 e.file_name()
                     .to_string_lossy()
-                    .starts_with(&format!("herdr-wsl-env-{}-", std::process::id()))
+                    .starts_with(&format!("apollo-wsl-env-{}-", std::process::id()))
             })
             .map(|e| e.path())
             .collect();
@@ -952,7 +952,7 @@ mod tests {
             .filter(|e| {
                 e.file_name()
                     .to_string_lossy()
-                    .starts_with(&format!("herdr-wsl-env-{}-", std::process::id()))
+                    .starts_with(&format!("apollo-wsl-env-{}-", std::process::id()))
             })
             .map(|e| e.path())
             .collect();
@@ -999,12 +999,12 @@ mod tests {
     #[test]
     fn core_probe_preserves_spaces_quotes_and_globs() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("herdr-wsl-probe-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("apollo-wsl-probe-{}", std::process::id()));
         let home = root.join("home O'Brien [literal]");
         let bin = home.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
-        let core = bin.join("hc");
-        std::fs::write(&core, "#!/bin/sh\nprintf 'hc 0.1.0\\n'\n").unwrap();
+        let core = bin.join("apc");
+        std::fs::write(&core, "#!/bin/sh\nprintf 'apc 0.1.0\\n'\n").unwrap();
         std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
         let probe = |configured: &str, shell: &Path| {
             Command::new("/bin/sh")
@@ -1016,7 +1016,7 @@ mod tests {
                 .output()
                 .unwrap()
         };
-        for configured in [core.to_str().unwrap(), "~/.local/bin/hc", ""] {
+        for configured in [core.to_str().unwrap(), "~/.local/bin/apc", ""] {
             let out = probe(configured, Path::new("/bin/false"));
             assert!(
                 out.status.success(),
@@ -1042,8 +1042,8 @@ mod tests {
                 .trim_end_matches('\n'),
             core.to_str().unwrap()
         );
-        // A configured executable that isn't hc must not prevent usual-dir discovery.
-        let fake = root.join("not hc");
+        // A configured executable that isn't apc must not prevent usual-dir discovery.
+        let fake = root.join("not apc");
         std::fs::write(&fake, "#!/bin/sh\necho other\n").unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(
@@ -1052,12 +1052,12 @@ mod tests {
                 .success()
         );
         // A Windows core left in settings must be skipped, without even running it.
-        let windows = root.join("hc.ExE");
+        let windows = root.join("apc.ExE");
         let marker = root.join("host-was-run");
         std::fs::write(
             &windows,
             format!(
-                "#!/bin/sh\nprintf ran > '{}'\necho 'hc 0.1.0'\n",
+                "#!/bin/sh\nprintf ran > '{}'\necho 'apc 0.1.0'\n",
                 marker.display()
             ),
         )
@@ -1073,8 +1073,8 @@ mod tests {
         );
         assert!(!marker.exists());
         // An extensionless symlink must not execute PE bytes, in either probe mode.
-        std::fs::write(&windows, format!("MZ=1\nprintf ran > '{}'\necho 'hc 0.1.0'\n", marker.display())).unwrap();
-        let alias = root.join("renamed hc");
+        std::fs::write(&windows, format!("MZ=1\nprintf ran > '{}'\necho 'apc 0.1.0'\n", marker.display())).unwrap();
+        let alias = root.join("renamed apc");
         std::os::unix::fs::symlink(&windows, &alias).unwrap();
         let out = probe(alias.to_str().unwrap(), Path::new("/bin/false"));
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end(), core.to_str().unwrap());
@@ -1083,11 +1083,11 @@ mod tests {
         assert_eq!(version(&alias).status.code(), Some(3));
         assert!(!marker.exists());
         assert!(version(&core).status.success(), "guest scripts are valid cores");
-        // Install must return the freshly installed binary, not the first hc on PATH.
-        let installed = root.join("herdr-core");
+        // Install must return the freshly installed binary, not the first apc on PATH.
+        let installed = root.join("apollo-core");
         std::os::unix::fs::symlink(&core, &installed).unwrap();
         let out = Command::new("/bin/sh").args(["-c", find_core_script(), "sh", "", "installed"])
-            .env("HC_INSTALL_DIR", &root).env("PATH", &bin).output().unwrap();
+            .env("APC_INSTALL_DIR", &root).env("PATH", &bin).output().unwrap();
         assert!(out.status.success());
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end(), installed.to_str().unwrap());
         std::fs::remove_dir_all(root).unwrap();

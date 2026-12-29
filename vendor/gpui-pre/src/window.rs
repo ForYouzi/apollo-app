@@ -746,7 +746,7 @@ type FrameCallback = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 pub(crate) type AnyMouseListener =
     Box<dyn FnMut(&dyn Any, DispatchPhase, &mut Window, &mut App) + 'static>;
-// HERDR: non-consuming mouse observer invoked between capture and bubble.
+// APOLLO: non-consuming mouse observer invoked between capture and bubble.
 type AnyMouseObserver = Box<dyn FnMut(&dyn Any, &mut Window, &mut App) + 'static>;
 
 #[derive(Clone)]
@@ -1246,9 +1246,9 @@ pub struct Window {
     is_minimizable: bool,
     last_window_bounds: WindowBounds,
     sprite_atlas: Arc<dyn PlatformAtlas>,
-    // HERDR: track per-window foreground-colored glyph tiles so unused variants retire.
+    // APOLLO: track per-window foreground-colored glyph tiles so unused variants retire.
     foreground_glyph_tiles: FxHashMap<RenderGlyphParams, (AtlasTile, Bounds<DevicePixels>)>,
-    // HERDR: track per-window image tiles and asset loads for retirement and LRU pruning.
+    // APOLLO: track per-window image tiles and asset loads for retirement and LRU pruning.
     image_tiles: FxHashMap<RenderImageParams, (AtlasTile, Option<Arc<RenderImage>>)>,
     image_assets: FxHashMap<(TypeId, u64), crate::ImageLoad>,
     accessed_image_assets: FxHashSet<(TypeId, u64)>,
@@ -1277,7 +1277,7 @@ pub struct Window {
     focused_text_input: Option<FocusId>,
     pub(crate) image_cache_stack: Vec<AnyImageCache>,
     pub(crate) rendered_frame: Frame,
-    // HERDR: distinguish an empty scene from a window that has not drawn yet.
+    // APOLLO: distinguish an empty scene from a window that has not drawn yet.
     rendered_frame_size: Option<(Size<Pixels>, f32)>,
     pub(crate) next_frame: Frame,
     next_hitbox_id: HitboxId,
@@ -1290,7 +1290,7 @@ pub struct Window {
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
-    // HERDR: distinguish explicit blur() handoff from unmount focus loss.
+    // APOLLO: distinguish explicit blur() handoff from unmount focus loss.
     focus_lost_yielded: bool,
     yielded_focus: Option<FocusId>,
     default_prevented: bool,
@@ -2762,7 +2762,7 @@ impl Window {
         }
     }
 
-    /// HERDR: Invalidate a cached view that has yet to prepaint in this draw.
+    /// APOLLO: Invalidate a cached view that has yet to prepaint in this draw.
     pub fn refresh_view_in_prepaint(&mut self, entity: EntityId) {
         self.invalidator.debug_assert_prepaint();
         self.mark_view_dirty(entity);
@@ -2790,7 +2790,7 @@ impl Window {
         })
     }
 
-    /// HERDR: Whether the focus-lost notification came from an explicit keyboard handoff.
+    /// APOLLO: Whether the focus-lost notification came from an explicit keyboard handoff.
     /// Available while focus-lost listeners are running.
     pub fn focus_was_yielded(&self) -> bool {
         self.focus_lost_yielded
@@ -2828,7 +2828,7 @@ impl Window {
         self.refresh();
     }
 
-    /// HERDR: Clear focus and tell focus-lost listeners that the control gave up the keyboard.
+    /// APOLLO: Clear focus and tell focus-lost listeners that the control gave up the keyboard.
     pub fn yield_focus(&mut self, cx: &mut App) {
         let focused = self.focus;
         self.blur(cx);
@@ -3155,7 +3155,7 @@ impl Window {
     /// next frame.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_next_frame(&mut self, cx: &mut App) -> usize {
-        // HERDR: include the present-only step in headless frames.
+        // APOLLO: include the present-only step in headless frames.
         self.advance_scene_animations(cx);
         let callbacks = self.next_frame_callbacks.take();
         let count = callbacks.len();
@@ -3300,7 +3300,7 @@ impl Window {
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
     /// This does not present the frame to screen - useful for visual testing where we want
     /// to capture what would be rendered without displaying it or requiring the window to be visible.
-    // HERDR: guard capture against unrendered or stale-sized frames.
+    // APOLLO: guard capture against unrendered or stale-sized frames.
     #[cfg(any(test, feature = "test-support", feature = "render-to-image"))]
     pub fn render_to_image(&self) -> anyhow::Result<image::RgbaImage> {
         anyhow::ensure!(
@@ -3332,7 +3332,7 @@ impl Window {
         self.scene_animation_interval.get()
     }
 
-    /// HERDR: How many places in the drawing order the most recently rendered frame looked for.
+    /// APOLLO: How many places in the drawing order the most recently rendered frame looked for.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_places(&self) -> usize {
         self.rendered_frame.scene.places()
@@ -3994,7 +3994,7 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
-        // HERDR: Cached paint ranges can reuse image sprites without calling paint_image.
+        // APOLLO: Cached paint ranges can reuse image sprites without calling paint_image.
         // Retire atlas tiles only after neither live scene references them, and prune idle assets.
         let current_image_tiles: FxHashSet<_> = self
             .next_frame
@@ -4040,7 +4040,7 @@ impl Window {
         cx.entities.restore_accessed(rendered_entities);
         cx.prune_image_assets();
         if !self.foreground_glyph_tiles.is_empty() {
-            // HERDR: Cached paint ranges can reuse sprites without calling paint_emoji.
+            // APOLLO: Cached paint ranges can reuse sprites without calling paint_emoji.
             // Keep both live scenes; retire only variants neither scene references.
             let live: FxHashSet<_> = self
                 .next_frame
@@ -5280,7 +5280,7 @@ impl Window {
         self.paint_quad_with_fade(quad, None);
     }
 
-    // HERDR: a timed fill stays one quad, including rounded corners.
+    // APOLLO: a timed fill stays one quad, including rounded corners.
     pub(crate) fn paint_quad_with_fade(
         &mut self,
         quad: PaintQuad,
@@ -5590,7 +5590,7 @@ impl Window {
         self.paint_emoji_with_color(origin, font_id, glyph_id, font_size, Hsla::black())
     }
 
-    /// HERDR: Paints a color glyph using the run color for foreground palette entries.
+    /// APOLLO: Paints a color glyph using the run color for foreground palette entries.
     pub fn paint_emoji_with_color(
         &mut self,
         origin: Point<Pixels>,
@@ -5659,7 +5659,7 @@ impl Window {
         Ok(())
     }
 
-    /// HERDR: Invalidate SVG assets at or beneath this path and redraw their consumers.
+    /// APOLLO: Invalidate SVG assets at or beneath this path and redraw their consumers.
     pub fn invalidate_svg(&mut self, path: &str) {
         self.sprite_atlas.remove_svg(path);
         self.refresh();
@@ -5779,7 +5779,7 @@ impl Window {
             return Ok(());
         }
 
-        // HERDR: skip uploading off-screen/clipped images to the sprite atlas.
+        // APOLLO: skip uploading off-screen/clipped images to the sprite atlas.
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
         let content_mask = self.snapped_content_mask();
         if visible_bounds_snapped.intersect(&content_mask.bounds).is_empty() {
@@ -5901,7 +5901,7 @@ impl Window {
         Ok(())
     }
 
-    /// HERDR: Images referenced by the window's current image tiles.
+    /// APOLLO: Images referenced by the window's current image tiles.
     #[cfg(any(test, feature = "test-support"))]
     pub fn displayed_images(&self) -> Vec<Arc<RenderImage>> {
         self.image_tiles
@@ -5910,7 +5910,7 @@ impl Window {
             .collect()
     }
 
-    /// HERDR: Returns whether a particular frame is present in the sprite atlas.
+    /// APOLLO: Returns whether a particular frame is present in the sprite atlas.
     #[cfg(any(test, feature = "test-support"))]
     pub fn has_image_frame_atlas_entry(&self, data: &RenderImage, frame_index: usize) -> bool {
         self.sprite_atlas
@@ -6198,7 +6198,7 @@ impl Window {
         )));
     }
 
-    /// HERDR: Observe matching mouse events after capture and before bubbling, even when
+    /// APOLLO: Observe matching mouse events after capture and before bubbling, even when
     /// capture stops propagation. Observers cannot change event propagation.
     /// Register during paint. The observer is cleared when the element is no longer painted.
     pub fn observe_mouse_event<Event: MouseEvent>(
@@ -6373,7 +6373,7 @@ impl Window {
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
-            // HERDR: A drag from another app moves the pointer without sending mouse moves.
+            // APOLLO: A drag from another app moves the pointer without sending mouse moves.
             PlatformInput::FileDrop(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
@@ -8283,7 +8283,7 @@ impl<V: 'static + Render> WindowHandle<V> {
             .ok()
     }
 
-    /// HERDR: Synchronizes pending updates for this window and captures its current frame as an RGBA image.
+    /// APOLLO: Synchronizes pending updates for this window and captures its current frame as an RGBA image.
     #[cfg(any(test, feature = "test-support", feature = "render-to-image"))]
     pub fn render_current_to_image<C: crate::AppContext>(
         &self,
@@ -8391,7 +8391,7 @@ impl AnyWindowHandle {
     ) -> anyhow::Result<image::RgbaImage> {
         anyhow::ensure!(!draw_in_progress(), "cannot capture window image during draw");
 
-        // HERDR: separate update closures flush App effects between phases;
+        // APOLLO: separate update closures flush App effects between phases;
         // two passes bound animation cascades; schedule/wake re-arms presentation
         // because draw() sets needs_present without calling present().
         for _ in 0..2 {

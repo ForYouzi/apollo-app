@@ -1,5 +1,5 @@
 //! Every command the app runs, defined once. Keys, menus, mods and
-//! `herdr-app do` all run these; key checks, `herdr-app commands` and the docs come
+//! `apollo-app do` all run these; key checks, `apollo-app commands` and the docs come
 //! from this list. Mods' own commands are `<mod>.<command>`.
 
 use serde_json::{Value, json};
@@ -30,7 +30,7 @@ const fn cmd(name: &'static str, args: &'static [Arg], about: &'static str) -> C
 pub const COMMANDS: &[Command] = &[
     // What exists.
     cmd("space.new", &[opt("name"), opt("folder"), opt("tab"), opt("argv"), opt("task"), opt("machine"), opt("focus")],
-        "Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`hc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown)."),
+        "Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`apc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown)."),
     cmd("space.close", &[opt("id"), opt("confirmed")], "Close a space and end its terminals (asks first unless confirmed)."),
     cmd("space.rename", &[opt("id"), opt("name")], "Rename a space (asks the person when no name; an empty name: called after where its first terminal is again)."),
     cmd("space.color", &[opt("id"), req("color")], "Give a space a color (default: the shown one): cyan, yellow, blue, magenta, green, red, or #rrggbb."),
@@ -47,7 +47,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("terminal.park", &[req("terminal")], "Take a terminal's pane away and disable core keep; it keeps running (a sub-agent shows under its parent again)."),
     cmd("terminal.right_click", &[req("to"), opt("terminal")], concat!("Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: \"program\" or \"menu\" (", crate::brand::name!(), "'s, the default). Shift+right-click is always the menu.")),
     cmd("terminal.pin", &[req("terminal"), req("pinned")], "Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every client shows them, and end with it."),
-    cmd("terminal.kill", &[req("terminal")], "End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a herdr.space label. Core still applies parent-lifetime rules."),
+    cmd("terminal.kill", &[req("terminal")], "End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a apollo.space label. Core still applies parent-lifetime rules."),
     // What you see.
     cmd("space.select", &[opt("index"), opt("id")], "Show a space (by position or id)."),
     cmd("space.next", &[], "Show the next space."),
@@ -80,11 +80,11 @@ pub const COMMANDS: &[Command] = &[
     cmd("agent.sort", &[req("by")], "Order the agent lists: by \"space\", or by \"priority\" (those that need you first)."),
     cmd("agent.interrupt", &[opt("terminal")], "Press an agent's stop key (default: the focused one)."),
     // Other machines. `machine` defaults to the shown space's, else to the only one.
-    cmd("machine.add", &[opt("target")], "Add a machine by how ssh reaches it (user@host): a dialog that signs in and installs herdr-core for the person; a script only adds one that is ready."),
+    cmd("machine.add", &[opt("target")], "Add a machine by how ssh reaches it (user@host): a dialog that signs in and installs apollo-core for the person; a script only adds one that is ready."),
     cmd("machine.connect", &[opt("machine")], "Connect a machine again now, also one that was disconnected."),
     cmd("machine.disconnect", &[opt("machine")], "Disconnect a machine. Its terminals keep running there, and it stays in the sidebar until it is connected again."),
     cmd("machine.rename", &[opt("machine"), opt("name")], "Name a machine, upper case and spaces too (asks the person when no name). Commands and addresses use the name in small letters, with - for a space."),
-    cmd("machine.update", &[opt("machine")], "Copy this computer's herdr-core to a machine. Its terminals keep running."),
+    cmd("machine.update", &[opt("machine")], "Copy this computer's apollo-core to a machine. Its terminals keep running."),
     cmd("machine.remove", &[opt("machine"), opt("confirmed")], "Forget a machine (asks first unless confirmed). Its terminals keep running there."),
     cmd("agent.next", &[], "Show the next agent, in the order the agents list shows them."),
     cmd("agent.prev", &[], "Show the previous agent."),
@@ -108,10 +108,10 @@ pub const COMMANDS: &[Command] = &[
     cmd("app.feedback", &[opt("message"), opt("from")], "Draft feedback for the person to review and send (from: person or agent)."),
     cmd("app.palette", &[], "Toggle the command palette: every command by name, with its key; calling again closes it."),
     cmd("app.settings", &[opt("section")], "Open Settings. Sections are look, machines, agents, alerts, updates, privacy, and keyboard (macOS only)."),
-    cmd("app.check_updates", &[], concat!("Look for a newer herdr-core and ", crate::brand::name!(), " release now. ", crate::brand::name!(), " never updates itself: new versions are on the Releases page.")),
+    cmd("app.check_updates", &[], concat!("Look for a newer apollo-core and ", crate::brand::name!(), " release now. ", crate::brand::name!(), " never updates itself: new versions are on the Releases page.")),
     cmd("app.download_update", &[], "Open the Releases page to download the app manually, like app.update. No files are installed."),
     cmd("app.test_notification", &[], "Send a test system notification now (macOS asks for permission the first time)."),
-    cmd("app.update_core", &[], "Update herdr-core to its latest release of this generation; terminals keep running."),
+    cmd("app.update_core", &[], "Update apollo-core to its latest release of this generation; terminals keep running."),
     cmd("app.reset", &[], "The escape hatch: set the shown layout and keys aside, back to the default screen."),
     cmd("app.theme", &[req("name")], "Use a theme (a preset or themes/<name>.json)."),
     cmd("app.zoom_in", &[], "Make everything bigger."),
@@ -174,7 +174,7 @@ pub fn missing(c: &Command, args: &Value) -> Option<&'static str> {
     })
 }
 
-/// The list as data, for `herdr-app commands` and mods.
+/// The list as data, for `apollo-app commands` and mods.
 pub fn listing() -> Value {
     Value::Array(
         COMMANDS
@@ -204,7 +204,7 @@ mod tests {
     fn update_texts_point_at_the_releases_page() {
         for name in ["app.check_updates", "app.update", "app.download_update"] {
             let about = find(name).unwrap().about;
-            assert!(about.contains("Releases page") && !about.contains("Herdr"), "{name}: {about}");
+            assert!(about.contains("Releases page"), "{name}: {about}");
         }
         let settings = include_str!("../defaults/frame/settings/pages/updates.js");
         assert!(!settings.contains("looks for both") && settings.contains("Releases page"));
@@ -257,7 +257,7 @@ mod tests {
         let move_ = find("space.move").unwrap();
         assert_eq!(missing(move_, &json!({ "id": " ", "index": 1 })), Some("id"));
         assert_eq!(missing(move_, &json!({ "id": "sp1", "index": 1 })), None);
-        // Names are optional: none is Herdr's automatic one.
+        // Names are optional: none is Apollo's automatic one.
         assert_eq!(missing(find("space.new").unwrap(), &json!({})), None);
     }
 }

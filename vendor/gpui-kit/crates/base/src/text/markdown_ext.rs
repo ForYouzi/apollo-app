@@ -292,7 +292,7 @@ impl MarkdownExtensions {
 
     /// Set whether raw HTML in Markdown is parsed as HTML (the default).
     ///
-    /// HERDR: When `false`, render raw HTML tags and blocks as literal text
+    /// APOLLO: When `false`, render raw HTML tags and blocks as literal text
     /// without parsing Markdown/entities/images inside them. Markdown outside
     /// those fragments, including autolinks, still renders.
     pub fn raw_html(mut self, enabled: bool) -> Self {
@@ -301,7 +301,7 @@ impl MarkdownExtensions {
         self
     }
 
-    // HERDR: keep HTML in the AST so its contents never become Markdown.
+    // APOLLO: keep HTML in the AST so its contents never become Markdown.
     pub(super) fn renders_raw_html(&self) -> bool {
         !self.disable_raw_html
     }
@@ -480,7 +480,7 @@ impl MarkdownExtensions {
         // construct swallows a `$$` block, so a block plugin matching
         // `Node::Math` never fires and the formula renders inline.
         options.constructs.math_flow = true;
-        // HERDR: keep `html_flow` and `html_text` enabled when `disable_raw_html`
+        // APOLLO: keep `html_flow` and `html_text` enabled when `disable_raw_html`
         // is set so raw HTML stays `Node::Html` in the AST and inner text like
         // `*literal*`, `&amp;`, or `![image](...)` is never parsed as Markdown.
         // The renderer emits `Node::Html` as literal text when `!renders_raw_html()`.

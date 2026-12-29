@@ -3,8 +3,8 @@
     "Cargo.lock",
     "Cargo.toml",
     "crates/ghostty-sys/Cargo.toml",
-    "crates/herdr-shell/Cargo.toml",
-    "crates/herdr-shell/LICENSE-APACHE",
+    "crates/apollo-shell/Cargo.toml",
+    "crates/apollo-shell/LICENSE-APACHE",
     "defaults/icons/LICENSES.md",
     "vendor/gpui-kit/Cargo.toml",
     "vendor/gpui-kit/LICENSE-APACHE",
@@ -57,10 +57,10 @@
       ]
     },
     {
-      "name": "gpui-kit shell (origin of crates/herdr-shell)",
+      "name": "gpui-kit shell (origin of crates/apollo-shell)",
       "source": "https://github.com/longbridge/gpui-kit/tree/1ccf011/crates/shell",
       "files": [
-        "crates/herdr-shell/LICENSE-APACHE"
+        "crates/apollo-shell/LICENSE-APACHE"
       ]
     },
     {

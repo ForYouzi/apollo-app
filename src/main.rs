@@ -9,7 +9,7 @@ mod commands;
 mod control;
 mod core_bin;
 mod files;
-mod hc;
+mod apc;
 mod install_folder;
 mod keys;
 mod layout;
@@ -50,35 +50,34 @@ mod wsl;
 use gpui::*;
 
 const HELP: &str = concat!("\
-herdr-app: the ", brand::name!(), " desktop app. With no arguments it opens the window.
+apollo-app: the ", brand::name!(), " desktop app. With no arguments it opens the window.
 
 Usage:
-  herdr-app                        open the window
-  herdr-app ls                     spaces, their tabs and terminals, in the open window
-  herdr-app do <command> [args]    run a command: --name api --argv '[\"pi\"]', or one JSON object
-  herdr-app feedback <text>        draft feedback for the person to review and send
-  herdr-app commands               every command, its arguments, what it does
-  herdr-app status                 what the window shows, and any errors
-  herdr-app shot [file.png]        save the current window frame (default: herdr-shot.png)
-  herdr-app check <mod folder>     load a mod once and report what's wrong
-  herdr-app --skill                Agent Skill: driving the window, and where hc fits
-  herdr-app --version
+  apollo-app                        open the window
+  apollo-app ls                     spaces, their tabs and terminals, in the open window
+  apollo-app do <command> [args]    run a command: --name api --argv '[\"pi\"]', or one JSON object
+  apollo-app feedback <text>        draft feedback for the person to review and send
+  apollo-app commands               every command, its arguments, what it does
+  apollo-app status                 what the window shows, and any errors
+  apollo-app shot [file.png]        save the current window frame (default: apollo-shot.png)
+  apollo-app check <mod folder>     load a mod once and report what's wrong
+  apollo-app --skill                Agent Skill: driving the window, and where apc fits
+  apollo-app --version
 
-The terminals run in herdr-core (`hc`), which keeps them alive when the
-window closes. `hc --help`: start, read, wait on and talk to terminals and
+The terminals run in apollo-core (`apc`), which keeps them alive when the
+window closes. `apc --help`: start, read, wait on and talk to terminals and
 agents. The app shows them and arranges them in spaces and tabs.
 
-Home: ~/.config/herdr-app (HERDR_APP_HOME picks another).
-On Windows the command is `apollo-app`.
+Home: ~/.config/apollo-app (APOLLO_APP_HOME picks another).
 ");
 
-/// The folder tests put their scratch data in: `HERDR_TEST_TMPDIR` if set, else /var/tmp.
+/// The folder tests put their scratch data in: `APOLLO_TEST_TMPDIR` if set, else /var/tmp.
 #[cfg(test)]
 fn test_tmp() -> std::path::PathBuf {
-    std::env::var_os("HERDR_TEST_TMPDIR").map_or_else(|| "/var/tmp".into(), Into::into)
+    std::env::var_os("APOLLO_TEST_TMPDIR").map_or_else(|| "/var/tmp".into(), Into::into)
 }
 
-/// A Windows window app has no console: answers to `herdr-app ls` and the
+/// A Windows window app has no console: answers to `apollo-app ls` and the
 /// like go to the terminal it was started from. Output already piped (agents,
 /// scripts) keeps its pipes.
 #[cfg(windows)]
@@ -102,8 +101,8 @@ fn prepare_wsl_check() -> Result<(), String> {
     let Ok(choices) = settings::load_connection_choices() else { return Ok(()) };
     wsl::init(choices.wsl);
     if let Some(distro) = wsl::active() {
-        // A check runs real mod operations. Never fall back to an unvalidated `hc`.
-        let bin = core_bin::find(choices.core.as_deref())?.ok_or_else(|| format!("No guest herdr-core found in WSL ({distro}); install it in Setup before checking mods."))?;
+        // A check runs real mod operations. Never fall back to an unvalidated `apc`.
+        let bin = core_bin::find(choices.core.as_deref())?.ok_or_else(|| format!("No guest apollo-core found in WSL ({distro}); install it in Setup before checking mods."))?;
         core_bin::use_core(bin);
     }
     Ok(())
@@ -122,10 +121,10 @@ fn main() {
     if args.len() > 1 {
         attach_console();
     }
-    // `herdr-app check <mod>` / `herdr-app types <mod>`: gpui-shell's own checker, with Herdr's module installed.
+    // `apollo-app check <mod>` / `apollo-app types <mod>`: gpui-shell's own checker, with Apollo's module installed.
     if matches!(args.get(1).map(String::as_str), Some("check" | "types")) {
         if args[1] == "check" && let Err(error) = prepare_wsl_check() {
-            eprintln!("herdr-app check: {error}");
+            eprintln!("apollo-app check: {error}");
             std::process::exit(1);
         }
         mods::install_check_policy();
@@ -138,12 +137,12 @@ fn main() {
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    eprintln!("herdr-app check: {error:#}");
+                    eprintln!("apollo-app check: {error:#}");
                     std::process::exit(1);
                 }
             }
         }
-        herdr_shell::host::main_with_components(herdr_shell::FrozenComponentRegistry::default());
+        apollo_shell::host::main_with_components(apollo_shell::FrozenComponentRegistry::default());
         return;
     }
     if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "feedback" | "shot")) {
@@ -156,9 +155,9 @@ fn main() {
         None => {}
         Some("-h" | "--help" | "help") => return print!("{HELP}"),
         Some("--skill") => return print!("{}", include_str!("SKILL.md")),
-        Some("-V" | "--version" | "version") => return println!("herdr-app {}", env!("CARGO_PKG_VERSION")),
+        Some("-V" | "--version" | "version") => return println!("apollo-app {}", env!("CARGO_PKG_VERSION")),
         Some(other) => {
-            eprint!("herdr-app: unknown argument {other:?}\n\n{HELP}");
+            eprint!("apollo-app: unknown argument {other:?}\n\n{HELP}");
             std::process::exit(2);
         }
     }
@@ -167,9 +166,9 @@ fn main() {
     core_bin::fill_path();
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("HERDR_APP_LOG")
+            tracing_subscriber::EnvFilter::try_from_env("APOLLO_APP_LOG")
                 // Keep gpui_shell=info for JS console logs (SCRIPT_TARGET = "gpui_shell::script").
-                .unwrap_or_else(|_| "warn,herdr_app=info,herdr_shell=info,gpui_shell=info".into()),
+                .unwrap_or_else(|_| "warn,apollo_app=info,apollo_shell=info,gpui_shell=info".into()),
         )
         .init();
 
@@ -183,16 +182,16 @@ fn main() {
     // The core people installed; without one, the setup screen installs it.
     let choices = settings::load_connection_choices().unwrap_or_default();
     wsl::init(choices.wsl);
-    let core: Result<std::sync::Arc<hc::Core>, setup::Need> = match core_bin::find(choices.core.as_deref()) {
+    let core: Result<std::sync::Arc<apc::Core>, setup::Need> = match core_bin::find(choices.core.as_deref()) {
         Err(error) => Err(setup::Need::Connect(error)),
         Ok(None) => Err(setup::Need::Install),
         Ok(Some(bin)) => {
             core_bin::use_core(bin);
-            match hc::Core::connect() {
+            match apc::Core::connect() {
                 // One that can't serve this app gets the screen that fixes it.
-                Ok(core) => hc::check(&core.hello).map(|()| core).map_err(setup::Need::Fix),
+                Ok(core) => apc::check(&core.hello).map(|()| core).map_err(setup::Need::Fix),
                 Err(e) => {
-                    eprintln!("herdr-app: {e:#}");
+                    eprintln!("apollo-app: {e:#}");
                     Err(setup::Need::connection(e))
                 }
             }
@@ -204,12 +203,12 @@ fn main() {
     telemetry::start(settings::telemetry_setting(&person));
     bench::start();
     if let Err(e) = mods::write_workspace() {
-        eprintln!("herdr-app: cannot write {}: {e}", mods::app_dir().display());
+        eprintln!("apollo-app: cannot write {}: {e}", mods::app_dir().display());
     }
 
     gpui_platform::application()
         // Mods run programs already; the user's own links (dotfiles, Nix) may point out.
-        .with_assets(herdr_shell::AppAssets::new(mods::app_dir()).following_links())
+        .with_assets(apollo_shell::AppAssets::new(mods::app_dir()).following_links())
         .run(move |cx| {
             cx.set_app_identity(brand::BUNDLE_ID, brand::NAME);
             let fonts = settings::BUNDLED_FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect();
@@ -263,7 +262,7 @@ fn main() {
 }
 
 /// The main window, on a connected core.
-pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiver<mods::Request>, cx: &mut App) {
+pub fn open_main(core: std::sync::Arc<apc::Core>, requests: async_channel::Receiver<mods::Request>, cx: &mut App) {
             let (window_bounds, display_id) = place::initial(cx);
             let options = WindowOptions {
                 window_bounds: Some(window_bounds),
@@ -281,8 +280,8 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
                 // system's off on the first render, while KWin maps the window, shrinks
                 // it to 20x20; turning it on later (a "system" layout) is fine.
                 window_decorations: Some(WindowDecorations::Client),
-                // Herdr Dev and other side-by-side builds get their own dock icon.
-                app_id: Some(std::env::var("HERDR_APP_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| crate::brand::APP_ID.into())),
+                // Apollo Dev and other side-by-side builds get their own dock icon.
+                app_id: Some(std::env::var("APOLLO_APP_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| crate::brand::APP_ID.into())),
                 ..Default::default()
             };
             cx.open_window(options, |window, cx| cx.new(|cx| window::AppWindow::new(core, requests, window, cx)))

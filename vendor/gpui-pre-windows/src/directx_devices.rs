@@ -35,7 +35,7 @@ pub(crate) fn try_to_recover_from_device_lost<T>(mut f: impl FnMut() -> Result<T
         .context("DirectXRenderer failed to recover from lost device after multiple attempts")
 }
 
-/// HERDR: `auto` (default), `force` or `off`: draw the cheaper way meant for
+/// APOLLO: `auto` (default), `force` or `off`: draw the cheaper way meant for
 /// a CPU rasterizer.
 pub(crate) const SOFTWARE_RENDER: &str = "GPUI_SOFTWARE_RENDER";
 /// Microsoft's PCI vendor id: WARP, and the "Microsoft Basic Render Driver"
@@ -43,7 +43,7 @@ pub(crate) const SOFTWARE_RENDER: &str = "GPUI_SOFTWARE_RENDER";
 /// software flag.
 const MICROSOFT_VENDOR_ID: u32 = 0x1414;
 
-/// HERDR: whether to draw the cheaper way meant for a CPU rasterizer, from
+/// APOLLO: whether to draw the cheaper way meant for a CPU rasterizer, from
 /// `GPUI_SOFTWARE_RENDER` and the adapter.
 pub(crate) fn software_render(env: Option<&str>, adapter_flags: u32, vendor_id: u32) -> bool {
     match env.map(str::trim) {
@@ -62,7 +62,7 @@ pub(crate) struct DirectXDevices {
     pub(crate) dxgi_factory: IDXGIFactory6,
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
-    /// HERDR: draw the cheaper way; see [`software_render`].
+    /// APOLLO: draw the cheaper way; see [`software_render`].
     pub(crate) software: bool,
 }
 

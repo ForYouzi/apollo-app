@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { playSound, run, window } from "herdr";
+import { playSound, run, window } from "apollo";
 
 export const alertsPage = {
   alerts(t) {

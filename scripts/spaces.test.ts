@@ -26,7 +26,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
     if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
     return element;
   } });
-  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "machineLabel", `${source}; return Spaces;`)(
+  const Spaces = new Function("View", "apc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "machineLabel", `${source}; return Spaces;`)(
     class {},
     async (args: string[]) => {
       calls.push(args);
@@ -53,7 +53,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
 
 test("git grouping reads refs for normal, detached, unborn and bare worktrees", async () => {
   // Git answers with real paths, and the temp folder is behind a link on macOS (/var -> /private/var).
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-spaces-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "apollo-spaces-")));
   const git = (cwd: string, ...args: string[]) => {
     const result = Bun.spawnSync(["git", ...args], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" } });
     if (result.exitCode) throw new Error(result.stderr.toString());
@@ -594,14 +594,14 @@ test("space avatars keep complete emoji sequences", () => {
 test("space rows keep the full label and omit matching git details after an emoji", () => {
   const h = harness();
   const t = new Proxy({}, { get: () => "#000000" });
-  const g = { name: "herdr-app", branch: "topic", ahead: 2, behind: 0 };
+  const g = { name: "apollo-app", branch: "topic", ahead: 2, behind: 0 };
   const rowLabels = (name: string, tree: string | null = null) => {
     h.labels.length = 0;
     h.view.row({ w: { id: "s1", name }, i: 0, g, tree }, t);
     return h.labels;
   };
-  expect(rowLabels("🐼 Herdr-App")).toEqual(["🐼", "🐼 Herdr-App", "topic", "↑2"]);
-  expect(rowLabels("✌🏻 topic")).toEqual(["✌🏻", "✌🏻 topic", "herdr-app", "↑2"]);
+  expect(rowLabels("🐼 Apollo-App")).toEqual(["🐼", "🐼 Apollo-App", "topic", "↑2"]);
+  expect(rowLabels("✌🏻 topic")).toEqual(["✌🏻", "✌🏻 topic", "apollo-app", "↑2"]);
   expect(rowLabels("🐼 topic", "└─")).toEqual(["🐼 topic", "↑2"]);
 });
 

@@ -144,7 +144,7 @@ pub enum InputEvent {
     PressEnter { secondary: bool, shift: bool },
     Focus,
     Blur,
-    /// HERDR: a paste found no text on the clipboard (an image, say): the owner may read it.
+    /// APOLLO: a paste found no text on the clipboard (an image, say): the owner may read it.
     PasteWithoutText,
 }
 
@@ -1797,11 +1797,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         });
     }
 
-    /// HERDR: Give up the keyboard when the field or one of its descendants has focus.
+    /// APOLLO: Give up the keyboard when the field or one of its descendants has focus.
     /// The state remains usable and receives the usual focus-loss notification.
     pub fn blur(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.focus_handle.contains_focused(window, cx) {
-            // HERDR: let the embedding app distinguish a handoff from disappearing focus.
+            // APOLLO: let the embedding app distinguish a handoff from disappearing focus.
             #[cfg(not(feature = "gpui-fast"))]
             window.yield_focus(cx);
             #[cfg(feature = "gpui-fast")]
@@ -2392,7 +2392,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.delete_selections(
             false,
             EditIntent::Backspace,
-            // HERDR (B30): Backspace deletes one Unicode code point back (matching 1ccf011)
+            // APOLLO (B30): Backspace deletes one Unicode code point back (matching 1ccf011)
             // so combining accents and Indic/Thai vowel signs can be edited without erasing
             // the base character; arrows and forward Delete remain grapheme-cluster aware.
             |s, offset| s.previous_codepoint_boundary(offset)..offset,
@@ -2477,7 +2477,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.delete_selections(
             true,
             EditIntent::Atomic,
-            // HERDR (B24): keep Ctrl+Delete deleting whitespace plus the next word
+            // APOLLO (B24): keep Ctrl+Delete deleting whitespace plus the next word
             // on Linux/Windows (matching 1ccf011).
             |s, offset| offset..s.next_word_delete_end_at(offset, false),
             window,
@@ -2526,7 +2526,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             M::clear_inline_completion(self, cx);
         }
 
-        // HERDR (B22): keep secondary Enter (Cmd/Ctrl+Enter) inserting a newline
+        // APOLLO (B22): keep secondary Enter (Cmd/Ctrl+Enter) inserting a newline
         // in multi-line inputs when `submit_on_enter` is off (matching 1ccf011),
         // while still emitting `InputEvent::PressEnter`.
         let insert_newline = self.is_multi_line() && (!self.submit_on_enter || action.shift);
@@ -3141,7 +3141,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             );
         }
 
-        // HERDR: only stop propagation when the scroll offset (or active bounce)
+        // APOLLO: only stop propagation when the scroll offset (or active bounce)
         // actually changed, so an input at its scroll edge lets the wheel chain
         // to its parent scroll container (matching 1ccf011).
         let offset_changed = self.scroll_handle.offset() != old_offset
@@ -3158,7 +3158,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.edit_menu_on_scroll(event.touch_phase, cx);
     }
 
-    /// HERDR (B14): Whether the text claims a wheel event moving by `delta`
+    /// APOLLO (B14): Whether the text claims a wheel event moving by `delta`
     /// from enclosing scroll areas: true only while bounce is enabled/active or
     /// the offset still has room to move in `delta`'s direction (matching
     /// `clamp_vertical_scroll_offset_f64` in `f64`). A zero-delta event does
@@ -3412,7 +3412,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if self.selections.iter().all(|sel| sel.is_empty()) {
-            // HERDR (B21): empty selection in a focused input leaves Copy a no-op
+            // APOLLO (B21): empty selection in a focused input leaves Copy a no-op
             // without propagating to window text selection (matching 1ccf011).
             return;
         }
@@ -3498,7 +3498,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx: &mut Context<Self>,
     ) {
         let Some(mut new_text) = clipboard.text().filter(|text| !text.is_empty()) else {
-            // HERDR: let the host inspect non-text clipboard items (e.g. images).
+            // APOLLO: let the host inspect non-text clipboard items (e.g. images).
             cx.emit(InputEvent::PasteWithoutText);
             return;
         };
@@ -4274,7 +4274,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.clamp_offset_to_visible_backward(offset)
     }
 
-    /// HERDR (B30): step one Unicode code point back (matching 1ccf011) for Backspace.
+    /// APOLLO (B30): step one Unicode code point back (matching 1ccf011) for Backspace.
     pub(super) fn previous_codepoint_boundary(&self, offset: usize) -> usize {
         let offset = self.cursor_boundary(offset.saturating_sub(1), Bias::Left);
         self.clamp_offset_to_visible_backward(offset)
@@ -4448,7 +4448,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             Cow::Borrowed(new_text)
         };
 
-        // HERDR (B23): keep literal tabs in single-line inputs (matching 1ccf011).
+        // APOLLO (B23): keep literal tabs in single-line inputs (matching 1ccf011).
         if self.is_single_line() && normalized.contains(['\n', '\r']) {
             Cow::Owned(normalized.replace(['\n', '\r'], ""))
         } else {
@@ -9159,7 +9159,7 @@ mod tests {
                 state.set_value("one  \ntwo", window, cx);
                 assert_eq!(state.next_word_delete_end_at(3, true), 5);
 
-                // HERDR (B24): Ctrl+Delete deletes whitespace plus the next word on all OSes.
+                // APOLLO (B24): Ctrl+Delete deletes whitespace plus the next word on all OSes.
                 state.set_value("    four leading spaces", window, cx);
                 state.set_selected_range(0..0, cx);
                 state.delete_next_word(&DeleteToNextWordEnd, window, cx);
@@ -9628,7 +9628,7 @@ mod tests {
         let _ = view;
         assert!(
             !parent_saw_copy.get(),
-            "HERDR (B21): empty-selection Copy in a focused input must not propagate to ancestors"
+            "APOLLO (B21): empty-selection Copy in a focused input must not propagate to ancestors"
         );
     }
 
@@ -10946,7 +10946,7 @@ mod tests {
         }
     }
 
-    // HERDR (B28): custom tab-stop expansion runs only on Windows; macOS and Linux
+    // APOLLO (B28): custom tab-stop expansion runs only on Windows; macOS and Linux
     // keep their native platform tab stops.
     #[cfg(target_os = "windows")]
     #[gpui::test]
@@ -11876,7 +11876,7 @@ mod tests {
                     assert_eq!(state.cursor(), end);
                 }
 
-                // HERDR (B30): arrow keys and forward Delete operate on whole grapheme
+                // APOLLO (B30): arrow keys and forward Delete operate on whole grapheme
                 // clusters, while Backspace deletes one code point back (matching 1ccf011).
                 state.set_selected_range(ends[3]..ends[3], cx);
                 state.backspace(&Backspace, window, cx);
@@ -14457,7 +14457,7 @@ impl InputBaseState<crate::input::EditorMode> {
 }
 
 #[cfg(test)]
-mod herdr_input_tests {
+mod apollo_input_tests {
     use std::{cell::Cell, rc::Rc};
 
     use gpui::{ClipboardItem, TestAppContext};

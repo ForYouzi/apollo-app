@@ -1,6 +1,6 @@
 //! Claude Code back in its own conversation after a restart (#38).
 //!
-//! herdr-core (0.1.23 and later) starts a lost kept terminal's program again from the
+//! apollo-core (0.1.23 and later) starts a lost kept terminal's program again from the
 //! command that program reported with OSC 7577. Claude Code reports none, so the app does
 //! it for it, as the protocol allows a helper to: it finds the conversation from Claude's
 //! own files, by process id, and writes the report to the pane's terminal. The core checks
@@ -88,7 +88,7 @@ pub struct Told(HashMap<String, Terminal>);
 /// The listed terminal, if it is one the app may report for.
 pub fn pane(record: &Value) -> Option<Pane> {
     let address = record["address"].as_str().filter(|a| !a.contains('/'))?;
-    let ours = record.pointer("/labels/herdr.space").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+    let ours = record.pointer("/labels/apollo.space").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
     if !ours || record["state"] != "live" || record["keep"] != true {
         return None;
     }
@@ -132,7 +132,7 @@ fn reports_itself(argv: &[String]) -> bool {
 /// What the core lists in front on Windows while Claude runs behind it: its own helper,
 /// which started it again, and npm's `claude.cmd`.
 fn starts_another(argv: &[String]) -> bool {
-    cfg!(windows) && program(argv).is_some_and(|(name, ..)| name == "cmd" || matches!(name.as_str(), "hc" | "herdr-core") && argv.get(1).is_some_and(|a| a == "__resume"))
+    cfg!(windows) && program(argv).is_some_and(|(name, ..)| name == "cmd" || matches!(name.as_str(), "apc" | "apollo-core") && argv.get(1).is_some_and(|a| a == "__resume"))
 }
 
 /// The process in front, past those that only started it.
@@ -696,7 +696,7 @@ mod tests {
     const MOVED: &str = if cfg!(windows) { r"C:\moved" } else { "/moved" };
     const NOW: u64 = 1_795_543_200;
 
-    /// A computer with one terminal, and the core behind it as herdr-core 0.1.23 keeps its
+    /// A computer with one terminal, and the core behind it as apollo-core 0.1.23 keeps its
     /// records. The shell is 10, the program in front mostly 20.
     #[derive(Default)]
     struct Fake {
@@ -948,13 +948,13 @@ mod tests {
 
     #[test]
     fn only_the_apps_own_local_terminals_with_an_agent_in_front_count() {
-        let record = |argv: &[&str]| json!({"address": "t1", "state": "live", "keep": true, "pid": 10, "labels": {"herdr.space": "s"}, "foreground": {"pid": 20, "argv": argv}});
+        let record = |argv: &[&str]| json!({"address": "t1", "state": "live", "keep": true, "pid": 10, "labels": {"apollo.space": "s"}, "foreground": {"pid": 20, "argv": argv}});
         assert_eq!(pane(&record(&["claude"])), Some(Pane { address: "t1".into(), root: 10, front: 20 }));
         for argv in [&["vim", "claude"][..], &["bash", "claude"], &["node", "server.js", "claude"], &["node", "/bin/copilot-relay"], &["zsh"]] {
             assert_eq!(pane(&record(argv)), None, "{argv:?}");
         }
         assert!(pane(&record(&["node", "/lib/node_modules/@anthropic-ai/claude-code/cli.js"])).is_some());
-        for argv in [&[r"C:\Users\me\.local\bin\Claude.EXE"][..], &["node.exe", r"C:\npm\node_modules\@anthropic-ai\claude-code\cli.js"], &[r"C:\core\herdr-core.exe", "__resume", "x.json"], &[r"C:\WINDOWS\system32\cmd.exe", "/c", "claude.cmd"]] {
+        for argv in [&[r"C:\Users\me\.local\bin\Claude.EXE"][..], &["node.exe", r"C:\npm\node_modules\@anthropic-ai\claude-code\cli.js"], &[r"C:\core\apollo-core.exe", "__resume", "x.json"], &[r"C:\WINDOWS\system32\cmd.exe", "/c", "claude.cmd"]] {
             assert_eq!(pane(&record(argv)).is_some(), cfg!(windows), "{argv:?}");
         }
         for (path, value) in [("/address", json!("vps/t1")), ("/state", json!("finished")), ("/keep", json!(false)), ("/labels", json!({})), ("/foreground", Value::Null)] {
@@ -1082,7 +1082,7 @@ mod tests {
     #[test]
     fn claude_is_found_behind_what_started_it() {
         let home = two("behind");
-        let helper = || process(40, 10, &[r"C:\core\herdr-core.exe", "__resume", "x.json"]);
+        let helper = || process(40, 10, &[r"C:\core\apollo-core.exe", "__resume", "x.json"]);
         for (system, expected) in [
             (running(&["claude"]).set(|p| p.parent = 40).with(helper()), resume(ID)),
             (running(&["claude"]).set(|p| p.parent = 41).with(helper()).with(process(41, 40, &["cmd.exe", "/c", "claude.cmd"])), resume(ID)),
@@ -1308,25 +1308,25 @@ mod tests {
     }
 
     /// The whole way round: Claude Code, installed here or stood in for (scripts/test-resume),
-    /// with `RESUME_LIVE` the line that starts it, on a core of its own (`HC_SESSION=test-x`)
-    /// with herdr-core 0.1.23 or later as `hc` on PATH.
+    /// with `RESUME_LIVE` the line that starts it, on a core of its own (`APC_SESSION=test-x`)
+    /// with apollo-core 0.1.23 or later as `apc` on PATH.
     #[test]
-    #[ignore = "starts an agent on an isolated HC_SESSION=test-* core and crashes it"]
+    #[ignore = "starts an agent on an isolated APC_SESSION=test-* core and crashes it"]
     fn claude_returns_to_its_conversation_after_a_crash() {
-        assert!(std::env::var("HC_SESSION").unwrap().starts_with("test-"));
-        let hc = |args: &[&str]| {
-            let out = std::process::Command::new("hc").args(args).arg("--json").stdin(std::process::Stdio::null()).output().unwrap();
-            serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|e| panic!("hc {args:?}: {e}: {}", String::from_utf8_lossy(&out.stderr)))
+        assert!(std::env::var("APC_SESSION").unwrap().starts_with("test-"));
+        let apc = |args: &[&str]| {
+            let out = std::process::Command::new("apc").args(args).arg("--json").stdin(std::process::Stdio::null()).output().unwrap();
+            serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|e| panic!("apc {args:?}: {e}: {}", String::from_utf8_lossy(&out.stderr)))
         };
         // The machine's own shell, as in a new tab.
-        let run = hc(&["run", "--bg", "--keep", "--no-parent", "--label", "herdr.space=s", "--cwd", env!("CARGO_MANIFEST_DIR")]);
+        let run = apc(&["run", "--bg", "--keep", "--no-parent", "--label", "apollo.space=s", "--cwd", env!("CARGO_MANIFEST_DIR")]);
         let t = run["address"].as_str().unwrap();
         std::thread::sleep(Duration::from_secs(3));
-        hc(&["send", t, &std::env::var("RESUME_LIVE").unwrap()]);
+        apc(&["send", t, &std::env::var("RESUME_LIVE").unwrap()]);
         let until = |what: &str, ready: &mut dyn FnMut(Value) -> bool| {
             let end = std::time::Instant::now() + Duration::from_secs(60);
-            while !ready(hc(&["get", t])) {
-                assert!(std::time::Instant::now() < end, "never: {what}\n{}\n{}", hc(&["get", t]), hc(&["read", t]));
+            while !ready(apc(&["get", t])) {
+                assert!(std::time::Instant::now() < end, "never: {what}\n{}\n{}", apc(&["get", t]), apc(&["read", t]));
                 std::thread::sleep(Duration::from_millis(300));
             }
         };
@@ -1347,13 +1347,13 @@ mod tests {
             eprintln!("RESULT {round}: {:?}", before.as_ref().unwrap().1.0);
             // The core gives up on one lost within ten seconds of coming back.
             std::thread::sleep(Duration::from_secs(12));
-            for holder in hc(&["server", "status"])["holders"].as_array().unwrap() {
+            for holder in apc(&["server", "status"])["holders"].as_array().unwrap() {
                 let pid = holder["pid"].to_string();
                 let (kill, args) = if cfg!(windows) { ("taskkill", ["/F", "/PID", &pid]) } else { ("kill", ["-s", "KILL", &pid]) };
                 assert!(std::process::Command::new(kill).args(args).status().unwrap().success());
             }
         }
-        hc(&["kill", t]);
+        apc(&["kill", t]);
     }
 
     #[cfg(target_os = "macos")]

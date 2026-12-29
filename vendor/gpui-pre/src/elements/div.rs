@@ -1909,14 +1909,14 @@ pub struct Div {
     interactivity: InteractivityBox,
     children: SmallVec<[StackSafe<AnyElement>; 2]>,
     prepaint_listener: Option<Box<dyn Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static>>,
-    // HERDR: listener notified with painted bounds during paint.
+    // APOLLO: listener notified with painted bounds during paint.
     paint_listener: Option<Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static>>,
     image_cache: Option<Box<dyn ImageCacheProvider>>,
     prepaint_order_fn: Option<Box<dyn Fn(&mut Window, &mut App) -> SmallVec<[usize; 8]>>>,
 }
 
 impl Div {
-    /// HERDR: Animate only this div's background at presentation time.
+    /// APOLLO: Animate only this div's background at presentation time.
     pub fn with_timed_background_opacity(mut self, fade: crate::TimedTransformation) -> Self {
         self.interactivity.background_fade = Some(Box::new(fade));
         self
@@ -1932,7 +1932,7 @@ impl Div {
         self
     }
 
-    /// HERDR: Call a listener with this div's bounds when it is painted.
+    /// APOLLO: Call a listener with this div's bounds when it is painted.
     pub fn on_paint(
         mut self,
         listener: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static,
@@ -3887,7 +3887,7 @@ pub(crate) fn register_tooltip_mouse_handlers(
             if !phase.capture() {
                 return;
             }
-            // HERDR: A press cancels an old label and keeps it hidden until the pointer leaves.
+            // APOLLO: A press cancels an old label and keeps it hidden until the pointer leaves.
             let dismiss = match active_tooltip.borrow().as_ref() {
                 None => check_is_hovered(window),
                 Some(ActiveTooltip::WaitingForShow { .. } | ActiveTooltip::Visible { is_hoverable: false, .. }) => true,

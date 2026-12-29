@@ -34,7 +34,7 @@ To compare drawing changes on Windows, Linux or macOS, run the same fixed worklo
 python scripts/bench.py --bin <app executable> --set spinners --seconds 20
 ```
 
-The runner requires `hc` on PATH and uses the Python executable running the script. It prints a unique artifact folder with the run settings, counters and results, then stops its private app, terminals and core.
+The runner requires `apc` on PATH and uses the Python executable running the script. It prints a unique artifact folder with the run settings, counters and results, then stops its private app, terminals and core.
 
 - Every set uses Python fixture programs; the default set's TUI workload replaces historical `btop` measurements.
 - `--only spinners` measures just the quiet native spinner scenario.
@@ -48,6 +48,6 @@ Draws are window render calls. Render-to-paint elapsed time stops before scene f
 
 ## Releases
 
-See "Releases" in [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases): merge Herdr's latest `upstream/master` first, then bump `Cargo.toml` and push the `v<version>` tag.
+See "Releases" in [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases): merge Apollo's latest `upstream/master` first, then bump `Cargo.toml` and push the `v<version>` tag.
 
 [Home](Home) · [简体中文](Building-zh-CN)

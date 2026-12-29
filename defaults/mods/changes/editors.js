@@ -1,5 +1,5 @@
 // Opens a file in an editor that is installed, at a line. No drawing here.
-import { exec, run } from "herdr";
+import { exec, run } from "apollo";
 
 // `at(file, line)`: how to ask for a line. `term`: it runs in a terminal. `app`: its name in macOS'
 // Applications folders, with the program inside it.

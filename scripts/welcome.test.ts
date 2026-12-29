@@ -7,7 +7,7 @@ const source = (await readFile(new URL("../defaults/frame/welcome/main.js", impo
 // Any element: every builder call returns itself.
 const element = (): unknown => new Proxy(() => {}, { get: (_target, key) => key === Symbol.toPrimitive ? undefined : () => element() });
 
-// What the "Coming from herdr?" card hands copyLine, as the person sees and copies it.
+// What the "Coming from apollo?" card hands copyLine, as the person sees and copies it.
 function copied(platform: string | null) {
   const values: Record<string, unknown> = {
     View: class {}, div: element, svg: element, image: element, v_flex: element, h_flex: element, Scrollbar: element,
@@ -19,16 +19,16 @@ function copied(platform: string | null) {
   const lines: [string, string][] = [];
   view.para = () => element();
   view.copyLine = (_t: unknown, text: string, id: string) => { lines.push([id, text]); return element(); };
-  view.comingFromHerdr({});
+  view.comingFromApollo({});
   return lines;
 }
 
 test("the migrate line says apollo-app on Windows", () => {
-  expect(copied("windows")).toEqual([["w-migrate-copy", "Read `apollo-app --skill`, then migrate my keybinds and settings from ~/.config/herdr/config.toml"]]);
+  expect(copied("windows")).toEqual([["w-migrate-copy", "Read `apollo-app --skill`, then migrate my keybinds and settings from ~/.config/apollo/config.toml"]]);
 });
 
-test("the migrate line says herdr-app elsewhere and without a window", () => {
+test("the migrate line says apollo-app elsewhere and without a window", () => {
   for (const platform of ["macos", "linux", null]) {
-    expect(copied(platform)).toEqual([["w-migrate-copy", "Read `herdr-app --skill`, then migrate my keybinds and settings from ~/.config/herdr/config.toml"]]);
+    expect(copied(platform)).toEqual([["w-migrate-copy", "Read `apollo-app --skill`, then migrate my keybinds and settings from ~/.config/apollo/config.toml"]]);
   }
 });

@@ -26,7 +26,7 @@ use core_foundation_sys::base::CFEqual;
 use core_graphics::display::CGDirectDisplayID;
 use ctor::ctor;
 use futures::channel::oneshot;
-// HERDR: from zed #67486 (replace CAMetalDisplayLink with CADisplayLink).
+// APOLLO: from zed #67486 (replace CAMetalDisplayLink with CADisplayLink).
 use gpui_apple::display_link::DisplayLinkFrames;
 use gpui_util::ResultExt;
 use objc2::{
@@ -650,7 +650,7 @@ unsafe fn apply_simple_fullscreen_plan(
 
 /// What paces a window's frames. The choice depends only on the OS version,
 /// so it is made once per window.
-// HERDR: from zed #67486 (replace CAMetalDisplayLink with CADisplayLink).
+// APOLLO: from zed #67486 (replace CAMetalDisplayLink with CADisplayLink).
 enum FrameSource {
     /// macOS 14+: the view's `CADisplayLink`.
     View(Rc<DisplayLinkFrames>),
@@ -669,7 +669,7 @@ struct MacWindowState {
     cursor_style: CursorStyle,
     cursor_visible: Arc<AtomicBool>,
     frame_source: FrameSource,
-    // HERDR: on macOS <= 13 (CVDisplayLink), an idle window parks its display link
+    // APOLLO: on macOS <= 13 (CVDisplayLink), an idle window parks its display link
     // in `step` and restarts via `wake_source`. macOS 14+ uses `DisplayLinkFrames`.
     wake_source: Option<dispatch2::DispatchRetained<dispatch2::DispatchSource>>,
     woken: bool,
@@ -886,7 +886,7 @@ impl MacWindowState {
         }
     }
 
-    // HERDR: from zed #67486 (resume CADisplayLink instead of rebuilding CAMetalDisplayLink).
+    // APOLLO: from zed #67486 (resume CADisplayLink instead of rebuilding CAMetalDisplayLink).
     fn start_display_link(&mut self) {
         if !self
             .native_window()
@@ -934,7 +934,7 @@ impl MacWindowState {
         let screen_frame = self
             .native_window()
             .screen()
-            // HERDR: Rust 1.95 compatibility (Option::map_or_default requires 1.96).
+            // APOLLO: Rust 1.95 compatibility (Option::map_or_default requires 1.96).
             .map_or(Default::default(), |screen| screen.visibleFrame());
         bounds.size == rect_to_size(screen_frame)
     }
@@ -996,7 +996,7 @@ impl MacWindowState {
         let NSSize { width, height } = self
             .native_window()
             .contentView()
-            // HERDR: Rust 1.95 compatibility (Option::map_or_default requires 1.96).
+            // APOLLO: Rust 1.95 compatibility (Option::map_or_default requires 1.96).
             .map_or(Default::default(), |view| view.frame().size);
         size(px(width as f32), px(height as f32))
     }
@@ -1108,7 +1108,7 @@ impl MacWindow {
             let target_screen = target_screen.or_else(|| NSScreen::mainScreen(marker));
             let screen_frame = target_screen
                 .as_ref()
-                // HERDR: Rust 1.95 compatibility (Option::map_or_default requires 1.96).
+                // APOLLO: Rust 1.95 compatibility (Option::map_or_default requires 1.96).
                 .map_or(Default::default(), |screen| screen.frame());
 
             let window_rect = NSRect::new(
@@ -1152,7 +1152,7 @@ impl MacWindow {
             let native_view: *mut AnyObject = msg_send![native_view, initWithFrame: content_bounds];
             assert!(!native_view.is_null());
 
-            // HERDR: from zed #67486 (create view-owned CADisplayLink on macOS 14+).
+            // APOLLO: from zed #67486 (create view-owned CADisplayLink on macOS 14+).
             let native_view_ptr = NonNull::new_unchecked(native_view);
             let mut view_link = None;
             let state = Rc::new_cyclic(|weak_state| {
@@ -1174,7 +1174,7 @@ impl MacWindow {
                                 .as_ref()
                                 .displayLinkWithTarget_selector(target, selector)
                         },
-                        // HERDR: draw each tick from the main queue, behind the work already
+                        // APOLLO: draw each tick from the main queue, behind the work already
                         // waiting there, so back-to-back frames cannot starve it.
                         move || {
                             if frame_queued.replace(true) {
@@ -1512,7 +1512,7 @@ impl Drop for MacWindow {
             FrameSource::View(link) => link.invalidate(),
             FrameSource::DisplayLink(frame_source) => drop(frame_source.take()),
         }
-        // HERDR: wake_source context points at native_view, which goes with the window.
+        // APOLLO: wake_source context points at native_view, which goes with the window.
         if let Some(source) = this.wake_source.take() {
             source.cancel();
         }
@@ -1984,7 +1984,7 @@ impl PlatformWindow for MacWindow {
             let _: () = msg_send![this.native_window, setBackgroundColor: &*background_color];
             this.native_views.background = None;
 
-            // HERDR: On macOS 26 Liquid Glass, NSVisualEffectView lost desktop frost;
+            // APOLLO: On macOS 26 Liquid Glass, NSVisualEffectView lost desktop frost;
             // keep the CoreGraphics window-server blur until real macOS 26 hardware
             // verifies 0.3.14's UnderWindowBackground material.
             if is_macos_version_at_least(NSOperatingSystemVersion {
@@ -2307,7 +2307,7 @@ impl PlatformWindow for MacWindow {
                 }
             }));
         }
-        // HERDR: wake parked CVDisplayLink on macOS <= 13 from the main queue.
+        // APOLLO: wake parked CVDisplayLink on macOS <= 13 from the main queue.
         let mut lock = self.0.as_ref().lock();
         let data = lock.native_view.as_ptr() as *mut c_void;
         let source = lock
@@ -2607,7 +2607,7 @@ impl PlatformWindow for MacWindow {
         NSBeep()
     }
 
-    // HERDR: expose offscreen frame capture under render-to-image.
+    // APOLLO: expose offscreen frame capture under render-to-image.
     #[cfg(any(test, feature = "test-support", feature = "render-to-image"))]
     fn render_to_image(&self, scene: &gpui::Scene) -> Result<RgbaImage> {
         let mut this = self.0.lock();
@@ -2951,7 +2951,7 @@ extern "C" fn handle_key_up(this: &AnyObject, _: Sel, native_event: *mut AnyObje
 //   - In vim mode with `jj` bound to `vim::NormalBefore` in insert mode, typing 'j i' with
 //     Japanese IME should produce "じ" (ji), not "jい"
 
-/// HERDR: IMEs can compose even when ASCII-capable (e.g. Vietnamese Telex). Plain
+/// APOLLO: IMEs can compose even when ASCII-capable (e.g. Vietnamese Telex). Plain
 /// keyboard layouts, including non-ASCII ones, don't need composition routing.
 unsafe fn is_ime_input_source_active() -> bool {
     unsafe {
@@ -3017,7 +3017,7 @@ extern "C" fn handle_key_event(
 
             drop(lock);
 
-            // HERDR: Alt shortcuts must never enter AppKit's Option/dead-key composition.
+            // APOLLO: Alt shortcuts must never enter AppKit's Option/dead-key composition.
             if key_down_event.keystroke.modifiers.alt
                 && !key_down_event.keystroke.modifiers.platform
                 && crate::events::option_as_alt().uses_alt(key_down_event.keystroke.option_side)
@@ -3349,7 +3349,7 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
         .occlusionState()
         .contains(NSWindowOcclusionState::Visible)
     {
-        // HERDR: from zed #67878 (a display that wakes keeps its ID but not the view's link).
+        // APOLLO: from zed #67878 (a display that wakes keeps its ID but not the view's link).
         if let FrameSource::View(frames) = &lock.frame_source {
             let frames = frames.clone();
             let native_view = lock.native_view.cast::<NSView>();
@@ -3742,7 +3742,7 @@ extern "C" fn step(view: *mut c_void) {
         });
         let mut lock = window_state.lock();
         lock.request_frame_callback = Some(callback);
-        // HERDR: park legacy CVDisplayLink after 3 idle vsyncs without a wake.
+        // APOLLO: park legacy CVDisplayLink after 3 idle vsyncs without a wake.
         if std::mem::take(&mut lock.woken) {
             lock.idle_frames = 0;
         } else {
@@ -3760,7 +3760,7 @@ extern "C" fn step(view: *mut c_void) {
     }
 }
 
-// HERDR: wake a parked legacy CVDisplayLink window on macOS <= 13.
+// APOLLO: wake a parked legacy CVDisplayLink window on macOS <= 13.
 extern "C" fn wake_frames(view: *mut c_void) {
     let view = view as *mut AnyObject;
     let window_state = unsafe { get_window_state(&*view) };
@@ -3776,7 +3776,7 @@ extern "C" fn wake_frames(view: *mut c_void) {
     }
 }
 
-// HERDR: from zed #67486 (CADisplayLink tick + early draw after key input).
+// APOLLO: from zed #67486 (CADisplayLink tick + early draw after key input).
 fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
     let mut lock = window_state.lock();
@@ -4301,7 +4301,7 @@ fn display_id_for_screen(screen: *mut AnyObject) -> Option<CGDirectDisplayID> {
     }
 }
 
-/// HERDR: How far the window server blurs the desktop behind a blurred window (macOS 26+).
+/// APOLLO: How far the window server blurs the desktop behind a blurred window (macOS 26+).
 const WINDOW_SERVER_BLUR_RADIUS: i64 = 50;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -4322,7 +4322,7 @@ extern "C" fn blurred_view_init_with_frame(
     unsafe {
         let view: *mut AnyObject =
             msg_send![super(this, class!(NSVisualEffectView)), initWithFrame: frame];
-        // HERDR: Keep `Selection` below macOS 26 so macOS 13-15 window blur looks unchanged;
+        // APOLLO: Keep `Selection` below macOS 26 so macOS 13-15 window blur looks unchanged;
         // only macOS 26+ (where M7 also gates the CGS blur decision) uses upstream's
         // `UnderWindowBackground` material.
         let material = if is_macos_version_at_least(NSOperatingSystemVersion {

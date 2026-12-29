@@ -429,7 +429,7 @@ impl WindowsWindowInner {
             lparam,
             &self.state,
             |keystroke, prefer_character_input| {
-                // HERDR: prefer native WM_CHAR text when completing a pending dead key.
+                // APOLLO: prefer native WM_CHAR text when completing a pending dead key.
                 let prefer_character_input = prefer_character_input
                     || DEAD_KEYS.with(|state| state.prefers_text(&keystroke));
                 PlatformInput::KeyDown(KeyDownEvent {
@@ -1347,7 +1347,7 @@ impl WindowsWindowInner {
         {
             panic!("Device lost: {err}");
         }
-        // HERDR: the new device may be a CPU rasterizer, or no longer one.
+        // APOLLO: the new device may be a CPU rasterizer, or no longer one.
         self.apply_background_appearance();
         // Make sure the first `draw_window` after recovery (whether it comes
         // from the forced WM_GPUI_FORCE_UPDATE_WINDOW or a stray WM_PAINT in
@@ -1731,7 +1731,7 @@ fn process_key(vkey: VIRTUAL_KEY, scan_code: u16) -> (Option<String>, bool) {
     )
 }
 
-// HERDR: verify dead-key completion uses native text across windows.
+// APOLLO: verify dead-key completion uses native text across windows.
 #[cfg(test)]
 mod dead_key_tests {
     use super::parse_normal_key;

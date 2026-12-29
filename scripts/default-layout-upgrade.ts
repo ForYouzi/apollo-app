@@ -8,14 +8,14 @@ const [released, candidate] = process.argv.slice(2).map(path => resolve(path));
 assert(released && candidate, "Pass the 0.1.18 release binary and the candidate binary.");
 assert(process.platform === "linux", "This test needs the Linux sandbox.");
 const name = "default-upgrade-" + process.pid;
-const home = "/var/tmp/herdr-app-" + name + "/home";
+const home = "/var/tmp/apollo-app-" + name + "/home";
 const offlineSession = name + "-offline";
-const env = { ...process.env, HERDR_APP_SANDBOX: name, HERDR_APP_HOME: home };
+const env = { ...process.env, APOLLO_APP_SANDBOX: name, APOLLO_APP_HOME: home };
 let binary = released;
 
 function sandbox(...args: string[]) {
   const out = Bun.spawnSync(["scripts/sandbox", ...args], {
-    env: { ...env, HERDR_APP_BIN: binary }, stderr: "inherit",
+    env: { ...env, APOLLO_APP_BIN: binary }, stderr: "inherit",
     stdout: args[0] === "restart" || args[0] === "down" ? "inherit" : "pipe",
   });
   const stdout = out.stdout?.toString() ?? "";
@@ -23,8 +23,8 @@ function sandbox(...args: string[]) {
   return stdout;
 }
 function offlineHc(...args: string[]) {
-  const out = Bun.spawnSync(["hc", ...args], {
-    env: { ...env, HC_SESSION: offlineSession, XDG_STATE_HOME: resolve(home, "../state") },
+  const out = Bun.spawnSync(["apc", ...args], {
+    env: { ...env, APC_SESSION: offlineSession, XDG_STATE_HOME: resolve(home, "../state") },
     stderr: "inherit",
     stdout: "pipe",
   });
@@ -72,8 +72,8 @@ async function hasPanel(id: string) {
   assert.equal(nodes["panel-body"]?.active ?? "files", id);
 }
 function assertPinned(address: string) {
-  const record = JSON.parse(sandbox("hc", "get", address, "--json"));
-  assert.equal(record.labels["herdr.pinned"], "1");
+  const record = JSON.parse(sandbox("apc", "get", address, "--json"));
+  assert.equal(record.labels["apollo.pinned"], "1");
 }
 async function stop() {
   run("window.close");
@@ -152,13 +152,13 @@ try {
   const pinsStorePath = await sidebarStorePath("agents.pendingPins");
   const pendingPins = async () => JSON.parse((await read(pinsStorePath))["agents.pendingPins"]);
   assert.deepEqual(await pendingPins(), [pendingPin]);
-  sandbox("hc", "machine", "add", "--name", "agent-offline", "--via", "sh -c", "--session", offlineSession);
+  sandbox("apc", "machine", "add", "--name", "agent-offline", "--via", "sh -c", "--session", offlineSession);
   await until(async () => {
     assertPinned(pendingPin);
     assert.deepEqual(await pendingPins(), []);
   });
   run("terminal.pin", { terminal: pendingPin, pinned: false });
-  const pinLabel = () => JSON.parse(sandbox("hc", "get", pendingPin, "--json")).labels?.["herdr.pinned"];
+  const pinLabel = () => JSON.parse(sandbox("apc", "get", pendingPin, "--json")).labels?.["apollo.pinned"];
   await until(async () => assert(!pinLabel()));
   start(candidate);
   await until(async () => assert.equal(shown().space, second.space));
@@ -185,8 +185,8 @@ try {
 
   // Re-pair while on the old layout. The live new Spaces list must clear its own
   // stale repair.
-  sandbox("hc", "machine", "rm", "agent-offline");
-  sandbox("hc", "machine", "add", "--name", "offline", "--via", "sh -c", "--session", offlineSession);
+  sandbox("apc", "machine", "rm", "agent-offline");
+  sandbox("apc", "machine", "add", "--name", "offline", "--via", "sh -c", "--session", offlineSession);
 
   for (let restart = 0; restart < 3; restart++) {
     start(candidate);
@@ -254,7 +254,7 @@ try {
   await write("mods/startup-probe/mod.json", { place: "none" });
   await Bun.write(file("mods/startup-probe/main.js"), `
     import { View } from "gpui-kit";
-    import { keys, knownAgents, layoutOptions, machines, settings, shared, setShared, theme } from "herdr";
+    import { keys, knownAgents, layoutOptions, machines, settings, shared, setShared, theme } from "apollo";
     export default class StartupProbe extends View {
       init(_props, cx) {
         const initial = {

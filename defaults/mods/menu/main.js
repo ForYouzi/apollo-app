@@ -1,4 +1,4 @@
-// Context menus (Herdr's items). Opened as a popup with
+// Context menus (Apollo's items). Opened as a popup with
 // props { tab: "pane" | "tab" | "space" | "agent" | "helper" | "machine" | "global", target }.
 // Whatever is here is in the command palette too.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, machines, run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec } from "herdr";
+import { agents, machines, run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -32,7 +32,7 @@ function items(p, git) {
       const term = all.find((t) => t.address === tg.terminal);
       const parent = term?.parent && all.find((t) => t.address === term.parent);
       // Once they go to the program, Shift+right-click still opens this menu.
-      const toProgram = term?.labels?.["herdr.right-click"] === "program";
+      const toProgram = term?.labels?.["apollo.right-click"] === "program";
       // A terminal shown outside a tab (a layout terminal block, a window) has
       // no pane to split, zoom or close: its pane is the block's id.
       const inTab = panes().some((pane) => pane.pane === tg.pane);
@@ -104,7 +104,7 @@ function items(p, git) {
       return [
         ...(m?.connected ? [["New space there", "space.new", { machine }]] : [["Connect", "machine.connect", { machine }]]),
         ["Rename", "machine.rename", { machine }],
-        ...(m && !m.off ? [["Update herdr-core", "machine.update", { machine }]] : []),
+        ...(m && !m.off ? [["Update apollo-core", "machine.update", { machine }]] : []),
         ...(m?.off ? [] : [["Disconnect", "machine.disconnect", { machine }]]),
         ["Remove", "machine.remove", { machine }],
       ];

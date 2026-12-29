@@ -280,7 +280,7 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   };
   const list = entries(), titles = list.map((e: any) => e.title), by = (title: string) => list.find((e: any) => e.title === title);
   for (const title of ["Move space up", "Use folder name for space", "Space color: blue", "New worktree…", "Pin agent to the top", "Keep helper as a tab: tests", "Group agents by space",
-    "New space on DevBox", "Disconnect DevBox", "Rename DevBox", "Update herdr-core on DevBox", "Remove DevBox", "Connect lab", "Rename lab", "Remove lab", "Add a machine", "Hide sidebar", "Interrupt helper: tests", "End helper: tests", "Send right-clicks to pane"]) expect(titles).toContain(title);
+    "New space on DevBox", "Disconnect DevBox", "Rename DevBox", "Update apollo-core on DevBox", "Remove DevBox", "Connect lab", "Rename lab", "Remove lab", "Add a machine", "Hide sidebar", "Interrupt helper: tests", "End helper: tests", "Send right-clicks to pane"]) expect(titles).toContain(title);
   for (const title of ["Move space down", "Disconnect lab", "New space on lab", "Connect DevBox", "Rename machine", "New space on this computer"]) expect(titles).not.toContain(title);
   expect([by("Disconnect DevBox").name, by("Disconnect DevBox").args]).toEqual(["machine.disconnect", { machine: "devbox" }]);
   const view = Object.assign(new Palette(), { recent: [] }), does = (title: string) => { ran.length = 0; view.go(by(title)); return [...ran]; };
@@ -304,6 +304,6 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   app.machines = [{ name: "lab", connected: false, off: false }];
   app.spaces = [{ id: "lab/a", machine: "lab", active: true }];
   const now = entries().map((e: any) => e.title);
-  for (const title of ["Update herdr-core on lab", "Connect lab", "Disconnect lab", "New space on this computer"]) expect(now).toContain(title);
+  for (const title of ["Update apollo-core on lab", "Connect lab", "Disconnect lab", "New space on this computer"]) expect(now).toContain(title);
   app = {};
 });

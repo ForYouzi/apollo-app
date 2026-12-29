@@ -1,5 +1,5 @@
 # Runs a command line as this user without administrator rights, as programs run for most
-# people: CI's Windows user has them, and herdr-core brings nothing back for an administrator.
+# people: CI's Windows user has them, and apollo-core brings nothing back for an administrator.
 param([Parameter(Mandatory)][string]$Line)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'

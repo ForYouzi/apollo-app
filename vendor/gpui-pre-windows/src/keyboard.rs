@@ -17,12 +17,12 @@ use gpui::{
 };
 
 thread_local! {
-    // HERDR: Native dead-key state belongs to the UI thread, across windows and input handlers.
+    // APOLLO: Native dead-key state belongs to the UI thread, across windows and input handlers.
     pub(crate) static DEAD_KEYS: DeadKeyState = const { DeadKeyState(Cell::new(false)) };
     static NATIVE_CHARACTER_INPUT: RefCell<Option<Keystroke>> = const { RefCell::new(None) };
 }
 
-/// HERDR: Whether this native keydown will commit text through Windows messages.
+/// APOLLO: Whether this native keydown will commit text through Windows messages.
 /// GPUI also marks replayed shortcut prefixes as preferring character input.
 pub fn is_native_character_input(event: &KeyDownEvent) -> bool {
     NATIVE_CHARACTER_INPUT.with_borrow(|native| native.as_ref() == Some(&event.keystroke))

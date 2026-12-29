@@ -4,7 +4,7 @@
 // right-click menu and editors.js opens files.
 import { View, div, list, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, ListScrollHandle, Scrollbar, ScrollHandle, SelectableText, Textarea, TextareaState } from "gpui-base";
-import { agents, focused, highlightCode, nextCommand, panes, pasteText, layout, props, run, settings, setShared, shared, spaces, terminals, theme, window as appWindow } from "herdr";
+import { agents, focused, highlightCode, nextCommand, panes, pasteText, layout, props, run, settings, setShared, shared, spaces, terminals, theme, window as appWindow } from "apollo";
 import { buildRows, changeOf, codeSides, colorFull, colorLines, findIn, follow, language, markWords, mergeRuns, overlay, patchOf, rangesOf } from "./diff.js";
 import { FOLDERS, installed, openDefault, openIn, reveal } from "./editors.js";
 import { menuInit, menuRender, openMenu, pickMenu } from "./menu.js";

@@ -141,7 +141,7 @@ impl PlatformTextSystem for DirectWriteTextSystem {
         }
     }
 
-    // HERDR: expose raw OpenType tables for terminal cell metrics.
+    // APOLLO: expose raw OpenType tables for terminal cell metrics.
     fn font_table(&self, font_id: FontId, tag: [u8; 4]) -> Option<Vec<u8>> {
         let state = self.state.read();
         let face = &state.fonts[font_id.0].font_face;
@@ -844,7 +844,7 @@ impl DirectWriteState {
                 .GetGlyphIndices(&raw const codepoints, 1, &raw mut glyph_indices)
                 .log_err()
         }
-        // HERDR: GetGlyphIndices returns 0 (.notdef) for missing codepoints.
+        // APOLLO: GetGlyphIndices returns 0 (.notdef) for missing codepoints.
         .and_then(|_| (glyph_indices != 0).then_some(GlyphId(glyph_indices as u32)))
     }
 
@@ -2064,7 +2064,7 @@ mod tests {
         Ok(())
     }
 
-    // HERDR: verify missing codepoints map to None rather than GlyphId(0).
+    // APOLLO: verify missing codepoints map to None rather than GlyphId(0).
     #[test]
     fn missing_characters_have_no_glyph() -> Result<()> {
         let text_system = DirectWriteTextSystem::new()?;

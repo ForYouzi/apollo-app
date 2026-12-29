@@ -6,8 +6,7 @@ name: ci
 
 on:
   push:
-    # The branch of v1.0.0 has no pull request yet: remove it here before the merge.
-    branches: [main, feat/v1.0.0]
+    branches: [main]
   # No paths-ignore here: CI is required to merge, so every PR needs it.
   pull_request:
 
@@ -112,20 +111,20 @@ jobs:
         run: scripts/ci-sources restore
       # Compile the screenshot harness everywhere, even without a desktop.
       # Disable optimized dev dependencies in CI to reduce test compile time.
-      # herdr-shell's own tests run on Linux only until their macOS and
+      # apollo-shell's own tests run on Linux only until their macOS and
       # Windows failures (which predate running them anywhere) are sorted out.
       - name: Pick packages
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            echo "PKGS=-p herdr-app -p herdr-shell" >>"$GITHUB_ENV"
+            echo "PKGS=-p apollo-app -p apollo-shell" >>"$GITHUB_ENV"
           else
-            echo "PKGS=-p herdr-app" >>"$GITHUB_ENV"
+            echo "PKGS=-p apollo-app" >>"$GITHUB_ENV"
           fi
       - name: Build tests
         run: |
           cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --no-run
           if [ "$RUNNER_OS" = Linux ]; then
             bash scripts/test-base --no-opt --no-run
@@ -155,16 +154,16 @@ jobs:
           fi
           cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
             "${only[@]}" "${threads[@]}"
-      # A real herdr-core, crashed. By hand on a Mac: the test's comment says how.
+      # A real apollo-core, crashed. By hand on a Mac: the test's comment says how.
       - name: Claude Code comes back after a crash
         if: runner.os != 'macOS'
         timeout-minutes: 10
         run: |
           scripts/test-resume cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --bins
       - name: Test Windows installer and uninstaller
         if: runner.os == 'Windows'
@@ -185,11 +184,11 @@ jobs:
         if: matrix.platform == 'macos-aarch64'
         timeout-minutes: 5
         env:
-          HERDR_SHOT_NATIVE_TEST: "1"
+          APOLLO_SHOT_NATIVE_TEST: "1"
         run: |
           cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --test shot_pixels
       # v1.0.0 must look like v0.2.5 (ForYouzi/apollo-core#7, U1): both are drawn here and compared.
       - name: Restore the old version's pictures program
@@ -204,7 +203,7 @@ jobs:
         run: |
           scripts/look ci \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0'
+            --config 'profile.dev.package.apollo-shell.opt-level=0'
       - name: Save the old version's pictures program
         if: always() && matrix.platform == 'linux-x86_64' && steps.look.outputs.cache-hit != 'true' && hashFiles('target/look/before-*') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -285,7 +284,7 @@ jobs:
       - name: Keep unchanged sources fresh
         run: scripts/ci-sources restore
       - name: Test the optimized Windows mod runtime
-        run: cargo test --release --locked -p herdr-app --test kitchen_sink
+        run: cargo test --release --locked -p apollo-app --test kitchen_sink
       - name: Note the sources the cache was built from
         if: env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true'
         run: scripts/ci-sources record

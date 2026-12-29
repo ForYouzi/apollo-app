@@ -9,7 +9,7 @@ For live folder updates, `watchFolder(path)` returns an awaitable promise with
 `cancel()`. Keep the promise and cancel it when the folder is no longer shown;
 it resolves with `[]` and releases that call without stopping other mods' watches.
 
-The generated `herdr.d.ts` and `gpui-kit.d.ts` beside your installed guide describe the full API for your version.
+The generated `apollo.d.ts` and `gpui-kit.d.ts` beside your installed guide describe the full API for your version.
 
 Start with Settings for fonts, colors and sounds.
 For deeper changes, duplicate a shipped layout or mod from the command palette, then edit the copy.
@@ -18,8 +18,8 @@ A mod can add its own entries to the command palette with a `palette` list in it
 Save to reload. Check for errors, even when the old screen still looks fine.
 
 ```sh
-herdr-app check ~/.config/herdr-app/mods/my-panel
-herdr-app status
+apollo-app check ~/.config/apollo-app/mods/my-panel
+apollo-app status
 ```
 
 The check loads a mod and renders it once. It does not replace looking at the result in the window.

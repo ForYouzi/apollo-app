@@ -1,7 +1,7 @@
 use gpui::*;
-use herdr_shell::action::ShellAction;
+use apollo_shell::action::ShellAction;
 
-actions!(herdr, [Quit, Hide, HideOthers, ShowAll, Settings]);
+actions!(apollo, [Quit, Hide, HideOthers, ShowAll, Settings]);
 
 pub fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -128,7 +128,7 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
         ]),
         Menu::new("Help").items([
             command("Keyboard Shortcuts", "app.help"),
-            // No "Send Feedback…": Herdr's feedback server is off in Apollo (`HERDR_APP_RELEASE` unset).
+            // No "Send Feedback…": Apollo's feedback server is off in Apollo (`APOLLO_APP_RELEASE` unset).
             command(&format!("Welcome to {}", crate::brand::NAME), "app.welcome"),
         ]),
     ]

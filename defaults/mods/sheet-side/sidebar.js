@@ -1,4 +1,4 @@
-import { layout, layoutOptions, run, setShared, shared } from "herdr";
+import { layout, layoutOptions, run, setShared, shared } from "apollo";
 
 export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;

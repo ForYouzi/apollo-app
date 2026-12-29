@@ -1,9 +1,9 @@
-// Setting up one machine: connect, sign in, install herdr-core, ready. No drawing here.
+// Setting up one machine: connect, sign in, install apollo-core, ready. No drawing here.
 //
-// herdr-core says what is missing as JSON, but asks for passwords and trust only in a terminal.
+// apollo-core says what is missing as JSON, but asks for passwords and trust only in a terminal.
 // So signing in and installing run it in a hidden one: this reads its screen, and sends what the
 // person answers over the app's own connection to the core.
-import { exec, machineLabel, run, sendText, settings, terminals, window } from "herdr";
+import { exec, machineLabel, run, sendText, settings, terminals, window } from "apollo";
 import { explain, hostOf, question, sameTarget, shortened, shown, sshCommand } from "./questions.js";
 
 const LABEL = "apollo.machine", BY_HAND = "apollo.by-hand";
@@ -13,19 +13,19 @@ const installs = new Map();
 const SETTLED = 1000, UNKNOWN = 4000, LONG = 15000, BACK = 15000, LAUNCH = 10000; // ms
 const SECRET = ["password", "passphrase", "pin", "code"];
 
-async function hc(args, timeout = 60000) {
-  const r = await exec("hc", args, { timeout }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
+async function apc(args, timeout = 60000) {
+  const r = await exec("apc", args, { timeout }).catch((e) => ({ code: 1, stdout: "", stderr: String(e?.message ?? e) }));
   let value = null;
   try { value = JSON.parse(r.stdout || r.stderr); } catch {}
   return { ok: r.code === 0, value, error: value?.error ?? { message: (r.stderr || r.stdout).trim() } };
 }
-// The answer herdr-core ends with. What a server printed comes before it, whatever it looks like.
+// The answer apollo-core ends with. What a server printed comes before it, whatever it looks like.
 function answerIn(screen) {
   const lines = screen.split("\n"), at = lines.findLastIndex((l) => l.startsWith("{"));
   try { return JSON.parse(lines.slice(at).join("")); } catch { return null; }
 }
 const plain = (target) => target.replace(/^ssh:\/\//, "");
-const listed = async () => (await hc(["machine", "ls", "--json"])).value?.machines ?? [];
+const listed = async () => (await apc(["machine", "ls", "--json"])).value?.machines ?? [];
 
 // Whether ssh is waiting for a secret right now: only then has it turned echo off on its terminal.
 // Until it is answered it reads nothing from the network and prints nothing, and what was typed
@@ -35,7 +35,7 @@ async function waitsForSecret(pid) {
   return r?.code === 0 && /(^|\s)-echo(\s|;|$)/.test(r.stdout);
 }
 
-// herdr-core can't ask on Windows: ssh there does not share a login.
+// apollo-core can't ask on Windows: ssh there does not share a login.
 const canAsk = () => window()?.platform !== "windows" || Boolean(settings()?.wsl);
 
 const isByHand = (t) => Boolean(t?.labels?.[BY_HAND]);
@@ -69,7 +69,7 @@ export class Setup {
   fail(during, text) {
     const x = this.x;
     this.to({ at: "failed", during, ...(during === "install"
-      ? { title: `Couldn't install herdr-core on ${x}`, hint: `You are connected, but the copy failed. ${x} said:`, said: shown(text, 3) || "Nothing." }
+      ? { title: `Couldn't install apollo-core on ${x}`, hint: `You are connected, but the copy failed. ${x} said:`, said: shown(text, 3) || "Nothing." }
       : explain(text, this.target)) });
   }
 
@@ -79,11 +79,11 @@ export class Setup {
     const left = this.running().find((t) => !isInstall(t));
     if (left) await this.end(left.address);
     if (this.login) return this.open(["login", "--json", "--", this.target]);
-    const { ok, value, error } = await hc(["machine", ...this.adding()]);
+    const { ok, value, error } = await apc(["machine", ...this.adding()]);
     if (this.closed) return;
     const text = String(error.message ?? ""), untrusted = text.includes("Host key verification failed");
     if (ok) this.to({ at: "ready", name: value.name });
-    else if (error.kind === "hc_missing" || error.kind === "incompatible") this.to({ at: "missing", outdated: error.kind === "incompatible" });
+    else if (error.kind === "apc_missing" || error.kind === "incompatible") this.to({ at: "missing", outdated: error.kind === "incompatible" });
     else if (canAsk() && (untrusted || error.kind === "needs_login")) return this.open(this.adding());
     else if (untrusted) this.to({ at: "failed", during: "sign-in", title: `Can't tell if this is ${this.x}`,
       hint: "It is new to this computer, or its identity changed. Connect once in a terminal, and read what ssh says before you trust it:", command: sshCommand(this.target) });
@@ -115,7 +115,7 @@ export class Setup {
     const key = plain(this.target), entry = installs.get(key);
     let found = this.running().find(isInstall), unsure = false;
     if (!found && entry?.address) {
-      const { ok, value, error } = await hc(["get", "--json", "--", entry.address]);
+      const { ok, value, error } = await apc(["get", "--json", "--", entry.address]);
       if (ok) found = value;
       else unsure = error.kind !== "not_found";
     } else if (!found && entry) unsure = Date.now() - entry.at < 2 * LAUNCH + 1000;
@@ -132,12 +132,12 @@ export class Setup {
   async open(command, installing = false) {
     this.until = null;
     this.to({ at: installing ? "installing" : "signing" });
-    const run = (program) => hc(["run", "--json", "--bg", "--no-parent", "--label", `${LABEL}=${this.target}`, "--", program, "machine", ...command], LAUNCH);
-    // `hc` is a link that a Windows zip and some packages leave out, or the only name they give.
+    const run = (program) => apc(["run", "--json", "--bg", "--no-parent", "--label", `${LABEL}=${this.target}`, "--", program, "machine", ...command], LAUNCH);
+    // `apc` is a link that a Windows zip and some packages leave out, or the only name they give.
     const entry = { at: Date.now(), address: null }, key = plain(this.target);
     if (installing) installs.set(key, entry);
-    let { ok, value, error } = await run("herdr-core");
-    if (!ok) ({ ok, value, error } = await run("hc"));
+    let { ok, value, error } = await run("apollo-core");
+    if (!ok) ({ ok, value, error } = await run("apc"));
     entry.address = value?.address ?? null;
     if (!ok || !entry.address) {
       if (installs.get(key) === entry) installs.delete(key);
@@ -162,10 +162,10 @@ export class Setup {
     try {
       if (this.then) return await this[this.then]();
       if (!terminal) return await this.back();
-      const { ok, value: record, error } = await hc(["get", "--json", "--", terminal]);
+      const { ok, value: record, error } = await apc(["get", "--json", "--", terminal]);
       // Not heard is not ended: only a terminal that is gone, or says so, is.
       if (!ok && error.kind !== "not_found") return;
-      const { value: read } = await hc(["read", "--json", "--lines", "400", "--", terminal]);
+      const { value: read } = await apc(["read", "--json", "--lines", "400", "--", terminal]);
       if (this.closed || this.terminal !== terminal) return;
       const screen = (read?.text ?? "").trimEnd();
       this.pid = record?.pid;
@@ -214,9 +214,9 @@ export class Setup {
     if (at !== "asking" || this.answering) return;
     this.answering = true;
     try {
-      const { value } = await hc(["read", "--json", "--lines", "400", "--", this.terminal]);
+      const { value } = await apc(["read", "--json", "--lines", "400", "--", this.terminal]);
       const waiting = !SECRET.includes(question.kind) || await waitsForSecret(this.pid);
-      const { ok, value: record } = await hc(["get", "--json", "--", this.terminal]); // Last: whose terminal it is now.
+      const { ok, value: record } = await apc(["get", "--json", "--", this.terminal]); // Last: whose terminal it is now.
       if (this.closed || this.byHand || isByHand(record) || this.step.screen !== screen) return;
       if (!ok || (value?.text ?? "").trimEnd() !== screen || !waiting) return this.to({ at: this.installing ? "installing" : "signing" });
       this.last = question.text;
@@ -231,7 +231,7 @@ export class Setup {
     const { terminal } = this;
     if (!terminal) return null;
     // Every dialog on this terminal sees the label. Without it another could still type, so it does not open.
-    const { ok } = await hc(["label", "--json", terminal, `${BY_HAND}=1`]);
+    const { ok } = await apc(["label", "--json", terminal, `${BY_HAND}=1`]);
     if (!ok || this.terminal !== terminal) return null;
     this.byHand = true;
     this.to({ at: "by-hand" });
@@ -241,7 +241,7 @@ export class Setup {
   async ended(ok, screen) {
     const { installing, declined, terminal } = this;
     this.terminal = null;
-    await hc(["rm", "--json", "--", terminal]);
+    await apc(["rm", "--json", "--", terminal]);
     if (this.closed) return;
     this.installing = false;
     if (installing) installs.delete(plain(this.target));
@@ -282,8 +282,8 @@ export class Setup {
   // `terminal.kill` goes out even while the app quits.
   async end(terminal) {
     run("terminal.kill", { terminal });
-    await hc(["kill", "--json", "--", terminal]);
-    await hc(["rm", "--json", "--", terminal]);
+    await apc(["kill", "--json", "--", terminal]);
+    await apc(["rm", "--json", "--", terminal]);
   }
 
   // Leaves. An install goes on, and is found again by its label.

@@ -1,6 +1,6 @@
 # Contributing
 
-Apollo is a fork of [herdr-app](https://github.com/herdrdev/herdr-app). This repository, [ForYouzi/apollo-app](https://github.com/ForYouzi/apollo-app), takes issues and pull requests for Apollo itself; send pull requests to its `main` branch.
+Apollo is a fork of [apollo-app](https://github.com/herdrdev/herdr-app). This repository, [ForYouzi/apollo-app](https://github.com/ForYouzi/apollo-app), takes issues and pull requests for Apollo itself; send pull requests to its `main` branch.
 
 Apollo is built to be changed by your agent. If what you want can be done with a mod or a layout, build it, there is no need to wait for us.
 
@@ -12,16 +12,16 @@ Please open an issue for:
 - bugs in Apollo itself or in the layouts and mods it ships with;
 - things a mod cannot do yet (a missing API, an event, a setting).
 
-Problems in herdr-core, or in Herdr's own app, belong upstream at [herdrdev](https://github.com/herdrdev).
+Problems in apollo-core, or in Apollo's own app, belong upstream at [herdrdev](https://github.com/herdrdev).
 
 ## Code contributions
 
 Discuss bigger changes in an issue first. Keep PRs small and focused.
 
-See [build from source](wiki/Building.md) for setup. Run `just build` and `just check` (includes `herdr-app` and `herdr-shell`). On Linux, test UI changes with `scripts/sandbox up`, `scripts/sandbox shot` and `scripts/sandbox down`; it uses its own app home, core and display. Don't test against someone else's running app or core.
+See [build from source](wiki/Building.md) for setup. Run `just build` and `just check` (includes `apollo-app` and `apollo-shell`). On Linux, test UI changes with `scripts/sandbox up`, `scripts/sandbox shot` and `scripts/sandbox down`; it uses its own app home, core and display. Don't test against someone else's running app or core.
 
 Keep OS-specific code only where the OS really differs. Keep small quirks near their use; put larger differences behind one small module per concern. Test Windows and macOS changes on those systems.
 
-The mod API (`gpui-kit.d.ts` and `defaults/herdr.d.ts`) is locked in `api/` and `api/released/`. After adding to it, run `just api-update` so the additions appear in your PR diff; breaking changes fail CI and need the maintainer's approval before `just api-bless`.
+The mod API (`gpui-kit.d.ts` and `defaults/apollo.d.ts`) is locked in `api/` and `api/released/`. After adding to it, run `just api-update` so the additions appear in your PR diff; breaking changes fail CI and need the maintainer's approval before `just api-bless`.
 
 When dependencies or bundled assets change, update their licenses and run `just notices`. See [licenses](licenses/README.md).

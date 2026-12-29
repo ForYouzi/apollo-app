@@ -262,7 +262,7 @@ impl Application {
         this
     }
 
-    /// HERDR: Sets the activation policy before the native application starts.
+    /// APOLLO: Sets the activation policy before the native application starts.
     /// Has no effect outside macOS.
     pub fn with_activation_policy(self, policy: ActivationPolicy) -> Self {
         self.0.borrow().platform.set_activation_policy(policy);
@@ -954,7 +954,7 @@ pub struct App {
 
     // assets
     pub(crate) loading_assets: FxHashMap<(TypeId, u64), Box<dyn Any>>,
-    // HERDR: track image asset recency for bounded LRU pruning.
+    // APOLLO: track image asset recency for bounded LRU pruning.
     image_asset_recency: FxHashMap<(TypeId, u64), u64>,
     image_asset_clock: u64,
     asset_source: Arc<dyn AssetSource>,
@@ -1346,7 +1346,7 @@ impl App {
         &self.keyboard_mapper
     }
 
-    /// HERDR (G11): override the test keyboard mapper so host callers can verify
+    /// APOLLO (G11): override the test keyboard mapper so host callers can verify
     /// they bypass platform key-equivalent remapping.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_key_equivalent_mapper(
@@ -3270,7 +3270,7 @@ impl App {
         self.loading_assets.remove(&asset_id);
     }
 
-    // HERDR: prune idle animations and bound idle decoded still images (128 MiB / 128 items).
+    // APOLLO: prune idle animations and bound idle decoded still images (128 MiB / 128 items).
     pub(crate) fn prune_image_assets(&mut self) {
         // Drop animations first: each one owns its still source.
         self.loading_assets.retain(|(kind, _), entry| {
@@ -3332,7 +3332,7 @@ impl App {
         self.loading_assets.contains_key(&asset_id)
     }
 
-    /// HERDR: Return a completed cached asset without starting a load.
+    /// APOLLO: Return a completed cached asset without starting a load.
     pub fn cached_asset<A: Asset>(&self, source: &A::Source) -> Option<A::Output> {
         let asset_id = (TypeId::of::<A>(), A::cache_key(source, self));
         self.loading_assets
@@ -3509,7 +3509,7 @@ impl App {
                         true
                     });
 
-                    // HERDR: release window-held image handles before pruning idle assets.
+                    // APOLLO: release window-held image handles before pruning idle assets.
                     drop(window);
                     cx.prune_image_assets();
                     let quit_on_empty = match cx.quit_mode {

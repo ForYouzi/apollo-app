@@ -17,7 +17,7 @@ pub trait AssetSource: 'static + Send + Sync {
     /// Load the given asset from the source path.
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>>;
 
-    /// HERDR: Normalize a resource's identity without changing how it is read.
+    /// APOLLO: Normalize a resource's identity without changing how it is read.
     fn image_resource(&self, resource: &crate::Resource) -> crate::Resource {
         resource.clone()
     }
@@ -53,7 +53,7 @@ pub struct RenderImage {
     pub id: ImageId,
     /// The scale factor of this image on render.
     pub(crate) scale_factor: f32,
-    // HERDR: Arc<Frame> + lazy encoded animation bytes for bounded image memory.
+    // APOLLO: Arc<Frame> + lazy encoded animation bytes for bounded image memory.
     data: SmallVec<[Arc<Frame>; 1]>,
     animation: Option<Animation>,
     _animation_source: Option<Arc<RenderImage>>,

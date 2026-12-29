@@ -1,4 +1,4 @@
-import { telemetry } from "herdr";
+import { telemetry } from "apollo";
 
 export const privacyPage = {
   privacy(t) {

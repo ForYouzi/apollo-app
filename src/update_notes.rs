@@ -6,7 +6,7 @@ use std::sync::Mutex;
 #[derive(Default, Deserialize, Serialize)]
 struct Record {
     last_run: Option<String>,
-    /// Herdr's, which shares the file: written back as it was.
+    /// Apollo's, which shares the file: written back as it was.
     #[serde(default)]
     presented: Vec<String>,
 }

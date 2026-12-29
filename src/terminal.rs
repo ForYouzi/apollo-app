@@ -3,7 +3,7 @@
 
 mod drag_paths;
 
-use crate::hc::{Core, Stream};
+use crate::apc::{Core, Stream};
 use crate::vt::{self, CursorShape, Rgb, Select, Vt};
 use ghostty_sys::*;
 use gpui::prelude::FluentBuilder as _;
@@ -605,7 +605,7 @@ impl TerminalView {
 
     fn attached(
         &mut self,
-        attached: anyhow::Result<crate::hc::Attached>,
+        attached: anyhow::Result<crate::apc::Attached>,
         attached_size: (u16, u16),
         cx: &mut Context<Self>,
     ) -> Option<async_channel::Receiver<Stream>> {
@@ -645,13 +645,13 @@ impl TerminalView {
                 Some(attached.stream)
             }
             // Gone for good (removed, finished, unknown) versus a connection problem.
-            Err(e) if crate::hc::error_kind(&e) == Some("unavailable") || format!("{e:#}").contains("lost the core") || format!("{e:#}").contains("no reply") => {
+            Err(e) if crate::apc::error_kind(&e) == Some("unavailable") || format!("{e:#}").contains("lost the core") || format!("{e:#}").contains("no reply") => {
                 self.lost = true;
                 None
             }
             // It ended between being listed and being attached: its pane goes,
             // like one whose program exits while shown.
-            Err(e) if crate::hc::error_kind(&e) == Some("finished") => {
+            Err(e) if crate::apc::error_kind(&e) == Some("finished") => {
                 self.ended = Some("finished".into());
                 cx.emit(TerminalEvent::Ended);
                 None
@@ -992,7 +992,7 @@ impl TerminalView {
         }
     }
 
-    fn dropped_from_mod(&mut self, paths: &herdr_shell::DraggedPaths, window: &mut Window, cx: &mut Context<Self>) {
+    fn dropped_from_mod(&mut self, paths: &apollo_shell::DraggedPaths, window: &mut Window, cx: &mut Context<Self>) {
         match drag_paths::same_machine(paths, &self.address) {
             Ok(same) => {
                 self.focus.focus(window, cx);
@@ -1008,7 +1008,7 @@ impl TerminalView {
 
     /// Files dropped on the terminal: their paths typed in, quoted, as a paste
     /// (agents read a dropped image that way). A terminal on another machine
-    /// gets each file copied there first (`hc put`), and its path there.
+    /// gets each file copied there first (`apc put`), and its path there.
     fn dropped(&mut self, paths: Vec<std::path::PathBuf>, cx: &mut Context<Self>) {
         if !self.address.contains('/') {
             let paths = stage_temporary_screenshot(&paths).unwrap_or(paths);
@@ -1031,7 +1031,7 @@ impl TerminalView {
         self.put_there(paths, false, cx);
     }
 
-    /// Copies files to this terminal's machine (`hc put`) and pastes their
+    /// Copies files to this terminal's machine (`apc put`) and pastes their
     /// paths there; `copies`: the local files were only for sending.
     fn put_there(&self, paths: Vec<std::path::PathBuf>, copies: bool, cx: &mut Context<Self>) {
         if let Err(body) = drag_paths::validate_upload(&paths) {
@@ -1375,7 +1375,7 @@ impl TerminalView {
 
     fn send_key_event(&mut self, ev: &KeyDownEvent, force_alt: bool, cx: &mut Context<Self>) -> bool {
         let k = &ev.keystroke;
-        // Typing clears a selection, as in Herdr.
+        // Typing clears a selection, as in Apollo.
         if !k.key.starts_with("shift") && !k.key.starts_with("control") && !k.key.starts_with("alt") {
             self.clear_selection(cx);
         }
@@ -1452,13 +1452,13 @@ impl TerminalView {
         }
     }
 
-    /// The program tracks the mouse and Shift isn't held (Shift keeps the mouse Herdr's).
+    /// The program tracks the mouse and Shift isn't held (Shift keeps the mouse Apollo's).
     fn takes_mouse(&self, mods: Modifiers) -> bool {
         self.grid.borrow().vt.mouse_tracking() && !mods.shift
     }
 
     /// Sends a mouse event to a program that tracks the mouse. Returns whether it did
-    /// (shift keeps the mouse for Herdr: selecting, the menu).
+    /// (shift keeps the mouse for Apollo: selecting, the menu).
     fn mouse(&mut self, action: GhosttyMouseAction, button: Option<MouseButton>, pos: Point<Pixels>, mods: Modifiers) -> bool {
         let mut g = self.grid.borrow_mut();
         if !track_mouse_button(&mut g.buttons_down, action, button) {
@@ -1767,7 +1767,7 @@ impl TerminalView {
         self.selection_changed(cx);
         if matches!(step, Select::Release) {
             if crate::settings::get().copy_on_select {
-                // Copy on select, as in Herdr.
+                // Copy on select, as in Apollo.
                 self.copy(cx);
             } else {
                 self.copy_primary(cx);
@@ -1832,7 +1832,7 @@ fn selection_scroll_lines(y: f32, cell_height: f32, rows: u16) -> isize {
 /// A scroll thumb's top and length in px inside a `track` px lane: the
 /// scrollable area is `total` rows, the `len`-row viewport sits `offset` rows
 /// from its top. None when nothing scrolls; `min` keeps a huge scrollback
-/// grabbable. The proportions are Herdr's scrollbar's.
+/// grabbable. The proportions are Apollo's scrollbar's.
 fn scrollbar_thumb(total: u64, offset: u64, len: u64, track: f32, min: f32) -> Option<(f32, f32)> {
     if total <= len || len == 0 || track <= 0.0 {
         return None;
@@ -1868,7 +1868,7 @@ fn scrollbar_row_at(total: u64, len: u64, track: f32, min: f32, top: f32) -> usi
 
 /// A title as it's shown: an agent's spinner in front of it (`\u{2733} Fix the
 /// tests`, braille dots) is no part of it, nor braille dots after a short
-/// prefix (`\u{03c0} \u{2839} task`). Herdr draws its own, and a title that
+/// prefix (`\u{03c0} \u{2839} task`). Apollo draws its own, and a title that
 /// spins would redraw every mod that shows titles, 10 times a second.
 pub(crate) fn shown_title(title: &str) -> std::borrow::Cow<'_, str> {
     use std::borrow::Cow;
@@ -1926,7 +1926,7 @@ fn is_image_bytes(bytes: &[u8]) -> bool {
 /// that path instead.
 ///
 /// macOS gives read access to the thumbnail's temporary file only to the app
-/// that received the drop; a pane's processes are children of the Herdr
+/// that received the drop; a pane's processes are children of the Apollo
 /// daemon, not of this app, so they cannot open it, and the file is gone
 /// within seconds. This app can read it now, so it copies the bytes into the
 /// temp directory and the pane gets a path that stays readable.
@@ -1941,7 +1941,7 @@ fn stage_temporary_screenshot(paths: &[PathBuf]) -> Option<Vec<PathBuf>> {
     if !is_image_bytes(&bytes) {
         return None;
     }
-    let directory = std::env::temp_dir().join("herdr-drops");
+    let directory = std::env::temp_dir().join("apollo-drops");
     std::fs::create_dir_all(&directory).ok()?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
     let name = path.file_name()?.to_str()?;
@@ -1960,7 +1960,7 @@ fn copied_files(item: &ClipboardItem) -> Option<Vec<std::path::PathBuf>> {
 }
 
 /// The clipboard's image saved to a file of its own, for its path to be pasted.
-/// `hc put --json`'s answer: the path there, or why it refused (on stderr).
+/// `apc put --json`'s answer: the path there, or why it refused (on stderr).
 fn put_answer(stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
     let json = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).unwrap_or_default();
     if let Some(path) = json(stdout)["path"].as_str() {
@@ -1970,7 +1970,7 @@ fn put_answer(stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
         return Err(why.to_owned());
     }
     let text = String::from_utf8_lossy(stderr).trim().to_owned();
-    Err(if text.is_empty() { "hc put gave no path".to_owned() } else { text })
+    Err(if text.is_empty() { "apc put gave no path".to_owned() } else { text })
 }
 
 fn refusal_notice(refused: &[(String, String)]) -> Option<(String, String)> {
@@ -1999,7 +1999,7 @@ fn image_file(item: &ClipboardItem) -> Option<std::path::PathBuf> {
         _ => "png",
     };
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
-    let path = std::env::temp_dir().join(format!("herdr-paste-{stamp}.{ext}"));
+    let path = std::env::temp_dir().join(format!("apollo-paste-{stamp}.{ext}"));
     std::fs::write(&path, bytes).ok()?;
     Some(path)
 }
@@ -3519,7 +3519,7 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
     {
         let mut g = grid.borrow_mut();
         g.cursor_at = frame.cursor_cell.map(|(x, y)| Bounds::new(at(visual_column(x, y), y as usize), cell));
-        // As in Herdr, hide on the alternate screen and below five columns.
+        // As in Apollo, hide on the alternate screen and below five columns.
         g.thumb = None;
         g.track = None;
         let sb = g.vt.scrollbar();
@@ -3717,7 +3717,7 @@ impl Render for TerminalView {
                 }
                 cx.propagate();
             }))
-            .on_action(cx.listener(|this, a: &herdr_shell::action::ShellAction, window, cx| {
+            .on_action(cx.listener(|this, a: &apollo_shell::action::ShellAction, window, cx| {
                 if this.find_field_focused(window, cx) && Self::edit_find(a.id(), window, cx) {
                     return;
                 }
@@ -3764,13 +3764,13 @@ impl Render for TerminalView {
                 }
                 drop(g);
                 if this.mouse(GHOSTTY_MOUSE_ACTION_PRESS, Some(ev.button), ev.position, ev.modifiers) {
-                    // The program took the click: Herdr's old selection ends, so a copy can't repeat it.
+                    // The program took the click: Apollo's old selection ends, so a copy can't repeat it.
                     this.clear_selection(cx);
                 } else {
                     this.start_selection(ev.position, ev.modifiers.shift && ev.click_count <= 1, cx);
                 }
             }))
-            // Right-click is Herdr's menu, even when the program tracks the mouse
+            // Right-click is Apollo's menu, even when the program tracks the mouse
             // (agent TUIs do, and then a pane had no menu at all), unless the pane
             // sends right-clicks to its program.
             .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
@@ -4202,7 +4202,7 @@ mod tests {
 
     #[test]
     fn output_turns_preserve_bytes_budget_and_close_order() {
-        use crate::hc::Stream;
+        use crate::apc::Stream;
         use std::time::Duration;
 
         let (tx, rx) = async_channel::unbounded();
@@ -4249,11 +4249,11 @@ mod tests {
         use crate::{links, mods};
         use gpui::*;
 
-        let cwd = std::env::temp_dir().join(format!("herdr-terminal-link-scan-{}", std::process::id()));
+        let cwd = std::env::temp_dir().join(format!("apollo-terminal-link-scan-{}", std::process::id()));
         let joined = cwd.join("./abc/defg/x.png");
         std::fs::create_dir_all(joined.parent().unwrap()).unwrap();
         std::fs::write(&joined, "").unwrap();
-        let view = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (18, 5), cx));
+        let view = cx.new(|cx| TerminalView::attach(crate::apc::offline(), "t1".into(), (18, 5), cx));
         view.update(cx, |view, _| {
             view.cwd = Some(cwd.clone());
             view.grid.borrow_mut().vt.write(b"./gone.png\r\npeer.test/t7\r\n  see ./abc/de\r\n  fg/x.png ok");
@@ -4292,7 +4292,7 @@ mod tests {
         use crate::links;
         use gpui::*;
 
-        let view = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (60, 6), cx));
+        let view = cx.new(|cx| TerminalView::attach(crate::apc::offline(), "t1".into(), (60, 6), cx));
         view.update(cx, |view, cx| {
             // A replaced line proves Claude Code's diff box; its quotes end the URL after the `!`.
             let rows = "      1 - get \"https://example.test/old\"\r\n      1 + get \"https://example.test/aaaa\r\n        +bbbb!\"";
@@ -4312,7 +4312,7 @@ mod tests {
     #[gpui::test]
     fn attach_errors_do_not_announce_a_terminal_exit(cx: &mut gpui::TestAppContext) {
         use gpui::*;
-        let view = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "remote/t1".into(), (40, 5), cx));
+        let view = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "remote/t1".into(), (40, 5), cx));
         let ends = cx.new(|cx| {
             cx.subscribe(&view, |count: &mut usize, _, event: &super::TerminalEvent, _| {
                 if matches!(event, super::TerminalEvent::Ended) {
@@ -4324,14 +4324,14 @@ mod tests {
         cx.run_until_parked();
         for kind in ["not_found", "unavailable", "permission_denied"] {
             view.update(cx, |view, cx| {
-                let error = crate::hc::RpcError(json!({ "message": "attach failed", "data": { "kind": kind } }));
+                let error = crate::apc::RpcError(json!({ "message": "attach failed", "data": { "kind": kind } }));
                 view.attached(Err(error.into()), (40, 5), cx);
             });
             cx.run_until_parked();
             assert_eq!(ends.read_with(cx, |count, _| *count), 0, "{kind}");
         }
         view.update(cx, |view, cx| {
-            let error = crate::hc::RpcError(json!({ "message": "program finished", "data": { "kind": "finished" } }));
+            let error = crate::apc::RpcError(json!({ "message": "program finished", "data": { "kind": "finished" } }));
             view.attached(Err(error.into()), (40, 5), cx);
         });
         cx.run_until_parked();
@@ -4342,7 +4342,7 @@ mod tests {
     fn terminal_attaches_only_after_its_first_fit(cx: &mut gpui::TestAppContext) {
         use gpui::*;
 
-        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (120, 40), cx));
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (120, 40), cx));
         cx.run_until_parked();
         terminal.read_with(cx, |terminal, _| assert!(!terminal.lost, "must not contact the core before layout"));
         terminal.update(cx, |terminal, _| terminal.fit(114, 30, size(px(8.), px(18.)), 1.));
@@ -4357,7 +4357,7 @@ mod tests {
     fn an_unpainted_terminal_attaches_at_its_creation_deadline(cx: &mut gpui::TestAppContext) {
         use gpui::*;
 
-        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (120, 40), cx));
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (120, 40), cx));
         cx.run_until_parked();
         cx.executor().advance_clock(std::time::Duration::from_millis(99));
         cx.run_until_parked();
@@ -4375,11 +4375,11 @@ mod tests {
         use gpui::*;
         use super::TerminalView;
 
-        let terminal = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (120, 40), cx));
+        let terminal = cx.new(|cx| TerminalView::attach(crate::apc::offline(), "t1".into(), (120, 40), cx));
         let (_tx, stream) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::hc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true };
+            let attached = crate::apc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
 
             terminal.ingest([super::Stream::SizeControl { cols: 88, rows: 24, leads: false }], cx);
@@ -4419,14 +4419,14 @@ mod tests {
             ("a new terminal", false, vec![(0, sized(true)), (0, screen())], &[]),
         ];
         for (name, resumed, arrives, asked) in cases {
-            let (core, frames) = crate::hc::test_core(true);
+            let (core, frames) = crate::apc::test_core(true);
             let terminal = cx.new(|cx| super::TerminalView::attach_with_mode(core, "t1".into(), (120, 40), resumed, cx));
             cx.run_until_parked();
             // Dialing a machine takes a while; the replay's time starts after it.
             cx.executor().advance_clock(Duration::from_secs(9));
             let (_output, stream) = async_channel::unbounded();
             terminal.update(cx, |terminal, cx| {
-                let attached = crate::hc::Attached { channel: 7, stream, terminal: serde_json::Value::Null, size_control: true };
+                let attached = crate::apc::Attached { channel: 7, stream, terminal: serde_json::Value::Null, size_control: true };
                 assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             });
             while frames.try_recv().is_ok() {}
@@ -4459,11 +4459,11 @@ mod tests {
     fn terminal_discards_replay_for_an_outdated_pane_size(cx: &mut gpui::TestAppContext) {
         use gpui::*;
 
-        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (120, 40), cx));
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (120, 40), cx));
         let (tx, rx) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::hc::Attached { channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false };
+            let attached = crate::apc::Attached { channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_none());
             assert!(terminal.grid.borrow().channel.is_none());
             assert_ne!(terminal.title, "outdated replay");
@@ -4492,7 +4492,7 @@ mod tests {
         }
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| Root {
-            terminal: cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx)),
+            terminal: cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 5), cx)),
             text: cx.new(|cx| TextViewState::markdown("Move the pointer over this selectable text.", cx)),
         });
         cx.run_until_parked();
@@ -4529,7 +4529,7 @@ mod tests {
         }
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| {
-            let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx);
+            let terminal = super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 5), cx);
             terminal.grid.borrow_mut().vt.write(b"alpha beta gamma\r\nsecond row here\r\nthird row");
             terminal
         })));
@@ -4555,7 +4555,7 @@ mod tests {
         cx.simulate_mouse_up(far, MouseButton::Left, shift);
         assert_eq!(selected(cx).as_deref(), Some("beta gamma\nsecond"), "Shift+click keeps the start and moves the end");
 
-        // In a program that tracks the mouse, Shift keeps the click Herdr's and still extends.
+        // In a program that tracks the mouse, Shift keeps the click Apollo's and still extends.
         root.update(cx, |root, cx| root.0.update(cx, |t, _| t.grid.borrow_mut().vt.write(b"\x1b[?1000h\x1b[?1006h")));
         let back = at(cx, 0., 0.);
         cx.simulate_mouse_down(back, MouseButton::Left, shift);
@@ -4608,12 +4608,12 @@ mod tests {
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| Root {
             first: cx.new(|cx| {
-                let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (32, 6), cx);
+                let terminal = super::TerminalView::attach(crate::apc::offline(), "t1".into(), (32, 6), cx);
                 terminal.grid.borrow_mut().vt.write(b"alpha result");
                 terminal
             }),
             second: cx.new(|cx| {
-                let terminal = super::TerminalView::attach(crate::hc::offline(), "t2".into(), (32, 6), cx);
+                let terminal = super::TerminalView::attach(crate::apc::offline(), "t2".into(), (32, 6), cx);
                 terminal.grid.borrow_mut().vt.write(b"beta result");
                 terminal
             }),
@@ -4665,7 +4665,7 @@ mod tests {
 
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| {
-            let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx);
+            let terminal = super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 6), cx);
             terminal.grid.borrow_mut().vt.write(b"needle appears here");
             terminal
         })));
@@ -4697,12 +4697,12 @@ mod tests {
         use gpui::*;
 
         cx.update(gpui_base::init);
-        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx));
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 6), cx));
         let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
         cx.update(|window, app| terminal.update(app, |terminal, cx| {
             terminal.open_search(window, cx);
             terminal.search_query = "needle".into();
-            terminal.reattach(crate::hc::offline(), cx);
+            terminal.reattach(crate::apc::offline(), cx);
             let mut grid = terminal.grid.borrow_mut();
             grid.vt.write(b"replayed needle\r\n");
             for _ in 0..1000 {
@@ -4724,7 +4724,7 @@ mod tests {
     #[gpui::test]
     fn keyboard_selection_copies_through_the_existing_clipboard(cx: &mut gpui::TestAppContext) {
         use gpui::*;
-        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (20, 3), cx));
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (20, 3), cx));
         terminal.update(cx, |terminal, cx| {
             terminal.grid.borrow_mut().vt.write(b"hello world\r\nsecond line");
             cx.write_to_clipboard(ClipboardItem::new_string("untouched".into()));
@@ -4766,7 +4766,7 @@ mod tests {
     fn select_all_waits_for_copy_and_typing_clears_it(cx: &mut gpui::TestAppContext) {
         use gpui::*;
 
-        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (20, 3), cx));
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (20, 3), cx));
         let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
         cx.update(|window, app| {
             app.write_to_clipboard(ClipboardItem::new_string("untouched".into()));
@@ -4793,7 +4793,7 @@ mod tests {
     fn macos_edit_menu_follows_keyboard_focus(cx: &mut gpui::TestAppContext) {
         use gpui::*;
         use gpui_base::input::{Input, InputState};
-        use herdr_shell::action::ShellAction;
+        use apollo_shell::action::ShellAction;
 
         struct Root {
             terminal: Entity<super::TerminalView>,
@@ -4834,7 +4834,7 @@ mod tests {
         ]));
         let (root, cx) = cx.add_window_view(|window, cx| Root {
             terminal: cx.new(|cx| {
-                let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx);
+                let terminal = super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 6), cx);
                 terminal.grid.borrow_mut().vt.write(b"terminal selection");
                 terminal
             }),
@@ -4932,8 +4932,8 @@ mod tests {
         struct Root(Entity<super::TerminalView>);
         impl Render for Root {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                div().key_context("Herdr").size_full()
-                    .on_action(cx.listener(|this, action: &herdr_shell::action::ShellAction, _, cx| {
+                div().key_context("Apollo").size_full()
+                    .on_action(cx.listener(|this, action: &apollo_shell::action::ShellAction, _, cx| {
                         match action.id() {
                             "terminal.paste" => this.0.update(cx, |terminal, cx| terminal.paste(cx)),
                             "terminal.copy" => { this.0.update(cx, |terminal, cx| terminal.copy(cx)); }
@@ -4948,7 +4948,7 @@ mod tests {
         let bindings = cx.read(|app| crate::keys::parse(crate::keys::DEFAULTS, app)).expect("shipped keys parse");
         cx.update(|app| crate::keys::install(bindings, app));
         let (root, cx) = cx.add_window_view(|_, cx| {
-            Root(cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx)))
+            Root(cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 6), cx)))
         });
         cx.run_until_parked();
         let aliases: &[(&str, &str)] = if cfg!(target_os = "macos") {
@@ -4996,7 +4996,7 @@ mod tests {
 
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| {
-            let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx);
+            let terminal = super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 6), cx);
             terminal.grid.borrow_mut().vt.write(b"needle appears here");
             terminal
         })));
@@ -5049,7 +5049,7 @@ mod tests {
 
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| {
-            let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx);
+            let terminal = super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 5), cx);
             terminal.grid.borrow_mut().vt.write(b"old alpha\r\nbetween\r\nnew alpha");
             terminal
         })));
@@ -5108,7 +5108,7 @@ mod tests {
 
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| {
-            super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx)
+            super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 6), cx)
         })));
         cx.run_until_parked();
 
@@ -5158,7 +5158,7 @@ mod tests {
 
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| Root(cx.new(|cx| {
-            super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx)
+            super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 6), cx)
         })));
         cx.run_until_parked();
 
@@ -5210,9 +5210,9 @@ mod tests {
         impl Render for Root {
             fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 div()
-                    .key_context("Herdr")
+                    .key_context("Apollo")
                     .size_full()
-                    .on_action(cx.listener(|this, action: &herdr_shell::action::ShellAction, window, cx| {
+                    .on_action(cx.listener(|this, action: &apollo_shell::action::ShellAction, window, cx| {
                         if action.id() == "terminal.search" {
                             this.0.update(cx, |terminal, cx| terminal.open_search(window, cx));
                         } else {
@@ -5227,7 +5227,7 @@ mod tests {
         let bindings = cx.read(|app| crate::keys::parse(crate::keys::DEFAULTS, app)).expect("shipped keys parse");
         cx.update(|app| crate::keys::install(bindings, app));
         let (root, cx) = cx.add_window_view(|_, cx| {
-            Root(cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 6), cx)))
+            Root(cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 6), cx)))
         });
         cx.run_until_parked();
         cx.update(|window, app| {
@@ -5272,7 +5272,7 @@ mod tests {
         use super::*;
 
         cx.update(gpui_base::init);
-        let (terminal, cx) = cx.add_window_view(|_, cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 20), cx));
+        let (terminal, cx) = cx.add_window_view(|_, cx| TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 20), cx));
         terminal.update_in(cx, |terminal, window, cx| {
             terminal.grid.borrow_mut().channel = Some(7);
             let pos = point(px(27.), px(27.));
@@ -5533,7 +5533,7 @@ mod tests {
         ]).unwrap();
         let mut cx = HeadlessAppContext::with_platform(platform, Arc::new(()), gpui_platform::current_headless_renderer);
         let window = cx.open_window(size(px(160.), px(100.)), |window, cx| {
-            let view = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (6, 3), cx));
+            let view = cx.new(|cx| TerminalView::attach(crate::apc::offline(), "t1".into(), (6, 3), cx));
             let grid = view.read(cx).grid.clone();
             {
                 let mut grid = grid.borrow_mut();
@@ -5649,7 +5649,7 @@ mod tests {
                     if let RowOp::Text { line, .. } = op { assert_eq!(line.font_size, px(24.)); }
                 }
             }
-            if let Ok(path) = std::env::var("HERDR_SYMBOL_PIXELS") { image.save(path).unwrap(); }
+            if let Ok(path) = std::env::var("APOLLO_SYMBOL_PIXELS") { image.save(path).unwrap(); }
             let scale = window.scale_factor();
             let cell = cell_size(window);
             for (y, slots) in [1, 1, 1, 2, 2, 2, 1].into_iter().enumerate() {
@@ -5804,7 +5804,7 @@ mod tests {
         cx.update(gpui_base::init);
         let original = crate::settings::get();
         let (root, cx) = cx.add_window_view(|_, cx| {
-            Root(cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx)))
+            Root(cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 5), cx)))
         });
         cx.run_until_parked();
 
@@ -5881,7 +5881,7 @@ mod tests {
         }
         cx.update(gpui_base::init);
         let (root, cx) = cx.add_window_view(|_, cx| {
-            Root(cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx)))
+            Root(cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 5), cx)))
         });
         cx.run_until_parked();
         let terminal = root.read_with(cx, |root, _| root.0.clone());
@@ -6095,7 +6095,7 @@ mod tests {
         assert_eq!(shown_title("\u{2733} Fix the tests"), "Fix the tests", "Claude Code's");
         assert_eq!(shown_title("\u{280b} working"), "working", "braille");
         assert_eq!(shown_title("\u{25d0} \u{2733}  two of them"), "two of them");
-        assert_eq!(shown_title("~/Projects/herdr"), "~/Projects/herdr", "a folder keeps its ~");
+        assert_eq!(shown_title("~/Projects/apollo"), "~/Projects/apollo", "a folder keeps its ~");
         assert_eq!(shown_title("\u{03c0} - pi"), "\u{03c0} - pi", "a letter is no spinner");
         assert_eq!(shown_title("\u{2733}"), "\u{2733}", "nothing after it: kept");
         assert_eq!(shown_title("\u{2713} build"), "\u{2713} build", "a status icon stays");
@@ -6112,7 +6112,7 @@ mod tests {
         assert_eq!(shown_title("\u{2733} Fix the tests"), "Fix the tests", "Claude Code's");
         assert_eq!(shown_title("repo \u{00b7} branch"), "repo \u{00b7} branch", "a middle dot between words stays");
         assert_eq!(shown_title("\u{03c0} \u{00b7} task"), "\u{03c0} \u{00b7} task", "only braille after a prefix");
-        assert_eq!(shown_title("herdr \u{2839} task"), "herdr \u{2839} task", "a word is no prefix");
+        assert_eq!(shown_title("apollo \u{2839} task"), "apollo \u{2839} task", "a word is no prefix");
         assert_eq!(shown_title("\u{2839}"), "\u{2839}", "only a spinner: kept");
         assert_eq!(shown_title("\u{2839} \u{2838}"), "\u{2839} \u{2838}");
     }
@@ -6515,7 +6515,7 @@ mod tests {
     fn a_file_the_core_refuses_is_named_with_its_reason() {
         use super::{put_answer, refusal_notice};
         assert_eq!(put_answer(br#"{"path":"/tmp/a b.png"}"#, b""), Ok("/tmp/a b.png".to_owned()));
-        let big = br#"{"error":{"hint":"see `hc schema`","kind":"invalid_params","message":"too big to send to studio (16 MB at most)"}}"#;
+        let big = br#"{"error":{"hint":"see `apc schema`","kind":"invalid_params","message":"too big to send to studio (16 MB at most)"}}"#;
         let why = put_answer(b"", big).unwrap_err();
         assert_eq!(why, "too big to send to studio (16 MB at most)");
         assert_eq!(put_answer(b"", b"no such machine\n"), Err("no such machine".to_owned()));
@@ -6530,14 +6530,14 @@ mod tests {
     #[cfg(not(windows))]
     fn a_screenshot_thumbnail_is_staged_where_a_pane_can_read_it() {
         use super::{is_temporary_screenshot, stage_temporary_screenshot};
-        let root = std::env::temp_dir().join(format!("herdr-drop-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("apollo-drop-test-{}", std::process::id()));
         let thumbnail = root.join("T/TemporaryItems/NSIRD_screencaptureui_vKTdfp/Screenshot 2026-10-16 at 2.09.54 PM.png");
         std::fs::create_dir_all(thumbnail.parent().unwrap()).unwrap();
         std::fs::write(&thumbnail, b"\x89PNG\r\n\x1a\nrest").unwrap();
         assert!(is_temporary_screenshot(&thumbnail));
         let staged = stage_temporary_screenshot(std::slice::from_ref(&thumbnail)).expect("staged");
         assert_eq!(staged.len(), 1);
-        assert!(staged[0].starts_with(std::env::temp_dir().join("herdr-drops")));
+        assert!(staged[0].starts_with(std::env::temp_dir().join("apollo-drops")));
         assert_ne!(staged[0], thumbnail);
         assert_eq!(std::fs::read(&staged[0]).unwrap(), b"\x89PNG\r\n\x1a\nrest");
         std::fs::remove_dir_all(&root).ok();
@@ -6763,7 +6763,7 @@ mod tests {
         let _guard = OPTION_AS_ALT_TEST_LOCK.lock().unwrap();
         #[cfg(target_os = "macos")]
         gpui_macos::set_option_as_alt(Some(gpui_macos::OptionAsAlt::None));
-        // Herdr keeps native Option text on macOS (libghostty's default
+        // Apollo keeps native Option text on macOS (libghostty's default
         // option-as-alt=false); other platforms prefix an unconsumed Alt.
         const ALT_B: &[u8] = if cfg!(target_os = "macos") { b"b" } else { b"\x1bb" };
         const KITTY_ALT_B: &[u8] = if cfg!(target_os = "macos") { b"b" } else { b"\x1b[98;3u" };
@@ -7037,7 +7037,7 @@ mod tests {
         use std::rc::Rc;
         use std::time::Duration;
 
-        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx));
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 5), cx));
         let notifies = Rc::new(Cell::new(0usize));
         let _sub = cx.update(|cx| {
             cx.observe(&terminal, {
@@ -7052,7 +7052,7 @@ mod tests {
 
         terminal.update(cx, |terminal, cx| {
             terminal.mark_shown();
-            assert!(terminal.ingest([crate::hc::Stream::Data(b"hello output\r\n".to_vec())], cx));
+            assert!(terminal.ingest([crate::apc::Stream::Data(b"hello output\r\n".to_vec())], cx));
         });
         assert_eq!(notifies.get(), 0, "output clock batches notifications until 33ms elapses");
 
@@ -7070,7 +7070,7 @@ mod tests {
         use gpui::*;
         use std::{cell::Cell, rc::Rc, time::Duration};
         for (focused, early) in [(true, 1), (false, 0)] {
-            let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx));
+            let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 5), cx));
             let notifies = Rc::new(Cell::new(0));
             let _sub = cx.update(|cx| cx.observe(&terminal, { let n = notifies.clone(); move |_, _| n.set(n.get() + 1) }));
             cx.run_until_parked();
@@ -7078,7 +7078,7 @@ mod tests {
             terminal.update(cx, |terminal, cx| {
                 terminal.was_focused = focused;
                 terminal.mark_shown();
-                for _ in 0..3 { terminal.ingest([crate::hc::Stream::Data(b"output\r\n".to_vec())], cx); }
+                for _ in 0..3 { terminal.ingest([crate::apc::Stream::Data(b"output\r\n".to_vec())], cx); }
             });
             cx.run_until_parked();
             assert_eq!(notifies.get(), 0, "output that comes together is drawn together");
@@ -7104,7 +7104,7 @@ mod tests {
             }
         }
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 10), cx));
+            let view = cx.new(|cx| TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 10), cx));
             let grid = view.read(cx).grid.clone();
             grid.borrow_mut().fit(40, 10, size(px(9.), px(18.)), window.scale_factor());
             // Half blocks in one color on another, underlined: a picture drawn with text.
@@ -7136,7 +7136,7 @@ mod tests {
         TextSystem::new(platform.clone()).add_fonts(vec![std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Variable.ttf"))]).unwrap();
         let mut cx = HeadlessAppContext::with_platform(platform, Arc::new(()), gpui_platform::current_headless_renderer);
         let window = cx.open_window(size(px(500.), px(300.)), |window, cx| {
-            let view = cx.new(|cx| TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 10), cx));
+            let view = cx.new(|cx| TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 10), cx));
             let grid = view.read(cx).grid.clone();
             grid.borrow_mut().fit(40, 10, size(px(9.), px(18.)), window.scale_factor());
             for n in 0..400 {
@@ -7183,7 +7183,7 @@ mod tests {
     fn a_busy_terminal_keeps_to_its_clock(cx: &mut gpui::TestAppContext) {
         use gpui::*;
         use std::{cell::Cell, rc::Rc, time::Duration};
-        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx));
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "t1".into(), (40, 5), cx));
         let notifies = Rc::new(Cell::new(0));
         let _sub = cx.update(|cx| cx.observe(&terminal, { let n = notifies.clone(); move |_, _| n.set(n.get() + 1) }));
         cx.run_until_parked();
@@ -7191,7 +7191,7 @@ mod tests {
         let print = |focused: bool, cx: &mut TestAppContext| terminal.update(cx, |terminal, cx| {
             terminal.was_focused = focused;
             terminal.mark_shown();
-            terminal.ingest([crate::hc::Stream::Data(b"output\r\n".to_vec())], cx);
+            terminal.ingest([crate::apc::Stream::Data(b"output\r\n".to_vec())], cx);
         });
         // Something every 3 ms for a third of a second.
         for _ in 0..110 {

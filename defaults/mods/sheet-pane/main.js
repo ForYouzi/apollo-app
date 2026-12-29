@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { machineLabel, machines, panes, props, run, spaces, theme, home } from "herdr";
+import { machineLabel, machines, panes, props, run, spaces, theme, home } from "apollo";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;

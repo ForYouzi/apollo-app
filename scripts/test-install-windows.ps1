@@ -10,33 +10,33 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
     $binary = Join-Path $tmp "build.exe"
     $icon = Join-Path $tmp "icon.svg"
-    $destination = Join-Path $tmp "Programs\herdr-app"
-    # An install from before apollo-app.exe: herdr-app.exe and its icon.
+    $destination = Join-Path $tmp "Programs\apollo-app"
+    # An install from before apollo-app.exe: apollo-app.exe and its icon.
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
-    Set-Content -LiteralPath "$destination\herdr-app.exe" -Value "legacy build"
-    Set-Content -LiteralPath "$destination\herdr-app.svg" -Value "Herdr icon"
+    Set-Content -LiteralPath "$destination\apollo-app.exe" -Value "legacy build"
+    Set-Content -LiteralPath "$destination\apollo-app.svg" -Value "Apollo icon"
     Set-Content -LiteralPath $binary -Value "first build"
     Set-Content -LiteralPath $icon -Value "icon"
     $refused = $false
-    try { Install-HerdrAppFiles $binary $icon $destination } catch { $refused = $true }
-    Assert ($refused -and (Get-Content "$destination\herdr-app.exe") -eq "legacy build") "Replaced an unrelated Herdr install"
+    try { Install-ApolloAppFiles $binary $icon $destination } catch { $refused = $true }
+    Assert ($refused -and (Get-Content "$destination\apollo-app.exe") -eq "legacy build") "Replaced an unrelated Apollo install"
 
     # Legacy Apollo used the same filenames, but its own icon.
-    Copy-Item -LiteralPath $icon -Destination "$destination\herdr-app.svg" -Force
-    Install-HerdrAppFiles $binary $icon $destination
+    Copy-Item -LiteralPath $icon -Destination "$destination\apollo-app.svg" -Force
+    Install-ApolloAppFiles $binary $icon $destination
     Assert (Test-Path "$destination\uninstall-apollo.ps1") "First install lost the Apollo uninstaller"
     Assert ((Get-Content "$destination\apollo-app.exe") -eq "first build") "First install lost the binary"
     Assert ((Get-Content "$destination\apollo-app.svg") -eq "icon") "First install lost the icon"
-    Assert (-not (Test-Path "$destination\herdr-app.exe")) "Upgrade kept the old herdr-app.exe"
-    Assert (-not (Test-Path "$destination\herdr-app.svg")) "Upgrade kept the old icon"
+    Assert (-not (Test-Path "$destination\apollo-app.exe")) "Upgrade kept the old apollo-app.exe"
+    Assert (-not (Test-Path "$destination\apollo-app.svg")) "Upgrade kept the old icon"
 
     Set-Content -LiteralPath "$destination\personal.txt" -Value "keep"
     $refused = $false
-    try { Install-HerdrAppFiles $binary $icon $destination } catch { $refused = $true }
+    try { Install-ApolloAppFiles $binary $icon $destination } catch { $refused = $true }
     Assert ($refused -and (Test-Path "$destination\personal.txt")) "Replacement removed unrelated files"
     Remove-Item -LiteralPath "$destination\personal.txt"
     Set-Content -LiteralPath $binary -Value "new build"
-    Install-HerdrAppFiles $binary $icon $destination
+    Install-ApolloAppFiles $binary $icon $destination
     Assert ((Get-Content "$destination\apollo-app.exe") -eq "new build") "Replacement kept the old binary"
     Assert ((Get-ChildItem (Split-Path $destination)).Count -eq 1) "Replacement left temporary files"
 
@@ -48,7 +48,7 @@ try {
     $refused = $false
     try { Install-ApolloShortcut $destination $menu } catch { $refused = $true }
     Assert ($refused -and $shell.CreateShortcut($menu).TargetPath -eq "$tmp\other.exe") "Replaced another shortcut"
-    $link.TargetPath = "$destination\herdr-app.exe"
+    $link.TargetPath = "$destination\apollo-app.exe"
     $link.Save()
     Install-ApolloShortcut $destination $menu
     Assert ($shell.CreateShortcut($menu).TargetPath -eq "$destination\apollo-app.exe") "Did not update legacy shortcut"
@@ -64,18 +64,18 @@ try {
         $script:moves = 0
         $script:failMoves = $failures
         $errorText = $null
-        try { Install-HerdrAppFiles $binary $icon $destination }
+        try { Install-ApolloAppFiles $binary $icon $destination }
         catch { $errorText = $_.ToString() }
         Assert ($null -ne $errorText) "Failed installation reported success"
         if ($failures.Count -eq 1) {
             Assert ((Get-Content "$destination\apollo-app.exe") -eq "new build") "Rollback lost the previous build"
         } else {
-            $backup = Get-ChildItem (Split-Path $destination) -Directory -Filter "herdr-app.old-*"
+            $backup = Get-ChildItem (Split-Path $destination) -Directory -Filter "apollo-app.old-*"
             Assert ($backup.Count -eq 1) "Failed rollback lost the backup"
             Assert ($errorText.Contains($backup.FullName)) "Failed rollback did not report the backup path"
             Assert ((Get-Content "$($backup.FullName)\apollo-app.exe") -eq "new build") "Failed rollback damaged the backup"
         }
-        Assert (-not (Get-ChildItem (Split-Path $destination) -Directory -Filter "herdr-app.install-*")) "Failed install left staging files"
+        Assert (-not (Get-ChildItem (Split-Path $destination) -Directory -Filter "apollo-app.install-*")) "Failed install left staging files"
     }
     Write-Host "Installer file replacement and rollback checks passed."
 } finally {

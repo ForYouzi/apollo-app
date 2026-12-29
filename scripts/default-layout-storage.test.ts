@@ -64,7 +64,7 @@ async function harness(more: Record<string, unknown> = {}) {
       setItem: (key: string, value: string) => data.set(key, value),
     },
     run: (...args: unknown[]) => actions.push(args),
-    hc: async (args: string[]) => { labels.push(args); await delay.promise; return { code: 0 }; },
+    apc: async (args: string[]) => { labels.push(args); await delay.promise; return { code: 0 }; },
     ...more,
   };
   const cx = {
@@ -159,10 +159,10 @@ test("expiring optimistic feedback cannot drop an unpin queued behind a slow pin
   list.togglePin(agent, h.cx);
   list.togglePin(agent, h.cx);
   h.expire(4000);
-  expect(h.labels).toEqual([["label", "cloud/t1", "herdr.pinned=1"]]);
+  expect(h.labels).toEqual([["label", "cloud/t1", "apollo.pinned=1"]]);
   h.release();
   await h.settled();
-  expect(h.labels).toEqual([["label", "cloud/t1", "herdr.pinned=1"], ["label", "cloud/t1", "herdr.pinned="]]);
+  expect(h.labels).toEqual([["label", "cloud/t1", "apollo.pinned=1"], ["label", "cloud/t1", "apollo.pinned="]]);
 });
 
 test("a click after feedback expires follows the pin state shown by the row", async () => {
@@ -174,7 +174,7 @@ test("a click after feedback expires follows the pin state shown by the row", as
   list.togglePin(agent, h.cx);
   h.release();
   await h.settled();
-  expect(h.labels).toEqual([["label", "cloud/t1", "herdr.pinned="], ["label", "cloud/t1", "herdr.pinned="]]);
+  expect(h.labels).toEqual([["label", "cloud/t1", "apollo.pinned="], ["label", "cloud/t1", "apollo.pinned="]]);
 });
 
 test("the sidebar folds to icons, comes back to its width, and takes over an older fold", async () => {
@@ -285,7 +285,7 @@ test("the spaces list takes the share of the height its spaces need, and never o
   // A tiny window: every share is a real one, and the agents keep some room.
   for (const total of [30, 80, 108, 120]) for (const weight of (await settle(total, 4 * 46)).ran) expect(weight > 0 && Number.isFinite(weight)).toBe(true);
   expect((await settle(500, 3 * 46, (lists) => { lists.children[0].size.weight = 30; })).height).toBe(172); // An older saved share.
-  // Left alone: a line that can be dragged, a size in pixels or from an option, no agents, and `herdr-app check`.
+  // Left alone: a line that can be dragged, a size in pixels or from an option, no agents, and `apollo-app check`.
   for (const change of [
     (lists: any) => { delete lists.resizable; }, (lists: any) => { lists.children[0].size = { px: 200 }; }, (lists: any) => { lists.children[1].hidden = true; },
     ...[{ weight: 5 }, null].map((size) => (_lists: any, root: any) => { root.options = { big: { set: { on: { spaces: { size } } } } }; }),
@@ -306,7 +306,7 @@ test("the sidebar is one list, with a box per machine, also with this computer a
   const top = await sidebar("top", page), boxes = await sidebar("machines", page);
   const show = () => { ran.length = 0; for (let i = 0; i < 3; i++) { top.showPage({}); if (active === "sidebar-machines") boxes.showPage({}); } return ran.map(call => call[2]); };
   checked = true;
-  expect(show()).toEqual([]); // `herdr-app check` changes nothing.
+  expect(show()).toEqual([]); // `apollo-app check` changes nothing.
   checked = false;
   expect(show()).toEqual(["sidebar-machines"]); // From a window closed on the two lists; once, then it rests.
   expect(show()).toEqual([]);
@@ -322,8 +322,8 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   const page = async (name: string) => {
     const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
       spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host,
-      hc: (args: string[]) => {
-        // hc's list, from when devbox was still there and rebuilt.
+      apc: (args: string[]) => {
+        // apc's list, from when devbox was still there and rebuilt.
         if (args[1] === "ls") return Promise.resolve(listed ? { code: 0, stdout: JSON.stringify({ machines: [{ name: "devbox", state: "unreachable", why: 'a different core answers there ("new")' }] }) } : { code: 1 });
         asked.push(args.slice(1, 3).join(" "));
         return new Promise(done => { answer = done; });
@@ -403,7 +403,7 @@ test("a spaces list that is not shown looks nothing up, and catches up when it i
   const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
     spaces: () => [{ id: "s1", name: "a", folder: "/r", machine: null, tabs: [] }], panes: () => [], machines: () => [{ name: null, layout: "ready" }],
     window: () => ({ visible: true, active: true }), checking: () => false, localStorage: { getItem: () => null, setItem() {} },
-    shared: () => null, setShared() {}, hc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
+    shared: () => null, setShared() {}, apc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
     watchFolder: () => Object.assign(new Promise<void>(done => change.push(done)), { cancel() {} }),
   });
   const tasks: Promise<void>[] = [], cx: any = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
@@ -461,9 +461,9 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("agent", { terminal: "gone" })).toEqual([]);
   expect(menu("helper", { terminal: "t2" })).toEqual(["Peek: terminal.peek", "Keep as a tab: terminal.keep", "Interrupt: agent.interrupt", "End: terminal.kill"]);
   machines = [{ name: null, connected: true }, { name: "devbox", connected: true, off: false }];
-  expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
+  expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update apollo-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
   machines[1] = { name: "devbox", connected: false, off: false };
-  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
+  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Update apollo-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
   machines[1] = { name: "devbox", connected: false, off: true };
   expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Remove: machine.remove"]);
   expect(menu("machine", { machine: null })).toEqual(["New space: space.new", "Add a machine: machine.add"]);

@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 /// The icon beside the binary that marks its install folder: the release zip and
-/// `scripts/install-windows.ps1` ship `apollo-app.svg`; older source installs have `herdr-app.svg`.
-pub(crate) const ICONS: [&str; 2] = ["apollo-app.svg", "herdr-app.svg"];
+/// `scripts/install-windows.ps1` ship `apollo-app.svg`; older source installs have `apollo-app.svg`.
+pub(crate) const ICONS: [&str; 2] = ["apollo-app.svg", "apollo-app.svg"];
 
 /// Where this app is installed: the folder holding the binary and its icon
 /// (cargo's `target/` has no icon).
@@ -54,12 +54,12 @@ mod tests {
         assert_eq!(elsewhere(root, root, None), None);
     }
 
-    /// The release zip ships `apollo-app.svg`, the install script `herdr-app.svg`:
+    /// The release zip ships `apollo-app.svg`, the install script `apollo-app.svg`:
     /// either marks the install folder; neither (cargo's `target/`) doesn't.
     #[test]
     fn either_shipped_icon_marks_the_install_folder() {
         let dir = std::env::temp_dir().join(format!("apollo-install-folder-{}", std::process::id()));
-        for icons in [&["apollo-app.svg"][..], &["herdr-app.svg"], &["apollo-app.svg", "herdr-app.svg"], &[], &["apollo.svg"]] {
+        for icons in [&["apollo-app.svg"][..], &["apollo-app.svg"], &["apollo-app.svg", "apollo-app.svg"], &[], &["apollo.svg"]] {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             for icon in icons {
@@ -69,6 +69,6 @@ mod tests {
             assert_eq!(root_of(&dir), marked.then(|| dir.clone()), "{icons:?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(ICONS, ["apollo-app.svg", "herdr-app.svg"]);
+        assert_eq!(ICONS, ["apollo-app.svg", "apollo-app.svg"]);
     }
 }

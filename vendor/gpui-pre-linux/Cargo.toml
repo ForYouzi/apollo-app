@@ -35,7 +35,7 @@ zed-version = "0.1.0"
 zed-rev = "f126950f9d3b62666f97437ae5d4ccac2272c4db"
 
 [features]
-# HERDR: frame capture is a production API, independent of test infrastructure.
+# APOLLO: frame capture is a production API, independent of test infrastructure.
 render-to-image = ["gpui/render-to-image", "gpui_wgpu/render-to-image"]
 default = [
     "wayland",
@@ -69,7 +69,7 @@ x11 = [
     "ashpd",
     "as-raw-xcb-connection",
     "x11rb",
-    # HERDR: load libxkbcommon-x11 at runtime so Wayland-only distros can launch.
+    # APOLLO: load libxkbcommon-x11 at runtime so Wayland-only distros can launch.
     "xkbcommon",
     "xim",
     "filedescriptor",

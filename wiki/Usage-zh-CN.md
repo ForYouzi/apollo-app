@@ -7,17 +7,17 @@
 未命名的空间跟随它第一个终端所在的文件夹。想要固定的名称时，给空间或标签页命名。
 新标签页从当前聚焦终端的文件夹开始。
 
-窗口负责排列终端；[herdr-core](https://github.com/herdrdev/herdr-core) 负责运行终端。
+窗口负责排列终端；[apollo-core](https://github.com/ForYouzi/apollo-core) 负责运行终端。
 关闭窗口后终端继续运行；关闭窗格或标签页会结束其中的终端。
 重启电脑或 core 崩溃后，保留的窗格会回到各自最后所在的文件夹。通过 [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) 报告了如何恢复的程序会在那里重新启动；其他窗格得到一个新的 shell。
 
-Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢复；对于本机上的 Claude Code，Apollo 在窗口打开时替它报告。Claude Code 会保留启动时的选项，它的第一条消息不会再次发送。如果 Apollo 无法原样带回所有内容，该窗格会得到一个 shell：例如遇到不认识的选项、带换行的值或过长的命令。此功能需要 herdr-core 0.1.23 或更高版本：先在 **Settings → Updates** 中更新，再在新终端中打开智能体。在 settings.json 中设置 `"restore_agents": false` 可以关闭 Apollo 负责的部分。
+Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢复；对于本机上的 Claude Code，Apollo 在窗口打开时替它报告。Claude Code 会保留启动时的选项，它的第一条消息不会再次发送。如果 Apollo 无法原样带回所有内容，该窗格会得到一个 shell：例如遇到不认识的选项、带换行的值或过长的命令。此功能需要 apollo-core 0.1.23 或更高版本：先在 **Settings → Updates** 中更新，再在新终端中打开智能体。在 settings.json 中设置 `"restore_agents": false` 可以关闭 Apollo 负责的部分。
 
-在 Windows 上，herdr-core 以管理员身份运行时，两者都不会恢复。在 WSL 中，或设置了 `CLAUDE_CONFIG_DIR` 时，Claude Code 不会恢复。
+在 Windows 上，apollo-core 以管理员身份运行时，两者都不会恢复。在 WSL 中，或设置了 `CLAUDE_CONFIG_DIR` 时，Claude Code 不会恢复。
 
 在默认布局中，当前标签页下方有一条线。转动的标记表示智能体正在该标签页中工作，圆点表示它需要你或已完成。名称后面的 `#2` 是切换到该标签页的按键编号。在 Windows 上，盾牌标记以管理员身份运行的标签页。双击标签页或窗格标题可以重命名。右键点击空间，可以选择 **New tab**、**Move up**、**Move down** 等。
 
-命令面板（macOS 上按 Cmd+Shift+P，其他系统按 Ctrl+Shift+P）按名称列出 Apollo 的操作，让你不必离开键盘。空间、智能体和机器的右键菜单中的操作也在里面。其中大多数也是[命令](Commands-zh-CN)：可以用 `herdr-app do` 运行，或在 `keys.json` 中为它绑定按键。
+命令面板（macOS 上按 Cmd+Shift+P，其他系统按 Ctrl+Shift+P）按名称列出 Apollo 的操作，让你不必离开键盘。空间、智能体和机器的右键菜单中的操作也在里面。其中大多数也是[命令](Commands-zh-CN)：可以用 `apollo-app do` 运行，或在 `keys.json` 中为它绑定按键。
 
 在默认布局中，点击隐藏标签页的数量，可以查看该侧边缘之外的标签页。侧边栏是一个整体列表：这台电脑一个框，每台其他机器各一个框，框里用卡片显示空间和智能体。它作为整体滚动，并且只在放不下时才滚动。空间的卡片上有一条该空间颜色的竖条，名称下面是文件夹和 Git 分支；侧边栏较窄时不显示分支。你所在的空间和智能体有底色，竖条也更醒目，并使用空间的颜色。智能体的卡片也有同样的空间颜色竖条，上面是任务，下面是状态、所在空间和持续时间。侧边栏按钮把它折叠成一列图标，圆点用状态的颜色表示正在工作、需要你或已完成。只有点击按钮才会折叠。再次点击按钮即可恢复全部内容和原来的宽度，也可以把图标列的边缘拖宽来展开。在 **Settings → Look** 中可以改为隐藏侧边栏，还可以控制窗格间距、空间标记，以及辅助智能体是否默认折叠。
 
@@ -154,7 +154,7 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 
 随后 Apollo 会连接，并说明还需要什么：
 
-- **那里还没有 herdr-core。** 点击 **Install and add**。Apollo 会把它放到你在那台机器上的主目录里。不需要管理员权限，在你点击之前不会安装任何东西。安装时可以关闭窗口。
+- **那里还没有 apollo-core。** 点击 **Install and add**。Apollo 会把它放到你在那台机器上的主目录里。不需要管理员权限，在你点击之前不会安装任何东西。安装时可以关闭窗口。
 - **第一次连接的机器。** 把指纹与该机器的管理者或服务商提供的指纹比较，然后点击 **Trust and connect**。
 - **密码、密钥口令或验证码。** 在框中输入。参见 [Apollo 如何处理它](Security-and-Privacy-zh-CN#其他机器的密码)。
 - **其他问题。** 点击 **Answer in the terminal**，在终端里回答。
@@ -164,8 +164,8 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 右键点击侧边栏中的机器即可管理它。命令面板和 **Settings → Machines** 中有同样的操作：
 
 - **Rename。** 机器默认以主机名命名。你可以起一个最多 32 个字符的名称，由字母、数字、空格、`-`、`_` 或 `.` 组成，例如 `Dev Box`。Apollo 按你输入的样子显示；命令和地址使用小写字母，并用 `-` 代替空格：`dev-box`。它的终端会继续运行。
-- **Disconnect。** Apollo 断开与该机器的连接。它的终端和智能体在那里继续运行，它的框仍留在侧边栏中。点击 **Connect** 即可恢复全部内容。在此之前，这台电脑上的 `hc` 也不认识该机器。
-- **Update herdr-core。** 把这台电脑的 herdr-core 复制到该机器。它的终端会继续运行。
+- **Disconnect。** Apollo 断开与该机器的连接。它的终端和智能体在那里继续运行，它的框仍留在侧边栏中。点击 **Connect** 即可恢复全部内容。在此之前，这台电脑上的 `apc` 也不认识该机器。
+- **Update apollo-core。** 把这台电脑的 apollo-core 复制到该机器。它的终端会继续运行。
 - **Remove。** Apollo 忘记该机器。它的终端在那里继续运行。
 
 在没有 WSL 的 Windows 上，Apollo 不能询问密码，也不能信任新机器。框中会说明该怎么做。

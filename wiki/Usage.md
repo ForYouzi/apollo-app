@@ -7,17 +7,17 @@ A **space** holds work on one machine, usually in one repo. Each space has **tab
 An unnamed space follows its first terminal's folder. Name a space or tab when you want a label that stays.
 New tabs start in the focused terminal's folder.
 
-The window arranges terminals; [herdr-core](https://github.com/herdrdev/herdr-core) runs them.
+The window arranges terminals; [apollo-core](https://github.com/ForYouzi/apollo-core) runs them.
 Closing the window leaves them running; closing a pane or tab ends its terminals.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 
-Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo reports it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. This needs herdr-core 0.1.23 or later: update it in **Settings → Updates**, then open the agent in a new terminal. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
+Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo reports it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. This needs apollo-core 0.1.23 or later: update it in **Settings → Updates**, then open the agent in a new terminal. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
 
-On Windows, neither comes back while herdr-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
+On Windows, neither comes back while apollo-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab or a pane's header to rename it. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has Apollo's actions by name, so you can keep your hands on the keyboard. It also has what the right-click menus of spaces, agents and machines do. Most of these are [commands](Commands) too: run one with `herdr-app do`, or bind a key to it in `keys.json`.
+The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has Apollo's actions by name, so you can keep your hands on the keyboard. It also has what the right-click menus of spaces, agents and machines do. Most of these are [commands](Commands) too: run one with `apollo-app do`, or bind a key to it in `keys.json`.
 
 In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar is one list: a box for this computer, and one for each other machine, with its spaces and agents as cards. It scrolls as a whole, and only when it does not fit. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
 
@@ -154,7 +154,7 @@ Pick a host from your SSH config or type how SSH reaches it, such as `sam@lisbon
 
 Apollo then connects and says what it needs:
 
-- **herdr-core is not there yet.** Click **Install and add**. Apollo puts it in your home folder on that machine. It needs no administrator rights, and nothing is installed before you click. You can close the window while it installs.
+- **apollo-core is not there yet.** Click **Install and add**. Apollo puts it in your home folder on that machine. It needs no administrator rights, and nothing is installed before you click. You can close the window while it installs.
 - **A new machine.** Compare the fingerprint with the one from the person or service that runs the machine, then click **Trust and connect**.
 - **A password, a key passphrase or a code.** Type it in the box. See [how Apollo handles it](Security-and-Privacy#passwords-for-other-machines).
 - **Another question.** Click **Answer in the terminal** and answer it there.
@@ -164,8 +164,8 @@ When SSH wants you to sign in again later, click **Sign in** beside the machine.
 Right-click a machine in the sidebar to manage it. The command palette and **Settings → Machines** have the same actions:
 
 - **Rename.** A machine is called after its host. Give it a name of up to 32 letters, digits, spaces, `-`, `_` or `.`, such as `Dev Box`. Apollo shows it as you typed it; commands and addresses use it in small letters, with `-` for a space: `dev-box`. Its terminals keep running.
-- **Disconnect.** Apollo lets go of the machine. Its terminals and agents keep running there, and its box stays in the sidebar. Click **Connect** to get everything back. Until then `hc` on this computer does not know the machine either.
-- **Update herdr-core.** Copies this computer's herdr-core to the machine. Its terminals keep running.
+- **Disconnect.** Apollo lets go of the machine. Its terminals and agents keep running there, and its box stays in the sidebar. Click **Connect** to get everything back. Until then `apc` on this computer does not know the machine either.
+- **Update apollo-core.** Copies this computer's apollo-core to the machine. Its terminals keep running.
 - **Remove.** Apollo forgets the machine. Its terminals keep running there.
 
 On Windows without WSL, Apollo cannot ask for a password or trust a new machine. The box says what to do instead.

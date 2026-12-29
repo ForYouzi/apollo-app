@@ -1,18 +1,18 @@
 # Apollo
 
-Apollo is a fork of [herdr-app](https://github.com/herdrdev/herdr-app)
-(Apache-2.0): the Herdr desktop app, a native GPUI client of
-[herdr-core](https://github.com/herdrdev/herdr-core), renamed and with its
+Apollo is a fork of [apollo-app](https://github.com/herdrdev/herdr-app)
+(Apache-2.0): the Apollo desktop app, a native GPUI client of
+[apollo-core](https://github.com/ForYouzi/apollo-core), renamed and with its
 own releases. It lives at
 [ForYouzi/apollo-app](https://github.com/ForYouzi/apollo-app), a GitHub
-fork whose `main` builds on herdr-app's history. To take Herdr changes, add
+fork whose `main` builds on apollo-app's history. To take Apollo changes, add
 the `upstream` remote (`git remote add upstream
 https://github.com/herdrdev/herdr-app.git`) and merge `upstream/master` (or a
 release tag) on a branch.
 
 If AGENTS.local.md exists, read it too: the maintainer's local rules.
 
-## What Apollo keeps from Herdr
+## What Apollo keeps from Apollo
 
 The brand (name, bundle id, icon, executable) lives in `src/brand.rs`;
 `scripts/brand-plist` renders the macOS Info.plist from
@@ -20,26 +20,26 @@ The brand (name, bundle id, icon, executable) lives in `src/brand.rs`;
 Composer), compiled into the committed `assets/icons/Assets.car` by
 `scripts/mac-icon`; its Dark look keeps the yellow. Rerun the script after
 editing the icon. The agents' icons (`defaults/icons/`)
-are apollo-tui's glyphs, in the brand's color where it has one (`tint: false` in `defaults/programs.json`). Internal herdr names stay on purpose: the
-`herdr-app` command (on Windows the zip ships only `apollo-app.exe`, so the
-command there is `apollo-app`), the settings home `~/.config/herdr-app`, herdr-core,
-and the `HERDR_*` environment variables, so Apollo shares a Herdr setup.
+are apollo-tui's glyphs, in the brand's color where it has one (`tint: false` in `defaults/programs.json`). Internal apollo names stay on purpose: the
+`apollo-app` command (on Windows the zip ships only `apollo-app.exe`, so the
+command there is `apollo-app`), the settings home `~/.config/apollo-app`, apollo-core,
+and the `APOLLO_*` environment variables, so Apollo shares a Apollo setup.
 
 Apollo never updates itself (`src/update.rs`). Release builds (`APOLLO_RELEASE`
 set at build time) check GitHub for new Apollo releases. `app.download_update`
 and `app.update` only open the GitHub Releases page. `app.restart` just
 relaunches Apollo. The shared `updates` modes `auto` and `notify` both notify
-only; `off` leaves manual checks. Only herdr-core can be updated in place.
-`HERDR_APP_NO_UPDATE=1` disables checks and updates. Never set
-`HERDR_APP_RELEASE`: it would turn on Herdr's telemetry and feedback
+only; `off` leaves manual checks. Only apollo-core can be updated in place.
+`APOLLO_APP_NO_UPDATE=1` disables checks and updates. Never set
+`APOLLO_APP_RELEASE`: it would turn on Apollo's telemetry and feedback
 endpoints. The release workflow fails if a script sets it.
 
 ## Compatibility
 
 Preserve compatibility with installed user data: Apollo reads and writes
-the same `~/.config/herdr-app` as Herdr and talks to the same herdr-core.
+the same `~/.config/apollo-app` as Apollo and talks to the same apollo-core.
 
-The mod API (`gpui-kit.d.ts` and `defaults/herdr.d.ts`) is locked in `api/`
+The mod API (`gpui-kit.d.ts` and `defaults/apollo.d.ts`) is locked in `api/`
 and `api/released/`. Run `just api-update` after additions so they appear in
 the PR diff. Breaking changes fail the TypeScript compatibility check and
 need the maintainer's approval before `just api-bless`.
@@ -57,12 +57,12 @@ mod APIs) stays small; everything else is mods. Before adding to it, ask:
 
 If all three are no, it belongs in mods.
 
-`herdr-app --skill` prints the window manual in `src/SKILL.md`.
+`apollo-app --skill` prints the window manual in `src/SKILL.md`.
 Keep it current when changing agent-facing behavior.
 
 ## The guide users' agents read
 
-`defaults/AGENTS.md` is written into every user's `~/.config/herdr-app` on
+`defaults/AGENTS.md` is written into every user's `~/.config/apollo-app` on
 every start: it's how their agents learn what the app can do. A change to
 what users or agents can do (a command, a setting, a layout or mod
 feature, a file) updates it in the same commit. `cargo test` checks that it
@@ -93,17 +93,17 @@ Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
 - `just build`, `just test`, `just check`. The full test recipes (including
   `just pre-release`) are for humans, not agent sessions.
 - In agent sessions run `cargo test --locked --bins` plus the non-screenshot
-  `--test` targets. For the mod runtime in `crates/herdr-shell`, run
-  `cargo test --locked -p herdr-shell --lib`. Never run `shot_pixels` (or a
+  `--test` targets. For the mod runtime in `crates/apollo-shell`, run
+  `cargo test --locked -p apollo-shell --lib`. Never run `shot_pixels` (or a
   bare `cargo test`, which includes it) in an agent session: it opens windows.
 - `bun test scripts/docs.test.ts` and `bun scripts/docs.ts check` check the
   docs; `just docs-generate` refreshes `wiki/Commands*.md` from `src/commands.rs`.
 - When dependencies or bundled assets change, run `just notices`.
 
 Never launch the app in an agent session: no `cargo run`, no bare
-`target/*/herdr-app`, no `open`. Subcommands and `--help`/`--version` only
-talk; run them with `HERDR_APP_HOME` pointing at a scratch folder
-(`HERDR_APP_HOME=$(mktemp -d) target/debug/herdr-app --version`). Never stop,
+`target/*/apollo-app`, no `open`. Subcommands and `--help`/`--version` only
+talk; run them with `APOLLO_APP_HOME` pointing at a scratch folder
+(`APOLLO_APP_HOME=$(mktemp -d) target/debug/apollo-app --version`). Never stop,
 signal or restart the person's app or core.
 
 `scripts/package` builds a release zip into `dist/` (macOS: ad-hoc signed
@@ -134,15 +134,15 @@ Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 
 ## Releases
 
-**Merge upstream first.** Before every release, merge Herdr's latest
+**Merge upstream first.** Before every release, merge Apollo's latest
 `upstream/master` into `main`: `git fetch upstream`, then on a branch
 `git merge upstream/master` (pick its newest commit whose ci passed if the
-tip is red), resolve conflicts keeping what Apollo keeps from Herdr (above),
+tip is red), resolve conflicts keeping what Apollo keeps from Apollo (above),
 and land it through a pull request with a **merge commit**, never a squash,
 so the next merge only sees new upstream commits. Apollo has no changelog: when
-Git reports Herdr's `CHANGELOG.md`, `defaults/frame/whatsnew/`,
+Git reports Apollo's `CHANGELOG.md`, `defaults/frame/whatsnew/`,
 `scripts/notes-media*` or `scripts/notes-clips/` as changed there and deleted
-here, keep them deleted. The same goes for the Herdr 98 layout: `defaults/mods/win98/`,
+here, keep them deleted. The same goes for the Apollo 98 layout: `defaults/mods/win98/`,
 `defaults/layouts/win98.*`, `defaults/themes/win98.json`,
 `scripts/win98-url.test.ts` and `licenses/CC-BY-SA-3.0.txt`. Only then bump and tag.
 

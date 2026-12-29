@@ -1,5 +1,5 @@
-// Setting up a machine, against a stand-in for herdr-core and its hidden terminal. The screens are
-// what OpenSSH 10.5 and herdr-core 0.1.23 really print.
+// Setting up a machine, against a stand-in for apollo-core and its hidden terminal. The screens are
+// what OpenSSH 10.5 and apollo-core 0.1.23 really print.
 import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
 
 type Answer = { code: number; stdout: string; stderr: string };
@@ -9,7 +9,7 @@ const fails = (kind: string, message: string) => json({ error: { kind, message }
 let answers: (cmd: string, args: string[]) => Answer | Promise<Answer>;
 let typing: (text: string) => void;
 
-mock.module("herdr", () => ({
+mock.module("apollo", () => ({
   exec: async (cmd: string, args: string[]) => { calls.push([cmd, args]); return answers(cmd, args); },
   sendText: async (terminal: string, text: string) => { sent.push([terminal, text]); typing(text); return null; },
   run: (name: string, args: unknown) => { ran.push([name, args]); return null; },
@@ -27,15 +27,15 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])?`;
 const TRUSTED = `${TRUST} yes
 Warning: Permanently added '[127.0.0.1]:22022' (ED25519) to the list of known hosts.`;
 const PASSPHRASE = "Enter passphrase for key '/Users/sam/.ssh/id_ed25519':";
-const OFFER = "devbox has no hc. Copy this hc (0.1.23) there? [Y/n]";
+const OFFER = "devbox has no apc. Copy this apc (0.1.23) there? [Y/n]";
 
 // A hidden terminal: its screen, whether ssh turned echo off, and how it ended.
-let screen = "", echo = true, exit: number | null = null, add: (args: string[]) => Answer, machines: any[] = [], names = ["herdr-core", "hc"];
+let screen = "", echo = true, exit: number | null = null, add: (args: string[]) => Answer, machines: any[] = [], names = ["apollo-core", "apc"];
 beforeEach(async () => {
   ({ Setup } = await import(`../defaults/mods/machine-add/setup.js?${fresh++}`));
   setSystemTime(new Date("2026-12-28T10:00:00Z"));
   [calls, sent, ran, live, machines, app] = [[], [], [], [], [], { platform: "macos" }];
-  [screen, echo, exit, names] = ["", true, null, ["herdr-core", "hc"]];
+  [screen, echo, exit, names] = ["", true, null, ["apollo-core", "apc"]];
   add = () => fails("needs_login", "devbox wants a login typed by a person (a password or a code)");
   typing = () => {};
   answers = (cmd, args) => {
@@ -62,23 +62,23 @@ async function look(setup: any, ms = 1500) {
   await setup.tick();
 }
 
-test("a machine without herdr-core is not touched before the person agrees, then installed", async () => {
-  add = (args) => args.includes("--install") ? json({}) : fails("hc_missing", "hc is not installed on devbox");
+test("a machine without apollo-core is not touched before the person agrees, then installed", async () => {
+  add = (args) => args.includes("--install") ? json({}) : fails("apc_missing", "apc is not installed on devbox");
   const { setup } = started();
   await setup.start();
   expect(setup.step).toEqual({ at: "missing", outdated: false });
   expect(calls.some(([, args]) => args.includes("--install") || args[0] === "run")).toBe(false);
   await setup.install();
   expect(setup.step.at).toBe("installing");
-  expect(calls.at(-1)![1]).toEqual(["run", "--json", "--bg", "--no-parent", "--label", "apollo.machine=devbox", "--", "herdr-core", "machine", "add", "--install", "--json", "--", "devbox"]);
-  [screen, exit] = ['devbox now has hc 0.1.23\n{"host":"hawk","name":"dev"}', 0];
+  expect(calls.at(-1)![1]).toEqual(["run", "--json", "--bg", "--no-parent", "--label", "apollo.machine=devbox", "--", "apollo-core", "machine", "add", "--install", "--json", "--", "devbox"]);
+  [screen, exit] = ['devbox now has apc 0.1.23\n{"host":"hawk","name":"dev"}', 0];
   await setup.tick();
   expect(setup.step).toEqual({ at: "ready", installed: true, name: "dev" });
   expect(calls.at(-1)![1]).toEqual(["rm", "--json", "--", "t9"]);
 });
 
 test("one that is too old offers an update, and one that is ready is just added", async () => {
-  add = () => fails("incompatible", "hc on devbox speaks another protocol generation");
+  add = () => fails("incompatible", "apc on devbox speaks another protocol generation");
   const old = started();
   await old.setup.start();
   expect(old.setup.step).toEqual({ at: "missing", outdated: true });
@@ -106,8 +106,8 @@ test("trust, a wrong and a right passphrase, then back to the install step", asy
   expect(setup.step.again).toBe(true);
   typing = () => { [screen, echo] = [`${screen}\n${OFFER}`, true]; };
   await setup.answer("open sesame");
-  typing = () => { [screen, exit] = [`${screen} n\n{"error":{"kind":"hc_missing"}}`, 1]; };
-  await look(setup); // herdr-core's own offer: declined, and asked in our words.
+  typing = () => { [screen, exit] = [`${screen} n\n{"error":{"kind":"apc_missing"}}`, 1]; };
+  await look(setup); // apollo-core's own offer: declined, and asked in our words.
   await setup.tick();
   expect(setup.step).toEqual({ at: "missing", outdated: false });
   expect(sent).toEqual([["t9", "yes"], ["t9", "wrong"], ["t9", "open sesame"], ["t9", "n"]]);
@@ -165,7 +165,7 @@ test("text a server prints to look like a question of this computer is never dra
 test("the questions ssh asks are known, and others are not guessed", () => {
   for (const [text, kind] of [["sam@lisbon's password:", "password"], ["(sam@lisbon) Password:", "password"], ["(sam@lisbon) Password for sam@lisbon:", "password"],
     ["(sam@lisbon) Verification code:", "code"], ["(sam@lisbon) One-time password (OATH) for `sam':", null], ["Enter PIN for ED25519-SK key /Users/sam/.ssh/id_sk:", "pin"],
-    ["Confirm user presence for key ED25519-SK SHA256:abc", "touch"], [OFFER, "offer"], ["devbox has an hc too old to talk to. Copy this hc (0.1.23) there? [Y/n]", "offer"],
+    ["Confirm user presence for key ED25519-SK SHA256:abc", "touch"], [OFFER, "offer"], ["devbox has an apc too old to talk to. Copy this apc (0.1.23) there? [Y/n]", "offer"],
     ["Passcode or option (1-3):", null], ["Last login: Mon Dec 28", null], ["", null]] as const) {
     expect(question(text)?.kind ?? null, text).toBe(kind);
   }
@@ -189,7 +189,7 @@ test("a question nobody knows is shown, and once the person answers in the termi
 });
 
 test("a login banner is not a question, also not during an install", async () => {
-  add = () => fails("hc_missing", "hc is not installed on devbox");
+  add = () => fails("apc_missing", "apc is not installed on devbox");
   const { setup } = started();
   await setup.start();
   await setup.install();
@@ -221,7 +221,7 @@ test("leaving a sign-in ends its terminal, leaving an install does not", async (
   const count = signing.steps.length;
   await signing.setup.tick();
   expect(signing.steps.length).toBe(count);
-  [ran, add] = [[], () => fails("hc_missing", "")];
+  [ran, add] = [[], () => fails("apc_missing", "")];
   const installing = started();
   await installing.setup.start();
   await installing.setup.install();
@@ -242,23 +242,23 @@ test("leaving while the terminal is still starting ends it too", async () => {
 });
 
 test("an install that still runs is picked up again, and a sign-in left behind is ended first", async () => {
-  live = [{ address: "t4", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add", "--install", "--json", "--", "devbox"] },
-    { address: "t5", state: "live", labels: { "apollo.machine": "other" }, argv: ["herdr-core", "machine", "add"] }];
+  live = [{ address: "t4", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["apollo-core", "machine", "add", "--install", "--json", "--", "devbox"] },
+    { address: "t5", state: "live", labels: { "apollo.machine": "other" }, argv: ["apollo-core", "machine", "add"] }];
   const again = started();
   await again.setup.start();
   expect(again.setup.step.at).toBe("installing");
   expect(again.setup.terminal).toBe("t4");
   expect(calls).toEqual([]);
-  live = [{ address: "t6", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add", "--json", "--", "devbox"] }];
+  live = [{ address: "t6", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["apollo-core", "machine", "add", "--json", "--", "devbox"] }];
   await started().setup.start();
   expect(ran).toEqual([["terminal.kill", { terminal: "t6" }]]);
 });
 
 test("a core with only one of its names is found", async () => {
-  names = ["hc"];
+  names = ["apc"];
   const { setup } = started();
   await setup.start();
-  expect(calls.filter(([, a]) => a[0] === "run").map(([, a]) => a[a.indexOf("--") + 1])).toEqual(["herdr-core", "hc"]);
+  expect(calls.filter(([, a]) => a[0] === "run").map(([, a]) => a[a.indexOf("--") + 1])).toEqual(["apollo-core", "apc"]);
   expect(setup.terminal).toBe("t9");
 });
 
@@ -296,13 +296,13 @@ test("failures say what happened and what to do; a changed identity can only be 
 });
 
 test("an install that fails says so apart from ssh", async () => {
-  add = () => fails("hc_missing", "");
+  add = () => fails("apc_missing", "");
   const { setup } = started("sam@lisbon");
   await setup.start();
   await setup.install();
   [screen, exit] = ['{"error":{"kind":"install_failed","message":"on sam@lisbon: No space left on device"}}', 1];
   await setup.tick();
-  expect(setup.step).toMatchObject({ at: "failed", during: "install", title: "Couldn't install herdr-core on lisbon", said: "on sam@lisbon: No space left on device" });
+  expect(setup.step).toMatchObject({ at: "failed", during: "install", title: "Couldn't install apollo-core on lisbon", said: "on sam@lisbon: No space left on device" });
 });
 
 test("someone adds it another way meanwhile", async () => {
@@ -317,7 +317,7 @@ test("someone adds it another way meanwhile", async () => {
   machines = [{ target: "lisbon", name: "remote" }];
   await setup.check();
   expect(setup.step).toEqual({ at: "ready", name: "remote" });
-  // Also while this one still asks: its terminal goes. herdr-core writes a port its own way.
+  // Also while this one still asks: its terminal goes. apollo-core writes a port its own way.
   add = () => fails("needs_login", "");
   const asking = started("sam@lisbon:2222");
   await asking.setup.start();
@@ -328,9 +328,9 @@ test("someone adds it another way meanwhile", async () => {
 });
 
 test("another screen's terminals on a machine are left alone", async () => {
-  add = () => fails("hc_missing", "");
-  live = [{ address: "remote/t9", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add", "--install"] },
-    { address: "remote/t8", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add"] }];
+  add = () => fails("apc_missing", "");
+  live = [{ address: "remote/t9", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["apollo-core", "machine", "add", "--install"] },
+    { address: "remote/t8", state: "live", labels: { "apollo.machine": "devbox" }, argv: ["apollo-core", "machine", "add"] }];
   const { setup } = started();
   await setup.start();
   expect(setup.step.at).toBe("missing");
@@ -339,7 +339,7 @@ test("another screen's terminals on a machine are left alone", async () => {
 
 const installsRun = () => calls.filter(([, a]) => a[0] === "run" && a.includes("--install")).length;
 async function missing(target = "devbox") {
-  add = () => fails("hc_missing", "");
+  add = () => fails("apc_missing", "");
   const { setup } = started(target);
   await setup.start();
   return setup;
@@ -382,7 +382,7 @@ test("closing while an install starts leaves nothing hanging: the next dialog fi
     const next = started(target).setup;
     await next.start();
     expect(next.step.at).toBe("connecting");
-    if (appears) live = [{ address: "t7", state: "live", labels: { "apollo.machine": target }, argv: ["herdr-core", "machine", "add", "--install"] }];
+    if (appears) live = [{ address: "t7", state: "live", labels: { "apollo.machine": target }, argv: ["apollo-core", "machine", "add", "--install"] }];
     else setSystemTime(new Date(Date.now() + 22000));
     await next.tick();
     expect([next.step.at, next.terminal]).toEqual(appears ? ["installing", "t7"] : ["missing", null]);
@@ -463,14 +463,14 @@ test("adding it another way while the terminal starts, or after a failed install
 });
 
 test("an install the person answered by hand is still theirs when the dialog comes back", async () => {
-  add = () => fails("hc_missing", "");
+  add = () => fails("apc_missing", "");
   const first = started();
   await first.setup.start();
   await first.setup.install();
   await first.setup.takeOver();
   expect(calls.at(-1)![1]).toEqual(["label", "--json", "t9", "apollo.by-hand=1"]);
   await first.setup.cancel();
-  live = [{ address: "t9", state: "live", created_ms: 5, labels: { "apollo.machine": "devbox", "apollo.by-hand": "1" }, argv: ["herdr-core", "machine", "add", "--install"] }];
+  live = [{ address: "t9", state: "live", created_ms: 5, labels: { "apollo.machine": "devbox", "apollo.by-hand": "1" }, argv: ["apollo-core", "machine", "add", "--install"] }];
   const again = started();
   await again.setup.start();
   expect(again.setup.step.at).toBe("by-hand");
@@ -480,7 +480,7 @@ test("an install the person answered by hand is still theirs when the dialog com
   expect(sent).toEqual([]);
 });
 
-test("the name of the new machine comes from herdr-core's answer, not from what a server prints", async () => {
+test("the name of the new machine comes from apollo-core's answer, not from what a server prints", async () => {
   const { setup } = started();
   await setup.start();
   [screen, exit] = ['{"name":"other"}\nWelcome\n{"host":"hawk","name":"dev\nbox"}', 0]; // The answer can wrap.
@@ -514,7 +514,7 @@ test("Windows says what to do instead of asking, and WSL asks", async () => {
   expect(wsl.setup.step.at).toBe("signing");
 });
 
-test("an address goes to herdr-core as one argument after --, whatever it is", async () => {
+test("an address goes to apollo-core as one argument after --, whatever it is", async () => {
   for (const target of ["ssh://user@[::1]:2222", "host';echo $HOME", "--help"]) {
     calls = [];
     await started(target).setup.start();
@@ -528,7 +528,7 @@ test("a machine that was disconnected comes back under its name and session, als
   await started("sam@lisbon", { again }).setup.start();
   expect(calls[0][1]).toEqual(["machine", "add", "--json", "--name", "devbox", "--session", "work", "--", "sam@lisbon"]);
   app.labels = { devbox: "DevBox" };
-  add = () => fails("hc_missing", "hc is not installed");
+  add = () => fails("apc_missing", "apc is not installed");
   const { setup } = started("sam@lisbon", { again });
   await setup.start();
   expect([setup.step.at, setup.x]).toEqual(["missing", "DevBox"]);

@@ -32,7 +32,7 @@ pub const LOADING_DELAY: Duration = Duration::from_millis(200);
 /// Note: that this is only for Resources, like URLs or file paths.
 /// Custom loaders, or external images will not use this asset loader
 pub type ImgResourceLoader = AssetLogger<ImageAssetLoader>;
-// HERDR: cached image load handle tracked per window.
+// APOLLO: cached image load handle tracked per window.
 pub(crate) type ImageLoad = crate::asset_cache::CachedLoad<Result<Arc<RenderImage>, ImageCacheError>>;
 
 /// A source of image content.
@@ -313,7 +313,7 @@ impl Element for Img {
                         cx,
                     ) {
                         Some(Ok(mut data)) => {
-                            // HERDR: decode animated frames lazily only when displayed and motion is enabled.
+                            // APOLLO: decode animated frames lazily only when displayed and motion is enabled.
                             if global_id.is_some()
                                 && data.has_animation()
                                 && !cx.reduce_motion()
@@ -595,7 +595,7 @@ impl ImageSource {
     }
 }
 
-// HERDR: lazy animation frame decoder keyed by the still RenderImage id.
+// APOLLO: lazy animation frame decoder keyed by the still RenderImage id.
 #[derive(Clone)]
 pub(crate) struct AnimationSource(pub(crate) Arc<RenderImage>);
 

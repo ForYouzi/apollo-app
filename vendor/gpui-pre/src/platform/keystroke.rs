@@ -32,18 +32,18 @@ pub struct Keystroke {
     /// e.g. for s this is "s", for option-s "ß", and cmd-s None
     pub key_char: Option<String>,
 
-    /// HERDR: The layout's base key when macOS folds Shift into `key`.
+    /// APOLLO: The layout's base key when macOS folds Shift into `key`.
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub unshifted_key: Option<String>,
 
-    /// HERDR: Which Option keys were held, for native text and terminal encoding only.
+    /// APOLLO: Which Option keys were held, for native text and terminal encoding only.
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub option_side: Option<OptionSide>,
 }
 
-/// HERDR: The physical Option keys held when a macOS keystroke was generated.
+/// APOLLO: The physical Option keys held when a macOS keystroke was generated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
 pub enum OptionSide {
     /// Left Option.
@@ -54,7 +54,7 @@ pub enum OptionSide {
     Both,
 }
 
-// HERDR: Physical Option metadata must not change keybinding identity.
+// APOLLO: Physical Option metadata must not change keybinding identity.
 impl PartialEq for Keystroke {
     fn eq(&self, other: &Self) -> bool {
         self.modifiers == other.modifiers

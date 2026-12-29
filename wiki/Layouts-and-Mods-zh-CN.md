@@ -9,7 +9,7 @@
 `cancel()`。保留这个 promise，在不再显示该文件夹时取消它；
 它会以 `[]` 完成并释放这次调用，不会停止其他 mod 的监视。
 
-已安装指南旁边生成的 `herdr.d.ts` 和 `gpui-kit.d.ts` 描述了你所用版本的完整 API。
+已安装指南旁边生成的 `apollo.d.ts` 和 `gpui-kit.d.ts` 描述了你所用版本的完整 API。
 
 字体、颜色和声音先从 Settings 改起。
 要做更深入的更改，先在命令面板中复制一个内置布局或 mod，再编辑副本。
@@ -18,8 +18,8 @@ Mod 可以在 `mod.json` 中用 `palette` 列表向命令面板添加自己的�
 保存即重新加载。即使旧画面看起来正常，也要检查有没有错误。
 
 ```sh
-herdr-app check ~/.config/herdr-app/mods/my-panel
-herdr-app status
+apollo-app check ~/.config/apollo-app/mods/my-panel
+apollo-app status
 ```
 
 该检查会加载一个 mod 并渲染一次。它不能代替在窗口中查看结果。

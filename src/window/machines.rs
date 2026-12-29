@@ -1,6 +1,6 @@
 //! The other machines, as commands: a key, the palette, a right-click and a script do the same.
 //!
-//! herdr-core knows a machine by a name in small letters, and can only add or forget one. Two
+//! apollo-core knows a machine by a name in small letters, and can only add or forget one. Two
 //! shared values add what people expect: `machines.names` keeps a name as it was typed, and
 //! `machines.off` keeps how to reach a machine that was disconnected.
 use super::*;
@@ -31,18 +31,18 @@ pub(crate) fn label(name: &str) -> String {
     entries(NAMES).get(name).and_then(Value::as_str).unwrap_or(name).to_owned()
 }
 
-/// A typed name as herdr-core takes it: small letters, and - for a space.
+/// A typed name as apollo-core takes it: small letters, and - for a space.
 pub(crate) fn plain(typed: &str) -> String {
     typed.split_whitespace().collect::<Vec<_>>().join("-").to_lowercase()
 }
 
-/// Keeps how a name was typed, where it says more than herdr-core's own.
+/// Keeps how a name was typed, where it says more than apollo-core's own.
 fn set_label(name: &str, typed: &str) {
     let typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
     set_entry(NAMES, name, (typed != name).then(|| json!(typed)));
 }
 
-/// Why herdr-core would refuse a name, or None. It says so itself, except while a machine is disconnected.
+/// Why apollo-core would refuse a name, or None. It says so itself, except while a machine is disconnected.
 fn refused(name: &str) -> Option<&'static str> {
     let known = name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b));
     let bytes = name.as_bytes();
@@ -81,16 +81,16 @@ struct Failure { kind: String, message: String }
 
 fn call(core: &Core, method: &str, params: Value) -> Result<Value, Failure> {
     core.call_timeout(method, params, DIAL).map_err(|e| Failure {
-        kind: crate::hc::error_kind(&e).unwrap_or_default().to_owned(),
+        kind: crate::apc::error_kind(&e).unwrap_or_default().to_owned(),
         message: format!("{e:#}"),
     })
 }
 
-/// Copies this computer's herdr-core there. Only the program can: the core has no call for it.
+/// Copies this computer's apollo-core there. Only the program can: the core has no call for it.
 fn update(name: &str) -> Result<Value, Failure> {
     let failed = |message: String| Failure { kind: String::new(), message };
     let args = ["machine", "update", "--json", "--", name].map(str::to_owned);
-    let (code, out, err) = mods::run_blocking("hc", &args, None, COPY).map_err(failed)?;
+    let (code, out, err) = mods::run_blocking("apc", &args, None, COPY).map_err(failed)?;
     let answer: Value = [&out, &err].into_iter().find_map(|text| serde_json::from_str(text.trim()).ok()).unwrap_or_default();
     if code == 0 { return Ok(answer); }
     Err(failed(answer.pointer("/error/message").and_then(Value::as_str).map_or_else(|| err.trim().to_owned(), str::to_owned)))
@@ -107,7 +107,7 @@ fn disconnect(core: &Core, name: &str) -> Result<Value, Failure> {
 
 /// Whether the setup dialog can get further than the core did: it asks what ssh asks, and installs.
 fn can_set_up(failure: &Failure) -> bool {
-    matches!(failure.kind.as_str(), "hc_missing" | "incompatible" | "needs_login") || failure.message.contains("Host key verification failed")
+    matches!(failure.kind.as_str(), "apc_missing" | "incompatible" | "needs_login") || failure.message.contains("Host key verification failed")
 }
 
 impl AppWindow {
@@ -127,7 +127,7 @@ impl AppWindow {
         Some(("pane.rename", pane, title))
     }
 
-    /// The machine a command is about, as herdr-core calls it.
+    /// The machine a command is about, as apollo-core calls it.
     fn machine_arg(&self, args: &Value) -> Result<String, String> {
         let known: std::collections::BTreeSet<String> = self.documents.keys().filter(|name| !name.is_empty()).cloned().chain(entries(OFF).into_iter().map(|(name, _)| name)).collect();
         if !args["machine"].is_null() && !args["machine"].is_string() { return Err("machine is a name, in quotes".into()); }
@@ -212,7 +212,7 @@ impl AppWindow {
                 };
                 let new = plain(&typed);
                 if new.is_empty() { return json!({ "error": "machine.rename needs name" }); }
-                // herdr-core does not know the disconnected ones, and would give their names away.
+                // apollo-core does not know the disconnected ones, and would give their names away.
                 if new != machine && (self.documents.contains_key(&new) || entries(OFF).contains_key(&new)) { return json!({ "error": format!("another machine is already called {new}") }); }
                 if new == machine {
                     set_label(&machine, &typed);
@@ -236,11 +236,11 @@ impl AppWindow {
             }
             "machine.update" => {
                 if off.is_some() { return json!({ "error": format!("{} is disconnected", label(&machine)) }); }
-                if person { self.layout_notice("Updating herdr-core", &format!("On {}. Its terminals keep running.", label(&machine)), window, cx); }
+                if person { self.layout_notice("Updating apollo-core", &format!("On {}. Its terminals keep running.", label(&machine)), window, cx); }
                 self.machine_job(name, machine, reply, { let machine = target.clone(); move |_| update(&machine) }, move |this, result, window, cx| {
                     if let Ok(answer) = result && person {
                         let version = answer["version"].as_str().map(|v| format!("{v} on ")).unwrap_or_default();
-                        this.layout_notice("Updated herdr-core", &format!("{version}{}. Its terminals kept running.", label(&target)), window, cx);
+                        this.layout_notice("Updated apollo-core", &format!("{version}{}. Its terminals kept running.", label(&target)), window, cx);
                     }
                     None
                 }, window, cx);
@@ -297,7 +297,7 @@ impl AppWindow {
                         if reply.is_none() && !this.draining {
                             let what = match name.as_str() {
                                 "machine.connect" => "connect to", "machine.disconnect" => "disconnect", "machine.rename" => "rename",
-                                "machine.update" => "update herdr-core on", "machine.remove" => "remove", "agent.interrupt" => "interrupt", _ => "add",
+                                "machine.update" => "update apollo-core on", "machine.remove" => "remove", "agent.interrupt" => "interrupt", _ => "add",
                             };
                             this.error_notice(&format!("Couldn't {what} {}", label(&machine)), &failure.message, window, cx);
                         }

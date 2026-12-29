@@ -1,7 +1,7 @@
 // Add a device to your herd or connect a machine over SSH.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { hc, exec, home, machineLabel, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "herdr";
+import { apc, exec, home, machineLabel, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "apollo";
 import { HerdAdd } from "./herd.js";
 import { SetupBox, iconButton, quietButton } from "./box.js";
 import { address, shellArg } from "./questions.js";
@@ -168,7 +168,7 @@ export default class MachineAdd extends View {
   }
 
   async refresh() {
-    const r = await hc(["machine", "ls", "--json"]).catch(() => null);
+    const r = await apc(["machine", "ls", "--json"]).catch(() => null);
     try {
       this.added = r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary && !m.network) : [];
     } catch {
@@ -251,9 +251,9 @@ export default class MachineAdd extends View {
   async checkMac(target) {
     const m = this.added.find((x) => x.target === target || x.name === target);
     if (!m) return;
-    const r = await exec("sh", ["-c", 'uname; command -v herdr-core || echo "$HOME/.local/bin/herdr-core"'], { on: m.name }).catch(() => null);
+    const r = await exec("sh", ["-c", 'uname; command -v apollo-core || echo "$HOME/.local/bin/apollo-core"'], { on: m.name }).catch(() => null);
     const [os, core] = (r?.stdout ?? "").trim().split("\n");
-    if (os === "Darwin") this.macs[target] = { name: m.name, core: core ?? "~/.local/bin/herdr-core" };
+    if (os === "Darwin") this.macs[target] = { name: m.name, core: core ?? "~/.local/bin/apollo-core" };
   }
 
   logoutCard(t, m) {
@@ -287,7 +287,7 @@ export default class MachineAdd extends View {
           .text_size("normal")
           .line_height(1.4)
           .text_color(t.muted)
-          .child("macOS asks on the Mac's own screen before an agent reads Desktop, Documents or Downloads, and waits until someone answers. Give herdr-core Full Disk Access there and it never asks again: in the list, press + and pick this file:"),
+          .child("macOS asks on the Mac's own screen before an agent reads Desktop, Documents or Downloads, and waits until someone answers. Give apollo-core Full Disk Access there and it never asks again: in the list, press + and pick this file:"),
       )
       .child(div().px(8).py(4).rounded(6).bg(t.canvas).border_1().border_color(t.border).text_size("small").text_color(t.foreground).child(mac.core))
       .child(

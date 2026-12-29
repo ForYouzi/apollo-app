@@ -32,7 +32,7 @@ zed-version = "0.1.0"
 zed-rev = "f126950f9d3b62666f97437ae5d4ccac2272c4db"
 
 [features]
-# HERDR: frame capture is a production API, independent of test infrastructure.
+# APOLLO: frame capture is a production API, independent of test infrastructure.
 render-to-image = ["gpui/render-to-image", "dep:image"]
 bench-support = [
     "gpui/bench-support",
@@ -135,7 +135,7 @@ features = [
 [dependencies.swash]
 version = "0.2.6"
 
-# HERDR: COLRv1 vector color-emoji rasterizer.
+# APOLLO: COLRv1 vector color-emoji rasterizer.
 [dependencies.skrifa]
 version = "0.44.0"
 
@@ -144,7 +144,7 @@ version = "0.11.4"
 default-features = false
 features = ["std", "simd"]
 
-# HERDR: parse EBLC/EBDT bitmap strikes and OpenType font tables.
+# APOLLO: parse EBLC/EBDT bitmap strikes and OpenType font tables.
 [dependencies.ttf-parser]
 version = "0.25"
 

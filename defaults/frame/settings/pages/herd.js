@@ -1,13 +1,13 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup } from "gpui-base";
-import { hc, exec, machineLabel, machines, run, updates, settings, setShared, shared, openOverlay, window } from "herdr";
+import { apc, exec, machineLabel, machines, run, updates, settings, setShared, shared, openOverlay, window } from "apollo";
 
 async function herdCommand(args) {
-  const r = await hc(["--json", ...args]);
+  const r = await apc(["--json", ...args]);
   let value;
   try { value = JSON.parse(r.stdout || r.stderr); } catch {}
   if (r.code === 0 && value) return value;
-  throw Object.assign(new Error(value?.error?.message ?? (r.stderr || r.stdout || "herdr-core didn't answer.").trim()),
+  throw Object.assign(new Error(value?.error?.message ?? (r.stderr || r.stdout || "apollo-core didn't answer.").trim()),
     { kind: value?.error?.kind });
 }
 
@@ -93,7 +93,7 @@ export const herdPage = {
   async readMachines() {
     const herd = herdEnabled() ? herdCommand(["network", "status"]).catch(error => ({ error })) : Promise.resolve(null);
     try {
-      const r = await hc(["machine", "ls", "--json"]);
+      const r = await apc(["machine", "ls", "--json"]);
       if (r.code !== 0) throw new Error(r.stderr || r.stdout || "Couldn't read machines.");
       const list = JSON.parse(r.stdout).machines;
       if (!Array.isArray(list)) throw new Error("Couldn't read machines.");
@@ -132,12 +132,12 @@ export const herdPage = {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await hc(["machine", action, machine]);
+        const r = await apc(["machine", action, machine]);
         let payload = null;
         try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
         const message = action === "update"
-          ? `Updated ${machineLabel(machine)}${payload?.version ? ` to hc ${payload.version}` : ""}; its terminals kept running.`
+          ? `Updated ${machineLabel(machine)}${payload?.version ? ` to apc ${payload.version}` : ""}; its terminals kept running.`
           : `Removed ${machineLabel(machine)}; its terminals keep running there.`;
         if (action === "update") this.machineResults[machine] = { message, ok: true };
         else {
@@ -209,13 +209,13 @@ export const herdPage = {
           .child(h_flex().gap(6).items_center()
             .child(div().text_size("normal").font_medium().text_color(t.foreground).child(machineLabel(m.name)))
             .child(this.pill(t, "SSH")))
-          .child(div().text_size("small").line_height(1.3).text_color(t.muted).child(`${m.target ?? ""}${shadow ? " · Also in your herd" : ""} · ${state} · ${m.version ? `hc ${m.version}` : "hc version unknown"}`)))
+          .child(div().text_size("small").line_height(1.3).text_color(t.muted).child(`${m.target ?? ""}${shadow ? " · Also in your herd" : ""} · ${state} · ${m.version ? `apc ${m.version}` : "apc version unknown"}`)))
         .when(m.keeps_running_after_logout === false, el => el.child(div().id(`st-m-logout-${m.name}`)
           .text_color(t.danger).cursor_pointer().tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click(() => this.openMachineAdd("ssh")).child("⚠")))
         .child(controls.flex_none())
         .child(div().w(7).h(7).flex_none().rounded(4).bg(color)));
-    if (busy === "update") row.child(div().text_size("normal").text_color(t.dim).child("Copying this computer's herdr-core. Its terminals keep running."));
+    if (busy === "update") row.child(div().text_size("normal").text_color(t.dim).child("Copying this computer's apollo-core. Its terminals keep running."));
     if (edit && !busy) {
       const cancelEdit = (_e, cx) => { this.machineEdit = null; this.handle.focus(); cx.notify(); };
       row.child(this.confirmStrip(t, `st-m-rm-${m.name}-strip`,
@@ -228,7 +228,7 @@ export const herdPage = {
     return row;
   },
 
-  // A machine the person disconnected: herdr-core does not list it, Apollo keeps how to reach it.
+  // A machine the person disconnected: apollo-core does not list it, Apollo keeps how to reach it.
   offRow(t, { name }) {
     return this.row(t, machineLabel(name), "Disconnected. Its terminals keep running there.", h_flex().flex_none().gap(6).items_center()
       .child(this.button(t, `st-m-on-${name}`, "Connect", () => run("machine.connect", { machine: name }), "primary"))
@@ -244,7 +244,7 @@ export const herdPage = {
       cx.notify();
       return;
     }
-    // Saved at once: the next start applies it, and Setup installs hc or offers a retry there.
+    // Saved at once: the next start applies it, and Setup installs apc or offers a retry there.
     this.change((p) => {
       if (value === null) delete p.wsl;
       else p.wsl = value;
@@ -331,8 +331,8 @@ export const herdPage = {
     let paused = false;
     if (status?.error) {
       const unsupported = ["usage", "unknown_method", "method_not_found"].includes(status.error.kind);
-      title = unsupported ? "Update herdr-core" : "Herd status unavailable";
-      subtitle = unsupported ? "Install the latest herdr-core to use Your herd." : status.error.message;
+      title = unsupported ? "Update apollo-core" : "Herd status unavailable";
+      subtitle = unsupported ? "Install the latest apollo-core to use Your herd." : status.error.message;
     } else if (status?.sync_state === "removed") {
       title = "Removed";
       subtitle = "This computer was removed from the herd and needs a new invite to rejoin.";
@@ -351,13 +351,13 @@ export const herdPage = {
       } else if (status.sync_state === "kx_mismatch") {
         title = "Update needed";
         color = t.working;
-        subtitle = "Update herdr-core to sync.";
+        subtitle = "Update apollo-core to sync.";
       } else if (status.sync_state === "connected") {
         title = "Connected";
         color = t.ansi2;
         cloud = status.mode === "hosted";
         const relay = status.relays?.[0]?.replace(/^https?:\/\//, "").replace(/\/$/, "");
-        subtitle = cloud ? "Herdr Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
+        subtitle = cloud ? "Apollo Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
       } else {
         title = "Offline";
         subtitle = "Reconnecting to herd…";
@@ -422,7 +422,7 @@ export const herdPage = {
           .when(limited, el => el.child(this.pill(t, "Limited", "warn"))))
         .child(h_flex().gap(6).items_center().flex_wrap().text_size("small").text_color(t.muted)
           .child(device ? accessLabel(member) : "Your herd")
-          .when(Boolean(machine?.version), el => el.child(div().child("· hc " + machine.version)))))
+          .when(Boolean(machine?.version), el => el.child(div().child("· apc " + machine.version)))))
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().size(7).rounded_full().bg(member.blocked ? t.blocked : online ? t.ansi2 : t.dim))
         .child(div().text_size("small").text_color(t.dim).child(status))
@@ -523,7 +523,7 @@ export const herdPage = {
     const hasWsl = window()?.platform === "windows" && (this.wslDistros.length > 0 || Boolean(selectedWsl) || Boolean(activeWsl));
     const connected = Boolean(version);
     const pendingRestart = hasWsl && selectedWsl !== activeWsl;
-    const localAbout = `${activeWsl ? `WSL (${activeWsl}) · ` : ""}${connected || !hasWsl ? "Connected · " : ""}${version ? `hc ${version}` : "hc version unknown"}${pendingRestart ? ` · Restart to switch to ${selectedWsl ?? "Windows"}` : ""}`;
+    const localAbout = `${activeWsl ? `WSL (${activeWsl}) · ` : ""}${connected || !hasWsl ? "Connected · " : ""}${version ? `apc ${version}` : "apc version unknown"}${pendingRestart ? ` · Restart to switch to ${selectedWsl ?? "Windows"}` : ""}`;
     const restartBtn = this.button(t, "st-wsl-restart", "Restart", () => run("app.restart"));
     const statusDot = div().w(7).h(7).rounded(4).bg(t.ansi2);
     const localControl = hasWsl
@@ -564,7 +564,7 @@ export const herdPage = {
         .child(h_flex().gap(6).items_center().flex_wrap().text_size("small").text_color(t.muted)
           .when(Boolean(activeWsl), el => el.child("WSL (" + activeWsl + ") ·"))
           .when(connected || !hasWsl, el => el.child("Connected ·"))
-          .child(div().child(version ? "hc " + version : "hc version unknown"))
+          .child(div().child(version ? "apc " + version : "apc version unknown"))
           .when(pendingRestart, el => el.child("· Restart to switch to " + (selectedWsl ?? "Windows")))))
       .child(div().flex_none().child(localControl));
     const rows = [

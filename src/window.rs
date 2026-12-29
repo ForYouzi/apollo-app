@@ -4,7 +4,7 @@
 //! terminal is a mod. Commands (commands.rs) are the one way to change
 //! anything: keys, mods, menus and agents all run them.
 
-use crate::hc::Core;
+use crate::apc::Core;
 mod corners;
 #[cfg(test)]
 mod look;
@@ -24,8 +24,8 @@ use crate::layout_sync;
 use crate::terminal::{TerminalEvent, TerminalView, scroll_target};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use herdr_shell::action::ShellAction;
-use herdr_shell::{ShellRoot, ShellRuntime, Watcher};
+use apollo_shell::action::ShellAction;
+use apollo_shell::{ShellRoot, ShellRuntime, Watcher};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -163,7 +163,7 @@ fn launch_failure(record: &Value, output: &str) -> Option<String> {
     Some(if tail.is_empty() { format!("Exit code {code}") } else { format!("Exit code {code}\n{tail}") })
 }
 
-/// The shipped layouts (defaults/layouts): `main` is Herdr's window (spaces
+/// The shipped layouts (defaults/layouts): `main` is Apollo's window (spaces
 /// sidebar, tab bar).
 const LAYOUTS: &[(&str, &str)] = &[
     ("main", include_str!("../defaults/layouts/main.json")),
@@ -178,7 +178,7 @@ fn shipped_layout(name: &str) -> &'static str {
     LAYOUTS.iter().find(|(n, _)| *n == name).unwrap_or(&LAYOUTS[0]).1
 }
 
-/// A layout as shipped (main for names Herdr doesn't ship).
+/// A layout as shipped (main for names Apollo doesn't ship).
 fn default_layout(name: &str) -> Node {
     serde_json::from_str(shipped_layout(name)).expect("defaults/layouts are valid")
 }
@@ -449,9 +449,9 @@ struct Watched {
     programs: Option<SystemTime>,
 }
 
-/// A system notification click brings Herdr forward and runs its action or
+/// A system notification click brings Apollo forward and runs its action or
 /// reaches the mod that posted it. Install this before opening a window so
-/// a click that started Herdr can still reach the mod.
+/// a click that started Apollo can still reach the mod.
 pub fn follow_notification_clicks(cx: &mut App) {
     cx.on_system_notification_response(|response, cx| {
         cx.activate(true);
@@ -577,7 +577,7 @@ pub struct AppWindow {
     reply: Option<Value>,
     /// The `where` label last written per terminal address.
     written_where: HashMap<String, String>,
-    /// `herdr.seen` turns written but not yet back from the core.
+    /// `apollo.seen` turns written but not yet back from the core.
     written_seen: HashMap<String, u64>,
     /// Agents the person is looking at, and the turn they were shared as seen at.
     looked: HashMap<String, u64>,
@@ -589,7 +589,7 @@ pub struct AppWindow {
     cwds: HashMap<String, String>,
     /// When each terminal's repo and branch were last read, and what it was doing.
     folders_checked: HashMap<String, FolderCheck>,
-    /// When Herdr started each terminal: a listing already in flight can't know them yet.
+    /// When Apollo started each terminal: a listing already in flight can't know them yet.
     born: RefCell<HashMap<String, Instant>>,
     /// Connection epoch: ignore replies from an old connection.
     core_generation: u64,
@@ -716,7 +716,7 @@ impl AppWindow {
             layout_file_ok: true,
             written_view: String::new(),
             person: settings::Person::default(),
-            notification_prefix: format!("herdr-app/{:x}/", SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos()),
+            notification_prefix: format!("apollo-app/{:x}/", SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos()),
             notification_actions: VecDeque::new(),
             reply: None,
             written_where: HashMap::new(),
@@ -878,7 +878,7 @@ impl AppWindow {
             // send no events, are asked now and then.
             let mut subscription = None;
             let mut subscribed_generation = u64::MAX;
-            let mut event_lines = crate::hc::EventLines::default();
+            let mut event_lines = crate::apc::EventLines::default();
             let mut known_machines = Value::Null;
             let (mut tick, mut relist) = (0u64, false);
             loop {
@@ -887,7 +887,7 @@ impl AppWindow {
                 }) else { break };
                 if generation != subscribed_generation {
                     drop(subscription.take());
-                    event_lines = crate::hc::EventLines::default();
+                    event_lines = crate::apc::EventLines::default();
                     subscribed_generation = generation;
                     let local_core = core.clone();
                     let (sub, result) = cx.background_executor().spawn(async move {
@@ -898,7 +898,7 @@ impl AppWindow {
                         (sub, result)
                     }).await;
                     subscription = sub.map(|(channel, events, snapshot)| {
-                        event_lines = crate::hc::EventLines::new(&snapshot);
+                        event_lines = crate::apc::EventLines::new(&snapshot);
                         (channel, events)
                     });
                     (tick, relist) = (0, true);
@@ -917,14 +917,14 @@ impl AppWindow {
                     let mut sub = subscription;
                     let (mut refresh, mut terminals) = (false, relisting);
                     if sub.is_none() && let Ok((channel, events, snapshot)) = core.subscribe() {
-                        event_lines = crate::hc::EventLines::new(&snapshot);
+                        event_lines = crate::apc::EventLines::new(&snapshot);
                         sub = Some((channel, events));
                         (refresh, terminals) = (true, true);
                     }
                     let mut closed = false;
                     if let Some((channel, events)) = &sub {
                         while let Ok(event) = events.try_recv() {
-                            if let crate::hc::Stream::Data(bytes) = event {
+                            if let crate::apc::Stream::Data(bytes) = event {
                                 let pushed = event_lines.push(&bytes);
                                 refresh |= pushed.docs;
                                 terminals |= pushed.terminals;
@@ -1059,7 +1059,7 @@ impl AppWindow {
         std::thread::spawn(move || {
             if let Ok(s) = core.call("server.status", json!({})) {
                 let text = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_owned);
-                crate::update::set_core(text("version").map(|v| v.trim_start_matches("hc ").to_owned()), text("installed_by"));
+                crate::update::set_core(text("version").map(|v| v.trim_start_matches("apc ").to_owned()), text("installed_by"));
             }
         });
     }
@@ -1240,7 +1240,7 @@ impl AppWindow {
 
     fn load_initial_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, Vec<String>)> {
         let name = mods::shared("layout").and_then(|v| v.as_str().map(str::to_owned)).filter(|n| layout_path(n).exists());
-        // A layout whose mods are gone starts on Herdr's instead of a wall of errors.
+        // A layout whose mods are gone starts on Apollo's instead of a wall of errors.
         let gone = name.as_deref().map(missing_mods).unwrap_or_default();
         self.load_layout(if gone.is_empty() { name.as_deref().unwrap_or("main") } else { "main" });
         // Prepare the look without mounting mods. The first sync uses these
@@ -2009,7 +2009,7 @@ impl AppWindow {
         cx.notify();
     }
 
-    /// Shares what the person looks at as `herdr.seen` (wiki/Labels.md): an
+    /// Shares what the person looks at as `apollo.seen` (wiki/Labels.md): an
     /// agent on screen in the active window, once per turn while it stays
     /// there, so a phone marking it unread isn't undone by a screen nobody
     /// watches. Only ever raises it. True when a status changed.
@@ -2032,7 +2032,7 @@ impl AppWindow {
             self.written_seen.insert(addr.clone(), turn);
             let core = self.core.clone();
             cx.spawn(async move |this, cx| {
-                let params = json!({ "terminal": addr, "labels": { "herdr.seen": turn.to_string() } });
+                let params = json!({ "terminal": addr, "labels": { "apollo.seen": turn.to_string() } });
                 let Err(e) = cx.background_executor().spawn(async move { core.call("terminal.label", params) }).await else { return };
                 tracing::warn!("seen label for {addr}: {e:#}");
                 let _ = this.update(cx, |this, _| {
@@ -2179,7 +2179,7 @@ impl AppWindow {
             .then(|| cx.focus_handle());
         let mut copy = Copy { inst, id: 0, root: None, project_pane, _watch: None, error: None };
         let (Some(runtime), Some(folder)) = (&self.runtime, self.view_mod(&copy.inst.name)) else {
-            copy.error = Some(format!("no mod folder ~/.config/herdr-app/mods/{}", copy.inst.name));
+            copy.error = Some(format!("no mod folder ~/.config/apollo-app/mods/{}", copy.inst.name));
             return copy;
         };
         let project = copy.inst.props.get("overlay").and_then(Value::as_str)
@@ -2310,8 +2310,8 @@ impl AppWindow {
                         "tab": ctx.id, "tab_index": ci + 1, "tab_name": Model::tab_name(pr, ctx), "pane_name": p.title,
                         "status": status, "app": a.and_then(|a| a.app.clone()), "program": self.program(addr), "title": title.unwrap_or_default(),
                         "seq": a.map(|a| a.seq).unwrap_or(0),
-                        "since": self.live.get(addr).and_then(crate::hc::agent_since),
-                        "pinned": self.live.get(addr).and_then(|r| r.pointer("/labels/herdr.pinned")).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
+                        "since": self.live.get(addr).and_then(crate::apc::agent_since),
+                        "pinned": self.live.get(addr).and_then(|r| r.pointer("/labels/apollo.pinned")).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
                         "focused": m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str()),
                     }));
                 }
@@ -2346,9 +2346,9 @@ impl AppWindow {
     }
 
     /// Tells the core where each terminal lives, in words: the `where` label,
-    /// `<space> / <tab>`, which hc shows in its picker and `ls`.
-    /// Sub-agents get their parent's. The ids (`herdr.space`,
-    /// `herdr.tab`) are what the app groups by; only this follows renames
+    /// `<space> / <tab>`, which apc shows in its picker and `ls`.
+    /// Sub-agents get their parent's. The ids (`apollo.space`,
+    /// `apollo.tab`) are what the app groups by; only this follows renames
     /// and moves. Written only when it changes.
     fn write_where(&mut self, cx: &mut Context<Self>) {
         let m = &self.model;
@@ -2595,15 +2595,15 @@ impl AppWindow {
                 let Some(name) = machine["name"].as_str() else { continue };
                 let state = machine["state"].as_str().unwrap_or("unavailable");
                 let reason = (state != "connected").then(|| machine["why"].as_str().map(str::to_owned).unwrap_or_else(|| match state {
-                    "needs_update" => format!("{name} needs a core update; run hc machine update {name}"),
-                    "needs_login" => format!("{name} needs login; run hc machine login {name}"),
+                    "needs_update" => format!("{name} needs a core update; run apc machine update {name}"),
+                    "needs_login" => format!("{name} needs login; run apc machine login {name}"),
                     _ => format!("{name} is {state}"),
                 }));
                 let slot = self.documents.entry(name.to_owned()).or_default();
                 slot.unlisted = false;
                 slot.away = crate::mirror_sync::away(state, machine["why"].as_str(), reason.as_deref());
                 slot.connection(state == "connected", machine["since_ms"].as_u64(), reason);
-                slot.legacy_child_lifetime = crate::hc::legacy_child_lifetime(&machine["version"]);
+                slot.legacy_child_lifetime = crate::apc::legacy_child_lifetime(&machine["version"]);
             }
             if self.model.spaces.iter().any(|s| s.machine.as_deref().is_some_and(|m| !states.contains_key(m))) {
                 let mut view = crate::mirror::View::capture(&self.model);
@@ -2701,7 +2701,7 @@ impl AppWindow {
     fn tell_term(&self, view: &Entity<TerminalView>, addr: &str, cx: &mut Context<Self>) {
         let cwd = self.cwds.get(addr).map(std::path::PathBuf::from);
         let record = self.live.get(addr);
-        let to_program = record.and_then(|r| r.pointer("/labels/herdr.right-click")).and_then(Value::as_str) == Some("program");
+        let to_program = record.and_then(|r| r.pointer("/labels/apollo.right-click")).and_then(Value::as_str) == Some("program");
         view.update(cx, |v, _| {
             v.cwd = cwd;
             v.link_handlers = self.link_handlers.clone();
@@ -2715,7 +2715,7 @@ impl AppWindow {
         for t in list.as_array_mut().into_iter().flatten() {
             let Some(obj) = t.as_object_mut() else { continue };
             let report = obj.remove("status").unwrap_or(Value::Null);
-            let word = crate::hc::status_word(&report).clone();
+            let word = crate::apc::status_word(&report).clone();
             obj.insert("status".into(), word);
             obj.insert("program".into(), program_of(&report, running_argv(obj)));
             obj.insert("report".into(), report);
@@ -2726,7 +2726,7 @@ impl AppWindow {
             if let Some(a) = obj.get("address").and_then(Value::as_str) {
                 live.insert(a.to_owned(), Value::Object(obj.clone()));
             }
-            obj.remove(crate::hc::AGENT_SINCE);
+            obj.remove(crate::apc::AGENT_SINCE);
         }
         self.live = live;
         self.closing_terminals.retain(|addr, completed| !*completed || self.live.contains_key(addr));
@@ -2777,7 +2777,7 @@ impl AppWindow {
             changed |= self.model.set_word(addr, word, app, looking);
             changed |= self.model.set_running(addr, runs_agent(rec));
             let turn = rec.get("turn").and_then(Value::as_u64).unwrap_or(0);
-            let label = rec.pointer("/labels/herdr.seen").and_then(Value::as_str).and_then(|s| s.parse::<u64>().ok());
+            let label = rec.pointer("/labels/apollo.seen").and_then(Value::as_str).and_then(|s| s.parse::<u64>().ok());
             changed |= self.model.set_turn(addr, turn, label.max(self.written_seen.get(addr).copied()));
         }
         // A terminal that's gone no longer runs anything.
@@ -2787,7 +2787,7 @@ impl AppWindow {
         }
         self.written_seen.retain(|a, _| self.live.contains_key(a));
         changed |= self.share_seen(cx);
-        // Changes already made before Herdr started aren't news.
+        // Changes already made before Apollo started aren't news.
         if self.listed_once {
             for (addr, alert, looking) in alerts {
                 self.alert(&addr, alert, looking, window, cx);
@@ -2849,7 +2849,7 @@ impl AppWindow {
 
     /// Keeps the model true to core, on every listing: drops panes whose terminal
     /// is gone (ended while hidden, or while the app was closed) and places
-    /// terminals labeled `herdr.space` that aren't shown (started by an
+    /// terminals labeled `apollo.space` that aren't shown (started by an
     /// agent, a script, or before a restart). Returns whether anything changed.
     fn reconcile(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // No fresh shells while quitting: the next start brings them back.
@@ -2875,8 +2875,8 @@ impl AppWindow {
             {
                 continue;
             }
-            let Some(space) = record.pointer("/labels/herdr.space").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue; };
-            let tab = record.pointer("/labels/herdr.tab").and_then(Value::as_str).filter(|s| !s.is_empty());
+            let Some(space) = record.pointer("/labels/apollo.space").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue; };
+            let tab = record.pointer("/labels/apollo.tab").and_then(Value::as_str).filter(|s| !s.is_empty());
             orphans.entry(key.to_owned()).or_default().push((
                 addr.clone(), crate::mirror::qualify(space, machine), tab.map(|t| crate::mirror::qualify(t, machine)),
             ));
@@ -3022,7 +3022,7 @@ impl AppWindow {
             let id = o.id.clone();
             return self.close_overlay(&id, window, cx);
         }
-        // How its stream ended, for `reconcile` (`hc run --rm` leaves no record).
+        // How its stream ended, for `reconcile` (`apc run --rm` leaves no record).
         if let Some(t) = self.terms.get(block)
             && let Some(why) = t.view.read(cx).ended.clone()
         {
@@ -3065,7 +3065,7 @@ impl AppWindow {
     // ---- creating terminals ------------------------------------------------
 
     /// The folder new terminals in `space` start in: where its shown tab's focused
-    /// pane is now (Herdr's "follow"), else the folder the space was made in.
+    /// pane is now (Apollo's "follow"), else the folder the space was made in.
     fn folder_for(&self, space: &str) -> String {
         let p = self.model.space(space);
         let here = p.and_then(|p| p.active_tab()).and_then(|c| c.focused_pane()).and_then(|f| self.model.address_of(&f)).and_then(|a| self.cwds.get(&a).cloned());
@@ -3078,7 +3078,7 @@ impl AppWindow {
             Some(slot) if slot.available => Ok(()),
             Some(slot) => Err(slot.error.clone().unwrap_or_else(|| "This machine's layout is unavailable. Try again when it reconnects.".into())),
             None => Err(match machine {
-                Some(m) => format!("{app} has no machine called {m}. See hc machine ls; machines added with --temp stay out of {app}.", app = crate::brand::NAME),
+                Some(m) => format!("{app} has no machine called {m}. See apc machine ls; machines added with --temp stay out of {app}.", app = crate::brand::NAME),
                 None => "This machine's layout is unavailable. Try again when it reconnects.".into(),
             }),
         }
@@ -3102,7 +3102,7 @@ impl AppWindow {
     }
 
     fn launch_pending(&self, record: &Value) -> bool {
-        record.pointer("/labels/herdr.launch").and_then(Value::as_str)
+        record.pointer("/labels/apollo.launch").and_then(Value::as_str)
             .is_some_and(|id| self.pending_launches.contains(id))
     }
 
@@ -3121,10 +3121,10 @@ impl AppWindow {
             let on = launch.machine.as_deref();
             let argv = launch.argv.as_deref().unwrap_or_default();
             let labels = json!({
-                "herdr.space": crate::mirror::local(&launch.space, on),
-                "herdr.tab": crate::mirror::local(&launch.tab, on),
-                "herdr.seen": "0",
-                "herdr.launch": launch.pane,
+                "apollo.space": crate::mirror::local(&launch.space, on),
+                "apollo.tab": crate::mirror::local(&launch.tab, on),
+                "apollo.seen": "0",
+                "apollo.launch": launch.pane,
             });
             let env = core.terminal_env(on);
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
@@ -3132,7 +3132,7 @@ impl AppWindow {
                 match run(argv.to_vec(), cwd.clone()) {
                     // A machine without sh may have PowerShell instead.
                     Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
-                        && crate::hc::error_kind(&e) == Some("spawn_failed")
+                        && crate::apc::error_kind(&e) == Some("spawn_failed")
                         && format!("{e:#}").contains("not found") =>
                     {
                         run(Self::powershell_argv(argv), cwd)
@@ -3262,7 +3262,7 @@ impl AppWindow {
     }
 
     /// A space with its first tab and terminal, shown at once unless focus is false.
-    /// `machine`: another machine (`hc machine ls`). Without `folder`, it starts in the
+    /// `machine`: another machine (`apc machine ls`). Without `folder`, it starts in the
     /// focused pane's folder when that pane is on the same machine, else in that machine's home.
     fn prepare_space(&mut self, name: &str, folder: Option<String>, ctx_name: Option<&str>, argv: Option<Vec<String>>, task: Option<&str>, machine: Option<String>, focus: bool, window: &Window) -> TerminalLaunch {
         let follow = folder.is_none();
@@ -3398,7 +3398,7 @@ impl AppWindow {
             } else if self.model.address_of(&pane).as_deref() == Some(&addr) {
                 let closed = match result {
                     Ok(v) => matches!(v["reason"].as_str(), Some("exited" | "killed")),
-                    Err(e) => crate::hc::error_kind(&e) == Some("not_found"),
+                    Err(e) => crate::apc::error_kind(&e) == Some("not_found"),
                 };
                 if closed {
                     self.notify_launch_failure(&addr, window, cx);
@@ -3470,9 +3470,9 @@ impl AppWindow {
         let machine = address.split_once('/').map(|(m, _)| m);
         let (keep, labels) = match &change {
             TerminalChange::Keep { space, tab, .. } => (true, json!({
-                "herdr.space":crate::mirror::local(space, machine), "herdr.tab":crate::mirror::local(tab, machine),
+                "apollo.space":crate::mirror::local(space, machine), "apollo.tab":crate::mirror::local(tab, machine),
             })),
-            TerminalChange::Park => (false, json!({"herdr.space":"","herdr.tab":""})),
+            TerminalChange::Park => (false, json!({"apollo.space":"","apollo.tab":""})),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.changing_terminals.insert(address.clone());
@@ -3672,7 +3672,7 @@ impl AppWindow {
                 return json!({ "ok": true });
             }
             tracing::warn!("unknown command {name:?}");
-            return json!({ "error": format!("unknown command {name:?}: see `herdr-app commands`; a mod's are <mod>.<command> and need the mod loaded") });
+            return json!({ "error": format!("unknown command {name:?}: see `apollo-app commands`; a mod's are <mod>.<command> and need the mod loaded") });
         };
         if let Err(error) = crate::commands::validate_args(command, &args) {
             return json!({ "error": error });
@@ -4083,7 +4083,7 @@ impl AppWindow {
                 let Some(t) = t.filter(|t| self.live.contains_key(t)) else { return self.fail("no such running terminal") };
                 // Off the UI thread: a terminal on a slow machine answers late.
                 let core = self.core.clone();
-                let params = json!({ "terminal": t, "labels": { "herdr.right-click": to } });
+                let params = json!({ "terminal": t, "labels": { "apollo.right-click": to } });
                 cx.background_executor()
                     .spawn(async move {
                         if let Err(e) = core.call("terminal.label", params) {
@@ -4099,7 +4099,7 @@ impl AppWindow {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
                 let core = self.core.clone();
-                let params = json!({ "terminal": t, "labels": { "herdr.pinned": if pinned { "1" } else { "" } } });
+                let params = json!({ "terminal": t, "labels": { "apollo.pinned": if pinned { "1" } else { "" } } });
                 cx.background_executor()
                     .spawn(async move {
                         if let Err(e) = core.call("terminal.label", params) {
@@ -4439,7 +4439,7 @@ impl AppWindow {
             }
             "app.check_updates" => {
                 if crate::update::disabled_by_env() {
-                    return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
+                    return self.fail("updates are disabled by APOLLO_APP_NO_UPDATE");
                 }
                 if let Err(error) = crate::update::check_now() {
                     return self.fail(error);
@@ -4448,10 +4448,10 @@ impl AppWindow {
             "app.test_notification" => cx.show_system_notification(crate::alert::test_notification()),
             "app.update_core" => {
                 if crate::update::disabled_by_env() {
-                    return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
+                    return self.fail("updates are disabled by APOLLO_APP_NO_UPDATE");
                 }
                 if crate::update::core().ready.is_none() && crate::update::core().error.is_none() {
-                    return self.fail("herdr-core is up to date");
+                    return self.fail("apollo-core is up to date");
                 }
                 crate::update::update_core();
             }
@@ -4982,7 +4982,7 @@ impl AppWindow {
         if cmd.get("commands").is_some() {
             return crate::commands::listing();
         }
-        // Herdr was launched again: this window comes to the front instead.
+        // Apollo was launched again: this window comes to the front instead.
         if cmd.get("raise").is_some() {
             cx.activate(true);
             window.activate_window();
@@ -5021,7 +5021,7 @@ impl AppWindow {
         json!({ "error": "expected { do }, { ls }, { commands } or { status }" })
     }
 
-    /// Spaces, their tabs and terminals, for `herdr-app ls`. Sub-agents are listed
+    /// Spaces, their tabs and terminals, for `apollo-app ls`. Sub-agents are listed
     /// under the terminal that started them.
     fn world(&self) -> Value {
         let m = &self.model;
@@ -6058,7 +6058,7 @@ impl AppWindow {
                 .occlude().flex().items_center().gap(settings::z(8.0))
                 .child(div().id("core-update-error").flex_1().min_w_0().cursor_pointer()
                     .on_click(cx.listener(|this, _, w, cx| this.run("app.settings", json!({ "section": "updates" }), w, cx)))
-                    .child(format!("herdr-core update failed: {error} · Open Updates")))
+                    .child(format!("apollo-core update failed: {error} · Open Updates")))
                 .child(div().id("core-update-error-dismiss").size(settings::z(24.0)).flex_none()
                     .flex().items_center().justify_center().rounded_full().cursor_pointer()
                     .text_color(c("dim")).hover(|s| s.bg(c("raised")).text_color(c("foreground"))).child("×")
@@ -6317,7 +6317,7 @@ struct FolderCheck {
     repo: bool,
 }
 
-/// Changes made outside Herdr (a commit in another app): looked for this often,
+/// Changes made outside Apollo (a commit in another app): looked for this often,
 /// in repos, while the window is in front.
 const FOLDER_FALLBACK: Duration = Duration::from_secs(60);
 
@@ -6458,7 +6458,7 @@ fn run_following_folder(mut folder: String, follow: bool, on: Option<&str>, mut 
     let address = match result {
         // A missing folder and a missing program both report spawn_failed. The holder's
         // timeout may still create a terminal, so never retry that ambiguous outcome.
-        Err(e) if follow && !folder.is_empty() && crate::hc::error_kind(&e) == Some("spawn_failed") && !format!("{e:#}").contains("the holder did not answer") => {
+        Err(e) if follow && !folder.is_empty() && crate::apc::error_kind(&e) == Some("spawn_failed") && !format!("{e:#}").contains("the holder did not answer") => {
             folder = if on.is_some() { String::new() } else { home() };
             run(Some(folder.clone()).filter(|f| !f.is_empty()))?
         }
@@ -6597,7 +6597,7 @@ fn sized(slot: Div, n: &Node, axis: Axis, total_weight: f32) -> Div {
 fn legacy_terminal_core(address: &str, hello: &Value, documents: &BTreeMap<String, crate::mirror_sync::Slot>) -> bool {
     match address.split_once('/') {
         Some((machine, _)) => documents.get(machine).is_some_and(|slot| slot.legacy_child_lifetime),
-        None => crate::hc::legacy_child_lifetime(&hello["version"]),
+        None => crate::apc::legacy_child_lifetime(&hello["version"]),
     }
 }
 
@@ -6612,7 +6612,7 @@ fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, V
                 && walk(addr)
                 && !doomed.contains(addr)
                 && model.pane_of(addr).is_none()
-                && !rec.pointer("/labels/herdr.space").and_then(Value::as_str).is_some_and(|space| !space.is_empty())
+                && !rec.pointer("/labels/apollo.space").and_then(Value::as_str).is_some_and(|space| !space.is_empty())
             {
                 doomed.push(addr.clone());
             }
@@ -6676,8 +6676,8 @@ fn adopt_layout(model: &mut Model, addr: &str, space: &str, ctx: Option<&str>, f
 /// it still runs. A listing taken just before it ended still shows it running,
 /// and labels outlive the program: putting it back would show a dead pane.
 fn adoptable(record: &Value, space: &str, tab: Option<&str>, machine: Option<&str>) -> bool {
-    let label = record.pointer("/labels/herdr.space").and_then(Value::as_str);
-    let labeled_tab = record.pointer("/labels/herdr.tab").and_then(Value::as_str).filter(|s| !s.is_empty());
+    let label = record.pointer("/labels/apollo.space").and_then(Value::as_str);
+    let labeled_tab = record.pointer("/labels/apollo.tab").and_then(Value::as_str).filter(|s| !s.is_empty());
     record["state"] == "live"
         && label == Some(crate::mirror::local(space, machine))
         && labeled_tab == tab.map(|t| crate::mirror::local(t, machine))
@@ -6820,10 +6820,10 @@ impl Render for AppWindow {
         let win_tracker = self.window_tracker(cx);
         let pane_drag = self.pane_drag_layer(cx);
         div()
-            .id("herdr")
+            .id("apollo")
             .track_focus(&self.focus)
             // `layout:<name>` key sections apply while that layout shows.
-            .key_context(key_context("Herdr", "layout", &self.layout_name))
+            .key_context(key_context("Apollo", "layout", &self.layout_name))
             .size_full()
             .relative()
             .bg(background)
@@ -6908,7 +6908,7 @@ impl Render for AppWindow {
 }
 
 fn invalidate_asset(path: &std::path::Path, window: &mut Window, cx: &mut gpui::App) {
-    let key = herdr_shell::AppAssets::cache_key(&path.to_string_lossy());
+    let key = apollo_shell::AppAssets::cache_key(&path.to_string_lossy());
     invalidate_image(&gpui::Resource::Embedded(key.clone()), window, cx);
     window.invalidate_svg(&key);
 }
@@ -6950,13 +6950,13 @@ fn changed_asset_paths(home: &std::path::Path, changed: &[std::path::PathBuf]) -
     paths.into_iter().collect()
 }
 
-/// What's out, in words: a newer Apollo (a download) and a newer herdr-core (an update).
+/// What's out, in words: a newer Apollo (a download) and a newer apollo-core (an update).
 fn update_label_for(app: Option<String>, core: &crate::update::CoreInfo) -> Option<String> {
     let core = core.ready.clone().filter(|_| !core.updating && core.managed.is_none());
     match (app, core) {
-        (Some(a), Some(c)) => Some(format!("{} {a} is out and herdr-core {c} is ready", crate::brand::NAME)),
+        (Some(a), Some(c)) => Some(format!("{} {a} is out and apollo-core {c} is ready", crate::brand::NAME)),
         (Some(a), None) => Some(format!("{} {a} is out", crate::brand::NAME)),
-        (None, Some(c)) => Some(format!("herdr-core {c} is ready")),
+        (None, Some(c)) => Some(format!("apollo-core {c} is ready")),
         (None, None) => None,
     }
 }
@@ -7019,14 +7019,14 @@ mod tests {
         let core = crate::update::CoreInfo { ready: Some("0.1.20".into()), ..Default::default() };
         let managed = crate::update::CoreInfo { managed: Some("homebrew".into()), ..core.clone() };
         assert_eq!(super::update_label_for(Some("0.0.7".into()), &none).as_deref(), Some("Apollo 0.0.7 is out"));
-        assert_eq!(super::update_label_for(Some("0.0.7".into()), &core).as_deref(), Some("Apollo 0.0.7 is out and herdr-core 0.1.20 is ready"));
-        assert_eq!(super::update_label_for(None, &core).as_deref(), Some("herdr-core 0.1.20 is ready"));
+        assert_eq!(super::update_label_for(Some("0.0.7".into()), &core).as_deref(), Some("Apollo 0.0.7 is out and apollo-core 0.1.20 is ready"));
+        assert_eq!(super::update_label_for(None, &core).as_deref(), Some("apollo-core 0.1.20 is ready"));
         assert_eq!(super::update_label_for(None, &managed), None);
         assert_eq!(super::update_label_for(None, &none), None);
         let label = "Apollo 0.0.7 is out";
         assert_eq!(super::update_dismissal(Some("0.0.7"), label), "app:0.0.7");
         assert_ne!(super::update_dismissal(Some("0.0.8"), label), super::update_dismissal(Some("0.0.7"), label));
-        assert_eq!(super::update_dismissal(None, "herdr-core 0.1.20 is ready"), "herdr-core 0.1.20 is ready");
+        assert_eq!(super::update_dismissal(None, "apollo-core 0.1.20 is ready"), "apollo-core 0.1.20 is ready");
     }
 
     #[test]
@@ -7055,13 +7055,13 @@ mod tests {
             ("old/t3", json!({"parent": "old/t2"})),
             ("old/t4", json!({"parent": "old/t1"})),
             ("old/t5", json!({"parent": "old/t4"})),
-            ("old/t6", json!({"parent": "old/t1", "labels": {"herdr.space": "other"}})),
+            ("old/t6", json!({"parent": "old/t1", "labels": {"apollo.space": "other"}})),
             ("new/t2", json!({"parent": "new/t1", "die_with_parent": false})),
             ("new/t3", json!({"parent": "old/t1", "die_with_parent": false})),
         ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
         let documents = [("old", "0.1.11"), ("new", "0.1.13")].into_iter().map(|(name, version)| {
             let mut slot = crate::mirror_sync::Slot::default();
-            slot.legacy_child_lifetime = crate::hc::legacy_child_lifetime(&json!(version));
+            slot.legacy_child_lifetime = crate::apc::legacy_child_lifetime(&json!(version));
             (name.to_owned(), slot)
         }).collect();
         let close = |version| {
@@ -7071,8 +7071,8 @@ mod tests {
             targets.sort();
             targets
         };
-        assert_eq!(close("hc 0.1.12"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1", "t2"]);
-        assert_eq!(close("hc 0.1.13"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1"]);
+        assert_eq!(close("apc 0.1.12"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1", "t2"]);
+        assert_eq!(close("apc 0.1.13"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1"]);
     }
 
     #[test]
@@ -7134,7 +7134,7 @@ mod tests {
 
     #[test]
     fn terminal_folders_retry_only_definite_spawn_failures_in_home() {
-        let failed = |message| anyhow::Error::new(crate::hc::RpcError(serde_json::json!({"message": message, "data": {"kind": "spawn_failed"}})));
+        let failed = |message| anyhow::Error::new(crate::apc::RpcError(serde_json::json!({"message": message, "data": {"kind": "spawn_failed"}})));
         let mut folders = Vec::new();
         let result = super::run_following_folder("deleted".into(), true, None, |folder| {
             folders.push(folder.clone());
@@ -7189,7 +7189,7 @@ mod tests {
     fn image_invalidation_drops_cached_atlas_tiles_without_loading_missing_assets(cx: &mut TestAppContext) {
         use gpui::{ImgResourceLoader, Resource};
         let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
-        let home = temp.join(format!("herdr-image-atlas-test-{}", std::process::id()));
+        let home = temp.join(format!("apollo-image-atlas-test-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let file = home.join("image.gif");
         let mut encoder = image::codecs::gif::GifEncoder::new(std::fs::File::create(&file).unwrap());
@@ -7277,7 +7277,7 @@ mod tests {
             }
         }
         let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
-        let dir = temp.join(format!("herdr-many-images-{}", std::process::id()));
+        let dir = temp.join(format!("apollo-many-images-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sources: Vec<_> = (0..24).map(|id| {
             let path = dir.join(format!("{id}.gif"));
@@ -7370,7 +7370,7 @@ mod tests {
             }
         }
         let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
-        let home = temp.join(format!("herdr-image-release-test-{}", std::process::id()));
+        let home = temp.join(format!("apollo-image-release-test-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let gif = home.join("animated.gif");
         let png = home.join("still.png");
@@ -7380,7 +7380,7 @@ mod tests {
         }
         drop(encoder);
         image::RgbaImage::from_pixel(2, 2, image::Rgba([255, 0, 0, 255])).save(&png).unwrap();
-        let assets = herdr_shell::AppAssets::new(home.clone());
+        let assets = apollo_shell::AppAssets::new(home.clone());
         assert_eq!(
             assets.image_resource(&Resource::Path(gif.clone().into())),
             Resource::Path(gif.clone().into())
@@ -7437,7 +7437,7 @@ mod tests {
     #[test]
     fn directory_changes_include_nested_assets() {
         let temp = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
-        let home = temp.join(format!("herdr-image-directory-test-{}", std::process::id()));
+        let home = temp.join(format!("apollo-image-directory-test-{}", std::process::id()));
         std::fs::create_dir_all(home.join("mods/probe/nested")).unwrap();
         std::fs::write(home.join("mods/probe/nested/icon.svg"), "svg").unwrap();
         for ignored in ["node_modules/pkg", ".git"] {
@@ -7458,7 +7458,7 @@ mod tests {
 
     #[test]
     fn asset_cache_keys_match_file_events_without_requiring_the_file() {
-        use herdr_shell::AppAssets;
+        use apollo_shell::AppAssets;
         let expected = AppAssets::cache_key("mods/probe/icon.svg");
         for alias in ["./mods/probe/icon.svg", "/mods/probe/icon.svg", "mods//probe/./icon.svg"] {
             assert_eq!(AppAssets::cache_key(alias), expected);
@@ -7492,7 +7492,7 @@ mod tests {
     #[test]
     fn an_install_command_runs_in_the_shell_a_tab_starts() {
         let run = |argv: Vec<String>, line: &str, shouted: &str| {
-            let home = std::env::temp_dir().join(format!("herdr-install-home-{}", std::process::id()));
+            let home = std::env::temp_dir().join(format!("apollo-install-home-{}", std::process::id()));
             std::fs::create_dir_all(&home).unwrap();
             let mut command = std::process::Command::new(&argv[0]);
             if cfg!(unix) { command.env("HOME", &home).env_remove("ZDOTDIR"); }
@@ -7547,7 +7547,7 @@ mod tests {
     fn other_shells_run_the_command_on_the_app_path_then_return_to_the_shell() {
         use std::os::unix::fs::PermissionsExt;
         let temp = if cfg!(target_os = "linux") { std::path::PathBuf::from("/var/tmp") } else { std::env::temp_dir() };
-        let dir = temp.join(format!("herdr-other-shell-test-{}", std::process::id()));
+        let dir = temp.join(format!("apollo-other-shell-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // Stands in for nushell: it would fail on sh syntax, so it only records how it was started.
         let nu = dir.join("nu");
@@ -7731,12 +7731,12 @@ mod tests {
     }
 
     fn in_own_process_with(name: &str, env: &[(&str, &str)]) {
-        let home = crate::test_tmp().join(format!("herdr-window-test-{name}-{}", std::process::id()));
+        let home = crate::test_tmp().join(format!("apollo-window-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &format!("window::tests::{name}"), "--nocapture", "--test-threads=1"])
-            .env("HERDR_APP_HOME", &home)
-            .env("HERDR_TEST_WINDOW", name)
+            .env("APOLLO_APP_HOME", &home)
+            .env("APOLLO_TEST_WINDOW", name)
             .envs(env.iter().copied())
             .output()
             .unwrap();
@@ -7766,10 +7766,10 @@ mod tests {
 
     /// In the process `in_own_process` started for `name`: whether to go on.
     fn running_alone(name: &str) -> bool {
-        std::env::var("HERDR_TEST_WINDOW").as_deref() == Ok(name)
+        std::env::var("APOLLO_TEST_WINDOW").as_deref() == Ok(name)
     }
 
-    /// The window on a core that's never there (`hc::offline`), showing
+    /// The window on a core that's never there (`apc::offline`), showing
     /// `layout` with `mod_name` (its `main.js`) in the home, past the first-run
     /// welcome (it lists machines through the core). No other mods: the
     /// shipped ones run programs on threads of their own, which the test
@@ -7788,7 +7788,7 @@ mod tests {
         let requests = crate::mods::install_policy();
         crate::mods::set_shared("layout".into(), json!("test"));
         crate::mods::set_shared("frame.welcomed".into(), json!("test"));
-        let (view, cx) = cx.add_window_view(|window, cx| super::AppWindow::with_file_events(crate::hc::offline(), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| super::AppWindow::with_file_events(crate::apc::offline(), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
         assert_eq!(view.update(cx, |this, _| this.layout_name.clone()), "test");
         (view, cx)
     }
@@ -7805,7 +7805,7 @@ mod tests {
         use super::Tab;
         let home = crate::mods::app_dir();
         let repo = home.join("repo");
-        let dir = repo.join(".herdr/mods/probe");
+        let dir = repo.join(".apollo/mods/probe");
         std::fs::create_dir_all(&dir).unwrap();
         assert!(crate::spawn::command("git").arg("init").arg(&repo).status().unwrap().success());
         std::fs::write(dir.join("main.js"), r#"import { View, div } from "gpui-kit";
@@ -7818,7 +7818,7 @@ mod tests {
         let (records, _) = offer.decide(&home, true).unwrap();
         let id = crate::project_mods::views(&home, &records).into_keys().next().unwrap();
         let sidebar = r#"import { View, div } from "gpui-kit";
-            import { run } from "herdr";
+            import { run } from "apollo";
             export default class extends View {
                 render() { return div().id("spaces").size_full().on_click(() => run("space.next")); }
             }"#;
@@ -7965,7 +7965,7 @@ mod tests {
         use serde_json::json;
         let home = crate::mods::app_dir();
         let repo = home.join("repo");
-        let dir = repo.join(".herdr/mods/probe");
+        let dir = repo.join(".apollo/mods/probe");
         std::fs::create_dir_all(&dir).unwrap();
         assert!(crate::spawn::command("git").arg("init").arg(&repo).status().unwrap().success());
         std::fs::write(dir.join("main.js"), heavy_mod(0, 1)).unwrap();
@@ -8115,7 +8115,7 @@ mod tests {
         });
         let probe = r#"
 import { View } from "gpui-kit";
-import { keys, layoutOptions, machines, setShared } from "herdr";
+import { keys, layoutOptions, machines, setShared } from "apollo";
 export default class Probe extends View {
   init() {
     setShared("init.inputs", {
@@ -8137,7 +8137,7 @@ export default class Probe extends View {
     #[test]
     fn cloning_copies_choices_or_keeps_a_broken_settings_file() {
         use serde_json::{Value, json};
-        let home = crate::test_tmp().join(format!("herdr-layout-option-clone-{}", std::process::id()));
+        let home = crate::test_tmp().join(format!("apollo-layout-option-clone-{}", std::process::id()));
         let dir = home.join("layouts");
         let path = home.join("settings.json");
         std::fs::create_dir_all(dir.join(".state")).unwrap();
@@ -8205,7 +8205,7 @@ export default class Probe extends View {
         if !running_alone("option_layout_window") { return; }
         let script = r#"
 import { View, div } from "gpui-kit";
-import { layout, layoutOptions, props, setShared } from "herdr";
+import { layout, layoutOptions, props, setShared } from "apollo";
 export default class Probe extends View {
   init() {
     const shown = layout();
@@ -8321,7 +8321,7 @@ export default class Probe extends View {
         if !running_alone("layout_set_uses_clicked_tree") { return; }
         let script = r#"
 import { View, div } from "gpui-kit";
-import { layout, nextCommand, run, setShared } from "herdr";
+import { layout, nextCommand, run, setShared } from "apollo";
 export default class Probe extends View {
   init(_, cx) {
     cx.spawn(async () => {
@@ -8509,7 +8509,7 @@ export default class Probe extends View {
         std::fs::write(&state, r#"{"floats":{"float":{"hidden":false}}}"#).unwrap();
         let script = r#"
 import { View, div } from "gpui-kit";
-import { layout, setShared } from "herdr";
+import { layout, setShared } from "apollo";
 export default class Probe extends View {
   init() { setShared("float.hidden", layout().children[0].floating[0].hidden === true); }
   render() { return div(); }
@@ -8572,7 +8572,7 @@ export default class Probe extends View {
         }
         let probe = r#"
 import { View, div } from "gpui-kit";
-import { layout, layoutOptions, nextCommand, run, setShared } from "herdr";
+import { layout, layoutOptions, nextCommand, run, setShared } from "apollo";
 export default class Probe extends View {
   init(_, cx) {
     this.initial = layoutOptions().compact;
@@ -8626,7 +8626,7 @@ export default class TestSettings extends Settings {
             cx.update(|window, cx| {
                 window.draw(cx).clear(cx);
                 view.read(cx).copies["overlay:settings"].root.as_ref().unwrap()
-                    .read(cx).content().clone().downcast::<herdr_shell::ScriptView>().unwrap()
+                    .read(cx).content().clone().downcast::<apollo_shell::ScriptView>().unwrap()
                     .read(cx).snapshot().unwrap().debug_tree()
             })
         };
@@ -8728,7 +8728,7 @@ export default class TestSettings extends Settings {
     /// timer (`wake = resolve`), the pattern the user's apollo-* mods use, plus
     /// short async waits on a timer.
     const SUSPENDED_MOD: &str = r#"import { View, div } from "gpui-kit";
-import { setShared, updates } from "herdr";
+import { setShared, updates } from "apollo";
 export default class Suspended extends View {
   init(_props, cx) {
     this.n = 0;
@@ -8770,7 +8770,7 @@ export default class Suspended extends View {
         let (view, cx) = open_window(cx, "suspended", SUSPENDED_MOD, serde_json::json!({ "id": "s", "type": "block", "content": { "mod": "suspended" } }));
         cx.run_until_parked();
         let main = crate::mods::app_dir().join("mods/suspended/main.js");
-        let rounds: usize = std::env::var("HERDR_STRESS_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(400);
+        let rounds: usize = std::env::var("APOLLO_STRESS_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(400);
         for round in 0..rounds {
             // The hourly check changing the status: every copy re-renders.
             view.update(cx, |this, cx| this.refresh_mods(cx));
@@ -9154,7 +9154,7 @@ export default class Suspended extends View {
             assert_eq!(this.chrome, closed, "exit removes only the slot");
             assert_eq!(saved(this), closed);
 
-            let error = |kind| Err(crate::hc::RpcError(json!({"data": {"kind": kind}})).into());
+            let error = |kind| Err(crate::apc::RpcError(json!({"data": {"kind": kind}})).into());
             for (result, stale, removed) in [
                 (Ok(json!({"state": "finished", "reason": "holder_lost"})), false, true),
                 (error("not_found"), false, false),
@@ -9220,7 +9220,7 @@ export default class Suspended extends View {
 
     /// A mod posts and withdraws its own notifications; the same tag replaces.
     /// A click comes back to the mod that posted it, also one from before the
-    /// mod loaded (a click that started Herdr), and never to another mod.
+    /// mod loaded (a click that started Apollo), and never to another mod.
     #[gpui::test]
     fn system_notifications(cx: &mut gpui::TestAppContext) {
         use gpui::SystemNotificationResponse;
@@ -9231,7 +9231,7 @@ export default class Suspended extends View {
         let click = |tag: &str| SystemNotificationResponse { tag: tag.to_owned().into(), action_id: None };
         let main_js = r#"
 import { View, div } from "gpui-kit";
-import { systemNotify, withdrawSystemNotification, nextSystemNotificationClick, props, shared, setShared } from "herdr";
+import { systemNotify, withdrawSystemNotification, nextSystemNotificationClick, props, shared, setShared } from "apollo";
 export default class extends View {
   init(_props, cx) {
     if (!props()?.listens) return;
@@ -9253,9 +9253,9 @@ export default class extends View {
             cx.set_app_identity(crate::brand::BUNDLE_ID, crate::brand::NAME);
             super::follow_notification_clicks(cx);
         });
-        // Clicked in Notification Center while Herdr wasn't running.
-        cx.simulate_system_notification_response(click("herdr-mod/notes/t0"));
-        cx.simulate_system_notification_response(click("herdr-mod/other/x"));
+        // Clicked in Notification Center while Apollo wasn't running.
+        cx.simulate_system_notification_response(click("apollo-mod/notes/t0"));
+        cx.simulate_system_notification_response(click("apollo-mod/other/x"));
         let (view, cx) = open_window(cx, "notes", main_js, json!({ "id": "notes", "type": "block", "content": { "mod": "notes" } }));
         cx.run_until_parked();
         let clicks = || crate::mods::shared("clicks").unwrap_or(json!([]));
@@ -9267,17 +9267,17 @@ export default class extends View {
         assert_eq!(clicks(), json!(["t0"]), "only the listening copy takes the held click");
 
         let delivered: Vec<(String, String, String)> = cx.delivered_system_notifications().iter().map(|n| (n.tag.to_string(), n.title.to_string(), n.body.to_string())).collect();
-        assert_eq!(delivered, [("herdr-mod/notes/t1".to_owned(), "Claude needs you".to_owned(), "approve Bash: make".to_owned())], "the same tag replaces, a withdrawn one goes");
-        assert!(cx.dismissed_system_notifications().iter().any(|t| t.as_ref() == "herdr-mod/notes/t2"));
+        assert_eq!(delivered, [("apollo-mod/notes/t1".to_owned(), "Claude needs you".to_owned(), "approve Bash: make".to_owned())], "the same tag replaces, a withdrawn one goes");
+        assert!(cx.dismissed_system_notifications().iter().any(|t| t.as_ref() == "apollo-mod/notes/t2"));
 
-        cx.simulate_system_notification_response(click("herdr-mod/notes/t1"));
+        cx.simulate_system_notification_response(click("apollo-mod/notes/t1"));
         cx.run_until_parked();
         assert_eq!(clicks(), json!(["t0", "t1"]));
 
         // Settings' test button posts with its own tag; a click on it reaches no mod.
         cx.update(|window, cx| view.update(cx, |this, cx| this.run("app.test_notification", serde_json::Value::Null, window, cx)));
-        assert_eq!(cx.shown_system_notifications().last().map(|n| n.tag.to_string()), Some("herdr-test".into()));
-        cx.simulate_system_notification_response(click("herdr-test"));
+        assert_eq!(cx.shown_system_notifications().last().map(|n| n.tag.to_string()), Some("apollo-test".into()));
+        cx.simulate_system_notification_response(click("apollo-test"));
         cx.run_until_parked();
         assert_eq!(clicks(), json!(["t0", "t1"]));
 
@@ -9509,7 +9509,7 @@ export default class extends View {
         }
         let (view, cx) = open_window(cx, "order", r#"
             import { View, div } from "gpui-kit";
-            import { setAgentOrder } from "herdr";
+            import { setAgentOrder } from "apollo";
             export default class Order extends View {
                 render() {
                     setAgentOrder(["t2", "t1"]);
@@ -9738,7 +9738,7 @@ export default class extends View {
         let (send, requests) = std::sync::mpsc::channel();
         let mut channel = 0;
         let mut addresses = ["t1", "t2"].into_iter();
-        let mut core = crate::hc::with_test_rpc(move |request| {
+        let mut core = crate::apc::with_test_rpc(move |request| {
             Some(Ok(match request["method"].as_str() {
                 Some("terminal.run") => json!({"address":addresses.next().unwrap()}),
                 Some("terminal.attach") => {
@@ -9778,7 +9778,7 @@ export default class extends View {
         // The same sync restores an old pane and creates an unpainted tab.
         view.update_in(cx, |this, window, cx| {
             this.terms.remove(&pane);
-            this.live.insert("t1".into(), json!({"labels":{"herdr.launch":pane},"cols":85,"rows":25}));
+            this.live.insert("t1".into(), json!({"labels":{"apollo.launch":pane},"cols":85,"rows":25}));
             let mut launch = this.prepare_tab(None, "two", None, None, None, false, window).unwrap();
             launch.size = Some((93, 27));
             this.start_launch(launch, "tab.new", None, window, cx);
@@ -9807,7 +9807,7 @@ export default class extends View {
         if !running_alone("retried_launch_env") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
         let (send, requests) = std::sync::mpsc::channel();
-        let core = crate::hc::with_test_rpc(move |request| {
+        let core = crate::apc::with_test_rpc(move |request| {
             let method = request["method"].as_str().unwrap().to_owned();
             if !matches!(method.as_str(), "machine.exec" | "terminal.run") { return Some(Ok(json!({}))); }
             send.send((method.clone(), request["params"].clone())).unwrap();
@@ -9845,7 +9845,7 @@ export default class extends View {
         if !running_alone("sent_text") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
         let (send, requests) = std::sync::mpsc::channel();
-        let core = crate::hc::with_test_rpc(move |request| {
+        let core = crate::apc::with_test_rpc(move |request| {
             if request["method"] != "terminal.send" { return Some(Ok(json!({}))); }
             send.send(request["params"].clone()).unwrap();
             Some(if request["params"]["terminal"] == "t1" { Ok(json!({})) } else { Err(json!({"message":"no terminal t2","data":{"kind":"unknown_terminal"}})) })
@@ -9873,7 +9873,7 @@ export default class extends View {
         use serde_json::json;
         if !running_alone("delayed_terminal_launch") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
-        let core = crate::hc::with_test_rpc(|request| {
+        let core = crate::apc::with_test_rpc(|request| {
             if request["method"] != "terminal.run" { return Some(Ok(json!({}))); }
             match request.pointer("/params/argv/0").and_then(serde_json::Value::as_str) {
                 Some("split") => Some(Ok(json!({"address":"t-split"}))),
@@ -9897,7 +9897,7 @@ export default class extends View {
             let result = launch(this, "pane.split", json!({"direction":"right","argv":["split"]}), window, cx);
             let pending = this.pending_launches.iter().next().unwrap();
             this.live.insert("t-split".into(), json!({
-                "state":"live", "labels":{"herdr.space":"s1","herdr.tab":"a","herdr.launch":pending}
+                "state":"live", "labels":{"apollo.space":"s1","apollo.tab":"a","apollo.launch":pending}
             }));
             this.reconcile(window, cx);
             assert!(!this.checking_adoptions.contains(""), "the new terminal is owned by its pending launch");
@@ -9973,13 +9973,13 @@ export default class extends View {
         if !running_alone("machine_commands") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
         let (send, requests) = std::sync::mpsc::channel();
-        let core = crate::hc::with_test_rpc(move |request| {
+        let core = crate::apc::with_test_rpc(move |request| {
             let method = request["method"].as_str().unwrap().to_owned();
             if !method.starts_with("machine.") { return Some(Ok(json!({}))); }
             send.send((method.clone(), request["params"].clone())).unwrap();
             Some(match method.as_str() {
                 "machine.list" => Ok(json!({"machines":[{"name":"devbox","target":"sam@devbox","via":false,"session":null}]})),
-                "machine.add" if request["params"]["target"] == "new" => Err(json!({"message":"hc is not installed on new","data":{"kind":"hc_missing"}})),
+                "machine.add" if request["params"]["target"] == "new" => Err(json!({"message":"apc is not installed on new","data":{"kind":"apc_missing"}})),
                 _ => Ok(json!({"name":"devbox","state":"connected"})),
             })
         });
@@ -9999,7 +9999,7 @@ export default class extends View {
         });
         assert!(run(cx, "machine.disconnect", json!({}))["error"].as_str().unwrap().contains("devbox, lab"));
 
-        // Upper case is kept here: herdr-core only takes small letters.
+        // Upper case is kept here: apollo-core only takes small letters.
         assert_eq!(run(cx, "machine.rename", json!({"machine":"devbox","name":"DevBox"})), json!({"ok":true}));
         assert_eq!((super::machines::label("devbox"), asked().len()), ("DevBox".into(), 0));
         run(cx, "machine.rename", json!({"machine":"lab","name":" Big  Lab "}));
@@ -10015,7 +10015,7 @@ export default class extends View {
             view.update_in(cx, |this, window, cx| { this.documents_updated(listed(names), Vec::new(), window, cx); });
             assert_eq!(off(), ["devbox"]);
         }
-        // Disconnected, its name is still taken, also for one herdr-core knows.
+        // Disconnected, its name is still taken, also for one apollo-core knows.
         assert!(run(cx, "machine.rename", json!({"machine":"lab","name":"DevBox"}))["error"].as_str().unwrap().contains("already"));
         assert!(run(cx, "machine.rename", json!({"machine":"devbox","name":"Bad/Host"}))["error"].as_str().unwrap().contains("32"));
         // Its colors and what was open there go along with a new name, and back.
@@ -10290,7 +10290,7 @@ export default class extends View {
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"center","type":"block","content":{"tab":"active"}}));
         let (send, requests) = std::sync::mpsc::channel();
         let mut tabs = 1;
-        let core = crate::hc::with_test_rpc(move |request| {
+        let core = crate::apc::with_test_rpc(move |request| {
             let params = request["params"].clone();
             let argv: Vec<_> = params["argv"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
             send.send((request["method"].as_str().unwrap().to_owned(), params)).unwrap();
@@ -10505,12 +10505,12 @@ export default class extends View {
         let running = |cx: &mut gpui::VisualTestContext| roots.iter().filter(|r| r.read_with(cx, |r, _| r.toast_clock_running())).count();
         assert_eq!(running(cx), 0, "no toasts, no clock");
         let root = roots[0].clone();
-        cx.update(|window, cx| root.update(cx, |r, cx| r.push_toast(herdr_shell::ToastRequest::new("Saved"), window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.push_toast(apollo_shell::ToastRequest::new("Saved"), window, cx)));
         assert_eq!(running(cx), 1, "a toast starts its root's clock, and only its");
-        cx.executor().advance_clock(herdr_shell::ToastRequest::DEFAULT_TIMEOUT / 2);
+        cx.executor().advance_clock(apollo_shell::ToastRequest::DEFAULT_TIMEOUT / 2);
         cx.run_until_parked();
         assert_eq!((running(cx), root.read_with(cx, |r, _| r.toast_count())), (1, 1), "still up, still ticking");
-        cx.executor().advance_clock(herdr_shell::ToastRequest::DEFAULT_TIMEOUT * 2);
+        cx.executor().advance_clock(apollo_shell::ToastRequest::DEFAULT_TIMEOUT * 2);
         cx.run_until_parked();
         assert_eq!(root.read_with(cx, |r, _| r.toast_count()), 0, "the toast timed out and left");
         assert_eq!(running(cx), 0, "and the clock stopped with it");
@@ -10529,7 +10529,7 @@ export default class extends View {
         }
         let probe = r#"import { View, div } from "gpui-kit";
 import { Input, InputState } from "gpui-base";
-import { nextCommand, setShared } from "herdr";
+import { nextCommand, setShared } from "apollo";
 
 export default class Probe extends View {
   init(_, cx) {
@@ -10606,7 +10606,7 @@ export default class Probe extends View {
         }
         let probe = r#"
 import { View, div } from "gpui-kit";
-import { panes, props, setShared } from "herdr";
+import { panes, props, setShared } from "apollo";
 export default class Probe extends View {
   render() {
     setShared("probe.color", panes().find(p => p.pane === props().pane).program_background);
@@ -10726,7 +10726,7 @@ export default class Probe extends View {
             return;
         }
         let probe = r#"import { View, div } from "gpui-kit";
-import { window, shared, setShared } from "herdr";
+import { window, shared, setShared } from "apollo";
 
 export default class Probe extends View {
   render() {
@@ -10772,7 +10772,7 @@ export default class Probe extends View {
             return;
         }
         let probe = r#"import { View, div } from "gpui-kit";
-import { window, setShared } from "herdr";
+import { window, setShared } from "apollo";
 
 export default class Probe extends View {
   init(_props, cx) {
@@ -10813,7 +10813,7 @@ export default class Probe extends View {
             return;
         }
         let probe = r#"import { View, div } from "gpui-kit";
-import { focused, setShared } from "herdr";
+import { focused, setShared } from "apollo";
 export default class Probe extends View {
   render() {
     const value = focused();
@@ -10876,7 +10876,7 @@ export default class Probe extends View {
             return;
         }
         let probe = r#"import { View, div } from "gpui-kit";
-import { nextCommand, setShared, terminalRows } from "herdr";
+import { nextCommand, setShared, terminalRows } from "apollo";
 
 export default class Probe extends View {
   init(_, cx) {
@@ -11007,7 +11007,7 @@ export default class Probe extends View {
             return;
         }
         let probe = r#"import { View, div } from "gpui-kit";
-import { setWindowTitle, shared } from "herdr";
+import { setWindowTitle, shared } from "apollo";
 
 export default class Probe extends View {
   render() {
@@ -11335,7 +11335,7 @@ export default class Probe extends View {
             return;
         }
         let forward = r#"import { View, div } from "gpui-kit";
-import { props, closeOverlay, shared, setShared } from "herdr";
+import { props, closeOverlay, shared, setShared } from "apollo";
 
 export default class SystemToast extends View {
   render() {
@@ -11358,7 +11358,7 @@ export default class SystemToast extends View {
                 (id.clone(), this.copies[&format!("overlay:{id}")].inst.name.clone())
             })
         };
-        // Herdr's own notes ("Your edits are in …") may show up too.
+        // Apollo's own notes ("Your edits are in …") may show up too.
         let shown = |id: &str, cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
             view.update(cx, |this, _| this.overlays.iter().any(|o| o.id == id))
@@ -11388,7 +11388,7 @@ export default class SystemToast extends View {
             return;
         }
         let fixture = r#"import { View, div } from "gpui-kit";
-import { closeOverlay, props } from "herdr";
+import { closeOverlay, props } from "apollo";
 export default class Fixture extends View {
   render() {
     return div().id("fixture").size_full().on_click(() => closeOverlay(props().overlay));
@@ -12001,7 +12001,7 @@ export default class Probe extends View { render() { return div().child("probe")
 
     #[test]
     fn a_finished_terminal_is_not_put_back_in_its_tab() {
-        let record = |state: &str| serde_json::json!({ "state": state, "labels": { "herdr.space": "sp1", "herdr.tab": "tb1" } });
+        let record = |state: &str| serde_json::json!({ "state": state, "labels": { "apollo.space": "sp1", "apollo.tab": "tb1" } });
         assert!(super::adoptable(&record("live"), "sp1", Some("tb1"), None));
         assert!(!super::adoptable(&record("finished"), "sp1", Some("tb1"), None));
         assert!(!super::adoptable(&record("live"), "sp2", Some("tb1"), None));

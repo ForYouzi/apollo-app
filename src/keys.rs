@@ -1,4 +1,4 @@
-//! ~/.config/herdr-app/keys.json: string or object actions, reloaded live.
+//! ~/.config/apollo-app/keys.json: string or object actions, reloaded live.
 //!
 //! ```json
 //! {
@@ -18,14 +18,14 @@
 
 use gpui::{App, KeyBinding, KeyBindingContextPredicate, NoAction};
 use std::rc::Rc;
-use herdr_shell::action::ShellAction;
+use apollo_shell::action::ShellAction;
 use std::collections::BTreeMap;
 
 /// The reserved shortcut that restores the default layout and keys.
 pub const ESCAPE_HATCH: &str = "ctrl-alt-shift-escape";
 
 /// The shipped keys: prefix-free; plain ctrl+letter always stays with the
-/// program. Herdr uses ctrl+shift (defaults/keys.json), or cmd on macOS
+/// program. Apollo uses ctrl+shift (defaults/keys.json), or cmd on macOS
 /// (defaults/keys.macos.json, with Mac terminal editing keys).
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULTS: &str = include_str!("../defaults/keys.json");
@@ -166,7 +166,7 @@ pub fn path() -> std::path::PathBuf {
 fn tab(section: &str) -> Result<KeyBindingContextPredicate, String> {
     use KeyBindingContextPredicate::{Equal, Identifier};
     match section {
-        "global" => Ok(Identifier("Herdr".into())),
+        "global" => Ok(Identifier("Apollo".into())),
         "terminal" => Ok(Identifier("Terminal".into())),
         s => match (s.strip_prefix("mod:"), s.strip_prefix("layout:")) {
             (Some(p), _) if !p.is_empty() => Ok(Equal("mod".into(), p.to_owned().into())),
@@ -238,7 +238,7 @@ fn load_text(path: &std::path::Path, defaults: &str, originals: &[&str]) -> Resu
 
 pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
     let sections: Sections = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let fields = Some(Rc::new(KeyBindingContextPredicate::parse("Herdr && !Terminal").unwrap()));
+    let fields = Some(Rc::new(KeyBindingContextPredicate::parse("Apollo && !Terminal").unwrap()));
     let mut aliases = Vec::new();
     let mut out = Vec::new();
     let mut problems = Vec::new();
@@ -304,7 +304,7 @@ pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
             let mut bind = |action| target.push(load(action, context.clone()).expect("same validated keystrokes"));
             match string.as_deref() {
                 Some("terminal.copy") => {
-                    bind(Box::new(herdr_shell::root::Copy));
+                    bind(Box::new(apollo_shell::root::Copy));
                     bind(Box::new(gpui_base::input::Copy));
                 }
                 Some("terminal.paste") => bind(Box::new(gpui_base::input::Paste)),
@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn only_byte_identical_shipped_keys_are_upgraded() {
-        let dir = std::env::temp_dir().join(format!("herdr-keys-migration-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("apollo-keys-migration-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("keys.json");
         for (defaults, originals) in [
@@ -511,7 +511,7 @@ mod tests {
             "hello:world", "", "3", "-1", "true", "null", "[]", "[broken", r#""name""#] {
             let action = format!("space.new:{value}");
             let bindings = cx.read(|cx| super::parse(&json!({"global":{"f6":action}}).to_string(), cx)).unwrap();
-            let bound = bindings[0].action().as_any().downcast_ref::<herdr_shell::action::ShellAction>().unwrap();
+            let bound = bindings[0].action().as_any().downcast_ref::<apollo_shell::action::ShellAction>().unwrap();
             assert_eq!(bound.id(), action);
             let (name, payload) = bound.id().split_once(':').unwrap();
             assert_eq!(crate::commands::shorthand(crate::commands::find(name).unwrap(), payload), json!({"name":value}));

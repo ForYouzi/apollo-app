@@ -10,11 +10,11 @@ fn main() { look::main() }
 #[cfg(target_os = "macos")]
 mod look {
     use gpui::{prelude::*, *};
-    use herdr_shell::{HostModule, HostObject, HostValue, ShellRuntime, policy::Policy};
+    use apollo_shell::{HostModule, HostObject, HostValue, ShellRuntime, policy::Policy};
     use serde_json::{Value, json};
     use std::{cell::RefCell, collections::BTreeMap, path::{Path, PathBuf}, process::Command, rc::Rc, sync::Arc, time::{Duration, Instant}};
 
-    struct Rooted(Entity<herdr_shell::ShellRoot>, bool);
+    struct Rooted(Entity<apollo_shell::ShellRoot>, bool);
     impl Render for Rooted {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement { div().size_full().bg(rgb(if self.1 { 0xffffff } else { 0x141617 })).child(self.0.clone()) }
     }
@@ -55,7 +55,7 @@ mod look {
     pub struct Host { commands: async_channel::Sender<String>, opened: Rc<RefCell<Vec<Value>>>, props: Rc<RefCell<Value>>, on: Rc<RefCell<bool>>, shared: Shared, runs: Rc<RefCell<Vec<Value>>>, pasted: Rc<RefCell<Vec<String>>>, edited: async_channel::Sender<()>, cwd: Rc<RefCell<String>> }
 
     /// The host functions the panel uses, answered by the real git and files of `repo`.
-    fn herdr(repo: &Path, light: bool, props: Value) -> (HostModule, Host) {
+    fn apollo(repo: &Path, light: bool, props: Value) -> (HostModule, Host) {
         let (edited, edits) = async_channel::unbounded::<()>();
         let (commands, told) = async_channel::unbounded::<String>();
         let host = Host { commands, opened: Rc::default(), props: Rc::new(RefCell::new(props)), on: Rc::new(RefCell::new(true)), shared: Shared::default(), runs: Rc::default(), pasted: Rc::default(), edited, cwd: Rc::default() };
@@ -69,7 +69,7 @@ mod look {
             ("agents", json!([agent])),
             ("terminals", json!([{"address":"t1","cwd":folder}])), ("terminalRows", json!({"total":1,"rows":[]})),
         ];
-        let mut module = HostModule::new("herdr");
+        let mut module = HostModule::new("apollo");
         for (name, value) in values { module = module.function(name, move |_| Ok(to_host(&value))); }
         let (props, on, opened) = (host.props.clone(), host.on.clone(), host.opened.clone());
         // The page over the terminals, as in layouts/main.json.
@@ -104,7 +104,7 @@ mod look {
             .async_function("readTextFile", |a| Ok(std::future::ready(Ok(std::fs::read_to_string(a.string(0)?).map(HostValue::from).unwrap_or(HostValue::Null)))))
             .async_function("highlightCode", |a| {
                 let texts = a.value(1)?.as_array().unwrap().iter().map(|text| {
-                    HostValue::Array(herdr_shell::highlight(a.string(0).unwrap(), text.as_str().unwrap()).into_iter().map(|(s, e, name)| to_host(&json!([s, e, name]))).collect())
+                    HostValue::Array(apollo_shell::highlight(a.string(0).unwrap(), text.as_str().unwrap()).into_iter().map(|(s, e, name)| to_host(&json!([s, e, name]))).collect())
                 }).collect();
                 Ok(std::future::ready(Ok(HostValue::Array(texts))))
             });
@@ -143,15 +143,15 @@ mod look {
         repo
     }
 
-    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host, runtime: Rc<ShellRuntime>, root: Entity<herdr_shell::ShellRoot>, menu: Vec<String>, menu_id: f64 }
+    struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host, runtime: Rc<ShellRuntime>, root: Entity<apollo_shell::ShellRoot>, menu: Vec<String>, menu_id: f64 }
     impl Panel {
         fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
             let mods = repo.parent().unwrap().join("app");
-            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_platform(true).text_system(), Arc::new(herdr_shell::AppAssets::new(mods.clone())), || {
+            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_platform(true).text_system(), Arc::new(apollo_shell::AppAssets::new(mods.clone())), || {
                 // Only pictures need the GPU, which Intel build machines lack.
                 if std::env::var_os("CHANGES_LOOK").is_some() { gpui_platform::current_headless_renderer() } else { Ok(None) }
             });
-            cx.update(herdr_shell::init);
+            cx.update(apollo_shell::init);
             // As the app does (`mods::apply_theme`), for what the panel does not color itself.
             cx.update(|cx| {
                 let colors = theme(light);
@@ -163,8 +163,8 @@ mod look {
                 (tokens.border, tokens.selection, tokens.muted) = (color("border"), color("selection"), color("raised"));
             });
             cx.update(|cx| cx.text_system().add_fonts(["Geist.ttf", "JetBrainsMono-Variable.ttf"].map(|name| std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts").join(name)).unwrap().into()).to_vec())).unwrap();
-            let (module, host) = herdr(repo, light, props);
-            herdr_shell::policy::set_default(Policy::new().with_capabilities(herdr_shell::Capabilities::new().clipboard_write(true)).with_host_module(module).unwrap());
+            let (module, host) = apollo(repo, light, props);
+            apollo_shell::policy::set_default(Policy::new().with_capabilities(apollo_shell::Capabilities::new().clipboard_write(true)).with_host_module(module).unwrap());
             let runtime = ShellRuntime::new_isolated().unwrap();
             let mut shown = None;
             let window = cx.open_window(size(px(width), px(height)), |window, cx| {
@@ -265,7 +265,7 @@ mod look {
         }
         fn tree(&mut self) -> String {
             let root = self.root.clone();
-            self.cx.update(|cx| { let view: Entity<herdr_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap(); view.read(cx).snapshot().unwrap().debug_tree() })
+            self.cx.update(|cx| { let view: Entity<apollo_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap(); view.read(cx).snapshot().unwrap().debug_tree() })
         }
         /// The left/right bar has its place under the code.
         fn has_bar(&mut self) -> bool { self.tree().contains(".pb[Number(14.0)]") }

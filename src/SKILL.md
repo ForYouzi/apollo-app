@@ -1,33 +1,32 @@
-# herdr-app: drive the person's window
+# apollo-app: drive the person's window
 
-Apollo shows spaces, tabs and panes. herdr-core (`hc`) runs their terminals
-and keeps them alive when the window closes. Use `herdr-app` only to change
+Apollo shows spaces, tabs and panes. apollo-core (`apc`) runs their terminals
+and keeps them alive when the window closes. Use `apollo-app` only to change
 what the person sees. For starting, reading, messaging, waiting on or cleaning
-up agents and programs, read `hc --skill` and use hc.
-Your terminal address is `$HC_TERMINAL_ID`; it is not a pane ID.
-On Windows the command is `apollo-app`: read `herdr-app` below as `apollo-app`.
+up agents and programs, read `apc --skill` and use apc.
+Your terminal address is `$APC_TERMINAL_ID`; it is not a pane ID.
 
 ## Inspect before acting
 
 ```sh
-herdr-app ls          # spaces > tabs > terminals, including pane IDs
-herdr-app status      # current layout, focus, overlays, zoom and file/mod errors
-herdr-app commands    # available commands, arguments and descriptions
+apollo-app ls          # spaces > tabs > terminals, including pane IDs
+apollo-app status      # current layout, focus, overlays, zoom and file/mod errors
+apollo-app commands    # available commands, arguments and descriptions
 ```
 
 `ls` and `status` talk to the running window, not a new app. `commands`
 prints the built-in command list even without an open window. Do not launch bare
-`herdr-app` to inspect it: that opens or raises the window. Do not stop,
+`apollo-app` to inspect it: that opens or raises the window. Do not stop,
 signal or restart the person's app or core. A window closing does not kill
 its terminals.
 
-`app.check_updates` checks for newer Apollo and herdr-core releases on demand.
+`app.check_updates` checks for newer Apollo and apollo-core releases on demand.
 In release builds, `updates` modes `"auto"` and `"notify"` both check hourly
-and only notify; `"off"` still allows manual checks. `HERDR_APP_NO_UPDATE=1`
+and only notify; `"off"` still allows manual checks. `APOLLO_APP_NO_UPDATE=1`
 disables in-app checks and updates. Only a successful check reports Up to date;
 on failure, check the connection and retry. `app.download_update` and `app.update`
 only open Apollo's GitHub Releases page. Apollo never downloads or installs
-itself. `app.update_core` updates herdr-core separately, keeping terminals running.
+itself. `app.update_core` updates apollo-core separately, keeping terminals running.
 Package-managed cores are checked but updated through their package manager.
 Dismiss a core update error with its × or `overlay.close {id:"core-update-error"}`;
 it stays dismissed until the error changes or the update recovers.
@@ -41,7 +40,7 @@ To start one the person will look at later without moving them there, pass
 `--focus false`:
 
 ```sh
-herdr-app do space.new --name eng-123 --folder ~/code/app/eng-123 --argv '["claude"]' --task "Implement ENG-123" --focus false
+apollo-app do space.new --name eng-123 --folder ~/code/app/eng-123 --argv '["claude"]' --task "Implement ENG-123" --focus false
 ```
 
 Pick an explicit, useful name for every new space and tab; don't rely on
@@ -51,11 +50,11 @@ Tabs opened from the + agent menu are unnamed. `ls` lists their position
 even when the tab bar shows the program or its session title.
 
 ```sh
-herdr-app do space.new --name api --folder /path/to/api
-herdr-app do tab.new --name "fix login" --argv '["claude"]' --task "Look at the login bug"
-herdr-app do pane.split --direction right --pane p12
-herdr-app do agent.focus --terminal t7
-herdr-app do agent.select --index 3
+apollo-app do space.new --name api --folder /path/to/api
+apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "Look at the login bug"
+apollo-app do pane.split --direction right --pane p12
+apollo-app do agent.focus --terminal t7
+apollo-app do agent.select --index 3
 ```
 
 `agent.select` uses the same navigation order as `agent.next` (1 = first).
@@ -64,7 +63,7 @@ In `keys.json`, `agent.select:3` selects the third agent in that order.
 For a remote space:
 
 ```sh
-herdr-app do space.new --name "remote api" --machine vps --folder /srv/api
+apollo-app do space.new --name "remote api" --machine vps --folder /srv/api
 ```
 
 The folder is on that machine; tabs and splits in the space stay there.
@@ -78,8 +77,8 @@ including when `--argv` supplies a program. Without `--folder`, it follows the
 focused terminal's folder. If an inherited local folder was deleted, new spaces,
 tabs and splits retry in that machine's home. An explicit invalid folder
 still fails.
-`hc machine ls` lists machines. Use `hc run --on vps ...`, `hc exec --on vps ...`
-and `hc file ... --on vps ...` for remote work, not your local file tools.
+`apc machine ls` lists machines. Use `apc run --on vps ...`, `apc exec --on vps ...`
+and `apc file ... --on vps ...` for remote work, not your local file tools.
 
 `do` accepts `--key value` arguments (JSON for arrays/objects) or one JSON
 object. Unknown argument names fail and list valid names. Target IDs (`id`,
@@ -88,7 +87,7 @@ the current-target default can apply. Null keeps its omitted-argument meaning.
 Use `commands` to confirm the command's exact shape:
 
 ```sh
-herdr-app do pane.split '{"direction":"right","pane":"p12"}'
+apollo-app do pane.split '{"direction":"right","pane":"p12"}'
 ```
 
 `app.settings {section?}` opens or raises the movable Settings window. With a
@@ -100,7 +99,7 @@ the focused one) and its neighbor in a direction, or `target`, another pane of
 the same tab. Give `direction` or `target`, not both. Focus stays with the same pane:
 
 ```sh
-herdr-app do pane.swap '{"pane":"p12","target":"p14"}'
+apollo-app do pane.swap '{"pane":"p12","target":"p14"}'
 ```
 
 `terminal.send_key {keys, terminal?}` sends one key such as `ctrl-b` in keys.json
@@ -145,7 +144,7 @@ the exit code and last output lines.
 On Windows, Settings → Machines can run "This computer" inside a WSL
 distribution. The person can choose Restart to apply a selection; until then
 the current environment stays active. If the selected distribution lacks
-herdr-core, Setup offers to install it there. Apollo keeps WSL running after
+apollo-core, Setup offers to install it there. Apollo keeps WSL running after
 closing the window. Switching environments lets the old distro stop.
 Local folders, shells, and commands use that distribution, while the app home
 stays on Windows.
@@ -153,28 +152,28 @@ stays on Windows.
 `app.restart` saves layout documents and relaunches Apollo without installing
 an update. Terminals keep running. Leave the restart to the person.
 
-A terminal started with hc opts into the window with `herdr.space=<id>`.
-`herdr.tab=<id>` chooses its tab; without it, Apollo creates a tab in that space.
+A terminal started with apc opts into the window with `apollo.space=<id>`.
+`apollo.tab=<id>` chooses its tab; without it, Apollo creates a tab in that space.
 Workers without a label or a pane stay hidden. Do not add labels just to run a
 background worker. Use app commands when the user wants to see a new tab or
-split, hc for orchestration that need not change the screen.
+split, apc for orchestration that need not change the screen.
 
 Closing a pane, tab or space ends the terminals in it. Core ends their dependent
 children and keeps children started with `--outlive-parent` running. On cores
 older than 0.1.13, Apollo also ends hidden children when closing. `terminal.kill`
 always follows the sub-agent tree. Both walks stop at children with a pane or a
-`herdr.space` label. Core still applies parent-lifetime rules to every exit.
+`apollo.space` label. Core still applies parent-lifetime rules to every exit.
 
 ## Customize layouts, keys, or mods
 
-First read `~/.config/herdr-app/AGENTS.md` (or `$HERDR_APP_HOME/AGENTS.md` if
+First read `~/.config/apollo-app/AGENTS.md` (or `$APOLLO_APP_HOME/AGENTS.md` if
 set). It is the installed guide to settings, layouts, commands and mods.
 Read the generated `.d.ts` files beside it for full API details; do not edit
 those files or the generated guide. The app rewrites them on start.
 
 - Settings > Alerts chooses In-app or System delivery for app and agent
   notifications (`notifications` in settings.json). Use
-  `herdr-app do app.test_notification` to send a test system notification.
+  `apollo-app do app.test_notification` to send a test system notification.
 - `terminal_line_height` (default 1, 0.8..2) adjusts terminal rows;
   `terminal_cell_width` (default 1, 0.8..2) adjusts terminal columns;
   `terminal_scroll_speed` (default 1, 0.1..5) adjusts wheel and trackpad
@@ -202,10 +201,10 @@ those files or the generated guide. The app rewrites them on start.
   that would reveal missing mods are unavailable in Settings. `layout()`
   returns the layout as written with saved clicks. Option sets affect
   the window only.
-- Home defaults to `~/.config/herdr-app`; `HERDR_APP_HOME` selects another.
+- Home defaults to `~/.config/apollo-app`; `APOLLO_APP_HOME` selects another.
 - `worktrees.directory` in settings.json sets the shipped New worktree destination,
   e.g. `{"worktrees":{"directory":"~/Developer/worktrees"}}`. Default:
-  `~/.herdr/worktrees`; checkouts use `<directory>/<repo>/<branch>` (slashes in
+  `~/.apollo/worktrees`; checkouts use `<directory>/<repo>/<branch>` (slashes in
   branches become dashes). Use an absolute path or `~` / `~/...`, resolved on the
   space's machine. Read on dialog open; existing checkouts stay put. No clones
   needed, and the app does not read the TUI's config.toml.
@@ -220,7 +219,7 @@ those files or the generated guide. The app rewrites them on start.
   is no longer shown. It resolves with `[]` and releases only that call.
 - Shipped mods belong to Apollo: duplicate with `mod.clone` before editing.
   Shipped layouts likewise use `layout.clone` for a personal copy.
-  Discover required arguments with `herdr-app commands`.
+  Discover required arguments with `apollo-app commands`.
 - `InputState`, `TextareaState` and `EditorState` use `focus()` to take the
   keyboard and `blur()` to hand it back to Apollo. `release()` frees the state.
 - Save to reload. A broken save keeps the old version running and reports
@@ -228,8 +227,8 @@ those files or the generated guide. The app rewrites them on start.
 - Make only the requested change. Don't touch unrelated mods or settings.
 - To pause streaming or polling while the window is hidden, check
   `window()?.visible` in the timer and stop when false (`window()` is null
-  during `herdr-app check`). Read it in `render` and restart when true. See
-  `herdr.d.ts` for platform differences.
+  during `apollo-app check`). Read it in `render` and restart when true. See
+  `apollo.d.ts` for platform differences.
 - Use theme colors. Do not retain a mod's `cx` across callbacks; each
   callback receives its own. Native animations, not redraw timers, keep
   the window cheap to run. Root `on_size_change((size, cx) => …)` reports
@@ -244,9 +243,9 @@ those files or the generated guide. The app rewrites them on start.
 After every mod change:
 
 ```sh
-herdr-app check ~/.config/herdr-app/mods/<name>
-herdr-app status
-herdr-app shot /tmp/mod.png   # then look at the picture
+apollo-app check ~/.config/apollo-app/mods/<name>
+apollo-app status
+apollo-app shot /tmp/mod.png   # then look at the picture
 ```
 
 `check` loads and renders the mod's view if it has one. It validates link rules.
@@ -254,23 +253,23 @@ For mods with link rules and standalone link mods, it checks the `handleLink`
 export in `link.js` without running the module.
 It exits nonzero with the exact error. Its shared state starts empty and stays
 in memory, leaving shared.json untouched. Its `init()` still runs: import
-`checking` from `"herdr"` and guard
+`checking` from `"apollo"` and guard
 process side effects with `if (checking()) return;`. It is true throughout a
-check and false in a live window; `exec`, `hc` and `writeTextFile` still run
+check and false in a live window; `exec`, `apc` and `writeTextFile` still run
 and warn during checks. Never call a mod done without a passing check.
 Then confirm it is shown correctly in the running window with `shot`; don't claim a visual
 check you haven't made.
 
-`herdr-app shot [file.png]` saves the window's current frame and prints its
-absolute path (default: `herdr-shot.png` in your current folder). It is the
+`apollo-app shot [file.png]` saves the window's current frame and prints its
+absolute path (default: `apollo-shot.png` in your current folder). It is the
 app's own rendering at full pixel size: terminals, images, overlays and
 floats included, even when the window is covered or minimized. No screen
 capture or permissions. It needs a running window that has drawn a frame;
-`HERDR_APP_HOME` selects the window, as for `status`.
+`APOLLO_APP_HOME` selects the window, as for `status`.
 
 ## Problems and safety
 
-If Apollo misbehaves, `herdr-app feedback "<what happened>"` drafts a report.
+If Apollo misbehaves, `apollo-app feedback "<what happened>"` drafts a report.
 The person reviews and sends it; it does not silently send feedback.
 
 Never experiment with pointer/key automation on the person's real display.

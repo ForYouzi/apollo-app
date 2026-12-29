@@ -1,4 +1,4 @@
-// What a person marked and wrote while reviewing. Pure: no herdr or gpui-kit imports.
+// What a person marked and wrote while reviewing. Pure: no apollo or gpui-kit imports.
 import { order } from "./diff.js";
 
 export const reviewKey = (on, root) => `changes.review ${JSON.stringify([on ?? null, root])}`;

@@ -35,7 +35,7 @@ pub(crate) struct FontInfo {
     pub is_bgr: bool,
 }
 
-/// HERDR: the gamma ratios and grayscale and subpixel contrast the text
+/// APOLLO: the gamma ratios and grayscale and subpixel contrast the text
 /// shaders get. A CPU rasterizer (software mode: a VM, Remote Desktop) uses
 /// glyph coverage as the alpha with no contrast boost or gamma correction,
 /// as SonicTerm does: DirectWrite's boost thickens dark text, and over a
@@ -82,7 +82,7 @@ pub(crate) struct DirectXRendererDevices {
     device_context1: Option<ID3D11DeviceContext1>,
     dxgi_device: Option<IDXGIDevice>,
     annotation: Option<ID3DUserDefinedAnnotation>,
-    /// HERDR: draw the cheaper way meant for a CPU rasterizer (WARP, Basic
+    /// APOLLO: draw the cheaper way meant for a CPU rasterizer (WARP, Basic
     /// Render Driver): grayscale text and a simplified shadow.
     software: bool,
 }
@@ -102,7 +102,7 @@ struct DirectXResources {
 struct DirectXRenderPipelines {
     shadow_pipeline: PipelineState<Shadow>,
     quad_pipeline: PipelineState<Quad>,
-    // HERDR: tiny shaders for translucent plain quads; they read `quad_pipeline`'s buffer.
+    // APOLLO: tiny shaders for translucent plain quads; they read `quad_pipeline`'s buffer.
     plain_quad_vertex: ID3D11VertexShader,
     plain_quad_fragment: ID3D11PixelShader,
     opaque_quad_pipeline: OpaqueQuadPipeline,
@@ -222,7 +222,7 @@ impl DirectXRenderer {
         })
     }
 
-    /// HERDR: whether this renderer draws the cheaper way meant for a CPU
+    /// APOLLO: whether this renderer draws the cheaper way meant for a CPU
     /// rasterizer (see `directx_devices::software_render`).
     pub(crate) fn software(&self) -> bool {
         self.devices
@@ -497,7 +497,7 @@ impl DirectXRenderer {
     /// goes through MetalRenderer; this is the Windows analogue). Draws into
     /// the existing render target, copies it into a `D3D11_USAGE_STAGING`
     /// texture, maps it, and converts BGRA to RGBA.
-    // HERDR: expose offscreen frame capture under render-to-image.
+    // APOLLO: expose offscreen frame capture under render-to-image.
     #[cfg(any(test, feature = "test-support", feature = "render-to-image"))]
     pub(crate) fn render_to_image(
         &mut self,
@@ -858,7 +858,7 @@ impl DirectXRenderer {
     pub(crate) fn gpu_specs(&self) -> Result<GpuSpecs> {
         let devices = self.devices.as_ref().context("devices missing")?;
         let desc = unsafe { devices.adapter.GetDesc1() }?;
-        // HERDR: what the renderer does, so `GPUI_SOFTWARE_RENDER` and a Basic
+        // APOLLO: what the renderer does, so `GPUI_SOFTWARE_RENDER` and a Basic
         // Render Driver without the software flag show here too.
         let is_software_emulated = devices.software;
         let device_name = String::from_utf16_lossy(&desc.Description)
@@ -1462,7 +1462,7 @@ fn create_swap_chain(
     Ok(swap_chain)
 }
 
-/// What a frame starts from. HERDR: software mode draws a blurred window
+/// What a frame starts from. APOLLO: software mode draws a blurred window
 /// opaque (see `software_background`) behind themes made transparent for the
 /// blur, mostly dark ones, so it starts from black rather than white there.
 fn clear_color(background_appearance: WindowBackgroundAppearance, software: bool) -> [f32; 4] {
@@ -1753,7 +1753,7 @@ fn update_buffer<T>(
 }
 
 #[inline]
-// HERDR: a solid background with no border and no rounded corner, which
+// APOLLO: a solid background with no border and no rounded corner, which
 // `quad_fragment` would fill with exactly its solid color.
 fn is_plain_quad(quad: &Quad) -> bool {
     // Every field by name: a new `Quad` field fails to build here, so whoever
@@ -1776,7 +1776,7 @@ fn is_plain_quad(quad: &Quad) -> bool {
         && [b.top, b.right, b.bottom, b.left] == [zero; 4]
 }
 
-// HERDR: draw a quad batch as runs of plain quads (plain shaders) and other
+// APOLLO: draw a quad batch as runs of plain quads (plain shaders) and other
 // quads (full shaders). Runs keep the batch's order and depth semantics.
 fn draw_quad_runs(
     pipelines: &DirectXRenderPipelines,
@@ -2266,7 +2266,7 @@ fn test_render_target(
     (target, view)
 }
 
-// HERDR: plain quads must look exactly like `quad_fragment` draws them, and
+// APOLLO: plain quads must look exactly like `quad_fragment` draws them, and
 // the plain pixel shader must stay tiny: WARP (no GPU) runs it on the CPU.
 #[cfg(test)]
 mod plain_quad_tests {
@@ -2506,7 +2506,7 @@ mod text_blend_tests {
     }
 }
 
-/// HERDR: what software mode (a CPU rasterizer) draws differently, checked
+/// APOLLO: what software mode (a CPU rasterizer) draws differently, checked
 /// on WARP, which every Windows machine has (CI runners have no GPU).
 #[cfg(test)]
 mod software_render_tests {

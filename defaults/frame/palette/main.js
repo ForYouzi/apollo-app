@@ -9,7 +9,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exists, readdir, readFile } from "fs/promises";
-import { agents, appHome, commands, focused, machineLabel, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "herdr";
+import { agents, appHome, commands, focused, machineLabel, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "apollo";
 
 // The list keeps one height while you move: rows and group titles have fixed
 // heights, and the window shows as many as fit in LIST_H.
@@ -41,7 +41,7 @@ const NAMED = [
   ["space.next", {}, "Space", "Next space", "workspace"],
   ["space.prev", {}, "Space", "Previous space", "workspace"],
   ["layout.switch", {}, "Layout", "Next layout", "look switch"],
-  ["layout.reset", {}, "Layout", "Reset layout", "new version default restore herdr's"],
+  ["layout.reset", {}, "Layout", "Reset layout", "new version default restore apollo's"],
   ["layout.clone", {}, "Layout", "Duplicate layout", "clone copy customize"],
   ["mod.clone", {}, "Layout", "Duplicate mod", "clone copy customize"],
   ["terminal.open", {}, "Terminal", "New terminal", "shell"],
@@ -211,7 +211,7 @@ function hereEntries() {
   const grouped = shared("agents.sort") === "grouped";
   add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
   if (own) {
-    const program = own.labels?.["herdr.right-click"] === "program";
+    const program = own.labels?.["apollo.right-click"] === "program";
     add("Pane", program ? "Use Apollo right-click menu" : "Send right-clicks to pane", "terminal.right_click", { terminal, to: program ? "menu" : "program" }, "mouse");
   }
   if (space?.machine) add("Space", "New space on this computer", "space.new", { machine: "" }, "workspace local");
@@ -222,7 +222,7 @@ function hereEntries() {
     else add("Machine", `Connect ${label}`, "machine.connect", { machine }, words);
     if (!off) add("Machine", `Disconnect ${label}`, "machine.disconnect", { machine }, words);
     add("Machine", `Rename ${label}`, "machine.rename", { machine }, `${words} name`);
-    if (!off) add("Machine", `Update herdr-core on ${label}`, "machine.update", { machine }, words);
+    if (!off) add("Machine", `Update apollo-core on ${label}`, "machine.update", { machine }, words);
     add("Machine", `Remove ${label}`, "machine.remove", { machine }, `${words} forget delete`);
   }
   return list;

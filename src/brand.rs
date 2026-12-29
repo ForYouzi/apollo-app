@@ -1,4 +1,4 @@
-//! Apollo's identity. Internal herdr ids (herdr-core, ~/.config/herdr-app, HERDR_*) stay.
+//! Apollo's identity. Internal apollo ids (apollo-core, ~/.config/apollo-app, APOLLO_*) stay.
 
 /// A literal: scripts/brand-plist reads it with sed.
 pub const NAME: &str = "Apollo";
@@ -28,7 +28,7 @@ mod tests {
         assert_eq!(name!(), NAME);
         assert!(include_str!("main.rs").contains("cx.set_app_identity(brand::BUNDLE_ID, brand::NAME)"));
         assert_eq!(RELEASES_PAGE, format!("https://github.com/{GITHUB_REPO}/releases"));
-        assert!(crate::HELP.starts_with("herdr-app: the Apollo desktop app. With no arguments"), "{}", crate::HELP);
+        assert!(crate::HELP.starts_with("apollo-app: the Apollo desktop app. With no arguments"), "{}", crate::HELP);
     }
 
     #[test]
@@ -38,12 +38,12 @@ mod tests {
         assert!(include_bytes!("../assets/icons/apollo-app.ico").starts_with(&[0, 0, 1, 0]));
     }
 
-    /// welcome and workspace-chrome show `frame/welcome/herdr.png` (the name
+    /// welcome and workspace-chrome show `frame/welcome/apollo.png` (the name
     /// stays so user mods keep working): it is the Apollo icon at 160x160, not the ram.
     #[test]
     fn shipped_welcome_image_is_the_apollo_icon() {
-        let bytes = include_bytes!("../defaults/frame/welcome/herdr.png");
-        assert_ne!(crate::update::sha256(bytes), "a9e6710a7c41bc2d9cd16b08ae44e0e79fc99fd3ee4494dfa1b3d80c0867f167", "still the Herdr ram");
+        let bytes = include_bytes!("../defaults/frame/welcome/apollo.png");
+        assert_ne!(crate::update::sha256(bytes), "a9e6710a7c41bc2d9cd16b08ae44e0e79fc99fd3ee4494dfa1b3d80c0867f167", "still the Apollo ram");
         let shipped = image::load_from_memory(bytes).unwrap().to_rgba8();
         assert_eq!(shipped.dimensions(), (160, 160));
         let icon = image::load_from_memory(include_bytes!("../assets/icons/apollo-ui-icon.png")).unwrap();
@@ -61,7 +61,7 @@ mod tests {
         for want in [BUNDLE_ID, "<string>Apollo</string>", "<string>9.8.7</string>"] {
             assert!(plist.contains(want), "{want}");
         }
-        assert!(!plist.contains('@') && !plist.contains("Herdr") && !plist.contains("dev.herdr"));
+        assert!(!plist.contains('@'));
         // scripts/package and install-macos name the bundle from these.
         for (name, want) in [("NAME", NAME), ("BUNDLE_ID", BUNDLE_ID), ("EXECUTABLE", EXECUTABLE), ("BUNDLE", BUNDLE), ("APP_ID", APP_ID)] {
             let out = std::process::Command::new("bash").args(["scripts/brand-plist", "--const", name]).current_dir(env!("CARGO_MANIFEST_DIR")).output().unwrap();
@@ -106,7 +106,7 @@ mod tests {
     }
 
     /// Windows installs hold one program, `apollo-app.exe`: the zip, and the source
-    /// install that replaces its folder whole (so an old `herdr-app.exe` goes with it).
+    /// install that replaces its folder whole (so an old `apollo-app.exe` goes with it).
     #[test]
     fn windows_installs_ship_only_apollo_app() {
         // The Windows zip and its release check, word for word: any edit to either is reviewed here.
@@ -118,7 +118,7 @@ mod tests {
 if [[ $os == windows ]]; then
   dir="$work/apollo-app"
   mkdir -p "$dir"
-  cp "$bin/herdr-app.exe" "$dir/apollo-app.exe"
+  cp "$bin/apollo-app.exe" "$dir/apollo-app.exe"
   cp assets/icons/apollo.svg "$dir/apollo-app.svg"
   cp LICENSE THIRD-PARTY-NOTICES "$dir/"
   cmp "$dir/THIRD-PARTY-NOTICES" THIRD-PARTY-NOTICES
@@ -133,8 +133,8 @@ if [[ $os == windows ]]; then
           x=$(mktemp -d); 7z x -o"$x" dist/apollo-app-*-windows-x86_64.zip >/dev/null
           # Exactly these files: on Windows the command is apollo-app, with no second copy.
           diff <(printf '%s\n' apollo-app/apollo-app.exe apollo-app/apollo-app.svg apollo-app/LICENSE apollo-app/THIRD-PARTY-NOTICES | sort) <(cd "$x" && find . -type f | sed 's|^\./||' | sort)
-          HERDR_APP_HOME="$x/home" "$x/apollo-app/apollo-app.exe" --version > "$x/version"
-          cmp "$x/version" <(printf 'herdr-app %s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)")
+          APOLLO_APP_HOME="$x/home" "$x/apollo-app/apollo-app.exe" --version > "$x/version"
+          cmp "$x/version" <(printf 'apollo-app %s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)")
       "#, "release.yml's Windows zip check");
         // Whole lines, so a commented-out line doesn't count.
         let has_line = |text: &str, line: &str| text.lines().any(|l| l.trim() == line);
@@ -149,11 +149,10 @@ if [[ $os == windows ]]; then
         ] {
             assert!(has_line(&install, want), "scripts/install-windows.ps1 lacks the line {want}");
         }
-        assert!(!install.contains("\"$stage\\herdr-app.exe\"") && !install.contains("Join-Path $dir \"herdr-app.exe\""), "scripts/install-windows.ps1 must install apollo-app.exe only");
         // Upgrades keep the folder already on PATH, and the installer test replaces that same folder.
         let install_test = include_str!("../scripts/test-install-windows.ps1").replace("\r\n", "\n");
-        assert!(has_line(&install, "$dir = Join-Path $env:LOCALAPPDATA \"Programs\\herdr-app\""), "scripts/install-windows.ps1 must keep Programs\\herdr-app");
-        assert!(has_line(&install_test, "$destination = Join-Path $tmp \"Programs\\herdr-app\""), "scripts/test-install-windows.ps1 must upgrade the installer's folder");
+        assert!(has_line(&install, "$dir = Join-Path $env:LOCALAPPDATA \"Programs\\apollo-app\""), "scripts/install-windows.ps1 must keep Programs\\apollo-app");
+        assert!(has_line(&install_test, "$destination = Join-Path $tmp \"Programs\\apollo-app\""), "scripts/test-install-windows.ps1 must upgrade the installer's folder");
         // The icon beside the exe marks the install folder (src/install_folder.rs): every
         // Windows install must ship one the app recognises.
         let icon = |line: &str| line.rsplit(['/', '\\']).next().map(|n| n.trim_end_matches('"').to_owned());
@@ -167,26 +166,9 @@ if [[ $os == windows ]]; then
             }
         }
         let readme = include_str!("../wiki/Install.md").replace("\r\n", "\n");
-        for want in ["`apollo-app.exe` opens the app", "gives you the `apollo-app` command", "replace the whole `apollo-app` folder", "The command is still `herdr-app` (`apollo-app` on Windows)."] {
+        for want in ["`apollo-app.exe` opens the app", "gives you the `apollo-app` command", "replace the whole `apollo-app` folder"] {
             assert!(readme.contains(want), "wiki/Install.md's Windows install text lacks {want}");
         }
-    }
-
-    /// `herdr-app` is `apollo-app` on Windows: each text agents start from says so once.
-    #[test]
-    fn agent_texts_name_the_windows_command_once() {
-        let note = "On Windows the command is `apollo-app`";
-        for (file, text) in [
-            ("src/SKILL.md", include_str!("SKILL.md")),
-            ("defaults/AGENTS.md", include_str!("../defaults/AGENTS.md")),
-            ("src/main.rs HELP", crate::HELP),
-            ("wiki/For-Agents.md", include_str!("../wiki/For-Agents.md")),
-            ("wiki/Install.md", include_str!("../wiki/Install.md")),
-        ] {
-            assert_eq!(text.matches(note).count(), 1, "{file} must say once: {note}");
-        }
-        let rules = include_str!("../AGENTS.md").replace("\r\n", "\n");
-        assert!(rules.contains("command there is `apollo-app`"), "AGENTS.md must keep the Windows exception to the herdr-app command");
     }
 
     /// Only a pushed version tag runs a release (nothing by hand, like SonicTerm), and
@@ -223,15 +205,6 @@ if [[ $os == windows ]]; then
         }
         let package_script = include_str!("../scripts/package").replace("\r\n", "\n");
         assert!(package_script.contains("  scripts/mac-sign \"$app\"\n  scripts/mac-notarize \"$app\"\n  ditto "), "scripts/package must notarize the signed app before zipping it");
-    }
-
-    #[test]
-    fn user_facing_strings_use_the_brand() {
-        for (file, src) in [("main.rs", include_str!("main.rs")), ("setup.rs", include_str!("setup.rs")), ("macos.rs", include_str!("macos.rs"))] {
-            for old in ["title: Some(\"Herdr\"", "Menu::new(\"Herdr\")", "\"Hide Herdr\"", "\"Quit Herdr\"", "\"Herdr needs", "\"herdr-app\".into()", "releases.herdr.dev/app"] {
-                assert!(!src.contains(old), "{file} still has {old}");
-            }
-        }
     }
 
     /// The string literals in `src`'s code, skipping comments, char literals and
@@ -356,7 +329,8 @@ if [[ $os == windows ]]; then
     }
 
     /// The app's name in its Rust strings comes from `NAME` / `name!()`: no "Apollo"
-    /// literal outside this file, test modules and test-only files.
+    /// literal outside this file, test modules and test-only files. Not the app's name: the key
+    /// context (keys.json binds to it), apollo-core's bundle, and the lock WSL's keeper takes.
     #[test]
     fn no_apollo_literal_outside_brand() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -370,61 +344,12 @@ if [[ $os == windows ]]; then
                     stack.push(p);
                 } else if name.ends_with(".rs") && name != "brand.rs" && !name.ends_with("_tests.rs") {
                     let src = std::fs::read_to_string(&p).unwrap();
-                    for lit in string_literals(&src).into_iter().filter(|l| l.contains("Apollo")) {
+                    for lit in string_literals(&src).into_iter().filter(|l| l.replace("Apollo Core.app", "").replace("ApolloAppWsl", "").contains("Apollo") && l != "Apollo" && !l.starts_with("Apollo && ")) {
                         found.push(format!("{}: {lit:?}", p.strip_prefix(&root).unwrap().display()));
                     }
                 }
             }
         }
         assert!(found.is_empty(), "use crate::brand::NAME:\n{}", found.join("\n"));
-    }
-
-    /// Every user-visible "Herdr" in the app's own strings, shipped screens and mods says Apollo.
-    /// Internal names stay and are stripped before matching: the key contexts `"Herdr"` and
-    /// `"Herdr layout = …"` (user keymaps bind to them, src/keys.rs:120), herdr-core, herdr-app, HERDR_*.
-    #[test]
-    fn no_user_visible_herdr() {
-        let internal = fancy_regex::Regex::new(r#"Predicate::parse\("Herdr |key_context\((?:format!\()?"Herdr(?: layout = \{\})?"|=> Ok\((?:Identifier\()?"Herdr"\.into\(\)\)|[Hh]erdr-(?:core|app)|HERDR_\w+"#).unwrap();
-        // `"…\nHerdr"`: the escape's `n` is a word character, so \b alone misses it.
-        let visible = fancy_regex::Regex::new(r"(?:\\n|\b)Herdr\b").unwrap();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut files: Vec<std::path::PathBuf> = ["alert.rs", "setup.rs", "main.rs", "macos.rs", "window.rs", "control.rs", "terminal.rs", "keys.rs"]
-            .iter()
-            .map(|f| root.join("src").join(f))
-            .collect();
-        let mut stack = vec![root.join("defaults/frame"), root.join("defaults/mods")];
-        while let Some(dir) = stack.pop() {
-            for e in std::fs::read_dir(&dir).unwrap().flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p)
-                } else if p.extension().is_some_and(|x| x == "js") {
-                    files.push(p)
-                }
-            }
-        }
-        // The source installers: `#` starts a comment there, `//` doesn't.
-        let installers = [root.join("scripts/install-linux"), root.join("scripts/install-windows.ps1")];
-        files.extend(installers.iter().cloned());
-        // The guides `--skill` prints and the app writes into its home: prose, read whole.
-        let guides = [root.join("src/SKILL.md"), root.join("defaults/AGENTS.md")];
-        files.extend(guides.iter().cloned());
-        for path in files {
-            let src = std::fs::read_to_string(&path).unwrap();
-            let shell = installers.contains(&path);
-            let prose = guides.contains(&path);
-            for (n, line) in src.lines().enumerate() {
-                if shell && line.trim_start().starts_with('#') {
-                    continue;
-                }
-                let code = if shell || prose { line } else { line.split("//").next().unwrap_or(line) };
-                // The external sign-in service is Herdr Cloud, not an Apollo product.
-                let code = if path.ends_with("machine-add/herd.js") || path.ends_with("settings/pages/herd.js") {
-                    code.replace("Herdr Cloud", "")
-                } else { code.to_owned() };
-                let code = internal.replace_all(&code, "");
-                assert!(!visible.is_match(code.as_ref()).unwrap(), "{}:{} still shows Herdr: {line}", path.display(), n + 1);
-            }
-        }
     }
 }

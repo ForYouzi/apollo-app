@@ -5,7 +5,7 @@
 // committed and taken back is always named by snapshots and content ids, never read again from files an
 // agent may be writing. What changes something holds git's own lock on the index meanwhile, so nobody
 // stages, commits or switches branches halfway.
-import { exec } from "herdr";
+import { exec } from "apollo";
 
 const START = `
 export LC_ALL=C GIT_OPTIONAL_LOCKS=0

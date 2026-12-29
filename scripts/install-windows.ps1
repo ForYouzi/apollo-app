@@ -1,9 +1,9 @@
 # Builds this checkout of Apollo and installs it for the current Windows user.
-function Install-HerdrAppFiles($Binary, $Icon, $Destination) {
+function Install-ApolloAppFiles($Binary, $Icon, $Destination) {
     $ErrorActionPreference = "Stop"
     $Destination = [IO.Path]::GetFullPath($Destination)
     # Before the rename, only the icon distinguished Apollo from a separate
-    # herdr-app install. Never swap out an unknown or mixed directory.
+    # apollo-app install. Never swap out an unknown or mixed directory.
     if (Test-Path -LiteralPath $Destination) {
         $folder = Get-Item -LiteralPath $Destination -Force
         if (-not $folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -11,10 +11,10 @@ function Install-HerdrAppFiles($Binary, $Icon, $Destination) {
         }
         $files = @(Get-ChildItem -LiteralPath $Destination -Force)
         $allowed = 'apollo-app.exe', 'apollo-app.svg', 'uninstall-apollo.ps1'
-        $legacyIcon = Join-Path $Destination 'herdr-app.svg'
+        $legacyIcon = Join-Path $Destination 'apollo-app.svg'
         if ((Test-Path -LiteralPath $legacyIcon -PathType Leaf) -and
             (Get-Content -Raw -LiteralPath $legacyIcon) -ceq (Get-Content -Raw -LiteralPath $Icon)) {
-            $allowed = 'herdr-app.exe', 'herdr-app.svg'
+            $allowed = 'apollo-app.exe', 'apollo-app.svg'
         }
         if ($files.Count -and ($allowed[0] -notin $files.Name -or $allowed[1] -notin $files.Name -or
             ($files | Where-Object { $_.Name -notin $allowed -or $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }))) {
@@ -63,7 +63,7 @@ function Install-HerdrAppFiles($Binary, $Icon, $Destination) {
 
 function Install-ApolloShortcut($dir, $menu) {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
-    if ((Test-Path -LiteralPath $menu) -and $link.TargetPath -notin @("$dir\apollo-app.exe", "$dir\herdr-app.exe")) {
+    if ((Test-Path -LiteralPath $menu) -and $link.TargetPath -notin @("$dir\apollo-app.exe", "$dir\apollo-app.exe")) {
         throw "Another application owns $menu."
     }
     $link.TargetPath = Join-Path $dir "apollo-app.exe"
@@ -82,10 +82,10 @@ Push-Location "$PSScriptRoot\.."
 try {
     cargo build --release --locked --target-dir target
     if ($LASTEXITCODE) { throw "Apollo build failed (exit $LASTEXITCODE)." }
-    $version = cargo pkgid --locked -p herdr-app
+    $version = cargo pkgid --locked -p apollo-app
     if ($LASTEXITCODE) { throw "Could not read Apollo's package version (exit $LASTEXITCODE)." }
-    $dir = Join-Path $env:LOCALAPPDATA "Programs\herdr-app"
-    Install-HerdrAppFiles "target\release\herdr-app.exe" "assets\icons\apollo.svg" $dir
+    $dir = Join-Path $env:LOCALAPPDATA "Programs\apollo-app"
+    Install-ApolloAppFiles "target\release\apollo-app.exe" "assets\icons\apollo.svg" $dir
 } finally {
     Pop-Location
 }

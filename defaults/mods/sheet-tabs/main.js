@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { machines, spaces, panes, checking, hc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+import { machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "apollo";
 import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, adoptOldFold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -73,7 +73,7 @@ export default class Tabs extends View {
     if (checking()) return;
     if (window()?.platform === "windows") {
       const check = async cx => {
-        const result = await hc(["exec", "--timeout", "5", "whoami", "/groups"]).catch(() => null);
+        const result = await apc(["exec", "--timeout", "5", "whoami", "/groups"]).catch(() => null);
         const admin = result?.code === 0 && elevated(result.stdout);
         if (admin !== Boolean(this.admin)) { this.admin = admin; cx.notify(); }
       };

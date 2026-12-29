@@ -1,4 +1,4 @@
-# HERDR: quickjs-jit 84f0856, library only, with Q1 and Q2 from vendor/PATCHES.md.
+# APOLLO: quickjs-jit 84f0856, library only, with Q1 and Q2 from vendor/PATCHES.md.
 [package]
 name = "quickjs-jit-runtime"
 version = "0.14.2"

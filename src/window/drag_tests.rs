@@ -12,7 +12,7 @@ fn floating_selection(cx: &mut gpui::TestAppContext) {
     let script = r#"
 import { View, div } from "gpui-kit";
 import { TextView, v_flex, InputState, Input } from "gpui-base";
-import { props } from "herdr";
+import { props } from "apollo";
 export default class Probe extends View {
   init() { this.input = InputState.new({ value: "Editable sample" }); }
   render() {

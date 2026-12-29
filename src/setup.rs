@@ -2,12 +2,12 @@
 //! that can serve this app runs:
 //! - none found (core_bin.rs): install it for me (the core's own installer),
 //!   or point at one;
-//! - too old (or missing a method the app calls): update it (`hc update`,
+//! - too old (or missing a method the app calls): update it (`apc update`,
 //!   terminals kept);
 //! - a newer generation than this app speaks: update the app.
 //! Then the main window opens.
 
-use crate::hc::{Core, Mismatch};
+use crate::apc::{Core, Mismatch};
 use crate::mods::Request;
 use crate::settings::{self, color as c};
 use gpui::prelude::FluentBuilder as _;
@@ -22,7 +22,7 @@ const LINUX_CORE_INSTALL: &str = "curl -fsSL https://releases.herdr.dev/core/ins
 const CORE_INSTALL: &str = LINUX_CORE_INSTALL;
 #[cfg(windows)]
 const CORE_INSTALL: &str = "powershell -c \"irm https://releases.herdr.dev/core/install.ps1 | iex\"";
-const CORE_PLACE: &str = if cfg!(windows) { r"%LOCALAPPDATA%\Programs\herdr-core" } else { "~/.local/bin" };
+const CORE_PLACE: &str = if cfg!(windows) { r"%LOCALAPPDATA%\Programs\apollo-core" } else { "~/.local/bin" };
 
 /// What's missing before the main window can open.
 pub enum Need {
@@ -33,7 +33,7 @@ pub enum Need {
 
 impl Need {
     pub fn connection(error: anyhow::Error) -> Self {
-        match error.downcast_ref::<crate::hc::ConnectError>() {
+        match error.downcast_ref::<crate::apc::ConnectError>() {
             Some(error) => Self::Connect(error.to_string()),
             None => Self::Install,
         }
@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn structured_core_errors_keep_the_recovery_hint_and_retry() {
         let message = "the core pipe cannot be accessed\n\ntry again without elevation";
-        let error = anyhow::Error::new(crate::hc::ConnectError(message.into())).context("connecting");
+        let error = anyhow::Error::new(crate::apc::ConnectError(message.into())).context("connecting");
         assert!(matches!(Need::connection(error), Need::Connect(text) if text == message));
     }
 }
@@ -87,7 +87,7 @@ pub fn open(need: Need, requests: async_channel::Receiver<Request>, cx: &mut App
 impl Setup {
     /// All discovery, version probes and connection handshakes run off the UI thread.
     fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run("Connecting to herdr-core…", || Ok((None, None)), window, cx);
+        self.run("Connecting to apollo-core…", || Ok((None, None)), window, cx);
     }
 
     /// Runs `work` and reconnects off the UI thread, then applies the result once.
@@ -133,18 +133,18 @@ impl Setup {
     }
 
     fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run("Installing herdr-core…", || crate::core_bin::install().map(|bin| (Some(bin), None)), window, cx);
+        self.run("Installing apollo-core…", || crate::core_bin::install().map(|bin| (Some(bin), None)), window, cx);
     }
 
     fn update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.run("Updating herdr-core… your terminals keep running.", || crate::core_bin::update().map(|_| (None, None)), window, cx);
+        self.run("Updating apollo-core… your terminals keep running.", || crate::core_bin::update().map(|_| (None, None)), window, cx);
     }
 
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.state, State::Busy(_)) { return; }
-        self.state = State::Busy("Choosing herdr-core…");
+        self.state = State::Busy("Choosing apollo-core…");
         cx.notify();
-        let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Use this herdr-core".into()) });
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Use this apollo-core".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let paths = paths.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -152,7 +152,7 @@ impl Setup {
                 cx.notify();
                 let Ok(Ok(Some(paths))) = paths else { return; };
                 let Some(bin) = paths.into_iter().next() else { return; };
-                this.run("Checking herdr-core…", move || choose_core(bin).map(|(bin, warning)| (Some(bin), warning)), window, cx);
+                this.run("Checking apollo-core…", move || choose_core(bin).map(|(bin, warning)| (Some(bin), warning)), window, cx);
             });
         })
         .detach();
@@ -180,33 +180,33 @@ impl Setup {
         match &self.need {
             Need::Install => (
                 match wsl {
-                    Some(d) => format!("{app} needs herdr-core in {d}"),
-                    None => format!("{app} needs herdr-core"),
+                    Some(d) => format!("{app} needs apollo-core in {d}"),
+                    None => format!("{app} needs apollo-core"),
                 },
                 match wsl {
-                    Some(d) => format!("herdr-core runs your terminals and agents, and keeps them alive when this window closes. {app} couldn't find it in WSL ({d})."),
-                    None => format!("herdr-core runs your terminals and agents, and keeps them alive when this window closes. {app} couldn't find it on this computer."),
+                    Some(d) => format!("apollo-core runs your terminals and agents, and keeps them alive when this window closes. {app} couldn't find it in WSL ({d})."),
+                    None => format!("apollo-core runs your terminals and agents, and keeps them alive when this window closes. {app} couldn't find it on this computer."),
                 },
-                format!("Install it for me puts it in {place} (with hc), like its own installer: {installer}"),
+                format!("Install it for me puts it in {place} (with apc), like its own installer: {installer}"),
             ),
             Need::Connect(error) => (
-                wsl.map_or_else(|| format!("{app} can't connect to herdr-core"), |d| format!("{app} can't reach WSL ({d}) or its herdr-core")),
+                wsl.map_or_else(|| format!("{app} can't connect to apollo-core"), |d| format!("{app} can't reach WSL ({d}) or its apollo-core")),
                 error.clone(),
                 "Once you've resolved this, try again.".into(),
             ),
             Need::Fix(Mismatch::TooOld { have, need }) => (
-                format!("{} needs a newer herdr-core", crate::brand::NAME),
+                format!("{} needs a newer apollo-core", crate::brand::NAME),
                 format!("Yours is {have}; this {} needs {need} or newer. Updating keeps your terminals running.", crate::brand::NAME),
-                "Or update it yourself: hc update".into(),
+                "Or update it yourself: apc update".into(),
             ),
             Need::Fix(Mismatch::Missing(methods)) => (
-                format!("{} needs a newer herdr-core", crate::brand::NAME),
-                format!("Your herdr-core can't do everything this {} needs ({}). Updating keeps your terminals running.", crate::brand::NAME, methods.join(", ")),
-                "Or update it yourself: hc update".into(),
+                format!("{} needs a newer apollo-core", crate::brand::NAME),
+                format!("Your apollo-core can't do everything this {} needs ({}). Updating keeps your terminals running.", crate::brand::NAME, methods.join(", ")),
+                "Or update it yourself: apc update".into(),
             ),
             Need::Fix(Mismatch::Newer { generation }) => (
-                format!("This {} is older than your herdr-core", crate::brand::NAME),
-                format!("Your herdr-core speaks a newer protocol (generation {generation}) than this {0} understands. Update {0}; your terminals keep running.", crate::brand::NAME),
+                format!("This {} is older than your apollo-core", crate::brand::NAME),
+                format!("Your apollo-core speaks a newer protocol (generation {generation}) than this {0} understands. Update {0}; your terminals keep running.", crate::brand::NAME),
                 format!("Download the new {} from {APP_INSTALL}", crate::brand::NAME),
             ),
         }
@@ -224,7 +224,7 @@ fn connect(bin: Option<PathBuf>) -> Result<Arc<Core>, Need> {
         crate::core_bin::use_core(bin);
     }
     let core = Core::connect().map_err(Need::connection)?;
-    crate::hc::check(&core.hello).map_err(Need::Fix)?;
+    crate::apc::check(&core.hello).map_err(Need::Fix)?;
     Ok(core)
 }
 
@@ -236,7 +236,7 @@ fn choose_core(bin: PathBuf) -> Result<(PathBuf, Option<String>), String> {
         crate::core_bin::version(&bin)
     };
     if version.is_none() {
-        return Err(format!("{} isn't herdr-core (it should answer `--version` with `hc …`)", bin.display()));
+        return Err(format!("{} isn't apollo-core (it should answer `--version` with `apc …`)", bin.display()));
     }
     let warning = settings::remember_core(&bin.to_string_lossy()).err().map(|e| format!("Cannot save settings: {e}"));
     Ok((bin, warning))
@@ -283,7 +283,7 @@ impl Render for Setup {
             Need::Fix(_) => div()
                 .flex()
                 .gap(px(10.0))
-                .child(button("update", "Update herdr-core", true).when(!busy, |d| d.on_click(cx.listener(|this, _, w, cx| this.update(w, cx)))))
+                .child(button("update", "Update apollo-core", true).when(!busy, |d| d.on_click(cx.listener(|this, _, w, cx| this.update(w, cx)))))
                 .when(wsl, |d| d.child(button("use-windows", "Continue without WSL", false).when(!busy, |d| d.on_click(cx.listener(|this, _, _, cx| this.use_windows(cx)))))),
         };
         div()

@@ -2,7 +2,7 @@
 // says which one was picked, so it never acts on a page that is gone.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, openOverlay, props, run, theme } from "herdr";
+import { closeOverlay, openOverlay, props, run, theme } from "apollo";
 
 // The last few menus by number, so that a popup never picks from one opened after it.
 const shared = globalThis[Symbol.for("apollo.changes.menus")] ??= { last: 0, menus: new Map() };

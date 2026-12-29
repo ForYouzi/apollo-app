@@ -8,8 +8,8 @@
 # otherwise ad hoc (scripts/mac-sign), and notarized with APPLE_API_KEY when
 # available (scripts/mac-notarize).
 # Windows (Git Bash): an apollo-app folder holding apollo-app.exe, its icon, the
-# license and notices. On Windows the command is apollo-app; there is no herdr-app.exe.
-# No core inside: the app installs herdr-core's own release
+# license and notices. The command is apollo-app.
+# No core inside: the app installs apollo-core's own release
 # (distribution/core-version is the oldest core this app works with).
 # The app never updates itself; new versions come from the Releases page.
 set -euo pipefail
@@ -58,7 +58,7 @@ echo "package: $name $version for $os-$arch"
 for notice in LICENSE THIRD-PARTY-NOTICES; do
   [[ -s $notice ]] || { echo "package: $notice is missing or empty" >&2; exit 1; }
 done
-# APOLLO_RELEASE lets the app check and update herdr-core (src/update.rs).
+# APOLLO_RELEASE lets the app check and update apollo-core (src/update.rs).
 APOLLO_RELEASE=1 cargo build --release --locked ${triple:+--target "$triple"}
 
 work=$(mktemp -d)
@@ -69,7 +69,7 @@ rm -f "$out"
 if [[ $os == windows ]]; then
   dir="$work/apollo-app"
   mkdir -p "$dir"
-  cp "$bin/herdr-app.exe" "$dir/apollo-app.exe"
+  cp "$bin/apollo-app.exe" "$dir/apollo-app.exe"
   cp assets/icons/apollo.svg "$dir/apollo-app.svg"
   cp LICENSE THIRD-PARTY-NOTICES "$dir/"
   cmp "$dir/THIRD-PARTY-NOTICES" THIRD-PARTY-NOTICES
@@ -77,7 +77,7 @@ if [[ $os == windows ]]; then
 else
   app="$work/$name.app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-  cp "$bin/herdr-app" "$app/Contents/MacOS/$exe"
+  cp "$bin/apollo-app" "$app/Contents/MacOS/$exe"
   cp assets/icons/Apollo.icns "$app/Contents/Resources/Apollo.icns"
   cp assets/icons/Assets.car "$app/Contents/Resources/Assets.car"
   cp LICENSE THIRD-PARTY-NOTICES "$app/Contents/Resources/"

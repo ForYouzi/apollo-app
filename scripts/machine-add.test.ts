@@ -32,8 +32,8 @@ function setup() {
     InputState: { new: () => ({ on() {}, focus() {}, set_value() {} }) }, Input: {}, settings: () => ({ zoom: 1 }), terminals: () => live,
     home: () => "/home/test", readTextFile: async () => null, shared: () => false,
     theme() {}, props: () => ({ tab: "ssh", overlay: "add" }), closeOverlay: (id: string) => closed.push(id), run() {},
-    exec: async (_cmd: string, _args: string[], options: any) => { probes.push(options.on); return { stdout: "Darwin\n/remote/herdr-core\n" }; },
-    hc: async () => ({ code: 0, stdout: JSON.stringify({ machines }) }),
+    exec: async (_cmd: string, _args: string[], options: any) => { probes.push(options.on); return { stdout: "Darwin\n/remote/apollo-core\n" }; },
+    apc: async () => ({ code: 0, stdout: JSON.stringify({ machines }) }),
   };
   const MachineAdd = new Function(...Object.keys(values), source.replace(/^import .*;\n/gm, "").replace("export default class MachineAdd", "return class MachineAdd"))(...Object.values(values));
   const view = new MachineAdd();
@@ -96,19 +96,19 @@ test("a machine that is ready is listed, and a Mac is asked for its folders", as
   s.opened[0].changed();
   await s.poll();
   expect(s.view.isAdded("sam@lisbon")).toBe(true);
-  expect(s.view.macs.lisbon).toEqual({ name: "lisbon", core: "/remote/herdr-core" });
+  expect(s.view.macs.lisbon).toEqual({ name: "lisbon", core: "/remote/apollo-core" });
   expect(s.probes).toEqual(["lisbon"]);
   expect(s.opened[0].checks).toBe(1); // Added in another terminal meanwhile: the setup looks for it.
 });
 
 test("a machine whose install goes on without the dialog says so in the list", () => {
   const s = setup();
-  s.install({ state: "live", labels: { "apollo.machine": "devbox" }, argv: ["herdr-core", "machine", "add", "--install"] });
+  s.install({ state: "live", labels: { "apollo.machine": "devbox" }, argv: ["apollo-core", "machine", "add", "--install"] });
   expect(s.view.installing("devbox")).toBe(true);
   expect(s.view.installing("build")).toBe(false);
 });
 
-// The ssh config reading with real files and a real sh, started the way Herdr
+// The ssh config reading with real files and a real sh, started the way Apollo
 // starts programs, so a Windows home (C:\Users\...) behaves as it does there.
 async function hostsUnder(prefix: string) {
   const home = await mkdtemp(join(tmpdir(), prefix));
@@ -120,7 +120,7 @@ async function hostsUnder(prefix: string) {
     await writeFile(join(home, ".ssh", "config.d", "b-lab"), "Host lab\n");
     const values = {
       View: class {}, div() {}, svg() {}, TextView: {}, v_flex() {}, h_flex() {}, InputState: {}, Input: {},
-      hc() {}, theme() {}, props: () => ({ tab: "ssh" }), closeOverlay() {}, openOverlay() {},
+      apc() {}, theme() {}, props: () => ({ tab: "ssh" }), closeOverlay() {}, openOverlay() {},
       home: () => home,
       readTextFile: (file: string) => readFile(file, "utf8"),
       exec: async (program: string, args: string[]) => {
@@ -137,11 +137,11 @@ async function hostsUnder(prefix: string) {
 }
 
 test("every file a wildcard Include matches is listed", async () => {
-  expect(await hostsUnder("herdr-ssh-")).toEqual([["work", "10.0.0.1"], ["lab", null], ["direct", null]]);
+  expect(await hostsUnder("apollo-ssh-")).toEqual([["work", "10.0.0.1"], ["lab", null], ["direct", null]]);
 });
 
 test("a wildcard Include is listed under a home with a space", async () => {
-  expect(await hostsUnder("herdr ssh ")).toEqual([["work", "10.0.0.1"], ["lab", null], ["direct", null]]);
+  expect(await hostsUnder("apollo ssh ")).toEqual([["work", "10.0.0.1"], ["lab", null], ["direct", null]]);
 });
 
 const herdSource = await readFile(new URL("../defaults/mods/machine-add/herd.js", import.meta.url), "utf8");
@@ -208,7 +208,7 @@ function herdSetup(respond: (args: string[], options: { on?: string }) => unknow
   };
 }
 
-const fullInvite = { id: "full", token: "herdr-invite/2:full", expires_at: 4_000_000_000, admin: true };
+const fullInvite = { id: "full", token: "apollo-invite/2:full", expires_at: 4_000_000_000, admin: true };
 const herdTheme = { muted: "#ccc", accent: "#abc", foreground: "#eee" };
 
 test("dismissing waits for a slow invite to be created and cancels it before closing", async () => {
@@ -269,7 +269,7 @@ test("failed SSH joining removes the temporary route and retains a copyable fall
   let copied = "";
   screen.cx.write_to_clipboard = (value: string) => { copied = value; };
   screen.buttons.get("herd-copy")?.();
-  expect(copied).toBe("hc join herdr-invite/2:full --name lab");
+  expect(copied).toBe("apc join apollo-invite/2:full --name lab");
 });
 
 test("a limited invite replaces the old code and pauses polling while hidden", async () => {
@@ -353,7 +353,7 @@ test("Rename opens on the name alone, and says why one is not taken", async () =
   const ran: unknown[] = [];
   const src = (await readFile(new URL("../defaults/mods/machine-add/rename.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
   const inputs = { InputState: { new: () => ({ on(e: string, fn: any) { events[e] = fn; }, value: () => typed, set_selected_range() {}, focus() { focused++; } }) },
-    hc: async (args: string[]) => { calls.push(args); return answer; }, machineLabel: (name: string) => names[name] ?? name,
+    apc: async (args: string[]) => { calls.push(args); return answer; }, machineLabel: (name: string) => names[name] ?? name,
     machines: () => [{ name: "lisbon", off }, { name: "lab" }], shared: () => names, setShared: (_key: string, value: any) => { names = value; }, run: (...args: unknown[]) => ran.push(args) };
   const RenameMachine = new Function(...Object.keys(inputs), `${src}; return RenameMachine;`)(...Object.values(inputs));
   const tasks: Promise<unknown>[] = [], cx: any = { notify() {}, spawn(fn: any) { tasks.push(fn(cx)); } };
@@ -381,7 +381,7 @@ test("Rename opens on the name alone, and says why one is not taken", async () =
   await Promise.all(tasks);
   expect(calls.at(-1)).toEqual(["machine", "rename", "--json", "--", "lisbon", "devbox"]);
   expect([closed, names]).toEqual([2, {}]);
-  // Upper case stays, here: herdr-core gets small letters.
+  // Upper case stays, here: apollo-core gets small letters.
   type("Dev Box");
   view.save(cx);
   await Promise.all(tasks);
@@ -390,7 +390,7 @@ test("Rename opens on the name alone, and says why one is not taken", async () =
   type("Lisbon");
   view.save(cx);
   expect([calls.length - asked, ran.at(-1)]).toEqual([0, ["machine.rename", { machine: "lisbon", name: "Lisbon" }]]);
-  // A name that is taken is refused here: herdr-core does not know the disconnected ones.
+  // A name that is taken is refused here: apollo-core does not know the disconnected ones.
   type("lab");
   view.save(cx);
   off = true;

@@ -1,4 +1,4 @@
-// Workspace spaces adapted from Herdr's shipped spaces mod. Worktrees sit under their checkout,
+// Workspace spaces adapted from Apollo's shipped spaces mod. Worktrees sit under their checkout,
 // grouped by machine when more than one is known. Under a space's name, where its
 // first terminal is now: folder, branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
@@ -6,7 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { age, awayOf, badge, bar, foldedBar, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
-import { spaces, machines, machineLabel, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
+import { spaces, machines, machineLabel, panes, run, openOverlay, exec, apc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -46,7 +46,7 @@ const repoName = (common) => {
   const own = base(common);
   return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
 };
-// Changes made outside Herdr (an editor's save, a commit in another app): looked
+// Changes made outside Apollo (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
 // Places looked at together (two git runs each). All at once, a few hundred spaces
@@ -106,7 +106,7 @@ const REPAIRS = "sidebar.reconnecting";
 const trying = repair => repair?.busy > Date.now() - 120000;
 
 export async function coreMachines() {
-  const result = await hc(["machine", "ls", "--json"]);
+  const result = await apc(["machine", "ls", "--json"]);
   return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
 }
 
@@ -281,7 +281,7 @@ export class SpaceList {
     cx.spawn(async cx => {
       try {
         const ask = async args => {
-          const r = await hc([...args, "--json"]);
+          const r = await apc([...args, "--json"]);
           if (r.code !== 0) {
             let error;
             try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
@@ -448,7 +448,7 @@ export class SpaceList {
   }
 
   // Every other machine with something to show, by name. Which there are, the window says: `this.machines`
-  // is hc's last answer, and only adds how each one is.
+  // is apc's last answer, and only adds how each one is.
   remotes(sp, more = []) {
     return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name), ...Object.keys(this.reconnecting)].filter(Boolean))].sort();
   }
@@ -496,10 +496,10 @@ export class SpaceList {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
       const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
-      // The window's own connection has the last word: hc's list is from its last look.
+      // The window's own connection has the last word: apc's list is from its last look.
       const known = ms.find(k => k.name === m), off = Boolean(known?.off), title = m ? machineLabel(m) : "This computer";
       const on = known?.connected, away = awayOf(m), connected = !m || (on ?? machine?.state === "connected");
-      // The window knows at once that a line is lost; hc's own word for it comes with the next look.
+      // The window knows at once that a line is lost; apc's own word for it comes with the next look.
       const word = connected ? "connected" : off ? "disconnected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
         ? away.since ? `away ${age(Date.now() - away.since)}` : "away" : (machine?.state ?? "asleep").replace(/_/g, " ");
       const rebuilt = trying(repair) || (!connected && (this.rebuilt(machine) || Boolean(repair)));

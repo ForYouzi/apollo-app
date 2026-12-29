@@ -2,14 +2,14 @@
 
 # Commands
 
-Inspect the window with `herdr-app ls` and `herdr-app status`.
-`herdr-app commands` lists the app actions below, even without an open window.
+Inspect the window with `apollo-app ls` and `apollo-app status`.
+`apollo-app commands` lists the app actions below, even without an open window.
 
-Run an action in the open window with `herdr-app do`:
+Run an action in the open window with `apollo-app do`:
 
 ```sh
-herdr-app do pane.split --direction right
-herdr-app do pane.split '{"direction":"right"}'
+apollo-app do pane.split --direction right
+apollo-app do pane.split '{"direction":"right"}'
 ```
 
 Arguments can be named flags or one JSON object. Required arguments are marked below.
@@ -19,7 +19,7 @@ Mods can add their own actions, which are not listed here.
 
 ## `space.new`
 
-Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`hc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown).
+Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`apc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown).
 
 | Argument | Required |
 |---|---|
@@ -178,7 +178,7 @@ Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pi
 
 ## `terminal.kill`
 
-End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a herdr.space label. Core still applies parent-lifetime rules.
+End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a apollo.space label. Core still applies parent-lifetime rules.
 
 | Argument | Required |
 |---|---|
@@ -428,7 +428,7 @@ Press an agent's stop key (default: the focused one).
 
 ## `machine.add`
 
-Add a machine by how ssh reaches it (user@host): a dialog that signs in and installs herdr-core for the person; a script only adds one that is ready.
+Add a machine by how ssh reaches it (user@host): a dialog that signs in and installs apollo-core for the person; a script only adds one that is ready.
 
 | Argument | Required |
 |---|---|
@@ -461,7 +461,7 @@ Name a machine, upper case and spaces too (asks the person when no name). Comman
 
 ## `machine.update`
 
-Copy this computer's herdr-core to a machine. Its terminals keep running.
+Copy this computer's apollo-core to a machine. Its terminals keep running.
 
 | Argument | Required |
 |---|---|
@@ -640,7 +640,7 @@ Open Settings. Sections are look, machines, agents, alerts, updates, privacy, an
 
 ## `app.check_updates`
 
-Look for a newer herdr-core and Apollo release now. Apollo never updates itself: new versions are on the Releases page.
+Look for a newer apollo-core and Apollo release now. Apollo never updates itself: new versions are on the Releases page.
 
 No arguments.
 
@@ -658,7 +658,7 @@ No arguments.
 
 ## `app.update_core`
 
-Update herdr-core to its latest release of this generation; terminals keep running.
+Update apollo-core to its latest release of this generation; terminals keep running.
 
 No arguments.
 

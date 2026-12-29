@@ -32,7 +32,7 @@ const values: Record<string, any> = {
   Input: { new: element }, InputState: { new: () => ({ handlers: {} as Record<string, any>, on(name: string, handler: any) { this.handlers[name] = handler; }, focus() {} }) },
   agents: () => testAgents, panes: () => testPanes, spaces: () => testSpaces, terminals: () => testTerms, theme: () => ({ hover: "hover" }),
   settings: () => ({ zoom: 1.2 }), props: () => ({}), shared: () => ({}),
-  setShared() {}, closeOverlay() { closed++; }, openOverlay() {}, run(...args: unknown[]) { commands.push(args); }, hc() {},
+  setShared() {}, closeOverlay() { closed++; }, openOverlay() {}, run(...args: unknown[]) { commands.push(args); }, apc() {},
 };
 const Picker = new Function(...Object.keys(values), source.replace(/^import .*;\n/gm, "").replace("export default class Picker", "return class Picker"))(...Object.values(values));
 const cx = { notify() {}, stop_propagation() {}, timer: { after() {} }, focus_handle() {}, spawn() {} };
@@ -219,13 +219,13 @@ test("picker rows show and match the label the tab bar shows", () => {
     { id: "mine-tab", name: "fix login", named: true },
   ] }];
   testPanes = [
-    { pane: "p1", terminal: "t1", tab: "agent-tab", title: "✳ Herdr session names", program: claude },
+    { pane: "p1", terminal: "t1", tab: "agent-tab", title: "✳ Apollo session names", program: claude },
     { pane: "p2", terminal: "t2", tab: "shell-tab", title: "~/src/api", program: { key: "zsh", name: "zsh" } },
     { pane: "p3", terminal: "t3", tab: "mine-tab", title: "Other task", program: claude },
   ];
   commands.length = 0;
   let tree = view.render();
-  expect(find(tree, "pk-agent-tab").nodes[1].nodes).toEqual(["Herdr session names"]);
+  expect(find(tree, "pk-agent-tab").nodes[1].nodes).toEqual(["Apollo session names"]);
   expect(find(tree, "pk-shell-tab").nodes[1].nodes).toEqual(["zsh"]);
   expect(find(tree, "pk-mine-tab").nodes[1].nodes).toEqual(["fix login"]);
   view.input.value = () => "session";

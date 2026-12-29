@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { machineLabel, spaces, agents, theme, run, window, keys } from "herdr";
+import { machineLabel, spaces, agents, theme, run, window, keys } from "apollo";
 
 function formatShortcut(keys, mac) {
   const labels = mac

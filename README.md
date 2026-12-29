@@ -26,7 +26,7 @@
 
 - **Spaces, tabs and panes.** Keep each project in its own space, and split terminals side by side.
 - **See which agent needs you.** Agents show as working, blocked or done, across every space.
-- **Terminals outlive the window.** [herdr-core](https://github.com/herdrdev/herdr-core) runs them; close the window and come back later, even over SSH.
+- **Terminals outlive the window.** [herdr-core](https://github.com/ForYouzi/apollo-core) runs them; close the window and come back later, even over SSH.
 - **Clickable everything.** Hold Ctrl (Cmd on macOS) over a link to see where it goes; click to open the URL or go to the file's folder, even when a program wraps the link.
 - **Make it yours.** Layouts, themes and JavaScript mods change the whole window, not just its colors.
 
@@ -69,7 +69,7 @@ Apollo never updates itself. See [Updates](wiki/Install.md#updates) for release 
 
 ## Thanks, Herdr
 
-Apollo is a fork of [herdr-app](https://github.com/herdrdev/herdr-app), the Herdr desktop app, and runs its terminals in [herdr-core](https://github.com/herdrdev/herdr-core). It takes Herdr's changes before every release.
+Apollo is a fork of [herdr-app](https://github.com/herdrdev/herdr-app), the Herdr desktop app, and runs its terminals in [herdr-core](https://github.com/ForYouzi/apollo-core). It takes Herdr's changes before every release.
 
 ## License
 

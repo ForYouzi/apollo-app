@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-/// A terminal palette, as herdr-app shipped them.
+/// A terminal palette, as apollo-app shipped them.
 #[derive(Clone)]
 struct Palette {
     background: u32,
@@ -227,7 +227,7 @@ fn parse_theme_file(name: &str, text: &str) -> Result<(Palette, BTreeMap<String,
 
 #[test]
 fn shipped_theme_upgrades_preserve_personal_edits() {
-    let root = std::env::temp_dir().join(format!("herdr-theme-upgrades-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("apollo-theme-upgrades-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     for (name, previous) in PREVIOUS_THEMES {
         let path = root.join(format!("{name}.json"));
@@ -248,7 +248,7 @@ fn shipped_theme_upgrades_preserve_personal_edits() {
 
 #[test]
 fn files_of_a_retired_layout_go_unless_edited_linked_or_in_use() {
-    let home = crate::test_tmp().join(format!("herdr-retired-{}", std::process::id()));
+    let home = crate::test_tmp().join(format!("apollo-retired-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     let (theme, layout, clicks) = (home.join("themes/win98.json"), home.join("layouts/mine.json"), home.join("layouts/.state/mine.json"));
     for folder in ["themes", "layouts/.state"] { std::fs::create_dir_all(home.join(folder)).unwrap(); }
@@ -431,7 +431,7 @@ pub struct Person {
     pub sounds: Sounds,
     #[serde(skip_serializing_if = "NotificationDelivery::is_in_app")]
     pub notifications: NotificationDelivery,
-    /// The herdr-core to use, when it isn't where Herdr looks (core_bin.rs).
+    /// The apollo-core to use, when it isn't where Apollo looks (core_bin.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub core: Option<String>,
     /// Windows only: the WSL distribution that runs "This computer" (wsl.rs).
@@ -640,7 +640,7 @@ pub struct Settings {
     pub theme_dark: String,
     /// Whether the window is dark now (the person's `appearance`, else the system's).
     pub dark: bool,
-    /// Any theme color by name (see `theme()` in herdr.d.ts), `#rrggbb` or `#rrggbbaa`.
+    /// Any theme color by name (see `theme()` in apollo.d.ts), `#rrggbb` or `#rrggbbaa`.
     pub colors: BTreeMap<String, String>,
     /// A draggable scroll position thumb at a terminal pane's right edge.
     pub pane_scrollbars: bool,
@@ -661,7 +661,7 @@ pub struct Settings {
 
 /// Attention sounds: when an agent needs you, and when one finished while you
 /// weren't looking. `done` / `blocked`: an MP3 file instead of the bundled one
-/// (absolute, or relative to ~/.config/herdr-app).
+/// (absolute, or relative to ~/.config/apollo-app).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sounds {
@@ -733,7 +733,7 @@ impl Settings {
         let text = |look: Option<f32>, person: f32| look.unwrap_or(person).clamp(TEXT_MIN, TEXT_MAX);
         let ui_text_normal = text(look.ui_text_normal, person.ui_text_normal);
         Settings {
-            // The layout's own, else the person's, else Herdr's.
+            // The layout's own, else the person's, else Apollo's.
             font_family: look.font.clone().or(person.font.clone()).unwrap_or(d.font_family),
             font_size: look.font_size.or(person.font_size).unwrap_or(d.font_size),
             font_weight: look.font_weight.or(person.font_weight).unwrap_or(d.font_weight),
@@ -1049,8 +1049,8 @@ pub fn set(s: Settings) -> bool {
         if *c.borrow().0 == s && *c.borrow().1 == theme {
             return false;
         }
-        herdr_shell::set_pixel_scale(s.zoom);
-        herdr_shell::set_text_sizes([Text::Small, Text::Normal, Text::Big].map(|t| Text::DESIGNED * t.scale(&s)));
+        apollo_shell::set_pixel_scale(s.zoom);
+        apollo_shell::set_text_sizes([Text::Small, Text::Normal, Text::Big].map(|t| Text::DESIGNED * t.scale(&s)));
         *c.borrow_mut() = (Rc::new(s), Rc::new(theme));
         true
     })
@@ -1197,7 +1197,7 @@ pub fn terminal_font() -> String {
     }
 }
 
-/// Fonts Herdr ships, so the defaults look the same everywhere.
+/// Fonts Apollo ships, so the defaults look the same everywhere.
 pub const BUNDLED_FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/GeistMono-Variable.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Italic-Variable.ttf"),
@@ -1235,7 +1235,7 @@ mod tests {
 
     #[test]
     fn reload_preserves_update_mode_when_settings_are_malformed() {
-        let root = crate::test_tmp().join(format!("herdr-settings-updates-{}", std::process::id()));
+        let root = crate::test_tmp().join(format!("apollo-settings-updates-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("settings.json");
         assert_eq!(read_updates_setting(&path), Some(UpdateMode::Auto));
@@ -1287,7 +1287,7 @@ mod tests {
 
     #[test]
     fn retrying_a_settings_edit_preserves_an_intervening_change() {
-        let root = crate::test_tmp().join(format!("herdr-settings-cas-{}", std::process::id()));
+        let root = crate::test_tmp().join(format!("apollo-settings-cas-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("settings.json");
         std::fs::write(&path, r#"{"zoom":1}"#).unwrap();
@@ -1560,10 +1560,10 @@ mod tests {
 
     #[test]
     fn invalid_appearance_keeps_connection_choices() {
-        let settings = r#"{"wsl":" Ubuntu ","core":"/opt/herdr/hc","zoom":4}"#;
+        let settings = r#"{"wsl":" Ubuntu ","core":"/opt/apollo/apc","zoom":4}"#;
         assert!(super::parse_person(settings).unwrap_err().contains("zoom 4"));
         let choices = super::parse_connection_choices(settings).unwrap();
         assert_eq!(choices.wsl.as_deref(), Some("Ubuntu"));
-        assert_eq!(choices.core.as_deref(), Some("/opt/herdr/hc"));
+        assert_eq!(choices.core.as_deref(), Some("/opt/apollo/apc"));
     }
 }

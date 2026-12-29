@@ -1,6 +1,6 @@
 //! System notifications mods post (`systemNotify`). Each carries the posting
 //! mod's name in its tag, so a click goes back to that mod, also a click on one
-//! from an earlier run (it can start Herdr): that one is held until a mod with
+//! from an earlier run (it can start Apollo): that one is held until a mod with
 //! that name listens.
 
 use std::cell::RefCell;
@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 
 use gpui::SystemNotification;
 
-const PREFIX: &str = "herdr-mod/";
+const PREFIX: &str = "apollo-mod/";
 
 /// The tag the system sees: a mod's own tag, scoped to the mod, so two mods
 /// never replace each other's notifications. Mod names are folder names, so
@@ -31,7 +31,7 @@ pub fn notification(mod_name: &str, tag: &str, title: String, body: String) -> S
 /// question.
 pub fn test_notification() -> SystemNotification {
     SystemNotification {
-        tag: "herdr-test".into(),
+        tag: "apollo-test".into(),
         title: format!("{} can reach you here", crate::brand::NAME).into(),
         body: format!("System notifications from {} look like this.", crate::brand::NAME).into(),
         actions: Vec::new(),
@@ -90,12 +90,12 @@ mod tests {
 
     #[test]
     fn a_tag_names_the_posting_mod() {
-        assert_eq!(system_tag("toast", "agent:t1"), "herdr-mod/toast/agent:t1");
-        assert_eq!(parse("herdr-mod/toast/agent:t1"), Some(("toast", "agent:t1")));
-        assert_eq!(parse("herdr-mod/toast/a/b"), Some(("toast", "a/b")));
-        assert_eq!(parse("herdr-mod/toast/"), Some(("toast", "")));
-        assert_eq!(parse("herdr-mod//x"), None);
-        assert_eq!(parse("herdr-test"), None);
+        assert_eq!(system_tag("toast", "agent:t1"), "apollo-mod/toast/agent:t1");
+        assert_eq!(parse("apollo-mod/toast/agent:t1"), Some(("toast", "agent:t1")));
+        assert_eq!(parse("apollo-mod/toast/a/b"), Some(("toast", "a/b")));
+        assert_eq!(parse("apollo-mod/toast/"), Some(("toast", "")));
+        assert_eq!(parse("apollo-mod//x"), None);
+        assert_eq!(parse("apollo-test"), None);
     }
 
     #[test]
@@ -106,7 +106,7 @@ mod tests {
             assert!(clicked(&system_tag("toast", "t1")));
             assert_eq!(toast.try_recv().unwrap(), "t1");
             assert!(other.is_empty());
-            assert!(!clicked("herdr-test"), "not a mod's");
+            assert!(!clicked("apollo-test"), "not a mod's");
             assert!(toast.is_empty() && other.is_empty());
         })
         .join()
@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn a_click_from_an_earlier_run_waits_for_its_mod() {
         std::thread::spawn(|| {
-            // Clicked in Notification Center, which started Herdr.
+            // Clicked in Notification Center, which started Apollo.
             assert!(clicked(&system_tag("toast", "t2")));
             let other = listen("tower");
             assert!(other.is_empty());

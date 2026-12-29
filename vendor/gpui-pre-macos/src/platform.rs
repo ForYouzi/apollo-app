@@ -212,7 +212,7 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
     match policy {
         ActivationPolicy::Regular => NSApplicationActivationPolicy::Regular,
         ActivationPolicy::Accessory => NSApplicationActivationPolicy::Accessory,
-        // HERDR: keep CLI check subcommands out of the macOS Dock and foreground coalition.
+        // APOLLO: keep CLI check subcommands out of the macOS Dock and foreground coalition.
         ActivationPolicy::Prohibited => NSApplicationActivationPolicy::Prohibited,
     }
 }
@@ -551,7 +551,7 @@ impl Platform for MacPlatform {
                 state.application_created = true;
                 state.activation_policy
             };
-            // HERDR: apply any non-foreground policy (Accessory or Prohibited) before the run loop.
+            // APOLLO: apply any non-foreground policy (Accessory or Prohibited) before the run loop.
             if policy != ActivationPolicy::Regular {
                 let _: Bool = msg_send![app, setActivationPolicy: native_activation_policy(policy)];
             }
@@ -1679,7 +1679,7 @@ unsafe extern "C" {
     pub(super) static kTISPropertyLocalizedName: CFStringRef;
     pub(super) static kTISPropertyInputSourceType: CFStringRef;
     pub(super) static kTISTypeKeyboardInputMode: CFStringRef;
-    // HERDR: match all TIS IME source types (including ASCII-capable IMEs like Vietnamese Telex).
+    // APOLLO: match all TIS IME source types (including ASCII-capable IMEs like Vietnamese Telex).
     pub(super) static kTISTypeKeyboardInputMethodWithoutModes: CFStringRef;
     pub(super) static kTISTypeKeyboardInputMethodModeEnabled: CFStringRef;
 }

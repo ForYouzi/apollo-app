@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, theme, home, layout, openOverlay, settings, window as win } from "herdr";
+import { spaces, panes, run, theme, home, layout, openOverlay, settings, window as win } from "apollo";
 
 const C = {
   tray: "#1d1f22",
