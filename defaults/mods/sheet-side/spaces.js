@@ -62,12 +62,13 @@ async function both(a, b) {
   return done.map((d) => d.value);
 }
 
-// How tall the spaces list is: as its content, so that it needs no scrollbar, but at least a quarter
-// of the sidebar's lists or one space, and at most half of them or four spaces. A quarter wins where
-// it is more than four spaces. `chrome` is what stands above the spaces, `one` a space's own height.
-export function listHeight(total, chrome, content, one) {
-  const least = Math.max(total / 4, chrome + one), most = Math.min(total / 2, chrome + 4 * one);
-  return Math.max(least, Math.min(chrome + content, most));
+// How tall the spaces list is, so that neither it nor the agents under it scroll where both fit: as
+// its content. It takes what the agents (`agents` tall) leave free, or a quarter when that is more
+// than it needs. Where the two don't fit, it has at most half or four spaces, whichever is less, and
+// at least one. `chrome` is what stands above the spaces, `one` a space's own height.
+export function listHeight(total, chrome, content, one, agents) {
+  const free = total - agents, most = Math.max(Math.min(total / 2, chrome + 4 * one), free);
+  return Math.max(Math.min(chrome + content, most), Math.min(total / 4, free), chrome + one);
 }
 
 export const PALETTE = [

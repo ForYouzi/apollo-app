@@ -255,14 +255,14 @@ test("choosing what the sidebar button does never folds the sidebar", async () =
 
 test("the spaces list takes the share of the height its spaces need, and never one that can't be", async () => {
   // The two lists as the window lays them out, and what the sidebar does about it until it rests.
-  const settle = async (total: number, tall: number, change: (lists: any, root: any) => void = () => {}, checked = false) => {
+  const settle = async (total: number, tall: number, change: (lists: any, root: any) => void = () => {}, checked = false, tallAgents = 700) => {
     const node = (id: string, weight: number) => ({ id, size: { weight } as any, min: 1 });
     const lists: any = { id: "sidebar-lists", resizable: false, children: [node("spaces", 1), node("agents", 2)] }, root: any = { id: "root", children: [lists] };
     change(lists, root);
     const ran: any[] = [], [spaces] = lists.children;
     const Side = await load("sheet-side", "main.js", "SheetSide", {
       View: class {}, checking: () => checked, layout: () => root, settings: () => ({ zoom: 1 }),
-      listHeight: await load("sheet-side", "spaces.js", "listHeight"), findNode: (_root: unknown, id: string) => id === "spaces" ? spaces : lists,
+      listHeight: await load("sheet-side", "spaces.js", "listHeight"), findNode: (_root: unknown, id: string) => id === "spaces" ? spaces : lists, agentsTall: () => tallAgents,
       run: (_name: string, { weight }: any) => { ran.push(weight); spaces.size = { weight }; },
     });
     const side = new Side(), height = () => {
@@ -276,7 +276,8 @@ test("the spaces list takes the share of the height its spaces need, and never o
     }
     return { ran, height: Math.round(height()) };
   };
-  expect(await settle(700, 3 * 46)).toMatchObject({ height: 175 });
+  expect(await settle(700, 1 * 46, undefined, false, 200)).toMatchObject({ height: 175 });
+  expect(await settle(700, 9 * 46, undefined, false, 200)).toMatchObject({ height: 448 }); // The agents need less.
   const three = await settle(500, 3 * 46);
   expect(three.height).toBe(172);
   expect(three.ran.length).toBe(1); // Once, then it rests.

@@ -647,14 +647,21 @@ test("the sidebar always says a space's folder and branch, main and matching nam
   expect(folderName("/", null, null)).toBe("/");
 });
 
-test("the spaces list is as tall as its spaces, between its limits", async () => {
+test("the spaces list is as tall as its spaces where the agents leave room, and shares the height where they don't", async () => {
   const source = await readFile(new URL("../defaults/mods/sheet-side/spaces.js", import.meta.url), "utf8");
   const listHeight = new Function(`${/export (function listHeight[\s\S]*?\n})/.exec(source)![1]}; return listHeight;`)();
-  const tall = (total: number, spaces: number) => listHeight(total, 34, spaces * 46, 46);
-  expect(tall(700, 1)).toBe(175); // A quarter.
-  expect([2, 3, 4].map((n) => tall(480, n))).toEqual([126, 172, 218]); // As its spaces.
-  expect([5, 40].map((n) => tall(700, n))).toEqual([218, 218]); // Four at most.
-  expect(tall(300, 4)).toBe(150); // Half at most.
-  expect([tall(120, 0), tall(120, 3)]).toEqual([80, 80]); // One space at least.
-  expect(tall(1200, 1)).toBe(300); // A quarter is more than four spaces here.
+  const tall = (total: number, spaces: number, agents: number) => listHeight(total, 34, spaces * 46, 46, 40 + agents * 46);
+  // Both fit: neither scrolls, however many spaces there are.
+  for (const total of [400, 700, 1200]) for (let spaces = 1; spaces < 25; spaces++) for (let agents = 0; agents < 25; agents++) {
+    const height = tall(total, spaces, agents), need = 34 + spaces * 46, rest = 40 + agents * 46;
+    if (need + rest <= total) { expect(height).toBeGreaterThanOrEqual(need); expect(total - height).toBeGreaterThanOrEqual(rest); }
+    // It never leaves the agents room they have no use for while spaces are out of sight.
+    if (height < need) expect(total - height).toBeLessThanOrEqual(Math.max(rest, total / 2, total - 218));
+  }
+  expect(tall(700, 9, 3)).toBe(448); // More than half and more than four, as the agents leave it free.
+  expect(tall(700, 1, 1)).toBe(175); // A quarter, while nothing else needs it.
+  expect(tall(700, 1, 14)).toBe(80); // The agents need it.
+  expect([5, 40].map((n) => tall(700, n, 20))).toEqual([218, 218]); // Too many of both: four spaces at most,
+  expect(tall(300, 4, 20)).toBe(150); // or half.
+  expect([tall(120, 0, 9), tall(120, 3, 9)]).toEqual([80, 80]); // One space at least.
 });

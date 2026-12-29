@@ -1,7 +1,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { agents, checking, hc, keys, layout, machineLabel, machines, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
-import { AgentList, awayOf, groupedBySpace, machineOf } from "./agents.js";
+import { AgentList, agentsTall, awayOf, groupedBySpace, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
@@ -119,7 +119,7 @@ export default class SheetSide extends View {
 
   // Gives the list its share of the height, so that the line under it follows the spaces. Only in a
   // layout that leaves that line alone (`resizable: false`): where it can be dragged, it stays.
-  fit(root, chrome) {
+  fit(root, chrome, folded) {
     const lists = findNode(root, "sidebar-lists"), node = lists?.children?.find(n => n.id === "spaces"), was = this.measured;
     if (checking() || !was || !node || node.size?.px !== undefined || lists.resizable !== false) return;
     // A layout option that sets it has the last word.
@@ -127,7 +127,7 @@ export default class SheetSide extends View {
     const rest = lists.children.reduce((sum, n) => sum + (n === node || n.hidden ? 0 : n.size?.weight ?? 1), 0);
     if (!(rest > 0 && was.weight > 0)) return;
     // The height it had, with the share it had then, gives the height of both lists. The agents keep some of it.
-    const total = was.height * (was.weight + rest) / was.weight, height = Math.min(listHeight(total, chrome, this.spaces.tall, this.spaces.one), total * 0.9);
+    const total = was.height * (was.weight + rest) / was.weight, height = Math.min(listHeight(total, chrome, this.spaces.tall, this.spaces.one, agentsTall(folded)), total * 0.9);
     const weight = Math.round(rest * height / (total - height) * 1000) / 1000, now = node.size?.weight ?? 1;
     if (weight > 0 && Math.abs(height - was.height) > 1.5 && Math.abs(weight - now) > 0.002) run("layout.resize", { id: "spaces", weight });
   }
@@ -193,7 +193,7 @@ export default class SheetSide extends View {
     const allSpaces = spaces();
     this.spaces.narrow = width < 200;
     const spaceRows = this.spaces.rows(t, folded, allSpaces, boxed ? this.boxes(t, folded, allSpaces) : null);
-    if (!boxed) this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34);
+    if (!boxed) this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34, folded);
     const active = allSpaces.find(s => s.active)?.id;
     if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.folded !== folded) {
       this.revealed = active;

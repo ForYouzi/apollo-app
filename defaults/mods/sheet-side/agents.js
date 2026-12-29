@@ -105,6 +105,26 @@ export function mark(t, status, compact = false) {
 
 // Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
 // each time: several copies of this mod share the store, and none may write over another's click.
+// How tall the agents list is with everything in it: its heading, a card for each agent, a row for
+// each helper and a heading for each group. For the spaces above it, which take what it leaves.
+export function agentsTall(folded) {
+  const list = agents(), listed = new Map(list.map(a => [a.address, a]));
+  if (folded) return 90 + list.length * 42;
+  if (!list.length) return 80;
+  const all = new Map(terminals().map(k => [k.address, k])), choices = helperChoices();
+  // The agent whose card a helper stands under.
+  const lead = k => {
+    let found = null, up = k.parent;
+    for (const seen = new Set([k.address]); up && !seen.has(up); up = all.get(up)?.parent) { seen.add(up); if (listed.has(up)) found = up; }
+    return found;
+  };
+  const rows = [...all.values()].filter(k => k.parent && k.state === "live").map(k => [k, lead(k)]).filter(([, a]) => a);
+  const under = new Set(rows.map(([k]) => k.address)), cards = list.filter(a => a.pinned || !under.has(a.address));
+  const groups = Number(cards.some(a => a.pinned)) + (groupedBySpace() ? new Set(cards.filter(a => !a.pinned).map(a => a.space)).size : 0);
+  const shown = rows.filter(([k, a]) => (choices[a] ?? layoutOptions().helpers === "folded") !== true || k.status === "blocked" || k.status === "error");
+  return 40 + cards.length * (CARD + GAP) + shown.length * 26 + groups * 30;
+}
+
 function helperChoices() {
   try {
     const value = JSON.parse(localStorage.getItem("helpers.folded") ?? "{}");
