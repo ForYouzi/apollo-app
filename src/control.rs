@@ -20,8 +20,7 @@ fn reply_timeout(cmd: &Value) -> Duration {
         let name = crate::keys::current(name);
         let action = name.split_once(':').map_or(name.as_str(), |(action, _)| action);
         if matches!(action, "space.new" | "tab.new" | "pane.split" | "terminal.open") {
-            // Two folders, each with a possible shell fallback, at up to 10s per call,
-            // after up to 3s for the core's environment (Core::terminal_env).
+            // Two folders, each with a possible shell fallback, at up to 10s per call.
             return Duration::from_secs(45);
         }
         if action == "agent.interrupt" { return Duration::from_secs(75); }

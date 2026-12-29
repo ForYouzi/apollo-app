@@ -13,7 +13,6 @@ pub struct Slot {
     pub available: bool,
     pub read_attempted: bool,
     pub connected: bool,
-    pub legacy_child_lifetime: bool,
     /// When it connected or, while it is not, when that ended.
     pub connected_since: Option<u64>,
     pub pending: Option<mpsc::Receiver<Outcome>>,

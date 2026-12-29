@@ -348,7 +348,7 @@ fn startup_bucket(ms: u64) -> &'static str {
 
 /// A release version (`0.2.0`, `0.2.0-rc.1`), else `other`: never a free string.
 pub(crate) fn version(v: &str) -> String {
-    let v = v.trim().trim_start_matches("apc ").trim_start_matches('v');
+    let v = v.trim().trim_start_matches("apollo-core ").trim_start_matches('v');
     let number = |s: &str| !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit());
     let (core, pre) = v.split_once('-').map_or((v, None), |(c, p)| (c, Some(p)));
     let parts: Vec<&str> = core.split('.').collect();
@@ -759,10 +759,10 @@ mod tests {
     #[test]
     fn versions_are_releases_or_other() {
         assert_eq!(version("0.2.0"), "0.2.0");
-        assert_eq!(version("apc 0.1.5"), "0.1.5");
+        assert_eq!(version("apollo-core 0.1.5"), "0.1.5");
         assert_eq!(version("0.2.0-rc.1"), "0.2.0-rc.1");
         assert_eq!(version("0.2.0-my/secret path"), "other");
-        assert_eq!(version("apc 0.1.5-acmeclient"), "other");
+        assert_eq!(version("apollo-core 0.1.5-acmeclient"), "other");
         assert_eq!(version("0.1.5-rc.x"), "other");
         assert_eq!(version("dev"), "other");
     }

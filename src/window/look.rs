@@ -130,9 +130,9 @@ impl Look {
         }
     }
 
-    fn edit(&mut self, change: impl FnOnce(&mut AppWindow, &mut Window, &mut Context<AppWindow>)) {
+    fn edit<R>(&mut self, change: impl FnOnce(&mut AppWindow, &mut Window, &mut Context<AppWindow>) -> R) -> R {
         let view = self.view.clone();
-        self.cx.update_window(self.window, |_, window, cx| view.update(cx, |this, cx| change(this, window, cx))).unwrap();
+        self.cx.update_window(self.window, |_, window, cx| view.update(cx, |this, cx| change(this, window, cx))).unwrap()
     }
 
     /// Shows an overlay as a mod opens it, takes it, and closes it.
@@ -290,26 +290,7 @@ fn pictures() {
         .map(|(agent, status)| (agent.to_owned(), json!({ "status": status, "at": model::now_ms() - AGE }))).collect();
     std::fs::write(store, json!({ "agents.changed": Value::Object(since).to_string() }).to_string()).unwrap();
     let world = Arc::new(Mutex::new(world(code.to_str().unwrap())));
-    let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(apollo_shell::AppAssets::new(mods::app_dir())), gpui_platform::current_headless_renderer);
-    cx.allow_parking();
-    let requests = cx.update(|cx| {
-        cx.set_reduce_motion(true);
-        let fonts = settings::BUNDLED_FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect();
-        cx.text_system().add_fonts(fonts).unwrap();
-        settings::note_fonts(cx.text_system().all_font_names());
-        mods::init(cx);
-        mods::install_policy()
-    });
-    if ["dark", "light"].contains(&kind.as_str()) { setup(&mut cx, &out, &kind); }
-    mods::set_shared("frame.welcomed".into(), json!("test"));
-    let mut view = None;
-    let extent = if kind == "small" { size(px(420.), px(300.)) } else { size(px(1200.), px(760.)) };
-    let window = cx.open_window(extent, |window, cx| {
-        let v = cx.new(|cx| AppWindow::with_file_events(core(world.clone()), requests, Some(crate::files::FileEvents::for_test(mods::app_dir())), window, cx));
-        view = Some(v.clone());
-        v
-    }).unwrap();
-    let mut look = Look { cx, window: window.into(), view: view.unwrap(), world, out, kind: kind.clone() };
+    let mut look = open(&kind, out, world, |world| core(world.clone()));
     look.wait();
     look.take("everyday");
     if ["small", "big"].contains(&kind.as_str()) {
@@ -325,6 +306,56 @@ fn pictures() {
     machines(&mut look);
     look.run("layout.switch", json!({ "name": "terminals" }));
     look.take("terminals-layout");
+}
+
+/// The window with the shipped mods in the home that is set, on the core `connect` gives.
+fn open(kind: &str, out: PathBuf, world: Arc<Mutex<World>>, connect: impl FnOnce(&Arc<Mutex<World>>) -> Arc<Core>) -> Look {
+    let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(apollo_shell::AppAssets::new(mods::app_dir())), gpui_platform::current_headless_renderer);
+    cx.allow_parking();
+    let requests = cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        let fonts = settings::BUNDLED_FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect();
+        cx.text_system().add_fonts(fonts).unwrap();
+        settings::note_fonts(cx.text_system().all_font_names());
+        mods::init(cx);
+        mods::install_policy()
+    });
+    if ["dark", "light"].contains(&kind) { setup(&mut cx, &out, kind); }
+    mods::set_shared("frame.welcomed".into(), json!("test"));
+    let mut view = None;
+    let extent = if kind == "small" { size(px(420.), px(300.)) } else { size(px(1200.), px(760.)) };
+    let core = connect(&world);
+    let window = cx.open_window(extent, |window, cx| {
+        let v = cx.new(|cx| AppWindow::with_file_events(core, requests, Some(crate::files::FileEvents::for_test(mods::app_dir())), window, cx));
+        view = Some(v.clone());
+        v
+    }).unwrap();
+    Look { cx, window: window.into(), view: view.unwrap(), world, out, kind: kind.to_owned() }
+}
+
+/// On a real core, in a home and a session of its own: `scripts/on-core <test program>` runs it.
+#[::std::prelude::v1::test]
+fn a_terminal_runs_on_a_real_core() {
+    let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
+    assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+    let bin = crate::core_bin::find(None).unwrap().expect("apollo-core on PATH");
+    crate::core_bin::use_core(bin);
+    mods::write_workspace().unwrap();
+    let mut look = open("core", out, Default::default(), |_| Core::connect().unwrap());
+    let core = look.edit(|this, _, _| this.core.clone());
+    assert_eq!(crate::apc::check(&core.hello), Ok(()));
+    look.wait();
+    let script = "printf 'on %s, tmux [%s]\\n' \"$TERM_PROGRAM\" \"$TMUX\"; sleep 600";
+    look.run("space.new", json!({ "name": "first", "argv": ["/bin/sh", "-c", script] }));
+    look.wait();
+    let list = core.call("terminal.list", json!({})).unwrap();
+    let terminal = &list["terminals"][0];
+    let text = core.call("terminal.read", json!({ "terminal": terminal["address"] })).unwrap();
+    assert!(text["text"].as_str().unwrap().contains("on kitty, tmux []"), "{text}");
+    assert!(terminal["labels"]["apollo.space"].is_string() && terminal["labels"]["apollo.tab"].is_string(), "{terminal}");
+    let document = core.call("doc.get", json!({ "name": "apollo-app" })).unwrap();
+    assert_eq!(document["value"]["spaces"][0]["name"], "first", "{document}");
+    look.take("first-terminal");
 }
 
 /// The screens shown instead of the window until a core runs.

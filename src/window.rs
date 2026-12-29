@@ -1059,7 +1059,7 @@ impl AppWindow {
         std::thread::spawn(move || {
             if let Ok(s) = core.call("server.status", json!({})) {
                 let text = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_owned);
-                crate::update::set_core(text("version").map(|v| v.trim_start_matches("apc ").to_owned()), text("installed_by"));
+                crate::update::set_core(text("version").map(|v| v.trim_start_matches("apollo-core ").to_owned()), text("installed_by"));
             }
         });
     }
@@ -2603,7 +2603,6 @@ impl AppWindow {
                 slot.unlisted = false;
                 slot.away = crate::mirror_sync::away(state, machine["why"].as_str(), reason.as_deref());
                 slot.connection(state == "connected", machine["since_ms"].as_u64(), reason);
-                slot.legacy_child_lifetime = crate::apc::legacy_child_lifetime(&machine["version"]);
             }
             if self.model.spaces.iter().any(|s| s.machine.as_deref().is_some_and(|m| !states.contains_key(m))) {
                 let mut view = crate::mirror::View::capture(&self.model);
@@ -3126,14 +3125,12 @@ impl AppWindow {
                 "apollo.seen": "0",
                 "apollo.launch": launch.pane,
             });
-            let env = core.terminal_env(on);
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
-                let run = |argv, cwd| core.run(argv, cwd, env.clone(), labels.clone(), on, launch.size, display.clone());
+                let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
                 match run(argv.to_vec(), cwd.clone()) {
                     // A machine without sh may have PowerShell instead.
                     Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
-                        && crate::apc::error_kind(&e) == Some("spawn_failed")
-                        && format!("{e:#}").contains("not found") =>
+                        && crate::apc::error_data(&e, "cause") == Some("no_program") =>
                     {
                         run(Self::powershell_argv(argv), cwd)
                     }
@@ -3538,14 +3535,13 @@ impl AppWindow {
 
     /// An explicit terminal.kill follows sub-agents until it reaches one placed in the window.
     fn kill_tree(&mut self, address: &str, cx: &mut Context<Self>) {
-        let doomed = kill_targets(vec![address.to_owned()], &self.model, &self.live, |_| true);
+        let doomed = kill_targets(vec![address.to_owned()], &self.model, &self.live);
         self.kill(doomed, cx);
     }
 
     fn close_terminals(&mut self, addresses: Vec<String>, cx: &mut Context<Self>) {
-        let legacy = |address: &str| legacy_terminal_core(address, &self.core.hello, &self.documents);
-        let doomed = kill_targets(addresses, &self.model, &self.live, legacy);
-        self.kill(doomed, cx);
+        // The core ends the helpers that go with them.
+        self.kill(addresses, cx);
     }
 
     fn kill(&mut self, addresses: Vec<String>, cx: &mut Context<Self>) {
@@ -6456,9 +6452,7 @@ fn reconnect_wait(distro: Option<&str>, failures: u32) -> (Duration, Option<Stri
 fn run_following_folder(mut folder: String, follow: bool, on: Option<&str>, mut run: impl FnMut(Option<String>) -> anyhow::Result<String>) -> anyhow::Result<(String, String)> {
     let result = run(Some(folder.clone()).filter(|f| !f.is_empty()));
     let address = match result {
-        // A missing folder and a missing program both report spawn_failed. The holder's
-        // timeout may still create a terminal, so never retry that ambiguous outcome.
-        Err(e) if follow && !folder.is_empty() && crate::apc::error_kind(&e) == Some("spawn_failed") && !format!("{e:#}").contains("the holder did not answer") => {
+        Err(e) if follow && !folder.is_empty() && crate::apc::error_data(&e, "cause") == Some("no_folder") => {
             folder = if on.is_some() { String::new() } else { home() };
             run(Some(folder.clone()).filter(|f| !f.is_empty()))?
         }
@@ -6593,23 +6587,13 @@ fn sized(slot: Div, n: &Node, axis: Axis, total_weight: f32) -> Div {
     slot
 }
 
-/// What a terminal runs now (core's `foreground`), else what it started with.
-fn legacy_terminal_core(address: &str, hello: &Value, documents: &BTreeMap<String, crate::mirror_sync::Slot>) -> bool {
-    match address.split_once('/') {
-        Some((machine, _)) => documents.get(machine).is_some_and(|slot| slot.legacy_child_lifetime),
-        None => crate::apc::legacy_child_lifetime(&hello["version"]),
-    }
-}
-
-fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, Value>, walk: impl Fn(&str) -> bool) -> Vec<String> {
+fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, Value>) -> Vec<String> {
     let mut i = 0;
     while i < doomed.len() {
         let parent = doomed[i].clone();
         i += 1;
-        if !walk(&parent) { continue; }
         for (addr, rec) in live {
             if rec["parent"].as_str() == Some(parent.as_str())
-                && walk(addr)
                 && !doomed.contains(addr)
                 && model.pane_of(addr).is_none()
                 && !rec.pointer("/labels/apollo.space").and_then(Value::as_str).is_some_and(|space| !space.is_empty())
@@ -6621,6 +6605,7 @@ fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, V
     doomed
 }
 
+/// What a terminal runs now (core's `foreground`), else what it started with.
 fn running_argv(rec: &serde_json::Map<String, Value>) -> Option<&Value> {
     rec.get("foreground").and_then(|f| f.get("argv")).filter(|a| a.as_array().is_some_and(|a| !a.is_empty())).or_else(|| rec.get("argv"))
 }
@@ -7043,36 +7028,23 @@ mod tests {
     use gpui::prelude::*;
 
     #[test]
-    fn close_only_walks_hidden_children_on_older_cores() {
-        use super::{Model, Tab, kill_targets, legacy_terminal_core};
+    fn ending_a_terminal_takes_its_hidden_helpers_but_no_placed_one() {
+        use super::{Model, Tab, kill_targets};
         use serde_json::json;
 
         let mut model = Model::default();
-        model.add_space("s", "", "", Tab::new("tab", "", "pane", "old/t4"));
+        model.add_space("s", "", "", Tab::new("tab", "", "pane", "box/t4"));
         let live = [
-            ("t2", json!({"parent": "t1", "die_with_parent": false})),
-            ("old/t2", json!({"parent": "old/t1", "die_with_parent": false})),
-            ("old/t3", json!({"parent": "old/t2"})),
-            ("old/t4", json!({"parent": "old/t1"})),
-            ("old/t5", json!({"parent": "old/t4"})),
-            ("old/t6", json!({"parent": "old/t1", "labels": {"apollo.space": "other"}})),
-            ("new/t2", json!({"parent": "new/t1", "die_with_parent": false})),
-            ("new/t3", json!({"parent": "old/t1", "die_with_parent": false})),
+            ("t2", json!({"parent": "t1"})),
+            ("box/t2", json!({"parent": "box/t1"})),
+            ("box/t3", json!({"parent": "box/t2"})),
+            ("box/t4", json!({"parent": "box/t1"})),
+            ("box/t5", json!({"parent": "box/t4"})),
+            ("box/t6", json!({"parent": "box/t1", "labels": {"apollo.space": "other"}})),
         ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
-        let documents = [("old", "0.1.11"), ("new", "0.1.13")].into_iter().map(|(name, version)| {
-            let mut slot = crate::mirror_sync::Slot::default();
-            slot.legacy_child_lifetime = crate::apc::legacy_child_lifetime(&json!(version));
-            (name.to_owned(), slot)
-        }).collect();
-        let close = |version| {
-            let hello = json!({"version": version});
-            let roots = ["t1", "old/t1", "new/t1"].map(str::to_owned).to_vec();
-            let mut targets = kill_targets(roots, &model, &live, |address| legacy_terminal_core(address, &hello, &documents));
-            targets.sort();
-            targets
-        };
-        assert_eq!(close("apc 0.1.12"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1", "t2"]);
-        assert_eq!(close("apc 0.1.13"), ["new/t1", "old/t1", "old/t2", "old/t3", "t1"]);
+        let mut doomed = kill_targets(vec!["box/t1".into()], &model, &live);
+        doomed.sort();
+        assert_eq!(doomed, ["box/t1", "box/t2", "box/t3"]);
     }
 
     #[test]
@@ -7133,35 +7105,31 @@ mod tests {
     }
 
     #[test]
-    fn terminal_folders_retry_only_definite_spawn_failures_in_home() {
-        let failed = |message| anyhow::Error::new(crate::apc::RpcError(serde_json::json!({"message": message, "data": {"kind": "spawn_failed"}})));
+    fn a_followed_folder_that_is_gone_starts_in_home_and_nothing_else_is_tried_twice() {
+        // By what the core says is wrong, never by its words.
+        let failed = |cause: &str| anyhow::Error::new(crate::apc::RpcError(serde_json::json!({"message": "no such folder", "data": {"kind": "spawn_failed", "cause": cause}})));
         let mut folders = Vec::new();
         let result = super::run_following_folder("deleted".into(), true, None, |folder| {
             folders.push(folder.clone());
-            if folder.as_deref() == Some("deleted") { Err(failed("invalid directory")) } else { Ok("t2".into()) }
+            if folder.as_deref() == Some("deleted") { Err(failed("no_folder")) } else { Ok("t2".into()) }
         }).unwrap();
         assert_eq!(folders, vec![Some("deleted".into()), Some(super::home())]);
         assert_eq!(result, ("t2".into(), super::home()));
         let result = super::run_following_folder("/remote/deleted".into(), true, Some("remote"), |folder| {
-            if folder.is_some() { Err(failed("invalid directory")) } else { Ok("remote/t2".into()) }
+            if folder.is_some() { Err(failed("no_folder")) } else { Ok("remote/t2".into()) }
         }).unwrap();
         assert_eq!(result, ("remote/t2".into(), String::new()));
-        for (follow, folder, message) in [(false, "explicit", "invalid directory"), (true, "", "invalid directory"), (true, "inherited", "the holder did not answer")] {
+        for (follow, folder, cause) in [(false, "explicit", "no_folder"), (true, "", "no_folder"), (true, "inherited", "no_program"), (true, "inherited", "denied"), (true, "inherited", "unknown")] {
             let mut calls = 0;
-            assert!(super::run_following_folder(folder.into(), follow, None, |_| { calls += 1; Err(failed(message)) }).is_err());
-            assert_eq!(calls, 1);
+            assert!(super::run_following_folder(folder.into(), follow, None, |_| { calls += 1; Err(failed(cause)) }).is_err());
+            assert_eq!(calls, 1, "{cause}");
         }
         let mut calls = 0;
         assert!(super::run_following_folder("inherited".into(), true, None, |_| { calls += 1; Err(anyhow::anyhow!("lost the core")) }).is_err());
         assert_eq!(calls, 1);
         let mut calls = 0;
-        let result = super::run_following_folder("existing".into(), true, None, |_| { calls += 1; Ok("t1".into()) }).unwrap();
-        assert_eq!(calls, 1);
-        assert_eq!(result, ("t1".into(), "existing".into()));
-        let mut calls = 0;
-        let error = super::run_following_folder("deleted".into(), true, None, |_| { calls += 1; Err(failed(if calls == 1 { "first" } else { "second" })) }).unwrap_err();
-        assert_eq!(calls, 2);
-        assert!(error.to_string().contains("second"));
+        let error = super::run_following_folder("deleted".into(), true, None, |_| { calls += 1; Err(failed("no_folder").context(calls)) }).unwrap_err();
+        assert_eq!((calls, error.to_string()), (2, "2".into()));
     }
 
     #[test]
@@ -9797,24 +9765,23 @@ export default class extends View {
     }
 
     #[test]
-    fn a_retried_launch_reads_the_cores_environment_once() {
-        in_own_process("retried_launch_env");
+    fn a_machine_without_sh_or_the_folder_gets_another_try() {
+        in_own_process("retried_launch");
     }
 
     #[gpui::test]
-    fn retried_launch_env(cx: &mut gpui::TestAppContext) {
+    fn retried_launch(cx: &mut gpui::TestAppContext) {
         use serde_json::json;
-        if !running_alone("retried_launch_env") { return; }
+        if !running_alone("retried_launch") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
         let (send, requests) = std::sync::mpsc::channel();
         let core = crate::apc::with_test_rpc(move |request| {
             let method = request["method"].as_str().unwrap().to_owned();
-            if !matches!(method.as_str(), "machine.exec" | "terminal.run") { return Some(Ok(json!({}))); }
+            if !matches!(method.as_str(), "terminal.run") { return Some(Ok(json!({}))); }
             send.send((method.clone(), request["params"].clone())).unwrap();
             Some(match (method.as_str(), request.pointer("/params/argv/0").and_then(serde_json::Value::as_str), request.pointer("/params/cwd").and_then(serde_json::Value::as_str)) {
-                ("machine.exec", ..) => Ok(json!({"code": 41})),
-                (_, Some("sh"), _) => Err(json!({"message":"sh: not found","data":{"kind":"spawn_failed"}})),
-                (_, _, Some("/deleted")) => Err(json!({"message":"no such folder","data":{"kind":"spawn_failed"}})),
+                (_, Some("sh"), _) => Err(json!({"message":"cannot start it","data":{"kind":"spawn_failed","cause":"no_program"}})),
+                (_, _, Some("/deleted")) => Err(json!({"message":"cannot start it","data":{"kind":"spawn_failed","cause":"no_folder"}})),
                 _ => Ok(json!({"address":"box/t1"})),
             })
         });
@@ -9829,9 +9796,9 @@ export default class extends View {
         });
         cx.run_until_parked();
         let seen: Vec<_> = requests.try_iter().collect();
-        assert_eq!(seen.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["machine.exec", "terminal.run", "terminal.run", "terminal.run", "terminal.run"]);
+        assert_eq!(seen.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["terminal.run"; 4]);
         for (_, params) in &seen { assert_eq!(params["on"], "box"); }
-        for (_, params) in &seen[1..] { assert_eq!(params["env"]["TMUX"], ""); }
+
     }
 
     #[test]

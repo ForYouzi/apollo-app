@@ -259,6 +259,11 @@ pub fn error_kind(error: &anyhow::Error) -> Option<&str> {
     error.downcast_ref::<RpcError>().and_then(RpcError::kind)
 }
 
+/// More of what a failed call says (`cause`, `started`, `terminal`).
+pub fn error_data<'a>(error: &'a anyhow::Error, key: &str) -> Option<&'a str> {
+    error.downcast_ref::<RpcError>()?.0.pointer("/data")?.get(key)?.as_str()
+}
+
 /// Why a running core can't serve this app.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mismatch {
@@ -276,12 +281,8 @@ pub fn core_min() -> &'static str {
 }
 
 fn semver(v: &str) -> (u64, u64, u64) {
-    let mut p = v.trim().trim_start_matches("apc ").split(['.', '-']).map(|n| n.parse::<u64>().unwrap_or(0));
+    let mut p = v.trim().trim_start_matches("apollo-core ").split(['.', '-']).map(|n| n.parse::<u64>().unwrap_or(0));
     (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0))
-}
-
-pub fn legacy_child_lifetime(version: &Value) -> bool {
-    version.as_str().is_some_and(|v| semver(v) < (0, 1, 13))
 }
 
 /// Whether a core's hello says it can serve this app.
@@ -363,9 +364,6 @@ fn read_hello(stdin: &mut impl Write, stdout: &mut impl BufRead) -> Result<Value
     stdout.read_line(&mut line)?;
     serde_json::from_str(&line).context("bad hello reply from core")
 }
-
-/// Exits 40, plus 1 when the core's environment has tmux's variables and 2 when it has screen's.
-const MULTIPLEXER_PROBE: &str = r#"n=40; [ -n "$TMUX" ] && n=41; [ -n "$STY" ] && n=$((n+2)); exit $n"#;
 
 impl Core {
     /// Connects to the user's core (starting it if needed) and switches to framed mode.
@@ -536,49 +534,42 @@ impl Core {
         String::from_utf8(base64::engine::general_purpose::STANDARD.decode(result["stdout"].as_str()?).ok()?).ok()
     }
 
-    /// The variables of a tmux or screen the core was started in. It passes them to every
-    /// terminal, and programs then think they run in one: Claude Code stops showing images.
-    /// `env` can only empty a variable, which some programs still take as set (Helix would
-    /// use tmux's clipboard), so a core without them is left alone.
-    fn inherited_multiplexer(&self, on: Option<&str>) -> &'static [&'static str] {
-        let probe = json!({"argv": ["sh", "-c", MULTIPLEXER_PROBE], "on": on, "timeout": 2});
-        let code = self.call_timeout("machine.exec", probe, Duration::from_secs(3)).ok().and_then(|r| r["code"].as_i64());
-        match code {
-            Some(41) => &["TMUX", "TMUX_PANE"],
-            Some(42) => &["STY"],
-            Some(43) => &["TMUX", "TMUX_PANE", "STY"],
-            _ => &[],
-        }
-    }
-
-    /// What a terminal adds to the environment of the core it starts on. Takes up to 3 s:
-    /// ask once per launch, not per try (control.rs waits for all of it).
-    pub fn terminal_env(&self, on: Option<&str>) -> Value {
+    /// What a terminal adds to the environment of the core it starts on, for the program and
+    /// every helper it starts.
+    pub fn terminal_env() -> Value {
         // The core tells programs this name, also when they ask the terminal itself (XTVERSION). They
         // don't know Apollo, so it is the name of a terminal that can do the same: images, marked
         // links, the kitty keyboard. Not `ghostty`: there, Claude Code opens links on a plain click.
-        let mut env = json!({
+        json!({
             "TERM": "xterm-256color",
             "COLORTERM": "truecolor",
             "TERM_PROGRAM": "kitty",
             "TERM_PROGRAM_VERSION": concat!("apollo ", env!("CARGO_PKG_VERSION")),
-        });
-        for name in self.inherited_multiplexer(on) {
-            env[*name] = "".into();
-        }
-        env
+        })
     }
 
     /// Starts a program in a new core terminal and returns its address (`tN`).
     /// Starts a terminal, here or on another machine (`on`: its name in `apc machine ls`).
-    /// `env` comes from `terminal_env` for the same machine.
-    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, env: Value, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
-        let mut params = json!({"argv": argv, "cwd": cwd, "env": env, "labels": labels, "on": on, "keep": true, "display": display});
-        // Released cores ignore unknown parameters, including when forwarding to another machine.
+    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
+        let mut params = json!({
+            "argv": argv, "cwd": cwd, "env": Self::terminal_env(), "labels": labels, "on": on, "keep": true, "display": display,
+            // The person's own program, never a template of that name.
+            "literal": true,
+            // Of a tmux or screen the core was started in: programs would think they run in one,
+            // and Claude Code stops showing images there.
+            "unset_env": ["TMUX", "TMUX_PANE", "STY"],
+        });
         if let Some((cols, rows)) = size {
             params["size"] = json!({"cols": cols, "rows": rows});
         }
-        let r = self.call("terminal.run", params)?;
+        let r = match self.call("terminal.run", params) {
+            // The program may be running: use its terminal rather than start a second one.
+            Err(e) if error_data(&e, "started") == Some("unknown") => {
+                let Some(address) = error_data(&e, "terminal").map(str::to_owned) else { return Err(e) };
+                self.call("terminal.get", json!({"terminal": address}))?
+            }
+            r => r?,
+        };
         r.get("address")
             .and_then(Value::as_str)
             .map(str::to_owned)
@@ -945,51 +936,42 @@ mod tests {
             routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()).unwrap()
                 .send(Ok(json!({"address": "t1"}))).unwrap();
         });
-        assert_eq!(core.run(vec![], None, json!({}), json!({}), None, Some((80, 24)), display).unwrap(), "t1");
+        assert_eq!(core.run(vec![], None, json!({}), None, Some((80, 24)), display).unwrap(), "t1");
         peer.join().unwrap();
     }
 
     #[test]
-    fn terminals_lose_only_the_multiplexer_their_core_runs_in() {
-        for (reply, emptied) in [
-            (Ok(json!({"code": 40})), &[][..]),
-            (Ok(json!({"code": 41})), &["TMUX", "TMUX_PANE"][..]),
-            (Ok(json!({"code": 42})), &["STY"][..]),
-            (Ok(json!({"code": 43})), &["TMUX", "TMUX_PANE", "STY"][..]),
-            // A shell's own error, a timeout, and a machine without sh say nothing.
-            (Ok(json!({"code": 2})), &[][..]),
-            (Ok(json!({"code": null, "timed_out": true})), &[][..]),
-            (Err(json!({"code": -32000, "message": "spawn_failed"})), &[][..]),
-        ] {
-            let (tx, rx) = mpsc::channel();
-            let answer = reply.clone();
-            let core = with_test_rpc(move |request| {
-                tx.send(request.clone()).unwrap();
-                Some(if request["method"] == "machine.exec" { answer.clone() } else { Ok(json!({"address": "t1"})) })
-            });
-            assert_eq!(core.run(vec![], None, core.terminal_env(Some("box")), json!({}), Some("box"), None, json!({})).unwrap(), "t1");
-            let sent: Vec<Value> = rx.try_iter().collect();
-            assert_eq!(sent.iter().map(|r| (&r["method"], &r["params"]["on"])).collect::<Vec<_>>(),
-                [(&json!("machine.exec"), &json!("box")), (&json!("terminal.run"), &json!("box"))]);
-            // The core would turn `apollo` into `ghostty`, where Claude Code opens links on a plain click.
-            assert_eq!(sent[1]["params"]["env"]["TERM_PROGRAM"], "kitty");
-            for name in ["TMUX", "TMUX_PANE", "STY"] {
-                let expected = emptied.contains(&name).then(|| json!(""));
-                assert_eq!(sent[1]["params"]["env"].get(name), expected.as_ref(), "{name} after {reply:?}");
-            }
-        }
+    fn a_launch_is_literal_and_loses_the_multiplexer_its_core_runs_in() {
+        let (tx, rx) = mpsc::channel();
+        let core = with_test_rpc(move |request| {
+            tx.send(request.clone()).unwrap();
+            Some(Ok(json!({"address": "box/t1"})))
+        });
+        assert_eq!(core.run(vec!["reviewer".into()], None, json!({}), Some("box"), None, json!({})).unwrap(), "box/t1");
+        let sent: Vec<Value> = rx.try_iter().collect();
+        assert_eq!(sent.len(), 1, "nothing is asked first");
+        let params = &sent[0]["params"];
+        assert_eq!((&params["literal"], &params["on"], &params["keep"]), (&json!(true), &json!("box"), &json!(true)));
+        assert_eq!(params["unset_env"], json!(["TMUX", "TMUX_PANE", "STY"]));
+        // The core would turn `apollo` into `ghostty`, where Claude Code opens links on a plain click.
+        assert_eq!(params["env"]["TERM_PROGRAM"], "kitty");
+        assert_eq!(params["env"]["TERM_PROGRAM_VERSION"], concat!("apollo ", env!("CARGO_PKG_VERSION")));
     }
 
-    #[cfg(unix)]
     #[test]
-    fn the_multiplexer_probe_reads_tmux_and_screen() {
-        for (vars, code) in [
-            (&[][..], 40), (&[("TMUX", "")][..], 40), (&[("TMUX_PANE", "%0")][..], 40),
-            (&[("TMUX", "/tmp/a b,1,0")][..], 41), (&[("STY", "1.x")][..], 42), (&[("TMUX", "x"), ("STY", "1.x")][..], 43),
-        ] {
-            let mut sh = std::process::Command::new("sh");
-            sh.args(["-c", MULTIPLEXER_PROBE]).env_remove("TMUX").env_remove("TMUX_PANE").env_remove("STY").envs(vars.iter().copied());
-            assert_eq!(sh.status().unwrap().code(), Some(code), "{vars:?}");
+    fn a_launch_nobody_knows_the_end_of_uses_the_terminal_it_left() {
+        for (terminal, there) in [(Some("box/t1"), true), (Some("box/t1"), false), (None, false)] {
+            let (tx, rx) = mpsc::channel();
+            let core = with_test_rpc(move |request| {
+                tx.send(request["method"].clone()).unwrap();
+                Some(match request["method"].as_str().unwrap() {
+                    "terminal.run" => Err(json!({"message": "the holder did not answer", "data": {"kind": "spawn_failed", "started": "unknown", "terminal": terminal}})),
+                    _ if there => Ok(json!({"address": "box/t1", "state": "live"})),
+                    _ => Err(json!({"message": "no terminal", "data": {"kind": "not_found"}})),
+                })
+            });
+            assert_eq!(core.run(vec![], None, json!({}), Some("box"), None, json!({})).ok().as_deref(), there.then_some("box/t1"));
+            assert_eq!(rx.try_iter().filter(|m| m == "terminal.run").count(), 1, "never started twice");
         }
     }
 
@@ -1134,13 +1116,5 @@ mod tests {
         assert_eq!(check(&hello(1, "9.9.9", &["terminal.run"])), Err(Mismatch::Missing(USES[1..].iter().map(|m| m.to_string()).collect())));
         // 0.10 is newer than 0.9 (numbers, not text).
         assert!(semver("0.10.0") > semver("0.9.3"));
-    }
-
-    #[test]
-    fn cores_without_the_new_child_lifetime_default_can_still_serve_the_app() {
-        for have in ["0.1.11", "0.1.12"] {
-            assert_eq!(check(&hello(GENERATION, have, USES)), Ok(()));
-        }
-        assert!(matches!(check(&hello(GENERATION, "0.1.10", USES)), Err(Mismatch::TooOld { .. })));
     }
 }

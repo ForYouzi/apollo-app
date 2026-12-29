@@ -4,8 +4,8 @@
 //! Where it looks, in order: `core` in settings.json; this process's PATH;
 //! the person's login shell's PATH (an app opened from the Dock or a
 //! launcher doesn't get it); then the usual install places. A candidate
-//! counts only if `--version` says `apc …`: some window managers ship an
-//! unrelated `apc`.
+//! counts only if `--version` says `apollo-core …`: other programs are
+//! called `apc` too.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -120,14 +120,14 @@ fn merged_path(login: Option<&std::ffi::OsStr>, usual: &[PathBuf], current: &std
     std::env::join_paths(dirs).ok()
 }
 
-/// `apc X.Y.Z` if this binary is apollo-core and runs.
+/// `apollo-core X.Y.Z` if this binary is apollo-core and runs.
 pub fn version(bin: &Path) -> Option<String> {
     if crate::wsl::active().is_some() {
         return crate::wsl::version(bin).ok().flatten();
     }
     let out = crate::spawn::command(bin).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (out.status.success() && text.starts_with("apc ")).then_some(text)
+    (out.status.success() && text.starts_with("apollo-core ")).then_some(text)
 }
 
 /// The first apollo-core found, or None; WSL reachability failures remain errors.
@@ -188,8 +188,6 @@ fn usual_dirs(home: &Path) -> Vec<PathBuf> {
     ];
     if cfg!(target_os = "macos") {
         dirs.push(home.join(".local/share/apollo-core/current/Contents/MacOS"));
-        // Older installers placed the bundle directly in apollo-core.
-        dirs.push(home.join(".local/share/apollo-core/Apollo Core.app/Contents/MacOS"));
     }
     dirs
 }
@@ -336,7 +334,7 @@ fn ensure_core_bundle(version: &str) -> Result<(), String> {
         &releases,
     ]);
     cmd.env("APC_BUNDLE_ONLY", "1");
-    if let Some(v) = version.strip_prefix("apc ") {
+    if let Some(v) = version.strip_prefix("apollo-core ") {
         cmd.env("APC_VERSION", v);
     }
     if resolved.is_absolute()
@@ -376,9 +374,8 @@ mod tests {
     fn the_independent_core_bundle_is_a_discovery_fallback() {
         let home = Path::new("/Users/test");
         let dir = home.join(".local/share/apollo-core/current/Contents/MacOS");
-        let legacy = home.join(".local/share/apollo-core/Apollo Core.app/Contents/MacOS");
         let dirs = usual_dirs(home);
-        assert_eq!(&dirs[dirs.len() - 2..], &[dir.clone(), legacy]);
+        assert_eq!(dirs.last(), Some(&dir));
         assert_eq!(names(&dir)[0], dir.join("apollo-core"));
     }
 
@@ -397,7 +394,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("apollo-core-reselect-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let bad = root.join("bad-apc");
-        std::fs::write(&bad, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo apc 0.1.18; exit; fi\nread hello\necho unusable >&2\nexit 1\n").unwrap();
+        std::fs::write(&bad, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo apollo-core 0.1.18; exit; fi\nread hello\necho unusable >&2\nexit 1\n").unwrap();
         std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o755)).unwrap();
         for replacement in ["chosen", "installed"] {
             use_core(find(Some(bad.to_str().unwrap())).unwrap().unwrap());
@@ -473,7 +470,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-bin");
         assert_eq!(version(&dir.join("apc")), None);
         let real = dir.join("apollo-core");
-        assert_eq!(version(&real).as_deref(), Some("apc 0.1.1"));
+        assert_eq!(version(&real).as_deref(), Some("apollo-core 0.1.1"));
         assert_eq!(find(Some(real.to_str().unwrap())), Ok(Some(real)));
     }
 

@@ -906,8 +906,6 @@ The main ones:
   model pane; composition edits belong to the mod (edit its layout instead).
   Closing panes, tabs or spaces ends the terminals in them. Core ends dependent
   children and keeps children started with `--outlive-parent` running.
-  On cores older than 0.1.13, Apollo ends hidden children too, stopping at
-  children with a pane or `apollo.space` label.
 - Terminals: `terminal.open {argv?, folder?, place?, name?}` (`folder` sets the
   starting directory for tabs and right/down splits, with or without `argv`),
   `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
@@ -997,7 +995,7 @@ The main ones:
   wants it. An answer goes only to ssh, never on a command line. A question Apollo doesn't know
   opens the terminal it is in. An install goes on when the dialog closes, and the machine shows in
   the sidebar when it is done. On Windows (without WSL) apollo-core can't ask, so the dialog says
-  what to do instead. Update remote cores older than 0.1.13 from Settings → Machines so children started there end with their parent by default.
+  what to do instead.
   If a Linux server reports that programs stop at logout, its
   added card warns that agents stop when you disconnect and offers the administrator's
   `sudo loginctl enable-linger -- <user>` command with Copy. A warning mark in

@@ -1004,7 +1004,7 @@ mod tests {
         let bin = home.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
         let core = bin.join("apc");
-        std::fs::write(&core, "#!/bin/sh\nprintf 'apc 0.1.0\\n'\n").unwrap();
+        std::fs::write(&core, "#!/bin/sh\nprintf 'apollo-core 0.1.0\\n'\n").unwrap();
         std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
         let probe = |configured: &str, shell: &Path| {
             Command::new("/bin/sh")
@@ -1057,7 +1057,7 @@ mod tests {
         std::fs::write(
             &windows,
             format!(
-                "#!/bin/sh\nprintf ran > '{}'\necho 'apc 0.1.0'\n",
+                "#!/bin/sh\nprintf ran > '{}'\necho 'apollo-core 0.1.0'\n",
                 marker.display()
             ),
         )
@@ -1073,7 +1073,7 @@ mod tests {
         );
         assert!(!marker.exists());
         // An extensionless symlink must not execute PE bytes, in either probe mode.
-        std::fs::write(&windows, format!("MZ=1\nprintf ran > '{}'\necho 'apc 0.1.0'\n", marker.display())).unwrap();
+        std::fs::write(&windows, format!("MZ=1\nprintf ran > '{}'\necho 'apollo-core 0.1.0'\n", marker.display())).unwrap();
         let alias = root.join("renamed apc");
         std::os::unix::fs::symlink(&windows, &alias).unwrap();
         let out = probe(alias.to_str().unwrap(), Path::new("/bin/false"));

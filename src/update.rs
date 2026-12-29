@@ -361,7 +361,7 @@ pub fn update_core() {
         c.updating = false;
         match result {
             Ok(now) => {
-                c.version = Some(now.trim_start_matches("apc ").to_owned());
+                c.version = Some(now.trim_start_matches("apollo-core ").to_owned());
                 c.ready = None;
                 crate::telemetry::count("core_update_ok");
             }

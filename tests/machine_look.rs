@@ -77,7 +77,7 @@ mod look {
             match (program, args) {
                 ("ssh", _) => (0, "OpenSSH_10.5p1".into()),
                 ("sh", _) => (0, if matches!(self.at, 1 | 2) { "lflags: icanon -echo echoe" } else { "lflags: icanon echo echoe" }.into()),
-                (_, ["--version"]) => (0, "apc 0.1.23".into()),
+                (_, ["--version"]) => (0, "apollo-core 0.1.23".into()),
                 (_, ["machine", "ls", ..]) => (0, json!({"machines": if self.added { json!([{"name":"lisbon","target":"sam@lisbon","state":"connected"}]) } else { json!([]) }}).to_string()),
                 (_, ["machine", "add", ..]) if self.asks => fails("unreachable", "cannot reach sam@lisbon: Host key verification failed."),
                 (_, ["machine", "add", ..]) if self.missing => fails("apc_missing", "apc is not installed"),

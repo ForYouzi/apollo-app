@@ -358,7 +358,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                 "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["machine", "add", "--json", "--", "host"])) => {
                     Some(json!({"code":1,"stdout":"{\"error\":{\"kind\":\"apc_missing\",\"message\":\"apc is not installed on host\"}}","stderr":""}))
                 }
-                "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["--version"])) => Some(json!({"code":0,"stdout":"apc 0.1.23\n","stderr":""})),
+                "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["--version"])) => Some(json!({"code":0,"stdout":"apollo-core 0.1.23\n","stderr":""})),
                 "apc" if first == json!(["--json", "network", "status"]) => {
                     Some(json!({"code":0,"stdout":"{\"joined\":false,\"admin\":false}","stderr":""}))
                 }

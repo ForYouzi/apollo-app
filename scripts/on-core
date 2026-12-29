@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Runs a test on a real apollo-core, in folders and a session of its own: never the person's.
+#
+#   scripts/on-core <test program> [test ...]    default: every test that says it needs a core
+#
+# APC_BIN is the folder with apollo-core and apc (default: where PATH has them).
+set -euo pipefail
+bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+shift
+root=$(mktemp -d /var/tmp/apollo-on-core.XXXX)
+mkdir -p "$root/run" "$root/out"
+chmod 700 "$root/run"
+[[ -n ${APC_BIN:-} ]] && PATH=$APC_BIN:$PATH
+core=$(dirname "$(command -v apollo-core)")
+run() {
+  env -i HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/run" \
+    APC_SESSION="dev-app-$$" PATH="$core:/usr/bin:/bin" SHELL=/bin/sh LANG=C.UTF-8 TMPDIR="$root" \
+    APOLLO_APP_HOME="$root/home" APOLLO_APP_NO_UPDATE=1 APOLLO_APP_NO_SOUND=1 APOLLO_TEST_TMPDIR="$root" \
+    APOLLO_ON_CORE="${LOOK_OUT:-$root/out}" "$@"
+}
+trap 'run apc server stop >/dev/null 2>&1 || true; rm -rf "$root"' EXIT
+[[ $# -gt 0 ]] || set -- $("$bin" --list | sed -n 's/^\(.*on_a_real_core\): test$/\1/p')
+for test in "$@"; do run "$bin" --exact "$test" --nocapture --test-threads=1; done
