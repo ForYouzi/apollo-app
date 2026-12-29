@@ -278,6 +278,7 @@ test("the spaces list takes the share of the height its spaces need, and never o
   };
   expect(await settle(700, 1 * 46, undefined, false, 200)).toMatchObject({ height: 175 });
   expect(await settle(700, 9 * 46, undefined, false, 200)).toMatchObject({ height: 448 }); // The agents need less.
+  expect(await settle(1250, 24 * 46, undefined, false, 86)).toMatchObject({ height: 34 + 24 * 46 }); // Also when that is over nine tenths.
   const three = await settle(500, 3 * 46);
   expect(three.height).toBe(172);
   expect(three.ran.length).toBe(1); // Once, then it rests.

@@ -447,14 +447,17 @@ fn flush(vt: &Vt, y: u32, x: u16, top: u32) -> Joined {
     let joined: String = parts.iter().flat_map(|(_, cells)| cells).map(|c| c.ch).collect();
     // Too long for a link: the scanner finds none in it, and its first row alone would open.
     if parts.len() > 1 && joined.len() > MAX_LINK_BYTES {
-        return if joined.contains("://") { Joined::Unproven } else { Joined::None };
+        return if joined.contains(':') { Joined::Unproven } else { Joined::None };
     }
     for url in crate::links::url_spans(&joined) {
         let found = slice(&parts, url.clone());
         if found.len() < 2 || !holds(&found, y, x) {
             continue;
         }
-        if (down && url.end == joined.len()) || joined[url.clone()].matches("://").count() > 1 {
+        // A host cut in two could be anyone's, as in `host_cut`.
+        let first: String = found[0].1.iter().map(|c| c.ch).collect();
+        let cut = ["https://", "http://"].iter().any(|s| joined[url.clone()].starts_with(s) && !first.get(s.len()..).is_some_and(|host| host.contains(['/', '?', '#'])));
+        if cut || (down && url.end == joined.len()) || joined[url.clone()].matches("://").count() > 1 {
             return Joined::Unproven;
         }
         return if joined[url].starts_with("file:") { Joined::File(found) } else { Joined::Whole(found) };

@@ -127,7 +127,8 @@ export default class SheetSide extends View {
     const rest = lists.children.reduce((sum, n) => sum + (n === node || n.hidden ? 0 : n.size?.weight ?? 1), 0);
     if (!(rest > 0 && was.weight > 0)) return;
     // The height it had, with the share it had then, gives the height of both lists. The agents keep some of it.
-    const total = was.height * (was.weight + rest) / was.weight, height = Math.min(listHeight(total, chrome, this.spaces.tall, this.spaces.one, agentsTall(folded)), total * 0.9);
+    const total = was.height * (was.weight + rest) / was.weight, agentsNeed = agentsTall(folded);
+    const height = Math.min(listHeight(total, chrome, this.spaces.tall, this.spaces.one, agentsNeed), Math.max(total * 0.9, total - agentsNeed));
     const weight = Math.round(rest * height / (total - height) * 1000) / 1000, now = node.size?.weight ?? 1;
     if (weight > 0 && Math.abs(height - was.height) > 1.5 && Math.abs(weight - now) > 0.002) run("layout.resize", { id: "spaces", weight });
   }

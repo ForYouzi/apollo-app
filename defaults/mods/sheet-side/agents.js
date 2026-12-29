@@ -1,6 +1,6 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, machines, machineLabel, hc, openOverlay, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { agents, terminals, panes, focused, spaces, machines, machineLabel, hc, openOverlay, run, setShared, shared, setAgentOrder, window, layoutOptions } from "herdr";
 import { markFill } from "./spaces.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -108,10 +108,12 @@ export function mark(t, status, compact = false) {
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 }
 
-// Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
-// each time: several copies of this mod share the store, and none may write over another's click.
+// The groups the person folded, by id. Shared: the spaces list needs to know how tall the agents are.
+const FOLDED = "agents.folded";
+const foldedGroups = () => new Set([shared(FOLDED) ?? []].flat());
+
 // How tall the agents list is with everything in it: its heading, a card for each agent, a row for
-// each helper and a heading for each group. For the spaces above it, which take what it leaves.
+// each helper and a heading for each group, without what is folded. For the spaces above it, which take what it leaves.
 export function agentsTall(folded) {
   const list = agents(), listed = new Map(list.map(a => [a.address, a]));
   if (folded) return 90 + list.length * 42;
@@ -125,11 +127,19 @@ export function agentsTall(folded) {
   };
   const rows = [...all.values()].filter(k => k.parent && k.state === "live").map(k => [k, lead(k)]).filter(([, a]) => a);
   const under = new Set(rows.map(([k]) => k.address)), cards = list.filter(a => a.pinned || !under.has(a.address));
-  const groups = Number(cards.some(a => a.pinned)) + (groupedBySpace() ? new Set(cards.filter(a => !a.pinned).map(a => a.space)).size : 0);
-  const shown = rows.filter(([k, a]) => (choices[a] ?? layoutOptions().helpers === "folded") !== true || k.status === "blocked" || k.status === "error");
-  return 40 + cards.length * (CARD + GAP) + shown.length * 26 + groups * 30;
+  const groupOf = a => a.pinned ? "pinned" : groupedBySpace() ? `space-${a.space}` : null;
+  const groups = new Set(cards.map(groupOf).filter(Boolean)), hidden = foldedGroups(), open = cards.filter(a => !hidden.has(groupOf(a)));
+  // A helper that needs the person shows its whole family, as `rows` does.
+  const waiting = k => (listed.get(k.address)?.status ?? (k.status === "error" ? "blocked" : k.status)) === "blocked";
+  const helpers = open.reduce((sum, a) => {
+    const own = rows.filter(([, lead]) => lead === a.address);
+    return sum + ((choices[a.address] ?? layoutOptions().helpers === "folded") && !own.some(([k]) => waiting(k)) ? 0 : own.length);
+  }, 0);
+  return 40 + open.length * (CARD + GAP) + helpers * 26 + groups.size * 30;
 }
 
+// Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
+// each time: several copies of this mod share the store, and none may write over another's click.
 function helperChoices() {
   try {
     const value = JSON.parse(localStorage.getItem("helpers.folded") ?? "{}");
@@ -141,7 +151,6 @@ const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON
 export class AgentList {
   constructor(cx, persist) {
     this.persist = persist;
-    this.folded = new Set();
     this.pendingPins = new Map();
     this.writingPins = new Set();
     this.restoringPins = new Set();
@@ -393,7 +402,7 @@ export class AgentList {
           .children([away ? null : badge(t, state)].filter(Boolean)));
     };
 
-    const shown = focused()?.agent;
+    const shown = focused()?.agent, hidden = foldedGroups();
     const draw = ({ machine, pinned, rest }) => {
       if (folded) return [...pinned, ...rest].map(tile);
       const groups = pinned.length ? [{ id: machine ? `pinned-${machine}` : "pinned", label: "Pinned", members: pinned }] : [];
@@ -405,15 +414,18 @@ export class AgentList {
         else groups.push({ id, label: byPriority ? null : agent.space_name, members: [item] });
       }
       return groups.flatMap(({ id, label, members }) => {
-        const open = !label || !this.folded.has(id);
+        const open = !label || !hidden.has(id);
         const top = members.reduce((top, { agent }) => urgency(known(agent)) > urgency(top) ? known(agent) : top, null);
         const header = label && h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size("small")
           .text_color(t.dim).child(div().font_medium().truncate().child(label))
           .when(!open, el => el.child(div().text_color(t.dim).child(String(members.length))))
           .rounded(7).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => {
-            if (open) this.folded.add(id);
-            else this.folded.delete(id);
+            const now = foldedGroups();
+            if (open) now.add(id);
+            else now.delete(id);
+            // Without those of spaces that are gone.
+            setShared(FOLDED, [...now].filter(group => !group.startsWith("space-") || spaces().some(s => `space-${s.id}` === group)));
             cx.notify();
           })
           .child(div().flex_1())

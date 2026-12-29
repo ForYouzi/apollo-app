@@ -95,11 +95,19 @@ fn a_url_through_the_edge_joins_on_the_full_screen_view_only() {
     let vt = hard(30, 8, &rows);
     assert_ne!(at(&vt, 0, 12).as_deref(), Some(URL));
     // Longer than a link may be: nothing opens, least of all its first row.
-    let long = format!("curl https://example.com/{}", "a".repeat(4200));
-    let rows: Vec<String> = long.as_bytes().chunks(160).map(|c| String::from_utf8(c.to_vec()).unwrap()).collect();
-    let mut vt = Vt::new(160, 30);
-    vt.write(format!("{ALT}{}", rows.join("\r\n")).as_bytes());
-    assert_eq!([at(&vt, 0, 12), at(&vt, 3, 12)], [None, None]);
+    for start in ["https://example.com/", "mailto:a@example.org?body="] {
+        let long = format!("curl {start}{}", "a".repeat(4200));
+        let rows: Vec<String> = long.as_bytes().chunks(160).map(|c| String::from_utf8(c.to_vec()).unwrap()).collect();
+        let mut vt = Vt::new(160, 30);
+        vt.write(format!("{ALT}{}", rows.join("\r\n")).as_bytes());
+        assert_eq!([at(&vt, 0, 12), at(&vt, 3, 12)], [None, None], "{start}");
+    }
+    // A host cut in two opens from neither row, at the start of a row or not.
+    for rows in [["https://exampl", "e.com/a"], ["go https://exa", "mple.com/a"]] {
+        let mut vt = Vt::new(14, 8);
+        vt.write(format!("{ALT}{}", rows.join("\r\n")).as_bytes());
+        assert_eq!([at(&vt, 0, 6), at(&vt, 1, 2)], [None, None], "{rows:?}");
+    }
 }
 
 #[test]
