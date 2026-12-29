@@ -218,6 +218,8 @@ pub struct TerminalView {
     pub link_handlers: Rc<RefCell<links::Handlers>>,
     /// The link under the pointer while the link modifier is held.
     link: Option<LinkTarget>,
+    /// Where the program was last told the pointer is, when a link here keeps it from the truth.
+    kept_away: Option<Point<Pixels>>,
     link_cache: LinkCache,
     link_generation: Arc<AtomicU64>,
     link_resolver: Option<Task<()>>,
@@ -479,6 +481,7 @@ impl TerminalView {
             pending_focus: false,
             shown_in: Cell::new(0),
             typed_at: Cell::new(None),
+            kept_away: None,
             scrolled: point(0.0, 0.0),
             search_open: false,
             search_keys: false,
@@ -772,6 +775,13 @@ impl TerminalView {
     pub(crate) fn test_link(&self, col: usize, row: usize) -> (Point<Pixels>, vt::Spans) {
         let g = self.grid.borrow();
         (g.origin + point(g.cell.width * (col as f32 + 0.5), g.cell.height * (row as f32 + 0.5)), g.link_spans.clone())
+    }
+
+    /// The cell the program is told the pointer is on, while that is not where it is.
+    #[cfg(test)]
+    pub(crate) fn test_kept_away(&self) -> Option<(u16, u16)> {
+        let g = self.grid.borrow();
+        self.kept_away.map(|at| ((f32::from(at.x - g.origin.x) / f32::from(g.cell.width)) as u16, (f32::from(at.y - g.origin.y) / f32::from(g.cell.height)) as u16))
     }
 
     #[cfg(test)]
@@ -1475,6 +1485,21 @@ impl TerminalView {
         // Unpressed pointer motion keeps the normal output pacing.
         self.send_pointer_input(&g, &bytes, action != GHOSTTY_MOUSE_ACTION_MOTION || button.is_some());
         true
+    }
+
+    /// A program can show a box of its own for the link under the pointer, as Claude Code does. While
+    /// the link is Apollo's to show, the program is told the pointer is beside it, so there is one box.
+    fn keep_pointer_away(&mut self, hover: Option<Point<Pixels>>) {
+        let told = self.link.as_ref().and_then(|_| {
+            let g = self.grid.borrow();
+            let &(row, first, last) = g.link_spans.first()?;
+            let (col, row) = if last + 1 < g.vt.cols { (last + 1, row) } else if first > 0 { (first - 1, row) } else { (0, row.checked_sub(1)?) };
+            Some(g.origin + point(g.cell.width * (f32::from(col) + 0.5), g.cell.height * (f32::from(row) + 0.5)))
+        });
+        if told == self.kept_away { return; }
+        // Let go of the key, it hears again where the pointer is.
+        if let Some(at) = told.or(hover) { self.mouse(GHOSTTY_MOUSE_ACTION_MOTION, None, at, Modifiers::default()); }
+        self.kept_away = told;
     }
 
     /// The pointer is over the pane: pressing or letting go of the link key redraws it.
@@ -3592,6 +3617,7 @@ impl Render for TerminalView {
         let (link, spans) = found.unzip();
         self.link = link;
         self.grid.borrow_mut().link_spans = spans.unwrap_or_default();
+        self.keep_pointer_away(hover);
         let preview = self.link.as_ref().and_then(|link| {
             use crate::settings::z;
             let g = self.grid.borrow();
@@ -3744,7 +3770,7 @@ impl Render for TerminalView {
                 if link_mods(&ev.modifiers) || this.link.is_some() {
                     cx.notify();
                 }
-                if !this.selecting && ev.pressed_button.is_none() {
+                if !this.selecting && ev.pressed_button.is_none() && this.kept_away.is_none() {
                     this.mouse(GHOSTTY_MOUSE_ACTION_MOTION, None, ev.position, ev.modifiers);
                 }
             }))

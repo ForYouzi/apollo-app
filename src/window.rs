@@ -10177,12 +10177,16 @@ export default class extends View {
             draw(cx);
             let shown = cx.debug_bounds("link-preview").expect("the key alone shows it, the pointer at rest");
             assert_eq!(underlined(cx), Some(row as u16), "and underlines the link");
+            // A program with a box of its own for links is told the pointer is beside this one.
+            let (away, spans) = term.read_with(cx, |t, _| (t.test_kept_away().unwrap(), t.test_link(0, 0).1));
+            assert!(!spans.iter().any(|&(y, first, last)| away.1 == y && (first..last).contains(&away.0)), "{away:?} is on {spans:?}");
             let line = term.read_with(cx, |t, _| t.test_link(col, row + 1).0.y - at.y);
             assert!(shown.bottom() <= at.y - line / 2.0 || shown.top() >= at.y + line / 2.0, "{shown:?} covers the link at {at:?}");
             assert!(screen.contains(&shown.origin) && screen.contains(&shown.bottom_right()), "{shown:?} is outside {screen:?}");
             cx.simulate_modifiers_change(Modifiers::default());
             draw(cx);
             assert_eq!((cx.debug_bounds("link-preview"), underlined(cx)), (None, None));
+            assert_eq!(term.read_with(cx, |t, _| t.test_kept_away()), None, "and hears where it is again");
         }
         // Off the link, then out of the terminal after typing, with the key held.
         let at = term.read_with(cx, |t, _| t.test_link(8, 0).0);
@@ -10194,6 +10198,7 @@ export default class extends View {
             cx.simulate_mouse_move(away, None, cmd);
             draw(cx);
             assert_eq!((cx.debug_bounds("link-preview"), underlined(cx)), (None, None));
+            assert_eq!(term.read_with(cx, |t, _| t.test_kept_away()), None, "and hears where it is again");
         }
         // Out of the window with no move outside the terminal, after typing.
         cx.simulate_mouse_move(at, None, Modifiers::default());
