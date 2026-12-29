@@ -30,9 +30,9 @@ pub(crate) fn scaled_px(value: f32) -> Pixels {
 /// `text_size("small")`, so one setting changes every text of that kind.
 pub const TEXT_SIZES: [&str; 3] = ["small", "normal", "big"];
 static TEXT_SIZE: [AtomicU32; 3] = [
-    AtomicU32::new(11.05f32.to_bits()),
+    AtomicU32::new(11.7f32.to_bits()),
     AtomicU32::new(13f32.to_bits()),
-    AtomicU32::new(14.3f32.to_bits()),
+    AtomicU32::new(13f32.to_bits()),
 ];
 
 /// Sets the named text sizes, in pixels before the zoom.

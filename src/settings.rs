@@ -1118,8 +1118,8 @@ impl Text {
     /// Normal text, in px.
     const DESIGNED: f32 = 13.0;
     /// Small and big text, as shares of normal, unless the person sets them.
-    const SMALL: f32 = 0.85;
-    const BIG: f32 = 1.1;
+    const SMALL: f32 = 0.9;
+    const BIG: f32 = 1.0;
 
     /// Of the designed size: small and big follow normal.
     fn scale(self, s: &Settings) -> f32 {
@@ -1370,7 +1370,7 @@ mod tests {
         let default: Person = serde_json::from_str("{}").unwrap();
         let none = crate::layout::Look::default();
         let sizes = |s: &Settings| (s.ui_text_small, s.ui_text_normal, s.ui_text_big, s.ui_font_size);
-        assert_eq!(sizes(&Settings::compose(&default, &none, true)), (0.85, 1.0, 1.1, 13.0));
+        assert_eq!(sizes(&Settings::compose(&default, &none, true)), (0.9, 1.0, 1.0, 13.0));
         let person: Person = serde_json::from_str(r#"{"ui_text_small":1.1,"ui_text_normal":1.2,"ui_text_big":9}"#).unwrap();
         let person: Person = serde_json::from_value(serde_json::to_value(&person).unwrap()).unwrap();
         assert_eq!(sizes(&Settings::compose(&person, &none, true)), (1.1, 1.2, 1.5, 13.0 * 1.2));

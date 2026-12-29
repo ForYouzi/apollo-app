@@ -421,8 +421,8 @@ export const lookPage = {
       fontRow("ui_font", null, "Interface font", s.ui_font_family, DEFAULT_UI_FONT),
       ...[
         ["ui_text_normal", "Normal text", 0.7, 1.5, 0.05, "Names, buttons and what you type. Small and big text follow it.", "normal"],
-        ["ui_text_small", "Small text", 0.7, 1.5, 0.05, "Labels, hints and status, as a share of normal text.", "small", 0.85],
-        ["ui_text_big", "Big text", 0.7, 1.5, 0.05, "Titles, as a share of normal text.", "big", 1.1],
+        ["ui_text_small", "Small text", 0.7, 1.5, 0.05, "Labels, hints and status, as a share of normal text.", "small", 0.9],
+        ["ui_text_big", "Big text", 0.7, 1.5, 0.05, "Titles, as a share of normal text.", "big"],
       ].map(scaleRow),
     ];
     return v_flex()
