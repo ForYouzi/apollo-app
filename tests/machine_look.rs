@@ -59,13 +59,13 @@ mod look {
     /// Stands in for herdr-core and its hidden terminal, with what OpenSSH and `hc` really print.
     #[derive(Default)]
     struct Fake { missing: bool, asks: bool, at: usize, exit: Option<i32>, installing: bool, added: bool, sent: Vec<String>, runs: Vec<Value> }
-    const TRUST: &str = "The authenticity of host 'japan (10.0.0.12)' can't be established.\nED25519 key fingerprint is: SHA256:3Fq9vXc1mQ0y7TzK4uJd8RhWnB2sLeGpA6iVoYxNtCk\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?";
+    const TRUST: &str = "The authenticity of host 'lisbon (10.0.0.12)' can't be established.\nED25519 key fingerprint is: SHA256:3Fq9vXc1mQ0y7TzK4uJd8RhWnB2sLeGpA6iVoYxNtCk\nThis key is not known by any other names.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?";
     impl Fake {
         fn screen(&self) -> String {
-            let password = "mike@japan's password:";
-            let trusted = format!("{TRUST} yes\nWarning: Permanently added 'japan' (ED25519) to the list of known hosts.\n{password}");
+            let password = "sam@lisbon's password:";
+            let trusted = format!("{TRUST} yes\nWarning: Permanently added 'lisbon' (ED25519) to the list of known hosts.\n{password}");
             match (self.installing, self.at) {
-                (true, _) => "{\"name\":\"japan\"}".into(),
+                (true, _) => "{\"name\":\"lisbon\"}".into(),
                 (_, 0) => TRUST.into(),
                 (_, 1) => trusted,
                 (_, 2) => format!("{trusted}\nPermission denied, please try again.\n{password}"),
@@ -78,10 +78,10 @@ mod look {
                 ("ssh", _) => (0, "OpenSSH_10.5p1".into()),
                 ("sh", _) => (0, if matches!(self.at, 1 | 2) { "lflags: icanon -echo echoe" } else { "lflags: icanon echo echoe" }.into()),
                 (_, ["--version"]) => (0, "hc 0.1.23".into()),
-                (_, ["machine", "ls", ..]) => (0, json!({"machines": if self.added { json!([{"name":"japan","target":"mike@japan","state":"connected"}]) } else { json!([]) }}).to_string()),
-                (_, ["machine", "add", ..]) if self.asks => fails("unreachable", "cannot reach mike@japan: Host key verification failed."),
+                (_, ["machine", "ls", ..]) => (0, json!({"machines": if self.added { json!([{"name":"lisbon","target":"sam@lisbon","state":"connected"}]) } else { json!([]) }}).to_string()),
+                (_, ["machine", "add", ..]) if self.asks => fails("unreachable", "cannot reach sam@lisbon: Host key verification failed."),
                 (_, ["machine", "add", ..]) if self.missing => fails("hc_missing", "hc is not installed"),
-                (_, ["machine", "add", ..]) => fails("unreachable", "ssh: connect to host japan port 22: Operation timed out"),
+                (_, ["machine", "add", ..]) => fails("unreachable", "ssh: connect to host lisbon port 22: Operation timed out"),
                 (_, ["run", rest @ ..]) => {
                     self.runs.push(json!(rest));
                     (self.installing, self.at, self.exit) = (rest.contains(&"--install"), 0, None);
@@ -224,7 +224,7 @@ mod look {
         let app = staged(&dir);
         let ssh = dir.join(".ssh");
         std::fs::create_dir_all(&ssh).unwrap();
-        std::fs::write(ssh.join("config"), "Host devbox\n  HostName 10.0.0.12\n  User mike\nHost build\n  HostName build.example.com\nHost gpu-lab\n").unwrap();
+        std::fs::write(ssh.join("config"), "Host devbox\n  HostName 10.0.0.12\n  User sam\nHost build\n  HostName build.example.com\nHost gpu-lab\n").unwrap();
         let open = |fake: Fake, light: bool, size: (f32, f32), props: Value| {
             let (fake, calls) = (Rc::new(RefCell::new(fake)), Calls::default());
             (Panel::open(&app, "machine-add", herdr(&dir, &fake, light, props, calls.clone()), light, size), fake, calls)
@@ -247,29 +247,29 @@ mod look {
         // The common case: Add, then one Enter on Install.
         let (mut panel, fake, calls) = open(Fake { missing: true, ..Fake::default() }, false, (760., 620.), ssh_tab());
         panel.picture("list");
-        panel.keys("s s h space m i k e @ j a p a n enter");
-        panel.until("herdr-core isn't on japan yet");
+        panel.keys("s s h space s a m @ l i s b o n enter");
+        panel.until("herdr-core isn't on lisbon yet");
         panel.picture("missing");
-        assert!(panel.tree().contains("This puts version 0.1.23 in your home folder on japan. No administrator rights needed."), "{}", panel.tree());
+        assert!(panel.tree().contains("This puts version 0.1.23 in your home folder on lisbon. No administrator rights needed."), "{}", panel.tree());
         assert!(fake.borrow().runs.is_empty(), "nothing is installed before the person agrees");
         panel.rest();
         panel.keys("enter");
-        panel.until("Installing herdr-core on japan");
+        panel.until("Installing herdr-core on lisbon");
         panel.picture("installing");
-        assert!(fake.borrow().runs[0].as_array().unwrap().ends_with(&[json!("--install"), json!("--json"), json!("--"), json!("mike@japan")]), "{:?}", fake.borrow().runs);
+        assert!(fake.borrow().runs[0].as_array().unwrap().ends_with(&[json!("--install"), json!("--json"), json!("--"), json!("sam@lisbon")]), "{:?}", fake.borrow().runs);
         (fake.borrow_mut().exit, fake.borrow_mut().added) = (Some(0), true);
-        panel.until("japan is ready");
+        panel.until("lisbon is ready");
         panel.picture("ready");
         panel.rest();
         panel.keys("enter");
-        assert!(calls.borrow().contains(&json!(["run", "space.new", {"machine":"japan"}])), "{:?}", calls.borrow());
+        assert!(calls.borrow().contains(&json!(["run", "space.new", {"machine":"lisbon"}])), "{:?}", calls.borrow());
 
         // Every question: a new host, a wrong password, the right one.
         for light in [false, true] {
             let name = |step: &str| if light { format!("{step}-light") } else { step.to_owned() };
             let (mut panel, fake, _) = open(Fake { asks: true, ..Fake::default() }, light, (760., 620.), ssh_tab());
-            panel.keys("m i k e @ j a p a n enter");
-            panel.until("First time connecting to japan");
+            panel.keys("s a m @ l i s b o n enter");
+            panel.until("First time connecting to lisbon");
             panel.picture(&name("trust"));
             panel.rest();
             panel.keys("enter space");
@@ -278,7 +278,7 @@ mod look {
             panel.keys("tab tab tab tab");
             panel.picture(&name("trust-focused"));
             panel.keys("space");
-            panel.until("japan wants your password");
+            panel.until("lisbon wants your password");
             assert_eq!(fake.borrow().sent, ["yes"]);
             panel.rest();
             panel.keys("enter");
@@ -293,13 +293,13 @@ mod look {
             panel.keys("cmd-z enter");
             assert_eq!(fake.borrow().sent, ["yes", "wrong"], "undo does not bring an answer back");
             panel.keys("h u n t e r enter");
-            panel.until("herdr-core isn't on japan yet");
+            panel.until("herdr-core isn't on lisbon yet");
             assert_eq!(fake.borrow().sent, ["yes", "wrong", "hunter", "n"], "hc's own offer is declined and asked in our words");
         }
 
         // From Settings, Machines: another name for a machine.
         for light in [false, true] {
-            let (mut panel, _, calls) = open(Fake { added: true, ..Fake::default() }, light, (560., 420.), json!({"rename":"japan","target":"mike@japan","overlay":"add","from":"settings"}));
+            let (mut panel, _, calls) = open(Fake { added: true, ..Fake::default() }, light, (560., 420.), json!({"rename":"lisbon","target":"sam@lisbon","overlay":"add","from":"settings"}));
             panel.picture(if light { "rename-light" } else { "rename" });
             panel.keys("D e v space b o x");
             assert!(panel.tree().contains("Saved as dev-box."), "typing replaces the old name: {}", panel.tree());
@@ -312,8 +312,8 @@ mod look {
 
         // Narrow, and what goes wrong.
         let (mut panel, _, calls) = open(Fake::default(), false, (460., 620.), ssh_tab());
-        panel.keys("m i k e @ j a p a n enter");
-        panel.until("japan does not answer");
+        panel.keys("s a m @ l i s b o n enter");
+        panel.until("lisbon does not answer");
         panel.picture("failed-460");
         panel.keys("escape");
         panel.settle(4);

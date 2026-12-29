@@ -446,6 +446,24 @@ test("where you are keeps its tint with an accent that has an alpha", async () =
   expect(["#fabd2f", "#ff990080", "#f90"].map((accent) => here({ accent, selected: "#333333" }))).toEqual(["#fabd2f24", "#ff990024", "#333333"]);
 });
 
+test("every agent has its space's color, as the space's card does, and only yours is full", async () => {
+  const seen: any[] = [];
+  const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "bg" || key === "opacity") seen.push([key, args[0]]); return el; } });
+  const agent = (n: number, focused: boolean) => ({ address: `t${n}`, pane: `p${n}`, tab: `b${n}`, space: `s${n}`, space_name: `S${n}`, status: "working", focused, program: { name: "Claude", icon: "x.svg", agent: true }, seq: n, title: "Fix it" });
+  const h = await harness({
+    agents: () => [agent(1, true), agent(2, false)], terminals: () => [{ address: "t1", state: "live" }, { address: "t2", state: "live" }],
+    panes: () => [], spaces: () => [], shared: (key: string) => key === "space.colors" ? { s1: "#111111", s2: "#222222" } : null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null,
+    markFill: (_t: any, color: string) => color, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+  });
+  const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f", hover: "#444444" };
+  h.agents().rows(theme, false);
+  const after = (color: string) => seen[seen.findIndex(([key, value]) => key === "bg" && value === color) + 1];
+  expect([after("#111111"), after("#222222")]).toEqual([["opacity", 1], ["opacity", 0.55]]);
+  seen.length = 0;
+  h.agents().rows(theme, true);
+  expect(seen).toContainEqual(["bg", "#22222238"]);
+});
+
 test("folded, an agent's tile shows a helper that needs you", async () => {
   const badges: string[] = [];
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "tooltip") badges.push(args[0]); return el; } });

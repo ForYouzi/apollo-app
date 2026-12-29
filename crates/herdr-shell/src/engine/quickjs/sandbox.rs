@@ -492,9 +492,34 @@ enum ExecutionWindow {
     Detached(u64),
 }
 
+/// How long this thread has been on a processor. A script is cut off for the work it does, not
+/// for the time it waits for its turn: with every core taken, a short render lasts long.
+fn worked() -> Duration {
+    #[cfg(unix)]
+    {
+        let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `time` is a valid timespec to write to.
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } == 0 {
+            return Duration::new(time.tv_sec as u64, time.tv_nsec as u32);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::{Foundation::FILETIME, System::Threading::{GetCurrentThread, GetThreadTimes}};
+        let (mut created, mut ended, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        // SAFETY: the pseudo handle needs no closing, and all four are valid to write to.
+        if unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut ended, &mut kernel, &mut user) }.is_ok() {
+            let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+            return Duration::from_nanos((ticks(kernel) + ticks(user)) * 100);
+        }
+    }
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    START.get_or_init(Instant::now).elapsed()
+}
+
 fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
     let mut window = None;
-    let mut started = Instant::now();
+    let mut started = worked();
 
     move || {
         if scope::current_application_generation()
@@ -509,7 +534,7 @@ fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
         };
         if window != Some(current) {
             window = Some(current);
-            started = Instant::now();
+            started = worked();
         }
 
         let budget = match scope::current_phase() {
@@ -518,7 +543,7 @@ fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
             None => budgets.detached,
         };
 
-        started.elapsed() > budget
+        worked().saturating_sub(started) > budget
     }
 }
 
@@ -807,6 +832,19 @@ mod tests {
                 })
                 .expect("each detached evaluation should receive a fresh budget");
         }
+    }
+
+    /// A busy computer must not cut a script off: what another thread uses doesn't count.
+    #[cfg(unix)]
+    #[test]
+    fn time_a_script_waits_for_does_not_count() {
+        let runtime = interrupting_runtime(Duration::from_millis(100));
+        let context = JsContext::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let wait = rquickjs::Function::new(ctx.clone(), || std::thread::sleep(Duration::from_millis(300))).unwrap();
+            ctx.globals().set("wait", wait).unwrap();
+            ctx.eval::<(), _>("wait(); for (let i = 0; i < 20000; i++) {}").expect("it did little work itself");
+        });
     }
 
     /// §19.3 requires this to be measured rather than assumed: if a script could

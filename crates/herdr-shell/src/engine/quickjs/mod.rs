@@ -5787,6 +5787,7 @@ fn read_module_source(path: &Path) -> Result<String> {
     };
     read().map_err(|error| CodeError {
         cacheable: !error.downcast_ref::<std::io::Error>().is_some_and(transient_source_io),
+        interrupted: false,
         message: format!("{error:#}"),
     }.into())
 }
@@ -10706,6 +10707,7 @@ fn upgrade(runtime: &Weak<ShellRuntime>, ctx: &Ctx<'_>) -> JsResult<Rc<ShellRunt
 struct CodeError {
     message: String,
     cacheable: bool,
+    interrupted: bool,
 }
 
 impl std::fmt::Display for CodeError {
@@ -10716,12 +10718,18 @@ impl std::fmt::Display for CodeError {
 
 impl std::error::Error for CodeError {}
 
+/// Whether a script was stopped for running too long, rather than failing by itself.
+pub(crate) fn was_cut_off(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<CodeError>().is_some_and(|error| error.interrupted)
+}
+
 impl CodeError {
     fn capture(ctx: &Ctx<'_>, error: JsError) -> Self {
         if !matches!(error, JsError::Exception) {
             return Self {
                 cacheable: matches!(error, JsError::Resolving { .. } | JsError::DuplicateExports | JsError::InvalidExport),
                 message: error.to_string(),
+                interrupted: false,
             };
         }
         let value = ctx.catch();
@@ -10733,7 +10741,7 @@ impl CodeError {
                 && error.as_object().get::<_, String>("name").is_ok_and(|name| name == "InternalError")
         });
         let cacheable = !value.is_null() && !interrupted && !out_of_memory;
-        Self { message: describe_exception(&value), cacheable }
+        Self { message: describe_exception(&value), cacheable, interrupted }
     }
 }
 

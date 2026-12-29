@@ -24,11 +24,13 @@ const element = () => new Element();
 const commands: unknown[][] = [];
 let testSpaces: any[] = [];
 let testPanes: any[] = [];
+let testAgents: any[] = [];
+let testTerms: any[] = [];
 let closed = 0;
 const values: Record<string, any> = {
   View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
   Input: { new: element }, InputState: { new: () => ({ handlers: {} as Record<string, any>, on(name: string, handler: any) { this.handlers[name] = handler; }, focus() {} }) },
-  agents: () => [], spaces: () => testSpaces, panes: () => testPanes, terminals: () => [], theme: () => ({ hover: "hover" }),
+  agents: () => testAgents, panes: () => testPanes, spaces: () => testSpaces, terminals: () => testTerms, theme: () => ({ hover: "hover" }),
   settings: () => ({ zoom: 1.2 }), props: () => ({}), shared: () => ({}),
   setShared() {}, closeOverlay() { closed++; }, openOverlay() {}, run(...args: unknown[]) { commands.push(args); }, hc() {},
 };
@@ -37,6 +39,8 @@ const cx = { notify() {}, stop_propagation() {}, timer: { after() {} }, focus_ha
 function picker(machines = 12) {
   testSpaces = [];
   testPanes = [];
+  testAgents = [];
+  testTerms = [];
   closed = 0;
   const view = new Picker();
   view.init({}, cx);
@@ -138,7 +142,7 @@ test("picker clicking earlier keeps selection on the toggle when rows shift", ()
   expect(find(tree, "pk-quiet-tab").calls.bg).toEqual(["hover"]);
 });
 
-test("picker search selects the first matching tab before earlier", () => {
+test("picker search selects the first matching tab", () => {
   for (const busyMatches of [false, true]) {
     const view = picker(0);
     testSpaces = [
@@ -158,28 +162,15 @@ test("picker search selects the first matching tab before earlier", () => {
   }
 });
 
-test("picker search still lets arrows select and unfold earlier", () => {
+test("picker hides earlier during search and restores it on whitespace", () => {
   const view = picker(0);
   testSpaces = [{ id: "quiet", name: "quiet", tabs: [{ id: "quiet-tab", name: "quiet tab" }] }];
-  commands.length = 0;
-  view.input.value = () => "quiet tab";
-  view.input.handlers.change({}, cx);
-  let tree = view.render();
+  let tree = search(view, "quiet tab");
+  expect(find(tree, "pk-earlier")).toBeUndefined();
   expect(find(tree, "pk-quiet-tab").calls.bg).toEqual(["hover"]);
-  tree.calls.on_key_down[0]({ key: "up" }, cx);
-  tree = view.render();
+  tree = search(view, "   ");
   expect(find(tree, "pk-earlier").calls.bg).toEqual(["hover"]);
-  view.input.handlers.submit({}, cx);
-  tree = view.render();
-  expect(view.showEarlier).toBe(true);
-  expect(find(tree, "pk-earlier").calls.bg).toEqual(["hover"]);
-  expect(closed).toBe(0);
-  expect(commands).toEqual([]);
-  tree.calls.on_key_down[0]({ key: "down" }, cx);
-  view.render();
-  view.input.handlers.submit({}, cx);
-  expect(commands).toEqual([["tab.select", { id: "quiet-tab" }]]);
-  expect(closed).toBe(1);
+  expect(find(tree, "pk-quiet-tab")).toBeUndefined();
 });
 
 test("picker preserves small pixel touchpad deltas", () => {
@@ -219,45 +210,119 @@ test("picker heads use the complete emoji in the colored avatar and keep the spa
   expect(plain.nodes[0].calls.bg).toBeDefined();
 });
 
-const text = (node: any): string => typeof node === "string" ? node : (node?.nodes ?? []).map(text).join("|");
-
-test("picker names a tab as the tab bar does", () => {
-  const claude = { name: "Claude Code", key: "claude", agent: true };
-  const zsh = { name: "zsh", key: "zsh", shell: true };
-  const shown = (tab: any, ...tabPanes: any[]) => {
-    const view = picker(0);
-    testSpaces = [{ id: "s", name: "space", status: "working", tabs: [{ id: "t", ...tab }] }];
-    testPanes = [{ tab: "other", terminal: "t8", title: "elsewhere", name: "elsewhere", program: claude }, ...tabPanes.map(p => ({ tab: "t", terminal: "t9", name: null, ...p }))];
-    return text(find(view.render(), "pk-t"));
-  };
-  const auto = { name: "1", named: false };
-  expect(shown(auto, { title: "\u2733 Fix the login", program: claude })).toContain("|Fix the login|");
-  expect(shown(auto, { title: "zsh", program: zsh }, { title: "\u2733 Fix the login", program: claude })).toContain("|Fix the login|");
-  expect(shown(auto, { title: "\u2733 Fix the login", name: "api", program: claude })).toContain("|api|");
-  expect(shown(auto, { title: "t9", program: claude })).toContain("|Claude Code|");
-  expect(shown(auto, { title: "~/code", program: zsh })).toContain("|zsh|");
-  expect(shown(auto)).toContain("|Terminal|");
-  expect(shown({ name: "release", named: true }, { title: "\u2733 Fix the login", name: "api", program: claude })).toContain("|release|");
+test("picker rows show and match the label the tab bar shows", () => {
+  const view = picker(0);
+  const claude = { key: "claude", name: "Claude Code", agent: true };
+  testSpaces = [{ id: "api", name: "api", status: "working", tabs: [
+    { id: "agent-tab", name: "1", named: false },
+    { id: "shell-tab", name: "2", named: false },
+    { id: "mine-tab", name: "fix login", named: true },
+  ] }];
+  testPanes = [
+    { pane: "p1", terminal: "t1", tab: "agent-tab", title: "✳ Herdr session names", program: claude },
+    { pane: "p2", terminal: "t2", tab: "shell-tab", title: "~/src/api", program: { key: "zsh", name: "zsh" } },
+    { pane: "p3", terminal: "t3", tab: "mine-tab", title: "Other task", program: claude },
+  ];
+  commands.length = 0;
+  let tree = view.render();
+  expect(find(tree, "pk-agent-tab").nodes[1].nodes).toEqual(["Herdr session names"]);
+  expect(find(tree, "pk-shell-tab").nodes[1].nodes).toEqual(["zsh"]);
+  expect(find(tree, "pk-mine-tab").nodes[1].nodes).toEqual(["fix login"]);
+  view.input.value = () => "session";
+  view.input.handlers.change({}, cx);
+  tree = view.render();
+  expect(find(tree, "pk-agent-tab")).toBeDefined();
+  expect(find(tree, "pk-shell-tab")).toBeUndefined();
+  expect(find(tree, "pk-mine-tab")).toBeUndefined();
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([["tab.select", { id: "agent-tab" }]]);
 });
 
-test("picker finds a tab by the name it shows and by its number", () => {
-  for (const query of ["fix the", "2"]) {
-    const view = picker(0);
-    testSpaces = [{ id: "s", name: "space", status: "working", tabs: [{ id: "a", name: "1", named: false }, { id: "b", name: "2", named: false }] }];
-    testPanes = [{ tab: "b", terminal: "t9", name: null, title: "Fix the login", program: { name: "Claude Code", key: "claude", agent: true } }];
-    commands.length = 0;
-    view.input.value = () => query;
-    view.input.handlers.change({}, cx);
-    expect(find(view.render(), "pk-a")).toBeUndefined();
-    view.input.handlers.submit({}, cx);
-    expect(commands).toEqual([["tab.select", { id: "b" }]]);
+function search(view: any, query: string) {
+  view.input.value = () => query;
+  view.input.handlers.change({}, cx);
+  return view.render();
+}
+
+test("picker explains only the words missing from the row, across panes and live descendants", () => {
+  const view = picker(0);
+  testSpaces = [{ name: "Studio", status: "working", tabs: [{ id: "a", name: "Release", named: true }] }];
+  testAgents = [{ tab: "a", address: "t1", program: { name: "Codex" } }];
+  testPanes = [
+    { tab: "a", terminal: "t1", title: "Cobalt" },
+    { tab: "a", terminal: "t2", name: "Falcon builds" },
+  ];
+  testTerms = [
+    { address: "t1", state: "live", name: "Rivet", title: "Quartz" },
+    { address: "t2", state: "live" },
+    { address: "t3", state: "live", parent: "t2" },
+    { address: "t4", state: "live", parent: "t3", name: "Sparrow", title: "Juniper reports" },
+    { address: "t5", state: "finished", parent: "t1", title: "gone" },
+    { address: "t6", state: "live", parent: "t5", title: "orphan" },
+  ];
+  for (const name of ["Cobalt", "Falcon builds", "Rivet", "Quartz", "Sparrow", "Juniper reports"]) {
+    const row = find(search(view, name), "pk-a");
+    expect(row.nodes[2].nodes).toEqual([name]);
+  }
+  const visible = find(search(view, "CODEX   release studio"), "pk-a");
+  expect(visible.nodes).toHaveLength(3);
+  expect(visible.nodes[2].nodes).toEqual(["Codex"]);
+  const mixed = find(search(view, "reports STUDIO falcon juniper"), "pk-a");
+  expect(mixed.nodes[2].nodes).toEqual(["Juniper reports · Falcon builds"]);
+  for (const q of ["gone", "orphan", "falcon missing"]) expect(find(search(view, q), "pk-a")).toBeUndefined();
+  commands.length = 0;
+  search(view, "sparrow");
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([["tab.select", { id: "a" }]]);
+});
+
+test("picker finds a tab by its program when the pane has a name", () => {
+  const view = picker(0);
+  testSpaces = [{ id: "s", name: "Studio", status: "working", tabs: [{ id: "a", name: "1", named: false }] }];
+  testPanes = [{ tab: "a", terminal: "t1", title: "main.rs", name: "Review", program: { name: "Neovim", key: "nvim" } }];
+  const row = find(search(view, "neovim"), "pk-a");
+  expect([row.nodes[1].nodes, row.nodes[2].nodes]).toEqual([["Review"], ["Neovim"]]);
+  // The row says so already: no hint.
+  testPanes[0].name = null;
+  expect(find(search(view, "neovim"), "pk-a").nodes[1].nodes).toEqual(["Neovim"]);
+});
+
+test("picker stops search at another pane even in a cycle and keeps team counts", () => {
+  const view = picker(0);
+  testSpaces = [{ name: "Studio", status: "working", tabs: [{ id: "a", name: "1" }, { id: "b", name: "2" }] }];
+  testPanes = [{ tab: "a", terminal: "t1" }, { tab: "b", terminal: "t2" }];
+  testAgents = [{ tab: "a", address: "t1", program: { name: "Codex" } }];
+  testTerms = [
+    { address: "t1", state: "live", parent: "t3" },
+    { address: "t2", state: "live", parent: "t1", name: "Rivet" },
+    { address: "t3", state: "live", parent: "t2", name: "Falcon" },
+  ];
+  const initial = view.rows();
+  expect(find(search(view, "  \t "), "pk-a").nodes[2].nodes).toEqual(["Codex  +2"]);
+  expect(view.rows()).toEqual(initial);
+  expect(find(search(view, "1"), "pk-a").nodes[2].nodes).toEqual(["1"]);
+  for (const q of ["falcon", "rivet"]) {
+    const tree = search(view, q);
+    expect(find(tree, "pk-a")).toBeUndefined();
+    expect(find(tree, "pk-b")).toBeDefined();
   }
 });
 
-test("picker lines up the names of tabs and new rows", () => {
-  const view = picker(1);
-  testSpaces = [{ id: "s", name: "space", status: "working", tabs: [{ id: "t", name: "1", named: false }] }];
-  const tree = view.render();
-  const gaps = ["pk-t", "pk-new", "pk-space-here", "pk-space-machine-0"].map(id => find(tree, id).calls.gap[0]);
-  expect(new Set(gaps).size).toBe(1);
+test("visible matches beat earlier hidden matches within and across spaces", () => {
+  const view = picker(0);
+  testSpaces = [
+    { name: "Busy", status: "blocked", tabs: [{ id: "a", name: "Build", named: true }, { id: "b", name: "Docs", named: true }] },
+    { name: "Quiet", tabs: [{ id: "c", name: "Falcon", named: true }] },
+  ];
+  testPanes = [{ tab: "a", title: "Falcon" }];
+  const tree = search(view, "falcon");
+  expect(find(tree, "pk-earlier")).toBeUndefined();
+  expect(view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => r.ctx.id)).toEqual(["c", "a"]);
+  expect(find(tree, "pk-c").calls.bg).toEqual(["hover"]);
+  commands.length = 0;
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([["tab.select", { id: "c" }]]);
+  testSpaces[0].tabs[1].name = "Falcon docs";
+  search(view, "falcon");
+  expect(view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => r.ctx.id)).toEqual(["b", "c", "a"]);
 });

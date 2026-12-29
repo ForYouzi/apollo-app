@@ -74,7 +74,11 @@ struct LinkQuery {
 }
 
 impl LinkQuery {
-    fn resolve(&self, current: impl Fn() -> bool) -> HashMap<links::Candidate, links::Resolution> {
+    /// `on`: the terminal's machine and the core that reaches it; none for this computer's WSL.
+    fn resolve(&self, on: Option<(Arc<Core>, String)>, current: impl Fn() -> bool) -> HashMap<links::Candidate, links::Resolution> {
+        if let Some((core, machine)) = on {
+            return links::remote::resolve(&self.paths, self.cwd.as_deref(), &machine, |argv| core.output(&machine, argv));
+        }
         self.paths.iter().take_while(|_| current()).map(|path| {
             let link = path.resolve_guest(self.cwd.as_deref(), crate::wsl::file_link_paths);
             (path.clone(), link)
@@ -763,6 +767,16 @@ impl TerminalView {
         }).detach();
     }
 
+    /// The middle of a cell in the window, and the cells underlined as a link.
+    #[cfg(test)]
+    pub(crate) fn test_link(&self, col: usize, row: usize) -> (Point<Pixels>, vt::Spans) {
+        let g = self.grid.borrow();
+        (g.origin + point(g.cell.width * (col as f32 + 0.5), g.cell.height * (row as f32 + 0.5)), g.link_spans.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_preview(&self) -> Option<String> { self.link.as_ref().and_then(|link| link_preview(link, 600)) }
+
     #[cfg(test)]
     pub(crate) fn ingest_test_output(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         assert!(self.ingest([Stream::Data(bytes.to_vec())], cx));
@@ -1379,11 +1393,7 @@ impl TerminalView {
         } else if n == 0 {
             return;
         } else if g.vt.alt_screen() {
-            let key = if up { GHOSTTY_KEY_ARROW_UP } else { GHOSTTY_KEY_ARROW_DOWN };
-            let mut out = Vec::new();
-            for _ in 0..n {
-                out.extend(g.vt.encode_key(key, 0, 0, None, None));
-            }
+            let out = scroll_arrow_bytes(&mut g.vt, steps.y);
             self.send_pointer_input(&g, &out, true);
         } else {
             g.vt.scroll_viewport(if up { -(n as isize) } else { n as isize });
@@ -1468,6 +1478,14 @@ impl TerminalView {
     }
 
     /// The pointer is over the pane: pressing or letting go of the link key redraws it.
+    fn pointer_left(&mut self, cx: &mut Context<Self>) {
+        self.grid.borrow_mut().hover = None;
+        self.clear_link_query();
+        if self.link.is_some() {
+            cx.notify();
+        }
+    }
+
     pub fn hovered(&self) -> bool {
         self.grid.borrow().hover.is_some()
     }
@@ -1481,11 +1499,16 @@ impl TerminalView {
         (terminal, LinkQuery { cwd: self.cwd.clone(), paths })
     }
 
-    /// WSL filesystem checks spawn processes; render only collects candidates and
+    /// The machine to look for this terminal's paths on, when it is not this computer.
+    fn link_machine(&self) -> Option<(Arc<Core>, String)> {
+        let (machine, _) = self.address.split_once('/')?;
+        Some((self.grid.borrow().core.clone(), machine.to_owned()))
+    }
+
+    /// WSL and remote filesystem checks take a process or a trip; render only collects candidates and
     /// reads a view-local result. Clicks reuse it when the query matches.
     fn link_at(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) -> Option<(LinkTarget, vt::Spans)> {
-        let remote = self.address.contains('/');
-        if remote || crate::wsl::active().is_none() {
+        if !self.address.contains('/') && crate::wsl::active().is_none() {
             return self.native_link_at(pos);
         }
         let (terminal, query) = self.link_query(pos);
@@ -1499,11 +1522,11 @@ impl TerminalView {
         if self.link_resolver.is_none() {
             let generation = self.link_generation.clone();
             let ticket = generation.load(Ordering::Relaxed);
-            let requested = query.clone();
+            let (requested, on) = (query.clone(), self.link_machine());
             self.link_resolver = Some(cx.spawn(async move |this, cx| {
                 let completed = requested.clone();
                 let resolved = cx.background_executor().spawn(async move {
-                    requested.resolve(|| generation.load(Ordering::Relaxed) == ticket)
+                    requested.resolve(on, || generation.load(Ordering::Relaxed) == ticket)
                 }).await;
                 let _ = this.update(cx, |this, cx| {
                     this.link_resolver = None;
@@ -1522,8 +1545,7 @@ impl TerminalView {
     }
 
     fn click_link(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) -> bool {
-        let remote = self.address.contains('/');
-        if remote || crate::wsl::active().is_none() {
+        if !self.address.contains('/') && crate::wsl::active().is_none() {
             if let Some((target, _)) = self.native_link_at(pos) {
                 Self::open_link(target, cx);
                 return true;
@@ -1548,9 +1570,10 @@ impl TerminalView {
             }
             return false;
         }
+        let on = self.link_machine();
         self.link_click_resolver = Some(cx.spawn(async move |this, cx| {
             let requested = query.clone();
-            let resolved = cx.background_executor().spawn(async move { requested.resolve(|| true) }).await;
+            let resolved = cx.background_executor().spawn(async move { requested.resolve(on, || true) }).await;
             let _ = this.update(cx, |this, cx| {
                 let (current_terminal, current) = this.link_query(pos);
                 this.link_click_resolver = None;
@@ -1566,7 +1589,7 @@ impl TerminalView {
 
     fn open_link(target: LinkTarget, cx: &mut Context<Self>) {
         match target {
-            LinkTarget::External(click) if !click.handlers.is_empty() => cx.emit(TerminalEvent::Link(click)),
+            LinkTarget::External(click) if !click.handlers.is_empty() || matches!(click.native, Some(links::Target::Remote { .. })) => cx.emit(TerminalEvent::Link(click)),
             target => {
                 if let Some(address) = follow(target, Arc::new(links::SystemOpener)) {
                     cx.emit(TerminalEvent::Peek(address));
@@ -1599,7 +1622,8 @@ impl TerminalView {
         let mut target = None;
         use vt::LinkScan;
         let remote = self.address.contains('/');
-        let style = if !remote && crate::wsl::active().is_some() { links::PathStyle::Posix } else { links::PathStyle::native() };
+        // Another machine is looked at with its Unix shell, so its paths are Unix paths.
+        let style = if remote || crate::wsl::active().is_some() { links::PathStyle::Posix } else { links::PathStyle::native() };
         let hit = g.vt.link_at(col, row, |text, at, scan| {
             if scan == LinkScan::Exact {
                 // The wrapper proved the entire URL, including its trailing punctuation.
@@ -1994,6 +2018,40 @@ fn mouse_mods(m: Modifiers) -> GhosttyMods {
     mods
 }
 
+/// Where a link goes, in at most `longest` characters, for the box beside it. A program chose the
+/// text of a link, not of this: what could reorder or hide part of it shows as its code.
+fn link_preview(target: &LinkTarget, longest: usize) -> Option<String> {
+    let LinkTarget::External(click) = target else { return None };
+    let goes = match &click.native {
+        Some(links::Target::Url(url)) => url.clone(),
+        Some(links::Target::File(path)) => path.display().to_string(),
+        Some(links::Target::Remote { machine, path, .. }) => format!("{machine}:{path}"),
+        None => {
+            let link = &click.handlers.first()?.1;
+            ["url", "path", "raw"].iter().find_map(|key| link[*key].as_str())?.to_owned()
+        }
+    };
+    let (mut shown, mut length) = (String::new(), 0);
+    for c in goes.chars() {
+        let part: String = if unseen(c) { c.escape_unicode().collect() } else { c.into() };
+        length += part.chars().count();
+        if length > longest {
+            while shown.chars().count() >= longest { shown.pop(); }
+            shown.push('…');
+            break;
+        }
+        shown.push_str(&part);
+    }
+    Some(shown).filter(|s| !s.is_empty())
+}
+
+/// Whether a character shows as nothing, as a plain space, or turns the text around it.
+fn unseen(c: char) -> bool {
+    c.is_control() || (c.is_whitespace() && c != ' ') || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+        | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
 fn link_mods(m: &Modifiers) -> bool {
     let key = if cfg!(target_os = "macos") { m.platform && !m.control } else { m.control && !m.platform };
     key && !m.alt && !m.shift
@@ -2013,10 +2071,30 @@ fn scroll_delta_steps(scrolled: &mut Point<f32>, delta: ScrollDelta, phase: Touc
             let y = if p.y == 0.0 { 0.0 } else { p.y.signum() * p.y.abs().max(1.0) * 3.0 * speed };
             return point(macos_wheel_steps(p.x) / 3, scroll_steps(&mut scrolled.y, phase, y, rows as f32));
         },
-        ScrollDelta::Lines(p) => p,
-        ScrollDelta::Pixels(p) => point(p.x / cell.width, p.y / cell.height),
+        ScrollDelta::Lines(p) => point(wheel_lines(p.x, cols, 1.0), wheel_lines(p.y, rows, speed)),
+        ScrollDelta::Pixels(p) => point(p.x / cell.width, p.y / cell.height * speed),
     };
-    point(scroll_steps(&mut scrolled.x, phase, lines.x, cols as f32), scroll_steps(&mut scrolled.y, phase, lines.y * speed, rows as f32))
+    point(scroll_steps(&mut scrolled.x, phase, lines.x, cols as f32), scroll_steps(&mut scrolled.y, phase, lines.y, rows as f32))
+}
+
+fn wheel_lines(lines: f32, extent: u16, speed: f32) -> f32 {
+    // Windows GPUI multiplies wheel ticks by WHEEL_PAGESCROLL (UINT_MAX).
+    // Recover fractional pages before accumulating, independent of line speed.
+    let limit = u16::MAX as f32;
+    if lines.abs() > limit {
+        (lines / u32::MAX as f32 * extent as f32).clamp(-limit, limit)
+    } else {
+        lines * speed
+    }
+}
+
+fn scroll_arrow_bytes(vt: &mut Vt, steps: i32) -> Vec<u8> {
+    let key = if steps > 0 { GHOSTTY_KEY_ARROW_UP } else { GHOSTTY_KEY_ARROW_DOWN };
+    let mut out = Vec::new();
+    for _ in 0..steps.unsigned_abs() {
+        out.extend(vt.encode_key(key, 0, 0, None, None));
+    }
+    out
 }
 
 fn scroll_mouse_bytes(vt: &mut Vt, steps: Point<i32>, mods: Modifiers, x: f32, y: f32, size: (u32, u32, f32, f32)) -> Vec<u8> {
@@ -3313,9 +3391,9 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
         (g.painted, g.painted_with) = (painted, with);
     }
 
+    let link_color = crate::settings::color("accent");
     for &(y, x0, x1) in &link_spans {
         let Some(row) = frame.rows.get(y as usize) else { continue };
-        let color = row.get(x0 as usize).map_or(hsla(vt::theme().fg), |c| hsla(c.fg));
         let (x0, x1) = (x0 as usize, (x1 as usize + 1).min(row.len()));
         if x0 >= x1 {
             continue;
@@ -3323,7 +3401,7 @@ fn paint_grid(bounds: Bounds<Pixels>, grid: &Rc<RefCell<Grid>>, focused: bool, f
         let runs = visual_row(y as usize).map(|visual| bidi_visual_runs(&visual.map, x0, x1 - 1));
         for &(from, to) in runs.as_deref().unwrap_or(&[(x0, x1 - 1)]) {
             let line = Bounds::new(at(from, y as usize) + point(px(0.0), metrics.underline), size(cell.width * (to + 1 - from) as f32, metrics.underline_thickness));
-            window.paint_quad(fill(snap_box(line), color));
+            window.paint_quad(fill(snap_box(line), link_color));
         }
     }
 
@@ -3514,6 +3592,38 @@ impl Render for TerminalView {
         let (link, spans) = found.unzip();
         self.link = link;
         self.grid.borrow_mut().link_spans = spans.unwrap_or_default();
+        let preview = self.link.as_ref().and_then(|link| {
+            use crate::settings::z;
+            let g = self.grid.borrow();
+            let row = hover.map(|pos| (f32::from(pos.y - g.origin.y) / f32::from(cell.height)) as u16);
+            let &(y, x0, x1) = g.link_spans.iter().find(|span| Some(span.0) == row).or(g.link_spans.first())?;
+            // Where the underline starts: right-to-left text shows its columns elsewhere.
+            let x = if crate::settings::get().terminal_rtl { g.vt.viewport_row(y).and_then(|row| bidi_row(&row)) } else { None }
+                .and_then(|visual| bidi_visual_runs(&visual.map, x0 as usize, x1 as usize).first().map(|run| run.0)).unwrap_or(x0 as usize);
+            // Beside all of the link's rows, never over them: above, where the pointer doesn't cover
+            // it, when it fits there. What fits on neither side is cut.
+            let (first, last) = g.link_spans.iter().fold((y, y), |(first, last), span| (first.min(span.0), last.max(span.0)));
+            let (window_size, gap, margin) = (window.viewport_size(), z(5.0), z(8.0));
+            let left = g.origin.x + cell.width * x as f32;
+            let (top, bottom) = (g.origin.y + cell.height * f32::from(first) - gap, g.origin.y + cell.height * f32::from(last + 1) + gap);
+            let (over, under) = (top - margin, window_size.height - bottom - margin);
+            let widest = (window_size.width - margin * 2.0).min(z(640.0));
+            let edges = z(12.0);
+            let run = |len| TextRun { len, font: font(crate::settings::DEFAULT_FONT), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };
+            let height = |text: &str| {
+                let lines = window.text_system().shape_text(text.to_owned().into(), z(12.0), &[run(text.len())], Some(widest - z(20.0)), None)
+                    .map_or(1, |lines| lines.iter().map(|line| line.wrap_boundaries().len() + 1).sum());
+                z(17.0) * lines as f32 + edges
+            };
+            let mut longest = 600;
+            let mut goes = link_preview(link, longest)?;
+            while longest > 8 && height(&goes) > over.max(under) {
+                longest = longest * 3 / 4;
+                goes = link_preview(link, longest)?;
+            }
+            if height(&goes) > over.max(under) { return None; } // The link itself fills the window.
+            Some(if height(&goes) <= over { (goes, widest, Anchor::BottomLeft, point(left, top)) } else { (goes, widest, Anchor::TopLeft, point(left, bottom)) })
+        });
         let grid = self.grid.clone();
         let grid_paint = self.grid.clone();
         let fit_view = cx.entity().downgrade();
@@ -3569,13 +3679,10 @@ impl Render for TerminalView {
             .on_drop(cx.listener(Self::dropped_from_mod))
             .on_scroll(cx.listener(Self::scroll))
             .when(self.link.is_some(), |d| d.cursor_pointer())
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !hovered {
-                    this.grid.borrow_mut().hover = None;
-                    this.clear_link_query();
-                    if this.link.is_some() {
-                        cx.notify();
-                    }
+            .on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                // Typing ends GPUI's hover too, but the pointer is still there: Cmd shows its link.
+                if !hovered && !window.last_input_was_keyboard() {
+                    this.pointer_left(cx);
                 }
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -3677,6 +3784,7 @@ impl Render for TerminalView {
                         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
                                 let _ = view.update(cx, |this, cx| {
+                                    if !bounds.contains(&ev.position) { this.pointer_left(cx); }
                                     if this.scrollbar_grab.is_some() {
                                         if ev.pressed_button != Some(MouseButton::Left) {
                                             this.scrollbar_grab = None;
@@ -3705,6 +3813,13 @@ impl Render for TerminalView {
                                         }
                                     }
                                 });
+                            }
+                        });
+                        // Out of the window from inside the terminal: no move says so.
+                        let view = selection_view.clone();
+                        window.on_mouse_event(move |_: &MouseExitEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let _ = view.update(cx, |this, cx| this.pointer_left(cx));
                             }
                         });
                         window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
@@ -3737,6 +3852,26 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            .when_some(preview, |d, (goes, widest, anchor, at)| {
+                use crate::settings::{color, z};
+                d.child(deferred(anchored().anchor(anchor).position(at).snap_to_window_with_margin(z(8.0)).child(
+                    div()
+                        .debug_selector(|| "link-preview".into())
+                        .max_w(widest)
+                        .px(z(9.0))
+                        .py(z(5.0))
+                        .rounded(z(7.0))
+                        .border_1()
+                        .border_color(color("border"))
+                        .bg(color("popover"))
+                        .shadow_md()
+                        .font_family(crate::settings::DEFAULT_FONT)
+                        .text_size(z(12.0))
+                        .line_height(z(17.0))
+                        .text_color(color("foreground"))
+                        .child(goes),
+                )))
+            })
             .when(show_fit, |d| {
                 use crate::settings::color;
                 d.child(
@@ -3955,6 +4090,30 @@ mod tests {
     }
 
     #[test]
+    fn a_link_preview_says_where_it_goes_and_nothing_else() {
+        use super::{LinkTarget, link_preview};
+        use crate::links::{Click, Target};
+        let native = |target| link_preview(&LinkTarget::External(Click { handlers: Vec::new(), native: Some(target) }), 600);
+        assert_eq!(native(Target::File("/Users/me/Workspace/app".into())).as_deref(), Some("/Users/me/Workspace/app"));
+        assert_eq!(native(Target::Url("https://example.com/a?b=1&c=2".into())).as_deref(), Some("https://example.com/a?b=1&c=2"));
+        // What turns text around, hides or breaks it is spelled out.
+        assert_eq!(native(Target::Url("https://a.com/\u{202e}moc.b\u{200b}\n".into())).as_deref(), Some("https://a.com/\\u{202e}moc.b\\u{200b}\\u{a}"));
+        assert_eq!(native(Target::File("/tmp/a\u{34f}b\u{e0061}\u{a0}c".into())).as_deref(), Some("/tmp/a\\u{34f}b\\u{e0061}\\u{a0}c"));
+        assert_eq!(native(Target::File("/tmp/中文 é👍".into())).as_deref(), Some("/tmp/中文 é👍"));
+        // No longer than asked, codes included.
+        for long in ["x".repeat(600), "x".repeat(601), "\u{200b}".repeat(300)] {
+            let shown = native(Target::Url(long.clone())).unwrap();
+            assert!(shown.chars().count() <= 600);
+            assert_eq!(shown.ends_with('…'), long != "x".repeat(600));
+        }
+        // A mod opens it: the address it gets.
+        let handled = |link| link_preview(&LinkTarget::External(Click { handlers: vec![("m".into(), link)], native: None }), 600);
+        assert_eq!(handled(json!({"kind":"file","raw":"src/a.rs:3","path":"/srv/src/a.rs"})).as_deref(), Some("/srv/src/a.rs"));
+        assert_eq!(handled(json!({"kind":"file","raw":"src/a.rs:3","path":null})).as_deref(), Some("src/a.rs:3"));
+        assert_eq!(link_preview(&LinkTarget::Terminal("t7".into()), 600), None);
+    }
+
+    #[test]
     fn following_a_link_goes_through_the_opener_off_the_ui_thread() {
         let (tx, rx) = std::sync::mpsc::channel();
         let opener: std::sync::Arc<dyn crate::links::Opener + Send + Sync> = std::sync::Arc::new(Remote(std::sync::Mutex::new(tx)));
@@ -4054,7 +4213,7 @@ mod tests {
             let pos = point(px(9.0 * 6.0 + 1.0), px(1.0));
             let (pending, query) = view.link_query(pos);
             assert!(pending.is_none(), "unverified candidates are not yet actionable");
-            let resolved = query.resolve(|| true);
+            let resolved = query.resolve(None, || true);
             let Some((LinkTarget::External(missing), _)) = view.link_at_with(pos, |path| resolved.get(&path).cloned()) else {
                 panic!("missing link handler after resolution");
             };
@@ -4089,7 +4248,7 @@ mod tests {
                 assert_eq!(url.native, Some(links::Target::Url("https://example.test/aaaabbbb!".into())), "{col},{row}");
                 let (pending, query) = view.link_query(pos);
                 assert!(pending.is_none());
-                let resolved = query.resolve(|| true);
+                let resolved = query.resolve(None, || true);
                 assert_eq!(view.link_at_with(pos, |path| resolved.get(&path).cloned()), Some((LinkTarget::External(url), spans)));
             }
         });
@@ -5041,7 +5200,7 @@ mod tests {
         let first = LinkQuery { cwd: Some("/first".into()), paths: vec![links::Candidate::Path("src/main.rs".into())] };
         let second = LinkQuery { cwd: Some("/second".into()), paths: first.paths.clone() };
         let mut cache = LinkCache::default();
-        assert!(first.resolve(|| false).is_empty(), "a stale hover must not start filesystem checks");
+        assert!(first.resolve(None, || false).is_empty(), "a stale hover must not start filesystem checks");
         assert!(cache.request(Some(first.clone())));
         assert!(cache.resolved.is_none());
         assert!(cache.request(Some(second.clone())));
@@ -5942,6 +6101,49 @@ mod tests {
                 let wheels = super::scroll_mouse_bytes(&mut vt, gpui::point(1, 1), mods, 15.0, 25.0, size);
                 assert_eq!(wheels, [expected(64, false, 15), expected(66, false, 15)].concat(), "mode {mode}, modifiers {bits}");
             }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn wheel_page_scroll_preserves_fractional_and_multiple_notches() {
+        use gpui::{point, px, size, ScrollDelta, TouchPhase};
+        let cell = size(px(10.), px(20.));
+        for speed in [1., 2.] {
+            for direction in [-1, 1] {
+                for (ticks, events, pages) in [(30, 4, 1), (120, 1, 1), (240, 1, 2)] {
+                    let lines = (direction * ticks) as f32 / 120. * u32::MAX as f32;
+                    let delta = ScrollDelta::Lines(point(lines, lines));
+                    let mut scrolled = point(0., 0.);
+                    let mut total = point(0, 0);
+                    for _ in 0..events {
+                        total += super::scroll_delta_steps(&mut scrolled, delta, TouchPhase::Moved, cell, 83, 25, speed);
+                    }
+                    assert_eq!(total, point(direction * pages * 83, direction * pages * 25));
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn wheel_page_scroll_bounds_mouse_reports_and_alternate_screen_arrows() {
+        use gpui::{point, px, size, ScrollDelta, TouchPhase};
+        let cell = size(px(10.), px(20.));
+        let mut scrolled = point(0., 0.);
+        let mut vt = Vt::new(80, 24);
+        vt.write(b"\x1b[?1049h");
+        let page = u32::MAX as f32;
+        for (lines, speed, count) in [(3., 1., 3), (-3., 2., -6), (page, 0.1, 24), (-page, 5., -24)] {
+            let steps = super::scroll_delta_steps(&mut scrolled, ScrollDelta::Lines(point(0., lines)), TouchPhase::Moved, cell, 80, 24, speed);
+            assert_eq!(steps, point(0, count));
+            let n = count.unsigned_abs() as usize;
+            let arrow = if count > 0 { b"\x1b[A" } else { b"\x1b[B" };
+            assert_eq!(super::scroll_arrow_bytes(&mut vt, steps.y), arrow.repeat(n));
+            vt.write(b"\x1b[?1000h\x1b[?1006h");
+            let report = if count > 0 { b"\x1b[<64;2;2M" } else { b"\x1b[<65;2;2M" };
+            assert_eq!(super::scroll_mouse_bytes(&mut vt, steps, Modifiers::default(), 15., 25., (80, 24, 10., 20.)), report.repeat(n));
+            vt.write(b"\x1b[?1000l");
         }
     }
 

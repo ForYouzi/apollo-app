@@ -528,6 +528,14 @@ impl Core {
         }
     }
 
+    /// What a program prints on another machine; none when it could not run or failed.
+    pub fn output(&self, on: &str, argv: Vec<String>) -> Option<String> {
+        use base64::Engine as _;
+        let result = self.call_timeout("machine.exec", json!({"argv": argv, "on": on, "timeout": 5}), Duration::from_secs(6)).ok()?;
+        if result["code"] != 0 { return None; }
+        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(result["stdout"].as_str()?).ok()?).ok()
+    }
+
     /// The variables of a tmux or screen the core was started in. It passes them to every
     /// terminal, and programs then think they run in one: Claude Code stops showing images.
     /// `env` can only empty a variable, which some programs still take as set (Helix would

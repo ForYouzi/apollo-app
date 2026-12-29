@@ -22,7 +22,7 @@ export function sshCommand(target) {
   return port ? `ssh -p ${port} ${shellArg(target.slice(0, -port.length - 1))}` : `ssh ${shellArg(target)}`;
 }
 
-// How ssh reaches a machine, from what people paste: `ssh -p 2222 mike@japan` too.
+// How ssh reaches a machine, from what people paste: `ssh -p 2222 sam@lisbon` too.
 export function address(text) {
   const words = text.trim().split(/\s+/);
   if (words[0] !== "ssh" || words.length === 1) return text.trim();

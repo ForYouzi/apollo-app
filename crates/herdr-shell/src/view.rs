@@ -24,7 +24,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, EntityId, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+use gpui::{AnyElement, Context, EntityId, IntoElement, ParentElement as _, Render, Styled as _, Task, Window, div};
 
 use crate::{
     engine::{ShellRuntime, ViewObject},
@@ -68,6 +68,11 @@ pub struct ScriptView {
     /// every frame: a broken render is exactly as frame-coupled as a working one
     /// if the failure re-triggers the build.
     error: Option<String>,
+    /// Builds in a row that were cut off for taking too long. The first few are tried again with
+    /// the last version still up: one slow frame is no reason to tell the reader anything.
+    cut_off: u8,
+    /// The next such try. One at a time: replaced or dropped, it is not made.
+    retry: Option<Task<()>>,
     /// Whose authority this view's script runs under.
     ///
     /// Captured when the view is constructed rather than read when it is used:
@@ -77,6 +82,9 @@ pub struct ScriptView {
     ownership: ViewOwnership,
     runtime: Rc<ShellRuntime>,
 }
+
+const CUT_OFF_QUIETLY: u8 = 3;
+const CUT_OFF_PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Which cleanup boundary this view owns.
 #[derive(Clone, Copy)]
@@ -126,6 +134,8 @@ impl ScriptView {
             policy,
             theme: None,
             error: None,
+            cut_off: 0,
+            retry: None,
             ownership,
             runtime,
         }
@@ -216,6 +226,7 @@ impl ScriptView {
     /// A rendered GPUI frame may still retain the entity after script release.
     pub(crate) fn retire(&mut self) {
         self.retired = true;
+        self.retry = None;
         self.dirty = false;
         self.error = None;
         self.previous = None;
@@ -259,8 +270,22 @@ impl ScriptView {
                 // before last: dropping it releases its callbacks.
                 self.previous = self.current.replace(snapshot);
                 self.error = None;
+                self.cut_off = 0;
+                self.retry = None;
             }
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => {
+                if crate::engine::quickjs::was_cut_off(&error) && self.current.is_some() && self.cut_off < CUT_OFF_QUIETLY {
+                    self.cut_off += 1;
+                    tracing::debug!(tries = self.cut_off, "a view took too long to build; trying again");
+                    self.retry = Some(cx.spawn(async move |view, cx| {
+                        cx.background_executor().timer(CUT_OFF_PAUSE).await;
+                        let _ = view.update(cx, |view: &mut Self, cx| view.refresh(cx));
+                    }));
+                } else {
+                    self.retry = None;
+                    self.error = Some(error.to_string());
+                }
+            }
         }
     }
 }

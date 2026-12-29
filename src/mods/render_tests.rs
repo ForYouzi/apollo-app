@@ -1807,29 +1807,29 @@ fn every_step_of_a_setup_draws_with_its_words_and_buttons(cx: &mut TestAppContex
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     let asking = |kind: &str, text: &str| json!({"at":"asking","screen":"s","again":false,"question":{"kind":kind,"text":text,"algorithm":"ED25519","fingerprint":"SHA256:abc"}});
-    let password = "mike@japan's password:";
+    let password = "sam@lisbon's password:";
     for (step, login, shows, hides) in [
-        (json!({"at":"connecting"}), false, vec!["Connecting to japan…", "Cancel"], vec!["ma-field", "Show terminal"]),
-        (json!({"at":"signing"}), false, vec!["Signing in to japan…", "Show terminal"], vec!["ma-field"]),
-        (json!({"at":"missing","outdated":true}), false, vec!["herdr-core on japan is too old", "Update and add"], vec!["Show terminal"]),
-        (json!({"at":"installing"}), false, vec!["Installing herdr-core on japan…", "Connected", "Close"], vec!["Cancel", "Show terminal"]),
-        (json!({"at":"installing","began":1}), false, vec!["Installing herdr-core on japan…", "Show terminal"], vec![]),
-        (asking("trust", "?"), false, vec!["First time connecting to japan", "Compare this ED25519 fingerprint", "SHA256:abc", "Trust and connect"], vec!["ma-field"]),
-        (asking("password", password), false, vec!["japan wants your password", "japan asks:", password, "ma-field", "Goes only to SSH. Apollo doesn't keep it.", "Sign in"], vec!["on this computer"]),
-        (asking("code", "(mike@japan) Verification code:"), false, vec!["japan wants a code", "japan asks:"], vec!["on this computer"]),
-        (asking("passphrase", "Enter passphrase for key '/k':"), false, vec!["Unlock your SSH key", "SSH on this computer asks:", "Unlock"], vec!["japan asks:"]),
-        (asking("pin", "Enter PIN for K:"), false, vec!["Enter your security key's PIN", "SSH on this computer asks:"], vec!["japan asks:"]),
+        (json!({"at":"connecting"}), false, vec!["Connecting to lisbon…", "Cancel"], vec!["ma-field", "Show terminal"]),
+        (json!({"at":"signing"}), false, vec!["Signing in to lisbon…", "Show terminal"], vec!["ma-field"]),
+        (json!({"at":"missing","outdated":true}), false, vec!["herdr-core on lisbon is too old", "Update and add"], vec!["Show terminal"]),
+        (json!({"at":"installing"}), false, vec!["Installing herdr-core on lisbon…", "Connected", "Close"], vec!["Cancel", "Show terminal"]),
+        (json!({"at":"installing","began":1}), false, vec!["Installing herdr-core on lisbon…", "Show terminal"], vec![]),
+        (asking("trust", "?"), false, vec!["First time connecting to lisbon", "Compare this ED25519 fingerprint", "SHA256:abc", "Trust and connect"], vec!["ma-field"]),
+        (asking("password", password), false, vec!["lisbon wants your password", "lisbon asks:", password, "ma-field", "Goes only to SSH. Apollo doesn't keep it.", "Sign in"], vec!["on this computer"]),
+        (asking("code", "(sam@lisbon) Verification code:"), false, vec!["lisbon wants a code", "lisbon asks:"], vec!["on this computer"]),
+        (asking("passphrase", "Enter passphrase for key '/k':"), false, vec!["Unlock your SSH key", "SSH on this computer asks:", "Unlock"], vec!["lisbon asks:"]),
+        (asking("pin", "Enter PIN for K:"), false, vec!["Enter your security key's PIN", "SSH on this computer asks:"], vec!["lisbon asks:"]),
         (asking("touch", "Confirm user presence for key K"), false, vec!["Touch your security key"], vec!["ma-field"]),
-        (json!({"at":"unknown","text":"1. Push\nOption (1-3):"}), false, vec!["japan needs an answer in the terminal", "Option (1-3):", "Answer in the terminal"], vec!["ma-field"]),
-        (json!({"at":"by-hand"}), false, vec!["Signing in to japan in the terminal…"], vec!["ma-field"]),
-        (json!({"at":"failed","during":"connect","title":"japan does not answer","hint":"Check."}), false, vec!["japan does not answer", "Back", "Try again"], vec!["ma-copy"]),
-        (json!({"at":"failed","during":"connect","changed":true,"title":"The identity of japan has changed","hint":"H","command":"ssh-keygen -R japan"}), false, vec!["The identity of japan has changed", "ssh-keygen -R japan", "ma-copy"], vec!["Trust"]),
+        (json!({"at":"unknown","text":"1. Push\nOption (1-3):"}), false, vec!["lisbon needs an answer in the terminal", "Option (1-3):", "Answer in the terminal"], vec!["ma-field"]),
+        (json!({"at":"by-hand"}), false, vec!["Signing in to lisbon in the terminal…"], vec!["ma-field"]),
+        (json!({"at":"failed","during":"connect","title":"lisbon does not answer","hint":"Check."}), false, vec!["lisbon does not answer", "Back", "Try again"], vec!["ma-copy"]),
+        (json!({"at":"failed","during":"connect","changed":true,"title":"The identity of lisbon has changed","hint":"H","command":"ssh-keygen -R lisbon"}), false, vec!["The identity of lisbon has changed", "ssh-keygen -R lisbon", "ma-copy"], vec!["Trust"]),
         (json!({"at":"failed","during":"install","title":"T","hint":"H","said":"No space left"}), false, vec!["No space left", "Connected"], vec!["ma-copy"]),
-        (json!({"at":"ready","installed":true,"name":"japan"}), false, vec!["japan is ready", "Installed", "Add another", "Open a space there", "ma-back"], vec!["Done"]),
-        (json!({"at":"ready","name":"japan"}), true, vec!["Sign in", "Signed in", "japan is ready", "Done", "Open a space there"], vec!["Add another", "ma-back"]),
+        (json!({"at":"ready","installed":true,"name":"lisbon"}), false, vec!["lisbon is ready", "Installed", "Add another", "Open a space there", "ma-back"], vec!["Done"]),
+        (json!({"at":"ready","name":"lisbon"}), true, vec!["Sign in", "Signed in", "lisbon is ready", "Done", "Open a space there"], vec!["Add another", "ma-back"]),
     ] {
         // It opens on a machine the fixture knows; then the step is put in its place.
-        let setup = format!("this.open('host', false, cx); this.watch.cancel(); const {{ setup }} = this.box; setup.cancel(); Object.assign(setup, {{ target: '{}', login: {login}, terminal: 't9', step: {step} }}); setup.began = setup.step.began; this.box.arrived();", if login { "japan" } else { "mike@japan" });
+        let setup = format!("this.open('host', false, cx); this.watch.cancel(); const {{ setup }} = this.box; setup.cancel(); Object.assign(setup, {{ target: '{}', login: {login}, terminal: 't9', step: {step} }}); setup.began = setup.step.began; this.box.arrived();", if login { "lisbon" } else { "sam@lisbon" });
         let tree = describe(cx, &staged, "mods/machine-add", false, props(), updates("current", "current"), Some(&setup)).unwrap();
         for text in shows { assert!(tree.contains(text), "{step} lacks {text:?}: {tree}"); }
         for text in hides { assert!(!tree.contains(text), "{step} has {text:?}: {tree}"); }
@@ -1848,9 +1848,9 @@ fn a_machine_that_needs_a_login_has_a_sign_in_button_everywhere(cx: &mut TestApp
     }
     // The bar over the live terminal, when the person answers there.
     let mut bar = props();
-    (bar["part"], bar["name"]) = (json!("terminal"), json!("japan"));
+    (bar["part"], bar["name"]) = (json!("terminal"), json!("lisbon"));
     let tree = describe(cx, &staged, "mods/machine-add", false, bar, updates("current", "current"), None).unwrap();
-    assert!(tree.contains("Answer japan here") && tree.contains("ma-terminal-close") && !tree.contains("Add a machine"), "{tree}");
+    assert!(tree.contains("Answer lisbon here") && tree.contains("ma-terminal-close") && !tree.contains("Add a machine"), "{tree}");
     let mut toast = props();
     toast["body"] = json!("cloud needs login; run hc machine login cloud");
     let tree = describe(cx, &staged, "mods/toast", false, toast, updates("current", "current"), None).unwrap();

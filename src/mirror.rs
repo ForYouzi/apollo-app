@@ -318,23 +318,23 @@ mod tests {
     #[test]
     fn a_renamed_machine_keeps_what_is_shown_of_it() {
         let mut m = model();
-        Document::capture(&m, None).replace(&mut m, Some("japan"));
-        m.split("japan/p", Axis::Row, "japan/p2", "japan/t2");
-        assert!(m.toggle_zoom("japan/p"));
-        m.active = Some("japan/s".into());
-        m.set_word("japan/t1", Some("done".into()), None, false);
-        m.agents.get_mut("japan/t1").unwrap().seen = false;
-        let document = Document::capture(&m, Some("japan"));
+        Document::capture(&m, None).replace(&mut m, Some("lisbon"));
+        m.split("lisbon/p", Axis::Row, "lisbon/p2", "lisbon/t2");
+        assert!(m.toggle_zoom("lisbon/p"));
+        m.active = Some("lisbon/s".into());
+        m.set_word("lisbon/t1", Some("done".into()), None, false);
+        m.agents.get_mut("lisbon/t1").unwrap().seen = false;
+        let document = Document::capture(&m, Some("lisbon"));
 
-        View::rename_machine(&mut m, "japan", "devbox");
+        View::rename_machine(&mut m, "lisbon", "devbox");
 
         assert_eq!(m.active.as_deref(), Some("devbox/s"));
         assert_eq!(m.space("devbox/s").unwrap().machine.as_deref(), Some("devbox"));
         assert_eq!(m.tab("devbox/t").unwrap().zoomed.as_deref(), Some("devbox/p"));
         assert_eq!(m.address_of("devbox/p2").as_deref(), Some("devbox/t2"));
         assert!(!m.agents["devbox/t1"].seen);
-        assert!(!m.agents.contains_key("japan/t1"), "a later rename back must not find what was true before");
-        assert!(m.space("japan/s").is_none());
+        assert!(!m.agents.contains_key("lisbon/t1"), "a later rename back must not find what was true before");
+        assert!(m.space("lisbon/s").is_none());
         assert!(m.space("s").is_some(), "other machines stay");
         assert_eq!(document, Document::capture(&m, Some("devbox")), "nothing to save: names are not in the document");
     }

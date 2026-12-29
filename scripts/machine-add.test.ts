@@ -49,8 +49,8 @@ function setup() {
 
 test("Add sets up what was typed, in the list's place, one machine at a time", async () => {
   const s = setup();
-  s.view.add(" ssh -p 2222 mike@japan ", s.cx);
-  expect(s.opened.map((o) => [o.target, o.login])).toEqual([["mike@japan:2222", false]]);
+  s.view.add(" ssh -p 2222 sam@lisbon ", s.cx);
+  expect(s.opened.map((o) => [o.target, o.login])).toEqual([["sam@lisbon:2222", false]]);
   s.view.add("other", s.cx);
   expect(s.opened.length).toBe(1);
   await s.poll(4);
@@ -59,14 +59,14 @@ test("Add sets up what was typed, in the list's place, one machine at a time", a
 
 test("an ssh command Apollo cannot read says so and connects to nothing", () => {
   const s = setup();
-  s.view.add("ssh -i key mike@japan", s.cx);
+  s.view.add("ssh -i key sam@lisbon", s.cx);
   expect(s.opened).toEqual([]);
   expect(s.view.problem).toContain("~/.ssh/config");
 });
 
 test("Esc and back leave the setup for the list, × closes, and both end it", async () => {
   const back = setup();
-  back.view.add("japan", back.cx);
+  back.view.add("lisbon", back.cx);
   back.view.key({ key: "escape" }, back.cx);
   expect(back.view.box).toBeNull();
   expect(back.opened[0].cancelled).toBe(true);
@@ -74,7 +74,7 @@ test("Esc and back leave the setup for the list, × closes, and both end it", as
   back.view.key({ key: "escape" }, back.cx);
   expect(back.closed).toEqual(["add"]);
   const closing = setup();
-  closing.view.add("japan", closing.cx);
+  closing.view.add("lisbon", closing.cx);
   closing.view.dismiss(closing.cx);
   expect(closing.closed).toEqual(["add"]);
   await closing.view.close();
@@ -83,21 +83,21 @@ test("Esc and back leave the setup for the list, × closes, and both end it", as
 
 test("signing in again has no list to go back to", () => {
   const s = setup();
-  s.view.open("japan", true, s.cx);
+  s.view.open("lisbon", true, s.cx);
   s.view.key({ key: "escape" }, s.cx);
   expect(s.closed).toEqual(["add"]);
 });
 
 test("a machine that is ready is listed, and a Mac is asked for its folders", async () => {
   const s = setup();
-  s.view.add("mike@japan", s.cx);
-  s.machines.push({ target: "mike@japan", name: "japan" });
-  s.opened[0].step = { at: "ready", name: "japan" };
+  s.view.add("sam@lisbon", s.cx);
+  s.machines.push({ target: "sam@lisbon", name: "lisbon" });
+  s.opened[0].step = { at: "ready", name: "lisbon" };
   s.opened[0].changed();
   await s.poll();
-  expect(s.view.isAdded("mike@japan")).toBe(true);
-  expect(s.view.macs.japan).toEqual({ name: "japan", core: "/remote/herdr-core" });
-  expect(s.probes).toEqual(["japan"]);
+  expect(s.view.isAdded("sam@lisbon")).toBe(true);
+  expect(s.view.macs.lisbon).toEqual({ name: "lisbon", core: "/remote/herdr-core" });
+  expect(s.probes).toEqual(["lisbon"]);
   expect(s.opened[0].checks).toBe(1); // Added in another terminal meanwhile: the setup looks for it.
 });
 
@@ -349,13 +349,13 @@ test("Escape from the Settings hand-off cancels the invite and returns to Your h
 
 test("Rename opens on the name alone, and says why one is not taken", async () => {
   const calls: string[][] = [], events: Record<string, (e: any, cx: any) => void> = {};
-  let typed = "japan", answer: any = { code: 0, stdout: "{}" }, focused = 0, closed = 0;
+  let typed = "lisbon", answer: any = { code: 0, stdout: "{}" }, focused = 0, closed = 0;
   const src = (await readFile(new URL("../defaults/mods/machine-add/rename.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
   const inputs = { InputState: { new: () => ({ on(e: string, fn: any) { events[e] = fn; }, value: () => typed, set_selected_range() {}, focus() { focused++; } }) },
     hc: async (args: string[]) => { calls.push(args); return answer; } };
   const RenameMachine = new Function(...Object.keys(inputs), `${src}; return RenameMachine;`)(...Object.values(inputs));
   const tasks: Promise<unknown>[] = [], cx: any = { notify() {}, spawn(fn: any) { tasks.push(fn(cx)); } };
-  const view = new RenameMachine("japan", "mike@japan", () => closed++);
+  const view = new RenameMachine("lisbon", "sam@lisbon", () => closed++);
   const type = (text: string) => { typed = text; events.change!({}, cx); };
   expect(focused).toBe(1);
   // The same name: nothing to do. An empty one: nothing happens.
@@ -369,7 +369,7 @@ test("Rename opens on the name alone, and says why one is not taken", async () =
   view.save(cx);
   view.save(cx); // While it saves, once is enough.
   await Promise.all(tasks);
-  expect(calls).toEqual([["machine", "rename", "--json", "--", "japan", "dev-box"]]);
+  expect(calls).toEqual([["machine", "rename", "--json", "--", "lisbon", "dev-box"]]);
   expect(view.problem).toBe("Another machine is already called dev-box.");
   expect(closed).toBe(1);
   type("devbox");
@@ -377,6 +377,6 @@ test("Rename opens on the name alone, and says why one is not taken", async () =
   answer = { code: 0, stdout: "{}" };
   view.save(cx);
   await Promise.all(tasks);
-  expect(calls.at(-1)).toEqual(["machine", "rename", "--json", "--", "japan", "devbox"]);
+  expect(calls.at(-1)).toEqual(["machine", "rename", "--json", "--", "lisbon", "devbox"]);
   expect(closed).toBe(2);
 });

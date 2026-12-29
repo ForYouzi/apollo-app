@@ -645,6 +645,85 @@ fn a_failed_render_keeps_the_previous_snapshot(cx: &mut TestAppContext) {
     );
 }
 
+/// Draws well once, takes too long the next SLOW times, then draws well again.
+const SLOW_AT_TIMES: &str = r#"
+import { View } from "gpui-kit";
+import { v_flex } from "gpui-base";
+
+export default class SlowAtTimes extends View {
+  init() {
+    this.draws = 0;
+  }
+
+  render(cx) {
+    this.draws += 1;
+    if (this.draws > 1 && this.draws <= 1 + SLOW) while (true) {}
+    return v_flex().child(`draw ${this.draws}`);
+  }
+}
+"#;
+
+#[gpui::test]
+fn a_render_cut_off_once_is_tried_again_without_a_word(cx: &mut TestAppContext) {
+    let (_runtime, mut context, view) = script_view(cx, &SLOW_AT_TIMES.replace("SLOW)", "1)"));
+    render_once(&mut context, &view);
+
+    view.update(&mut context, |view, _| view.invalidate());
+    render_once(&mut context, &view);
+    assert!(snapshot_text(&mut context, &view).contains("draw 1"), "the last version stays up");
+    assert_eq!(view.read_with(&context, |view, _| view.build_error().map(str::to_owned)), None, "nothing flashes over it");
+    assert!(!view.read_with(&context, |view, _| view.is_dirty()), "and not every frame tries again");
+
+    context.executor().advance_clock(std::time::Duration::from_secs(1));
+    context.run_until_parked();
+    render_once(&mut context, &view);
+    assert!(snapshot_text(&mut context, &view).contains("draw 3"), "it is drawn again by itself");
+}
+
+#[gpui::test]
+fn an_error_that_only_says_interrupted_shows_at_once(cx: &mut TestAppContext) {
+    let source = SLOW_AT_TIMES.replace("SLOW)", "99)").replace("while (true) {}", "throw new Error(\"interrupted\")");
+    let (_runtime, mut context, view) = script_view(cx, &source);
+    render_once(&mut context, &view);
+    view.update(&mut context, |view, _| view.invalidate());
+    render_once(&mut context, &view);
+    assert!(view.read_with(&context, |view, _| view.build_error().is_some()));
+}
+
+/// Changes of its own while it is slow must not leave tries behind for after it gave up.
+#[gpui::test]
+fn a_busy_view_that_is_cut_off_is_not_tried_again_after_it_gave_up(cx: &mut TestAppContext) {
+    let (runtime, mut context, view) = script_view(cx, &SLOW_AT_TIMES.replace("SLOW)", "99)"));
+    render_once(&mut context, &view);
+    for _ in 0..4 {
+        view.update(&mut context, |view, _| view.invalidate());
+        render_once(&mut context, &view);
+    }
+    assert!(view.read_with(&context, |view, _| view.build_error().is_some()));
+    for _ in 0..4 {
+        context.executor().advance_clock(std::time::Duration::from_secs(1));
+        context.run_until_parked();
+        render_once(&mut context, &view);
+    }
+    assert_eq!(runtime.metrics().read().script_renders(), 5, "no try was left waiting");
+}
+
+#[gpui::test]
+fn a_render_that_is_always_cut_off_says_so(cx: &mut TestAppContext) {
+    let (runtime, mut context, view) = script_view(cx, &SLOW_AT_TIMES.replace("SLOW)", "99)"));
+    render_once(&mut context, &view);
+
+    view.update(&mut context, |view, _| view.invalidate());
+    for _ in 0..8 {
+        render_once(&mut context, &view);
+        context.executor().advance_clock(std::time::Duration::from_secs(1));
+        context.run_until_parked();
+    }
+    assert!(view.read_with(&context, |view, _| view.build_error().is_some_and(|error| error.starts_with("interrupted"))));
+    assert!(snapshot_text(&mut context, &view).contains("draw 1"));
+    assert_eq!(runtime.metrics().read().script_renders(), 5, "it gives up after three more tries");
+}
+
 #[gpui::test]
 fn a_failed_render_is_not_retried_every_frame(cx: &mut TestAppContext) {
     let (runtime, mut context, view) = script_view(cx, FLAKY);
