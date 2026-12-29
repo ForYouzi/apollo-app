@@ -1,13 +1,12 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { MONO } from "../ui.js";
 import { playSound, run, window } from "herdr";
 
 export const alertsPage = {
   alerts(t) {
     const sounds = this.person.sounds ?? {};
     const on = sounds.enabled !== false;
-    const file = (f) => (f ? div().font_family(MONO).child(f.split(/[\\/]/).pop()) : "Apollo's sound");
+    const file = (f) => (f ? div().child(f.split(/[\\/]/).pop()) : "Apollo's sound");
     return v_flex().w_full().gap(26)
       .child(this.group(t, "Sounds", [
         this.row(

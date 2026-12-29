@@ -148,7 +148,10 @@ const PARAM_STYLES: &[(&str, &str)] = &[
         "text_bg",
         "Sets the background painted behind the text itself.",
     ),
-    ("text_size", "Sets the font size."),
+    (
+        "text_size",
+        "Sets the font size: `\"small\"` (labels, hints), `\"normal\"` (names, buttons, what people type) or `\"big\"` (titles), which follow the person's text size settings, or a length.",
+    ),
     ("font_family", "Sets the font family."),
     (
         "font_weight",
@@ -488,7 +491,13 @@ pub fn apply_param(
         "bg" => refinement.bg(color!()),
         "text_color" => refinement.text_color(color!()),
         "text_bg" => refinement.text_bg(color!()),
-        "text_size" => refinement.text_size(absolute!()),
+        // HERDR: a name is one of the interface's own sizes.
+        "text_size" => match args.first() {
+            Some(Bridged::Str(size)) if crate::value::text_size(size).is_some() => {
+                refinement.text_size(crate::value::text_size(size).unwrap_or_default())
+            }
+            _ => refinement.text_size(absolute!()),
+        },
         "font_family" => refinement.font_family(arg(args, 0, name)?.as_str()?.to_owned()),
         "font_weight" => refinement.font_weight(font_weight(number!(), name)?),
         // Line height is the one length whose bare number is a multiplier, not
@@ -688,6 +697,23 @@ fn edit_distance(left: &str, right: &str) -> usize {
 mod tests {
     use super::*;
     use gpui::{Fill, Hsla, px};
+
+    #[test]
+    fn named_text_sizes_follow_their_settings_and_lengths_stay() {
+        // The sizes are one for the whole program; a test that sets them puts them back.
+        let size = |arg| {
+            apply_param("text_size", &[arg], StyleRefinement::default()).unwrap().text.font_size
+        };
+        let named = |name: &str| size(Bridged::Str(name.into()));
+        assert_eq!(["small", "normal", "big"].map(named), [13., 13., 13.].map(|v| Some(px(v).into())));
+        crate::value::set_text_sizes([10., 14., 20.]);
+        let now = ["small", "normal", "big"].map(named);
+        crate::value::set_text_sizes([13., 13., 13.]);
+        assert_eq!(now, [10., 14., 20.].map(|v| Some(px(v).into())));
+        assert_eq!(size(Bridged::Number(12.)), Some(px(12.).into()));
+        assert_eq!(size(Bridged::Str("12px".into())), Some(px(12.).into()));
+        assert!(apply_param("text_size", &[Bridged::Str("huge".into())], StyleRefinement::default()).is_err());
+    }
 
     #[test]
     fn the_reflection_table_is_populated() {

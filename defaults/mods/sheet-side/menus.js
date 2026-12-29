@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, hc, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
+import { closeOverlay, exec, hc, keys, machineLabel, machines, openOverlay, panes, props, run, shared, spaces, window } from "herdr";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
@@ -99,10 +99,11 @@ export class SidebarMenu {
     }
     return [
       ...[...next].map(([name, space]) => ({
-        label: name ?? "This computer", icon: name ? "server" : "monitor", checked: name === active,
+        label: name ? machineLabel(name) : "This computer", icon: name ? "server" : "monitor", checked: name === active,
         action: () => {
           close();
-          if (space) run("space.select", { id: space.id });
+          if (machines().some(m => m.name === name && m.off)) run("machine.connect", { machine: name });
+          else if (space) run("space.select", { id: space.id });
           else run("space.new", { machine: name ?? "" });
         },
       })),
@@ -113,7 +114,7 @@ export class SidebarMenu {
         } },
         { label: "Your herd settings", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
       ] : [
-        { label: "Add a machine", icon: "plus", separated: true, action: () => { close(); run("mod.open", { name: "machine-add" }); } },
+        { label: "Add a machine", icon: "plus", separated: true, action: () => { close(); run("machine.add"); } },
         { label: "Manage machines", icon: "settings", action: () => { close(); run("app.settings", { section: "machines" }); } },
       ]),
     ];
@@ -154,14 +155,14 @@ export class SidebarMenu {
 
   chooseColor(token) {
     const id = this.options.space;
-    if (spaces().some(s => s.id === id)) setShared("space.colors", { ...(shared("space.colors") ?? {}), [id]: token });
+    if (spaces().some(s => s.id === id)) run("space.color", { id, color: token });
     closeOverlay(props().overlay);
   }
 
   render(t) {
     const menu = this.options.menu === "space" ? this.spaceItems() : this.machines();
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
-    return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
+    return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size("normal")
       .when(Boolean(this.scroll) && menu.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll))
       .on_key_down((e, cx) => {
         if (e.key === "escape") {
@@ -193,7 +194,7 @@ export class SidebarMenu {
           })
           .child(icon(item.icon, 14).text_color(t.muted))
           .child(div().flex_1().truncate().child(item.label))
-          .when(Boolean(item.hint), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(item.hint)))
+          .when(Boolean(item.hint), el => el.child(div().flex_none().text_size("small").text_color(t.dim).child(item.hint)))
           .when(item.checked, el => el.child(icon("check", 14)))
           .when(color, el => el.child(icon(`chevron-${this.colors ? "down" : "right"}`, 11).text_color(t.dim)));
         if (item.separated) return [v_flex().flex_none().child(div().mx(7).my(4).h(1).bg(t.border)).child(row)];

@@ -1828,6 +1828,13 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
                 Ok(with_shared(|s| s.values.get(k).map(to_host).unwrap_or(HostValue::Null)))
             }
         })
+        .function("machineLabel", {
+            let reads = reads.clone();
+            move |a| {
+                record(&reads, &shared_key(crate::window::machines::NAMES));
+                Ok(crate::window::machines::label(a.string(0)?).into())
+            }
+        })
         .function("setShared", |a| {
             set_shared(a.string(0)?.to_owned(), from_host(a.value(1)?));
             Ok(HostValue::Null)

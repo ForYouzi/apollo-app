@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
-import { spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, hc, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "herdr";
+import { machineLabel, spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, hc, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "herdr";
 
 const I = (name) => `frame/welcome/${name}.svg`;
 const W = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -176,13 +176,13 @@ export default class Welcome extends View {
   // Pieces -------------------------------------------------------------
 
   para(t, text) {
-    return div().w_full().text_size(13).line_height("20px").text_color(t.muted).child(text);
+    return div().w_full().text_size("normal").line_height(1.5).text_color(t.muted).child(text);
   }
 
   title(t, text, sub) {
     return v_flex()
       .gap(6)
-      .child(div().text_size(18).font_semibold().text_color(t.foreground).child(text))
+      .child(div().text_size("big").font_semibold().text_color(t.foreground).child(text))
       .when(Boolean(sub), (el) => el.child(this.para(t, sub)));
   }
 
@@ -195,7 +195,7 @@ export default class Welcome extends View {
       .items_center()
       .rounded(9)
       .cursor_pointer()
-      .text_size(13)
+      .text_size("normal")
       .font_medium()
       .when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.88)))
       .when(!primary, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground).bg(t.hover)))
@@ -220,7 +220,7 @@ export default class Welcome extends View {
             .px(11)
             .py(4)
             .rounded(6)
-            .text_size(12.5)
+            .text_size("normal")
             .cursor_pointer()
             .when(now === value, (el) => el.bg(t.popover).text_color(t.foreground).border_1().border_color(t.border).shadow_sm())
             .when(now !== value, (el) => el.text_color(t.muted).hover((s) => s.text_color(t.foreground)))
@@ -241,7 +241,7 @@ export default class Welcome extends View {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(14)
+        .text_size("normal")
         .text_color(t.muted)
         .cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
@@ -257,7 +257,7 @@ export default class Welcome extends View {
       .border_color(t.border)
       .bg(t.chrome)
       .child(step("w-zoom-out", "\u2212", "app.zoom_out"))
-      .child(div().w(44).text_size(12.5).text_color(t.foreground).flex().justify_center().child(`${Math.round((settings().zoom ?? 1) * 100)}%`))
+      .child(div().w(44).text_size("normal").text_color(t.foreground).flex().justify_center().child(`${Math.round((settings().zoom ?? 1) * 100)}%`))
       .child(step("w-zoom-in", "+", "app.zoom_in"));
   }
 
@@ -266,7 +266,7 @@ export default class Welcome extends View {
       .gap(12)
       .items_start()
       .child(div().flex_none().w(32).h(32).rounded(9).bg(t.raised).border_1().border_color(t.border).flex().items_center().justify_center().child(svg(I(icon)).size(16).text_color(t.accent)))
-      .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(title)).child(this.para(t, body)));
+      .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size("normal").font_semibold().text_color(t.foreground).child(title)).child(this.para(t, body)));
   }
 
   copyLine(t, text, id = "w-copy") {
@@ -278,7 +278,7 @@ export default class Welcome extends View {
       .bg(t.background)
       .border_1()
       .border_color(t.input)
-      .child(div().text_size(13).line_height("20px").text_color(t.foreground).child(text))
+      .child(div().text_size("normal").line_height(1.5).text_color(t.foreground).child(text))
       .child(
         h_flex().child(
           div()
@@ -287,7 +287,7 @@ export default class Welcome extends View {
             .py(5)
             .rounded(7)
             .cursor_pointer()
-            .text_size(12.5)
+            .text_size("normal")
             .font_medium()
             .bg(copied ? t.ansi2 + "22" : t.raised)
             .text_color(copied ? t.ansi2 : t.foreground)
@@ -318,7 +318,7 @@ export default class Welcome extends View {
           .gap(10)
           .items_center()
           .child(svg(I("terminal")).size(16).text_color(t.muted))
-          .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child("Coming from herdr?")),
+          .child(div().text_size("normal").font_semibold().text_color(t.foreground).child("Coming from herdr?")),
       )
       .child(this.para(t, "This is a new app on a new core. Your herdr workspaces stay where they are; nothing moves over."))
       .child(this.para(t, "Same idea as before: spaces, tabs and terminals."))
@@ -336,8 +336,8 @@ export default class Welcome extends View {
       .child(this.feature(t, "messages", "Agents can start helpers", "They show up under the agent that started them. Click one to watch it."))
       .child(this.feature(t, "layers", "Your other machines, in the same window", "A server or a Mac mini runs its own herdr-core, so its agents keep going even while this laptop sleeps."))
       .child(div().h(1).bg(t.border))
-      .child(h_flex().gap(10).items_center().child(div().w(84).text_size(13).text_color(t.muted).child("Appearance")).child(this.segment(t, APPEARANCES, this.appearance, (v, cx) => this.setAppearance(v, cx))))
-      .child(h_flex().gap(10).items_center().child(div().w(84).text_size(13).text_color(t.muted).child("Size")).child(this.sizeControl(t)))
+      .child(h_flex().gap(10).items_center().child(div().w(84).text_size("normal").text_color(t.muted).child("Appearance")).child(this.segment(t, APPEARANCES, this.appearance, (v, cx) => this.setAppearance(v, cx))))
+      .child(h_flex().gap(10).items_center().child(div().w(84).text_size("normal").text_color(t.muted).child("Size")).child(this.sizeControl(t)))
       .child(this.comingFromHerdr(t));
   }
 
@@ -350,10 +350,10 @@ export default class Welcome extends View {
       .border_b(1)
       .border_color(t.border)
       .child(svg(W(icon)).size(15).text_color(t.muted))
-      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(name))
-      .child(div().text_size(12).text_color(login ? t.blocked : t.dim).child(note))
+      .child(div().flex_1().min_w(0).truncate().text_size("normal").text_color(t.foreground).child(machineLabel(name)))
+      .child(div().text_size("small").text_color(login ? t.blocked : t.dim).child(note))
       .when(login, el => el.child(div().id(`w-login-${name}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
-        .bg(t.raised).text_size(12).font_medium().text_color(t.foreground).cursor_pointer().role("button").hover((s) => s.bg(t.hover))
+        .bg(t.raised).text_size("small").font_medium().text_color(t.foreground).cursor_pointer().role("button").hover((s) => s.bg(t.hover))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: name } })).child("Sign in")))
       .child(div().w(8).h(8).rounded(4).bg(ok ? t.ansi2 : t.dim));
@@ -384,7 +384,7 @@ export default class Welcome extends View {
               .gap(10)
               .items_center()
               .cursor_pointer()
-              .text_size(13)
+              .text_size("normal")
               .text_color(t.accent)
               .hover((s) => s.bg(t.hover))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -424,8 +424,8 @@ export default class Welcome extends View {
             h_flex()
               .gap(8)
               .items_center()
-              .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child(p.title))
-              .child(div().px(6).py(0.5).rounded(5).bg(t.hover).text_size(11).text_color(t.dim).child(`mods/${p.id}`)),
+              .child(div().text_size("normal").font_semibold().text_color(t.foreground).child(p.title))
+              .child(div().px(6).py(0.5).rounded(5).bg(t.hover).text_size("small").text_color(t.dim).child(`mods/${p.id}`)),
           )
           .child(this.para(t, p.about)),
       )
@@ -477,13 +477,13 @@ export default class Welcome extends View {
             .border_1()
             .border_color(t.accent)
             .bg(t.accent + "10")
-            .child(div().flex_none().px(8).py(3).rounded(6).border_1().border_color(t.border).bg(t.raised).text_size(13).font_semibold().text_color(t.foreground).child(pal))
+            .child(div().flex_none().px(8).py(3).rounded(6).border_1().border_color(t.border).bg(t.raised).text_size("normal").font_semibold().text_color(t.foreground).child(pal))
             .child(
               v_flex()
                 .flex_1()
                 .min_w(0)
                 .gap(2)
-                .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child("One key opens everything"))
+                .child(div().text_size("normal").font_semibold().text_color(t.foreground).child("One key opens everything"))
                 .child(this.para(t, "It opens the command palette, with every action by name and its key. It works the same in every layout.")),
             ),
         ),
@@ -497,7 +497,7 @@ export default class Welcome extends View {
           .p(12)
           .rounded(10)
           .bg(t.raised)
-          .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child("Your terminals, outside this window too"))
+          .child(div().text_size("normal").font_semibold().text_color(t.foreground).child("Your terminals, outside this window too"))
           .child(this.para(t, "hc is herdr-core's command line. In any terminal, hc ls lists everything running and hc attach t3 jumps into one. Your agents can use it to start and watch other agents for you. Tell them to read hc's help, or make it a skill.")),
       )
       .child(
@@ -506,7 +506,7 @@ export default class Welcome extends View {
           .p(12)
           .rounded(10)
           .bg(t.raised)
-          .child(div().text_size(13.5).font_semibold().text_color(t.foreground).child("More examples in Settings"))
+          .child(div().text_size("normal").font_semibold().text_color(t.foreground).child("More examples in Settings"))
           .child(this.para(t, "Settings \u203a Look has another layout to try, Terminals. Your agent can copy either one and change anything.")),
       );
   }
@@ -550,10 +550,10 @@ export default class Welcome extends View {
           .border_b(1)
           .border_color(t.border)
           .child(image("frame/welcome/herdr.png").w(24).h(24).rounded(6).flex_none())
-          .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Welcome to Apollo"))
-          .child(div().px(6).py(0.5).rounded(5).border_1().border_color(t.input).text_color(t.muted).text_size(10.5).font_semibold().child("BETA"))
+          .child(div().text_size("normal").font_semibold().text_color(t.foreground).child("Welcome to Apollo"))
+          .child(div().px(6).py(0.5).rounded(5).border_1().border_color(t.input).text_color(t.muted).text_size("small").font_semibold().child("BETA"))
           .child(div().flex_1())
-          .child(div().text_size(11.5).text_color(t.dim).child("Drag to move"))
+          .child(div().text_size("small").text_color(t.dim).child("Drag to move"))
           .child(
             div()
               .id("w-close")

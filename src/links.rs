@@ -196,7 +196,7 @@ fn first_existing<T>(found: Vec<url_scan::TargetMatch>, mut resolve: impl FnMut(
 
 /// Every URL in `text`: SonicTerm's and Apollo's other schemes. A closing `)` or
 /// `]` SonicTerm dropped comes back when the URL opened one (`foo(bar)`, `[::1]`).
-fn url_spans(text: &str) -> Vec<Range<usize>> {
+pub(crate) fn url_spans(text: &str) -> Vec<Range<usize>> {
     let mut sonic: Vec<Range<usize>> = url_scan::find_urls(text).into_iter().map(|m| m.start..m.end).collect();
     for span in &mut sonic {
         let b = text.as_bytes();

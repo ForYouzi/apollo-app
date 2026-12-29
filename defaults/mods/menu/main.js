@@ -1,11 +1,12 @@
 // Context menus (Herdr's items). Opened as a popup with
-// props { tab: "pane" | "tab" | "space" | "global", target }.
+// props { tab: "pane" | "tab" | "space" | "agent" | "helper" | "machine" | "global", target }.
+// Whatever is here is in the command palette too.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
 // a command "worktree" opens the worktree dialog instead.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec } from "herdr";
+import { agents, machines, run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -68,6 +69,46 @@ function items(p, git) {
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
         ["Close", "space.close", { id: tg.id }],
       ];
+    case "agent": {
+      const agent = agents().find((a) => a.address === tg.terminal);
+      if (!agent) return [];
+      const { address: terminal, pane } = agent;
+      const alone = agents().filter((a) => a.tab === agent.tab).length < 2;
+      const named = agent.pane_name || (alone && spaces().some((s) => s.tabs.some((c) => c.id === agent.tab && c.named)));
+      const live = terminals(), parent = live.find((t) => t.address === live.find((t) => t.address === terminal)?.parent);
+      return [
+        ["Rename", "agent.rename", { terminal }],
+        ...(named ? [["Use its own title", "agent.rename", { terminal, name: "" }]] : []),
+        [agent.pinned ? "Unpin" : "Pin to the top", "terminal.pin", { terminal, pinned: !agent.pinned }],
+        ...(agent.status === "working" ? [["Interrupt", "agent.interrupt", { terminal }]] : []),
+        ["Split right", "pane.split", { direction: "right", pane }],
+        ["Split down", "pane.split", { direction: "down", pane }],
+        ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal }]] : []),
+        ["Close", "pane.close", { pane }],
+      ];
+    }
+    case "helper": {
+      // One with a pane of its own is an agent like the others.
+      if (agents().some((a) => a.address === tg.terminal)) return items({ tab: "agent", target: tg }, git);
+      const { terminal } = tg;
+      return [
+        ["Peek", "terminal.peek", { terminal }],
+        ["Keep as a tab", "terminal.keep", { terminal }],
+        ["Interrupt", "agent.interrupt", { terminal }],
+        ["End", "terminal.kill", { terminal }],
+      ];
+    }
+    case "machine": {
+      const machine = tg.machine ?? null, m = machines().find((k) => k.name === machine);
+      if (!machine) return [["New space", "space.new", { machine: "" }], ["Add a machine", "machine.add", {}]];
+      return [
+        ...(m?.connected ? [["New space there", "space.new", { machine }]] : [["Connect", "machine.connect", { machine }]]),
+        ["Rename", "machine.rename", { machine }],
+        ...(m && !m.off ? [["Update herdr-core", "machine.update", { machine }]] : []),
+        ...(m?.off ? [] : [["Disconnect", "machine.disconnect", { machine }]]),
+        ["Remove", "machine.remove", { machine }],
+      ];
+    }
     default:
       return [
         ["New space", "space.new", {}],
@@ -82,7 +123,9 @@ function items(p, git) {
 }
 
 function menuIcon(command, args) {
-  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
+  const own = { "terminal.pin": args?.pinned === false ? "pin-off" : "pin", "agent.interrupt": "square", "terminal.keep": "plus", "terminal.kill": "x", "terminal.peek": "search",
+    "machine.add": "plus", "machine.connect": "server", "machine.update": "archive", "machine.disconnect": "minus", "machine.remove": "x" }[command];
+  const name = own ? own : command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
 
@@ -175,7 +218,7 @@ export default class Menu extends View {
       .min_h(0)
       .p(5)
       .bg(t.popover)
-      .text_size(12.8)
+      .text_size("normal")
       .on_key_down((e, cx) => {
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
@@ -187,7 +230,7 @@ export default class Menu extends View {
       .children(
         list.map((it, i) =>
           v_flex()
-            .when(i > 0 && (it[1].endsWith(".close") || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+            .when(i > 0 && (it[1].endsWith(".close") || ["machine.remove", "terminal.kill"].includes(it[1]) || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
             .id(`mi-${i}`)
             .h(31)
@@ -202,7 +245,7 @@ export default class Menu extends View {
             .on_click((_e, cx) => this.choose(i, cx))
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))
-            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
+            .child(div().text_size("small").text_color(t.dim).child(shortcut(it[1], it[2])))),
         ),
       );
   }

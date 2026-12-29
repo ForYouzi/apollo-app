@@ -1,7 +1,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { theme, settings, updates, props, closeOverlay, nextCommand, window } from "herdr";
-import { MONO, palette, ui } from "./ui.js";
+import { palette, ui } from "./ui.js";
 import { store } from "./store.js";
 import { lookPage } from "./pages/look.js";
 import { keyboardPage } from "./pages/keyboard.js";
@@ -108,14 +108,14 @@ export default class Settings extends View {
       .on_mouse_down("left", (_e, cx) => this.focus(cx))
       .when(Boolean(detail), el => el
         .child(h_flex().id("st-device-back").flex_none().h(26).pl(4).pr(8).gap(3).rounded(6).items_center()
-          .text_size(12.5).text_color(t.dim).cursor_pointer().role("button")
+          .text_size("normal").text_color(t.dim).cursor_pointer().role("button")
           .hover(s => s.bg(t.controlHover).text_color(t.foreground))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => this.popPage(cx))
           .child(svg("mods/workspace-chrome/chevron-left.svg").size(13))
           .child("Your herd"))
-        .child(div().text_size(12.5).text_color(t.dim).child("/")))
-      .child(div().flex_1().min_w(0).truncate().text_size(detail ? 15 : 17)
+        .child(div().text_size("normal").text_color(t.dim).child("/")))
+      .child(div().flex_1().min_w(0).truncate().text_size("big")
         .font_semibold().text_color(t.foreground).child(title))
       .when(Boolean(action), el => el.child(action))
       .child(div().id("st-close").size(26).flex_none().rounded(6).flex().items_center().justify_center()
@@ -135,8 +135,8 @@ export default class Settings extends View {
         .on_mouse_down("left", (_e, cx) => this.focus(cx))
         .child(h_flex().gap(7).items_center()
           .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
-          .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Settings")))
-        .when(Boolean(u.app.version), el => el.child(div().text_size(10.5).font_family(MONO).text_color(t.dim).child(u.app.version))))
+          .child(div().text_size("normal").font_semibold().text_color(t.foreground).child("Settings")))
+        .when(Boolean(u.app.version), el => el.child(div().text_size("small").text_color(t.dim).child(u.app.version))))
       .child(div().id("st-nav-scroll").flex_1().min_h(0).overflow_y_scrollbar()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(v_flex().min_h_full().px(8).pb(8).gap(2).children(sections().map(({ id, title, icon }) => {
@@ -149,7 +149,7 @@ export default class Settings extends View {
             .text_color(selected ? t.foreground : t.muted)
             .on_click((_e, cx) => this.selectSection(id, cx))
             .child(svg("frame/settings/" + icon + ".svg").size(14).flex_none().text_color(selected ? t.foreground : t.dim))
-            .child(div().flex_1().min_w(0).truncate().text_size(13).child(title))
+            .child(div().flex_1().min_w(0).truncate().text_size("normal").child(title))
             .when(id === "updates" && waiting, el => el.child(div().w(7).h(7).flex_none().rounded_full().bg(t.accent)));
         }))));
   }

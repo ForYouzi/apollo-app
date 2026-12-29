@@ -9,7 +9,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exists, readdir, readFile } from "fs/promises";
-import { appHome, commands, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "herdr";
+import { agents, appHome, commands, focused, machineLabel, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "herdr";
 
 // The list keeps one height while you move: rows and group titles have fixed
 // heights, and the window shows as many as fit in LIST_H.
@@ -19,7 +19,7 @@ const SHOWN = 10;
 const ROW_H = 32;
 const HEAD_H = 26;
 const LIST_H = SHOWN * ROW_H;
-const GROUPS = ["Recent", "Tab", "Pane", "Space", "Layout", "Terminal", "Agent", "Window", "Mod", "App"];
+const GROUPS = ["Recent", "Tab", "Pane", "Space", "Agent", "Machine", "Layout", "Terminal", "Window", "Mod", "App"];
 
 // The palette's names for commands: [command, args, group, title, keywords].
 const NAMED = [
@@ -47,8 +47,11 @@ const NAMED = [
   ["terminal.open", {}, "Terminal", "New terminal", "shell"],
   ["terminal.copy", {}, "Terminal", "Copy", "clipboard"],
   ["terminal.paste", {}, "Terminal", "Paste", "clipboard"],
+  ["agent.rename", {}, "Agent", "Rename agent", "name title"],
+  ["agent.interrupt", {}, "Agent", "Interrupt agent", "stop cancel"],
   ["agent.next", {}, "Agent", "Next agent", ""],
   ["agent.prev", {}, "Agent", "Previous agent", ""],
+  ["machine.add", {}, "Machine", "Add a machine", "remote ssh server connect devbox"],
   ["window.minimize", {}, "Window", "Minimize window", ""],
   ["window.maximize", {}, "Window", "Maximize window", "restore"],
   ["window.close", {}, "Window", "Close window", "quit"],
@@ -68,7 +71,9 @@ const HIDDEN = new Set([
   "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep",
   "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
   "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
-  "tab.settle", "tab.unsettle",
+  "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
+  // One entry for each machine instead (`hereEntries`).
+  "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove",
   "app.palette", "app.hide", "app.hide_others", "app.show_all", "app.theme", "app.settings",
 ]);
 
@@ -157,6 +162,72 @@ function projectEntries(projects) {
   });
 }
 
+const COLORS = ["cyan", "yellow", "blue", "magenta", "green", "red"];
+
+// What the right-click menus do, for what is shown now and for each machine: the keyboard is enough.
+// `open` opens a dialog instead of running a command.
+function hereEntries() {
+  const list = [];
+  const add = (group, title, name, args, words = "", open) => list.push({ name, args, group, title, words, open });
+  // The parts of this layout that can be hidden, and the pages beside the terminals.
+  const walk = (node, up = []) => [{ node, up }, ...(node?.children ?? []).flatMap((c) => walk(c, [...up, node]))];
+  for (const { node, up } of walk(layout())) {
+    const stack = up.at(-1), page = node?.content?.mod;
+    if (node?.id === "sidebar") add("Window", node.hidden ? "Show sidebar" : "Hide sidebar", "layout.toggle", { id: "sidebar" }, "toggle");
+    if (!stack?.id || stack.type !== "stack" || !["files", "changes"].includes(page)) continue;
+    const beside = stack.children.find((c) => c.content?.tab), holder = up.at(-2);
+    const on = stack.active === node.id && !holder?.hidden, name = page === "files" ? "files" : "Git changes";
+    const steps = !on ? [["layout.select", { stack: stack.id, child: node.id }], ...(holder?.hidden ? [["layout.show", { id: holder.id }]] : []), [`${page}.open`, {}]]
+      : beside ? [["layout.select", { stack: stack.id, child: beside.id }]] : [["layout.hide", { id: holder?.id }]];
+    list.push({ name: `page.${page}`, args: {}, group: "Window", title: `${on ? "Hide" : "Show"} ${name}`, words: `open close ${page === "files" ? "folder tree explorer panel" : "diff review commit panel"}`, steps });
+    if (on && page === "files") add("Window", "Go to files", "files.open", {}, "focus folder tree panel");
+    if (on && page === "changes") for (const [title, command] of [["Find in Git changes…", "find"], ["Next changed file", "next"], ["Previous changed file", "previous"]]) add("Window", title, `changes.${command}`, {}, "diff review search");
+  }
+  const all = spaces(), at = all.findIndex((s) => s.active), space = all[at];
+  if (space) {
+    const mine = (s) => s && (s.machine ?? null) === (space.machine ?? null);
+    if (mine(all[at - 1])) add("Space", "Move space up", "space.move", { id: space.id, index: at }, "order");
+    if (mine(all[at + 1])) add("Space", "Move space down", "space.move", { id: space.id, index: at + 2 }, "order");
+    if (space.named) add("Space", "Use folder name for space", "space.rename", { id: space.id, name: "" }, "automatic");
+    for (const color of COLORS) add("Space", `Space color: ${color}`, "space.color", { id: space.id, color });
+    for (const action of ["new", "open", "remove"]) add("Space", `${action[0].toUpperCase()}${action.slice(1)} worktree…`, `worktree.${action}`, { space: space.id }, "git branch checkout",
+      { mod: "worktree", kind: "dialog", ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: { space: space.id, action } });
+  }
+  const here = focused(), terminal = here?.terminal, live = terminals(), own = live.find((k) => k.address === terminal);
+  const agent = agents().find((a) => a.address === terminal);
+  if (agent) add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
+  const parent = own?.parent && live.find((k) => k.address === own.parent);
+  if (parent) add("Agent", `Send back to ${parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  const shown = new Set(panes().map((p) => p.terminal));
+  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = k => k.name || k.template || k.program?.name || k.address;
+  for (const k of helpers) {
+    // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
+    const name = helpers.some(other => other !== k && named(other) === named(k)) ? `${named(k)} (${k.address})` : named(k);
+    add("Agent", `Peek at helper: ${name}`, "terminal.peek", { terminal: k.address }, "sub-agent");
+    add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", { terminal: k.address }, "sub-agent");
+    add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", { terminal: k.address }, "sub-agent stop");
+    add("Agent", `End helper: ${name}`, "terminal.kill", { terminal: k.address }, "sub-agent kill close");
+  }
+  const grouped = shared("agents.sort") === "grouped";
+  add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
+  if (own) {
+    const program = own.labels?.["herdr.right-click"] === "program";
+    add("Pane", program ? "Use Apollo right-click menu" : "Send right-clicks to pane", "terminal.right_click", { terminal, to: program ? "menu" : "program" }, "mouse");
+  }
+  if (space?.machine) add("Space", "New space on this computer", "space.new", { machine: "" }, "workspace local");
+  for (const { name: machine, connected, off } of machines()) {
+    if (!machine) continue;
+    const label = machineLabel(machine), words = `remote ssh server ${machine}`;
+    if (connected) add("Machine", `New space on ${label}`, "space.new", { machine }, words);
+    else add("Machine", `Connect ${label}`, "machine.connect", { machine }, words);
+    if (!off) add("Machine", `Disconnect ${label}`, "machine.disconnect", { machine }, words);
+    add("Machine", `Rename ${label}`, "machine.rename", { machine }, `${words} name`);
+    if (!off) add("Machine", `Update herdr-core on ${label}`, "machine.update", { machine }, words);
+    add("Machine", `Remove ${label}`, "machine.remove", { machine }, `${words} forget delete`);
+  }
+  return list;
+}
+
 function entries(mods = []) {
   const known = new Map(commands().map((c) => [c.name, c]));
   const mac = win()?.platform === "macos";
@@ -175,6 +246,7 @@ function entries(mods = []) {
     if (Boolean(light) === dark) continue;
     list.push({ name: "app.theme", args: { name }, group: "App", title: `Theme: ${name.replace(/-/g, " ")}`, words: "colors look" });
   }
+  list.push({ name: "app.settings", args: { section: "machines" }, group: "Machine", title: "Manage machines", words: "settings remote ssh" }, ...hereEntries());
   // Anything new in the app shows up too, until it gets a better name here.
   const named = new Set(NAMED.map(([n]) => n));
   for (const c of known.values()) {
@@ -316,7 +388,9 @@ export default class Palette extends View {
     this.recent = [e.id, ...this.recent.filter((r) => r !== e.id)].slice(0, 20);
     localStorage.setItem("recent", JSON.stringify(this.recent));
     this.close();
-    if (e.name === "mod.clone" && !e.args.name) {
+    if (e.open) openOverlay(e.open);
+    else if (e.steps) for (const [name, args] of e.steps) run(name, args);
+    else if (e.name === "mod.clone" && !e.args.name) {
       openOverlay({ mod: "prompt", kind: "dialog", width: 380, props: {
         title: "Duplicate mod", hint: "Mod to copy; creates <name>-copy",
         command: { name: "mod.clone", args: {} },
@@ -404,7 +478,7 @@ export default class Palette extends View {
     const list = [];
     rows.forEach((r, i) => {
       const { head, title, row } = tops[i];
-      if (head && visible(title, row)) list.push(place(h_flex(), title, row).px(14).pb(4).items_end().text_size(11).font_semibold().text_color(t.dim).child(r.head));
+      if (head && visible(title, row)) list.push(place(h_flex(), title, row).px(14).pb(4).items_end().text_size("small").font_semibold().text_color(t.dim).child(r.head));
       if (!visible(row, row + ROW_H)) return;
       const on = i === this.at;
       const k = keyOf(r.e, bound);
@@ -417,13 +491,13 @@ export default class Palette extends View {
           .items_center()
           .rounded(7)
           .cursor_pointer()
-          .text_size(12.8)
+          .text_size("normal")
           .when(on, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .on_click(() => this.go(r.e))
           .child(div().flex_1().min_w(0).child(this.title(t, r.e.title, r.hits, on)))
-          .when(Boolean(this.query), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(r.e.group)))
-          .when(Boolean(k), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(formatShortcut(k, mac)))),
+          .when(Boolean(this.query), (el) => el.child(div().text_size("small").text_color(t.dim).child(r.e.group)))
+          .when(Boolean(k), (el) => el.child(div().flex_none().text_size("small").text_color(t.dim).child(formatShortcut(k, mac)))),
       );
     });
     return v_flex()
@@ -458,8 +532,8 @@ export default class Palette extends View {
           .border_color(t.accent)
           .bg(t.background)
           .child(svg(win()?.platform === "macos" ? "frame/palette/command.svg" : "mods/workspace-chrome/search.svg").size(16).text_color(t.dim))
-          .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground))
-          .child(div().text_size(11).text_color(t.dim).child("Esc")),
+          .child(Input.new(this.input).flex_1().h_full().text_size("normal").text_color(t.foreground))
+          .child(div().text_size("small").text_color(t.dim).child("Esc")),
       )
       .child(
         rows.length
@@ -478,7 +552,7 @@ export default class Palette extends View {
                 cx.notify();
               })
               .children(fixed ? list : [v_flex().children(list)])
-          : div().px(16).py(14).text_size(13).text_color(t.dim).child(`Nothing matches "${this.query}". Places are in the picker.`),
+          : div().px(16).py(14).text_size("normal").text_color(t.dim).child(`Nothing matches "${this.query}". Places are in the picker.`),
       );
   }
 }

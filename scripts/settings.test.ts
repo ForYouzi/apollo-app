@@ -102,6 +102,7 @@ let otherLayouts: Record<string, { title?: string }> = {};
 const makeElement = () => record ? recordElement() : element;
 let activeOptions: Record<string, string> = {};
 let unavailable: Record<string, unknown> = {};
+let offMachines: { name: string; off: boolean }[] = [];
 let herdHc: ((args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) | undefined;
 mock.module("gpui-kit", () => ({ View: class {}, div: makeElement, svg: makeElement, image: makeElement, PathBuilder: {} }));
 mock.module("gpui-base", () => ({
@@ -110,7 +111,7 @@ mock.module("gpui-base", () => ({
   ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement }, Button: { new: makeElement },
 }));
 mock.module("herdr", () => ({
-  terminals: () => [], sendText: async () => null,
+  terminals: () => [], sendText: async () => null, machineLabel: (name: string) => name, machines: () => offMachines, agents: () => [],
   theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
   telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
@@ -752,6 +753,22 @@ test("Your herd keeps SSH add available when it cannot offer setup or invites", 
   } finally { record = false; }
 });
 
+test("a disconnected machine can be connected, renamed and removed in Settings", () => {
+  const view = new Settings();
+  view.person = {};
+  view.machineList = [];
+  const t = { working: "#aa0", border: "#333", background: "#111", muted: "#ccc", foreground: "#fff", accent: "#abc", blocked: "#f00" };
+  record = true;
+  try {
+    expect(control(view.machines(t), "st-m-on-lab")).toBeUndefined();
+    offMachines = [{ name: "lab", off: true }];
+    commands.length = 0;
+    const tree = view.machines(t);
+    for (const button of ["on", "rename", "rm"]) control(tree, `st-m-${button}-lab`)!.click!(null, {});
+    expect(commands).toEqual(["machine.connect", "machine.rename", "machine.remove"]);
+  } finally { record = false; offMachines = []; }
+});
+
 test("legacy SSH remove stays compatible and switching requires a confirmed herd member", async () => {
   const view = new Settings();
   const t = { muted: "#ccc", accent: "#abc", border: "#333", background: "#111" };
@@ -873,4 +890,14 @@ test("Add a machine closes Settings before opening the settings hand-off", () =>
     view.openMachineAdd("ssh", undefined, { rename: "lab", target: "can@lab" });
     expect(overlayChanges.at(-1)).toEqual(["open", expect.objectContaining({ width: 460, props: { from: "settings", tab: "ssh", rename: "lab", target: "can@lab" } })]);
   } finally { Object.assign(globalThis, { window: previous }); }
+});
+
+test("every text of the interface is small, normal or big, in the interface font", async () => {
+  const { Glob } = await import("bun");
+  const root = new URL("../defaults/", import.meta.url).pathname, fixed: string[] = [];
+  for (const file of new Glob("{mods,frame}/**/*.js").scanSync(root)) {
+    const text = await Bun.file(root + file).text();
+    for (const [use] of text.matchAll(/\.text_size\(\s*[\d.]+\s*\)|\.font_family\("[^"]*"\)|\.text_(xs|sm|base|lg|xl)\(\)/g)) fixed.push(`${file}: ${use}`);
+  }
+  expect(fixed).toEqual([]);
 });

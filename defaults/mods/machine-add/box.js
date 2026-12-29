@@ -2,11 +2,10 @@
 // its header, one question or one choice at a time below.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Button, Input, InputState, Scrollbar, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, openOverlay, run } from "herdr";
+import { closeOverlay, exec, machineLabel, openOverlay, run } from "herdr";
 import { hostOf, shortened } from "./questions.js";
 
 const I = (name) => `mods/workspace-chrome/${name}.svg`;
-const MONO = "JetBrains Mono";
 const TITLES = {
   password: (x) => [`${x} wants your password`, "Sign in"], code: (x) => [`${x} wants a code`, "Sign in"],
   passphrase: () => ["Unlock your SSH key", "Unlock"], pin: () => ["Enter your security key's PIN", "Continue"],
@@ -20,7 +19,7 @@ export function ringed(t, id, on, action) {
 
 export function quietButton(t, id, label, on, action) {
   return ringed(t, id, on, action).child(h_flex().h(26).px(10).items_center().rounded(7).border_1().border_color(t.input).bg(t.control)
-    .text_size(12).font_medium().text_color(t.foreground).whitespace_nowrap().hover((s) => s.bg(t.controlHover)).child(label));
+    .text_size("small").font_medium().text_color(t.foreground).whitespace_nowrap().hover((s) => s.bg(t.controlHover)).child(label));
 }
 
 export function iconButton(t, id, icon, label, action) {
@@ -85,8 +84,9 @@ export class SetupBox {
   }
 
   get words() {
-    const { step, target, login } = this.setup;
-    const name = step.at === "ready" ? step.name : login ? target : hostOf(target);
+    const { step, target, login, again } = this.setup;
+    const known = step.at === "ready" ? step.name : login ? target : again?.name;
+    const name = known ? machineLabel(known) : hostOf(target);
     // A quick install needs no look behind it; one that takes long may.
     const slow = Date.now() - (this.setup.began ?? Date.now()) > 15000;
     return words({ ...step, login, slow }, shortened(name), this.version, name);
@@ -147,12 +147,12 @@ export class SetupBox {
     const [bg, fg, border] = off ? [t.canvas, t.dim, t.border] : primary ? [t.accent, t.accent_foreground, t.accent] : [t.control, t.foreground, t.input];
     return ringed(t, `ma-${to}`, t.card, (_e, cx) => this.act(to, cx)).track_focus(this.handles[to]).tab_index(0).disabled(Boolean(off))
       .child(h_flex().h(32).px(14).gap(7).items_center().justify_center().rounded(8).border_1().border_color(border).bg(bg).text_color(fg)
-        .text_size(12.5).font_medium().whitespace_nowrap().when(!off, (el) => el.hover((s) => primary ? s.opacity(0.9) : s.bg(t.controlHover)))
+        .text_size("normal").font_medium().whitespace_nowrap().when(!off, (el) => el.hover((s) => primary ? s.opacity(0.9) : s.bg(t.controlHover)))
         .when(Boolean(icon), (el) => el.child(svg(I(icon)).size(13).flex_none())).child(label));
   }
 
   link(t, id, icon, label, action) {
-    return ringed(t, id, t.card, action).child(h_flex().h(26).px(6).gap(6).items_center().rounded(7).text_size(12).text_color(t.dim)
+    return ringed(t, id, t.card, action).child(h_flex().h(26).px(6).gap(6).items_center().rounded(7).text_size("small").text_color(t.dim)
       .hover((s) => s.text_color(t.foreground)).when(Boolean(icon), (el) => el.child(svg(I(icon)).size(13).flex_none())).child(label));
   }
 
@@ -160,21 +160,21 @@ export class SetupBox {
   facts(t, text, copy) {
     return h_flex().w_full().min_h(36).pl(12).pr(6).py(5).gap(8).items_center().rounded(8).bg(t.canvas).border_1().border_color(t.border)
       .child(v_flex().flex_1().min_w(0).children(text.split("\n").map((line) =>
-        div().w_full().min_w(0).font_family(MONO).text_size(12).line_height("18px").text_color(t.foreground).child(line))))
+        div().w_full().min_w(0).text_size("small").line_height(1.4).text_color(t.foreground).child(line))))
       .when(Boolean(copy), (el) => el.child(quietButton(t, "ma-copy", this.copied === text ? "Copied" : "Copy", t.canvas,
         (_e, cx) => { cx.write_to_clipboard(text); this.copied = text; cx.notify(); })));
   }
 
   header(t, w) {
-    const { target, login } = this.setup, name = login ? target : hostOf(target);
+    const { target, login, again } = this.setup, known = login ? target : again?.name, name = known ? machineLabel(known) : hostOf(target);
     const from = this.owner.addressOf(target);
     return h_flex().flex_none().w_full().min_h(40).px(14).py(6).gap(9).items_center().border_b(1).border_color(t.border)
       .child(svg(I("server")).size(15).flex_none().text_color(t.muted))
       .child(h_flex().id("ma-name").flex_1().min_w(90).gap(8).items_center().tooltip(target)
-        .child(div().min_w(0).text_size(13).line_height("18px").font_medium().when(!w.whole, (el) => el.whitespace_nowrap().overflow_hidden().text_ellipsis_middle()).child(name))
+        .child(div().min_w(0).text_size("normal").line_height(1.4).font_medium().when(!w.whole, (el) => el.whitespace_nowrap().overflow_hidden().text_ellipsis_middle()).child(name))
         .when(Boolean(from) && from !== name, (el) => el.child(div().flex_1().min_w(0).whitespace_nowrap().overflow_hidden().text_ellipsis_middle()
-          .font_family(MONO).text_size(11.5).text_color(t.dim).child(from))))
-      .when(Boolean(w.done), (el) => el.child(h_flex().flex_none().gap(4).items_center().text_size(12).text_color(t.muted)
+          .text_size("small").text_color(t.dim).child(from))))
+      .when(Boolean(w.done), (el) => el.child(h_flex().flex_none().gap(4).items_center().text_size("small").text_color(t.muted)
         .child(svg(I("check")).size(12).text_color(t.ansi2)).child(w.done)))
       .when(Boolean(w.terminal && this.setup.terminal), (el) => el.child(this.link(t, "ma-show-terminal", "terminal", "Show terminal", (_e, cx) => cx.spawn(() => this.openTerminal()))))
       .when(Boolean(w.on), (el) => el.child(div().size(7).flex_none().rounded(4).bg(t.ansi2)));
@@ -185,7 +185,7 @@ export class SetupBox {
     const edge = again && !this.typed ? t.danger : this.typing ? t.accent : t.dim;
     return v_flex().w_full().gap(6).pb(14)
       .child(h_flex().w_full().h(36).pl(12).pr(4).gap(8).items_center().rounded(8).bg(t.canvas).border(1.5).border_color(edge)
-        .child(Input.new(this.field).id("ma-field").flex_1().min_w(0).text_size(this.shown ? 13 : 15).text_color(t.foreground).when(this.shown, (el) => el.font_family(MONO)))
+        .child(Input.new(this.field).id("ma-field").flex_1().min_w(0).text_size("normal").text_color(t.foreground))
         .child(this.link(t, "ma-show", null, this.shown ? "Hide" : "Show", (_e, cx) => {
           this.shown = !this.shown;
           this.field.set_masked(!this.shown);
@@ -193,8 +193,8 @@ export class SetupBox {
           cx.notify();
         })))
       .child(again && !this.typed
-        ? h_flex().gap(6).items_center().text_color(t.danger).child(svg(I("x")).size(13).flex_none()).child(div().text_size(12).line_height("17px").child("That didn't work. Try again."))
-        : div().text_size(12).line_height("17px").text_color(t.dim).child("Goes only to SSH. Apollo doesn't keep it."));
+        ? h_flex().gap(6).items_center().text_color(t.danger).child(svg(I("x")).size(13).flex_none()).child(div().text_size("small").line_height(1.3).child("That didn't work. Try again."))
+        : div().text_size("small").line_height(1.3).text_color(t.dim).child("Goes only to SSH. Apollo doesn't keep it."));
   }
 
   // Where the text goes on, as a thumb that is easy to see: the shared scrollbar under it is faint.
@@ -212,14 +212,14 @@ export class SetupBox {
         .child(h_flex().gap(8).items_start()
           .when(Boolean(w.busy), (el) => el.child(div().h(22).flex().items_center().child(svg(I("spinner")).size(14).flex_none().text_color(t.working).spin(900))))
           .when(Boolean(w.icon), (el) => el.child(div().h(22).flex().items_center().child(svg(I(w.icon)).size(15).flex_none().text_color(w.on ? t.ansi2 : t.danger))))
-          .child(div().flex_1().min_w(0).text_size(15).line_height("22px").text_color(t.foreground).child(w.title))
-          .when(Boolean(w.clock && this.setup.began), (el) => el.child(div().flex_none().font_family(MONO).text_size(12).line_height("22px").text_color(t.dim)
+          .child(div().flex_1().min_w(0).text_size("big").line_height(1.4).text_color(t.foreground).child(w.title))
+          .when(Boolean(w.clock && this.setup.began), (el) => el.child(div().flex_none().text_size("small").line_height(1.4).text_color(t.dim)
             .child(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`))))
-        .when(Boolean(w.body), (el) => el.child(div().text_size(13).line_height("19px").text_color(t.muted).child(w.body))))
+        .when(Boolean(w.body), (el) => el.child(div().text_size("normal").line_height(1.4).text_color(t.muted).child(w.body))))
       .when(Boolean(w.facts), (el) => el.child(this.facts(t, w.facts, w.copy)))
       .when(Boolean(w.asks), (el) => el.child(v_flex().w_full().gap(4)
-        .child(div().text_size(12).line_height("17px").text_color(t.dim).child(w.asker))
-        .child(div().w_full().min_w(0).font_family(MONO).text_size(12.5).line_height("18px").text_color(t.foreground).child(w.asks))));
+        .child(div().text_size("small").line_height(1.3).text_color(t.dim).child(w.asker))
+        .child(div().w_full().min_w(0).text_size("normal").line_height(1.4).text_color(t.foreground).child(w.asks))));
     return v_flex().id("ma-box").track_focus(this.handles.whole).w_full().min_h(0).rounded(11).border_1().border_color(t.border).bg(t.card).overflow_hidden()
       .child(this.header(t, w))
       .child(v_flex().relative().w_full().min_h(0).flex_shrink(1)

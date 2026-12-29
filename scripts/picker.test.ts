@@ -28,7 +28,7 @@ let testAgents: any[] = [];
 let testTerms: any[] = [];
 let closed = 0;
 const values: Record<string, any> = {
-  View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
+  machineLabel: (name: string) => name, View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
   Input: { new: element }, InputState: { new: () => ({ handlers: {} as Record<string, any>, on(name: string, handler: any) { this.handlers[name] = handler; }, focus() {} }) },
   agents: () => testAgents, panes: () => testPanes, spaces: () => testSpaces, terminals: () => testTerms, theme: () => ({ hover: "hover" }),
   settings: () => ({ zoom: 1.2 }), props: () => ({}), shared: () => ({}),

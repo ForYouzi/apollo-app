@@ -202,6 +202,13 @@ pub struct Look {
     /// Wheel and trackpad scroll multiplier, 0.1..5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_scroll_speed: Option<f32>,
+    /// The panels' text sizes, 0.7..1.5: normal, and small and big as shares of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_text_small: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_text_normal: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_text_big: Option<f32>,
     /// The mods' font.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui_font: Option<String>,

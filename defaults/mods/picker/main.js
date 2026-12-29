@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, panes, spaces, terminals, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
+import { agents, machineLabel, panes, spaces, terminals, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
@@ -17,7 +17,7 @@ const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b
 const PROJECT_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 function spaceColors() {
   const ids = new Set(spaces().map((p) => p.id));
-  const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
+  const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id) || id.includes("/"))); // A machine that is away takes its spaces along.
   let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;
   for (const p of spaces()) {
     if (kept[p.id] || p.name === "~") continue;
@@ -236,10 +236,10 @@ export default class Picker extends View {
           .pb(3)
           .gap(8)
           .items_center()
-          .text_size(11)
+          .text_size("small")
           .font_semibold()
           .text_color(t.dim)
-          .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))
+          .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size("small").font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))
           .child(r.w.name);
       }
       if (r.kind === "earlier") {
@@ -250,7 +250,7 @@ export default class Picker extends View {
           .py(6)
           .border_t(1)
           .border_color(t.border)
-          .text_size(12)
+          .text_size("small")
           .text_color(t.dim)
           .cursor_pointer()
           .when(r === sel, (el) => el.bg(t.hover).text_color(t.foreground))
@@ -260,7 +260,7 @@ export default class Picker extends View {
       }
       const on = r === sel;
       if (r.kind === "new" || r.kind === "space") {
-        const label = r.kind === "new" ? "new tab" : r.machine ? `new space on ${r.machine}` : "new space";
+        const label = r.kind === "new" ? "new tab" : r.machine ? `new space on ${machineLabel(r.machine)}` : "new space";
         return h_flex()
           .id(r.kind === "new" ? "pk-new" : `pk-space-${r.machine ?? "here"}`)
           .mx(4)
@@ -293,10 +293,10 @@ export default class Picker extends View {
         .on_click(() => this.go(r))
         .child(this.glyph(t, r.ctx.status))
         .child(div().flex_1().truncate().text_color(t.foreground).when(here, (d) => d.font_semibold()).child(r.name))
-        .when(r.hint, (el) => el.child(div().flex_1().truncate().text_size(11).text_color(t.dim).child(r.hint)))
-        .when(r.ctx.status === "blocked", (el) => el.child(div().text_size(11).text_color(t.blocked).child("needs you")))
-        .when(r.ctx.status === "done", (el) => el.child(div().text_size(11).text_color(t.done).child("finished")))
-        .child(div().text_size(11).text_color(t.dim).child(r.who + (r.team ? `  +${r.team}` : "")));
+        .when(r.hint, (el) => el.child(div().flex_1().truncate().text_size("small").text_color(t.dim).child(r.hint)))
+        .when(r.ctx.status === "blocked", (el) => el.child(div().text_size("small").text_color(t.blocked).child("needs you")))
+        .when(r.ctx.status === "done", (el) => el.child(div().text_size("small").text_color(t.done).child("finished")))
+        .child(div().text_size("small").text_color(t.dim).child(r.who + (r.team ? `  +${r.team}` : "")));
     };
 
     return v_flex()
@@ -307,7 +307,7 @@ export default class Picker extends View {
       .p(18)
       .gap(10)
       .bg(t.popover)
-      .text_size(13)
+      .text_size("normal")
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") return this.close();
@@ -322,11 +322,11 @@ export default class Picker extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().items_center().child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Go to…")).child(div().id("picker-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
+      .child(h_flex().items_center().child(div().flex_1().text_size("big").font_semibold().text_color(t.foreground).child("Go to…")).child(div().id("picker-esc").px(6).py(2).rounded(5).text_size("small").text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
       .child(
         h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
           .child(svg("mods/workspace-chrome/search.svg").size(15).text_color(t.dim))
-          .child(Input.new(this.input).flex_1().h_full().text_size(12.8).text_color(t.foreground)),
+          .child(Input.new(this.input).flex_1().h_full().text_size("normal").text_color(t.foreground)),
       )
       .child(
         v_flex()

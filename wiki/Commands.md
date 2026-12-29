@@ -49,6 +49,15 @@ Rename a space (asks the person when no name; an empty name: called after where 
 | `id` | no |
 | `name` | no |
 
+## `space.color`
+
+Give a space a color (default: the shown one): cyan, yellow, blue, magenta, green, red, or #rrggbb.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `color` | yes |
+
 ## `space.move`
 
 Move a space to a position (1 = first).
@@ -391,6 +400,81 @@ Show an agent (sub-agents too).
 | Argument | Required |
 |---|---|
 | `terminal` | yes |
+
+## `agent.rename`
+
+Name an agent (default: the focused one; asks the person when no name; an empty name: called by its own title again).
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+| `name` | no |
+
+## `agent.sort`
+
+Order the agent lists: by "space", or by "priority" (those that need you first).
+
+| Argument | Required |
+|---|---|
+| `by` | yes |
+
+## `agent.interrupt`
+
+Press an agent's stop key (default: the focused one).
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+
+## `machine.add`
+
+Add a machine by how ssh reaches it (user@host): a dialog that signs in and installs herdr-core for the person; a script only adds one that is ready.
+
+| Argument | Required |
+|---|---|
+| `target` | no |
+
+## `machine.connect`
+
+Connect a machine again now, also one that was disconnected.
+
+| Argument | Required |
+|---|---|
+| `machine` | no |
+
+## `machine.disconnect`
+
+Disconnect a machine. Its terminals keep running there, and it stays in the sidebar until it is connected again.
+
+| Argument | Required |
+|---|---|
+| `machine` | no |
+
+## `machine.rename`
+
+Name a machine, upper case and spaces too (asks the person when no name). Commands and addresses use the name in small letters, with - for a space.
+
+| Argument | Required |
+|---|---|
+| `machine` | no |
+| `name` | no |
+
+## `machine.update`
+
+Copy this computer's herdr-core to a machine. Its terminals keep running.
+
+| Argument | Required |
+|---|---|
+| `machine` | no |
+
+## `machine.remove`
+
+Forget a machine (asks first unless confirmed). Its terminals keep running there.
+
+| Argument | Required |
+|---|---|
+| `machine` | no |
+| `confirmed` | no |
 
 ## `agent.next`
 

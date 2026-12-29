@@ -1,7 +1,7 @@
 // Add a device to your herd or connect a machine over SSH.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { hc, exec, home, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "herdr";
+import { hc, exec, home, machineLabel, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "herdr";
 import { HerdAdd } from "./herd.js";
 import { SetupBox, iconButton, quietButton } from "./box.js";
 import { address, shellArg } from "./questions.js";
@@ -138,11 +138,13 @@ export default class MachineAdd extends View {
     this.opened = {};
     this.handle = cx.focus_handle();
     if (options?.rename) {
-      this.rename = new RenameMachine(options.rename, options.target, (cx) => this.dismiss(cx));
+      this.rename = new RenameMachine(options.rename, options.target ?? null, (cx) => this.dismiss(cx));
       return;
     }
     this.handle.focus();
     if (options?.login) this.open(options.login, true, cx);
+    else if (options?.connect) this.open(options.connect.target, false, cx, options.connect);
+    else if (options?.address) this.add(options.address, cx);
     else if (this.tab === "herd") this.herd = new HerdAdd(this, options, cx);
     else cx.timer.after(150, () => { if (this.tab === "ssh" && !this.box) this.input.focus(); });
     cx.spawn(async (cx) => {
@@ -191,8 +193,8 @@ export default class MachineAdd extends View {
   }
 
   // Shows one machine's setup in the list's place, and keeps it going.
-  open(target, login, cx) {
-    const setup = new Setup(target, { login, changed: () => { this.changed = true; this.box?.arrived(); } });
+  open(target, login, cx, again = null) {
+    const setup = new Setup(target, { login, again, changed: () => { this.changed = true; this.box?.arrived(); } });
     this.box = new SetupBox(setup, this, cx);
     this.box.arrived();
     let look = 0;
@@ -258,12 +260,12 @@ export default class MachineAdd extends View {
     const command = `sudo loginctl enable-linger -- ${shellArg(m.logout_linger_user ?? "<user>")}`;
     return v_flex().id(`ma-logout-${m.name}`).mx(10).mb(8).p(12).gap(8).rounded(10)
       .bg(t.blocked + "14").border_1().border_color(t.blocked + "40")
-      .child(div().text_size(12.8).font_semibold().text_color(t.foreground).child(`Agents on ${m.name} stop when you disconnect`))
-      .child(div().text_size(12.5).line_height("18px").text_color(t.muted)
+      .child(div().text_size("normal").font_semibold().text_color(t.foreground).child(`Agents on ${machineLabel(m.name)} stop when you disconnect`))
+      .child(div().text_size("normal").line_height(1.4).text_color(t.muted)
         .child("The server ends your programs when your last login closes, for example when your laptop sleeps."))
-      .child(div().text_size(12.5).text_color(t.muted).child(`Run this on ${m.name} once:`))
+      .child(div().text_size("normal").text_color(t.muted).child(`Run this on ${machineLabel(m.name)} once:`))
       .child(h_flex().gap(8).items_center()
-        .child(div().flex_1().min_w(0).text_size(12).text_color(t.foreground).child(command))
+        .child(div().flex_1().min_w(0).text_size("small").text_color(t.foreground).child(command))
         .child(quietButton(t, `ma-logout-copy-${m.name}`, this.copiedCommand === command ? "Copied" : "Copy", t.canvas,
           (_e, cx) => { cx.write_to_clipboard(command); this.copiedCommand = command; cx.notify(); })));
   }
@@ -279,27 +281,27 @@ export default class MachineAdd extends View {
       .bg(t.blocked + "14")
       .border_1()
       .border_color(t.blocked + "40")
-      .child(div().text_size(12.8).font_semibold().text_color(t.foreground).child(`${mac.name} is a Mac: allow its folders once`))
+      .child(div().text_size("normal").font_semibold().text_color(t.foreground).child(`${machineLabel(mac.name)} is a Mac: allow its folders once`))
       .child(
         div()
-          .text_size(12.5)
-          .line_height("18px")
+          .text_size("normal")
+          .line_height(1.4)
           .text_color(t.muted)
           .child("macOS asks on the Mac's own screen before an agent reads Desktop, Documents or Downloads, and waits until someone answers. Give herdr-core Full Disk Access there and it never asks again: in the list, press + and pick this file:"),
       )
-      .child(div().px(8).py(4).rounded(6).bg(t.canvas).border_1().border_color(t.border).text_size(12).text_color(t.foreground).child(mac.core))
+      .child(div().px(8).py(4).rounded(6).bg(t.canvas).border_1().border_color(t.border).text_size("small").text_color(t.foreground).child(mac.core))
       .child(
         h_flex()
           .gap(8)
           .items_center()
           .child(
-            quietButton(t, `ma-mac-${target}`, `Open the setting on ${mac.name}`, t.canvas, (_e, cx) => {
+            quietButton(t, `ma-mac-${target}`, `Open the setting on ${machineLabel(mac.name)}`, t.canvas, (_e, cx) => {
               exec("open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"], { on: mac.name }).catch(() => null);
               this.opened[target] = true;
               cx.notify();
             }),
           )
-          .when(Boolean(this.opened[target]), (el) => el.child(div().text_size(12).text_color(t.dim).child("It's open on the Mac's screen."))),
+          .when(Boolean(this.opened[target]), (el) => el.child(div().text_size("small").text_color(t.dim).child("It's open on the Mac's screen."))),
       );
   }
 
@@ -343,9 +345,9 @@ export default class MachineAdd extends View {
           .when(this.tab === tab, el => el.bg(t.control).text_color(t.foreground))
           .when(this.tab !== tab, el => el.text_color(t.muted))
           .on_click((_e, cx) => this.selectTab(tab, cx))
-          .child(div().text_size(13).font_medium().child(label))
+          .child(div().text_size("normal").font_medium().child(label))
           .when(tab === "herd" && this.herd?.status?.joined === false, el => el.child(div().px(5).rounded(4).bg(t.accent + "24")
-            .text_color(t.accent).text_size(10).child("Recommended")))));
+            .text_color(t.accent).text_size("small").child("Recommended")))));
   }
 
   key(e, cx) {
@@ -357,9 +359,9 @@ export default class MachineAdd extends View {
     const done = this.isAdded(target);
     const machine = this.added.find(m => m.target === target || m.name === target || m.host === target);
     const right = done
-      ? h_flex().gap(5).items_center().text_size(12).text_color(t.ansi2).child(svg(I("circle-check")).size(13)).child("Added")
+      ? h_flex().gap(5).items_center().text_size("small").text_color(t.ansi2).child(svg(I("circle-check")).size(13)).child("Added")
       : st
-        ? h_flex().gap(6).items_center().text_size(12).text_color(t.muted).child(svg(I("spinner")).size(12).text_color(t.working).spin(900)).child("Installing")
+        ? h_flex().gap(6).items_center().text_size("small").text_color(t.muted).child(svg(I("spinner")).size(12).text_color(t.working).spin(900)).child("Installing")
         : div()
               .id(`ma-add-${target}`)
               .px(10)
@@ -370,7 +372,7 @@ export default class MachineAdd extends View {
               .border_1()
               .border_color(t.input)
               .bg(t.control)
-              .text_size(12)
+              .text_size("small")
               .font_medium()
               .cursor_pointer()
               .hover((s) => s.bg(t.controlHover))
@@ -389,8 +391,8 @@ export default class MachineAdd extends View {
           .rounded(8)
           .when(idle, (el) => el.cursor_pointer().hover(s => s.bg(t.controlHover)).on_click((_e, cx) => this.add(target, cx)))
           .child(svg(I("server")).size(15).text_color(t.muted))
-          .child(div().flex_none().text_size(13).text_color(t.foreground).child(label))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(sub ?? ""))
+          .child(div().flex_none().text_size("normal").text_color(t.foreground).child(label))
+          .child(div().flex_1().min_w(0).truncate().text_size("small").text_color(t.dim).child(sub ?? ""))
           .child(right),
       )
       .when(Boolean(this.macs[machine?.name]), (el) => el.child(this.macCard(t, machine.name)))
@@ -400,7 +402,7 @@ export default class MachineAdd extends View {
   ssh(t) {
     const hosts = this.hosts ?? [];
     return v_flex().min_h(0)
-      .child(div().pt(16).pb(6).text_size(11.5).font_medium().text_color(t.dim).child(hosts.length ? "From your ssh config" : "Your ssh config lists no hosts"))
+      .child(div().pt(16).pb(6).text_size("small").font_medium().text_color(t.dim).child(hosts.length ? "From your ssh config" : "Your ssh config lists no hosts"))
       .child(
         v_flex()
           .id("ma-hosts")
@@ -410,13 +412,13 @@ export default class MachineAdd extends View {
           .overflow_y_scroll()
           .children(
             this.hosts === null
-              ? [div().px(10).py(8).text_size(12.5).text_color(t.dim).child("Reading ~/.ssh/config…")]
+              ? [div().px(10).py(8).text_size("normal").text_color(t.dim).child("Reading ~/.ssh/config…")]
               : hosts.filter(h => !this.isAdded(h.alias)).map((h) => this.row(t, h.alias, h.alias, [h.user, h.hostname].filter(Boolean).join("@") || (h.aliases.length ? `also ${h.aliases.join(", ")}` : ""))),
           ),
       )
       .when(this.added.length > 0, el => el.child(v_flex().id("ma-added").max_h(280).min_h(0).overflow_y_scroll()
-        .children(this.added.map(m => this.row(t, m.target, m.name, m.target)))))
-      .child(div().pt(14).pb(6).text_size(11.5).font_medium().text_color(t.dim).child("Or type how ssh reaches it"))
+        .children(this.added.map(m => this.row(t, m.target, machineLabel(m.name), m.target)))))
+      .child(div().pt(14).pb(6).text_size("small").font_medium().text_color(t.dim).child("Or type how ssh reaches it"))
       .child(
         h_flex()
           .gap(8)
@@ -431,7 +433,7 @@ export default class MachineAdd extends View {
               .border_1()
               .border_color(this.inputFocused ? t.accent : t.input)
               .bg(t.canvas)
-              .text_size(13)
+              .text_size("normal")
               .text_color(t.foreground),
           )
           .child(
@@ -444,7 +446,7 @@ export default class MachineAdd extends View {
               .rounded(8)
               .bg(t.accent)
               .text_color(t.accent_foreground)
-              .text_size(12.5)
+              .text_size("normal")
               .font_medium()
               .when(!this.typed.trim(), (el) => el.opacity(0.4))
               .cursor_pointer().hover(s => s.opacity(0.9))
@@ -452,7 +454,7 @@ export default class MachineAdd extends View {
               .child("Add"),
           ),
       )
-      .when(Boolean(this.problem), (el) => el.child(div().pt(6).text_size(12).line_height("17px").text_color(t.danger).child(this.problem)));
+      .when(Boolean(this.problem), (el) => el.child(div().pt(6).text_size("small").line_height(1.3).text_color(t.danger).child(this.problem)));
   }
 
   // Over the live terminal, when the person answers there: whose it is, and a way out.
@@ -460,7 +462,7 @@ export default class MachineAdd extends View {
     const { name, overlay } = props();
     return h_flex().size_full().px(14).gap(9).items_center().bg(t.canvas).border_b(1).border_color(t.border)
       .child(svg(I("terminal")).size(14).flex_none().text_color(t.muted))
-      .child(div().flex_1().min_w(0).truncate().text_size(13).font_medium().text_color(t.foreground).child(`Answer ${name} here`))
+      .child(div().flex_1().min_w(0).truncate().text_size("normal").font_medium().text_color(t.foreground).child(`Answer ${name} here`))
       .child(iconButton(t, "ma-terminal-close", "x", "Close the terminal", () => closeOverlay(overlay)));
   }
 
@@ -482,7 +484,7 @@ export default class MachineAdd extends View {
       .p(16).gap(12).bg(t.canvas).text_color(t.foreground)
       .child(h_flex().flex_none().gap(6).items_center()
         .when(!login, el => el.child(iconButton(t, "ma-back", "chevron-left", "Back to the list", (_e, cx) => this.leave(cx)).ml(-6)))
-        .child(div().flex_1().min_w(0).truncate().text_size(20).font_semibold().child(login ? "Sign in" : "Add a machine"))
+        .child(div().flex_1().min_w(0).truncate().text_size("big").font_semibold().child(login ? "Sign in" : "Add a machine"))
         .child(iconButton(t, "ma-esc", "x", login ? "Close Sign in" : "Close Add a machine", (_e, cx) => this.dismiss(cx))))
       .child(this.box.render(t, this.width !== undefined && this.width < 560))
       .when(notes.length > 0, el => el.child(v_flex().relative().w_full().min_h(0).flex_shrink(1)
@@ -507,15 +509,15 @@ export default class MachineAdd extends View {
       .overflow_y_scroll().p(16).gap(10).bg(t.canvas).text_color(t.foreground)
       .child(h_flex().gap(10).items_center()
         .when(this.fromSettings, el => el.child(div().id("ma-settings-back").px(8).py(4).rounded(6)
-          .text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.bg(t.controlHover).text_color(t.foreground))
+          .text_size("normal").text_color(t.dim).cursor_pointer().hover(s => s.bg(t.controlHover).text_color(t.foreground))
           .on_click((_e, cx) => this.dismiss(cx)).child(this.herdOn ? "‹ Your herd" : "‹ Machines")))
-        .when(this.fromSettings, el => el.child(div().text_size(13).text_color(t.dim).child("/")))
-        .child(div().flex_1().min_w(0).truncate().text_size(this.fromSettings ? 16 : 20).font_semibold().child(title))
+        .when(this.fromSettings, el => el.child(div().text_size("normal").text_color(t.dim).child("/")))
+        .child(div().flex_1().min_w(0).truncate().text_size("big").font_semibold().child(title))
         .child(div().id("ma-esc").size(28).min_w(28).rounded(7).flex().items_center().justify_center().text_color(t.dim)
           .cursor_pointer().role("button").accessibility_label("Close Add a machine")
           .hover(s => s.bg(t.controlHover).text_color(t.foreground)).on_click((_e, cx) => this.dismiss(cx))
           .child(svg(I("x")).size(15))))
-      .when(this.dismissing, el => el.child(div().text_size(12).text_color(t.muted).child("Closing…")))
+      .when(this.dismissing, el => el.child(div().text_size("small").text_color(t.muted).child("Closing…")))
       .when(!this.dismissing, el => el.when(this.herdOn, row => row.child(this.tabs(t)))
         .child(this.tab === "ssh" ? this.ssh(t) : this.herd.render(t)));
   }

@@ -5,6 +5,18 @@
 
 **Settings → Look** 还可以调整终端行高、单元格宽度和滚动速度。默认都是 100%；布局可以用 `terminal_line_height`（0.8–2）、`terminal_cell_width`（0.8–2）和 `terminal_scroll_speed`（0.1–5）覆盖它们。
 
+Apollo 自己的文字（面板、菜单、对话框、链接预览）使用界面字体，分为三种大小。**Settings → Look** 可以设置每一种，范围是 70% 到 150%：
+
+| 设置 | `settings.json` 中的名称 | 默认值 | 用于 |
+| --- | --- | --- | --- |
+| Normal text | `ui_text_normal` | 100% | 空间、智能体、标签页和文件的名称、菜单、按钮、命令面板和你输入的内容 |
+| Small text | `ui_text_small` | 正常文字的 100% | 分区标题、文件夹和分支、智能体状态、数量、按键、提示、消息和链接预览 |
+| Big text | `ui_text_big` | 正常文字的 100% | 页面和对话框的标题，例如 Settings、Add a machine 和 Keybinds |
+
+小字和大字跟随正常文字：把正常文字调大，三种都会变大。在 `settings.json` 中，90% 写作 `0.9`。
+
+布局可以覆盖它们。终端、差异和文件查看器保持终端的字体和大小。缩放会改变所有内容。
+
 要显示从右到左的终端文字，在 `settings.json` 中设置 `"terminal_rtl": true`。默认关闭。
 
 ## 布局与主题

@@ -1,7 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, updates } from "herdr";
-import { MONO } from "../ui.js";
 
 export const updatesPage = {
   stopUpdateCheck() {
@@ -37,7 +36,7 @@ export const updatesPage = {
         ? "No successful check. Check your connection and try again."
         : u.mode === "off" ? "Automatic checks are off." : "Checks for updates every hour.";
     const check = u.checking
-      ? div().px(12).py(5).text_size(13).text_color(t.dim).child("Checking…")
+      ? div().px(12).py(5).text_size("normal").text_color(t.dim).child("Checking…")
       : this.button(t, "st-check-updates", "Check now", (_e, cx) => {
           this.stopUpdateCheck();
           this.asked = Date.now();
@@ -65,7 +64,7 @@ export const updatesPage = {
                 : ["This build does not check for new core releases.", null];
 
     const version = (label, value) => h_flex().items_center().gap(6).child(label)
-      .when(Boolean(value), el => el.child(div().font_family(MONO).text_size(12).text_color(t.dim).child(value)));
+      .when(Boolean(value), el => el.child(div().text_size("small").text_color(t.dim).child(value)));
     // The shared auto setting also means notify-only in Apollo.
     const mode = u.mode === "off" ? "off" : "notify";
     return v_flex().w_full().gap(20)

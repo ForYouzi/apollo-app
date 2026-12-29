@@ -201,11 +201,14 @@ Each file is one whole window. `layout.switch` (`ctrl-shift-l`, `cmd-shift-l` on
 through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. The default is `main` ("Apollo"). Its active tab joins
 the terminal surface, with Files beside the panes when open.
-`sheet-side` lists the spaces, and below them the agents and their helpers. Once another machine
-is known (`machines()`), the stack `sidebar-body` shows `sidebar-machines` instead of
-`sidebar-lists`: a box per machine with its own spaces and agents. While a machine is away
+`sheet-side` is one list from top to bottom: a box per machine, this computer's first, with its
+spaces and below them its agents and their helpers (`sidebar-machines` in the stack `sidebar-body`).
+A layout of your own can have the two lists apart instead: blocks with `"part": "spaces"` and
+`"part": "agents"`, as in `sidebar-lists`, without the stack around them. While a machine is away
 (`connected` false in `machines()`) its box is dimmed, agents there say what they were doing
-(`Was working`) and for how long it has been away, and a note over its terminals says so. `sheet-pane` puts the machine and the space before a remote
+(`Was working`) and for how long it has been away, and a note over its terminals says so. One the
+person disconnected keeps its box, with a Connect button. Right-clicking a space, an agent, a helper or a
+machine opens its menu; the command palette has the same actions for what is shown and for every machine. `sheet-pane` puts the machine and the space before a remote
 pane's name.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
 per space. The tab in front has a line under it in the theme's `accent`; a spinner marks a tab where an agent
@@ -220,7 +223,8 @@ person can comment on lines and give the comments to an agent whose folder is in
 the same machine: they arrive as one paste in its input ("Please address these review comments on the
 changes in this repository:", then `file:line`, the quoted line and the comment), and the person
 presses Enter. It can also undo a change, open a file in an editor, and commit only ticked files.
-`changes.next`, `changes.previous` and `changes.find` work while it is open. In your own layout, put
+`changes.next`, `changes.previous` and `changes.find` work while it is open. `files.open` gives
+the Files panel the keyboard (arrow keys, Enter, Esc) once it shows; the command palette has Show files and Show Git changes. In your own layout, put
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
 panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
 tab. Comments and viewed marks are kept per machine and repository in `shared()`.
@@ -538,6 +542,13 @@ layout's look and a block can differ:
 - `terminal_cell_width`: column width multiplier (default 1, clamped to 0.8..2),
   like Ghostty's `adjust-cell-width` as a percentage (`-5%` is 0.95). Glyphs
   are placed in their cells as Ghostty places them.
+- `ui_text_normal`, `ui_text_small` and `ui_text_big` (default 1, each clamped
+  to 0.7..1.5): how big the panels' text is. Normal is
+  names, buttons and what people type, as a share of the designed 13 px. Small
+  (labels, hints and status) and big (titles) are shares of normal, so they follow it.
+  Terminals, diffs and the file viewer keep the terminal's font and size. In a mod
+  write `text_size("small")`, `text_size("normal")` or `text_size("big")` instead of
+  a number, and `line_height(1.4)` (a share) instead of pixels, so text follows these.
 - `terminal_padding`: space around the terminal grid, in pixels at zoom 1.
   In tab panes with a square frame, full-screen programs on the alternate
   screen fill the padding with the terminal's default background unless one
@@ -698,9 +709,9 @@ Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
 `sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
 everything: each space and each agent as a two-line card, the space's with its folder and Git
-branch (narrower than 200, the branch is only in the tooltip). Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. The spaces
-list sets its own share of the height: as tall as its spaces, at least a quarter or one space, at
-most half or four spaces. Leave out `"resizable": false` on `sidebar-lists` to drag that line yourself instead. On macOS,
+branch (narrower than 200, the branch is only in the tooltip). Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. Where
+spaces and agents are lists of their own, the spaces list sets its share of the height: as tall as its spaces, so that neither list
+scrolls where both fit. Where they don't, it has at most half or four spaces, and at least one. Leave out `"resizable": false` on `sidebar-lists` to drag that line yourself instead. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made
@@ -837,8 +848,19 @@ The main ones:
   the focused terminal's folder when that terminal is on the same machine,
   else in that machine's home),
   `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": Apollo's name again),
+  `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
+- Other machines: `machine.add {target?}`, `machine.connect {machine?}`, `machine.disconnect {machine?}`,
+  `machine.rename {machine?, name}`, `machine.update {machine?}` (copies this computer's
+  herdr-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown
+  space's, else to the only one there is. Scripts get the result or the error, and no dialog:
+  `machine.add` from a script only adds a machine that needs no sign-in and no install.
+  A disconnected machine is not in `hc machine ls` (herdr-core can only forget one), but Apollo keeps
+  how to reach it: it is in `machines()` with `off: true`, and its terminals keep running there.
+  Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
+  `machineLabel(name)` gives. Commands, addresses and `--on` take the name herdr-core has,
+  in small letters with - for a space (`dev-box`).
 - Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?}` (argv: an
   agent to run, task: its first message). Agents run in your interactive
   shell (including fish), which stays open after the agent exits. A terminal
@@ -929,6 +951,10 @@ The main ones:
   so output doesn't move an existing position unless history is pruned or reflowed.
   Selection endpoints are inclusive: start is the anchor, end is the moving end, even when reversed.
   Selection is null when absent or when no terminal view is attached.
+  `agent.rename {terminal?, name}` names an agent as the lists show it ("": its own title again):
+  it renames the agent's pane, or its tab when it is alone in a tab that has a name.
+  `agent.interrupt {terminal?}` presses its stop key. Both default to the focused terminal.
+  `agent.sort {by: "space" | "priority"}` orders the agent lists.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
   kept on the terminal as `herdr.pinned`, so every Apollo client shows it, and
   gone when the terminal ends; read it as `agents()` `pinned`). Copy, paste, paste-image and implicit
@@ -1057,6 +1083,8 @@ What's about the user, never a look:
   layout leaves them unset.
 - `font`, `font_size`, `font_weight`, `font_weight_bold`, `ui_font`: used where
   the layout doesn't set its own. Apollo (main) leaves these unset. Bigger panels: `zoom`.
+- `ui_text_normal`, `ui_text_small`, `ui_text_big` (default 1): the size
+  of the panels' labels, names and titles, used where the layout leaves them unset.
 - `font_ligatures`: programming ligatures are off by default; set `true` to
   enable them in terminal fonts such as JetBrains Mono and Fira Code. The cursor
   and background changes (including selections) break ligatures so individual cells stay clear.

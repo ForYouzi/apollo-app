@@ -26,7 +26,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
     if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
     return element;
   } });
-  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", `${source}; return Spaces;`)(
+  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "machineLabel", `${source}; return Spaces;`)(
     class {},
     async (args: string[]) => {
       calls.push(args);
@@ -41,7 +41,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
       moves.push(args);
     },
     ...Array(4).fill(() => element), () => null, () => availability, execGit, () => ({ active: true }), watch,
-    ScrollHandle, theme, () => env.layout, () => {},
+    ScrollHandle, theme, () => env.layout, () => {}, (name: string) => name.toUpperCase(),
   );
   const view = new Spaces();
   view.reconnecting = {};
@@ -514,6 +514,15 @@ test("a folded machine's active space has no row to reveal", () => {
   expect(h.view.scroll.calls).toEqual([]);
 });
 
+test("a disconnected machine stays in the list under the name it was given, with a way back", () => {
+  const h = withHandle(scrollHarness(spaceList(["a"], "a")));
+  h.view.render();
+  expect(h.labels).not.toContain("Disconnected");
+  h.availability.push({ name: "cloud", layout: "unavailable", off: true } as any);
+  h.view.render();
+  for (const text of ["CLOUD", "Disconnected", "Connect"]) expect(h.labels).toContain(text);
+});
+
 test("the narrow rail reveals the same child", () => {
   const h = withHandle(scrollHarness(spaceList(["a", "b", "c"], "c")));
   h.env.layout = { id: "sidebar", size: { px: 100 } };
@@ -638,14 +647,42 @@ test("the sidebar always says a space's folder and branch, main and matching nam
   expect(folderName("/", null, null)).toBe("/");
 });
 
-test("the spaces list is as tall as its spaces, between its limits", async () => {
+test("the agents list says how tall it is, without what is folded", async () => {
+  const source = await readFile(new URL("../defaults/mods/sheet-side/agents.js", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("const FOLDED"), source.indexOf("// Agent address -> helpers folded"));
+  let list: any[] = [], live: any[] = [], hidden: string[] = [], grouped = false, choices: any = {};
+  const tall = new Function("agents", "terminals", "shared", "helperChoices", "groupedBySpace", "layoutOptions", "CARD", "GAP", `${body.replace("export ", "")}; return agentsTall;`)(
+    () => list, () => live, () => hidden, () => choices, () => grouped, () => ({}), 42, 4);
+  list = Array.from({ length: 8 }, (_, i) => ({ address: `t${i}`, space: "a" }));
+  expect(tall(false)).toBe(40 + 8 * 46);
+  grouped = true;
+  expect(tall(false)).toBe(40 + 8 * 46 + 30);
+  hidden = ["space-a"];
+  expect(tall(false)).toBe(70); // One heading.
+  hidden = []; grouped = false; list = [{ address: "t0", space: "a" }];
+  live = [{ address: "t1", parent: "t0", state: "live", status: "working" }, { address: "t2", parent: "t1", state: "live", status: "working" }];
+  expect(tall(false)).toBe(40 + 46 + 52); // Two helpers, one under the other.
+  choices = { t0: true };
+  expect(tall(false)).toBe(40 + 46);
+  live[1].status = "blocked";
+  expect(tall(false)).toBe(40 + 46 + 52); // One that needs the person shows them all.
+});
+
+test("the spaces list is as tall as its spaces where the agents leave room, and shares the height where they don't", async () => {
   const source = await readFile(new URL("../defaults/mods/sheet-side/spaces.js", import.meta.url), "utf8");
   const listHeight = new Function(`${/export (function listHeight[\s\S]*?\n})/.exec(source)![1]}; return listHeight;`)();
-  const tall = (total: number, spaces: number) => listHeight(total, 34, spaces * 46, 46);
-  expect(tall(700, 1)).toBe(175); // A quarter.
-  expect([2, 3, 4].map((n) => tall(480, n))).toEqual([126, 172, 218]); // As its spaces.
-  expect([5, 40].map((n) => tall(700, n))).toEqual([218, 218]); // Four at most.
-  expect(tall(300, 4)).toBe(150); // Half at most.
-  expect([tall(120, 0), tall(120, 3)]).toEqual([80, 80]); // One space at least.
-  expect(tall(1200, 1)).toBe(300); // A quarter is more than four spaces here.
+  const tall = (total: number, spaces: number, agents: number) => listHeight(total, 34, spaces * 46, 46, 40 + agents * 46);
+  // Both fit: neither scrolls, however many spaces there are.
+  for (const total of [400, 700, 1200]) for (let spaces = 1; spaces < 25; spaces++) for (let agents = 0; agents < 25; agents++) {
+    const height = tall(total, spaces, agents), need = 34 + spaces * 46, rest = 40 + agents * 46;
+    if (need + rest <= total) { expect(height).toBeGreaterThanOrEqual(need); expect(total - height).toBeGreaterThanOrEqual(rest); }
+    // It never leaves the agents room they have no use for while spaces are out of sight.
+    if (height < need) expect(total - height).toBeLessThanOrEqual(Math.max(rest, total / 2, total - 218));
+  }
+  expect(tall(700, 9, 3)).toBe(448); // More than half and more than four, as the agents leave it free.
+  expect(tall(700, 1, 1)).toBe(175); // A quarter, while nothing else needs it.
+  expect(tall(700, 1, 14)).toBe(80); // The agents need it.
+  expect([5, 40].map((n) => tall(700, n, 20))).toEqual([218, 218]); // Too many of both: four spaces at most,
+  expect(tall(300, 4, 20)).toBe(150); // or half.
+  expect([tall(120, 0, 9), tall(120, 3, 9)]).toEqual([80, 80]); // One space at least.
 });

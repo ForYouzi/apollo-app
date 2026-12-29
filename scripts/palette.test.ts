@@ -24,6 +24,8 @@ let platform = "linux";
 const icons: string[] = [];
 let dark = true;
 const home = "/home/app";
+let app: Record<string, any> = {};
+const ran: any[] = [];
 let disk: Record<string, string> = {};
 const shipped = [["graphite", false], ["ink", false], ["moss", false], ["paper", true], ["atom-one-dark", false], ["mine-light", true], ["apollo", false]];
 const values = {
@@ -35,7 +37,12 @@ const values = {
     { name: "tab.rename", args: [{ name: "id", required: false }, { name: "name", required: true }], about: "Rename a tab." },
     { name: "layout.resize", args: [{ name: "id", required: true }, { name: "px", required: false }], about: "Resize." },
     { name: "tab.new", args: [{ name: "name", required: false }], about: "New tab." },
-  ], layouts: () => ["main", "apollo"], shared: () => "main",
+    { name: "machine.add", args: [{ name: "target", required: false }], about: "Add a machine." },
+    { name: "machine.rename", args: [{ name: "machine", required: false }], about: "Name a machine." },
+  ], layouts: () => ["main", "apollo"], shared: (key: string) => key === "agents.sort" ? app.sort : "main", ...Object.fromEntries(["agents", "machines", "panes", "spaces", "terminals"].map((k) => [k, () => app[k] ?? []])),
+  focused: () => app.focused ?? null, layout: () => app.layout ?? {}, machineLabel: (name: string) => ({ devbox: "DevBox" } as any)[name] ?? name,
+  setShared: (...args: unknown[]) => ran.push(args), run: (...args: unknown[]) => ran.push(args), openOverlay: (spec: unknown) => ran.push(spec), closeOverlay() {}, props: () => ({}),
+  localStorage: { getItem: () => null, setItem() {} },
   themes: () => shipped.map(([name, light]) => ({ name, light })), settings: () => ({ dark }),
   appHome: () => home,
   readdir: async (path: string) => {
@@ -55,7 +62,7 @@ const body = source
   .replace(/^import .*;\n/gm, "")
   .replace("export default class Palette", "class Palette")
   .replace("export async function modPalettes", "async function modPalettes");
-const { Palette, projectEntries, modPalettes, keyOf, formatShortcut } = new Function(...Object.keys(values), `${body}\nreturn { Palette, projectEntries, modPalettes, keyOf, formatShortcut };`)(...Object.values(values));
+const { Palette, projectEntries, modPalettes, keyOf, formatShortcut, entries } = new Function(...Object.keys(values), `${body}\nreturn { Palette, projectEntries, modPalettes, keyOf, formatShortcut, entries };`)(...Object.values(values));
 
 test("project commands keep a way to open the view", () => {
   const id = "project-123-demo";
@@ -260,4 +267,43 @@ test("the palette deduplicates equivalent arguments and shows the binding for th
     { section: "global", keys: "f6", action: "layout.resize:left" },
     { section: "global", keys: "f7", action: '{"args":{"px":250,"id":"left"},"command":"layout.resize"}' },
   ])).toBe("f7");
+});
+
+test("the palette does what the right-click menus do, for what is shown", () => {
+  app = {
+    spaces: [{ id: "a" }, { id: "b", active: true, named: true }, { id: "devbox/c", machine: "devbox" }],
+    agents: [{ address: "t1", pinned: false }], focused: { terminal: "t1" }, panes: [{ terminal: "t1" }],
+    terminals: [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", name: "tests" }],
+    machines: [{ name: null, connected: true }, { name: "devbox", connected: true }, { name: "lab", connected: false, off: true }],
+    layout: { children: [{ id: "sidebar" }, { id: "center", type: "stack", active: "main", children: [{ id: "main", content: { tab: {} } }, { id: "changes", content: { mod: "changes" } }] },
+      { id: "panel", hidden: true, children: [{ id: "body", type: "stack", active: "files", children: [{ id: "files", content: { mod: "files" } }] }] }] },
+  };
+  const list = entries(), titles = list.map((e: any) => e.title), by = (title: string) => list.find((e: any) => e.title === title);
+  for (const title of ["Move space up", "Use folder name for space", "Space color: blue", "New worktree…", "Pin agent to the top", "Keep helper as a tab: tests", "Group agents by space",
+    "New space on DevBox", "Disconnect DevBox", "Rename DevBox", "Update herdr-core on DevBox", "Remove DevBox", "Connect lab", "Rename lab", "Remove lab", "Add a machine", "Hide sidebar", "Interrupt helper: tests", "End helper: tests", "Send right-clicks to pane"]) expect(titles).toContain(title);
+  for (const title of ["Move space down", "Disconnect lab", "New space on lab", "Connect DevBox", "Rename machine", "New space on this computer"]) expect(titles).not.toContain(title);
+  expect([by("Disconnect DevBox").name, by("Disconnect DevBox").args]).toEqual(["machine.disconnect", { machine: "devbox" }]);
+  const view = Object.assign(new Palette(), { recent: [] }), does = (title: string) => { ran.length = 0; view.go(by(title)); return [...ran]; };
+  expect(does("Rename lab")).toEqual([["machine.rename", { machine: "lab" }]]);
+  expect(does("Show files")).toEqual([["layout.select", { stack: "body", child: "files" }], ["layout.show", { id: "panel" }], ["files.open", {}]]);
+  expect(does("Show Git changes")).toEqual([["layout.select", { stack: "center", child: "changes" }], ["changes.open", {}]]);
+  // Two helpers of one name say which is which.
+  app.terminals.push({ address: "devbox/t9", parent: "t1", state: "live", name: "tests" });
+  const same = entries().map((e: any) => e.title).filter((title: string) => title.startsWith("End helper"));
+  expect(same).toEqual(["End helper: tests (t2)", "End helper: tests (devbox/t9)"]);
+  app.terminals.pop();
+  // Open already: they can be hidden, and the keyboard can go there.
+  const [, center, panel] = app.layout.children;
+  center.active = "changes"; panel.hidden = false;
+  const open = entries().map((e: any) => e.title);
+  for (const title of ["Hide files", "Go to files", "Hide Git changes", "Find in Git changes…", "Next changed file", "Previous changed file"]) expect(open).toContain(title);
+  center.active = "main"; panel.hidden = true;
+  expect(does("Group agents by space")).toEqual([["agent.sort", { by: "space" }]]);
+  expect(does("New worktree…")).toEqual([{ mod: "worktree", kind: "dialog", width: 440, height: 260, props: { space: "b", action: "new" } }]);
+  // A machine that needs a newer core is not connected, and can be updated.
+  app.machines = [{ name: "lab", connected: false, off: false }];
+  app.spaces = [{ id: "lab/a", machine: "lab", active: true }];
+  const now = entries().map((e: any) => e.title);
+  for (const title of ["Update herdr-core on lab", "Connect lab", "Disconnect lab", "New space on this computer"]) expect(now).toContain(title);
+  app = {};
 });

@@ -26,6 +26,30 @@ pub(crate) fn scaled_px(value: f32) -> Pixels {
     px(value * pixel_scale())
 }
 
+/// HERDR: the interface's named text sizes, smallest first. A script writes
+/// `text_size("small")`, so one setting changes every text of that kind.
+pub const TEXT_SIZES: [&str; 3] = ["small", "normal", "big"];
+static TEXT_SIZE: [AtomicU32; 3] = [
+    AtomicU32::new(13f32.to_bits()),
+    AtomicU32::new(13f32.to_bits()),
+    AtomicU32::new(13f32.to_bits()),
+];
+
+/// Sets the named text sizes, in pixels before the zoom.
+pub fn set_text_sizes(sizes: [f32; 3]) {
+    for (slot, size) in TEXT_SIZE.iter().zip(sizes) {
+        slot.store(size.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The size `name` stands for, at the zoom.
+pub(crate) fn text_size(name: &str) -> Option<Pixels> {
+    let index = TEXT_SIZES.iter().position(|size| *size == name)?;
+    Some(scaled_px(f32::from_bits(
+        TEXT_SIZE[index].load(Ordering::Relaxed),
+    )))
+}
+
 // HERDR: the reverse, for a length handed back to a script: what it would have
 // written to get this many pixels on screen. To a hundredth, so dividing by
 // the zoom leaves no float dust (1200 at zoom 1.2 reads 1000, not 999.99994).

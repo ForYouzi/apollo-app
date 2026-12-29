@@ -1,13 +1,13 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, hc, keys, layout, machines, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
-import { AgentList, awayOf, groupedBySpace, machineOf } from "./agents.js";
+import { agents, checking, hc, keys, layout, machineLabel, machines, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
+import { AgentList, agentsTall, awayOf, groupedBySpace, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
 
-// The sidebar's two pages: the lists as they are for this computer alone, and a box per machine.
-const LISTS = "sidebar-lists", MACHINES = "sidebar-machines";
+// The sidebar's page: a box per machine, with its spaces and its agents. A layout can have the two lists instead.
+const MACHINES = "sidebar-machines";
 const body = root => { const node = findNode(root, "sidebar-body"); return node?.children?.some(n => n.id === MACHINES) ? node : null; };
 const urgent = ["blocked", "done", "working"];
 
@@ -63,8 +63,8 @@ export default class SheetSide extends View {
       .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))
       .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).child("Search or run"))
-      .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size(11).child(hint)));
+      .child(div().flex_1().min_w(0).truncate().text_size("normal").child("Search or run"))
+      .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size("small").child(hint)));
   }
 
   top(t, folded, mac, width) {
@@ -89,16 +89,16 @@ export default class SheetSide extends View {
 
   heading(t, title) {
     return h_flex().h(30).flex_none().px(8).items_center().justify_between()
-      .text_size(11.5).font_medium().text_color(t.dim).child(title);
+      .text_size("small").font_medium().text_color(t.dim).child(title);
   }
 
   machines(t, small) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
-    const label = machine ?? "This computer", glyph = machine ? "server" : "monitor";
+    const label = machine ? machineLabel(machine) : "This computer", glyph = machine ? "server" : "monitor";
     const open = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320, props: { menu: "machines" } });
     if (small) return this.button(t, "sheet-machines", glyph, label, open);
     return h_flex().id("sheet-machines").h(28).min_w(0).tooltip(label).px(8).gap(9).items_center().rounded(7)
-      .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(open)
+      .text_size("normal").text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(open)
       .child(icon(glyph, 15)).child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13));
   }
 
@@ -119,7 +119,7 @@ export default class SheetSide extends View {
 
   // Gives the list its share of the height, so that the line under it follows the spaces. Only in a
   // layout that leaves that line alone (`resizable: false`): where it can be dragged, it stays.
-  fit(root, chrome) {
+  fit(root, chrome, folded) {
     const lists = findNode(root, "sidebar-lists"), node = lists?.children?.find(n => n.id === "spaces"), was = this.measured;
     if (checking() || !was || !node || node.size?.px !== undefined || lists.resizable !== false) return;
     // A layout option that sets it has the last word.
@@ -127,7 +127,8 @@ export default class SheetSide extends View {
     const rest = lists.children.reduce((sum, n) => sum + (n === node || n.hidden ? 0 : n.size?.weight ?? 1), 0);
     if (!(rest > 0 && was.weight > 0)) return;
     // The height it had, with the share it had then, gives the height of both lists. The agents keep some of it.
-    const total = was.height * (was.weight + rest) / was.weight, height = Math.min(listHeight(total, chrome, this.spaces.tall, this.spaces.one), total * 0.9);
+    const total = was.height * (was.weight + rest) / was.weight, agentsNeed = agentsTall(folded);
+    const height = Math.min(listHeight(total, chrome, this.spaces.tall, this.spaces.one, agentsNeed), Math.max(total * 0.9, total - agentsNeed));
     const weight = Math.round(rest * height / (total - height) * 1000) / 1000, now = node.size?.weight ?? 1;
     if (weight > 0 && Math.abs(height - was.height) > 1.5 && Math.abs(weight - now) > 0.002) run("layout.resize", { id: "spaces", weight });
   }
@@ -145,17 +146,11 @@ export default class SheetSide extends View {
     cx.notify();
   }
 
-  // Boxes once another machine is known. Only their own page goes back: it knows when a machine that
-  // was taken out to be connected again still waits for that.
+  // One list from top to bottom: a box per machine, this computer's too. A window that was closed on
+  // the two lists of before goes there.
   showPage(root) {
-    const page = body(root), other = machines().some(m => m.name);
-    if (!page || checking()) return;
-    if (other) this.seen = true;
-    // Just opened, the window does not know its machines yet: then hc has to say that there are none.
-    const list = this.spaces, none = this.seen || (list?.machinesLoaded && !list.machines.length);
-    const done = none && !Object.keys(list?.reconnecting ?? {}).length;
-    const want = other ? MACHINES : this.part === "machines" && done ? LISTS : null;
-    if (want && (page.active ?? LISTS) !== want) run("layout.select", { stack: page.id, child: want });
+    const page = body(root);
+    if (page && !checking() && page.active !== MACHINES) run("layout.select", { stack: page.id, child: MACHINES });
   }
 
   sortButton(t, id) {
@@ -193,7 +188,7 @@ export default class SheetSide extends View {
     const allSpaces = spaces();
     this.spaces.narrow = width < 200;
     const spaceRows = this.spaces.rows(t, folded, allSpaces, boxed ? this.boxes(t, folded, allSpaces) : null);
-    if (!boxed) this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34);
+    if (!boxed) this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34, folded);
     const active = allSpaces.find(s => s.active)?.id;
     if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.folded !== folded) {
       this.revealed = active;
@@ -201,7 +196,7 @@ export default class SheetSide extends View {
       this.folded = folded;
       this.revealSpace();
     }
-    return v_flex().size_full().min_h(0).text_size(13)
+    return v_flex().size_full().min_h(0).text_size("normal")
       .when(!boxed, el => el.on_size_change(({ height }, cx) => this.measure(height, cx)))
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
@@ -226,19 +221,19 @@ export default class SheetSide extends View {
     return v_flex().id("herd-discovery").flex_none().mx(8).mb(7).p(8).gap(4).rounded(8)
       .bg(t.raised).border_1().border_color(t.border)
       .child(h_flex().items_start().gap(5)
-        .child(div().flex_1().min_w(0).font_medium().text_size(12).text_color(t.foreground).child("Reach your spaces from anywhere"))
+        .child(div().flex_1().min_w(0).font_medium().text_size("small").text_color(t.foreground).child("Reach your spaces from anywhere"))
         .child(this.button(t, "herd-discovery-dismiss", "x", "Dismiss herd setup", () => setShared("herd.discoveryDismissed", true)).size(19)))
-      .child(div().text_size(11.5).line_height("15px").text_color(t.muted).child("Pair your phone or other computers without SSH config."))
-      .child(div().id("herd-discovery-setup").self_start().px(7).py(3).rounded(5).bg(t.hover).text_size(11.5)
+      .child(div().text_size("small").line_height(1.3).text_color(t.muted).child("Pair your phone or other computers without SSH config."))
+      .child(div().id("herd-discovery-setup").self_start().px(7).py(3).rounded(5).bg(t.hover).text_size("small")
         .text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.selected))
         .on_click(() => run("mod.open", { name: "machine-add" })).child("Set up"));
   }
 
   agentList(t, folded) {
     const sort = this.sortButton(t, "sheet-agent-sort");
-    return v_flex().size_full().min_h(0).text_size(13)
+    return v_flex().size_full().min_h(0).text_size("normal")
       .when(!folded, el => el.child(this.heading(t, this.agentsTitle(t)).mx(8).mt(6).child(sort)))
-      .when(!folded && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
+      .when(!folded && agents().length === 0, el => el.child(div().px(16).text_size("small").line_height(1.4).text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
       .child(v_flex().id("sheet-agents").flex_1().min_h(0).px(folded ? 0 : 8).when(folded, el => el.pt(6))

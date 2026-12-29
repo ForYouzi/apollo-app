@@ -297,6 +297,11 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
         Ok(shared.borrow().shared.get(a.string(0)?).map(to_host).unwrap_or(HostValue::Null))
     });
     let shared = calls.clone();
+    module = module.function("machineLabel", move |a| {
+        let name = a.string(0)?;
+        Ok(shared.borrow().shared.get("machines.names").and_then(|names| names[name].as_str()).unwrap_or(name).into())
+    });
+    let shared = calls.clone();
     module = module.function("setShared", move |a| {
         shared.borrow_mut().shared.insert(a.string(0)?.into(), from_host(a.value(1)?));
         Ok(HostValue::Null)
@@ -1029,6 +1034,15 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
         assert!(back.contains("\"space-devbox/s1\"") && back.contains("\"sheet-new-space-devbox\""), "{old}: {back}");
     }
     // A failed repair: the name, Connect, and why on a line of its own.
+    // One the person disconnected keeps its box, with the way back and nothing that says trouble.
+    let off = part(cx, "machines", 268, "connected", "idle", "this.spaces.machines = [];", &|v| {
+        v.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null,"off":false},{"name":"devbox","layout":"unavailable","connected":false,"since":1,"off":true}]));
+        for list in ["spaces", "agents"] { v.insert(list.into(), json!([])); }
+    });
+    assert!(off.contains("machine-connect-devbox") && off.contains("text \"Disconnected\"") && !off.contains("away") && !off.contains("sheet-new-space-devbox"), "{off}");
+    // Its heading lights up with round corners, like every other row.
+    let head = off.lines().find(|line| line.contains("Str(\"machine-devbox\")")).unwrap();
+    assert!(head.contains(".rounded[Number(7.0)]") && head.contains(":hover"), "{head}");
     let record = "this.spaces.machines = []; Object.defineProperty(this.spaces, 'reconnecting', { value: { devbox: { machine: { name: 'devbox' }, removed: true, busy: 0, error: 'cannot reach it' } } });";
     let failed = part(cx, "machines", 268, "connected", "idle", record, &|v| {
         v.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null}]));

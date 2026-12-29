@@ -255,14 +255,14 @@ test("choosing what the sidebar button does never folds the sidebar", async () =
 
 test("the spaces list takes the share of the height its spaces need, and never one that can't be", async () => {
   // The two lists as the window lays them out, and what the sidebar does about it until it rests.
-  const settle = async (total: number, tall: number, change: (lists: any, root: any) => void = () => {}, checked = false) => {
+  const settle = async (total: number, tall: number, change: (lists: any, root: any) => void = () => {}, checked = false, tallAgents = 700) => {
     const node = (id: string, weight: number) => ({ id, size: { weight } as any, min: 1 });
     const lists: any = { id: "sidebar-lists", resizable: false, children: [node("spaces", 1), node("agents", 2)] }, root: any = { id: "root", children: [lists] };
     change(lists, root);
     const ran: any[] = [], [spaces] = lists.children;
     const Side = await load("sheet-side", "main.js", "SheetSide", {
       View: class {}, checking: () => checked, layout: () => root, settings: () => ({ zoom: 1 }),
-      listHeight: await load("sheet-side", "spaces.js", "listHeight"), findNode: (_root: unknown, id: string) => id === "spaces" ? spaces : lists,
+      listHeight: await load("sheet-side", "spaces.js", "listHeight"), findNode: (_root: unknown, id: string) => id === "spaces" ? spaces : lists, agentsTall: () => tallAgents,
       run: (_name: string, { weight }: any) => { ran.push(weight); spaces.size = { weight }; },
     });
     const side = new Side(), height = () => {
@@ -276,7 +276,9 @@ test("the spaces list takes the share of the height its spaces need, and never o
     }
     return { ran, height: Math.round(height()) };
   };
-  expect(await settle(700, 3 * 46)).toMatchObject({ height: 175 });
+  expect(await settle(700, 1 * 46, undefined, false, 200)).toMatchObject({ height: 175 });
+  expect(await settle(700, 9 * 46, undefined, false, 200)).toMatchObject({ height: 448 }); // The agents need less.
+  expect(await settle(1250, 24 * 46, undefined, false, 86)).toMatchObject({ height: 34 + 24 * 46 }); // Also when that is over nine tenths.
   const three = await settle(500, 3 * 46);
   expect(three.height).toBe(172);
   expect(three.ran.length).toBe(1); // Once, then it rests.
@@ -291,44 +293,24 @@ test("the spaces list takes the share of the height its spaces need, and never o
   expect((await settle(500, 3 * 46, () => {}, true)).ran).toEqual([]);
 });
 
-test("the sidebar shows boxes while another machine is known, and only then", async () => {
-  let known: any[] = [], active: string | undefined = "sidebar-lists", checked = false;
+test("the sidebar is one list, with a box per machine, also with this computer alone", async () => {
+  let active: string | undefined = "sidebar-lists", checked = false;
   const ran: any[] = [], page = () => ({ id: "sidebar-body", type: "stack", active, children: [{ id: "sidebar-lists" }, { id: "sidebar-machines" }] });
-  const sidebar = async (part: string, root: () => any, spaces?: any) => {
+  const sidebar = async (part: string, root: () => any) => {
     const side = new (await load("sheet-side", "main.js", "SheetSide", {
-      View: class {}, checking: () => checked, machines: () => [{ name: null, layout: "ready" }, ...known], findNode: () => root(),
+      View: class {}, checking: () => checked, findNode: () => root(),
       run: (name: string, args: any) => { ran.push([name, args.stack, args.child]); active = args.child; },
     }))();
-    return Object.assign(side, { part, spaces });
+    return Object.assign(side, { part });
   };
-  const list = { machinesLoaded: false, machines: [] as any[], reconnecting: {} as any };
-  const top = await sidebar("top", page);
-  let boxes = await sidebar("machines", page, list);
-  // The top is always drawn, the boxes while they are shown.
+  const top = await sidebar("top", page), boxes = await sidebar("machines", page);
   const show = () => { ran.length = 0; for (let i = 0; i < 3; i++) { top.showPage({}); if (active === "sidebar-machines") boxes.showPage({}); } return ran.map(call => call[2]); };
-  expect(show()).toEqual([]); // Only this computer: as it was.
-  known = [{ name: "devbox", layout: "unavailable" }];
-  expect(show()).toEqual(["sidebar-machines"]);
-  // Opened again: the window does not know its machines yet, and the boxes stay rather than flash away.
-  known = [];
-  boxes = await sidebar("machines", page, list);
-  expect(show()).toEqual([]);
-  // Taken out to be connected again, and that failed: its box still has Connect.
-  Object.assign(list, { machinesLoaded: true, reconnecting: { devbox: { error: "refused" } } });
-  expect(show()).toEqual([]);
-  list.reconnecting = {};
-  expect(show()).toEqual(["sidebar-lists"]);
-  // The last one is removed: back at once, whatever hc's last list still says.
-  known = [{ name: "devbox", layout: "ready" }];
-  expect(show()).toEqual(["sidebar-machines"]);
-  list.machines = [{ name: "devbox" }];
-  known = [];
-  expect(show()).toEqual(["sidebar-lists"]);
-  known = [{ name: "devbox", layout: "ready" }];
   checked = true;
   expect(show()).toEqual([]); // `herdr-app check` changes nothing.
-  // A layout of the person's own, without the two pages, stays as it is.
   checked = false;
+  expect(show()).toEqual(["sidebar-machines"]); // From a window closed on the two lists; once, then it rests.
+  expect(show()).toEqual([]);
+  // A layout of the person's own, without the two pages, stays as it is.
   (await sidebar("top", () => null)).showPage({});
   expect(ran).toEqual([]);
 });
@@ -462,6 +444,52 @@ test("every agent has its space's color, as the space's card does, and only your
   seen.length = 0;
   h.agents().rows(theme, true);
   expect(seen).toContainEqual(["bg", "#22222238"]);
+});
+
+test("the right-click menus of agents, helpers and machines offer what applies", async () => {
+  let agents: any[] = [], machines: any[] = [];
+  const items = await load("menu", "main.js", "items", {
+    View: class {}, agents: () => agents, machines: () => machines, panes: () => [], terminals: () => [{ address: "t1" }, { address: "t2", parent: "t1" }],
+    spaces: () => [{ tabs: [{ id: "b1", named: true }, { id: "b2" }] }],
+  });
+  const menu = (tab: string, target: any) => items({ tab, target }).map(([label, command]: string[]) => `${label}: ${command}`);
+  const agent = { address: "t1", pane: "p1", tab: "b1", status: "idle", pinned: false };
+  agents = [agent];
+  expect(menu("agent", { terminal: "t1" })).toEqual(["Rename: agent.rename", "Use its own title: agent.rename", "Pin to the top: terminal.pin", "Split right: pane.split", "Split down: pane.split", "Close: pane.close"]);
+  agents = [{ ...agent, tab: "b2", status: "working", pinned: true }];
+  expect(menu("agent", { terminal: "t1" })).toEqual(["Rename: agent.rename", "Unpin: terminal.pin", "Interrupt: agent.interrupt", "Split right: pane.split", "Split down: pane.split", "Close: pane.close"]);
+  expect(menu("agent", { terminal: "gone" })).toEqual([]);
+  expect(menu("helper", { terminal: "t2" })).toEqual(["Peek: terminal.peek", "Keep as a tab: terminal.keep", "Interrupt: agent.interrupt", "End: terminal.kill"]);
+  machines = [{ name: null, connected: true }, { name: "devbox", connected: true, off: false }];
+  expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
+  machines[1] = { name: "devbox", connected: false, off: false };
+  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
+  machines[1] = { name: "devbox", connected: false, off: true };
+  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Remove: machine.remove"]);
+  expect(menu("machine", { machine: null })).toEqual(["New space: space.new", "Add a machine: machine.add"]);
+});
+
+test("a right-click on an agent's card, its tile and a helper opens their menu, and a helper goes by the name it was given", async () => {
+  let handlers: Record<string, any> = {}, texts: string[] = [];
+  const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => {
+    if (key === "on_mouse_down") handlers[args[0]] = [...(handlers[args[0]] ?? []), args[1]];
+    if (key === "child" && typeof args[0] === "string") texts.push(args[0]);
+    return el;
+  } });
+  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "working", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it" };
+  const opened: any[] = [];
+  const h = await harness({
+    agents: () => [agent], terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", name: "tests", program: {} }],
+    panes: () => [{ terminal: "t2", tab: "b2", name: "Unit Tests" }], spaces: () => [], shared: () => null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null, markFill: () => "#fff",
+    openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+  });
+  for (const [folded, want] of [[false, [["agent", "t1"], ["helper", "t2"]]], [true, [["agent", "t1"]]]] as const) {
+    [handlers, texts, opened.length] = [{}, [], 0];
+    h.agents().rows({ blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, folded);
+    for (const open of handlers.right) open();
+    expect(opened.map((o) => [o.mod, o.props.tab, o.props.target.terminal])).toEqual(want.map(([tab, terminal]) => ["menu", tab, terminal]));
+    if (!folded) expect(texts).toContain("Unit Tests");
+  }
 });
 
 test("folded, an agent's tile shows a helper that needs you", async () => {

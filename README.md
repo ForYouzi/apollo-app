@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="assets/screenshots/hero.png">
-    <img src="assets/screenshots/hero.png" alt="Apollo with a storefront space open: tabs, a dev server beside a shell with git status and the project tree, and a sidebar that lists spaces and which agents work or need you" width="100%"/>
+    <img src="assets/screenshots/hero.png" alt="Apollo with a storefront space open: tabs, a dev server beside a shell with git status and the project tree, and a sidebar with a box for this computer that lists its spaces and which agents work or need you" width="100%"/>
   </a>
   <br/>
   <sub><b>One space per project.</b> Tabs and split panes inside; the sidebar keeps every space and agent one click away.</sub>
@@ -39,10 +39,10 @@
   </tr>
   <tr>
     <td width="50%"><a href="assets/screenshots/palette.png"><img src="assets/screenshots/palette.png" alt="The command palette open over a split-pane tab" width="100%"/></a><br/><sub><b>Command palette</b> — every action, with its key.</sub></td>
-    <td width="50%"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings showing layout and theme choices" width="100%"/></a><br/><sub><b>Layouts and themes</b> — pick a layout; each keeps its own light and dark theme.</sub></td>
+    <td width="50%"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings, Look: the terminal and interface fonts, and the sizes of normal, small and big text with what each covers" width="100%"/></a><br/><sub><b>Settings</b> — pick a layout, a theme, your fonts and the size of each kind of text.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="assets/screenshots/folded.png"><img src="assets/screenshots/folded.png" alt="The sidebar folded to a strip: a letter for each space and an icon for each agent, with a dot on those that work or need you" width="100%"/></a><br/><sub><b>Folded sidebar</b> — one click leaves only icons, and a dot shows who needs you.</sub></td>
+    <td width="50%"><a href="assets/screenshots/folded.png"><img src="assets/screenshots/folded.png" alt="The sidebar folded to a strip: a box with a letter for each space and an icon for each agent, with a dot on those that work or need you" width="100%"/></a><br/><sub><b>Folded sidebar</b> — one click leaves only icons, and a dot shows who needs you.</sub></td>
     <td width="50%"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel with the project's folders beside a terminal" width="100%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
   </tr>
   <tr>

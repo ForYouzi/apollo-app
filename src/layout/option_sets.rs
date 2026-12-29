@@ -133,6 +133,9 @@ fn read_fields(raw: &Value, path: &mut Vec<String>, fields: &mut Vec<Field>) -> 
                 | "terminal_cell_width"
                 | "terminal_scroll_speed"
                 | "ui_font"
+                | "ui_text_small"
+                | "ui_text_normal"
+                | "ui_text_big"
                 | "terminal_padding"
                 | "terminal_opacity",
             ) => true,
@@ -182,7 +185,8 @@ fn validate_literal(path: &[String], value: &Value) -> Result<(), &'static str> 
     }
     let valid = match field {
         "min" | "max" | "radius" | "gap" | "height" => nonnegative(value),
-        "terminal_line_height" | "terminal_cell_width" | "terminal_scroll_speed" => {
+        "terminal_line_height" | "terminal_cell_width" | "terminal_scroll_speed" | "ui_text_small"
+        | "ui_text_normal" | "ui_text_big" => {
             number_in(value, -f64::from(f32::MAX), f64::from(f32::MAX))
         }
         "font_size" => number_in(value, 6.0, 72.0),
