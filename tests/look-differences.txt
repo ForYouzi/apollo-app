@@ -3,3 +3,34 @@
 #   <picture>: gone | <why>
 #   <picture>: new | <why>
 # In pixels of the picture. A name without -dark, -light, -small or -big is for each of them.
+double-click-header: 961,590,71,27 880,733,198,25 946,803,141,24 | U2, G6: with an agent in the pane the field is for the agent's name, not the pane's
+menu-agent: 777,432,71,27 972,492,32,24 | U2: "Rename agent" in place of "Rename", and it has no key
+menu-machine-connected: 365,754,138,28 | U2: apollo-core
+menu-machine-unreachable: 365,754,138,28 | U2: apollo-core
+menu-pane: 972,430,32,24 777,432,71,27 634,490,157,31 958,492,46,25 628,553,28,28 733,554,68,29 936,554,68,25 628,616,173,28 890,616,114,25 628,677,376,30 542,728,548,226 | U2: one entry more, "Rename agent"; the others move down
+palette-rename: 649,845,198,28 | U2, N11: "Feedback" is gone, the next entry moves up
+peek: 348,174,318,28 | U2, G4: the name a person gave the pane
+rename-agent: 880,733,198,25 | U2, G1: an agent's own name is apart from its pane's, and this one has none
+settings-agents: 319,605,134,30 | U2, N11: "Privacy" is gone
+settings-agents-end: 319,605,134,30 | U2, N11: "Privacy" is gone
+settings-agents-end-1: 319,605,134,30 | U2, N11: "Privacy" is gone
+settings-agents-end-2: 319,605,134,30 | U2, N11: "Privacy" is gone
+settings-alerts: 319,605,134,30 | U2, N11: "Privacy" is gone
+settings-big: 2098,530,16,22 319,604,160,35 714,1124,1352,251 724,1398,135,17 | U2, G10, N11: "Helpers" and "Privacy" are gone, what follows moves up
+settings-keyboard: 319,605,134,30 | U2, N11: "Privacy" is gone
+settings-look: 319,605,134,30 2098,652,16,22 714,951,1352,223 714,1188,1352,227 | U2, G10, N11: "Helpers" and "Privacy" are gone, what follows moves up
+settings-look-end: 319,605,134,30 2098,945,16,22 | U2, G10, N11: "Privacy" is gone, and the scrollbar of a page with a row less
+settings-look-end-1: 319,605,134,30 2098,709,16,31 2098,1167,16,13 | U2, G10, N11: "Privacy" is gone, and the scrollbar of a page with a row less
+settings-look-end-2: 1766,204,239,75 745,207,157,28 805,250,782,29 2098,474,16,39 319,605,134,30 2098,932,16,22 | U2, G10, N11: "Helpers" and "Privacy" are gone, what follows moves up
+settings-machines: 892,365,110,28 319,605,134,30 | U2, N11: apc, and "Privacy" is gone
+settings-machines-devbox: 892,365,110,28 1147,496,110,28 319,605,134,30 | U2, N11: apc, and "Privacy" is gone
+settings-small: 63,541,134,19 | U2, N11: "Privacy" is gone
+settings-updates: 718,462,139,27 744,532,208,28 744,575,918,28 319,605,134,30 | U2, N11: apollo-core, APOLLO_APP_NO_UPDATE, and "Privacy" is gone
+setup-connect: 503,259,138,28 | U2: apollo-core and how to install it
+setup-install: 383,259,138,28 98,364,1000,28 598,589,526,29 98,628,878,29 | U2: apollo-core and how to install it
+setup-missing: 484,278,138,28 157,382,964,29 227,487,175,80 355,609,136,27 | U2: apollo-core and how to install it
+setup-newer: 572,278,139,28 157,382,959,29 | U2: apollo-core and how to install it
+setup-old: 484,298,138,28 227,468,175,80 355,590,136,27 | U2: apollo-core and how to install it
+terminals-layout: 1281,131,292,27 | U2, G4: the name a person gave the pane
+welcome: 1838,274,16,626 1499,373,235,29 845,697,666,29 1096,820,705,29 586,1173,1232,71 | U2, N12, G10: apollo-core, helpers are in the list, the question about the app before is gone and with it the scrollbar
+worktree-new: 1062,383,619,29 | U2, N6: ~/.apollo/worktrees

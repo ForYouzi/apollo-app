@@ -226,7 +226,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/look/before-*
-          key: look-${{ matrix.platform }}-${{ hashFiles('scripts/look') }}
+          key: look-${{ matrix.platform }}-${{ hashFiles('scripts/look', 'src/window/look/scenes.rs') }}
       - name: The window looks as in v0.2.5
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
