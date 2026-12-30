@@ -161,9 +161,8 @@ Always milestone, then issue, then pull request:
 
 CI and release jobs run on the newest image of each system: `ubuntu-latest`, `macos-latest`,
 `windows-latest`, and `ubuntu-26.04-arm` where ARM Linux is needed, since that has no such name.
-A newer push cancels the run before it. Push progress as often as you like, with `[skip ci]` in the
-message of the last commit when no result is needed; let the run of a commit that matters end
-before the next push without it. What is merged needs one complete run.
+A newer push cancels the run before it. Push what is ready at once; only the run of the commit that
+is to be merged is waited for, and what is merged needs one complete run.
 What people download still runs on older systems: the release checks that the Mac program starts
 from macOS 11.
 
