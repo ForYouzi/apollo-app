@@ -10,6 +10,7 @@
 
 - [Commands](Commands)
 - [For Agents](For-Agents)
+- [Layout](Layout)
 - [Labels](Labels)
 
 **Build and contribute**
@@ -29,6 +30,7 @@
 
 - [命令](Commands-zh-CN)
 - [给智能体](For-Agents-zh-CN)
+- [布局文档](Layout-zh-CN)
 - [标签（Label）](Labels-zh-CN)
 
 **构建与贡献**

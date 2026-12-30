@@ -9,6 +9,7 @@ New tabs start in the focused terminal's folder.
 
 The window arranges terminals; [apollo-core](https://github.com/ForYouzi/apollo-core) runs them.
 Closing the window leaves them running; closing a pane or tab ends its terminals.
+[Apollo TUI](https://github.com/ForYouzi/apollo-tui) on the same core has the same spaces, tabs and panes: close one, open the other, and go on. The page [Layout](Layout) says what they share.
 A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 

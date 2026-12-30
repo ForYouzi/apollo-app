@@ -77,8 +77,15 @@ In the desktop app, mods name with `agent.rename {terminal, name}` and read
 
 What the pane that shows the terminal is called without its agent's name, such as
 `server` or `storefront #1`, and what its space is called. The core names the
-terminal by them in its log. The desktop app writes them for every terminal in a
-pane, again when one changes, and empty when the pane is taken away.
+terminal by them in its log. Both clients write them, with the other labels of the
+shared [layout](Layout): `apollo.pane`, `apollo.op`, `apollo.by`, `apollo.detached`
+and `where`.
+
+## `apollo.space=<id or name>`, `apollo.tab=<id or name>`: a place for a program
+
+A program that somebody starts with `apollo.space` gets a pane in that space, and with
+`apollo.tab` in that tab. A name that is no id makes a new one, and the next program
+with this name finds it. Once it has its pane, both labels are removed.
 
 ## `apollo.untied=1`: a helper that got a pane
 
@@ -90,10 +97,11 @@ label it was started to go on by itself, and stays that way.
 
 ## Terminals of Apollo TUI
 
-A terminal with a label that starts with `tui.`, and everything it started,
-belongs to Apollo TUI. The desktop app can show it in a pane, but it doesn't
-take it into a space, bring its agent back or end it. The one label a person can
-put on it there is the agent's name.
+The panes of Apollo TUI are in the shared layout, so the desktop app shows them like
+its own. A terminal with a label that starts with `tui.`, such as a popup, and
+everything it started, belongs to one window of Apollo TUI. The desktop app can show
+it in a pane, but it doesn't take it into a space, bring its agent back or end it.
+The one label a person can put on it there is the agent's name.
 
 ## Adding more
 

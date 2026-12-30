@@ -161,6 +161,7 @@ an update. Terminals keep running. Leave the restart to the person.
 
 A terminal started with apc opts into the window with `apollo.space=<id>`.
 `apollo.tab=<id>` chooses its tab; without it, Apollo creates a tab in that space.
+Both labels go once it has its pane. Apollo TUI shares spaces, tabs and panes.
 Workers without a label or a pane stay hidden. Do not add labels just to run a
 background worker. Use app commands when the user wants to see a new tab or
 split, apc for orchestration that need not change the screen.

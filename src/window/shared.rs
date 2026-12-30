@@ -169,7 +169,7 @@ impl AppWindow {
         let core = self.core.clone();
         for (machine, slot) in &mut self.documents {
             if !slot.available || slot.mending || slot.mended.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || !slot.shared.is_saved() { continue; }
-            if mirror_sync::fits(slot.shared.layout(), &core, machine, &self.live) { continue; }
+            if mirror_sync::fits(slot.shared.layout(), &core, machine, &self.live, &slot.tried) { continue; }
             slot.mending = true;
             let (core, machine) = (core.clone(), machine.clone());
             cx.spawn(async move |this, cx| {
@@ -179,6 +179,7 @@ impl AppWindow {
                 let _ = this.update(cx, |this, _| {
                     let Some(slot) = this.documents.get_mut(&machine) else { return };
                     (slot.mending, slot.mended, slot.dirty) = (false, Some(Instant::now()), true);
+                    slot.tried.extend(done.into_iter().flatten());
                 });
             }).detach();
         }

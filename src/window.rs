@@ -2066,6 +2066,8 @@ impl AppWindow {
         self.share_seen(cx);
         self.publish_model(cx);
         self.save();
+        // Other windows show it as soon as this one does.
+        self.flush_documents(false, window, cx);
         cx.notify();
     }
 

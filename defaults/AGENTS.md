@@ -102,10 +102,12 @@ If `shared.json` is invalid, Apollo logs an error and keeps it as
 
 Every layout shows the same world; a layout may show less, never a
 different one. Each machine keeps its spaces, tabs and splits in its core's
-`apollo-app` document. Connected screens share that layout and live terminals,
-not their focus, zoom or attention. Use commands to change structure; there
-is no `spaces.json`. On simultaneous edits the newest accepted document wins
-(no merging); structural commands fail while that machine's layout is unavailable.
+`apollo.layout` document. Connected screens and Apollo TUI share that layout and
+live terminals, not their focus, zoom or attention: close one, open the other,
+and everything is there. Use commands to change structure and never write that
+document yourself; there is no `spaces.json`. The last change wins; structural
+commands fail while that machine's layout is unavailable. An id is `w1` for a space,
+`w1:t2` for a tab and `w1:p3` for a pane, and none is used twice.
 Mod pane props are stored as given, never machine-qualified. Space order is local
 machine first, then machines by name; `space.move` stays inside its machine's block.
 In the expanded Spaces sidebar, drag a space to reorder it within its machine;
@@ -160,10 +162,11 @@ the highlighted line shows where it will land.
   Apollo TUI (a label that starts with `tui.`) and what they started.
   An exited or killed terminal is closed, not restarted.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
-- Every terminal is a core terminal. Apollo labels the ones it starts with
-  `apollo.space=<id>` and `apollo.tab=<id>`. **A terminal with those
-  labels shows up there**, even one you start yourself:
+- Every terminal is a core terminal. Apollo labels the ones in a pane with
+  `apollo.pane=<id>`; never set that yourself. **A terminal you start with
+  `apollo.space` and `apollo.tab` gets a pane there**:
   `apc run --keep --label apollo.space=<id> --label apollo.tab=<id> -- claude`.
+  Both labels go once it has its pane.
   Labels use ids local to that machine; remote ids shown by the app have a
   `<machine>/` prefix (strip it when writing labels on that machine). Adoption
   also enables core keep; `terminal.park` removes the pane and disables keep.
@@ -172,7 +175,8 @@ the highlighted line shows where it will land.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
   with `pending: true`, then apply after the machine replies; failures show a toast.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
-  An id Apollo doesn't know becomes a new space or tab, with an automatic name.
+  A name that is no id becomes a new space or tab, with an automatic name; the next
+  terminal that asks for the same name joins it.
   Terminals without the labels (another app's) stay out of Apollo's
   screens, and so do other machines' terminals, unless Apollo started them
   for a space on that machine.

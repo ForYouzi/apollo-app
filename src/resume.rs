@@ -103,7 +103,9 @@ pub struct Told {
 /// The listed terminal, if it is one the app may speak for. `live` has every other one.
 pub fn pane(record: &Value, live: &HashMap<String, Value>) -> Option<Pane> {
     let address = record["address"].as_str().filter(|a| !a.contains('/'))?;
-    let ours = record.pointer("/labels/apollo.space").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+    let label = |name: &str| record["labels"][name].as_str().filter(|value| !value.is_empty());
+    // Who started it brings it back. One that a script put into a space was started by neither client.
+    let ours = label("apollo.by").map_or(label("apollo.pane").is_some(), |by| by == "app");
     if !ours || record["state"] != "live" || record["keep"] != true || crate::apc::of_apollo_tui(address, live) {
         return None;
     }
@@ -834,7 +836,7 @@ mod tests {
     #[test]
     fn only_the_apps_own_local_terminals_count() {
         let record = |labels: Value| json!({"address": "t1", "state": "live", "keep": true, "pid": 10, "parent": null, "labels": labels, "foreground": {"pid": 20, "argv": ["claude"]}});
-        let ours = record(json!({"apollo.space": "s"}));
+        let ours = record(json!({"apollo.by": "app"}));
         assert_eq!(pane(&ours, &HashMap::new()), Some(at("t1", 20, &["claude"])));
         for (path, value) in [("/address", json!("vps/t1")), ("/state", json!("finished")), ("/keep", json!(false)), ("/labels", json!({}))] {
             let mut other = ours.clone();
@@ -846,7 +848,9 @@ mod tests {
         lost["foreground"] = Value::Null;
         assert_eq!(pane(&lost, &HashMap::new()), Some(Pane { address: "t1".into(), front: None }));
         // Apollo TUI brings back its own, and what those started.
-        let theirs = record(json!({"apollo.space": "s", "tui.pane": "1"}));
+        assert!(pane(&record(json!({"apollo.pane": "w1:p1"})), &HashMap::new()).is_some());
+        assert_eq!(pane(&record(json!({"apollo.pane": "w1:p1", "apollo.by": "tui"})), &HashMap::new()), None);
+        let theirs = record(json!({"apollo.by": "app", "tui.popup": "1"}));
         assert_eq!(pane(&theirs, &HashMap::from([("t1".to_owned(), theirs.clone())])), None);
         let mut helper = ours.clone();
         helper["parent"] = "t2".into();
@@ -1187,7 +1191,7 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
         let open = |id: &str, line: &str| {
             std::fs::write(home.join("next"), id).unwrap();
-            let run = json!({"argv": ["/bin/sh", "-i"], "cwd": home, "literal": true, "keep": true, "env": {"PATH": path}, "labels": {"apollo.space": "s"}});
+            let run = json!({"argv": ["/bin/sh", "-i"], "cwd": home, "literal": true, "keep": true, "env": {"PATH": path}, "labels": {"apollo.by": "app"}});
             let terminal = core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned();
             let before = started().len();
             core.call("terminal.send", json!({"terminal": terminal, "text": line})).unwrap();
@@ -1253,7 +1257,7 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
         let mut core = Core::connect().unwrap();
         // The machine's own shell, as in a new tab.
-        let run = json!({"argv": [], "cwd": env!("CARGO_MANIFEST_DIR"), "keep": true, "labels": {"apollo.space": "s"}});
+        let run = json!({"argv": [], "cwd": env!("CARGO_MANIFEST_DIR"), "keep": true, "labels": {"apollo.by": "app"}});
         let run = core.call("terminal.run", run).unwrap();
         let t = run["address"].as_str().unwrap();
         std::thread::sleep(Duration::from_secs(3));
