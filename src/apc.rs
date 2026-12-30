@@ -21,15 +21,54 @@ pub const FOCUS: u8 = 4;
 pub const FACTS: u8 = 5;
 pub const AUTOMATIC_INPUT: u8 = 6;
 const SIZE_CONTROL: u8 = 7;
+const SNAPSHOT: u8 = 8;
 
 pub enum Stream {
     Data(Vec<u8>),
     SizeControl { cols: u16, rows: u16, leads: bool },
+    /// The next piece of the whole terminal (`Snapshot`), in place of what is shown.
+    Snapshot(Vec<u8>),
     /// The core ended the stream; the payload says why (e.g. the program exited).
     Closed(Value),
     /// The connection to the core dropped. The program is most likely still
     /// running (cores restart and their programs survive), so reattach later.
     Lost,
+}
+
+/// A terminal's snapshot as its pieces come: its length, then its bytes.
+#[derive(Default)]
+pub struct Snapshot(Vec<u8>);
+
+impl Snapshot {
+    /// The whole snapshot, with its last piece.
+    pub fn push(&mut self, piece: &[u8]) -> Option<Vec<u8>> {
+        self.0.extend_from_slice(piece);
+        let length = u32::from_le_bytes(self.0.get(..4)?.try_into().unwrap()) as usize;
+        if self.0.len() < 4 + length { return None; }
+        let mut whole = std::mem::take(&mut self.0);
+        whole.truncate(4 + length);
+        whole.drain(..4);
+        Some(whole)
+    }
+
+    /// Something else came before its end: the rest never does.
+    pub fn cut(&mut self) {
+        self.0 = Vec::new();
+    }
+}
+
+/// Whether a terminal is Apollo TUI's, which can share this core: it carries one of its labels
+/// (`tui.`), or something that does started it. The app never adopts, labels, resumes or ends one.
+pub fn of_apollo_tui(address: &str, live: &HashMap<String, Value>) -> bool {
+    let mut at = address;
+    // A chain is short; one that goes in a circle ends too.
+    for _ in 0..32 {
+        let Some(record) = live.get(at) else { return false };
+        if record["labels"].as_object().is_some_and(|labels| labels.keys().any(|key| key.starts_with("tui."))) { return true; }
+        let Some(parent) = record["parent"].as_str() else { return false };
+        at = parent;
+    }
+    false
 }
 
 // Keep inferred times separate from the core's raw status_ms exposed by terminals().
@@ -57,6 +96,10 @@ pub struct EventLines {
     seen: HashMap<String, u64>,
     /// A fresh snapshot replaced the terminals since the last `take_seen`.
     resynced: bool,
+    /// Every machine this core added, as `machine.list` has them; none before the first snapshot.
+    machines: Option<Vec<Value>>,
+    /// Texts programs copied (OSC 52) since the last `take_copied`, with their terminals.
+    copied: Vec<(String, String)>,
 }
 
 /// What a push changed.
@@ -65,13 +108,26 @@ pub struct Pushed {
     /// A layout document changed, or events were missed: read them again.
     pub docs: bool,
     pub terminals: bool,
+    pub machines: bool,
 }
 
 impl EventLines {
     /// From `events.subscribe`'s reply: its `seq` and `terminals`.
     pub fn new(snapshot: &Value) -> Self {
         let terminals = snapshot["terminals"].as_array().cloned().unwrap_or_default();
-        EventLines { seq: snapshot["seq"].as_u64().unwrap_or(0), terminals, resynced: true, ..Default::default() }
+        EventLines {
+            seq: snapshot["seq"].as_u64().unwrap_or(0), terminals, resynced: true,
+            machines: snapshot["machines"].as_array().cloned(), ..Default::default()
+        }
+    }
+
+    /// The machines as `machine.list` puts them.
+    pub fn machines(&self) -> Option<Value> {
+        self.machines.as_ref().map(|machines| json!({ "machines": machines }))
+    }
+
+    pub fn take_copied(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.copied)
     }
 
     /// The `apollo.seen` values that went by, and whether a snapshot replaced everything.
@@ -142,21 +198,44 @@ impl EventLines {
                     self.terminals = p["terminals"].as_array().cloned().unwrap_or_default();
                     self.seq = p["seq"].as_u64().unwrap_or(self.seq);
                     self.resynced = true;
-                    pushed.docs = true;
-                    pushed.terminals = true;
+                    if let Some(machines) = p["machines"].as_array() { self.machines = Some(machines.clone()); }
+                    pushed = Pushed { docs: true, terminals: true, machines: true };
                 }
                 Some("event") if p["seq"].as_u64().is_none_or(|s| s > self.seq) => {
                     self.seq = p["seq"].as_u64().unwrap_or(self.seq);
-                    if p["type"] == "doc" {
-                        pushed.docs = true;
-                    } else {
-                        pushed.terminals |= self.apply(p);
+                    match p["type"].as_str() {
+                        Some("doc") => pushed.docs = true,
+                        Some("machine") => {
+                            self.apply_machine(&p["data"]);
+                            pushed.machines = true;
+                        }
+                        Some("effect") => self.note_effect(p),
+                        _ => pushed.terminals |= self.apply(p),
                     }
                 }
                 _ => {}
             }
         }
         pushed
+    }
+
+    fn apply_machine(&mut self, record: &Value) {
+        let machines = self.machines.get_or_insert_default();
+        let at = machines.iter().position(|m| m["id"] == record["id"]);
+        match at {
+            _ if record["removed"] == true => machines.retain(|m| m["id"] != record["id"]),
+            Some(i) => machines[i] = record.clone(),
+            None => machines.push(record.clone()),
+        }
+    }
+
+    /// What a program did to the person's machine. Bells and notifications do nothing here, as in a pane.
+    fn note_effect(&mut self, p: &Value) {
+        use base64::Engine as _;
+        let (Some(address), Some(data)) = (p["terminal"].as_str(), p["data"]["data"].as_str()) else { return };
+        if p["data"]["kind"] != "clipboard" { return; }
+        let text = base64::engine::general_purpose::STANDARD.decode(data).ok().and_then(|bytes| String::from_utf8(bytes).ok());
+        self.copied.extend(text.map(|text| (address.to_owned(), text)));
     }
 
     /// One event's change to the terminal it names (schema/README.md, Events).
@@ -197,8 +276,9 @@ impl EventLines {
         let mut set = |keys: &[&str]| keys.iter().for_each(|k| t[*k] = data[*k].clone());
         match kind {
             "finished" | "lost" => {
-                set(&["reason", "exit_code", "signal", "finished_ms"]);
+                set(&["reason", "exit_code", "signal", "finished_ms", "waiting"]);
                 t["state"] = if kind == "lost" { "live" } else { "finished" }.into();
+                t["progress"] = Value::Null;
                 if kind == "lost" {
                     t["pid"] = Value::Null;
                 }
@@ -211,12 +291,19 @@ impl EventLines {
                 } else if changed {
                     t[AGENT_SINCE] = crate::model::now_ms().into();
                 }
-                for key in ["status", "records", "reported"] { t[key] = data[key].clone(); }
+                for key in ["status", "records", "reported", "status_by"] { t[key] = data[key].clone(); }
             }
             "turn" => set(&["turn"]),
             "title" => set(&["title"]),
             "labels" => set(&["labels"]),
-            "keep" => set(&["keep"]),
+            "keep" => set(&["keep", "recovery", "waiting", "die_with_parent"]),
+            "waiting" => set(&["waiting"]),
+            "suspended" => set(&["suspended"]),
+            // Not shown, and up to five a second: kept true, but no news.
+            "progress" => {
+                t["progress"] = if data["raw"] == "" { Value::Null } else { data.clone() };
+                return false;
+            }
             "size" => set(&["cols", "rows"]),
             "foreground" => t["foreground"] = data.clone(),
             _ => return false,
@@ -238,7 +325,13 @@ struct Routes {
 /// The supported core API generation; a generation change requires a matching app update.
 pub const GENERATION: u64 = 1;
 /// What the app calls on the core: a core without one of them can't run it.
-pub const USES: &[&str] = &["terminal.run", "terminal.list", "terminal.kill", "terminal.label", "terminal.attach", "terminal.keep", "doc.get", "doc.set", "events.subscribe"];
+pub const USES: &[&str] = &[
+    "events.subscribe", "server.status", "doc.get", "doc.set",
+    "terminal.run", "terminal.list", "terminal.get", "terminal.read", "terminal.send", "terminal.interrupt", "terminal.label", "terminal.keep",
+    "terminal.kill", "terminal.attach", "terminal.clear", "terminal.processes", "terminal.resume", "terminal.recover",
+    "machine.list", "machine.add", "machine.connect", "machine.disconnect", "machine.update", "machine.rename", "machine.rm", "machine.exec",
+    "file.stat", "file.list",
+];
 
 #[derive(Debug)]
 pub struct RpcError(pub Value);
@@ -248,7 +341,12 @@ impl RpcError {
 }
 impl std::fmt::Display for RpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0.get("message").and_then(Value::as_str).unwrap_or("core call failed"))?;
+        let message = self.0.get("message").and_then(Value::as_str).unwrap_or("core call failed");
+        write!(f, "{message}")?;
+        // Core's hint may only say "update apc there": always the command, which `outdated` finds again.
+        if self.kind() == Some("needs_update") && let Some((machine, _)) = message.split_once("'s apc") {
+            return write!(f, " (apc machine update {machine})");
+        }
         if let Some(hint) = self.0.pointer("/data/hint").and_then(Value::as_str) { write!(f, " ({hint})")?; }
         Ok(())
     }
@@ -257,6 +355,12 @@ impl std::error::Error for RpcError {}
 
 pub fn error_kind(error: &anyhow::Error) -> Option<&str> {
     error.downcast_ref::<RpcError>().and_then(RpcError::kind)
+}
+
+/// The machine an error says to update apollo-core on.
+pub fn outdated(error: &str) -> Option<&str> {
+    let (_, name) = error.split_once("apc machine update ")?;
+    name.split([')', ' ']).next().filter(|name| !name.is_empty())
 }
 
 /// More of what a failed call says (`cause`, `started`, `terminal`).
@@ -317,6 +421,8 @@ pub struct Attached {
     pub channel: u32,
     pub stream: async_channel::Receiver<Stream>,
     pub terminal: Value,
+    /// It is painted with snapshots, which have all there is; else with escape sequences.
+    pub snapshots: bool,
 }
 
 fn encode(channel: u32, kind: u8, payload: &[u8]) -> Vec<u8> {
@@ -463,6 +569,7 @@ impl Core {
                         rows: u16::from_le_bytes([*r0, *r1]),
                         leads: flags & 1 != 0,
                     },
+                    SNAPSHOT => Stream::Snapshot(payload),
                     CLOSE => Stream::Closed(serde_json::from_slice(&payload).unwrap_or(Value::Null)),
                     _ => continue,
                 };
@@ -526,12 +633,9 @@ impl Core {
         }
     }
 
-    /// What a program prints on another machine; none when it could not run or failed.
-    pub fn output(&self, on: &str, argv: Vec<String>) -> Option<String> {
-        use base64::Engine as _;
-        let result = self.call_timeout("machine.exec", json!({"argv": argv, "on": on, "timeout": 5}), Duration::from_secs(6)).ok()?;
-        if result["code"] != 0 { return None; }
-        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(result["stdout"].as_str()?).ok()?).ok()
+    /// What a path is on another machine (`file.stat`); none when it could not be looked at.
+    pub fn stat(&self, on: &str, path: &str) -> Option<Value> {
+        self.call("file.stat", json!({"path": path, "on": on})).ok()
     }
 
     /// What a terminal adds to the environment of the core it starts on, for the program and
@@ -577,9 +681,9 @@ impl Core {
     }
 
     /// One subscription includes local and forwarded remote events.
-    /// The event stream, and its snapshot (`seq`, `terminals`) to apply it to.
+    /// The event stream, and its snapshot (`seq`, `terminals`, `machines`) to apply it to.
     pub fn subscribe(&self) -> Result<(u32, async_channel::Receiver<Stream>, Value)> {
-        let result = self.call("events.subscribe", json!({}))?;
+        let result = self.call("events.subscribe", json!({"machines": true, "effects": true}))?;
         let channel = result["channel"].as_u64().ok_or_else(|| anyhow!("subscription returned no channel"))? as u32;
         let (tx, rx) = async_channel::unbounded();
         let mut r = self.routes.lock().unwrap();
@@ -594,9 +698,15 @@ impl Core {
         self.hello["features"].as_array().is_some_and(|features| features.iter().any(|f| f == "size_control"))
     }
 
-    pub fn attach(&self, terminal: &str, cols: u16, rows: u16, display: Value, resumed: bool) -> Result<Attached> {
+    /// `snapshots`: painted with the whole terminal where its core has the app's Ghostty.
+    pub fn attach(&self, terminal: &str, cols: u16, rows: u16, display: Value, resumed: bool, snapshots: bool) -> Result<Attached> {
         let size_control = self.supports_size_control();
         let mut params = json!({"terminal": terminal, "cols": cols, "rows": rows, "history": 2000, "display": display});
+        if snapshots {
+            // The terminal's own core compares: another machine can have another one than this.
+            params["paint"] = "snapshot".into();
+            params["codec"] = crate::vt::snapshot_codec().into();
+        }
         if size_control {
             params["size_control"] = true.into();
             params["resumed"] = resumed.into();
@@ -629,7 +739,7 @@ impl Core {
         if !closed && self.hello["features"].as_array().is_some_and(|features| features.iter().any(|f| f == "automatic_input")) && result["automatic_input"] == true {
             r.automatic_input.insert(channel);
         }
-        Ok(Attached { channel, stream: rx, terminal: result["terminal"].clone(), size_control: params["size_control"] == true && result["size_control"] == true })
+        Ok(Attached { channel, stream: rx, terminal: result["terminal"].clone(), size_control: params["size_control"] == true && result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
     }
 
     pub fn input(&self, channel: u32, bytes: &[u8]) {
@@ -798,6 +908,111 @@ mod tests {
         assert!(got.terminals && got.docs, "missed: everything again");
         assert_eq!(addresses(&lines), ["t9"]);
         assert!(lines.push(format!("{}\n", json!({"method": "event", "params": {"seq": 21, "type": "doc"}})).as_bytes()).docs);
+    }
+
+    #[test]
+    fn a_snapshot_comes_in_pieces_of_any_size() {
+        let whole = [&5u32.to_le_bytes()[..], b"hello"].concat();
+        for size in 1..=whole.len() {
+            let mut snapshot = Snapshot::default();
+            for round in 0..2 {
+                let got: Vec<_> = whole.chunks(size).map(|piece| snapshot.push(piece)).collect();
+                assert_eq!(got.iter().flatten().collect::<Vec<_>>(), [b"hello"], "pieces of {size}, round {round}");
+                assert!(got.last().unwrap().is_some());
+            }
+        }
+        let mut snapshot = Snapshot::default();
+        assert_eq!(snapshot.push(&whole[..7]), None);
+        snapshot.cut();
+        assert_eq!(snapshot.push(&whole).as_deref(), Some(&b"hello"[..]), "what was cut short is not in the next one");
+    }
+
+    #[test]
+    fn the_event_stream_has_all_a_core_tells_of_a_terminal() {
+        let mut lines = EventLines::new(&json!({"seq": 0, "terminals": [{"address": "t1", "state": "live", "pid": 7, "foreground": {"pid": 7}}]}));
+        let mut seq = 0;
+        let mut tell = |lines: &mut EventLines, kind: &str, data: Value| {
+            seq += 1;
+            lines.push(format!("{}\n", json!({"method": "event", "params": {"seq": seq, "type": kind, "terminal": "t1", "data": data}})).as_bytes()).terminals
+        };
+        assert!(tell(&mut lines, "status", json!({"status": {"state": "working"}, "records": {}, "reported": true, "status_ms": 5, "status_by": "hook"})));
+        assert_eq!(lines.terminals[0]["status_by"], "hook");
+        assert!(tell(&mut lines, "suspended", json!({"suspended": true})));
+        assert_eq!((&lines.terminals[0]["suspended"], &lines.terminals[0]["status"]["state"]), (&json!(true), &json!("working")));
+        assert!(!tell(&mut lines, "progress", json!({"state": "normal", "percent": 40, "raw": "4;1;40"})), "not shown");
+        assert_eq!(lines.terminals[0]["progress"]["percent"], 40);
+        assert!(!tell(&mut lines, "progress", json!({"state": "none", "raw": ""})));
+        assert_eq!(lines.terminals[0]["progress"], Value::Null);
+        assert!(tell(&mut lines, "keep", json!({"keep": true, "recovery": "manual", "waiting": false, "die_with_parent": true})));
+        assert_eq!((&lines.terminals[0]["recovery"], &lines.terminals[0]["die_with_parent"]), (&json!("manual"), &json!(true)));
+        assert!(tell(&mut lines, "lost", json!({"reason": "signaled", "exit_code": null, "signal": 9, "finished_ms": null, "waiting": true})));
+        let lost = &lines.live()["terminals"][0];
+        assert_eq!((&lost["waiting"], &lost["pid"], lost.get("foreground")), (&json!(true), &Value::Null, None));
+        assert!(tell(&mut lines, "waiting", json!({"waiting": false})));
+        assert_eq!(lines.terminals[0]["waiting"], false);
+        assert!(!lines.push(b"{\"method\":\"heartbeat\",\"params\":{\"seq\":99}}\n").terminals);
+        assert!(tell(&mut lines, "title", json!({"title": "on"})), "a heartbeat is no event");
+    }
+
+    #[test]
+    fn machines_come_from_the_event_stream() {
+        let machine = |id: &str, state: &str| json!({"id": id, "name": format!("{id}-name"), "state": state});
+        let event = |seq: u64, data: Value| format!("{}\n", json!({"method": "event", "params": {"seq": seq, "type": "machine", "data": data}}));
+        assert_eq!(EventLines::default().machines(), None, "nobody knows yet: none may go");
+        let mut lines = EventLines::new(&json!({"seq": 1, "terminals": [], "machines": [machine("a", "connecting")]}));
+        assert_eq!(lines.machines(), Some(json!({"machines": [machine("a", "connecting")]})), "as machine.list has them");
+        let pushed = lines.push(format!("{}{}", event(2, machine("a", "connected")), event(3, machine("b", "connecting"))).as_bytes());
+        assert!(pushed.machines && !pushed.terminals && !pushed.docs);
+        assert_eq!(lines.machines(), Some(json!({"machines": [machine("a", "connected"), machine("b", "connecting")]})));
+        assert!(lines.push(event(4, json!({"id": "a", "name": "a-name", "removed": true})).as_bytes()).machines);
+        assert_eq!(lines.machines(), Some(json!({"machines": [machine("b", "connecting")]})));
+        let missed = json!({"method": "missed", "params": {"seq": 9, "terminals": [], "machines": []}});
+        assert!(lines.push(format!("{missed}\n").as_bytes()).machines);
+        assert_eq!(lines.machines(), Some(json!({"machines": []})));
+    }
+
+    #[test]
+    fn only_a_copy_is_taken_from_what_programs_do_to_the_machine() {
+        let effect = |seq: u64, data: Value| format!("{}\n", json!({"method": "event", "params": {"seq": seq, "type": "effect", "terminal": "t1", "data": data}}));
+        let mut lines = EventLines::new(&json!({"seq": 0, "terminals": []}));
+        let all = [json!({"kind": "bell"}), json!({"kind": "notify", "body": "done"}), json!({"kind": "clipboard", "too_big": true}), json!({"kind": "clipboard", "data": "aGk="})];
+        for (i, data) in all.into_iter().enumerate() {
+            let pushed = lines.push(effect(i as u64 + 1, data).as_bytes());
+            assert!(!pushed.terminals && !pushed.docs && !pushed.machines);
+        }
+        assert_eq!(lines.take_copied(), [("t1".to_owned(), "hi".to_owned())]);
+        assert!(lines.take_copied().is_empty(), "once");
+    }
+
+    #[test]
+    fn what_apollo_tui_started_is_its_own() {
+        let live = [
+            ("t1", json!({"labels": {"tui.pane": "3"}})),
+            ("t2", json!({"parent": "t1", "labels": {"apollo.space": "s"}})),
+            ("box/t3", json!({"parent": "t2"})),
+            ("t4", json!({"labels": {"apollo.space": "s"}, "parent": null})),
+            ("t5", json!({"parent": "t4", "labels": {"tuition": "1"}})),
+            ("t6", json!({"parent": "t7"})),
+            ("t7", json!({"parent": "t6"})),
+        ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
+        let its: Vec<_> = ["t1", "t2", "box/t3", "t4", "t5", "t6", "t9"].into_iter().filter(|a| of_apollo_tui(a, &live)).collect();
+        assert_eq!(its, ["t1", "t2", "box/t3"]);
+    }
+
+    #[test]
+    fn an_attach_asks_for_a_snapshot_its_own_ghostty_can_read() {
+        for (wanted, given) in [(true, "snapshot"), (true, "ansi"), (false, "ansi")] {
+            let (tx, rx) = mpsc::channel();
+            let core = with_test_rpc(move |request| {
+                tx.send(request["params"].clone()).unwrap();
+                Some(Ok(json!({"channel": 3, "terminal": {}, "size_control": false, "paint": given})))
+            });
+            let attached = core.attach("box/t1", 80, 24, json!({"graphics": true}), false, wanted).unwrap();
+            let asked = rx.recv().unwrap();
+            assert_eq!(attached.snapshots, given == "snapshot");
+            assert_eq!(asked["codec"].as_str(), wanted.then_some(crate::vt::snapshot_codec()));
+            assert_eq!(asked["paint"].as_str(), wanted.then_some("snapshot"));
+        }
     }
 
     #[test]
@@ -1008,7 +1223,7 @@ mod tests {
             reply(second, 8, b"fitted grid");
             assert_eq!(frames.recv_timeout(Duration::from_secs(1)).unwrap(), encode(7, CLOSE, &[]));
         });
-        let attached = core.attach("older/t1", 120, 40, json!({}), true).unwrap();
+        let attached = core.attach("older/t1", 120, 40, json!({}), true, true).unwrap();
         assert!(!attached.size_control);
         assert_eq!(attached.channel, 8);
         assert!(matches!(attached.stream.try_recv(), Ok(Stream::Data(bytes)) if bytes == b"fitted grid"));
@@ -1054,8 +1269,8 @@ mod tests {
         );
         let result = core.call("terminal.run", json!({"argv": ["sh", "-c", program]})).unwrap();
         let t = result["address"].as_str().unwrap();
-        let idle = core.attach(t, 80, 24, json!({}), false).unwrap();
-        let leader = core.attach(t, 100, 30, json!({}), false).unwrap();
+        let idle = core.attach(t, 80, 24, json!({}), false, false).unwrap();
+        let leader = core.attach(t, 100, 30, json!({}), false, false).unwrap();
         let capable = core.routes.lock().unwrap().automatic_input.contains(&idle.channel);
         let mut idle_vt = crate::vt::Vt::new(80, 24);
         let mut leader_vt = crate::vt::Vt::new(100, 30);
@@ -1113,8 +1328,45 @@ mod tests {
         assert_eq!(check(&hello(1, "9.9.9", USES)), Ok(()));
         assert_eq!(check(&hello(1, "0.0.1", USES)), Err(Mismatch::TooOld { have: "0.0.1".into(), need: core_min().into() }));
         assert_eq!(check(&hello(2, "9.9.9", USES)), Err(Mismatch::Newer { generation: 2 }));
-        assert_eq!(check(&hello(1, "9.9.9", &["terminal.run"])), Err(Mismatch::Missing(USES[1..].iter().map(|m| m.to_string()).collect())));
+        assert_eq!(check(&hello(1, "9.9.9", &["terminal.run"])), Err(Mismatch::Missing(USES.iter().filter(|m| **m != "terminal.run").map(|m| m.to_string()).collect())));
+        // The screen for it says to update core, and how.
+        let older: Vec<&str> = USES.iter().copied().filter(|m| *m != "terminal.resume").collect();
+        let why = check(&hello(1, "9.9.9", &older)).unwrap_err();
+        let (title, body, foot) = crate::setup::mismatch(&why);
+        assert_eq!(title, "Apollo needs a newer apollo-core");
+        assert!(body.contains("(terminal.resume)") && foot.ends_with("apc update"), "{body} {foot}");
         // 0.10 is newer than 0.9 (numbers, not text).
         assert!(semver("0.10.0") > semver("0.9.3"));
+    }
+
+    /// A call left out of the list would fail in the middle of something, on a core that lacks it.
+    #[test]
+    fn every_call_is_in_the_list() {
+        let mut folders = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut seen = 0;
+        while let Some(folder) = folders.pop() {
+            for path in std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()) {
+                if path.is_dir() { folders.push(path); continue; }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for start in ["call(\"", "call(core, \"", "call(&core, \"", "call_timeout(\""] {
+                    for method in text.split(start).skip(1).filter_map(|rest| rest.split('"').next()).filter(|m| m.contains('.')) {
+                        assert!(USES.contains(&method), "{}: {method}", path.display());
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        assert!(seen > 20, "{seen}");
+    }
+
+    #[test]
+    fn an_older_machines_error_says_how_to_update_it() {
+        let error = |message: &str, hint: &str| RpcError(json!({ "message": message, "data": { "kind": "needs_update", "hint": hint } })).to_string();
+        let old = error("devbox's apc is older: it knows neither recovery by hand nor outlive_parent of a running one", "update apc there; nothing was changed");
+        assert!(old.ends_with("running one (apc machine update devbox)"), "{old}");
+        assert_eq!(outdated(&format!("terminal.keep: {old}")), Some("devbox"));
+        assert_eq!(outdated("devbox needs a core update; run apc machine update devbox"), Some("devbox"));
+        assert_eq!(outdated("devbox is unreachable: timed out (apc machine ls shows when it comes back)"), None);
+        assert_eq!(error("the running core is older than this apc", "apc server restart"), "the running core is older than this apc (apc server restart)");
     }
 }

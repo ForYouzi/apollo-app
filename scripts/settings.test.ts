@@ -103,7 +103,7 @@ const makeElement = () => record ? recordElement() : element;
 let activeOptions: Record<string, string> = {};
 let unavailable: Record<string, unknown> = {};
 let offMachines: { name: string; off: boolean }[] = [];
-let herdHc: ((args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) | undefined;
+let herdApc: ((args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) | undefined;
 mock.module("gpui-kit", () => ({ View: class {}, div: makeElement, svg: makeElement, image: makeElement, PathBuilder: {} }));
 mock.module("gpui-base", () => ({
   h_flex: makeElement, v_flex: makeElement, TextView: {}, Popup: { new: (id: string, trigger: Rendered) => makeElement().id(id).child(trigger) },
@@ -113,13 +113,13 @@ mock.module("gpui-base", () => ({
 mock.module("apollo", () => ({
   terminals: () => [], sendText: async () => null, machineLabel: (name: string) => name, machines: () => offMachines, agents: () => [],
   theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
-  telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
+  playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
   nextCommand: () => new Promise(() => {}),
   window: () => ({ platform }),
   updates: () => status,
-  apc: async (args: string[]) => herdHc ? herdHc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
+  apc: async (args: string[]) => herdApc ? herdApc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
   exec: async () => {
     if (wslList instanceof Error) throw wslList;
     return wslList;
@@ -363,12 +363,12 @@ test("a theme with the name of a layout can be picked", () => {
   }
 });
 
-test("Apollo Settings neither enables usage reporting nor offers to send feedback", () => {
+test("Settings has no page about usage data and offers no feedback", () => {
   record = true;
   try {
     const view = new Settings();
-    expect(control(view.navigation({}, false), "st-feedback")).toBeUndefined();
-    expect(control(view.privacy({}), "st-telemetry")?.click).toBeUndefined();
+    expect(control(view.navigation({}, false), "st-s-updates")).toBeDefined();
+    for (const gone of ["st-feedback", "st-s-privacy"]) expect(control(view.navigation({}, false), gone)).toBeUndefined();
     expect(view.layoutTitle("main")).toBe("Apollo");
     expect(view.layoutTitle("terminals")).toBe("Terminals");
   } finally {
@@ -667,7 +667,7 @@ test("Settings saves Windows as no distro", async () => {
   expect(JSON.parse(disk.raw!)).toEqual({ font: "Geist" });
 });
 
-test("Your herd keeps the paused cloud link and gates setup and invites by core state", () => {
+test("Your herd says when relay access is paused, and gates setup and invites by core state", () => {
   const view = new Settings();
   const t = { dim: "#aaa", working: "#aa0", border: "#333", background: "#111" };
   record = true;
@@ -675,7 +675,6 @@ test("Your herd keeps the paused cloud link and gates setup and invites by core 
     view.herd = { joined: true, admin: true, relay_state: "cut", sync_state: "connected" };
     let tree = view.herdStatus(t);
     expect(Array.from(renderedItems(tree))).toContain("Relay access paused");
-    expect(control(tree, "st-herd-cloud")?.click).toBeDefined();
     expect(control(view.machineHeaderAction(t), "st-herd-invite")?.click).toBeDefined();
 
     view.herd = { joined: true, admin: false, mode: "hosted", sync_state: "connected" };
@@ -766,7 +765,38 @@ test("a disconnected machine can be connected, renamed and removed in Settings",
     const tree = view.machines(t);
     for (const button of ["on", "rename", "rm"]) control(tree, `st-m-${button}-lab`)!.click!(null, {});
     expect(commands).toEqual(["machine.connect", "machine.rename", "machine.remove"]);
+    // apollo-core keeps it, so its list has it too: one row, and none of the buttons of a connected one.
+    view.machineList = [{ name: "lab", target: "sam@lab", state: "disconnected" }, { name: "sandbox", target: "x", state: "disconnected", temporary: true }];
+    view.machineBusy = {};
+    view.machineResults = {};
+    view.herd = { joined: true, members: [{ name: "lab", key: "k", inbound: "everyone" }] };
+    for (const known of [[{ name: "lab", off: true }], []]) {
+      offMachines = known;
+      const rows = view.machines(t);
+      for (const id of ["st-m-off-lab", "st-device-k", "st-m-on-sandbox"]) expect(control(rows, id)).toBeUndefined();
+      expect(Array.from(renderedItems(rows)).filter(text => text === "lab")).toHaveLength(1);
+      expect(control(rows, "st-m-on-lab")?.click).toBeDefined();
+    }
   } finally { record = false; offMachines = []; }
+});
+
+test("an update shows while apollo-core is at it, whoever started it, and says the version it brought", async () => {
+  const view = new Settings();
+  const t = { muted: "#ccc", accent: "#abc", border: "#333", background: "#111" };
+  Object.assign(view, { machineBusy: {}, machineResults: {}, handle: { focus() {} }, loadMachines: async () => {} });
+  const machine = { name: "lab", target: "sam@lab", state: "connected", version: "0.0.1" };
+  const texts = (m: object) => Array.from(renderedItems(view.machineRow(t, m)));
+  record = true;
+  wslList = { code: 0, stdout: '{"machine":"lab","version":"apollo-core 0.1.0"}', stderr: "" } as any;
+  try {
+    expect(texts(machine)).not.toContain("Updating…");
+    for (const updating of ["checking", "copying", "restarting"]) expect(texts({ ...machine, updating, percent: 42 })).toContain("Updating…");
+    let task: Promise<void> | undefined;
+    view.machineAction("lab", "update", { notify() {}, spawn(run: (cx: any) => Promise<void>) { task = run({ notify() {} }); } });
+    expect(texts(machine)).toContain("Copying this computer's apollo-core. Its terminals keep running.");
+    await task;
+    expect(texts(machine)).toContain("Updated lab to apc 0.1.0; its terminals kept running.");
+  } finally { record = false; }
 });
 
 test("legacy SSH remove stays compatible and switching requires a confirmed herd member", async () => {
@@ -781,7 +811,7 @@ test("legacy SSH remove stays compatible and switching requires a confirmed herd
   let task: Promise<void> | undefined;
   const cx = { notify() {}, spawn(run: (cx: any) => Promise<void>) { task = run(cx); } };
   const calls: string[][] = [];
-  herdHc = async (args) => { calls.push(args); return { code: 0, stdout: "{}", stderr: "" }; };
+  herdApc = async (args) => { calls.push(args); return { code: 0, stdout: "{}", stderr: "" }; };
   record = true;
   try {
     view.herd = { joined: false };
@@ -796,7 +826,7 @@ test("legacy SSH remove stays compatible and switching requires a confirmed herd
     control(shadowed, "st-switch-lab")?.click?.(null, cx);
     await task;
     expect(calls.at(-1)).toEqual(["--json", "machine", "rm", "--ssh", "lab"]);
-  } finally { record = false; herdHc = undefined; }
+  } finally { record = false; herdApc = undefined; }
 });
 
 test("Escape dismisses the picker, confirm strip, and device page before closing Settings", () => {

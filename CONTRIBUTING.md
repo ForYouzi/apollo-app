@@ -1,6 +1,6 @@
 # Contributing
 
-Apollo is a fork of [apollo-app](https://github.com/herdrdev/herdr-app). This repository, [ForYouzi/apollo-app](https://github.com/ForYouzi/apollo-app), takes issues and pull requests for Apollo itself; send pull requests to its `main` branch.
+[ForYouzi/apollo-app](https://github.com/ForYouzi/apollo-app) takes issues and pull requests for the app; send pull requests to its `main` branch.
 
 Apollo is built to be changed by your agent. If what you want can be done with a mod or a layout, build it, there is no need to wait for us.
 
@@ -12,7 +12,7 @@ Please open an issue for:
 - bugs in Apollo itself or in the layouts and mods it ships with;
 - things a mod cannot do yet (a missing API, an event, a setting).
 
-Problems in apollo-core, or in Apollo's own app, belong upstream at [herdrdev](https://github.com/herdrdev).
+Problems in apollo-core belong in [ForYouzi/apollo-core](https://github.com/ForYouzi/apollo-core/issues).
 
 ## Code contributions
 

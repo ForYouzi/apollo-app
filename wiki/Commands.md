@@ -616,15 +616,6 @@ Open the GitHub Releases page, which lists what each release changed.
 
 No arguments.
 
-## `app.feedback`
-
-Draft feedback for the person to review and send (from: person or agent).
-
-| Argument | Required |
-|---|---|
-| `message` | no |
-| `from` | no |
-
 ## `app.palette`
 
 Toggle the command palette: every command by name, with its key; calling again closes it.
@@ -633,7 +624,7 @@ No arguments.
 
 ## `app.settings`
 
-Open Settings. Sections are look, machines, agents, alerts, updates, privacy, and keyboard (macOS only).
+Open Settings. Sections are look, machines, agents, alerts, updates, and keyboard (macOS only).
 
 | Argument | Required |
 |---|---|

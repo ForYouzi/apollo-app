@@ -39,19 +39,27 @@ async function waitsForSecret(pid) {
 const canAsk = () => window()?.platform !== "windows" || Boolean(settings()?.wsl);
 
 const isByHand = (t) => Boolean(t?.labels?.[BY_HAND]);
-const isInstall = (t) => Boolean(t.argv?.includes("--install"));
+export const isInstall = (t) => Boolean(t.argv?.includes("--install") || t.argv?.[2] === "update");
+// What a machine apollo-core knows still needs there, in the words of `machine add`.
+const lacks = (m) => m.state === "needs_update" ? "incompatible" : /^apc is not installed on /.test(m.why ?? "") ? "apc_missing" : null;
 
 export class Setup {
-  // `login`: a machine added before, to sign in to again. `again`: the name and the session of one
-  // that was disconnected.
+  // `login`: a machine added before, to sign in to again. `again`: one that was disconnected, by its name.
   constructor(target, { login = false, again = null, changed }) {
     Object.assign(this, { target, login, again, changed, terminal: null, step: { at: "connecting" } });
   }
 
-  // `machine add` with `options`, under the name it had.
-  adding(...options) {
-    const { name, session } = this.again ?? {};
-    return ["add", ...options, "--json", ...(name ? ["--name", name] : []), ...(session ? ["--session", session] : []), "--", this.target];
+  // What signs in, or installs with `install`.
+  adding(install) {
+    if (this.again) return [install ? "update" : "login", "--json", "--", this.again.name];
+    return ["add", ...(install ? ["--install"] : []), "--json", "--", this.target];
+  }
+
+  // Connects one that was disconnected. What is in the way is said as `machine add` says it.
+  async connect() {
+    const r = await apc(["machine", "connect", "--json", "--", this.again.name]), m = r.value;
+    if (!r.ok || m?.state === "connected") return r;
+    return { ok: false, error: { kind: lacks(m) ?? m.state, message: m.why ?? "" } };
   }
 
   // What to call it in a sentence.
@@ -79,7 +87,9 @@ export class Setup {
     const left = this.running().find((t) => !isInstall(t));
     if (left) await this.end(left.address);
     if (this.login) return this.open(["login", "--json", "--", this.target]);
-    const { ok, value, error } = await apc(["machine", ...this.adding()]);
+    this.again ??= (await listed()).find((m) => m.state === "disconnected" && sameTarget(m.target ?? "", this.target)) ?? null;
+    if (this.closed) return;
+    const { ok, value, error } = await (this.again ? this.connect() : apc(["machine", ...this.adding()]));
     if (this.closed) return;
     const text = String(error.message ?? ""), untrusted = text.includes("Host key verification failed");
     if (ok) this.to({ at: "ready", name: value.name });
@@ -100,7 +110,7 @@ export class Setup {
     this.to({ at: "installing" });
     // Another dialog may start one while this one looks: nothing waits between this check and the start.
     do if (await this.resumes("install")) return; while (installs.has(plain(this.target)));
-    return this.open(this.adding("--install"), true);
+    return this.open(this.adding(true), true);
   }
 
   // This machine's hidden terminals on this computer: other screens' are on theirs.
@@ -246,27 +256,34 @@ export class Setup {
     this.installing = false;
     if (installing) installs.delete(plain(this.target));
     const answer = answerIn(screen);
-    if (ok && this.login) {
+    if (ok && (this.login || (this.again && !installing))) {
       // It ends well even when the machine is still not back: its list has the last word.
       this.until = Date.now() + BACK;
       this.to({ at: "connecting" });
-    } else if (ok) this.to({ at: "ready", installed: installing, name: answer?.name ?? await this.added() ?? this.target });
+    } else if (ok) this.to({ at: "ready", installed: installing, name: this.again?.name ?? answer?.name ?? await this.added() ?? this.target });
     else if (declined) this.to({ at: "missing", outdated: declined.outdated });
+    // An update asks nothing: sign in, then the choice to install is there again.
+    else if (installing && this.again && answer?.error?.kind === "needs_login" && canAsk()) return this.open(this.adding());
     else if (installing && !/Permission denied|Host key verification failed|REMOTE HOST/.test(screen)) this.fail("install", answer?.error?.message ?? screen);
     else this.fail("sign-in", screen);
   }
 
   // Waits for a machine that was signed in to again.
   async back() {
-    const machine = (await listed()).find((m) => m.name === this.target);
-    if (this.closed || (machine && !["connected", "needs_login"].includes(machine.state) && Date.now() < this.until)) return;
+    const name = this.again?.name ?? this.target, machine = (await listed()).find((m) => m.name === name), needs = this.again && machine && lacks(machine);
+    if (this.closed) return;
+    if (needs) {
+      this.until = null;
+      return this.to({ at: "missing", outdated: needs === "incompatible" });
+    }
+    if (machine && !["connected", "needs_login"].includes(machine.state) && Date.now() < this.until) return;
     this.until = null;
-    if (machine?.state === "connected") this.to({ at: "ready", name: this.target });
+    if (machine?.state === "connected") this.to({ at: "ready", name });
     else if (machine?.state === "needs_login" && !canAsk()) this.needsKey();
     else this.fail("sign-in", machine?.state === "needs_login" ? "Permission denied" : machine?.why ?? "no answer within 15 s");
   }
 
-  async added() { return (await listed()).find((m) => sameTarget(m.target ?? "", this.target))?.name; }
+  async added() { return (await listed()).find((m) => sameTarget(m.target ?? "", this.target) && (this.again ? m.state === "connected" : m.state !== "disconnected"))?.name; }
 
   // Someone added it another way meanwhile. An install says itself when it is done.
   async check() {

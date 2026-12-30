@@ -80,6 +80,20 @@ What the pane that shows the terminal is called without its agent's name, such a
 terminal by them in its log. The desktop app writes them for every terminal in a
 pane, again when one changes, and empty when the pane is taken away.
 
+## `apollo.untied=1`: a helper that got a pane
+
+A helper that an agent started with `apc run` ends with that agent. In a pane
+of its own it goes on: the client calls `terminal.keep {outlive_parent: true}`
+and sets this label. When the helper is sent back, the client calls
+`terminal.keep {outlive_parent: false}` and removes the label. Without the
+label it was started to go on by itself, and stays that way.
+
+## Terminals of Apollo TUI
+
+A terminal with a label that starts with `tui.`, and everything it started,
+belongs to Apollo TUI. The desktop app can show it in a pane, but it doesn't
+write labels on it, take it into a space, bring its agent back or end it.
+
 ## Adding more
 
 Labels suit small values that change at human speed. Use the `apollo.`

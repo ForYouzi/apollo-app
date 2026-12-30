@@ -6,7 +6,7 @@ import { HerdAdd } from "./herd.js";
 import { SetupBox, iconButton, quietButton } from "./box.js";
 import { address, shellArg } from "./questions.js";
 import { RenameMachine } from "./rename.js";
-import { Setup } from "./setup.js";
+import { isInstall, Setup } from "./setup.js";
 
 const I = (name) => `mods/workspace-chrome/${name}.svg`;
 
@@ -170,7 +170,7 @@ export default class MachineAdd extends View {
   async refresh() {
     const r = await apc(["machine", "ls", "--json"]).catch(() => null);
     try {
-      this.added = r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary && !m.network) : [];
+      this.added = r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary && !m.network && m.state !== "disconnected") : [];
     } catch {
       this.added = [];
     }
@@ -235,7 +235,7 @@ export default class MachineAdd extends View {
   }
 
   installing(target) {
-    return terminals().some((t) => t.state === "live" && t.labels?.["apollo.machine"] === target && t.argv?.includes("--install"));
+    return terminals().some((t) => t.state === "live" && t.labels?.["apollo.machine"] === target && isInstall(t));
   }
 
   // The address in the ssh config, for a machine added by its name there.

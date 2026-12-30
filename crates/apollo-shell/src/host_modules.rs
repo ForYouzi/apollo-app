@@ -932,6 +932,18 @@ pub(crate) fn modules() -> Rc<HostModules> {
     crate::scope::policy().modules()
 }
 
+/// Why a script can't import a module of this name, in words for its author: a name the host
+/// once had, and what to write now.
+pub fn explain_missing(name: &'static str, why: &'static str) {
+    MISSING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(name, why);
+}
+
+static MISSING: std::sync::Mutex<std::collections::BTreeMap<&str, &str>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+pub(crate) fn missing(name: &str) -> Option<&'static str> {
+    MISSING.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(name).copied()
+}
+
 /// The one path from an engine into host code.
 ///
 /// Refuses a nested call: a host function that has found a way to run script

@@ -11,24 +11,12 @@ try {
     $binary = Join-Path $tmp "build.exe"
     $icon = Join-Path $tmp "icon.svg"
     $destination = Join-Path $tmp "Programs\apollo-app"
-    # An install from before apollo-app.exe: apollo-app.exe and its icon.
-    New-Item -ItemType Directory -Path $destination -Force | Out-Null
-    Set-Content -LiteralPath "$destination\apollo-app.exe" -Value "legacy build"
-    Set-Content -LiteralPath "$destination\apollo-app.svg" -Value "Apollo icon"
     Set-Content -LiteralPath $binary -Value "first build"
     Set-Content -LiteralPath $icon -Value "icon"
-    $refused = $false
-    try { Install-ApolloAppFiles $binary $icon $destination } catch { $refused = $true }
-    Assert ($refused -and (Get-Content "$destination\apollo-app.exe") -eq "legacy build") "Replaced an unrelated Apollo install"
-
-    # Legacy Apollo used the same filenames, but its own icon.
-    Copy-Item -LiteralPath $icon -Destination "$destination\apollo-app.svg" -Force
     Install-ApolloAppFiles $binary $icon $destination
     Assert (Test-Path "$destination\uninstall-apollo.ps1") "First install lost the Apollo uninstaller"
     Assert ((Get-Content "$destination\apollo-app.exe") -eq "first build") "First install lost the binary"
     Assert ((Get-Content "$destination\apollo-app.svg") -eq "icon") "First install lost the icon"
-    Assert (-not (Test-Path "$destination\apollo-app.exe")) "Upgrade kept the old apollo-app.exe"
-    Assert (-not (Test-Path "$destination\apollo-app.svg")) "Upgrade kept the old icon"
 
     Set-Content -LiteralPath "$destination\personal.txt" -Value "keep"
     $refused = $false
@@ -51,7 +39,62 @@ try {
     $link.TargetPath = "$destination\apollo-app.exe"
     $link.Save()
     Install-ApolloShortcut $destination $menu
-    Assert ($shell.CreateShortcut($menu).TargetPath -eq "$destination\apollo-app.exe") "Did not update legacy shortcut"
+    Assert ($shell.CreateShortcut($menu).TargetPath -eq "$destination\apollo-app.exe") "Did not keep the shortcut"
+
+    # An Apollo in the folder it had up to v0.2.5 moves whole, or not at all.
+    $old = Join-Path $tmp $apolloOldFolder
+    $keys = "Software\apollo-install-test-$([guid]::NewGuid().ToString('N'))"
+    $user = [Microsoft.Win32.Registry]::CurrentUser
+    function Reset-Old {
+        Remove-Item -LiteralPath $old, $destination -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path $old -Force | Out-Null
+        foreach ($name in 'apollo-app.exe', 'apollo-app.svg', 'uninstall-apollo.ps1') { Set-Content -LiteralPath "$old\$name" -Value "old" }
+        $user.DeleteSubKeyTree($keys, $false)
+        $key = $user.CreateSubKey("$keys\Environment")
+        $key.SetValue('Path', "%USERPROFILE%\bin;$old\;C:\other", [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        $key.Close()
+        Register-ApolloUninstall $old '0.2.5' "$keys\Apollo"
+        Remove-Item -LiteralPath $menu -Force -ErrorAction SilentlyContinue
+        $link = $shell.CreateShortcut($menu); $link.TargetPath = "$old\apollo-app.exe"; $link.Save()
+        Install-ApolloAppFiles $binary $icon $destination
+    }
+    function Get-Path { $k = $user.OpenSubKey("$keys\Environment"); try { $k.GetValue('Path', $null, 'DoNotExpandEnvironmentNames') } finally { $k.Close() } }
+    function Get-Entry($Name) { $k = $user.OpenSubKey("$keys\Apollo"); try { $k.GetValue($Name) } finally { $k.Close() } }
+    function Assert-Before($What) {
+        Assert ((Get-Path) -eq "%USERPROFILE%\bin;$old\;C:\other") "$What changed PATH"
+        Assert ($shell.CreateShortcut($menu).TargetPath -eq "$old\apollo-app.exe") "$What changed the shortcut"
+        Assert ((Get-Entry 'InstallLocation') -eq $old -and (Get-Entry 'DisplayVersion') -eq '0.2.5') "$What changed Installed apps"
+        Assert ((Get-Content "$old\apollo-app.exe") -eq "old") "$What touched the old folder"
+    }
+    try {
+        Reset-Old
+        Assert (Move-ApolloInstall $old $destination '1.0.0' $menu "$keys\Apollo" "$keys\Environment") "The old install did not move"
+        Assert ((Get-Path) -eq "%USERPROFILE%\bin;$destination;C:\other") "PATH did not move: $(Get-Path)"
+        Assert ($shell.CreateShortcut($menu).TargetPath -eq "$destination\apollo-app.exe") "The shortcut did not move"
+        Assert ((Get-Entry 'InstallLocation') -eq $destination -and (Get-Entry 'DisplayVersion') -eq '1.0.0') "Installed apps did not move"
+        Assert (-not (Test-Path -LiteralPath $old)) "The old folder is still there"
+
+        # The last step that can fail: all before it is undone.
+        Reset-Old
+        function Rename-Item { throw "injected" }
+        $failed = $false
+        try { Move-ApolloInstall $old $destination '1.0.0' $menu "$keys\Apollo" "$keys\Environment" } catch { $failed = $true }
+        Remove-Item Function:Rename-Item
+        Assert $failed "A failed move reported success"
+        Assert-Before "A failed move"
+        Assert (-not (Test-Path -LiteralPath $destination)) "A failed move left the new folder"
+
+        # Somebody else's folder of that name.
+        Reset-Old
+        Set-Content -LiteralPath "$old\theirs.txt" -Value "keep"
+        Assert (-not (Move-ApolloInstall $old $destination '1.0.0' $menu "$keys\Apollo" "$keys\Environment")) "Moved a folder that isn't ours"
+        Assert-Before "Another app's folder"
+    } finally {
+        $user.DeleteSubKeyTree($keys, $false)
+    }
+    Remove-Item -LiteralPath $old, $destination, $menu -Recurse -Force -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath $binary -Value "new build"
+    Install-ApolloAppFiles $binary $icon $destination
 
     # Fail the promotion, then the rollback too, using real moves otherwise.
     function Rename-Item {

@@ -2,9 +2,14 @@
 //! real renderer into an image, on a stand-in core. Nothing opens on a screen.
 //!
 //! `scripts/look` runs it for two versions and compares what they draw.
+mod on_core;
+
 use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext};
 use std::sync::Mutex;
+
+#[cfg(unix)]
+mod machines;
 
 /// Where a stand-in's terminals, layouts and machines are. The pictures change it as they go.
 #[derive(Default)]
@@ -34,7 +39,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             "events.subscribe" => {
                 channel += 1;
                 w.events = Some(channel);
-                json!({ "channel": channel, "seq": w.seq, "terminals": w.terminals })
+                json!({ "channel": channel, "seq": w.seq, "terminals": w.terminals, "machines": w.machines["machines"] })
             }
             "machine.list" => w.machines.clone(),
             "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).cloned().unwrap_or(Value::Null) }),
@@ -334,6 +339,40 @@ fn open(kind: &str, out: PathBuf, world: Arc<Mutex<World>>, connect: impl FnOnce
     Look { cx, window: window.into(), view: view.unwrap(), world, out, kind: kind.to_owned() }
 }
 
+/// A person gives a helper a tab, and its starter ends: it goes on. Sent back, it ends with it.
+#[::std::prelude::v1::test]
+fn a_helper_with_a_pane_outlives_its_starter_on_a_real_core() {
+    let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
+    assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+    crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+    mods::write_workspace().unwrap();
+    let mut look = open("core", out, Default::default(), |_| Core::connect().unwrap());
+    let core = look.edit(|this, _, _| this.core.clone());
+    let get = |address: &str| core.call("terminal.get", json!({ "terminal": address })).unwrap();
+    let run = |parent: Option<&str>, outlive: bool| {
+        let params = json!({ "argv": ["/bin/sleep", "600"], "parent": parent, "outlive_parent": outlive, "literal": true });
+        core.call("terminal.run", params).unwrap()["address"].as_str().unwrap().to_owned()
+    };
+    look.wait();
+    look.run("space.new", json!({ "name": "first", "argv": ["/bin/sleep", "600"] }));
+    look.wait();
+    let starter = core.call("terminal.list", json!({})).unwrap()["terminals"][0]["address"].as_str().unwrap().to_owned();
+    let (hidden, placed, returned, free) = (run(Some(&starter), false), run(Some(&starter), false), run(Some(&starter), false), run(Some(&starter), true));
+    look.wait();
+    let ties = |look: &mut Look| { look.wait(); [&placed, &returned, &free].map(|t| get(t)["die_with_parent"] == true) };
+    for helper in [&placed, &returned, &free] { look.run("terminal.keep", json!({ "terminal": helper })); look.wait(); }
+    assert_eq!(ties(&mut look), [false, false, false]);
+    for helper in [&returned, &free] { look.run("terminal.park", json!({ "terminal": helper })); }
+    assert_eq!(ties(&mut look), [false, true, false], "one started to outlive its starter still does");
+    assert_eq!((get(&placed)["keep"].clone(), get(&returned)["keep"].clone()), (json!(true), json!(false)));
+    let pane = look.edit(|this, _, _| this.model.pane_of(&starter).unwrap());
+    look.run("pane.close", json!({ "pane": pane }));
+    look.wait();
+    let live = |t: &str| get(t)["state"] == "live";
+    assert_eq!([&starter, &hidden, &returned, &placed, &free].map(|t| live(t)), [false, false, false, true, true]);
+    assert!(look.edit(|this, _, _| this.model.pane_of(&placed).is_some()));
+}
+
 /// On a real core, in a home and a session of its own: `scripts/on-core <test program>` runs it.
 #[::std::prelude::v1::test]
 fn a_terminal_runs_on_a_real_core() {
@@ -466,6 +505,73 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     until(&mut look, "the layout is saved", |_| other("doc.get", json!({ "name": "apollo-app" }))["value"]["spaces"] == json!([]));
 }
 
+/// Its own copy of the core is updated from a folder: terminals live on, and the window is back on it.
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn an_update_keeps_terminals_and_the_window_on_a_real_core() {
+    let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
+    assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+    // Never the one on PATH: an update replaces the program it is asked of.
+    let (bin, site) = (mods::home().join(".local/bin"), mods::home().join("site"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(site.join("core")).unwrap();
+    std::fs::copy(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"), bin.join("apollo-core")).unwrap();
+    std::os::unix::fs::symlink("apollo-core", bin.join("apc")).unwrap();
+    crate::core_bin::use_core(bin.join("apollo-core"));
+    let archive = site.join("core.tar.gz");
+    assert!(std::process::Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(&bin).arg("apollo-core").status().unwrap().success());
+    // SAFETY: this process runs this test only, and nothing reads the environment yet.
+    unsafe { std::env::set_var("APC_RELEASES_URL", format!("file://{}", site.display())) };
+    let release = |sha: &str| {
+        let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        let list = json!({ "version": "99.0.0", "generation": 1, "notes": "v99.0.0", "targets": { target: { "url": format!("file://{}", archive.display()), "sha256": sha } } });
+        std::fs::write(site.join("core/latest.json"), serde_json::to_string_pretty(&list).unwrap()).unwrap();
+    };
+    mods::write_workspace().unwrap();
+    let mut look = open("update", out, Default::default(), |_| Core::connect().unwrap());
+    let core = look.edit(|this, _, _| this.core.clone());
+    let address = core.run(vec!["/bin/sh".into(), "-c".into(), "echo here; sleep 600".into()], None, json!({}), None, None, Value::Null).unwrap();
+    let pid = |core: &Core| core.call("terminal.get", json!({ "terminal": address })).unwrap()["pid"].clone();
+    let before = pid(&core);
+
+    release("0");
+    let error = crate::core_bin::update().unwrap_err();
+    assert!(error.contains("checksum"), "{error}");
+    look.wait();
+    assert!(Arc::ptr_eq(&core, &look.edit(|this, _, _| this.core.clone())), "a failed update leaves everything as it was");
+
+    release(&crate::update::sha256(&std::fs::read(&archive).unwrap()));
+    assert_eq!(Ok(core.hello["version"].as_str().unwrap().to_owned()), crate::core_bin::update());
+    for _ in 0..20 {
+        look.wait();
+        if !Arc::ptr_eq(&core, &look.edit(|this, _, _| this.core.clone())) { break; }
+    }
+    let fresh = look.edit(|this, _, _| this.core.clone());
+    assert!(!Arc::ptr_eq(&core, &fresh), "the window is on the new core");
+    assert_eq!(pid(&fresh), before, "the program never stopped");
+    fresh.call("terminal.kill", json!({ "terminal": address })).unwrap();
+
+    // One that can't serve the app takes its place: the window says so, and takes no part in it.
+    let told = |look: &mut Look| look.edit(|this, _, _| this.overlays.iter().filter_map(|o| Some(o.instance.as_ref()?.props.to_string())).find(|p| p.contains("newer apollo-core")));
+    let real = crate::core_bin::path();
+    crate::core_bin::use_core(crate::core_bin::tests::fixtures().join("apollo-core"));
+    let stop = || std::process::Command::new(&real).args(["server", "stop"]).status().unwrap();
+    assert!(stop().success());
+    let mut said = None;
+    for _ in 0..10 {
+        look.wait();
+        said = said.or(told(&mut look));
+        if said.is_some() { break; }
+    }
+    let said = said.expect("a notice about the core");
+    assert!(said.contains("terminal.attach") && said.contains("apc update"), "{said}");
+    assert!(Arc::ptr_eq(&fresh, &look.edit(|this, _, _| this.core.clone())));
+    crate::core_bin::use_core(real);
+    look.wait();
+    assert!(!Arc::ptr_eq(&fresh, &look.edit(|this, _, _| this.core.clone())), "back on one that can");
+    assert_eq!(told(&mut look), None);
+}
+
 /// The screens shown instead of the window until a core runs.
 fn setup(cx: &mut HeadlessAppContext, out: &std::path::Path, kind: &str) {
     use crate::{apc::Mismatch, setup::Need};
@@ -557,7 +663,7 @@ fn windows(look: &mut Look) {
     // An idle one: a working one's sign turns by a timer of its own.
     look.opens("peek", "terminal.peek", json!({ "terminal": "t6" }));
     look.opens("help", "app.help", json!({}));
-    for section in ["look", "machines", "agents", "alerts", "updates", "privacy", "keyboard"] {
+    for section in ["look", "machines", "agents", "alerts", "updates", "keyboard"] {
         look.run("app.settings", json!({ "section": section }));
         look.wait();
         let name = format!("settings-{section}");

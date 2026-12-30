@@ -9,9 +9,10 @@ New tabs start in the focused terminal's folder.
 
 The window arranges terminals; [apollo-core](https://github.com/ForYouzi/apollo-core) runs them.
 Closing the window leaves them running; closing a pane or tab ends its terminals.
+A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 
-Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo reports it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. This needs apollo-core 0.1.23 or later: update it in **Settings → Updates**, then open the agent in a new terminal. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
+Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo does it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. A conversation that is open in two terminals comes back in the one where you opened it last; the other gets a shell. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
 
 On Windows, neither comes back while apollo-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
 
@@ -175,7 +176,7 @@ When SSH wants you to sign in again later, click **Sign in** beside the machine.
 Right-click a machine in the sidebar to manage it. The command palette and **Settings → Machines** have the same actions:
 
 - **Rename.** A machine is called after its host. Give it a name of up to 32 letters, digits, spaces, `-`, `_` or `.`, such as `Dev Box`. Apollo shows it as you typed it; commands and addresses use it in small letters, with `-` for a space: `dev-box`. Its terminals keep running.
-- **Disconnect.** Apollo lets go of the machine. Its terminals and agents keep running there, and its box stays in the sidebar. Click **Connect** to get everything back. Until then `apc` on this computer does not know the machine either.
+- **Disconnect.** Apollo lets go of the machine. Its terminals and agents keep running there, and its box stays in the sidebar. Click **Connect** to get everything back. Until then `apc` on this computer does not connect to the machine either, also after a restart.
 - **Update apollo-core.** Copies this computer's apollo-core to the machine. Its terminals keep running.
 - **Remove.** Apollo forgets the machine. Its terminals keep running there.
 

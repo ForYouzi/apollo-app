@@ -3,7 +3,7 @@
 
 mod drag_paths;
 
-use crate::apc::{Core, Stream};
+use crate::apc::{Core, Snapshot, Stream};
 use crate::vt::{self, CursorShape, Rgb, Select, Vt};
 use ghostty_sys::*;
 use gpui::prelude::FluentBuilder as _;
@@ -77,7 +77,7 @@ impl LinkQuery {
     /// `on`: the terminal's machine and the core that reaches it; none for this computer's WSL.
     fn resolve(&self, on: Option<(Arc<Core>, String)>, current: impl Fn() -> bool) -> HashMap<links::Candidate, links::Resolution> {
         if let Some((core, machine)) = on {
-            return links::remote::resolve(&self.paths, self.cwd.as_deref(), &machine, |argv| core.output(&machine, argv));
+            return links::remote::resolve(&self.paths, self.cwd.as_deref(), &machine, |path| core.stat(&machine, path));
         }
         self.paths.iter().take_while(|_| current()).map(|path| {
             let link = path.resolve_guest(self.cwd.as_deref(), crate::wsl::file_link_paths);
@@ -256,6 +256,10 @@ pub struct TerminalView {
     replay_until: Option<Instant>,
     /// Its links are text only until it draws them again.
     links_lost: bool,
+    /// The snapshot that is coming in.
+    snapshot: Snapshot,
+    /// One could not be read: escape sequences then.
+    no_snapshots: bool,
     /// Last observed distance; output only publishes transitions to/from the end.
     published_from_bottom: Option<u64>,
     _render_hold: Option<(Instant, Task<()>)>,
@@ -295,19 +299,25 @@ struct DisplayFacts {
     fg: Rgb,
     bg: Rgb,
     cursor: Rgb,
+    palette: [Rgb; 16],
+    dark: bool,
     /// In device pixels, what the core reports to programs (CSI 14t, 16t).
     cell: (u32, u32),
 }
 
 /// Only send changed facts; a theme switch need not change the cell size.
 fn display_update(told: &mut Option<DisplayFacts>, theme: &vt::Theme, cell: (u32, u32)) -> Option<serde_json::Value> {
-    let facts = DisplayFacts { fg: theme.fg, bg: theme.bg, cursor: theme.cursor, cell };
+    let facts = DisplayFacts { fg: theme.fg, bg: theme.bg, cursor: theme.cursor, palette: theme.palette16, dark: theme.dark, cell };
     if *told == Some(facts) {
         return None;
     }
     *told = Some(facts);
     let hex = |c: Rgb| format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2);
-    Some(json!({"fg": hex(facts.fg), "bg": hex(facts.bg), "cursor": hex(facts.cursor), "cell": [cell.0, cell.1]}))
+    let palette: serde_json::Map<String, Value> = facts.palette.iter().enumerate().map(|(i, c)| (i.to_string(), hex(*c).into())).collect();
+    Some(json!({
+        "fg": hex(facts.fg), "bg": hex(facts.bg), "cursor": hex(facts.cursor), "palette": palette,
+        "appearance": if facts.dark { "dark" } else { "light" }, "cell": [cell.0, cell.1], "graphics": true,
+    }))
 }
 
 pub fn initial_display(window: &Window) -> serde_json::Value {
@@ -379,6 +389,17 @@ impl Grid {
         }
         self.vt_cell = dev;
         self.vt.resize(cols, rows, dev.0, dev.1);
+        true
+    }
+
+    /// Shows the terminal in a snapshot in place of the one here, with the colors and cells of this view.
+    fn restore(&mut self, snapshot: &[u8], search: Option<&str>) -> bool {
+        let Some(mut vt) = Vt::restored(snapshot) else { return false };
+        vt.set_core_size_reports(self.size_control);
+        vt.set_cell_size(self.vt_cell.0, self.vt_cell.1);
+        vt.take_replies();
+        if let Some(query) = search { vt.start_search(query); }
+        self.vt = vt;
         true
     }
 
@@ -493,6 +514,8 @@ impl TerminalView {
             replays: resumed,
             replay_until: None,
             links_lost: false,
+            snapshot: Snapshot::default(),
+            no_snapshots: false,
             published_from_bottom: None,
             _render_hold: None,
             _reader: None,
@@ -522,6 +545,7 @@ impl TerminalView {
     fn connect(&mut self, core: Arc<Core>, resumed: bool, cx: &mut Context<Self>) {
         self._render_hold = None;
         self.links_lost = false;
+        self.snapshot.cut();
         self.replays = resumed;
         self.replay_until = None;
         let fit_ready = {
@@ -549,7 +573,7 @@ impl TerminalView {
             }
         };
         self.selection_changed(cx);
-        let address = self.address.clone();
+        let (address, snapshots) = (self.address.clone(), !self.no_snapshots);
         let deadline = cx.background_executor().timer(self.attach_deadline.saturating_duration_since(cx.background_executor().now()));
         // Replacing the task drops an attach still in flight for an older connection.
         self._reader = Some(cx.spawn(async move |this, cx| {
@@ -571,7 +595,7 @@ impl TerminalView {
                 let facts = display_update(&mut g.told_display, &vt::theme(), cell).unwrap();
                 (g.fitted.0, g.fitted.1, facts)
             }) else { return };
-            let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, resumed) }).await;
+            let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, resumed, snapshots) }).await;
             let Ok(Some(rx)) = this.update(cx, |this, cx| this.attached(attached, (cols, rows), cx)) else {
                 return;
             };
@@ -614,8 +638,8 @@ impl TerminalView {
             Ok(attached) => {
                 self.lost = false;
                 // From here, not from the dial, which can take seconds. After it, a
-                // full-screen program is one that has just started.
-                self.replay_until = self.replays.then(|| cx.background_executor().now() + Duration::from_secs(10));
+                // full-screen program is one that has just started. A snapshot has the links.
+                self.replay_until = (self.replays && !attached.snapshots).then(|| cx.background_executor().now() + Duration::from_secs(10));
                 let mut g = self.grid.borrow_mut();
                 // Replay uses the size requested by attach, not a newer pane layout.
                 if !attached.size_control && g.fitted != attached_size {
@@ -681,6 +705,12 @@ impl TerminalView {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_vt<R>(&self, look: impl FnOnce(&mut Vt) -> R) -> R { look(&mut self.grid.borrow_mut().vt) }
+
+    #[cfg(test)]
+    pub(crate) fn test_claim_size(&self) { self.grid.borrow().request_fit(); }
+
+    #[cfg(test)]
     pub(crate) fn dimensions(&self) -> (u16, u16) {
         let grid = self.grid.borrow();
         (grid.vt.cols, grid.vt.rows)
@@ -719,6 +749,11 @@ impl TerminalView {
         window.dispatch_action(action, cx);
         cx.stop_propagation();
         true
+    }
+
+    /// Whether its output comes in here.
+    pub fn is_attached(&self) -> bool {
+        self.grid.borrow().channel.is_some()
     }
 
     pub fn detach(&self) {
@@ -799,7 +834,26 @@ impl TerminalView {
         let title = {
             let mut g = self.grid.borrow_mut();
             for item in batch {
+                let mut whole = None;
+                match &item {
+                    Stream::Snapshot(piece) => {
+                        if let Some(ch) = g.channel { g.core.credit(ch, piece.len()); }
+                        whole = self.snapshot.push(piece);
+                    }
+                    _ => self.snapshot.cut(),
+                }
                 match item {
+                    Stream::Snapshot(_) => {
+                        let Some(whole) = whole else { continue };
+                        if !g.restore(&whole, self.search_open.then_some(self.search_query.as_str())) {
+                            tracing::warn!("cannot read the snapshot of {}", self.address);
+                            self.no_snapshots = true;
+                            if let Some(ch) = g.channel.take() { g.core.detach(ch); }
+                            self.lost = true;
+                            cx.notify();
+                            return false;
+                        }
+                    }
                     Stream::Data(bytes) => {
                         g.vt.allow_clipboard_write(crate::settings::get().clipboard_write);
                         g.vt.write(&bytes);
@@ -1654,7 +1708,7 @@ impl TerminalView {
         let mut target = None;
         use vt::LinkScan;
         let remote = self.address.contains('/');
-        // Another machine is looked at with its Unix shell, so its paths are Unix paths.
+        // Which system another machine runs isn't known here: its paths are read as Unix paths.
         let style = if remote || crate::wsl::active().is_some() { links::PathStyle::Posix } else { links::PathStyle::native() };
         let hit = g.vt.link_at(col, row, |text, at, scan| {
             if scan == LinkScan::Exact {
@@ -4235,6 +4289,7 @@ mod tests {
                     }
                     Stream::SizeControl { cols: 90, rows: 24, leads: true } => assert_eq!(received.len(), 997),
                     Stream::SizeControl { .. } => panic!("unexpected geometry"),
+                    Stream::Snapshot(_) => panic!("unexpected snapshot"),
                     Stream::Lost => panic!("unexpected lost connection"),
                 }
             }
@@ -4379,7 +4434,7 @@ mod tests {
         let (_tx, stream) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::apc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true };
+            let attached = crate::apc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
 
             terminal.ingest([super::Stream::SizeControl { cols: 88, rows: 24, leads: false }], cx);
@@ -4396,6 +4451,75 @@ mod tests {
             terminal.ingest([super::Stream::SizeControl { cols: 110, rows: 30, leads: true }], cx);
             assert_eq!(terminal.dimensions(), (110, 30));
         });
+    }
+
+    #[gpui::test]
+    fn a_snapshot_replaces_the_terminal_and_live_output_goes_on(cx: &mut gpui::TestAppContext) {
+        use super::Stream::{Data, SizeControl, Snapshot};
+        use gpui::*;
+
+        let framed = |vt: &crate::vt::Vt| { let bytes = vt.snapshot(); [&(bytes.len() as u32).to_le_bytes()[..], &bytes].concat() };
+        let mut there = crate::vt::Vt::new(30, 5);
+        there.write(b"\x1b[?1049h\x1b]8;;https://example.com/77\x1b\\PR 77\x1b]8;;\x1b\\");
+        let whole = framed(&there);
+        let (core, frames) = crate::apc::test_core(true);
+        let terminal = cx.new(|cx| super::TerminalView::attach(core, "t1".into(), (120, 40), cx));
+        cx.run_until_parked();
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        let (_output, stream) = async_channel::unbounded();
+        let row = |terminal: &super::TerminalView| terminal.grid.borrow().vt.viewport_row(0).unwrap().iter().map(|c| c.text.clone()).collect::<String>();
+        terminal.update(cx, |terminal, cx| {
+            let attached = crate::apc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: true };
+            assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
+            while frames.try_recv().is_ok() {}
+            terminal.ingest([SizeControl { cols: 30, rows: 5, leads: true }, Data(b"old".to_vec())], cx);
+            // One that is cut short changes nothing.
+            terminal.ingest([Snapshot(whole[..whole.len() - 1].to_vec()), Data(b"er".to_vec())], cx);
+            assert_eq!(row(terminal), "older");
+            let pieces = whole.chunks(100).map(|piece| Snapshot(piece.to_vec()));
+            terminal.ingest(pieces.chain([Data(b" live".to_vec())]), cx);
+            assert_eq!(row(terminal), "PR 77 live");
+            assert_eq!(terminal.dimensions(), (30, 5));
+            assert_eq!(terminal.grid.borrow().vt.link_at(1, 0, |_, _, _| None).unwrap().target, "https://example.com/77");
+            terminal.restore_links(cx);
+        });
+        for _ in 0..20 {
+            cx.executor().advance_clock(std::time::Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        let (mut credit, mut resized) = (0, false);
+        for frame in frames.try_iter() {
+            match frame[4] {
+                crate::apc::CREDIT => credit += u32::from_le_bytes(frame[9..13].try_into().unwrap()) as usize,
+                crate::apc::RESIZE => resized = true,
+                _ => {}
+            }
+        }
+        assert_eq!(credit, 3 + whole.len() - 1 + 2 + whole.len() + 5, "for every piece");
+        assert!(!resized, "the links are there: the program is not asked to draw again");
+    }
+
+    #[gpui::test]
+    fn a_snapshot_that_cannot_be_read_is_asked_for_as_text(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        let (asked, attaches) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| {
+            asked.send(request["params"]["paint"].clone()).unwrap();
+            Some(Ok(json!({"channel": 7, "terminal": {}, "size_control": true, "paint": request["params"]["paint"].as_str().unwrap_or("ansi")})))
+        });
+        cx.executor().allow_parking();
+        let terminal = cx.new(|cx| super::TerminalView::attach(core.clone(), "t1".into(), (40, 5), cx));
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+        assert_eq!(attaches.try_recv().unwrap(), "snapshot");
+        terminal.update(cx, |terminal, cx| {
+            assert!(!terminal.ingest([super::Stream::Snapshot(b"\x03\0\0\0abc".to_vec())], cx));
+            assert!(terminal.lost && !terminal.is_attached());
+            terminal.reattach_if_needed(core, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(attaches.try_recv().unwrap(), Value::Null);
     }
 
     #[gpui::test]
@@ -4426,7 +4550,7 @@ mod tests {
             cx.executor().advance_clock(Duration::from_secs(9));
             let (_output, stream) = async_channel::unbounded();
             terminal.update(cx, |terminal, cx| {
-                let attached = crate::apc::Attached { channel: 7, stream, terminal: serde_json::Value::Null, size_control: true };
+                let attached = crate::apc::Attached { channel: 7, stream, terminal: serde_json::Value::Null, size_control: true, snapshots: false };
                 assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             });
             while frames.try_recv().is_ok() {}
@@ -4463,7 +4587,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::apc::Attached { channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false };
+            let attached = crate::apc::Attached { channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false, snapshots: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_none());
             assert!(terminal.grid.borrow().channel.is_none());
             assert_ne!(terminal.title, "outdated replay");
@@ -6973,6 +7097,7 @@ mod tests {
         let mut told = None;
         let first = super::display_update(&mut told, &theme, cell).unwrap();
         assert_eq!(first["cell"], serde_json::json!([9, 18]));
+        assert_eq!((&first["graphics"], first["palette"].as_object().unwrap().len()), (&json!(true), 16), "it shows images");
         assert!(super::display_update(&mut told, &theme, cell).is_none());
 
         for background in [Rgb(255, 255, 255), Rgb(23, 25, 29)] {
@@ -6989,6 +7114,10 @@ mod tests {
         theme.cursor = Rgb(4, 5, 6);
         assert_eq!(super::display_update(&mut told, &theme, cell).unwrap()["cursor"], "#040506");
         assert_eq!(super::display_update(&mut told, &theme, (17, 43)).unwrap()["cell"], serde_json::json!([17, 43]));
+        theme.palette16[9] = Rgb(7, 8, 9);
+        assert_eq!(super::display_update(&mut told, &theme, (17, 43)).unwrap()["palette"]["9"], "#070809");
+        theme.dark = !theme.dark;
+        assert_eq!(super::display_update(&mut told, &theme, (17, 43)).unwrap()["appearance"], if theme.dark { "dark" } else { "light" });
         theme.selection_bg = Rgb(7, 8, 9);
         assert!(super::display_update(&mut told, &theme, (17, 43)).is_none(), "local selection colors are not core display facts");
     }

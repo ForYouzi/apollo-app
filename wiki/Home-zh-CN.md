@@ -2,7 +2,7 @@
 
 [English](Home)
 
-Apollo 是一款用于终端和编程智能体的桌面应用，是 [apollo-app](https://github.com/herdrdev/herdr-app) 的一个分支。
+Apollo 是一款用于终端和编程智能体的桌面应用。
 **先看[安装](Install-zh-CN)**，再看[使用](Usage-zh-CN)。
 
 ### 用户指南
@@ -11,7 +11,7 @@ Apollo 是一款用于终端和编程智能体的桌面应用，是 [apollo-app]
 - [使用](Usage-zh-CN) — 空间、标签页与窗格，智能体，文件与更改，链接，其他机器
 - [自定义](Customize-zh-CN) — 设置、布局、主题与按键
 - [布局与 Mod](Layouts-and-Mods-zh-CN) — 用布局和 JavaScript mod 改变整个窗口
-- [安全与隐私](Security-and-Privacy-zh-CN) — mod 能做什么、哪些内容留在磁盘上、更新与遥测
+- [安全与隐私](Security-and-Privacy-zh-CN) — mod 能做什么、哪些内容留在磁盘上，以及更新
 
 ### 参考
 

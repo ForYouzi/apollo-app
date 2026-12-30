@@ -257,11 +257,20 @@ test("a failed removal never adds, and a failed add remains retryable without an
   expect(added.view.reconnecting).toEqual({});
 });
 
+test("apollo-core's list leaves out what the window says is disconnected", async () => {
+  const machines = [{ name: "cloud", state: "connected" }, { name: "lab", state: "disconnected" }, { name: "box", state: "connected", temporary: true }];
+  const { view, tasks, cx } = harness([{ code: 0, stdout: JSON.stringify({ machines }) }]);
+  delete view.refreshMachines; // The mod's own.
+  view.refreshMachines(cx);
+  await Promise.all(tasks);
+  expect(view.machines.map((m: any) => m.name)).toEqual(["cloud"]);
+});
+
 test("temporary reconnects remain temporary", async () => {
   const { view, calls, tasks, cx } = harness();
   view.reconnect({ ...machine, temporary: true }, cx);
   await Promise.all(tasks);
-  expect(calls[1]).toContain("--temp");
+  expect(calls[1]).toContain("--hidden");
 });
 
 test("failed pairing survives a sidebar restart and retries without removal", async () => {

@@ -55,7 +55,7 @@ out="$root/dist/apollo-app-$version-$os-$arch.zip"
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
 echo "package: $name $version for $os-$arch"
-for notice in LICENSE THIRD-PARTY-NOTICES; do
+for notice in LICENSE NOTICE THIRD-PARTY-NOTICES; do
   [[ -s $notice ]] || { echo "package: $notice is missing or empty" >&2; exit 1; }
 done
 # APOLLO_RELEASE lets the app check and update apollo-core (src/update.rs).
@@ -71,7 +71,7 @@ if [[ $os == windows ]]; then
   mkdir -p "$dir"
   cp "$bin/apollo-app.exe" "$dir/apollo-app.exe"
   cp assets/icons/apollo.svg "$dir/apollo-app.svg"
-  cp LICENSE THIRD-PARTY-NOTICES "$dir/"
+  cp LICENSE NOTICE THIRD-PARTY-NOTICES "$dir/"
   cmp "$dir/THIRD-PARTY-NOTICES" THIRD-PARTY-NOTICES
   (cd "$work" && 7z a -tzip "$out" apollo-app >/dev/null)
 else
@@ -80,7 +80,7 @@ else
   cp "$bin/apollo-app" "$app/Contents/MacOS/$exe"
   cp assets/icons/Apollo.icns "$app/Contents/Resources/Apollo.icns"
   cp assets/icons/Assets.car "$app/Contents/Resources/Assets.car"
-  cp LICENSE THIRD-PARTY-NOTICES "$app/Contents/Resources/"
+  cp LICENSE NOTICE THIRD-PARTY-NOTICES "$app/Contents/Resources/"
   scripts/brand-plist "$version" > "$app/Contents/Info.plist"
   cmp "$app/Contents/Resources/THIRD-PARTY-NOTICES" THIRD-PARTY-NOTICES
   scripts/mac-sign "$app"

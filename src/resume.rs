@@ -1,104 +1,117 @@
-//! Claude Code back in its own conversation after a restart (#38).
+//! Claude Code back in its own conversation after a crash or a restart.
 //!
-//! apollo-core (0.1.23 and later) starts a lost kept terminal's program again from the
-//! command that program reported with OSC 7577. Claude Code reports none, so the app does
-//! it for it, as the protocol allows a helper to: it finds the conversation from Claude's
-//! own files, by process id, and writes the report to the pane's terminal. The core checks
-//! the token and that the process belongs to that terminal, and forgets the command once
-//! Claude exits on its own. The app never types, kills or starts anything in a terminal. An
-//! older core gives no token, and then nothing is written.
+//! apollo-core starts a lost kept terminal's program again from a command that the program
+//! reported (OSC 7577) or a client set. Claude Code reports none, so the app sets it: it finds
+//! the conversation from Claude's own files, by process id. The core checks that the process
+//! belongs to that terminal, and forgets the command once Claude exits on its own. The app
+//! never types, kills or starts anything in a terminal.
 //!
 //! Programs that report for themselves (Copilot, pi) are left alone: they know better, such
 //! as which permissions were taken away since they started.
 //!
 //! Claude comes back exactly as it was started or not at all: with an option this file
-//! doesn't know, or one a report can't carry, the pane gets a shell, as without this.
+//! doesn't know, or one the core can't keep, the pane gets a shell, as without this. A
+//! conversation open in two terminals comes back in one of them.
 //!
-//! Terminals on this computer only, and not in WSL.
+//! Terminals on this computer only, and not in WSL: the files and the variable that moves
+//! them are read here.
 
 #[cfg(windows)]
-pub mod windows;
+mod windows;
+#[cfg(windows)]
+use windows::environment;
 
-use base64::Engine as _;
-use serde_json::Value;
-use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use crate::apc::{Core, error_kind};
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const TOKEN: &str = "OSC7577_TOKEN";
-/// What the core reads at most, prefix and terminator included.
+/// What the core keeps at most.
 const LONGEST: usize = 8192;
 const MOST_ARGS: usize = 64;
-/// A terminal is told again after this long: the agent's own output can garble a report, and
-/// another window can tell it otherwise.
-const AGAIN: u64 = 60;
 
-/// A terminal of the app's with Claude in front, or a program it may have been left for.
+/// A terminal of the app's, and what the core lists in front there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
     address: String,
-    /// The terminal's first process, and the one in front.
-    root: u32,
-    front: u32,
+    front: Option<(u32, Vec<String>)>,
 }
 
-/// A running process. It holds an environment: never print it.
-#[derive(Clone)]
+/// A running process, as `terminal.processes` has it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Process {
     pid: u32,
     parent: u32,
-    /// The terminal device it is attached to; on Windows, the process that is its console.
-    device: (u32, u32),
-    started: SystemTime,
+    started_ms: u64,
     argv: Vec<String>,
-    env: HashMap<String, String>,
 }
 
-/// What the app asks the system for. None: it can't tell.
+/// What the app asks the core and the system for.
 pub trait System {
-    fn process(&self, pid: u32) -> Option<Process>;
-    /// Whether the process that started then is over, for certain.
-    fn gone(&self, pid: u32, started: SystemTime) -> bool;
-    /// Every process on a terminal device.
-    fn on(&self, device: (u32, u32)) -> Option<Vec<Process>>;
-    /// Writes to the terminal `pid` is on, if it is still the process that started then.
-    fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()>;
+    /// Every process of a terminal. None: it can't tell now.
+    fn processes(&self, terminal: &str) -> Option<Vec<Process>>;
+    /// A variable of a process, empty without one. None: it can't be read. The core doesn't tell
+    /// variables, so this is read here.
+    fn variable(&self, pid: u32, name: &str) -> Option<String>;
+    /// What a lost terminal starts again, as long as `pid` runs. None: only a shell.
+    fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()>;
 }
 
 type Command = (Vec<String>, String);
 
-/// A terminal, its Claudes, and what the core was last told about them.
-struct Terminal {
-    root: (u32, SystemTime),
-    device: (u32, u32),
-    /// Every Claude on it with a token, till it is over: when it started, and the token.
-    agents: BTreeMap<u32, (SystemTime, String)>,
-    /// The one to start again, by process and start time.
-    front: Option<((u32, SystemTime), Command)>,
-    /// The agents and the one in front as last told, and when.
-    said: Option<(Vec<(u32, SystemTime)>, Option<((u32, SystemTime), Command)>, u64)>,
+/// How to start a Claude again, and in which conversation: none while it has no message.
+#[derive(Debug, Clone, PartialEq)]
+struct Return {
+    command: Command,
+    conversation: Option<String>,
+}
+
+/// The Claude in front of a terminal: found once, as long as the core lists the same there.
+struct Agent {
+    listed: (u32, Vec<String>),
+    process: Process,
+    /// Its CLAUDE_CONFIG_DIR.
+    moved: String,
+}
+
+/// What the core was last told about a terminal.
+struct Word {
+    who: (u32, u64),
+    back: Option<Return>,
+    /// Another program was in front since, or it is another core: it may have heard otherwise.
+    old: bool,
+}
+
+/// A terminal, its Claude by process and start time, and what the core is to know of it.
+type Wish = (String, (u32, u64), Option<Return>);
+
+fn conversation(back: &Option<Return>) -> Option<&str> {
+    back.as_ref()?.conversation.as_deref()
 }
 
 /// By address.
 #[derive(Default)]
-pub struct Told(HashMap<String, Terminal>);
+pub struct Told {
+    generation: u64,
+    agents: HashMap<String, Agent>,
+    words: HashMap<String, Word>,
+}
 
-/// The listed terminal, if it is one the app may report for.
-pub fn pane(record: &Value) -> Option<Pane> {
+/// The listed terminal, if it is one the app may speak for. `live` has every other one.
+pub fn pane(record: &Value, live: &HashMap<String, Value>) -> Option<Pane> {
     let address = record["address"].as_str().filter(|a| !a.contains('/'))?;
     let ours = record.pointer("/labels/apollo.space").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
-    if !ours || record["state"] != "live" || record["keep"] != true {
+    if !ours || record["state"] != "live" || record["keep"] != true || crate::apc::of_apollo_tui(address, live) {
         return None;
     }
-    // Only which program it is: the core's Linux list leaves empty arguments out.
-    let argv: Vec<String> = record.pointer("/foreground/argv")?.as_array()?.iter().map(|a| a.as_str().map(str::to_owned)).collect::<Option<_>>()?;
-    if !(claude(&argv).is_some() || reports_itself(&argv) || starts_another(&argv)) {
-        return None;
-    }
-    let number = |v: Option<&Value>| v.and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
-    Some(Pane { address: address.to_owned(), root: number(record.get("pid"))?, front: number(record.pointer("/foreground/pid"))? })
+    let front = || {
+        let argv = record.pointer("/foreground/argv")?.as_array()?.iter().map(|a| a.as_str().map(str::to_owned)).collect::<Option<_>>()?;
+        Some((u32::try_from(record.pointer("/foreground/pid")?.as_u64()?).ok()?, argv))
+    };
+    Some(Pane { address: address.to_owned(), front: front() })
 }
 
 /// The program `argv` runs, its folder with a `/` at each end, and where it stands: npm
@@ -124,7 +137,7 @@ fn claude(argv: &[String]) -> Option<usize> {
     (name == "claude" || name == "cli.js" && folder.contains("/@anthropic-ai/claude-code/")).then_some(at)
 }
 
-/// A Claude left for one of these must not come back in its place.
+/// It says itself how it comes back.
 fn reports_itself(argv: &[String]) -> bool {
     program(argv).is_some_and(|(name, folder, _)| matches!(name.as_str(), "copilot" | "pi") || folder.contains("/@github/copilot/"))
 }
@@ -260,7 +273,7 @@ fn written(path: &Path, process: &Process) -> std::io::Result<Option<SystemTime>
         Err(e) if is_absent(&e) => return Ok(None),
         meta => meta?,
     };
-    Ok(Some(meta.modified()?).filter(|at| meta.is_file() && *at + SLACK >= process.started))
+    Ok(Some(meta.modified()?).filter(|at| meta.is_file() && *at + SLACK >= UNIX_EPOCH + Duration::from_millis(process.started_ms)))
 }
 
 /// Whether a conversation's file has a record of this type: a message of the person's.
@@ -307,23 +320,23 @@ fn session(dir: &Path, process: &Process) -> Option<Session> {
     Some(Session { id, cwd: file["cwd"].as_str()?.to_owned(), started })
 }
 
-/// How to start the conversation of this Claude again. None: it can't be read just now.
-/// Some(None): it can't come back as it is.
-fn conversation(process: &Process, home: &Path) -> Option<Option<Command>> {
+/// How to bring this Claude back. None: it can't be read just now. Some(None): it can't come
+/// back as it is.
+fn back(agent: &Agent, home: &Path) -> Option<Option<Return>> {
+    let Agent { process, moved, .. } = agent;
     // Its folder, when a variable moved it, must come back too.
-    let moved = process.env.get("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty());
-    let dir = moved.map_or_else(|| home.join(".claude"), PathBuf::from);
+    let dir = if moved.is_empty() { home.join(".claude") } else { PathBuf::from(moved) };
     let at = claude(&process.argv)?;
     if !dir.is_absolute() {
         return Some(None);
     }
     let session = session(&dir, process)?;
-    let command = || {
+    let back = || {
         // `env` starts it with the folder a one-time variable gave it. Windows has none.
-        let mut argv: Vec<String> = match moved {
-            Some(_) if cfg!(windows) => return None,
-            Some(dir) => vec!["env".into(), format!("CLAUDE_CONFIG_DIR={dir}")],
-            None => Vec::new(),
+        let mut argv: Vec<String> = match moved.as_str() {
+            "" => Vec::new(),
+            _ if cfg!(windows) => return None,
+            dir => vec!["env".into(), format!("CLAUDE_CONFIG_DIR={dir}")],
         };
         argv.push("claude".into());
         argv.extend(kept(&process.argv[at + 1..])?);
@@ -331,444 +344,283 @@ fn conversation(process: &Process, home: &Path) -> Option<Option<Command>> {
             argv.extend(["--resume".into(), session.id.clone()]);
         }
         let cwd = Some(session.cwd.clone()).filter(|d| Path::new(d).is_absolute())?;
-        (argv.len() <= MOST_ARGS && argv.iter().chain([&cwd]).all(|a| !a.chars().any(char::is_control))).then_some((argv, cwd))
+        let fits = argv.len() <= MOST_ARGS && argv.iter().map(String::len).sum::<usize>() <= LONGEST;
+        (fits && argv.iter().chain([&cwd]).all(|a| !a.chars().any(char::is_control)))
+            .then(|| Return { command: (argv, cwd), conversation: session.started.then(|| session.id.clone()) })
     };
-    Some(command())
+    Some(back())
 }
 
-fn is_token(token: &str) -> bool {
-    (22..=64).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-fn frame(pid: u32, command: Option<&Command>, token: &str, now: u64) -> Option<Vec<u8>> {
-    let encode = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
-    let command = match command {
-        Some((argv, cwd)) => format!("argv={}:cwd={}", argv.iter().map(|a| encode(a)).collect::<Vec<_>>().join(","), encode(cwd)),
-        None => "clear=1".into(),
-    };
-    let body = format!("pid={pid}:time={now}:{command}");
-    let mac = Sha256::new().chain_update(&body).chain_update(":").chain_update(token).finalize();
-    let frame = format!("\x1b]7577;{body}:mac={mac:x}\x1b\\").into_bytes();
-    (frame.len() <= LONGEST).then_some(frame)
-}
-
-/// Tells the core about a terminal, whole: which agent to start again, and that no other is.
-/// The core would choose among several by its own rules (one that started another goes first).
-/// Nothing is sent while that is what it was told less than a minute ago.
-fn tell(address: &str, t: &mut Terminal, now: &dyn Fn() -> u64, system: &dyn System) {
-    let agents: Vec<_> = t.agents.iter().map(|(pid, (started, _))| (*pid, *started)).collect();
-    let at = now();
-    if t.said.as_ref().is_some_and(|(a, front, before)| *a == agents && *front == t.front && at < before + AGAIN) || t.agents.is_empty() {
-        return;
+/// The Claude in front of this terminal. None: it can't tell now. Some(None): none is.
+fn agent(pane: &Pane, listed: &(u32, Vec<String>), system: &dyn System) -> Option<Option<Agent>> {
+    if claude(&listed.1).is_none() && !starts_another(&listed.1) {
+        return Some(None);
     }
-    let others = t.agents.iter().filter(|(pid, _)| t.front.as_ref().is_none_or(|((front, _), _)| front != *pid));
-    let clears = others.map(|(pid, (_, token))| frame(*pid, None, token, at));
-    let report = t.front.iter().map(|((pid, _), command)| frame(*pid, Some(command), &t.agents[pid].1, at));
-    // In one write: the core never has a part of it for long.
-    let Some(frames) = clears.chain(report).collect::<Option<Vec<_>>>() else { return };
-    t.said = match system.write(t.root.0, t.root.1, t.device, &frames.concat()) {
-        Ok(()) => Some((agents, t.front.clone(), at)),
-        // A busy one is told on the next pass.
-        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
-        Err(e) => {
-            tracing::warn!("{address}: cannot tell the core how to bring its agent back: {e}");
-            None
-        }
-    };
+    // The core's list has every argument; what it lists in front can lack empty ones.
+    let here = system.processes(&pane.address)?;
+    let pid = front(listed.0, &here);
+    let process = here.into_iter().find(|p| p.pid == pid)?;
+    if claude(&process.argv).is_none() {
+        return Some(None);
+    }
+    let moved = system.variable(pid, "CLAUDE_CONFIG_DIR")?;
+    Some(Some(Agent { listed: listed.clone(), process, moved }))
 }
 
 /// Tells the core how to bring back the Claude in front in each pane; with `on` false
 /// (`restore_agents`), that none comes back in the terminals it was told about. Off the UI
-/// thread. `now`, in seconds, is asked for each terminal: the core takes no report older
-/// than a minute.
-pub fn tend(panes: &[Pane], on: bool, home: &Path, now: &dyn Fn() -> u64, system: &dyn System, told: &mut Told) {
-    let over = |t: &mut Terminal| t.agents.retain(|pid, (started, _)| !system.gone(*pid, *started));
-    if !on {
-        for (address, t) in &mut told.0 {
-            over(t);
-            t.front = None;
-            tell(address, t, now, system);
+/// thread. `generation` counts the cores the app was connected to.
+pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn System, told: &mut Told) {
+    if told.generation != generation {
+        told.generation = generation;
+        told.agents.clear();
+        told.words.values_mut().for_each(|word| word.old = true);
+    }
+    let here: HashSet<&str> = panes.iter().map(|p| p.address.as_str()).collect();
+    told.agents.retain(|address, _| here.contains(address.as_str()));
+    told.words.retain(|address, _| here.contains(address.as_str()));
+    let mut backs: Vec<Wish> = Vec::new();
+    for pane in panes {
+        let Some(listed) = &pane.front else { continue };
+        if reports_itself(&listed.1) {
+            // What it reports counts now, and isn't the app's to take back.
+            told.words.remove(&pane.address);
+            continue;
         }
-    }
-    for pane in panes.iter().filter(|_| on) {
-        // What isn't certain waits for the next pass: a guess could bring the wrong one back.
-        let Some(root) = system.process(pane.root) else { continue };
-        let Some(here) = system.on(root.device) else { continue };
-        let t = told.0.entry(pane.address.clone()).or_insert_with(|| Terminal { root: (root.pid, root.started), device: root.device, agents: BTreeMap::new(), front: None, said: None });
-        if t.root != (root.pid, root.started) || t.device != root.device {
-            *t = Terminal { root: (root.pid, root.started), device: root.device, agents: BTreeMap::new(), front: None, said: None };
+        if !on {
+            continue;
         }
-        over(t);
-        for p in &here {
-            if claude(&p.argv).is_some() && let Some(token) = p.env.get(TOKEN).filter(|t| is_token(t)) {
-                t.agents.insert(p.pid, (p.started, token.clone()));
-            }
-        }
-        let Some(front) = system.process(front(pane.front, &here)) else { continue };
-        t.front = match conversation(&front, home) {
-            Some(command) => command.map(|c| ((front.pid, front.started), c)),
-            // Its files can't be read just now: it still has what it had.
-            None => t.front.take().filter(|((pid, _), _)| *pid == front.pid),
-        }
-        // Either way only for one listed on this terminal now (not in a tmux or ssh inside)
-        // with a token, and that fits. What it was once only takes a command back.
-        .filter(|((pid, started), c)| {
-            let token = here.iter().find(|p| (p.pid, p.started) == (*pid, *started) && claude(&p.argv).is_some()).and_then(|p| p.env.get(TOKEN)).filter(|t| is_token(t));
-            token.is_some_and(|t| frame(*pid, Some(c), t, now()).is_some())
-        });
-        tell(&pane.address, t, now, system);
-    }
-    for t in told.0.values_mut() { over(t) }
-    told.0.retain(|_, t| !t.agents.is_empty());
-}
-
-pub struct Here;
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-impl System for Here {
-    fn process(&self, pid: u32) -> Option<Process> {
-        unix::process(pid)
-    }
-    fn gone(&self, pid: u32, started: SystemTime) -> bool {
-        unix::stat(pid).map_or_else(|why| why == unix::Missing::Over, |s| s.started != started)
-    }
-    fn on(&self, device: (u32, u32)) -> Option<Vec<Process>> {
-        unix::on(device)
-    }
-    fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
-        unix::write(pid, started, device, bytes)
-    }
-}
-
-/// In WSL the terminals' processes are the guest's: their ids mean nothing here.
-#[cfg(windows)]
-impl System for Here {
-    fn process(&self, pid: u32) -> Option<Process> {
-        crate::wsl::active().is_none().then(|| windows::process(pid))?
-    }
-    fn gone(&self, pid: u32, started: SystemTime) -> bool {
-        windows::gone(pid, started)
-    }
-    fn on(&self, device: (u32, u32)) -> Option<Vec<Process>> {
-        windows::on(device)
-    }
-    fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
-        windows::write(pid, started, device, bytes)
-    }
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-mod unix {
-    use super::Process;
-    use std::collections::HashMap;
-    use std::io::{Error, ErrorKind, Write};
-    use std::os::fd::AsRawFd;
-    use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
-    use std::path::PathBuf;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-    /// Why a process can't be looked up. One that ended but isn't collected yet is over.
-    #[derive(PartialEq)]
-    pub enum Missing {
-        Over,
-        /// Another person's (sudo), which macOS hides: no agent of ours.
-        Hidden,
-        Unknown,
-    }
-
-    pub struct Stat {
-        parent: u32,
-        device: (u32, u32),
-        pub started: SystemTime,
-        ours: bool,
-    }
-
-    fn pairs<'a>(strings: impl Iterator<Item = &'a [u8]>) -> HashMap<String, String> {
-        strings.filter_map(|s| std::str::from_utf8(s).ok()?.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
-    }
-
-    fn missing(e: Error) -> Missing {
-        match e.raw_os_error() {
-            Some(libc::ESRCH | libc::ENOENT) => Missing::Over,
-            Some(libc::EPERM | libc::EACCES) => Missing::Hidden,
-            _ => Missing::Unknown,
-        }
-    }
-
-    pub fn process(pid: u32) -> Option<Process> {
-        let before = stat(pid).ok()?;
-        let (argv, env) = match words(pid) {
-            Some(words) => words,
-            None if !before.ours => Default::default(),
-            None => return None,
-        };
-        // The id can go to another process between the reads.
-        let after = stat(pid).ok()?;
-        (after.started == before.started).then_some(Process { pid, parent: after.parent, device: after.device, started: after.started, argv, env })
-    }
-
-    /// None if one that is still there can't be read.
-    fn all(pids: impl Iterator<Item = u32>) -> Option<Vec<Process>> {
-        pids.filter_map(|pid| match process(pid) {
-            None if matches!(stat(pid), Err(Missing::Over | Missing::Hidden)) => None,
-            process => Some(process),
-        }).collect()
-    }
-
-    #[cfg(target_os = "linux")]
-    fn words(pid: u32) -> Option<(Vec<String>, HashMap<String, String>)> {
-        let command = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-        let argv = command.strip_suffix(b"\0")?.split(|b| *b == 0).map(|a| String::from_utf8(a.into()).ok()).collect::<Option<_>>()?;
-        Some((argv, pairs(std::fs::read(format!("/proc/{pid}/environ")).ok()?.split(|b| *b == 0))))
-    }
-
-    #[cfg(target_os = "macos")]
-    fn words(pid: u32) -> Option<(Vec<String>, HashMap<String, String>)> {
-        let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, i32::try_from(pid).ok()?];
-        let mut size = 0usize;
-        let mut read = |buffer: *mut libc::c_void, size: &mut usize| unsafe {
-            libc::sysctl(name.as_mut_ptr(), name.len() as u32, buffer, size, std::ptr::null_mut(), 0) == 0
-        };
-        if !read(std::ptr::null_mut(), &mut size) {
-            return None;
-        }
-        let mut bytes = vec![0u8; size];
-        if !read(bytes.as_mut_ptr().cast(), &mut size) {
-            return None;
-        }
-        bytes.truncate(size);
-        procargs(&bytes)
-    }
-
-    /// `argc`, the program's path, zeros, then `argc` arguments and the environment.
-    #[cfg(target_os = "macos")]
-    pub fn procargs(bytes: &[u8]) -> Option<(Vec<String>, HashMap<String, String>)> {
-        let (argc, rest) = bytes.split_first_chunk::<4>()?;
-        let argc = usize::try_from(i32::from_ne_bytes(*argc)).ok()?;
-        let path = rest.iter().position(|b| *b == 0)?;
-        let start = path + rest[path..].iter().position(|b| *b != 0)?;
-        let mut strings = rest[start..].split(|b| *b == 0);
-        let argv: Vec<String> = strings.by_ref().take(argc).map(|a| String::from_utf8(a.into()).ok()).collect::<Option<_>>()?;
-        (argv.len() == argc).then(|| (argv, pairs(strings.take_while(|s| !s.is_empty()))))
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn stat(pid: u32) -> Result<Stat, Missing> {
-        static BOOT: std::sync::LazyLock<Option<u64>> = std::sync::LazyLock::new(|| {
-            std::fs::read_to_string("/proc/stat").ok()?.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok()
-        });
-        let text = std::fs::read(format!("/proc/{pid}/stat")).map_err(missing)?;
-        let ours = std::fs::metadata(format!("/proc/{pid}")).map_err(missing)?.uid() == unsafe { libc::geteuid() };
-        let stat = String::from_utf8_lossy(&text);
-        // The name, in parentheses, can hold anything. After it: state, parent, group,
-        // session, tty, and fifteen fields on, the start in ticks since boot.
-        let fields: Vec<&str> = stat[stat.rfind(')').ok_or(Missing::Unknown)? + 1..].split_ascii_whitespace().collect();
-        if matches!(fields.first(), Some(&("Z" | "X"))) {
-            return Err(Missing::Over);
-        }
-        let number = |i: usize| fields.get(i).and_then(|f| f.parse::<i64>().ok()).ok_or(Missing::Unknown);
-        let tty = number(4)? as u32;
-        let hertz = i64::from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).max(1);
-        let started = UNIX_EPOCH + Duration::from_secs(BOOT.ok_or(Missing::Unknown)?) + Duration::from_millis((number(19)? * 1000 / hertz) as u64);
-        Ok(Stat { parent: number(1)? as u32, device: ((tty >> 8) & 0xfff, (tty & 0xff) | ((tty >> 12) & 0xfff00)), started, ours })
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn stat(pid: u32) -> Result<Stat, Missing> {
-        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-        // The kernel writes a fixed-size record; reject failed or partial reads.
-        if unsafe { libc::proc_pidinfo(i32::try_from(pid).map_err(|_| Missing::Over)?, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) } != size {
-            return Err(missing(Error::last_os_error()));
-        }
-        let info = unsafe { info.assume_init() };
-        let started = UNIX_EPOCH + Duration::from_secs(info.pbi_start_tvsec) + Duration::from_micros(info.pbi_start_tvusec);
-        if info.pbi_status == libc::SZOMB {
-            return Err(Missing::Over);
-        }
-        Ok(Stat { parent: info.pbi_ppid, device: split(info.e_tdev as i32), started, ours: info.pbi_uid == unsafe { libc::geteuid() } })
-    }
-
-    #[cfg(target_os = "macos")]
-    fn split(device: i32) -> (u32, u32) {
-        (((device >> 24) & 0xff) as u32, (device & 0xff_ffff) as u32)
-    }
-
-    #[cfg(target_os = "linux")]
-    pub fn on(device: (u32, u32)) -> Option<Vec<Process>> {
-        let mut pids = Vec::new();
-        for entry in std::fs::read_dir("/proc").ok()? {
-            let Some(pid) = entry.ok()?.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
-            match stat(pid) {
-                Ok(s) if s.device == device => pids.push(pid),
-                Ok(_) | Err(Missing::Over | Missing::Hidden) => {}
-                Err(Missing::Unknown) => return None,
-            }
-        }
-        all(pids.into_iter())
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn on((major, minor): (u32, u32)) -> Option<Vec<Process>> {
-        const PROC_TTY_ONLY: u32 = 3;
-        let mut pids = vec![0i32; 256];
-        loop {
-            let size = size_of_val(pids.as_slice());
-            let read = usize::try_from(unsafe { libc::proc_listpids(PROC_TTY_ONLY, (major << 24) | minor, pids.as_mut_ptr().cast(), size as i32) }).ok().filter(|n| *n > 0)?;
-            // A full list can be a cut one.
-            if read < size {
-                pids.truncate(read / size_of::<i32>());
-                return all(pids.into_iter().filter_map(|pid| u32::try_from(pid).ok()).filter(|pid| *pid > 0));
-            }
-            pids.resize(pids.len() * 2, 0);
-        }
-    }
-
-    fn device(meta: &std::fs::Metadata) -> Option<(u32, u32)> {
-        #[cfg(target_os = "macos")]
-        let own = split(meta.rdev() as i32);
-        #[cfg(target_os = "linux")]
-        let own = (libc::major(meta.rdev()), libc::minor(meta.rdev()));
-        meta.file_type().is_char_device().then_some(own)
-    }
-
-    fn path(wanted: (u32, u32)) -> Option<PathBuf> {
-        let (dir, prefix) = if cfg!(target_os = "macos") { ("/dev", "ttys") } else { ("/dev/pts", "") };
-        std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(prefix))).map(|e| e.path())
-            .find(|path| std::fs::metadata(path).is_ok_and(|m| device(&m) == Some(wanted)))
-    }
-
-    /// Starts only on a terminal with nothing waiting, so a report nearly always goes in
-    /// whole. One cut short all the same is ended with CAN, however long that has to wait,
-    /// so it can't swallow the agent's own output.
-    pub fn write(pid: u32, started: SystemTime, wanted: (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
-        let still = || stat(pid).is_ok_and(|s| s.device == wanted && s.started == started);
-        // Asked first: opening another program's terminal can block while that one is closing.
-        if !still() {
-            return Err(ErrorKind::PermissionDenied.into());
-        }
-        let path = path(wanted).ok_or(ErrorKind::NotFound)?;
-        let mut file = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK).open(path)?;
-        let meta = file.metadata()?;
-        // And after opening: while the process is on this device, no other terminal can get it.
-        if !still() || device(&meta) != Some(wanted) || meta.uid() != unsafe { libc::geteuid() } {
-            return Err(ErrorKind::PermissionDenied.into());
-        }
-        let mut waiting: libc::c_int = 0;
-        if unsafe { libc::ioctl(file.as_raw_fd(), libc::TIOCOUTQ as _, &mut waiting) } == 0 && waiting > 0 {
-            return Err(ErrorKind::WouldBlock.into());
-        }
-        let (mut rest, end) = (bytes, Instant::now() + Duration::from_secs(1));
-        while !rest.is_empty() {
-            let error = match file.write(rest) {
-                Ok(0) => Error::from(ErrorKind::WriteZero),
-                Ok(n) => { rest = &rest[n..]; continue }
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(e) if e.kind() == ErrorKind::WouldBlock && Instant::now() < end => { std::thread::sleep(Duration::from_millis(10)); continue }
-                Err(e) => e,
+        // One behind another program may change without the core listing it.
+        if !told.agents.get(&pane.address).is_some_and(|a| a.listed == *listed && claude(&listed.1).is_some()) {
+            // What isn't certain waits for the next pass: a guess could bring the wrong one back.
+            let Some(found) = agent(pane, listed, system) else { continue };
+            told.agents.remove(&pane.address);
+            let Some(found) = found else {
+                if let Some(word) = told.words.get_mut(&pane.address) { word.old = true; }
+                continue;
             };
-            if rest.len() < bytes.len() {
-                std::thread::spawn(move || {
-                    // Waits for room, or for the terminal to close.
-                    unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFL, libc::O_WRONLY) };
-                    let _ = file.write_all(b"\x18");
-                });
-            }
-            return Err(error);
+            told.agents.insert(pane.address.clone(), found);
         }
-        Ok(())
+        let agent = &told.agents[&pane.address];
+        let who = (agent.process.pid, agent.process.started_ms);
+        // Its files can't be read just now: it still has what it had.
+        let back = back(agent, home).unwrap_or_else(|| told.words.get(&pane.address).filter(|w| w.who == who).and_then(|w| w.back.clone()));
+        backs.push((pane.address.clone(), who, back));
     }
+    let front: HashSet<String> = backs.iter().map(|(address, ..)| address.clone()).collect();
+    if on {
+        one_of_each(&mut backs, system, told);
+    } else {
+        backs.extend(told.words.iter().map(|(address, word)| (address.clone(), word.who, None)));
+    }
+    backs.retain(|(address, who, back)| told.words.get(address).is_none_or(|w| w.old && front.contains(address) || w.who != *who || w.back != *back));
+    // What is taken back goes first, so no conversation is ever kept for two terminals.
+    backs.sort_by_key(|(.., back)| back.is_some());
+    let mut held = HashSet::new();
+    for (address, who, back) in backs {
+        if conversation(&back).is_some_and(|c| held.contains(c)) {
+            continue;
+        }
+        let command = back.as_ref().map(|b| &b.command);
+        let done = match system.resume(&address, who.0, command) {
+            // One it can't keep must not leave an earlier one to come instead.
+            Err(e) if error_kind(&e) == Some("invalid_params") && command.is_some() => system.resume(&address, who.0, None),
+            done => done,
+        };
+        match done {
+            Ok(()) => drop(told.words.insert(address, Word { who, back, old: false })),
+            Err(e) if matches!(error_kind(&e), Some("finished" | "not_found")) => drop(told.words.remove(&address)),
+            // The next pass tries again.
+            Err(e) => {
+                tracing::warn!("{address}: cannot tell the core how to bring its agent back: {e:#}");
+                if let Some(word) = told.words.get_mut(&address) {
+                    word.old = true;
+                    held.extend(conversation(&word.back).map(str::to_owned));
+                }
+            }
+        }
+    }
+}
+
+/// Leaves every conversation to one terminal, the one it was opened in last: two that come back
+/// in it would write over each other. Also one put aside with Ctrl+Z counts.
+fn one_of_each(backs: &mut Vec<Wish>, system: &dyn System, told: &mut Told) {
+    let wanted: HashSet<&str> = backs.iter().filter_map(|(.., back)| conversation(back)).collect();
+    let aside: Vec<_> = told.words.iter()
+        .filter(|(address, word)| !backs.iter().any(|(a, ..)| a == *address) && conversation(&word.back).is_some_and(|c| wanted.contains(c)))
+        .map(|(address, word)| (address.clone(), word.who, word.back.clone())).collect();
+    for (address, who, back) in aside {
+        // It may be over since: then the core has forgotten it, and nothing is in the way.
+        if system.processes(&address).is_some_and(|here| !here.iter().any(|p| (p.pid, p.started_ms) == who)) {
+            told.words.remove(&address);
+        } else {
+            backs.push((address, who, back));
+        }
+    }
+    let mut last: HashMap<String, (u64, String)> = HashMap::new();
+    for (address, (_, started), back) in backs.iter() {
+        let Some(conversation) = conversation(back) else { continue };
+        let last = last.entry(conversation.to_owned()).or_default();
+        *last = std::mem::take(last).max((*started, address.clone()));
+    }
+    for (address, _, back) in backs {
+        if conversation(back).is_some_and(|c| last[c].1 != *address) { *back = None; }
+    }
+}
+
+/// The core, and this computer.
+pub struct Here(Arc<Core>);
+
+impl Here {
+    /// None where nothing can come back: this core keeps no commands (as administrator), or
+    /// its programs run in WSL, where neither their files nor their variables can be read here.
+    pub fn new(core: &Arc<Core>) -> Option<Here> {
+        (core.hello["resume_commands"] != false && crate::wsl::active().is_none()).then(|| Here(core.clone()))
+    }
+}
+
+/// The core's answer to `terminal.processes`.
+fn processes(answer: &Value) -> Vec<Process> {
+    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
+    let words = |v: &Value| v.as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
+    answer["processes"].as_array().into_iter().flatten().filter_map(|p| {
+        Some(Process { pid: number(&p["pid"])?, parent: number(&p["parent"])?, started_ms: p["started_ms"].as_u64()?, argv: words(&p["argv"]) })
+    }).collect()
+}
+
+impl System for Here {
+    fn processes(&self, terminal: &str) -> Option<Vec<Process>> {
+        Some(processes(&self.0.call("terminal.processes", json!({"terminal": terminal})).ok()?))
+    }
+    fn variable(&self, pid: u32, name: &str) -> Option<String> {
+        Some(environment(pid)?.remove(name).unwrap_or_default())
+    }
+    fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
+        let params = match command {
+            Some((argv, cwd)) => json!({"terminal": terminal, "argv": argv, "cwd": cwd, "how": "shell", "pid": pid}),
+            None => json!({"terminal": terminal, "argv": null}),
+        };
+        self.0.call("terminal.resume", params).map(drop)
+    }
+}
+
+#[cfg(unix)]
+fn pairs<'a>(strings: impl Iterator<Item = &'a [u8]>) -> HashMap<String, String> {
+    strings.filter_map(|s| std::str::from_utf8(s).ok()?.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect()
+}
+
+/// The variables a process was started with: never print them. None: they can't be read.
+#[cfg(target_os = "linux")]
+fn environment(pid: u32) -> Option<HashMap<String, String>> {
+    Some(pairs(std::fs::read(format!("/proc/{pid}/environ")).ok()?.split(|b| *b == 0)))
+}
+
+#[cfg(target_os = "macos")]
+fn environment(pid: u32) -> Option<HashMap<String, String>> {
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, i32::try_from(pid).ok()?];
+    let mut size = 0usize;
+    let mut read = |buffer: *mut libc::c_void, size: &mut usize| unsafe {
+        libc::sysctl(name.as_mut_ptr(), name.len() as u32, buffer, size, std::ptr::null_mut(), 0) == 0
+    };
+    if !read(std::ptr::null_mut(), &mut size) {
+        return None;
+    }
+    let mut bytes = vec![0u8; size];
+    if !read(bytes.as_mut_ptr().cast(), &mut size) {
+        return None;
+    }
+    bytes.truncate(size);
+    procargs(&bytes)
+}
+
+/// `argc`, the program's path, zeros, then `argc` arguments and the environment.
+#[cfg(target_os = "macos")]
+fn procargs(bytes: &[u8]) -> Option<HashMap<String, String>> {
+    let (argc, rest) = bytes.split_first_chunk::<4>()?;
+    let argc = usize::try_from(i32::from_ne_bytes(*argc)).ok()?;
+    let path = rest.iter().position(|b| *b == 0)?;
+    let start = path + rest[path..].iter().position(|b| *b != 0)?;
+    Some(pairs(rest[start..].split(|b| *b == 0).skip(argc).take_while(|s| !s.is_empty())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use crate::apc::RpcError;
     use std::cell::{Cell, RefCell};
-    use std::time::UNIX_EPOCH;
+    use std::collections::BTreeMap;
 
     const ID: &str = "98eb3f24-ff28-46d9-b8ef-923a94959ad1";
     const OTHER: &str = "0baf6529-a466-4813-ad07-5edfed0205d8";
-    const TOKEN_VALUE: &str = "dummy-token-replace-me";
-    const TTY: (u32, u32) = (16, 5);
     /// Folders the agent works in.
     const WORK: &str = if cfg!(windows) { r"C:\work" } else { "/work" };
     const MOVED: &str = if cfg!(windows) { r"C:\moved" } else { "/moved" };
-    const NOW: u64 = 1_795_543_200;
 
-    /// A computer with one terminal, and the core behind it as apollo-core 0.1.23 keeps its
-    /// records. The shell is 10, the program in front mostly 20.
+    /// A core with the terminals t1 (mostly) and t2. The shell is 10, the program in front mostly 20.
     #[derive(Default)]
     struct Fake {
-        processes: BTreeMap<u32, Process>,
-        /// Can't be looked up now, though it runs.
+        /// With what CLAUDE_CONFIG_DIR is there.
+        processes: BTreeMap<u32, (Process, String)>,
+        second: Vec<u32>,
+        /// Its variables can't be read now.
         hidden: Vec<u32>,
-        /// The process list can't be read.
+        /// The core lists no processes now.
         blind: bool,
-        full: bool,
-        /// The agent's output garbles what is written: it goes out and never arrives.
-        garbled: bool,
-        clock: Cell<u64>,
-        writes: Cell<usize>,
-        /// By process: the order it came in, what to start, and the time it was sent.
-        core: RefCell<HashMap<u32, (usize, Option<Command>, u64)>>,
+        /// The core takes no command now.
+        busy: bool,
+        asked: Cell<usize>,
+        /// Every command it was given, or that there is none.
+        said: RefCell<Vec<(String, u32, Option<Command>)>>,
     }
 
     impl System for Fake {
-        fn process(&self, pid: u32) -> Option<Process> { self.processes.get(&pid).filter(|_| !self.hidden.contains(&pid)).cloned() }
-        fn gone(&self, pid: u32, started: SystemTime) -> bool { self.processes.get(&pid).is_none_or(|p| p.started != started) }
-        fn on(&self, device: (u32, u32)) -> Option<Vec<Process>> {
-            if self.blind { return None; }
-            self.processes.values().filter(|p| p.device == device).map(|p| self.process(p.pid)).collect()
+        fn processes(&self, terminal: &str) -> Option<Vec<Process>> {
+            self.asked.set(self.asked.get() + 1);
+            (!self.blind).then(|| self.on(terminal).cloned().collect())
         }
-        fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()> {
-            assert_eq!((pid, device), (10, TTY));
-            assert_eq!(self.processes[&pid].started, started);
-            if self.full { return Err(std::io::ErrorKind::WouldBlock.into()); }
-            self.writes.set(self.writes.get() + 1);
-            if self.garbled { return Ok(()); }
-            let text = String::from_utf8(bytes.into()).unwrap();
-            for frame in text.split_inclusive("\x1b\\") {
-                assert!(frame.len() <= LONGEST);
-                let body = frame.strip_prefix("\x1b]7577;").unwrap().strip_suffix("\x1b\\").unwrap();
-                let (body, mac) = body.rsplit_once(":mac=").unwrap();
-                assert_eq!(mac, format!("{:x}", Sha256::digest(format!("{body}:{TOKEN_VALUE}"))));
-                let field = |key: &str| body.split(':').find_map(|p| p.strip_prefix(key)).map(str::to_owned);
-                let decode = |s: &str| String::from_utf8(base64::engine::general_purpose::STANDARD.decode(s).unwrap()).unwrap();
-                let command = field("argv=").map(|argv| (argv.split(',').map(decode).collect(), decode(&field("cwd=").unwrap())));
-                assert_eq!(command.is_none(), body.ends_with(":clear=1"));
-                let time: u64 = field("time=").unwrap().parse().unwrap();
-                assert!(self.clock.get().abs_diff(time) <= 60, "the core takes no older report");
-                let mut core = self.core.borrow_mut();
-                let order = core.len() + self.writes.get() * 100;
-                core.insert(field("pid=").unwrap().parse().unwrap(), (order, command, time));
-            }
+        fn variable(&self, pid: u32, name: &str) -> Option<String> {
+            assert_eq!(name, "CLAUDE_CONFIG_DIR");
+            (!self.hidden.contains(&pid)).then(|| self.processes[&pid].1.clone())
+        }
+        fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
+            let fail = |kind: &str| Err(RpcError(json!({"message": "no", "data": {"kind": kind}})).into());
+            if self.busy { return fail("unavailable"); }
+            let ours = |(argv, _): &Command| argv.iter().map(String::len).sum::<usize>() <= LONGEST && argv.len() <= MOST_ARGS && argv[0] != "refused";
+            if command.is_some_and(|c| !ours(c) || !self.on(terminal).any(|p| p.pid == pid)) { return fail("invalid_params"); }
+            self.said.borrow_mut().push((terminal.into(), pid, command.cloned()));
             Ok(())
         }
     }
 
     fn process(pid: u32, parent: u32, argv: &[&str]) -> Process {
-        Process { pid, parent, device: TTY, started: UNIX_EPOCH + Duration::from_secs(1000), argv: argv.iter().map(|a| a.to_string()).collect(), env: HashMap::from([(TOKEN.into(), TOKEN_VALUE.into())]) }
+        Process { pid, parent, started_ms: 1_000_000, argv: argv.iter().map(|a| a.to_string()).collect() }
     }
 
     fn running(argv: &[&str]) -> Fake {
-        Fake { clock: Cell::new(NOW), ..Fake::default() }.with(process(10, 1, &["-zsh"])).with(process(20, 10, argv))
+        Fake::default().with(process(10, 1, &["-zsh"])).with(process(20, 10, argv))
+    }
+
+    fn at(address: &str, pid: u32, argv: &[&str]) -> Pane {
+        Pane { address: address.into(), front: Some((pid, argv.iter().map(|a| a.to_string()).collect())) }
     }
 
     impl Fake {
-        fn with(mut self, process: Process) -> Self { self.processes.insert(process.pid, process); self }
-        fn set(mut self, change: impl FnOnce(&mut Process)) -> Self { change(self.processes.get_mut(&20).unwrap()); self }
-        fn pass(&self, home: &Path, on: bool, front: u32, told: &mut Told) {
-            tend(&[Pane { address: "t1".into(), root: 10, front }], on, home, &|| self.clock.get(), self, told);
+        fn with(mut self, process: Process) -> Self { self.processes.insert(process.pid, (process, String::new())); self }
+        fn set(mut self, change: impl FnOnce(&mut Process)) -> Self { change(&mut self.processes.get_mut(&20).unwrap().0); self }
+        fn on(&self, terminal: &str) -> impl Iterator<Item = &Process> {
+            self.processes.values().map(|(p, _)| p).filter(move |p| self.second.contains(&p.pid) == (terminal == "t2"))
         }
-        /// The core's choice if the terminal were lost now: of the processes that run and have
-        /// a command, one that no other of them started, and of those the last reported.
-        fn back(&self) -> Option<Command> {
-            let core = self.core.borrow();
-            let has = |pid: u32| self.processes.contains_key(&pid) && core.get(&pid).is_some_and(|(_, c, _)| c.is_some());
-            let started = |mut pid: u32| { while let Some(p) = self.processes.get(&pid) { pid = p.parent; if has(pid) { return true; } } false };
-            core.iter().filter(|(pid, _)| has(**pid) && !started(**pid)).max_by_key(|(_, (order, ..))| *order).and_then(|(_, (_, c, _))| c.clone())
+        fn pane(&self, address: &str, pid: u32) -> Pane { Pane { address: address.into(), front: Some((pid, self.processes[&pid].0.argv.clone())) } }
+        fn tend(&self, home: &Path, on: bool, panes: &[Pane], told: &mut Told) { tend(panes, on, home, 1, self, told); }
+        fn pass(&self, home: &Path, on: bool, front: u32, told: &mut Told) { self.tend(home, on, &[self.pane("t1", front)], told); }
+        /// What starts if the terminal is lost now: the last word, while its process runs.
+        fn back_in(&self, terminal: &str) -> Option<Command> {
+            let said = self.said.borrow();
+            let (_, pid, command) = said.iter().rfind(|(t, ..)| t == terminal)?;
+            command.clone().filter(|_| self.processes.contains_key(pid))
         }
+        fn back(&self) -> Option<Command> { self.back_in("t1") }
+        fn told(&self) -> usize { self.said.borrow().len() }
         fn once(&self, home: &Path) -> Option<Command> {
             self.pass(home, true, 20, &mut Told::default());
             self.back()
@@ -811,15 +663,8 @@ mod tests {
         std::fs::write(dir.join(format!("projects/-work/{id}.jsonl")), if message { format!("{META}{{\"type\":\"user\"}}\n") } else { META.into() }).unwrap();
     }
 
-    #[test]
-    fn the_frame_matches_the_protocols_published_vectors() {
-        let lazygit = (vec!["lazygit".into()], "/home/user/src/project".into());
-        for (command, expected) in [
-            (Some(&lazygit), "argv=bGF6eWdpdA==:cwd=L2hvbWUvdXNlci9zcmMvcHJvamVjdA==:mac=35cb909805c380336efd3689a125acc774a9dec8422a1d21492ebec06ca758e1"),
-            (None, "clear=1:mac=c30603369f98fef581a4098be889175b0c74f0641e49f8b25f4326cb38f97c93"),
-        ] {
-            assert_eq!(String::from_utf8(frame(74877, command, TOKEN_VALUE, NOW).unwrap()).unwrap(), format!("\x1b]7577;pid=74877:time={NOW}:{expected}\x1b\\"));
-        }
+    fn later() -> u64 {
+        crate::model::now_ms() + 60_000
     }
 
     #[test]
@@ -830,15 +675,12 @@ mod tests {
     }
 
     #[test]
-    fn a_change_is_told_and_an_unchanged_terminal_once_a_minute() {
+    fn only_a_change_is_told_and_processes_are_read_once() {
         let (home, mut told) = (two("change"), Told::default());
         let dir = home.join(".claude");
-        let mut system = running(&["claude"]);
-        for (later, writes) in [(0, 1), (3, 1), (AGAIN - 1, 1), (AGAIN, 2), (AGAIN + 3, 2)] {
-            system.clock.set(NOW + later);
-            system.pass(&home, true, 20, &mut told);
-            assert_eq!((system.writes.get(), system.back()), (writes, resume(ID)), "after {later} s");
-        }
+        let system = running(&["claude"]);
+        for _ in 0..3 { system.pass(&home, true, 20, &mut told); }
+        assert_eq!((system.told(), system.asked.get(), system.back()), (1, 1, resume(ID)));
         for (message, expected) in [(false, command(&["claude"])), (true, resume(OTHER))] {
             write_session(&dir, 20, OTHER, message);
             system.pass(&home, true, 20, &mut told);
@@ -846,11 +688,10 @@ mod tests {
         }
         std::fs::write(dir.join("sessions/20.json"), json!({"pid": 20, "sessionId": OTHER, "cwd": MOVED}).to_string()).unwrap();
         system.pass(&home, true, 20, &mut told);
-        assert_eq!(system.back().unwrap().1, MOVED);
-        system = system.set(|p| p.started += Duration::from_secs(5));
-        let writes = system.writes.get();
-        system.pass(&home, true, 20, &mut told);
-        assert_eq!(system.writes.get(), writes + 1, "another process with the same id");
+        assert_eq!((system.back().unwrap().1.as_str(), system.told(), system.asked.get()), (MOVED, 4, 1));
+        // Another core, or the same after a crash, is told again.
+        tend(&[system.pane("t1", 20)], true, &home, 2, &system, &mut told);
+        assert_eq!((system.told(), system.asked.get()), (5, 2));
     }
 
     #[test]
@@ -861,18 +702,31 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_reports_for_itself_is_left_alone_and_keeps_its_place() {
+    fn a_program_that_reports_for_itself_is_left_alone() {
         let home = two("itself");
         for argv in [&["copilot", "--yolo"][..], &["node", "/opt/homebrew/bin/copilot"], &["node", "/lib/@github/copilot/npm-loader.js"], &["pi"]] {
             let (system, mut told) = (running(&["claude"]).with(process(30, 10, argv)), Told::default());
-            let alone = running(argv);
-            alone.pass(&home, true, 20, &mut Told::default());
-            assert_eq!(alone.writes.get(), 0, "{argv:?} alone");
-            // A Claude put aside for it: it must not come back over it.
-            system.pass(&home, true, 20, &mut told);
-            system.core.borrow_mut().insert(30, (1000, command(&["its own"]), NOW));
             system.pass(&home, true, 30, &mut told);
-            assert_eq!((system.back(), system.core.borrow()[&20].1.is_none()), (command(&["its own"]), true), "{argv:?}");
+            system.pass(&home, false, 30, &mut told);
+            assert_eq!((system.told(), system.asked.get()), (0, 0), "{argv:?} alone");
+            // A Claude put aside for it: its report counts, and turning this off takes back nothing.
+            system.pass(&home, true, 20, &mut told);
+            for on in [true, false] { system.pass(&home, on, 30, &mut told); }
+            assert_eq!(system.told(), 1, "{argv:?}");
+            // Claude in front again has to be told again.
+            system.pass(&home, true, 20, &mut told);
+            assert_eq!((system.told(), system.back()), (2, resume(ID)), "{argv:?}");
+        }
+    }
+
+    #[test]
+    fn claude_in_front_again_is_told_again() {
+        let (home, mut told) = (two("again"), Told::default());
+        // An editor may report what to start again too.
+        let system = running(&["claude"]).with(process(30, 10, &["vim"]));
+        for (front, told_by_then) in [(20, 1), (10, 1), (30, 1), (20, 2), (20, 2)] {
+            system.pass(&home, true, front, &mut told);
+            assert_eq!(system.told(), told_by_then, "{front} in front");
         }
     }
 
@@ -880,13 +734,13 @@ mod tests {
     fn files_an_earlier_process_left_are_not_this_ones() {
         let home = home("stale");
         write_session(&home.join(".claude"), 20, ID, true);
-        assert_eq!(running(&["claude"]).set(|p| p.started = SystemTime::now() + Duration::from_secs(60)).once(&home), None);
+        assert_eq!(running(&["claude"]).set(|p| p.started_ms = later()).once(&home), None);
         let path = home.join(".claude/sessions/20.json");
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(1000)).unwrap();
-        let at = |started| { let mut p = process(1, 0, &[]); p.started = UNIX_EPOCH + started; written(&path, &p).unwrap().is_some() };
-        assert!(at(Duration::from_secs(1000)));
-        assert_eq!(at(Duration::from_millis(1000_500)), cfg!(target_os = "linux"), "only Linux rounds start times");
-        assert!(!at(Duration::from_secs(1002)));
+        let at = |started_ms| written(&path, &Process { started_ms, ..process(1, 0, &[]) }).unwrap().is_some();
+        assert!(at(1_000_000));
+        assert_eq!(at(1_000_500), cfg!(target_os = "linux"), "only Linux rounds start times");
+        assert!(!at(1_002_000));
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert_eq!(running(&["claude"]).once(&home), None, "a session is a file");
@@ -898,7 +752,11 @@ mod tests {
         let dir = home.join("alternate");
         for folder in ["sessions", "projects/-work"] { std::fs::create_dir_all(dir.join(folder)).unwrap(); }
         write_session(&dir, 20, ID, true);
-        let at = |dir: &str| running(&["claude"]).set(|p| { p.env.insert("CLAUDE_CONFIG_DIR".into(), dir.into()); }).once(&home);
+        let at = |dir: &str| {
+            let mut system = running(&["claude"]);
+            system.processes.get_mut(&20).unwrap().1 = dir.into();
+            system.once(&home)
+        };
         let variable = format!("CLAUDE_CONFIG_DIR={}", dir.display());
         let expected = command(&["env", &variable, "claude", "--resume", ID]);
         assert_eq!(at(dir.to_str().unwrap()), expected.filter(|_| !cfg!(windows)), "Windows has no `env`");
@@ -908,19 +766,35 @@ mod tests {
     #[test]
     fn what_cannot_come_back_as_it_was_does_not_come_back() {
         let home = two("strict");
-        let long = "x".repeat(6000);
+        let long = "x".repeat(LONGEST);
         let many: Vec<String> = (0..70).map(|n| format!("/{n}")).collect();
         let many: Vec<&str> = ["claude", "--add-dir"].into_iter().chain(many.iter().map(|s| s.as_str())).collect();
         for argv in [&["claude", "--new-option"][..], &["claude", "--new-option=x"], &["claude", "--print"], &["claude", "--model"], &["claude", "--append-system-prompt", "two\nlines"], &["claude", "--append-system-prompt", &long], &many] {
-            assert_eq!(running(argv).once(&home), None, "{:?}", &argv[..2]);
+            let system = running(argv);
+            assert_eq!(system.once(&home), None, "{:?}", &argv[..2]);
+            assert_eq!(system.told(), 1, "what the core may have is taken back");
         }
-        let mut told = Told::default();
-        let mut system = running(&["claude"]);
-        system.pass(&home, true, 20, &mut told);
-        assert_eq!(system.back(), resume(ID));
-        system = system.set(|p| p.argv.push("--new-option".into()));
-        system.pass(&home, true, 20, &mut told);
-        assert_eq!(system.back(), None, "and what the core had is taken back");
+    }
+
+    #[test]
+    fn a_command_the_core_refuses_leaves_no_earlier_one() {
+        struct Refuses(Fake);
+        impl System for Refuses {
+            fn processes(&self, terminal: &str) -> Option<Vec<Process>> { self.0.processes(terminal) }
+            fn variable(&self, pid: u32, name: &str) -> Option<String> { self.0.variable(pid, name) }
+            fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
+                let refused = (vec!["refused".into()], WORK.into());
+                self.0.resume(terminal, pid, command.map(|c| if c.0.iter().any(|a| a == OTHER) { &refused } else { c }))
+            }
+        }
+        let (home, mut told) = (two("refused"), Told::default());
+        let system = Refuses(running(&["claude"]));
+        for (id, expected) in [(ID, resume(ID)), (OTHER, None), (OTHER, None)] {
+            write_session(&home.join(".claude"), 20, id, true);
+            tend(&[system.0.pane("t1", 20)], true, &home, 1, &system, &mut told);
+            assert_eq!(system.0.back(), expected);
+        }
+        assert_eq!(system.0.told(), 2, "and it is not asked again and again");
     }
 
     #[test]
@@ -934,12 +808,8 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_without_a_token_or_a_real_session_does_not_come_back() {
+    fn an_agent_without_a_real_session_does_not_come_back() {
         let home = two("silent");
-        for (what, change) in [("no token", (|p| p.env.clear()) as fn(&mut Process)), ("a bad token", |p| { p.env.insert(TOKEN.into(), "short".into()); }), ("another terminal", |p| p.device = (16, 9))] {
-            let system = running(&["claude"]).set(change);
-            assert_eq!((system.once(&home), system.writes.get()), (None, 0), "{what}");
-        }
         for session in [json!({"pid": 20, "kind": "print", "sessionId": ID, "cwd": WORK}), json!({"pid": 20, "sessionId": "../../x", "cwd": WORK}), json!({"pid": 7, "sessionId": ID, "cwd": WORK}), json!({"pid": 20, "sessionId": ID, "cwd": "work"})] {
             std::fs::write(home.join(".claude/sessions/20.json"), session.to_string()).unwrap();
             assert_eq!(running(&["claude"]).once(&home), None, "{session}");
@@ -947,20 +817,45 @@ mod tests {
     }
 
     #[test]
-    fn only_the_apps_own_local_terminals_with_an_agent_in_front_count() {
-        let record = |argv: &[&str]| json!({"address": "t1", "state": "live", "keep": true, "pid": 10, "labels": {"apollo.space": "s"}, "foreground": {"pid": 20, "argv": argv}});
-        assert_eq!(pane(&record(&["claude"])), Some(Pane { address: "t1".into(), root: 10, front: 20 }));
-        for argv in [&["vim", "claude"][..], &["bash", "claude"], &["node", "server.js", "claude"], &["node", "/bin/copilot-relay"], &["zsh"]] {
-            assert_eq!(pane(&record(argv)), None, "{argv:?}");
-        }
-        assert!(pane(&record(&["node", "/lib/node_modules/@anthropic-ai/claude-code/cli.js"])).is_some());
-        for argv in [&[r"C:\Users\me\.local\bin\Claude.EXE"][..], &["node.exe", r"C:\npm\node_modules\@anthropic-ai\claude-code\cli.js"], &[r"C:\core\apollo-core.exe", "__resume", "x.json"], &[r"C:\WINDOWS\system32\cmd.exe", "/c", "claude.cmd"]] {
-            assert_eq!(pane(&record(argv)).is_some(), cfg!(windows), "{argv:?}");
-        }
-        for (path, value) in [("/address", json!("vps/t1")), ("/state", json!("finished")), ("/keep", json!(false)), ("/labels", json!({})), ("/foreground", Value::Null)] {
-            let mut other = record(&["claude"]);
+    fn only_the_apps_own_local_terminals_count() {
+        let record = |labels: Value| json!({"address": "t1", "state": "live", "keep": true, "pid": 10, "parent": null, "labels": labels, "foreground": {"pid": 20, "argv": ["claude"]}});
+        let ours = record(json!({"apollo.space": "s"}));
+        assert_eq!(pane(&ours, &HashMap::new()), Some(at("t1", 20, &["claude"])));
+        for (path, value) in [("/address", json!("vps/t1")), ("/state", json!("finished")), ("/keep", json!(false)), ("/labels", json!({}))] {
+            let mut other = ours.clone();
             *other.pointer_mut(path).unwrap() = value;
-            assert_eq!(pane(&other), None, "{path}");
+            assert_eq!(pane(&other, &HashMap::new()), None, "{path}");
+        }
+        // Lost, or not read yet: still one of the app's.
+        let mut lost = ours.clone();
+        lost["foreground"] = Value::Null;
+        assert_eq!(pane(&lost, &HashMap::new()), Some(Pane { address: "t1".into(), front: None }));
+        // Apollo TUI brings back its own, and what those started.
+        let theirs = record(json!({"apollo.space": "s", "tui.pane": "1"}));
+        assert_eq!(pane(&theirs, &HashMap::from([("t1".to_owned(), theirs.clone())])), None);
+        let mut helper = ours.clone();
+        helper["parent"] = "t2".into();
+        let live = |labels: Value| HashMap::from([
+            ("t1".to_owned(), helper.clone()),
+            ("t2".to_owned(), json!({"address": "t2", "labels": {}, "parent": "t3"})),
+            ("t3".to_owned(), json!({"address": "t3", "labels": labels, "parent": "t2"})),
+        ]);
+        assert_eq!(pane(&helper, &live(json!({"tui.space": "x"}))), None);
+        assert!(pane(&helper, &live(json!({"tuition": "x"}))).is_some());
+    }
+
+    #[test]
+    fn claude_is_told_from_programs_that_only_name_it() {
+        let words = |argv: &[&str]| argv.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        for argv in [&["vim", "claude"][..], &["bash", "claude"], &["node", "server.js", "claude"], &["node", "/bin/copilot-relay"], &["zsh"]] {
+            assert_eq!(claude(&words(argv)), None, "{argv:?}");
+        }
+        assert!(claude(&words(&["node", "/lib/node_modules/@anthropic-ai/claude-code/cli.js"])).is_some());
+        for argv in [&[r"C:\Users\me\.local\bin\Claude.EXE"][..], &["node.exe", r"C:\npm\node_modules\@anthropic-ai\claude-code\cli.js"]] {
+            assert_eq!(claude(&words(argv)).is_some(), cfg!(windows), "{argv:?}");
+        }
+        for argv in [&[r"C:\core\apollo-core.exe", "__resume", "x.json"][..], &[r"C:\WINDOWS\system32\cmd.exe", "/c", "claude.cmd"]] {
+            assert_eq!(starts_another(&words(argv)), cfg!(windows), "{argv:?}");
         }
     }
 
@@ -973,19 +868,17 @@ mod tests {
                 system.pass(&home, true, front, &mut told);
                 assert_eq!(system.back(), resume(expected), "{front} in front, 30 started by {parent}");
             }
-            assert_eq!(system.writes.get(), 4, "one write a change");
+            assert_eq!(system.told(), 4, "one word a change");
         }
     }
 
     #[test]
     fn one_that_cannot_come_back_leaves_no_other_to_come_instead() {
         let home = two("instead");
-        let changes: [(&str, fn(&mut Process)); 5] = [
-            ("an unknown option", |p| p.argv.push("--new-option".into())),
-            ("a relative folder", |p| { p.env.insert("CLAUDE_CONFIG_DIR".into(), "relative".into()); }),
-            ("no session", |p| p.started = SystemTime::now() + Duration::from_secs(60)),
-            ("no token", |p| p.env.clear()),
-            ("another terminal", |p| p.device = (16, 9)),
+        let changes: [(&str, fn(&mut (Process, String))); 3] = [
+            ("an unknown option", |p| p.0.argv.push("--new-option".into())),
+            ("a relative folder", |p| p.1 = "relative".into()),
+            ("no session", |p| p.0.started_ms = later()),
         ];
         for (what, change) in changes {
             // Beside the other, and the one that started it.
@@ -1004,12 +897,9 @@ mod tests {
     #[test]
     fn whatever_goes_wrong_is_right_again_by_the_next_good_pass() {
         let home = two("wrong");
-        // 20 started 30, so the core puts 20 first while it knows of it.
-        let faults: [(&str, fn(&mut Fake)); 5] = [
-            ("a full terminal", |f| f.full = true),
-            ("the old one can't be looked up", |f| f.hidden = vec![20]),
-            ("the new one can't be", |f| f.hidden = vec![30]),
-            ("the shell can't be", |f| f.hidden = vec![10]),
+        let faults: [(&str, fn(&mut Fake)); 3] = [
+            ("a core that takes nothing", |f| f.busy = true),
+            ("the new one can't be read", |f| f.hidden = vec![30]),
             ("no process list", |f| f.blind = true),
         ];
         for (what, fault) in faults {
@@ -1023,7 +913,7 @@ mod tests {
                     system.pass(&home, true, 30, &mut told);
                     assert_eq!(system.back(), resume(ID), "{what}: nothing half done");
                 }
-                system = Fake { hidden: vec![], blind: false, full: false, ..system };
+                system = Fake { hidden: vec![], blind: false, busy: false, ..system };
                 system.pass(&home, true, 30, &mut told);
                 assert_eq!(system.back(), resume(OTHER), "{what}, reopened: {reopened}");
             }
@@ -1031,47 +921,12 @@ mod tests {
     }
 
     #[test]
-    fn what_the_core_missed_or_heard_elsewhere_is_put_right_within_a_minute() {
-        let home = two("minute");
-        let mut system = running(&["claude"]).with(process(30, 20, &["claude"]));
-        let (mut one, mut two) = (Told::default(), Told::default());
-        system.pass(&home, true, 20, &mut one);
-        // Garbled: a report, then what takes one back.
-        system.garbled = true;
-        system.pass(&home, true, 30, &mut one);
-        system.garbled = false;
-        system.pass(&home, true, 30, &mut one);
-        assert_eq!(system.back(), resume(ID));
-        system.clock.set(NOW + AGAIN);
-        system.pass(&home, true, 30, &mut one);
-        assert_eq!(system.back(), resume(OTHER));
-        system.processes.get_mut(&30).unwrap().argv.push("--new-option".into());
-        system.garbled = true;
-        system.pass(&home, true, 30, &mut one);
-        system.garbled = false;
-        system.clock.set(NOW + 2 * AGAIN);
-        system.pass(&home, true, 30, &mut one);
-        assert_eq!(system.back(), None);
-        system.processes.get_mut(&30).unwrap().argv.pop();
-        // A second window, with settings of its own, that saw 30 and closed.
-        system.pass(&home, true, 20, &mut one);
-        system.pass(&home, true, 30, &mut two);
-        assert_eq!(system.back(), resume(OTHER));
-        system.clock.set(NOW + 3 * AGAIN);
-        system.pass(&home, true, 20, &mut one);
-        assert_eq!(system.back(), resume(ID));
-    }
-
-    #[test]
     fn a_session_that_cannot_be_read_for_a_moment_keeps_its_command() {
         let home = two("moment");
         let (system, mut told) = (running(&["claude"]), Told::default());
         system.pass(&home, true, 20, &mut told);
-        assert_eq!(system.back(), resume(ID));
-        let (dir, away) = (home.join(".claude"), home.join("away"));
-        std::fs::rename(&dir, &away).unwrap();
-        for later in [1, 2 * AGAIN] {
-            system.clock.set(NOW + later);
+        std::fs::rename(home.join(".claude"), home.join("away")).unwrap();
+        for _ in 0..2 {
             system.pass(&home, true, 20, &mut told);
             assert_eq!(system.back(), resume(ID));
         }
@@ -1095,102 +950,82 @@ mod tests {
     }
 
     #[test]
-    fn a_later_process_with_the_same_id_has_nothing_of_the_earlier_one() {
-        let (home, mut told) = (two("reused"), Told::default());
-        let mut system = running(&["claude"]);
+    fn a_conversation_in_two_terminals_comes_back_in_the_last_one() {
+        let home = two("twice");
+        write_session(&home.join(".claude"), 30, ID, true);
+        let mut system = running(&["claude"]).with(Process { started_ms: 2_000_000, ..process(30, 11, &["claude"]) });
+        system.second = vec![30];
+        let both = |system: &Fake| (system.back_in("t1"), system.back_in("t2"));
+        let mut told = Told::default();
         system.pass(&home, true, 20, &mut told);
-        assert_eq!(system.back(), resume(ID));
-        // Its own session file isn't there yet, only the earlier one's.
-        system = system.set(|p| p.started = SystemTime::now() + Duration::from_secs(60));
-        system.core.borrow_mut().clear();
-        system.pass(&home, true, 20, &mut told);
-        assert_eq!(system.back(), None);
+        assert_eq!(both(&system), (resume(ID), None));
+        // Opened there too. While the first can't be taken back, the second isn't told.
+        let panes = [system.pane("t1", 20), system.pane("t2", 30)];
+        system.busy = true;
+        system.tend(&home, true, &panes, &mut told);
+        assert_eq!(both(&system), (resume(ID), None));
+        system.busy = false;
+        for _ in 0..2 { system.tend(&home, true, &panes, &mut told); }
+        assert_eq!(both(&system), (None, resume(ID)));
+        assert_eq!(system.told(), 3, "taken back first, then told: {:?}", system.said);
+        // A new window decides the same.
+        system.tend(&home, true, &panes, &mut Told::default());
+        assert_eq!(both(&system), (None, resume(ID)));
+        // Put aside with Ctrl+Z there, it still has the conversation. Ended, it hasn't.
+        let shell = [system.pane("t1", 20), at("t2", 11, &["-zsh"])];
+        system.tend(&home, true, &shell, &mut told);
+        assert_eq!(both(&system), (None, resume(ID)));
+        system.processes.remove(&30);
+        system.tend(&home, true, &shell, &mut told);
+        assert_eq!(both(&system), (resume(ID), None));
     }
 
     #[test]
-    fn an_agent_must_still_be_one_to_get_a_new_command() {
-        for (what, change) in [("no token", (|p| p.env.clear()) as fn(&mut Process)), ("another terminal", |p| p.device = (16, 9))] {
-            let (home, mut told) = (two("still"), Told::default());
-            let mut system = running(&["claude"]);
-            system.pass(&home, true, 20, &mut told);
-            system = system.set(change);
-            write_session(&home.join(".claude"), 20, OTHER, true);
-            system.pass(&home, true, 20, &mut told);
-            assert_eq!(system.back(), None, "{what}");
-        }
-        // One that became an agent after the terminal was listed waits for the next pass.
-        let home = two("became");
-        let system = running(&["claude"]);
-        struct Late<'a>(&'a Fake);
-        impl System for Late<'_> {
-            fn process(&self, pid: u32) -> Option<Process> { self.0.process(pid) }
-            fn gone(&self, pid: u32, started: SystemTime) -> bool { self.0.gone(pid, started) }
-            fn on(&self, device: (u32, u32)) -> Option<Vec<Process>> {
-                let mut all = self.0.on(device)?;
-                all.iter_mut().for_each(|p| p.argv = vec!["sh".into()]);
-                Some(all)
-            }
-            fn write(&self, pid: u32, started: SystemTime, device: (u32, u32), bytes: &[u8]) -> std::io::Result<()> { self.0.write(pid, started, device, bytes) }
-        }
-        tend(&[Pane { address: "t1".into(), root: 10, front: 20 }], true, &home, &|| NOW, &Late(&system), &mut Told::default());
-        assert_eq!((system.back(), system.writes.get()), (None, 0));
-        // Nor to keep the one it had, while its session can't be read.
-        for (what, change) in [("no token", (|p| p.env.clear()) as fn(&mut Process)), ("another terminal", |p| p.device = (16, 9))] {
-            let (home, mut told) = (two("kept"), Told::default());
-            let mut system = running(&["claude"]);
-            system.pass(&home, true, 20, &mut told);
-            system = system.set(change);
-            std::fs::remove_file(home.join(".claude/sessions/20.json")).unwrap();
-            for later in [1, AGAIN, 2 * AGAIN] {
-                system.clock.set(NOW + later);
-                system.pass(&home, true, 20, &mut told);
-                assert_eq!(system.back(), None, "{what}, {later} s later");
-            }
-        }
+    fn a_conversation_opened_again_elsewhere_moves_there() {
+        let home = two("moves");
+        write_session(&home.join(".claude"), 30, ID, true);
+        let mut system = running(&["claude"]).with(Process { started_ms: 2_000_000, ..process(30, 11, &["claude"]) });
+        system.second = vec![30];
+        let mut told = Told::default();
+        system.pass(&home, true, 20, &mut told);
+        // The first was put aside: the second takes the conversation from it all the same.
+        system.tend(&home, true, &[system.pane("t1", 10), system.pane("t2", 30)], &mut told);
+        assert_eq!((system.back_in("t1"), system.back_in("t2")), (None, resume(ID)));
+        // One without a message is no conversation yet: both start new.
+        for pid in [20, 30] { write_session(&home.join(".claude"), pid, OTHER, false); }
+        system.tend(&home, true, &[system.pane("t1", 20), system.pane("t2", 30)], &mut told);
+        assert_eq!((system.back_in("t1"), system.back_in("t2")), (command(&["claude"]), command(&["claude"])));
     }
 
     #[test]
     fn turned_off_none_comes_back() {
         let home = two("off");
-        let mut system = running(&["claude"]).with(process(30, 10, &["claude"]));
+        let mut system = running(&["claude"]);
         let mut told = Told::default();
         system.pass(&home, false, 20, &mut told);
-        assert_eq!(system.writes.get(), 0, "a window started turned off says nothing");
-        for front in [20, 30] { system.pass(&home, true, front, &mut told); }
-        std::fs::remove_file(home.join(".claude/sessions/30.json")).unwrap();
-        system.full = true;
-        system.pass(&home, false, 30, &mut told);
-        assert_eq!(system.back(), resume(OTHER));
-        system.full = false;
-        system.garbled = true;
-        system.pass(&home, false, 30, &mut told);
-        system.garbled = false;
-        system.clock.set(NOW + AGAIN);
-        system.pass(&home, false, 30, &mut told);
-        assert_eq!(system.back(), None, "also without its session, and after what was lost");
+        assert_eq!(system.told(), 0, "a window started turned off says nothing");
+        system.pass(&home, true, 20, &mut told);
+        std::fs::remove_file(home.join(".claude/sessions/20.json")).unwrap();
+        system.busy = true;
+        system.pass(&home, false, 20, &mut told);
+        assert_eq!(system.back(), resume(ID));
+        system.busy = false;
+        for front in [10, 20] { system.pass(&home, false, front, &mut told); }
+        assert_eq!((system.back(), system.told()), (None, 2), "also without its session, or put aside");
+        write_session(&home.join(".claude"), 20, ID, true);
         system.pass(&home, true, 20, &mut told);
         assert_eq!(system.back(), resume(ID), "and on again");
     }
 
     #[test]
-    fn a_terminal_is_forgotten_with_its_last_agent() {
+    fn a_terminal_is_forgotten_when_it_goes() {
         let (home, mut told) = (two("forgotten"), Told::default());
-        let mut system = running(&["claude"]);
+        let system = running(&["claude"]);
         system.pass(&home, true, 20, &mut told);
-        tend(&[], true, &home, &|| NOW, &system, &mut told);
-        assert_eq!(told.0.len(), 1, "an agent put aside can still be taken back");
-        system.processes.remove(&20);
-        tend(&[], true, &home, &|| NOW, &system, &mut told);
-        assert!(told.0.is_empty());
-    }
-
-    #[test]
-    fn a_slow_pass_still_sends_the_time_it_is() {
-        let home = two("clock");
-        let system = running(&["claude"]).with(process(30, 10, &["claude"]));
-        let slow = || { system.clock.set(system.clock.get() + 45); system.clock.get() };
-        tend(&[Pane { address: "t1".into(), root: 10, front: 20 }, Pane { address: "t2".into(), root: 10, front: 30 }], true, &home, &slow, &system, &mut Told::default());
-        assert_eq!(system.writes.get(), 2, "the core took both: it checks");
+        system.tend(&home, true, &[Pane { address: "t1".into(), front: None }], &mut told);
+        assert_eq!((told.words.len(), told.agents.len()), (1, 1), "not while what is in front can't be read");
+        system.tend(&home, true, &[], &mut told);
+        assert_eq!((told.words.len(), told.agents.len()), (0, 0));
     }
 
     #[cfg(unix)]
@@ -1218,152 +1053,170 @@ mod tests {
         assert_eq!(has_message(&home.join("missing"), "user"), Some(false));
     }
 
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
-    fn the_system_reads_processes_and_writes_only_to_their_terminal() {
-        use std::os::fd::FromRawFd;
-        use std::os::unix::process::CommandExt;
-        let own = std::process::id();
-        let me = Here.process(own).unwrap();
-        assert_eq!((me.parent, me.env.get("PATH").cloned()), (std::os::unix::process::parent_id(), std::env::var("PATH").ok()));
-        assert_eq!(me.argv, std::env::args().collect::<Vec<_>>());
-        let age = SystemTime::now().duration_since(me.started).unwrap_or_default();
-        assert!(age < Duration::from_secs(3600), "{age:?}");
-        assert!(!Here.gone(1, me.started) || Here.process(1).is_some(), "another person's isn't over");
-        assert!(Here.process(i32::MAX as u32).is_none() && Here.gone(i32::MAX as u32, me.started));
-        assert!(!Here.gone(own, me.started) && Here.gone(own, me.started + Duration::from_secs(9)));
-
-        let (mut main, mut side) = (0, 0);
-        assert_eq!(unsafe { libc::openpty(&mut main, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0);
-        let mut main = unsafe { std::fs::File::from_raw_fd(main) };
-        let mut sleep = std::process::Command::new("sh");
-        sleep.args(["-c", "sleep 30; :", "", "x"]);
-        unsafe { sleep.pre_exec(move || if libc::setsid() < 0 || libc::ioctl(side, libc::TIOCSCTTY as _, 0) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
-        let mut child = sleep.spawn().unwrap();
-        let pid = child.id();
-        // macOS cuts a terminal off once its first process ends: write while it runs.
-        let tried = (|| {
-            let on = Here.process(pid)?;
-            let wrote = Here.write(pid, on.started, on.device, b"\x1b]7577;x\x1b\\");
-            let mut got = [0; 10];
-            main.read_exact(&mut got).ok()?;
-            let wrong = [Here.write(pid, on.started + Duration::from_secs(9), on.device, b"x"), Here.write(pid, on.started, (on.device.0, on.device.1 + 1), b"x"), Here.write(own, me.started, on.device, b"x")];
-            // Not known while one of them is just starting, like the shell's sleep here: the app asks again later.
-            let there = (0..200).find_map(|_| Here.on(on.device).or_else(|| { std::thread::sleep(Duration::from_millis(25)); None }))?;
-            let listed = there.iter().any(|p| p.pid == pid && p.argv == on.argv && p.parent == own);
-            // Far more than a terminal holds, with nobody reading: it is cut, then ended.
-            let cut = Here.write(pid, on.started, on.device, &[b'y'; 1 << 20]).is_err();
-            let mut last = [0; 4096];
-            let ended = std::iter::from_fn(|| main.read(&mut last).ok().filter(|n| *n > 0).map(|n| last[n - 1])).any(|b| b == 0x18);
-            Some((listed, on.started, on.argv, wrote.is_ok(), got, wrong.iter().all(|w| w.is_err()), cut && ended))
-        })();
-        child.kill().unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        let uncollected = tried.as_ref().is_some_and(|t| Here.gone(pid, t.1));
-        child.wait().unwrap();
-        unsafe { libc::close(side) };
-        let argv = ["sh", "-c", "sleep 30; :", "", "x"].map(String::from).to_vec();
-        assert_eq!(tried.map(|(listed, _, argv, wrote, got, wrong, cut)| (listed, argv, wrote, got, wrong, cut)), Some((true, argv, true, *b"\x1b]7577;x\x1b\\", true, true)));
-        assert!(uncollected, "one that ended is over, collected or not");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_system_reads_processes_and_writes_only_to_their_console() {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_CONSOLE: u32 = 0x10;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let own = std::process::id();
-        let me = Here.process(own).unwrap();
-        assert_eq!((me.argv, me.env.get("PATH").cloned()), (std::env::args().collect::<Vec<_>>(), std::env::var("PATH").ok()));
-        assert!(!Here.gone(own, me.started) && Here.gone(own, me.started + Duration::from_secs(9)));
-        assert!(Here.process(u32::MAX - 3).is_none() && Here.gone(u32::MAX - 3, me.started));
-
-        // Turns on what reports need, as Claude does, and says when. Its `#` hides the words after.
-        let ready = crate::test_tmp().join(format!("apollo-console-{own}"));
-        std::fs::create_dir_all(crate::test_tmp()).unwrap();
-        let script = r#"$k = Add-Type -PassThru -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t); [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);'; if ($k::SetConsoleMode($k::CreateFileW('CONOUT$', 3221225472, 3, 0, 3, 0, 0), 7)) { [IO.File]::WriteAllText($env:READY, "x") }; Start-Sleep 60 #"#;
-        for (flags, vt) in [(CREATE_NO_WINDOW, true), (CREATE_NEW_CONSOLE, true), (CREATE_NO_WINDOW, false)] {
-            let _ = std::fs::remove_file(&ready);
-            let script = if vt { script.to_owned() } else { script.replace(", 7)", ", 3)") };
-            let argv = ["powershell.exe", "-NoProfile", "-Command", &script, "", "a \"b\" c"];
-            let mut child = std::process::Command::new(argv[0]).args(&argv[1..]).env("READY", &ready).env("OSC7577_token", TOKEN_VALUE).creation_flags(flags).spawn().unwrap();
-            let end = std::time::Instant::now() + Duration::from_secs(60);
-            while !ready.exists() && std::time::Instant::now() < end { std::thread::sleep(Duration::from_millis(100)); }
-            let pid = child.id();
-            let tried = (|| {
-                let on = Here.process(pid)?;
-                let listed = Here.on(on.device)?.iter().any(|p| p.pid == pid && p.argv == on.argv);
-                let wrong = [Here.write(pid, on.started + Duration::from_secs(9), on.device, b"x"), Here.write(pid, on.started, (on.device.0 + 4, 0), b"x")];
-                Some((on.argv, on.parent, on.env.get(TOKEN).cloned(), listed, wrong.iter().all(|w| w.is_err()), Here.write(pid, on.started, on.device, b"\x1b]7577;x\x1b\\").map_err(|e| e.kind()), on.started))
-            })();
-            child.kill().unwrap();
-            child.wait().unwrap();
-            let _ = std::fs::remove_file(&ready);
-            let (argv_read, parent, token, listed, wrong, wrote, started) = tried.unwrap();
-            assert_eq!((argv_read, parent, token.as_deref(), listed, wrong), (argv.map(String::from).to_vec(), own, Some(TOKEN_VALUE), true, true));
-            assert_eq!(wrote, if vt { Ok(()) } else { Err(std::io::ErrorKind::WouldBlock) }, "never shown as text");
-            assert!(Here.gone(pid, started));
-        }
-    }
-
-    /// The whole way round: Claude Code, installed here or stood in for (scripts/test-resume),
-    /// with `RESUME_LIVE` the line that starts it, on a core of its own (`APC_SESSION=test-x`)
-    /// with apollo-core 0.1.23 or later as `apc` on PATH.
-    #[test]
-    #[ignore = "starts an agent on an isolated APC_SESSION=test-* core and crashes it"]
-    fn claude_returns_to_its_conversation_after_a_crash() {
-        assert!(std::env::var("APC_SESSION").unwrap().starts_with("test-"));
-        let apc = |args: &[&str]| {
-            let out = std::process::Command::new("apc").args(args).arg("--json").stdin(std::process::Stdio::null()).output().unwrap();
-            serde_json::from_slice::<Value>(&out.stdout).unwrap_or_else(|e| panic!("apc {args:?}: {e}: {}", String::from_utf8_lossy(&out.stderr)))
-        };
-        // The machine's own shell, as in a new tab.
-        let run = apc(&["run", "--bg", "--keep", "--no-parent", "--label", "apollo.space=s", "--cwd", env!("CARGO_MANIFEST_DIR")]);
-        let t = run["address"].as_str().unwrap();
-        std::thread::sleep(Duration::from_secs(3));
-        apc(&["send", t, &std::env::var("RESUME_LIVE").unwrap()]);
-        let until = |what: &str, ready: &mut dyn FnMut(Value) -> bool| {
-            let end = std::time::Instant::now() + Duration::from_secs(60);
-            while !ready(apc(&["get", t])) {
-                assert!(std::time::Instant::now() < end, "never: {what}\n{}\n{}", apc(&["get", t]), apc(&["read", t]));
-                std::thread::sleep(Duration::from_millis(300));
-            }
-        };
-        let home = crate::mods::home();
-        let mut before: Option<((u32, SystemTime), Command)> = None;
-        // Twice: what is brought back must be able to come back too.
-        for round in ["reported", "back in the same conversation", "back again"] {
-            let mut told = Told::default();
-            until(round, &mut |record| {
-                let Some(pane) = pane(&record) else { return false };
-                tend(&[pane], true, &home, &|| crate::model::now_ms() / 1000, &Here, &mut told);
-                let Some(t) = told.0.values().next().filter(|t| t.said.is_some()) else { return false };
-                let Some((who, (argv, _))) = &t.front else { return false };
-                let same = before.as_ref().is_none_or(|(last, command)| who != last && command.0 == *argv);
-                same && argv.iter().any(|a| a == "--resume")
-            });
-            before = told.0.into_values().next().unwrap().front;
-            eprintln!("RESULT {round}: {:?}", before.as_ref().unwrap().1.0);
-            // The core gives up on one lost within ten seconds of coming back.
-            std::thread::sleep(Duration::from_secs(12));
-            for holder in apc(&["server", "status"])["holders"].as_array().unwrap() {
-                let pid = holder["pid"].to_string();
-                let (kill, args) = if cfg!(windows) { ("taskkill", ["/F", "/PID", &pid]) } else { ("kill", ["-s", "KILL", &pid]) };
-                assert!(std::process::Command::new(kill).args(args).status().unwrap().success());
-            }
-        }
-        apc(&["kill", t]);
+    fn a_process_tells_its_variables() {
+        assert_eq!(environment(std::process::id()).unwrap().remove("PATH"), std::env::var("PATH").ok());
+        assert!(environment(i32::MAX as u32 - 3).is_none());
     }
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn process_arguments_keep_empty_ones_and_are_not_its_environment() {
+    fn process_arguments_are_not_its_environment() {
         let mut bytes = 4i32.to_ne_bytes().to_vec();
-        bytes.extend(b"/bin/claude\0\0\0\0claude\0--tools\0\0OSC7577_TOKEN=argument\0OSC7577_TOKEN=real\0HOME=/h\0\0junk=1\0");
-        let (argv, env) = unix::procargs(&bytes).unwrap();
-        assert_eq!(argv, ["claude", "--tools", "", "OSC7577_TOKEN=argument"]);
-        assert_eq!((env[TOKEN].as_str(), env["HOME"].as_str(), env.len()), ("real", "/h", 2));
-        assert!(unix::procargs(&bytes[..3]).is_none());
+        bytes.extend(b"/bin/claude\0\0\0\0claude\0--tools\0\0HOME=argument\0HOME=/h\0A=1\0\0junk=1\0");
+        let env = procargs(&bytes).unwrap();
+        assert_eq!((env["HOME"].as_str(), env["A"].as_str(), env.len()), ("/h", "1", 2));
+        assert!(procargs(&bytes[..3]).is_none());
+    }
+
+    #[test]
+    fn the_core_is_asked_and_told_in_its_words() {
+        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = calls.clone();
+        let core = |hello: Value| {
+            let seen = seen.clone();
+            crate::apc::stand_in(hello, move |method, params, _| {
+                seen.lock().unwrap().push((method.to_owned(), params.clone()));
+                Ok(json!({"processes": [
+                    {"pid": 20, "parent": 10, "group": 20, "foreground": true, "name": "claude", "argv": ["claude", "--tools", ""], "cwd": "/", "started_ms": 5},
+                    // Refused by the system: another person's.
+                    {"pid": 21, "parent": 20, "name": "sudo"},
+                ], "complete": false}))
+            })
+        };
+        assert!(Here::new(&core(json!({"resume_commands": false}))).is_none(), "a core that keeps none is not asked");
+        let here = Here::new(&core(json!({"resume_commands": true}))).unwrap();
+        assert_eq!(here.processes("t1"), Some(vec![Process { started_ms: 5, ..process(20, 10, &["claude", "--tools", ""]) }]));
+        here.resume("t1", 20, resume(ID).as_ref()).unwrap();
+        here.resume("t1", 20, None).unwrap();
+        assert_eq!(*calls.lock().unwrap(), [
+            ("terminal.processes".to_owned(), json!({"terminal": "t1"})),
+            ("terminal.resume".to_owned(), json!({"terminal": "t1", "argv": ["claude", "--resume", ID], "cwd": WORK, "how": "shell", "pid": 20})),
+            ("terminal.resume".to_owned(), json!({"terminal": "t1", "argv": null})),
+        ]);
+    }
+
+    fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(found) = ready() { return found; }
+            assert!(std::time::Instant::now() < end, "never: {what}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// The core and what holds its terminals, killed at once, as when the computer fails.
+    fn crash(core: &Core) {
+        let status = core.call("server.status", json!({})).unwrap();
+        let holders = status["holders"].as_array().unwrap().iter().map(|h| &h["pid"]);
+        let pids: Vec<String> = std::iter::once(&status["pid"]).chain(holders).map(|pid| pid.as_u64().unwrap().to_string()).collect();
+        let (kill, before): (_, &[&str]) = if cfg!(windows) { ("taskkill", &["/F", "/PID"]) } else { ("kill", &["-s", "KILL"]) };
+        for pid in pids {
+            assert!(std::process::Command::new(kill).args(before).arg(pid).status().unwrap().success());
+        }
+    }
+
+    /// With a script in place of Claude Code. `scripts/on-core <test program>` runs it.
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_comes_back_once_after_a_crash_on_a_real_core() {
+        use std::os::unix::fs::PermissionsExt;
+        if std::env::var_os("APOLLO_ON_CORE").is_none() { return }
+        assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+        crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+        let home = crate::mods::home();
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        // It is called `claude`, keeps the files Claude Code keeps, and writes down its arguments.
+        std::fs::write(bin.join("claude"), "#!/bin/sh\nexec perl -e 'exec { \"/bin/sh\" } \"claude\", @ARGV' \"$HOME/bin/agent\" \"$@\"\n").unwrap();
+        std::fs::write(bin.join("agent"), r#"
+id=$(cat "$HOME/next"); [ "$1" = --resume ] && id=$2
+mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/p"
+echo '{"type":"user"}' >>"$HOME/.claude/projects/p/$id.jsonl"
+echo "{\"pid\":$$,\"sessionId\":\"$id\",\"cwd\":\"$HOME\",\"kind\":\"interactive\"}" >"$HOME/.claude/sessions/$$.json"
+echo "$APC_TERMINAL_ID $*" >>"$HOME/started"
+while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
+"#).unwrap();
+        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = || std::fs::read_to_string(home.join("started")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+
+        let core = Core::connect().unwrap();
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let open = |id: &str, line: &str| {
+            std::fs::write(home.join("next"), id).unwrap();
+            let run = json!({"argv": ["/bin/sh", "-i"], "cwd": home, "literal": true, "keep": true, "env": {"PATH": path}, "labels": {"apollo.space": "s"}});
+            let terminal = core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned();
+            let before = started().len();
+            core.call("terminal.send", json!({"terminal": terminal, "text": line})).unwrap();
+            until("its agent", || (started().len() > before).then_some(()));
+            terminal
+        };
+        const THIRD: &str = "11111111-2222-3333-4444-555555555555";
+        let first = open(ID, "claude --verbose");
+        let second = open(ID, &format!("claude --resume {ID}"));
+        let ended = open(OTHER, "claude");
+        let alone = open(THIRD, "claude --model opus 'the first message'");
+        let mut told = Told::default();
+        let mut pass = || {
+            let list = core.call("terminal.list", json!({})).unwrap();
+            let panes: Vec<_> = list["terminals"].as_array().unwrap().iter().filter_map(|t| pane(t, &HashMap::new())).collect();
+            tend(&panes, true, &home, 1, &Here::new(&core).unwrap(), &mut told);
+            told.words.values().filter(|w| w.back.is_some()).count()
+        };
+        until("the core knows three of the four", || (pass() == 3).then_some(()));
+        std::fs::write(home.join(format!("end-{OTHER}")), "").unwrap();
+        // The core lets go of one that ended after two seconds.
+        std::thread::sleep(Duration::from_secs(5));
+        assert_eq!(started().len(), 4);
+
+        crash(&core);
+        let core = until("the core again", || Core::connect().ok());
+        let mut back = until("both agents", || Some(started()).filter(|s| s.len() >= 6))[4..].to_vec();
+        until("every shell", || {
+            let list = core.call("terminal.list", json!({})).unwrap();
+            [&first, &second, &ended, &alone].iter().all(|a| list["terminals"].as_array().unwrap().iter().any(|t| t["address"] == ***a && t["pid"].is_u64())).then_some(())
+        });
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(started().len(), 6, "{:?}", started());
+        back.sort();
+        let mut expected = [format!("{second} --resume {ID}"), format!("{alone} --model opus --resume {THIRD}")];
+        expected.sort();
+        assert_eq!(back, expected);
+    }
+
+    /// The whole way round, twice: Claude Code, or npm's package of a stand-in for it, on a core
+    /// of its own. `scripts/test-resume` runs it. `RESUME_LIVE` is the line that starts it.
+    #[test]
+    #[ignore = "starts an agent on an isolated APC_SESSION=test-* core and crashes it"]
+    fn claude_returns_to_its_conversation_after_a_crash() {
+        assert!(std::env::var("APC_SESSION").unwrap().starts_with("test-"));
+        crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+        let mut core = Core::connect().unwrap();
+        // The machine's own shell, as in a new tab.
+        let run = json!({"argv": [], "cwd": env!("CARGO_MANIFEST_DIR"), "keep": true, "labels": {"apollo.space": "s"}});
+        let run = core.call("terminal.run", run).unwrap();
+        let t = run["address"].as_str().unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        core.call("terminal.send", json!({"terminal": t, "text": std::env::var("RESUME_LIVE").unwrap()})).unwrap();
+        let home = crate::mods::home();
+        let mut before: Option<((u32, u64), Command)> = None;
+        // Twice: what is brought back must be able to come back too.
+        for round in ["set", "back in the same conversation", "back again"] {
+            let mut told = Told::default();
+            before = until(round, || {
+                let record = core.call("terminal.get", json!({"terminal": t})).ok()?;
+                tend(&[pane(&record, &HashMap::new())?], true, &home, 1, &Here::new(&core).unwrap(), &mut told);
+                let word = told.words.values().next()?;
+                let (argv, cwd) = word.back.as_ref()?.command.clone();
+                let same = before.as_ref().is_none_or(|(last, command)| word.who != *last && command.0 == argv);
+                (same && argv.iter().any(|a| a == "--resume")).then(|| Some((word.who, (argv, cwd))))
+            });
+            eprintln!("RESULT {round}: {:?}", before.as_ref().unwrap().1.0);
+            // The core gives up on one lost within ten seconds of coming back.
+            std::thread::sleep(Duration::from_secs(12));
+            crash(&core);
+            core = until("the core again", || Core::connect().ok());
+        }
+        core.call("terminal.kill", json!({"terminal": t})).unwrap();
     }
 }

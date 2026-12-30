@@ -597,6 +597,8 @@ pub struct AppWindow {
     cwds: HashMap<String, String>,
     /// When each terminal's repo and branch were last read, and what it was doing.
     folders_checked: HashMap<String, FolderCheck>,
+    /// The folder of the shell behind a program whose own can't be read (sudo), by that program.
+    shell_folders: HashMap<String, (Option<u64>, Option<String>)>,
     /// When Apollo started each terminal: a listing already in flight can't know them yet.
     born: RefCell<HashMap<String, Instant>>,
     /// Connection epoch: ignore replies from an old connection.
@@ -620,8 +622,8 @@ pub struct AppWindow {
     documents: std::collections::BTreeMap<String, crate::mirror_sync::Slot>,
     /// What each listed machine is called, by its core's id: a new name for the same id is a rename.
     machine_names: HashMap<String, String>,
-    /// Machines being disconnected: until a listing leaves one out, it says nothing about coming back.
-    machines_leaving: HashMap<String, Instant>,
+    /// The machines a person disconnected, as the core listed them last. They have no document.
+    machines_off: std::collections::BTreeMap<String, Value>,
     initial_view: Option<crate::mirror::View>,
     pointer: Point<Pixels>,
     /// Where a press on a `window_drag` node started, until it moves the window.
@@ -737,6 +739,7 @@ impl AppWindow {
             listed_once: false,
             cwds: HashMap::new(),
             folders_checked: HashMap::new(),
+            shell_folders: HashMap::new(),
             born: RefCell::new(HashMap::new()),
             core_generation: 0,
             agents_told: Some(Default::default()),
@@ -757,7 +760,7 @@ impl AppWindow {
                 [(String::new(), local)].into()
             },
             machine_names: HashMap::new(),
-            machines_leaving: HashMap::new(),
+            machines_off: Default::default(),
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
             pointer: Point::default(),
             drag_from: None,
@@ -883,13 +886,11 @@ impl AppWindow {
             }
         }));
         w._tasks.push(cx.spawn_in(window, async move |this, cx| {
-            // The terminals come from the core's events (a snapshot, then each
-            // change), not from listing them all every tick; machines, which
-            // send no events, are asked now and then.
+            // The terminals and machines come from the core's events (a snapshot,
+            // then each change), not from listing them all every tick.
             let mut subscription = None;
             let mut subscribed_generation = u64::MAX;
             let mut event_lines = crate::apc::EventLines::default();
-            let mut known_machines = Value::Null;
             let (mut tick, mut relist) = (0u64, false);
             loop {
                 let Ok((core, generation)) = this.update(cx, |this, _| {
@@ -919,17 +920,18 @@ impl AppWindow {
                         this.sync(window, cx);
                     }).is_err() { break; }
                 }
-                let ask_machines = tick.is_multiple_of(5);
+                // What is known of the machines counts again every few seconds, also without news.
+                let again = tick.is_multiple_of(5);
                 tick += 1;
                 let relisting = std::mem::take(&mut relist);
-                let (sub, machines, refresh, listed, lines, machine_names) = cx.background_executor().spawn(async move {
+                let (sub, machines, refresh, listed, lines) = cx.background_executor().spawn(async move {
                     // The local stream forwards remote doc events too.
                     let mut sub = subscription;
-                    let (mut refresh, mut terminals) = (false, relisting);
+                    let (mut refresh, mut terminals, mut moved) = (false, relisting, relisting);
                     if sub.is_none() && let Ok((channel, events, snapshot)) = core.subscribe() {
                         event_lines = crate::apc::EventLines::new(&snapshot);
                         sub = Some((channel, events));
-                        (refresh, terminals) = (true, true);
+                        (refresh, terminals, moved) = (true, true, true);
                     }
                     let mut closed = false;
                     if let Some((channel, events)) = &sub {
@@ -938,23 +940,22 @@ impl AppWindow {
                                 let pushed = event_lines.push(&bytes);
                                 refresh |= pushed.docs;
                                 terminals |= pushed.terminals;
+                                moved |= pushed.machines;
                                 core.credit(*channel, bytes.len());
                             } else { (refresh, closed) = (true, true); }
                         }
                     }
                     // A stream that ended is subscribed to again, with a fresh snapshot.
                     if closed { sub = None; }
-                    let machines = if ask_machines || terminals { core.call("machine.list", json!({})).ok() } else { None };
-                    let machines_changed = machines.as_ref().is_some_and(|m| m != &known_machines);
-                    if let Some(m) = &machines { known_machines = m.clone(); }
-                    let listed = (terminals || machines_changed).then(|| event_lines.live_for(&core.hello, &known_machines));
-                    (sub, machines, refresh, listed, event_lines, known_machines)
+                    let machines = event_lines.machines();
+                    let listed = (terminals || moved).then(|| event_lines.live_for(&core.hello, machines.as_ref().unwrap_or(&Value::Null)));
+                    (sub, machines.filter(|_| moved || again), refresh, listed, event_lines)
                 }).await;
                 let watching = sub.is_some();
                 subscription = sub;
                 event_lines = lines;
-                known_machines = machine_names;
                 let (seen, resynced) = event_lines.take_seen();
+                let copied = event_lines.take_copied();
                 if this.update_in(cx, |this, window, cx| {
                     if generation != this.core_generation { return; }
                     // Our seen writes the core has applied (or, after a fresh
@@ -971,6 +972,7 @@ impl AppWindow {
                         Some(v) => this.terminals_listed(v, window, cx),
                         None => this.tend_terminals(false, window, cx),
                     }
+                    this.copy_from_hidden(copied, cx);
                     this.tend_agents(cx);
                     if changed { this.sync(window, cx); }
                     this.fit_hidden_tabs(window, cx);
@@ -986,26 +988,36 @@ impl AppWindow {
                 let Ok(core) = this.update(cx, |this, _| this.core.clone()) else { break };
                 core.closed().await;
                 tracing::warn!("lost the core; reconnecting");
-                crate::telemetry::count("core_lost");
                 let mut failures = 0u32;
-                let notice = crate::wsl::active().map(|_| mods::new_overlay_id());
+                let notice = mods::new_overlay_id();
+                let mut mismatch = None;
                 let fresh = loop {
                     let (delay, message) = reconnect_wait(crate::wsl::active(), failures);
-                    if failures == 3 && let (Some(message), Some(id)) = (message, notice.as_ref()) {
+                    if failures == 3 && mismatch.is_none() && let Some(message) = message {
                         if this.update_in(cx, |this, window, cx| {
-                            this.open_overlay(id.clone(), json!({"kind":"toast", "notification":{
+                            this.open_overlay(notice.clone(), json!({"kind":"toast", "notification":{
                                 "title":message, "body":format!("{} will reconnect automatically. Your last layout is kept.", crate::brand::NAME), "level":"warning"
                             }}), window, cx);
                         }).is_err() { return; }
                     }
                     cx.background_executor().timer(delay).await;
                     if let Ok(core) = cx.background_executor().spawn(async { Core::connect() }).await {
-                        break core;
+                        let Err(why) = crate::apc::check(&core.hello) else { break core };
+                        // Another core took its place, and can't serve this app: say so once, and wait for one that can.
+                        if mismatch.as_ref() != Some(&why) {
+                            let (title, body, foot) = crate::setup::mismatch(&why);
+                            let told = json!({"kind":"toast", "notification":{"title":title, "body":format!("{body} {foot}"), "level":"error"}});
+                            if this.update_in(cx, |this, window, cx| {
+                                this.close_overlay(&notice, window, cx);
+                                this.open_overlay(notice.clone(), told, window, cx);
+                            }).is_err() { return; }
+                            mismatch = Some(why);
+                        }
                     }
                     failures = failures.saturating_add(1);
                 };
                 if this.update_in(cx, |this, window, cx| {
-                    if let Some(id) = &notice { this.close_overlay(id, window, cx); }
+                    this.close_overlay(&notice, window, cx);
                     this.reconnected(fresh, cx);
                 }).is_err() {
                     break;
@@ -1031,29 +1043,7 @@ impl AppWindow {
         } else {
             w.update_success = crate::update_notes::changed();
         }
-        crate::telemetry::window_open();
         w
-    }
-
-    /// What telemetry.rs counts: how much is open, never what's in it.
-    fn observe(&self) {
-        if !crate::telemetry::collecting() {
-            return;
-        }
-        let m = &self.model;
-        let agents: Vec<&model::Agent> = m.agents.iter().filter(|(a, _)| self.live.contains_key(*a) && m.status(a).is_some()).map(|(_, a)| a).collect();
-        crate::telemetry::observe(crate::telemetry::Observation {
-            foreground: self.window_active,
-            agents_working: agents.iter().filter(|a| a.word.as_deref() == Some("working")).count(),
-            agents: agents.iter().map(|a| a.app.clone()).collect(),
-            spaces: m.spaces.len(),
-            tabs: m.spaces.iter().map(|p| p.tabs.len()).sum(),
-            terminals: m.spaces.iter().flat_map(|p| &p.tabs).map(|c| model::addresses(&c.root).len()).sum(),
-            layout: self.layout_name.clone(),
-            mods: self.visible().1.into_iter().map(|(_, i)| i.name).collect(),
-            theme: settings::get().theme.clone(),
-            welcome: mods::shared("frame.welcomed").and_then(|v| v.as_str().map(str::to_owned)),
-        });
     }
 
     fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1187,7 +1177,6 @@ impl AppWindow {
         let settings_changed = s_time.is_none() || s_time != self.watched.settings;
         if settings_changed {
             let loaded = settings::load_person();
-            crate::telemetry::set_setting(settings::telemetry_setting(&loaded));
             if let Some(mode) = settings::updates_setting(&loaded) {
                 crate::update::set_mode(mode);
             }
@@ -1883,7 +1872,7 @@ impl AppWindow {
             }
         }
         // Every tab's terminals stay attached (only visible ones are drawn): tab
-        // switches are instant and kitty images survive, which a repaint can't bring back.
+        // switches are instant.
         for c in self.model.tabs() {
             for n in c.root.terminals() {
                 if let Some(a) = n.terminal()
@@ -2039,7 +2028,7 @@ impl AppWindow {
                 continue;
             }
             self.looked.insert(addr.clone(), turn);
-            if a.seen_turn.is_some_and(|s| s >= turn) {
+            if a.seen_turn.is_some_and(|s| s >= turn) || crate::apc::of_apollo_tui(&addr, &self.live) {
                 continue;
             }
             // Shown as seen now, not after the core's round trip.
@@ -2360,7 +2349,9 @@ impl AppWindow {
         let machines = self.documents.iter().map(|(name, slot)| json!({
             "name": (!name.is_empty()).then_some(name), "layout": slot.layout(), "connected": slot.connected, "since": slot.connected_since,
             "off": false,
-        })).chain(machines::disconnected(|name| self.documents.contains_key(name))).collect();
+        })).chain(self.machines_off.keys().map(|name| json!({
+            "name": name, "layout": "unavailable", "connected": false, "since": null, "off": true,
+        }))).collect();
         let mut changed = mods::publish_machines(Value::Array(machines));
         changed |= mods::publish_spaces(Value::Array(spaces));
         changed |= mods::publish_agents(Value::Array(agents));
@@ -2409,7 +2400,7 @@ impl AppWindow {
         }
         self.written_where.retain(|a, _| self.live.contains_key(a));
         for (addr, labels) in want {
-            if self.written_where.get(&addr) == Some(&labels) || !self.live.contains_key(&addr) {
+            if self.written_where.get(&addr) == Some(&labels) || !self.live.contains_key(&addr) || crate::apc::of_apollo_tui(&addr, &self.live) {
                 continue;
             }
             // Off the UI thread (a terminal on a slow machine answers late); a
@@ -2436,7 +2427,7 @@ impl AppWindow {
         for (machine, slot) in &mut self.documents {
             slot.dirty |= refresh;
             if !slot.ready() { continue; }
-            let doc = crate::mirror::Document::capture(&self.model, (!machine.is_empty()).then_some(machine.as_str()));
+            let doc = slot.projection(&self.model, machine);
             let write = (self.drag.is_none() && slot.available && slot.document.as_ref() != Some(&doc)).then_some(doc);
             if write.is_none() && slot.available && !slot.dirty { continue; }
             let (tx, rx) = std::sync::mpsc::channel();
@@ -2497,7 +2488,7 @@ impl AppWindow {
                 }
             }
             let slot = &self.documents[&machine];
-            let doc = crate::mirror::Document::capture(&self.model, (!machine.is_empty()).then_some(machine.as_str()));
+            let doc = slot.projection(&self.model, &machine);
             if slot.document.as_ref() == Some(&doc) { continue; }
             if !slot.available {
                 tracing::error!("layout on {machine:?} could not save before quit: {}", slot.error.as_deref().unwrap_or("machine unavailable"));
@@ -2539,14 +2530,14 @@ impl AppWindow {
             let (document, version, replace, conflict) = match result {
                 Outcome::Read(d, v) => {
                     let replace = !slot.available || slot.version != v || slot.document.is_none();
-                    let projection = crate::mirror::Document::capture(&self.model, (!machine.is_empty()).then_some(machine.as_str()));
+                    let projection = slot.projection(&self.model, &machine);
                     let unsent = slot.document.as_ref().is_some_and(|old| old != &projection);
                     let conflict = replace && unsent && projection != d;
                     (d, v, replace, conflict)
                 }
                 Outcome::Written(d, v) => (d, v, false, false),
                 Outcome::Conflict(d, v) => {
-                    let projection = crate::mirror::Document::capture(&self.model, (!machine.is_empty()).then_some(machine.as_str()));
+                    let projection = slot.projection(&self.model, &machine);
                     let conflict = projection != d;
                     (d, v, true, conflict)
                 }
@@ -2591,7 +2582,8 @@ impl AppWindow {
         if let Some(machines) = machines {
             // Temporary machines are agents' short-lived sandboxes: the app leaves them out.
             let kept = || machines["machines"].as_array().into_iter().flatten().filter(|m| m["temporary"] != true);
-            let states = kept().filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
+            let off = machines::disconnected(kept());
+            let states = kept().filter(|m| m["state"] != "disconnected").filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
             let names = kept().filter_map(|m| Some((m["id"].as_str()?.to_owned(), m["name"].as_str()?.to_owned()))).collect::<HashMap<_, _>>();
             // Only the last listing counts: a name can go to another machine in between.
             let before = std::mem::replace(&mut self.machine_names, names.clone());
@@ -2600,7 +2592,9 @@ impl AppWindow {
             for (id, old) in before.iter().filter(|(id, old)| names.get(*id) != Some(*old)) {
                 let taken = names.values().any(|name| name == old);
                 if !names.contains_key(id) && !taken { continue; } // Gone: below.
-                let Some(slot) = self.documents.remove(old) else { continue };
+                // None: disconnected. What was open there is still kept under its name.
+                let slot = self.documents.remove(old);
+                if slot.is_none() && !names.contains_key(id) { continue; }
                 changed = true;
                 let on = |address: &str, machine: &str| address.split_once('/').is_some_and(|(m, _)| m == machine);
                 // A view stays with the terminal it was opened on, which may answer to another address now.
@@ -2620,10 +2614,10 @@ impl AppWindow {
             machines::recolor(|old| before.iter().find(|(_, name)| *name == old).and_then(|(id, _)| names.get(id)).map(String::as_str));
             for (between, new, slot) in moved {
                 self.rename_machine(&between, new);
-                self.documents.insert(new.clone(), slot);
+                if let Some(slot) = slot { self.documents.insert(new.clone(), slot); }
             }
             for machine in kept() {
-                let Some(name) = machine["name"].as_str() else { continue };
+                let Some(name) = machine["name"].as_str().filter(|name| states.contains_key(name)) else { continue };
                 let state = machine["state"].as_str().unwrap_or("unavailable");
                 let reason = (state != "connected").then(|| machine["why"].as_str().map(str::to_owned).unwrap_or_else(|| match state {
                     "needs_update" => format!("{name} needs a core update; run apc machine update {name}"),
@@ -2643,7 +2637,8 @@ impl AppWindow {
                 self.initial_view = Some(view);
             }
             self.documents.retain(|m, _| m.is_empty() || states.contains_key(m.as_str()));
-            changed |= machines::returned(&mut self.machines_leaving, |m| states.contains_key(m));
+            changed |= !off.keys().eq(self.machines_off.keys());
+            self.machines_off = off;
             let before = self.model.spaces.len();
             self.model.spaces.retain(|s| s.machine.as_deref().is_none_or(|m| states.contains_key(m)));
             changed |= before != self.model.spaces.len();
@@ -2665,7 +2660,7 @@ impl AppWindow {
     /// A link to a file on another machine: a tab there in its folder, or in the folder itself.
     /// Beside the terminal it was in, else in the first space on that machine.
     fn go_to_folder(&mut self, space: Option<String>, machine: &str, path: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = if folder { path } else { path.rsplit_once('/').map_or("/", |(up, _)| if up.is_empty() { "/" } else { up }) };
+        let folder = if folder { path.to_owned() } else { crate::links::remote::folder_of(path) };
         let there = |s: &&model::Space| s.machine.as_deref() == Some(machine);
         let space = space.and_then(|id| self.model.space(&id)).filter(there).or_else(|| self.model.spaces.iter().find(there)).map(|s| s.id.clone());
         match space {
@@ -2745,6 +2740,9 @@ impl AppWindow {
         for t in list.as_array_mut().into_iter().flatten() {
             let Some(obj) = t.as_object_mut() else { continue };
             let report = obj.remove("status").unwrap_or(Value::Null);
+            // One stopped with Ctrl+Z: the shell is in front, so no agent runs there now.
+            let report = if obj.get("suspended") == Some(&Value::Bool(true)) { Value::Null } else { report };
+            obj.remove("progress"); // not shown, and old by the next listing
             let word = crate::apc::status_word(&report).clone();
             obj.insert("status".into(), word);
             obj.insert("program".into(), program_of(&report, running_argv(obj)));
@@ -2770,17 +2768,28 @@ impl AppWindow {
         }
     }
 
+    /// What programs copied in terminals without a pane. A pane does it from its own stream.
+    fn copy_from_hidden(&self, copied: Vec<(String, String)>, cx: &mut Context<Self>) {
+        for (address, text) in copied {
+            let shown = self.terms.values().any(|t| t.address == address && t.view.read(cx).is_attached());
+            if !shown && settings::get().clipboard_write && !crate::apc::of_apollo_tui(&address, &self.live) {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        }
+    }
+
     /// Every few seconds: tells the core how to bring the agents in this window's terminals
     /// back in their conversations (resume.rs). An agent switches conversations on its own.
     fn tend_agents(&mut self, cx: &mut Context<Self>) {
         if self.draining || self.agents_told_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) { return; }
+        let Some(here) = crate::resume::Here::new(&self.core) else { return };
         let Some(mut told) = self.agents_told.take() else { return }; // a pass is running
         self.agents_told_at = Some(Instant::now());
-        let panes: Vec<_> = self.live.values().filter_map(crate::resume::pane).collect();
-        let (on, home) = (settings::get().restore_agents, mods::home());
+        let panes: Vec<_> = self.live.values().filter_map(|t| crate::resume::pane(t, &self.live)).collect();
+        let (on, home, generation) = (settings::get().restore_agents, mods::home(), self.core_generation);
         cx.spawn(async move |this, cx| {
             let told = cx.background_executor().spawn(async move {
-                crate::resume::tend(&panes, on, &home, &|| model::now_ms() / 1000, &crate::resume::Here, &mut told);
+                crate::resume::tend(&panes, on, &home, generation, &here, &mut told);
                 told
             }).await;
             let _ = this.update(cx, |this, _| this.agents_told = Some(told));
@@ -2905,6 +2914,7 @@ impl AppWindow {
                 || self.model.pane_of(addr).is_some()
                 || self.changing_terminals.contains(addr)
                 || self.closing_terminals.contains_key(addr)
+                || crate::apc::of_apollo_tui(addr, &self.live)
             {
                 continue;
             }
@@ -2982,16 +2992,22 @@ impl AppWindow {
     fn track_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let home = mods::home().to_string_lossy().into_owned();
         let mut todo: HashMap<(Option<String>, String), Vec<String>> = HashMap::new();
-        let mut moved = false;
+        let (mut moved, mut behind) = (false, Vec::new());
         for (addr, rec) in &self.live {
-            // Core's live folder of what runs there (any machine), else the shell's (local).
+            // Core's live folder of what runs there (any machine), else the shell's.
+            let front = rec.get("foreground").and_then(|f| f.get("pid")).and_then(Value::as_u64);
             let cwd = rec
                 .get("foreground")
                 .and_then(|f| f.get("cwd"))
                 .and_then(Value::as_str)
                 .map(str::to_owned)
-                // (a pid on another machine or inside WSL means nothing here)
-                .or_else(|| rec.get("pid").and_then(Value::as_u64).filter(|_| !addr.contains('/') && crate::wsl::active().is_none()).and_then(crate::process_cwd::read).map(|p| p.to_string_lossy().into_owned()))
+                .or_else(|| {
+                    if self.shell_folders.get(addr).is_none_or(|(of, _)| *of != front) {
+                        self.shell_folders.insert(addr.clone(), (front, self.cwds.get(addr).cloned()));
+                        behind.extend(rec.get("pid").and_then(Value::as_u64).map(|shell| (addr.clone(), front, shell)));
+                    }
+                    self.shell_folders[addr].1.clone()
+                })
                 .or_else(|| rec.get("cwd").and_then(Value::as_str).map(str::to_owned));
             let Some(cwd) = cwd else { continue };
             let busy = busy(rec);
@@ -3008,6 +3024,19 @@ impl AppWindow {
             }
         }
         self.folders_checked.retain(|a, _| self.live.contains_key(a));
+        self.shell_folders.retain(|a, _| self.live.contains_key(a));
+        for (addr, front, shell) in behind {
+            let (core, terminal) = (self.core.clone(), addr.clone());
+            cx.spawn(async move |this, cx| {
+                let answer = cx.background_executor().spawn(async move { core.call("terminal.processes", json!({ "terminal": terminal })) }).await;
+                let Ok(answer) = answer else { return };
+                let Some(cwd) = answer["processes"].as_array().into_iter().flatten().find(|p| p["pid"] == shell).and_then(|p| p["cwd"].as_str()) else { return };
+                // The next look at the folders uses it.
+                let _ = this.update(cx, |this, _| {
+                    if let Some(known) = this.shell_folders.get_mut(&addr).filter(|(of, _)| *of == front) { known.1 = Some(cwd.to_owned()); }
+                });
+            }).detach();
+        }
         // Refresh unnamed spaces when a terminal moves.
         if moved {
             self.save();
@@ -3118,7 +3147,7 @@ impl AppWindow {
             Some(slot) if slot.available => Ok(()),
             Some(slot) => Err(slot.error.clone().unwrap_or_else(|| "This machine's layout is unavailable. Try again when it reconnects.".into())),
             None => Err(match machine {
-                Some(m) => format!("{app} has no machine called {m}. See apc machine ls; machines added with --temp stay out of {app}.", app = crate::brand::NAME),
+                Some(m) => format!("{app} has no machine called {m}. See apc machine ls; machines added with --hidden stay out of {app}.", app = crate::brand::NAME),
                 None => "This machine's layout is unavailable. Try again when it reconnects.".into(),
             }),
         }
@@ -3507,12 +3536,14 @@ impl AppWindow {
 
     fn start_terminal_change(&mut self, address: String, change: TerminalChange, window: &mut Window, cx: &mut Context<Self>) {
         let machine = address.split_once('/').map(|(m, _)| m);
-        let (keep, labels) = match &change {
+        let (keep, mut labels) = match &change {
             TerminalChange::Keep { space, tab, .. } => (true, json!({
                 "apollo.space":crate::mirror::local(space, machine), "apollo.tab":crate::mirror::local(tab, machine),
             })),
             TerminalChange::Park => (false, json!({"apollo.space":"","apollo.tab":"","apollo.pane-name":"","apollo.space-name":""})),
         };
+        // A pane only shows one of Apollo TUI's: nothing about it changes in the core.
+        let tui = crate::apc::of_apollo_tui(&address, &self.live);
         let (tx, rx) = std::sync::mpsc::channel();
         self.changing_terminals.insert(address.clone());
         self.pending_terminals.insert(address.clone(), PendingTerminalChange { change, reply: rx });
@@ -3521,8 +3552,18 @@ impl AppWindow {
         // The drain must not need the foreground continuation to start this work.
         let job = cx.background_executor().spawn(async move {
             let result = (|| {
+                if tui { return anyhow::Ok(()); }
+                let record = core.call("terminal.get", json!({"terminal":addr}))?;
+                let mut params = json!({"terminal":addr,"keep":keep});
+                // In a pane of its own it doesn't end with the agent that started it. The label
+                // remembers that, so sending it back ties only one that was tied before.
+                if keep && record["die_with_parent"] == true {
+                    (params["outlive_parent"], labels["apollo.untied"]) = (true.into(), "1".into());
+                } else if !keep && record.pointer("/labels/apollo.untied").is_some() {
+                    (params["outlive_parent"], labels["apollo.untied"]) = (false.into(), "".into());
+                }
                 core.call("terminal.label", json!({"terminal":addr,"labels":labels}))?;
-                core.call("terminal.keep", json!({"terminal":addr,"keep":keep}))?;
+                core.call("terminal.keep", params)?;
                 anyhow::Ok(())
             })().map_err(|e| format!("{e:#}"));
             let _ = tx.send(result);
@@ -3586,7 +3627,8 @@ impl AppWindow {
         self.kill(addresses, cx);
     }
 
-    fn kill(&mut self, addresses: Vec<String>, cx: &mut Context<Self>) {
+    fn kill(&mut self, mut addresses: Vec<String>, cx: &mut Context<Self>) {
+        addresses.retain(|a| !crate::apc::of_apollo_tui(a, &self.live));
         self.closing_terminals.extend(addresses.iter().cloned().map(|a| (a, false)));
         // Off the UI thread: a kill waits for the program to go, and for slow machines.
         let core = self.core.clone();
@@ -3671,8 +3713,7 @@ impl AppWindow {
     }
 
     fn command_error(&mut self, name: &str, error: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let spec = json!({"kind":"toast", "notification":{"title":format!("{name} failed"),"body":error,"level":"error"}});
-        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
+        self.error_notice(&format!("{name} failed"), error, window, cx);
     }
 
     /// Runs a command and says what it made or why not. Scripts and agents
@@ -3723,7 +3764,6 @@ impl AppWindow {
             return json!({ "error": "a terminal layout block is focused, not a pane; focus a pane or pass an explicit pane id" });
         }
         if name.starts_with("machine.") {
-            if person { crate::telemetry::command(command.name); }
             return self.machine_command(name, &args, person, reply, window, cx);
         }
         if person && name.ends_with(".rename") && args.get("name").is_none_or(Value::is_null) {
@@ -3735,14 +3775,12 @@ impl AppWindow {
             return json!({ "error": format!("{name} needs {arg}") });
         }
         if name == "agent.interrupt" {
-            if person { crate::telemetry::command(command.name); }
             return self.agent_interrupt(&args, reply, window, cx);
         }
         if name == "agent.rename" {
             return self.rename_agent(&args, reply, window, cx);
         }
         if person {
-            crate::telemetry::command(command.name);
             // A page has the terminals' place: that is what closes, not a terminal nobody sees.
             if closes_shown(name, &args) && !self.shows_tab() && self.shown_chrome().page().is_some() {
                 self.chrome_mut().uncover_tab();
@@ -4118,6 +4156,7 @@ impl AppWindow {
                 };
                 let t = Self::owned(a, "terminal").or_else(|| self.focused_terminal(window, cx).map(|t| t.address.clone()));
                 let Some(t) = t.filter(|t| self.live.contains_key(t)) else { return self.fail("no such running terminal") };
+                if crate::apc::of_apollo_tui(&t, &self.live) { return self.fail(OF_APOLLO_TUI); }
                 // Off the UI thread: a terminal on a slow machine answers late.
                 let core = self.core.clone();
                 let params = json!({ "terminal": t, "labels": { "apollo.right-click": to } });
@@ -4135,6 +4174,7 @@ impl AppWindow {
                 if !self.live.contains_key(&t) {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
+                if crate::apc::of_apollo_tui(&t, &self.live) { return self.fail(OF_APOLLO_TUI); }
                 let core = self.core.clone();
                 let params = json!({ "terminal": t, "labels": { "apollo.pinned": if pinned { "1" } else { "" } } });
                 cx.background_executor()
@@ -4158,6 +4198,7 @@ impl AppWindow {
                 if !self.live.contains_key(t) {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
+                if crate::apc::of_apollo_tui(t, &self.live) { return self.fail(OF_APOLLO_TUI); }
                 self.kill_tree(t, cx);
             }
             "terminal.peek" => {
@@ -4447,17 +4488,6 @@ impl AppWindow {
                 }
                 return;
             }
-            "app.feedback" => {
-                let from = Self::owned(a, "from").unwrap_or_else(|| "person".into());
-                if !matches!(from.as_str(), "person" | "agent") {
-                    return self.fail("from must be person or agent");
-                }
-                // A window, not a dialog: the app stays usable behind it (copy an error, paste it in).
-                let spec = json!({ "mod": "frame-feedback", "kind": "window", "key": "feedback", "width": 680,
-                    "props": { "message": Self::owned(a, "message").unwrap_or_default(), "from": from, "layout": self.layout_name } });
-                self.open_overlay(mods::new_overlay_id(), spec, window, cx);
-                return;
-            }
             "app.settings" => {
                 let section = Self::owned(a, "section");
                 if self.overlays.iter().any(|o| o.id == "settings") {
@@ -4727,7 +4757,9 @@ impl AppWindow {
     }
 
     fn error_notice(&mut self, title: &str, body: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let spec = json!({"kind":"toast", "notification":{"title":title, "body":body, "level":"error"}});
+        // A click on it updates the machine whose core is too old for what was asked.
+        let action = crate::apc::outdated(body).map(|machine| json!({ "name": "machine.update", "args": { "machine": machine } }));
+        let spec = json!({"kind":"toast", "notification":{"title":title, "body":body, "level":"error", "action":action}});
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
 
@@ -5128,7 +5160,6 @@ impl AppWindow {
         // was missed.
         self.polls += 1;
         if self.polls.is_multiple_of(25) {
-            self.observe();
             // The theme's own file: nothing else looks at it.
             self.apply_look(window, cx);
         }
@@ -6633,6 +6664,8 @@ fn sized(slot: Div, n: &Node, axis: Axis, total_weight: f32) -> Div {
     slot
 }
 
+const OF_APOLLO_TUI: &str = concat!("that terminal belongs to ", crate::brand::name!(), " TUI: change or end it there");
+
 fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, Value>) -> Vec<String> {
     let mut i = 0;
     while i < doomed.len() {
@@ -6642,6 +6675,7 @@ fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, V
             if rec["parent"].as_str() == Some(parent.as_str())
                 && !doomed.contains(addr)
                 && model.pane_of(addr).is_none()
+                && !crate::apc::of_apollo_tui(addr, live)
                 && !rec.pointer("/labels/apollo.space").and_then(Value::as_str).is_some_and(|space| !space.is_empty())
             {
                 doomed.push(addr.clone());
@@ -7088,6 +7122,8 @@ mod tests {
             ("box/t4", json!({"parent": "box/t1"})),
             ("box/t5", json!({"parent": "box/t4"})),
             ("box/t6", json!({"parent": "box/t1", "labels": {"apollo.space": "other"}})),
+            ("box/t7", json!({"parent": "box/t1", "labels": {"tui.pane": "1"}})),
+            ("box/t8", json!({"parent": "box/t7"})),
         ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
         let mut doomed = kill_targets(vec!["box/t1".into()], &model, &live);
         doomed.sort();
@@ -9878,6 +9914,113 @@ export default class extends View {
     }
 
     #[test]
+    fn a_terminal_of_apollo_tui_is_shown_and_left_alone() {
+        in_own_process("terminals_of_apollo_tui");
+    }
+
+    #[gpui::test]
+    fn terminals_of_apollo_tui(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("terminals_of_apollo_tui") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| {
+            send.send((request["method"].as_str().unwrap().to_owned(), request["params"]["terminal"].as_str().unwrap_or_default().to_owned())).unwrap();
+            Some(Ok(json!({"state": "live", "keep": true, "labels": {"apollo.space": "s"}})))
+        });
+        let agent = |address: &str, parent: Option<&str>, labels| json!({"address": address, "state": "live", "pid": 1, "turn": 2, "keep": true, "parent": parent, "labels": labels, "status": {"state": "idle", "app": "claude-code"}});
+        let list = json!({"terminals": [
+            agent("t1", None, json!({"apollo.space": "s"})), agent("t2", Some("t1"), json!({})),
+            agent("t5", None, json!({"tui.pane": "1", "apollo.space": "s"})), agent("t6", Some("t5"), json!({"apollo.space": "s"})),
+        ]});
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.window_active = true;
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s", "work", "", crate::model::Tab::new("a", "", "p1", "t1"));
+            this.terminals_listed(list, window, cx);
+        });
+        cx.run_until_parked();
+        let run = |cx: &mut gpui::VisualTestContext, name: &'static str, args| {
+            let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+            cx.run_until_parked();
+            answer
+        };
+        assert_eq!(view.update_in(cx, |this, _, _| this.model.all_addresses()), ["t1"], "none of its is taken in");
+        // A person opens one, looks at it, and closes the pane.
+        let shown = run(cx, "terminal.keep", json!({"terminal": "t5", "place": "right"}));
+        assert!(shown.get("error").is_none(), "{shown}");
+        assert_eq!(view.update_in(cx, |this, _, _| this.model.all_addresses()), ["t1", "t5"]);
+        run(cx, "terminal.park", json!({"terminal": "t5"}));
+        assert_eq!(view.update_in(cx, |this, _, _| this.model.all_addresses()), ["t1"]);
+        let shown = run(cx, "terminal.keep", json!({"terminal": "t5", "place": "right"}));
+        run(cx, "pane.close", json!({"pane": shown["pane"]}));
+        assert_eq!(view.update_in(cx, |this, _, _| this.model.all_addresses()), ["t1"], "the pane goes");
+        for (name, args) in [("terminal.kill", json!({"terminal": "t6"})), ("terminal.pin", json!({"terminal": "t5", "pinned": true})), ("terminal.right_click", json!({"terminal": "t5", "to": "program"}))] {
+            assert!(run(cx, name, args)["error"].as_str().unwrap().contains("Apollo TUI"), "{name}");
+        }
+        run(cx, "terminal.kill", json!({"terminal": "t1"}));
+        let told: Vec<_> = requests.try_iter().filter(|(method, _)| matches!(method.as_str(), "terminal.label" | "terminal.keep" | "terminal.kill" | "terminal.resume")).collect();
+        assert!(told.iter().any(|(method, t)| method == "terminal.label" && t == "t1"), "{told:?}");
+        assert_eq!(told.iter().filter(|(method, _)| method == "terminal.kill").map(|(_, t)| t.as_str()).collect::<std::collections::BTreeSet<_>>(), ["t1", "t2"].into());
+        assert!(told.iter().all(|(_, t)| t != "t5" && t != "t6"), "{told:?}");
+    }
+
+    #[test]
+    fn a_copy_in_a_terminal_without_a_pane_reaches_the_clipboard() {
+        in_own_process("copy_without_a_pane");
+    }
+
+    #[gpui::test]
+    fn copy_without_a_pane(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("copy_without_a_pane") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let core = crate::apc::with_test_rpc(|request| Some(Ok(json!({"channel": 7, "size_control": true, "terminal": {"address": request["params"]["terminal"]}}))));
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.model.add_space("s", "work", "", crate::model::Tab::new("a", "", "p1", "t1"));
+            this.live.insert("t5".into(), json!({"labels": {"tui.pane": "1"}}));
+            this.sync(window, cx);
+        });
+        cx.executor().allow_parking();
+        cx.executor().advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        view.update_in(cx, |this, _, cx| assert!(this.terms["p1"].view.read(cx).is_attached()));
+        let mut copy = |terminal: &str, text: &str| {
+            view.update_in(cx, |this, _, cx| this.copy_from_hidden(vec![(terminal.into(), text.into())], cx));
+            cx.read_from_clipboard().and_then(|item| item.text())
+        };
+        assert_eq!(copy("t2", "from a helper").as_deref(), Some("from a helper"));
+        assert_eq!(copy("t1", "its pane does it").as_deref(), Some("from a helper"));
+        assert_eq!(copy("t5", "not ours").as_deref(), Some("from a helper"));
+        let person = crate::settings::Person { clipboard_write: false, ..Default::default() };
+        crate::settings::set(crate::settings::Settings::compose(&person, &Default::default(), true));
+        assert_eq!(copy("t2", "off").as_deref(), Some("from a helper"));
+    }
+
+    #[test]
+    fn a_suspended_agent_shows_as_the_shell_in_front_of_it() {
+        in_own_process("suspended_agent");
+    }
+
+    #[gpui::test]
+    fn suspended_agent(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("suspended_agent") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "work", "", crate::model::Tab::new("a", "", "p1", "t1"));
+            for (suspended, status) in [(json!(false), Some("working")), (json!(true), None), (serde_json::Value::Null, Some("working"))] {
+                this.terminals_listed(json!({"terminals": [{"address": "t1", "state": "live", "suspended": suspended, "progress": {"raw": "4;1;4"}, "argv": ["zsh"],
+                    "foreground": {"argv": ["zsh"]}, "status": {"state": "working", "app": "claude-code"}}]}), window, cx);
+                assert_eq!(this.model.status("t1"), status, "{suspended}");
+                assert!(this.live["t1"].get("progress").is_none());
+            }
+        });
+    }
+
+    #[test]
     fn terminal_launch_completes_without_holding_up_the_window() {
         in_own_process("delayed_terminal_launch");
     }
@@ -9959,6 +10102,91 @@ export default class extends View {
     }
 
     #[test]
+    fn a_helper_in_a_pane_of_its_own_outlives_its_starter() {
+        in_own_process("untied_helper");
+    }
+
+    #[gpui::test]
+    fn untied_helper(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("untied_helper") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        // t2 ends with its starter, and t3 was started to outlive it.
+        let mut records = std::collections::HashMap::from([("t2", json!({"die_with_parent":true,"labels":{}})), ("t3", json!({"die_with_parent":false,"labels":{}}))]);
+        let core = crate::apc::with_test_rpc(move |request| {
+            let (method, params) = (request["method"].as_str().unwrap(), &request["params"]);
+            let Some(record) = params["terminal"].as_str().and_then(|t| records.get_mut(t)) else { return Some(Ok(json!({}))) };
+            match method {
+                "terminal.label" => for (key, value) in params["labels"].as_object().unwrap() {
+                    if value == "" { record["labels"].as_object_mut().unwrap().remove(key); } else { record["labels"][key] = value.clone(); }
+                },
+                "terminal.keep" => {
+                    send.send(params.clone()).unwrap();
+                    if let Some(outlive) = params["outlive_parent"].as_bool() { record["die_with_parent"] = (!outlive).into(); }
+                }
+                _ => {}
+            }
+            Some(Ok(record.clone()))
+        });
+        view.update_in(cx, |this, _, _| {
+            this.core = core;
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "", "pa", "t1"));
+            for t in ["t1", "t2", "t3"] { this.live.insert(t.into(), json!({"state":"live","parent":"t1","labels":{}})); }
+        });
+        for (terminal, name, sent) in [
+            ("t2", "terminal.keep", json!({"terminal":"t2","keep":true,"outlive_parent":true})),
+            ("t2", "terminal.park", json!({"terminal":"t2","keep":false,"outlive_parent":false})),
+            ("t2", "terminal.keep", json!({"terminal":"t2","keep":true,"outlive_parent":true})),
+            ("t3", "terminal.keep", json!({"terminal":"t3","keep":true})),
+            ("t3", "terminal.park", json!({"terminal":"t3","keep":false})),
+        ] {
+            view.update_in(cx, |this, window, cx| {
+                assert_eq!(this.run_as(name, json!({"terminal":terminal}), false, window, cx)["pending"], true);
+            });
+            cx.run_until_parked();
+            assert_eq!(requests.try_iter().collect::<Vec<_>>(), [sent]);
+        }
+    }
+
+    #[test]
+    fn the_shells_folder_stands_in_for_one_that_cannot_be_read() {
+        in_own_process("shell_folders");
+    }
+
+    #[gpui::test]
+    fn shell_folders(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("shell_folders") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| {
+            if request["method"] != "terminal.processes" { return Some(Ok(json!({}))); }
+            send.send(request["params"]["terminal"].as_str().unwrap().to_owned()).unwrap();
+            Some(Ok(json!({"processes":[{"pid":10,"cwd":"/shell"},{"pid":20,"name":"sudo"}],"complete":false})))
+        });
+        view.update_in(cx, |this, _, _| this.core = core);
+        let look = |cx: &mut gpui::VisualTestContext, front: serde_json::Value| {
+            for _ in 0..2 {
+                view.update_in(cx, |this, window, cx| {
+                    for t in ["t1", "box/t1"] { this.live.insert(t.into(), json!({"state":"live","pid":10,"cwd":"/start","foreground":front})); }
+                    this.track_folders(window, cx);
+                });
+                cx.run_until_parked();
+            }
+            let mut asked: Vec<_> = requests.try_iter().collect();
+            asked.sort();
+            (asked, view.update_in(cx, |this, _, _| [this.cwds["t1"].clone(), this.cwds["box/t1"].clone()]))
+        };
+        let both = |cwd: &str| [cwd.to_owned(), cwd.to_owned()];
+        assert_eq!(look(cx, json!({"pid":10,"cwd":"/there"})), (vec![], both("/there")));
+        assert_eq!(look(cx, json!({"pid":20,"name":"sudo"})), (vec!["box/t1".to_owned(), "t1".into()], both("/shell")));
+        assert_eq!(look(cx, json!({"pid":20,"name":"sudo"})), (vec![], both("/shell")));
+        assert_eq!(look(cx, json!({"pid":10,"cwd":"/back"})), (vec![], both("/back")));
+    }
+
+    #[test]
     fn a_terminal_on_a_machine_that_is_away_says_so() {
         in_own_process("away_notice_over_terminals");
     }
@@ -9992,8 +10220,10 @@ export default class extends View {
             if !method.starts_with("machine.") { return Some(Ok(json!({}))); }
             send.send((method.clone(), request["params"].clone())).unwrap();
             Some(match method.as_str() {
-                "machine.list" => Ok(json!({"machines":[{"name":"devbox","target":"sam@devbox","via":false,"session":null}]})),
-                "machine.add" if request["params"]["target"] == "new" => Err(json!({"message":"apc is not installed on new","data":{"kind":"apc_missing"}})),
+                "machine.add" => Err(json!({"message":"apc is not installed on new","data":{"kind":"apc_missing"}})),
+                "machine.connect" if request["params"]["machine"] == "bare" => Ok(json!({"name":"bare","state":"unreachable","why":"apc is not installed on bare"})),
+                "machine.connect" if request["params"]["machine"] == "old" => Ok(json!({"name":"old","state":"needs_update"})),
+                "machine.update" => Err(json!({"message":"on old: No space left on device","data":{"kind":"install_failed","hint":"nothing was changed there"}})),
                 _ => Ok(json!({"name":"devbox","state":"connected"})),
             })
         });
@@ -10021,49 +10251,78 @@ export default class extends View {
         assert_eq!((super::machines::label("big-lab"), super::machines::label("lab")), ("Big Lab".into(), "lab".into()));
         assert!(run(cx, "machine.remove", json!({"machine":123,"confirmed":true}))["error"].as_str().unwrap().contains("name"), "never another one");
 
-        // Disconnected, it stays known, also when an older listing comes in late.
+        // Disconnected: the core keeps the machine, and only its listing says so.
         assert!(run(cx, "machine.disconnect", json!({"machine":"DevBox"})).get("error").is_none());
-        assert_eq!(asked().iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), ["machine.list", "machine.rm"]);
-        let off = || super::machines::disconnected(|_| false).map(|m| m["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        for names in [&["devbox", "lab"][..], &["lab"]] {
-            view.update_in(cx, |this, window, cx| { this.documents_updated(listed(names), Vec::new(), window, cx); });
-            assert_eq!(off(), ["devbox"]);
-        }
-        // Disconnected, its name is still taken, also for one apollo-core knows.
-        assert!(run(cx, "machine.rename", json!({"machine":"lab","name":"DevBox"}))["error"].as_str().unwrap().contains("already"));
-        assert!(run(cx, "machine.rename", json!({"machine":"devbox","name":"Bad/Host"}))["error"].as_str().unwrap().contains("32"));
-        // Its colors and what was open there go along with a new name, and back.
+        assert_eq!(asked(), [("machine.disconnect".into(), json!({"machine":"devbox"}))]);
+        let states = |list: &[(&str, &str, &str)]| Some(json!({"machines": list.iter().map(|(id, name, state)| json!({"id":id,"name":name,"state":state,"target":format!("sam@{name}")})).collect::<Vec<_>>()}));
+        let off = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |this, _| (this.machines_off.keys().cloned().collect::<Vec<_>>(), this.documents.keys().filter(|m| !m.is_empty()).cloned().collect::<Vec<_>>()));
         crate::mods::set_shared("space.colors".into(), json!({"devbox/s":"ansi5"}));
-        view.update_in(cx, |this, _, _| this.initial_view = Some(serde_json::from_value(json!({"active":"devbox/s","spaces":{"devbox/s":"devbox/t"},"tabs":{},"recent":[],"attention":{}})).unwrap()));
-        run(cx, "machine.rename", json!({"machine":"devbox","name":"Den"}));
-        assert_eq!((off(), crate::mods::shared("space.colors").unwrap()), (vec!["den".into()], json!({"den/s":"ansi5"})));
-        view.update_in(cx, |this, _, _| assert_eq!(serde_json::to_value(&this.initial_view).unwrap()["active"], "den/s"));
-        run(cx, "machine.rename", json!({"machine":"den","name":"DevBox"}));
+        view.update_in(cx, |this, window, cx| {
+            this.documents_updated(listed(&["devbox", "lab"]), Vec::new(), window, cx);
+            this.model.add_space("devbox/s", "work", "", crate::model::Tab::new("devbox/t", "", "devbox/p", "devbox/t1"));
+            this.model.space_mut("devbox/s").unwrap().machine = Some("devbox".into());
+            this.documents_updated(states(&[("devbox", "devbox", "disconnected"), ("lab", "lab", "connected")]), Vec::new(), window, cx);
+            assert!(this.model.space("devbox/s").is_none());
+        });
+        assert_eq!(off(cx), (vec!["devbox".into()], vec!["lab".into()]));
+        assert_eq!(crate::mods::published_machines().as_array().unwrap().last().unwrap(), &json!({"name":"devbox","layout":"unavailable","connected":false,"since":null,"off":true}));
+        assert_eq!(run(cx, "machine.disconnect", json!({"machine":"devbox"})), json!({"ok":true}), "twice is fine");
+        assert!(run(cx, "machine.update", json!({"machine":"devbox"}))["error"].as_str().unwrap().contains("disconnected"));
+        assert!(run(cx, "machine.rename", json!({"machine":"lab","name":"DevBox"}))["error"].as_str().unwrap().contains("already"));
         assert_eq!(asked().len(), 0);
-        run(cx, "machine.connect", json!({"machine":"devbox"}));
-        assert_eq!(asked(), [("machine.add".into(), json!({"name":"devbox","target":"sam@devbox","session":null}))]);
-        assert!(off().is_empty());
-        assert_eq!(super::machines::label("devbox"), "DevBox");
-
-        // Added again from a terminal, it is not disconnected any more.
-        view.update_in(cx, |this, window, cx| { this.documents_updated(listed(&["devbox", "lab"]), Vec::new(), window, cx); });
-        run(cx, "machine.disconnect", json!({"machine":"devbox"}));
-        for (names, left) in [(&["lab"][..], 1), (&["devbox", "lab"], 0)] {
-            view.update_in(cx, |this, window, cx| { this.documents_updated(listed(names), Vec::new(), window, cx); });
-            assert_eq!(off().len(), left);
-        }
+        // Its colors and what was open there go along with a new name.
+        run(cx, "machine.rename", json!({"machine":"devbox","name":"Den"}));
+        assert_eq!(asked(), [("machine.rename".into(), json!({"machine":"devbox","new_name":"den"}))]);
+        view.update_in(cx, |this, window, cx| { this.documents_updated(states(&[("devbox", "den", "disconnected"), ("lab", "lab", "connected")]), Vec::new(), window, cx); });
+        assert_eq!((off(cx).0, crate::mods::shared("space.colors").unwrap()), (vec!["den".into()], json!({"den/s":"ansi5"})));
+        assert_eq!(super::machines::label("den"), "Den");
+        view.update_in(cx, |this, _, _| assert!(serde_json::to_value(&this.initial_view).unwrap()["spaces"].get("den/s").is_some()));
+        // Connected again, here or in a terminal.
+        run(cx, "machine.connect", json!({"machine":"den"}));
+        assert_eq!(asked(), [("machine.connect".into(), json!({"machine":"den"}))]);
+        view.update_in(cx, |this, window, cx| { this.documents_updated(states(&[("devbox", "den", "connecting"), ("lab", "lab", "connected")]), Vec::new(), window, cx); });
+        assert_eq!(off(cx), (vec![], vec!["den".into(), "lab".into()]));
 
         // What the setup dialog can solve opens it for the person, and is an error for a script.
         assert!(run(cx, "machine.add", json!({"target":"new"}))["error"].as_str().unwrap().contains("not installed"));
-        crate::mods::set_shared("machines.off".into(), json!({"new":{"target":"new","via":false,"session":null,"since":1}}));
-        view.update_in(cx, |this, window, cx| { this.run_as("machine.connect", json!({"machine":"new"}), true, window, cx); });
+        view.update_in(cx, |this, window, cx| { this.documents_updated(states(&[("b", "bare", "disconnected"), ("o", "old", "unreachable")]), Vec::new(), window, cx); });
+        assert!(run(cx, "machine.connect", json!({"machine":"bare"}))["error"].as_str().unwrap().contains("not installed"));
+        view.update_in(cx, |this, window, cx| { this.run_as("machine.connect", json!({"machine":"bare"}), true, window, cx); });
         cx.run_until_parked();
         view.update_in(cx, |this, window, cx| {
-            assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Dialog));
-            assert!(this.run_as("machine.remove", json!({"machine":"new"}), false, window, cx)["error"].as_str().unwrap().contains("confirmed"));
+            let dialog = this.overlays.iter().find(|o| o.kind == super::OverlayKind::Dialog).unwrap();
+            assert_eq!(dialog.instance.as_ref().unwrap().props["connect"], json!({"name":"bare","target":"sam@bare"}));
+            assert!(this.run_as("machine.remove", json!({"machine":"bare"}), false, window, cx)["error"].as_str().unwrap().contains("confirmed"));
         });
-        assert_eq!(run(cx, "machine.remove", json!({"machine":"new","confirmed":true})), json!({"ok":true}));
-        assert!(off().is_empty());
+        asked();
+        run(cx, "machine.remove", json!({"machine":"bare","confirmed":true}));
+        assert_eq!(asked(), [("machine.rm".into(), json!({"machine":"bare"}))]);
+        // One that is only too old is updated, and says why it could not be.
+        assert_eq!(run(cx, "machine.update", json!({"machine":"old"}))["error"], "on old: No space left on device");
+        asked();
+        view.update_in(cx, |this, window, cx| { this.run_as("machine.connect", json!({"machine":"old"}), true, window, cx); });
+        cx.run_until_parked();
+        assert_eq!(asked().iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["machine.connect", "machine.update"]);
+    }
+
+    #[test]
+    fn a_notice_that_a_machine_is_too_old_updates_it() {
+        in_own_process("notice_updates_machine");
+    }
+
+    #[gpui::test]
+    fn notice_updates_machine(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("notice_updates_machine") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            let mut action = |error: &str| {
+                this.command_error("terminal.keep", error, window, cx);
+                this.overlays.last().unwrap().instance.as_ref().unwrap().props["action"].clone()
+            };
+            assert_eq!(action("devbox's apc is older (apc machine update devbox)"), json!({"name":"machine.update","args":{"machine":"devbox"}}));
+            assert_eq!(action("devbox is unreachable: timed out"), json!(null));
+        });
     }
 
     #[test]
@@ -10549,7 +10808,6 @@ export default class extends View {
 
     #[gpui::test]
     fn remote_link_hover(cx: &mut gpui::TestAppContext) {
-        use base64::Engine as _;
         use gpui::*;
         use serde_json::json;
         if !running_alone("remote_link_hover") { return; }
@@ -10558,17 +10816,17 @@ export default class extends View {
         let mut tabs = 1;
         let core = crate::apc::with_test_rpc(move |request| {
             let params = request["params"].clone();
-            let argv: Vec<_> = params["argv"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
-            send.send((request["method"].as_str().unwrap().to_owned(), params)).unwrap();
-            Some(Ok(if request["method"] == "terminal.run" { { tabs += 1; json!({"address": format!("devbox/t{tabs}")}) } } else if argv.get(2).is_some_and(|s| s == crate::links::remote::PROBE) {
+            send.send((request["method"].as_str().unwrap().to_owned(), params.clone())).unwrap();
+            Some(Ok(match request["method"].as_str().unwrap() {
+                "terminal.run" => { tabs += 1; json!({"address": format!("devbox/t{tabs}")}) }
                 // Only these are there. Nothing of the kind is on this computer.
-                let said: String = argv[5..].iter().map(|text| match text.as_str() {
-                    "~/no-such-proj" => "d /home/sam/no-such-proj\n",
-                    "src/no-such-main.rs" => "f /home/sam/no-such-proj/src/no-such-main.rs\n",
-                    _ => "n\n",
-                }).collect();
-                json!({"code":0, "stdout": base64::engine::general_purpose::STANDARD.encode(said)})
-            } else { json!({"code":40}) }))
+                "file.stat" => match params["path"].as_str().unwrap() {
+                    "~/no-such-proj" => json!({"path":"/home/sam/no-such-proj","exists":true,"kind":"folder"}),
+                    path @ "/home/sam/no-such-proj/src/no-such-main.rs" => json!({"path":path,"exists":true,"kind":"file"}),
+                    path => json!({"path":path,"exists":false}),
+                },
+                _ => json!({}),
+            }))
         });
         let term = view.update_in(cx, |this, window, cx| {
             this.core = core;

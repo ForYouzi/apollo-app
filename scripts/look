@@ -18,7 +18,11 @@ before=4b254f7ab1e2af78b7290bf139c45a35fabf7015
 
 take() {
   local bin=$1 out=$2 kind failed=0 runs=()
+  # Pictures of an earlier run would be counted.
+  if [[ -d $out && -n $(ls -A "$out") ]]; then echo "$out is not empty" >&2; return 1; fi
   mkdir -p "$out"
+  # A fixed place: the names of these folders are in the pictures.
+  rm -rf /tmp/apollo-look
   bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
   out=$(cd "$out" && pwd)
   for kind in dark light small big; do
@@ -33,7 +37,6 @@ take() {
 # One kind of picture, in folders of its own: their names are in the pictures.
 draw() {
   local bin=$1 out=$2 kind=$3 root=/tmp/apollo-look/$3 core
-  rm -rf "$root"
   mkdir -p "$root/user/code" "$root/bin" "$root/home" "$root/tmp"
   echo '{"machines":[]}' >"$root/bin/machines.json"
   # No program of the person's answers here. `hc` and `apc` are the core's command, for mods.
@@ -85,21 +88,22 @@ program() {
 }
 
 ci() {
-  local work=$here/target/look old new built
+  local work=$here/target/look old new built ghostty
   mkdir -p "$work"
   new=$(program "$here" "$PKGS" "$@")
   old=$work/before-$before
   if [[ ! -x $old ]]; then
     git -C "$here" fetch --depth 1 origin "$before"
     git -C "$here" worktree add --force --detach "$work/src" "$before"
-    cp -R "$here/vendor/ghostty/." "$work/src/vendor/ghostty/"
+    ghostty=$(git -C "$here" rev-parse "$before:vendor/ghostty")
+    git -C "$here/vendor/ghostty" fetch --depth 1 https://github.com/ghostty-org/ghostty "$ghostty"
+    git -C "$here/vendor/ghostty" archive "$ghostty" | tar -x -C "$work/src/vendor/ghostty"
     built=$(CARGO_TARGET_DIR=$here/target program "$work/src" "-p herdr-app -p herdr-shell" "${@//apollo-shell/herdr-shell}")
     cp "$built" "$old.tmp"
     strip "$old.tmp"
     mv "$old.tmp" "$old"
     git -C "$here" worktree remove --force "$work/src"
   fi
-  rm -rf "$work/old" "$work/new"
   take "$old" "$work/old"
   take "$new" "$work/new"
   compare "$new" "$work/old" "$work/new"

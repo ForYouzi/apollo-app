@@ -21,6 +21,7 @@ function setup() {
     async tick() { this.ticks++; }
     async check() { this.checks++; }
   }
+  const isInstall = (t: any) => t.argv.includes("--install");
   class SetupBox {
     arrivals = 0;
     constructor(public setup: any, public owner: any) {}
@@ -28,7 +29,7 @@ function setup() {
     async close() { this.setup.cancelled = true; }
   }
   const values = {
-    View: class {}, div() {}, svg() {}, v_flex() {}, h_flex() {}, Scrollbar: {}, iconButton() {}, quietButton() {}, HerdAdd: class {}, Setup, SetupBox, address, RenameMachine: class {},
+    View: class {}, div() {}, svg() {}, v_flex() {}, h_flex() {}, Scrollbar: {}, iconButton() {}, quietButton() {}, HerdAdd: class {}, isInstall, Setup, SetupBox, address, RenameMachine: class {},
     InputState: { new: () => ({ on() {}, focus() {}, set_value() {} }) }, Input: {}, settings: () => ({ zoom: 1 }), terminals: () => live,
     home: () => "/home/test", readTextFile: async () => null, shared: () => false,
     theme() {}, props: () => ({ tab: "ssh", overlay: "add" }), closeOverlay: (id: string) => closed.push(id), run() {},
@@ -91,11 +92,12 @@ test("signing in again has no list to go back to", () => {
 test("a machine that is ready is listed, and a Mac is asked for its folders", async () => {
   const s = setup();
   s.view.add("sam@lisbon", s.cx);
-  s.machines.push({ target: "sam@lisbon", name: "lisbon" });
+  s.machines.push({ target: "sam@lisbon", name: "lisbon" }, { target: "sam@porto", name: "porto", state: "disconnected" });
   s.opened[0].step = { at: "ready", name: "lisbon" };
   s.opened[0].changed();
   await s.poll();
   expect(s.view.isAdded("sam@lisbon")).toBe(true);
+  expect(s.view.isAdded("sam@porto")).toBe(false); // Add connects it again.
   expect(s.view.macs.lisbon).toEqual({ name: "lisbon", core: "/remote/apollo-core" });
   expect(s.probes).toEqual(["lisbon"]);
   expect(s.opened[0].checks).toBe(1); // Added in another terminal meanwhile: the setup looks for it.
@@ -146,7 +148,7 @@ test("a wildcard Include is listed under a home with a space", async () => {
 
 const herdSource = await readFile(new URL("../defaults/mods/machine-add/herd.js", import.meta.url), "utf8");
 
-function herdSetup(respond: (args: string[], options: { on?: string }) => unknown, status = { joined: true, admin: true }) {
+function herdSetup(respond: (args: string[], options: { on?: string }) => unknown, status: Record<string, unknown> = { joined: true, admin: true }) {
   const calls: string[][] = [];
   const closed: string[] = [];
   const returned: unknown[][] = [];
@@ -208,7 +210,7 @@ function herdSetup(respond: (args: string[], options: { on?: string }) => unknow
   };
 }
 
-const fullInvite = { id: "full", token: "apollo-invite/2:full", expires_at: 4_000_000_000, admin: true };
+const fullInvite = { id: "full", token: "apollo-invite/1:full", expires_at: 4_000_000_000, admin: true };
 const herdTheme = { muted: "#ccc", accent: "#abc", foreground: "#eee" };
 
 test("dismissing waits for a slow invite to be created and cancels it before closing", async () => {
@@ -245,7 +247,7 @@ test("dismissing waits for the temporary SSH add and removes it without joining"
   adding.resolve({ name: "herd-setup-full" });
   await screen.settled();
   expect(screen.calls.filter(args => args[0] === "machine")).toEqual([
-    ["machine", "add", "--temp", "--name", "herd-setup-full", "--", "lab"],
+    ["machine", "add", "--hidden", "--name", "herd-setup-full", "--", "lab"],
     ["machine", "rm", "--ssh", "herd-setup-full"],
   ]);
   expect(screen.calls.some(args => args[0] === "join")).toBe(false);
@@ -269,7 +271,7 @@ test("failed SSH joining removes the temporary route and retains a copyable fall
   let copied = "";
   screen.cx.write_to_clipboard = (value: string) => { copied = value; };
   screen.buttons.get("herd-copy")?.();
-  expect(copied).toBe("apc join apollo-invite/2:full --name lab");
+  expect(copied).toBe("apc join apollo-invite/1:full --name lab");
 });
 
 test("a limited invite replaces the old code and pauses polling while hidden", async () => {
@@ -313,7 +315,7 @@ test("failed login cancellation clears the pending approval and permits another 
     if (args[2] === "start") return { url: "http://127.0.0.1/approve", user_code: "TEST" };
     if (args[2] === "wait") { waiting.resolve(); return wait.promise; }
     return { error: { message: "no pending login" } };
-  }, { joined: false, admin: false });
+  }, { joined: false, admin: false, login_configured: true });
   await screen.settled();
   expect(screen.herd.startName.value()).toBe("desktop");
   screen.herd.login(screen.cx);
@@ -324,6 +326,32 @@ test("failed login cancellation clears the pending approval and permits another 
   expect(screen.herd.loginPending).toBe(false);
   expect(screen.herd.approval).toBeNull();
   expect(screen.herd.error).toBe("no pending login");
+});
+
+test("signing in starts only when apollo-core was given an address", async () => {
+  const screen = herdSetup(() => { throw new Error("unexpected command"); }, { joined: false, admin: false, login_configured: false });
+  await screen.settled();
+  screen.herd.login(screen.cx);
+  await screen.settled();
+  expect(screen.calls.some(args => args[1] === "login")).toBe(false);
+  expect([Boolean(screen.herd.loginPending), screen.herd.error]).toEqual([false, "Signing in needs an address. Set cloud_url in apollo-core's config, then open this again."]);
+});
+
+test("an invite joins, and one of another program is refused before apollo-core is asked", async () => {
+  const screen = herdSetup(() => ({ joined: true }), { joined: false, admin: false });
+  await screen.settled();
+  for (const other of ["other-invite/2:abc", "apc join other-invite/2:abc", "hello"]) {
+    screen.herd.code.set_value(other);
+    screen.herd.join(screen.cx);
+    expect(screen.herd.error).toStartWith("This is not an invite of Apollo.");
+  }
+  await screen.settled();
+  expect(screen.calls.some(args => args[0] === "join")).toBe(false);
+  screen.herd.code.set_value(" apc join apollo-invite/1:abc_-9 --name lab ");
+  screen.herd.join(screen.cx);
+  await screen.settled();
+  expect(screen.calls.at(-1)).toEqual(["join", "--name", "desktop", "--", "apollo-invite/1:abc_-9"]);
+  expect([screen.herd.error, screen.closed]).toEqual([null, ["add"]]);
 });
 
 test("Escape from the Settings hand-off cancels the invite and returns to Your herd", async () => {
@@ -349,12 +377,12 @@ test("Escape from the Settings hand-off cancels the invite and returns to Your h
 
 test("Rename opens on the name alone, and says why one is not taken", async () => {
   const calls: string[][] = [], events: Record<string, (e: any, cx: any) => void> = {};
-  let typed = "lisbon", answer: any = { code: 0, stdout: "{}" }, focused = 0, closed = 0, names: any = {}, off = false;
+  let typed = "lisbon", answer: any = { code: 0, stdout: "{}" }, focused = 0, closed = 0, names: any = {};
   const ran: unknown[] = [];
   const src = (await readFile(new URL("../defaults/mods/machine-add/rename.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
   const inputs = { InputState: { new: () => ({ on(e: string, fn: any) { events[e] = fn; }, value: () => typed, set_selected_range() {}, focus() { focused++; } }) },
     apc: async (args: string[]) => { calls.push(args); return answer; }, machineLabel: (name: string) => names[name] ?? name,
-    machines: () => [{ name: "lisbon", off }, { name: "lab" }], shared: () => names, setShared: (_key: string, value: any) => { names = value; }, run: (...args: unknown[]) => ran.push(args) };
+    shared: () => names, setShared: (_key: string, value: any) => { names = value; }, run: (...args: unknown[]) => ran.push(args) };
   const RenameMachine = new Function(...Object.keys(inputs), `${src}; return RenameMachine;`)(...Object.values(inputs));
   const tasks: Promise<unknown>[] = [], cx: any = { notify() {}, spawn(fn: any) { tasks.push(fn(cx)); } };
   const view = new RenameMachine("lisbon", "sam@lisbon", () => closed++);
@@ -390,15 +418,9 @@ test("Rename opens on the name alone, and says why one is not taken", async () =
   type("Lisbon");
   view.save(cx);
   expect([calls.length - asked, ran.at(-1)]).toEqual([0, ["machine.rename", { machine: "lisbon", name: "Lisbon" }]]);
-  // A name that is taken is refused here: apollo-core does not know the disconnected ones.
-  type("lab");
-  view.save(cx);
-  off = true;
-  expect([view.problem, ran.length]).toEqual(["Another machine is already called lab.", 1]);
+  answer = { code: 1, stderr: JSON.stringify({ error: { kind: "invalid_params", message: 'bad name "bad/host": use 1-32 of a-z 0-9 - _ .' } }) };
   type("Bad/Host");
   view.save(cx);
-  expect([view.problem!.startsWith("Use up to 32"), ran.length]).toEqual([true, 1]);
-  type("Porto");
-  view.save(cx);
-  expect([calls.length - asked, ran.at(-1)]).toEqual([0, ["machine.rename", { machine: "lisbon", name: "Porto" }]]);
+  await Promise.all(tasks);
+  expect(view.problem!.startsWith("Use up to 32")).toBe(true);
 });

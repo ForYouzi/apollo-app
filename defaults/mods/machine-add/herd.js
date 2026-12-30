@@ -67,7 +67,7 @@ export class HerdAdd {
     this.ssh = options?.herdSsh;
     this.startName = InputState.new();
     this.joinName = InputState.new();
-    this.code = InputState.new({ placeholder: "apollo-invite/2:…" });
+    this.code = InputState.new({ placeholder: "apollo-invite/1:…" });
     this.code.on("submit", (_e, cx) => this.join(cx));
     this.code.on("change", (_e, cx) => cx.notify());
     this.scope = new Set();
@@ -140,6 +140,12 @@ export class HerdAdd {
 
   login(cx) {
     if (this.closed || this.busy || this.loginPending) return;
+    // No cloud is built in: apollo-core says whether it was given one.
+    if (!this.status?.login_configured) {
+      this.error = "Signing in needs an address. Set cloud_url in apollo-core's config, then open this again.";
+      cx.notify();
+      return;
+    }
     this.loginPending = true;
     const attempt = {};
     this.loginAttempt = attempt;
@@ -191,9 +197,9 @@ export class HerdAdd {
   }
 
   join(cx) {
-    const token = this.code.value().trim().match(/^(?:apc join\s+)?(apollo-invite\/2:[^\s]+)(?:\s+--name\s+.+)?$/)?.[1];
+    const token = this.code.value().trim().match(/^(?:apc join\s+)?(apollo-invite\/\d+:[^\s]+)(?:\s+--name\s+.+)?$/)?.[1];
     if (!token && this.code.value().trim()) {
-      this.error = "Paste the invite code or apc join command from another device.";
+      this.error = "This is not an invite of Apollo. Paste the invite code or apc join command from another device.";
       cx.notify();
     }
     if (!token || this.closed || this.busy || this.loginPending) return;
@@ -269,7 +275,7 @@ export class HerdAdd {
     try {
       const machine = ssh.existing ? ssh.name : "herd-setup-" + this.ticket.id.slice(0, 10);
       if (!ssh.existing) {
-        const added = core(["machine", "add", "--temp", "--name", machine, "--", ssh.target], 35000);
+        const added = core(["machine", "add", "--hidden", "--name", machine, "--", ssh.target], 35000);
         this.tempSsh = { name: machine, added };
         await added;
       }

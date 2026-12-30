@@ -105,9 +105,10 @@ const REPAIRS = "sidebar.reconnecting";
 // Being connected right now. Only for so long: Apollo can have been closed in the middle of it.
 const trying = repair => repair?.busy > Date.now() - 120000;
 
+// Without those the person disconnected: the window tells them, as `off` in machines().
 export async function coreMachines() {
   const result = await apc(["machine", "ls", "--json"]);
-  return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
+  return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary && m.state !== "disconnected") : null;
 }
 
 export class SpaceList {
@@ -297,7 +298,7 @@ export class SpaceList {
         else args.push(machine.target);
         args.push("--name", name);
         if (machine.session) args.push("--session", machine.session);
-        if (machine.temporary) args.push("--temp");
+        if (machine.temporary) args.push("--hidden");
         await ask(args);
         this.setFold(name, false);
         this.setRepair(name, null);

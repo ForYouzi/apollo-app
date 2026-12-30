@@ -9,9 +9,10 @@
 
 窗口负责排列终端；[apollo-core](https://github.com/ForYouzi/apollo-core) 负责运行终端。
 关闭窗口后终端继续运行；关闭窗格或标签页会结束其中的终端。
+智能体启动的助手会随该智能体一起结束。给助手一个自己的标签页或窗格，它就会继续运行；**Send back** 会让它重新跟随该智能体。
 重启电脑或 core 崩溃后，保留的窗格会回到各自最后所在的文件夹。通过 [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) 报告了如何恢复的程序会在那里重新启动；其他窗格得到一个新的 shell。
 
-Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢复；对于本机上的 Claude Code，Apollo 在窗口打开时替它报告。Claude Code 会保留启动时的选项，它的第一条消息不会再次发送。如果 Apollo 无法原样带回所有内容，该窗格会得到一个 shell：例如遇到不认识的选项、带换行的值或过长的命令。此功能需要 apollo-core 0.1.23 或更高版本：先在 **Settings → Updates** 中更新，再在新终端中打开智能体。在 settings.json 中设置 `"restore_agents": false` 可以关闭 Apollo 负责的部分。
+Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢复；对于本机上的 Claude Code，由 Apollo 在窗口打开时处理。Claude Code 会保留启动时的选项，它的第一条消息不会再次发送。如果 Apollo 无法原样带回所有内容，该窗格会得到一个 shell：例如遇到不认识的选项、带换行的值或过长的命令。如果同一个对话在两个终端中打开，它会回到你最后打开它的那个终端；另一个得到一个 shell。在 settings.json 中设置 `"restore_agents": false` 可以关闭 Apollo 负责的部分。
 
 在 Windows 上，apollo-core 以管理员身份运行时，两者都不会恢复。在 WSL 中，或设置了 `CLAUDE_CONFIG_DIR` 时，Claude Code 不会恢复。
 
@@ -175,7 +176,7 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 右键点击侧边栏中的机器即可管理它。命令面板和 **Settings → Machines** 中有同样的操作：
 
 - **Rename。** 机器默认以主机名命名。你可以起一个最多 32 个字符的名称，由字母、数字、空格、`-`、`_` 或 `.` 组成，例如 `Dev Box`。Apollo 按你输入的样子显示；命令和地址使用小写字母，并用 `-` 代替空格：`dev-box`。它的终端会继续运行。
-- **Disconnect。** Apollo 断开与该机器的连接。它的终端和智能体在那里继续运行，它的框仍留在侧边栏中。点击 **Connect** 即可恢复全部内容。在此之前，这台电脑上的 `apc` 也不认识该机器。
+- **Disconnect。** Apollo 断开与该机器的连接。它的终端和智能体在那里继续运行，它的框仍留在侧边栏中。点击 **Connect** 即可恢复全部内容。在此之前，这台电脑上的 `apc` 也不会连接该机器，重启后也是如此。
 - **Update apollo-core。** 把这台电脑的 apollo-core 复制到该机器。它的终端会继续运行。
 - **Remove。** Apollo 忘记该机器。它的终端在那里继续运行。
 

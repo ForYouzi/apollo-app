@@ -110,7 +110,7 @@ the highlighted line shows where it will land.
 
 - A **space** is a place to work, on one machine: this one, or another
   from `apc machine ls` (`spaces()[i].machine`). Apollo leaves out machines
-  added with `--temp` (an agent's short-lived sandbox): no spaces, not in
+  added with `--hidden` (an agent's short-lived sandbox): no spaces, not in
   `machines()`, and mods listing machines skip `temporary`. Names work as in Apollo:
   a space nobody named is called after where its first terminal is now
   (its repo, else its folder, `~` at home) and follows it; once named
@@ -142,16 +142,18 @@ the highlighted line shows where it will land.
   terminal (core crash, reboot, logout) returns in its last folder with the
   same address. Programs that provide resume instructions (OSC 7577) start
   again there; other panes get a fresh shell. Splits and mod panes stay.
-  Copilot reports its own. The app reports for Claude Code in its local terminals,
+  Copilot reports its own. The app tells core how for Claude Code in its local terminals,
   so it comes back in the same conversation, with the options it was started with,
   never with a first message; one without messages starts new. When the app can't
   carry everything over exactly, the pane gets a shell instead: an option it doesn't
   know (`src/resume.rs` lists the known ones), one with line breaks, a very long
-  command (about 6 KB or 64 arguments), or a relative `CLAUDE_CONFIG_DIR` (on Windows,
-  any). This needs apollo-core 0.1.23, a terminal opened on it, and the window open while
-  Claude Code runs; not in WSL, nor on Windows as administrator. `"restore_agents":
+  command (8 KB or 64 arguments), or a relative `CLAUDE_CONFIG_DIR` (on Windows,
+  any). A conversation open in two terminals comes back in the one it was opened in
+  last; the other gets a shell. This needs the window open while Claude Code runs; it
+  doesn't work in WSL, nor on Windows as administrator. `"restore_agents":
   false` in settings.json turns off the app's part, not Copilot's,
-  and takes back what this window reported.
+  and takes back what this window told core. Apollo leaves the terminals of Apollo TUI
+  (a label that starts with `tui.`), and all they started, to it.
   An exited or killed terminal is closed, not restarted.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
 - Every terminal is a core terminal. Apollo labels the ones it starts with
@@ -161,6 +163,8 @@ the highlighted line shows where it will land.
   Labels use ids local to that machine; remote ids shown by the app have a
   `<machine>/` prefix (strip it when writing labels on that machine). Adoption
   also enables core keep; `terminal.park` removes the pane and disables keep.
+  `terminal.keep` also lets a helper outlive the agent that started it, and
+  `terminal.park` ties it to that agent again, unless it was started to outlive it.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
   with `pending: true`, then apply after the machine replies; failures show a toast.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
@@ -717,58 +721,24 @@ the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made
 
-People share layouts at herdr.dev/layouts and mods at herdr.dev/mods. Each
-is a folder laid out like this home: a layout has `layouts/<name>.json` and
-the `mods/<name>/` it needs; a mod is a piece for the person's own window,
-so it has only `mods/<name>/` and maybe a `keys.json` with the keys it
-expects. Both have a `RECIPE.md` (the brief to build it from scratch) and a
-`preview.png`. The files are one build of the recipe. Asked to add one
-(`herdr.dev/layouts/<owner>/<name>`, `herdr.dev/mods/<owner>/<name>`, or a
-folder on GitHub):
+Asked to add one from a folder, such as one on GitHub (a layout is
+`layouts/<name>.json` and the `mods/<name>/` it needs; a mod is only
+`mods/<name>/`, maybe with a `keys.json` of the keys it expects):
 
-1. Read the recipe and every file before writing anything. Before adding,
+1. Read every file before writing anything. Before adding,
    tell the person if a mod reaches the network, runs programs (`exec`,
    `apc`) or reads files outside its own folder.
-2. Copy the layout file to `layouts/` and each mod folder to `mods/`. Leave
-   the recipe and preview out. Never overwrite: if a name is taken (yours
+2. Copy the layout file to `layouts/` and each mod folder to `mods/`.
+   Never overwrite: if a name is taken (yours
    or Apollo's), rename the new one: its file or folder, the `mod` names in
    the layout, and the mod's own `mods/<name>/` paths.
 3. Fit it to this setup only where its assumptions don't hold (a missing
-   program, a name clash) or the person asks. If the files don't work on
-   this version, or the person wants it different, build it from the
-   recipe instead.
+   program, a name clash) or the person asks.
 4. A mod's `keys.json`: merge it into the person's. Add its sections and
    keys, and ask before replacing a key they already use.
 5. `apollo-app check` each mod; for a layout, then `layout.switch {name}`.
    The person's own layout stays as it was; `ctrl-shift-l` switches back,
    and deleting the files removes it.
-
-To share one: put that folder in a public GitHub repo (one folder each if
-there are several), write its `RECIPE.md`, save a screenshot of it as
-`preview.png` and add the repo topic `apollo-layout` for a layout or
-`apollo-mod` for a mod. It shows up at herdr.dev/layouts or herdr.dev/mods
-within the hour.
-
-A `RECIPE.md` is a brief: another agent with an empty folder builds the
-layout or mod from it. Write it from the real files, in this order:
-
-1. `# Name`, one paragraph of what the person sees, `![Name](preview.png)`.
-2. **What you see:** the regions top to bottom or left to right, their
-   sizes, colors and type; what each one shows.
-3. **How it behaves:** every agent status (working, blocked, done, idle)
-   and how it looks; what clicks, keys and hovers do; what moves.
-4. **Built from:** the layout's node tree and blocks, each mod and its
-   `props` roles, the shipped mods it uses, the `apollo` functions and
-   commands it calls, any programs it runs, its art.
-5. **Watch out:** what tripped the build up and what a fresh build would
-   get wrong; limits (sizes, counts); controls that do nothing yet; what
-   it assumes about the setup.
-6. **Done when:** checks that prove a build works, each one something the
-   build really does.
-
-The person and what they see come first; code only in Built from and
-Watch out. Exact over vague (`#ab7748`, 29px, `agent.focus`), and nothing
-the build doesn't do.
 
 ## Keys: `keys.json`
 
@@ -857,8 +827,9 @@ The main ones:
   apollo-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown
   space's, else to the only one there is. Scripts get the result or the error, and no dialog:
   `machine.add` from a script only adds a machine that needs no sign-in and no install.
-  A disconnected machine is not in `apc machine ls` (apollo-core can only forget one), but Apollo keeps
-  how to reach it: it is in `machines()` with `off: true`, and its terminals keep running there.
+  A disconnected machine stays in `apc machine ls` with the state `disconnected`: apollo-core does not
+  dial it, also after a restart, until `machine.connect`. It is in `machines()` with `off: true`, and its
+  terminals keep running there. While one is updated, `apc machine ls --json` has `updating` and `percent`.
   Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
   `machineLabel(name)` gives. Commands, addresses and `--on` take the name apollo-core has,
   in small letters with - for a space (`dev-box`).
@@ -912,7 +883,9 @@ The main ones:
   starting directory for tabs and right/down splits, with or without `argv`),
   `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
-  `terminal.keep {terminal, place?}`, `terminal.park {terminal}`,
+  `terminal.keep {terminal, place?}`, `terminal.park {terminal}`
+  (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,
+  can be shown in a pane; the app never labels, pins or ends it),
   `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
   `terminal.show {terminal?, pane?}`, `terminal.search` (screen and scrollback;
   find bar state stays with that terminal), `terminal.select_all {terminal?}` (selects the whole
@@ -982,7 +955,7 @@ The main ones:
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
-  (sections: `look`, `machines`, `agents`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
+  (sections: `look`, `machines`, `agents`, `alerts`, `updates`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
   `app.test_notification` sends a test system notification.
   `app.check_updates` checks for newer Apollo and apollo-core releases on demand,
   even with automatic checks off. Only a successful check reports Up to date;
@@ -990,12 +963,12 @@ The main ones:
   `app.download_update` and `app.update` only open Apollo's GitHub Releases page.
   Neither command downloads, installs or restarts the app.
   `app.update_core` (a newer apollo-core of this generation, terminals kept;
-  never one a package manager owns), `app.welcome`, `app.whats_new`, `app.feedback {message?, from?}` (from `"person"` or `"agent"`; opens a review window, where the person can paste up to 3 screenshots; never sends until the person clicks Send), `app.reset`,
+  never one a package manager owns; the notice that another machine's is too old runs `machine.update` there when clicked), `app.welcome`, `app.whats_new`, `app.reset`,
   `app.theme {name}`, `app.zoom_in`, `app.zoom_out`, `app.zoom_reset`,
   `app.restart` (save layout documents and relaunch Apollo; terminals keep running).
   Add a machine lists SSH hosts by default. With `APOLLO_HERD=1`, Machines
-  is called Your herd and Add a machine opens there. Sign in to start a herd, paste an
-  invite to join one, or create a one-time QR and join command for another
+  is called Your herd and Add a machine opens there. Sign in to start a herd (when
+  `cloud_url` is set in apollo-core's config), paste an invite (`apollo-invite/1:…`) to join one, or create a one-time QR and join command for another
   device. Closing an open invite cancels its code. The Over SSH tab lists all
   named ssh-config hosts in a scrollable list. Add sets the machine up in the dialog:
   if apollo-core is missing or too old there, the person is asked before it is put in their home
@@ -1143,13 +1116,13 @@ What's about the user, never a look:
   Box/block, Powerline and sprite glyph colors are never adjusted.
   Changes apply immediately, including text already on screen.
 - `clipboard_write`: `false` blocks terminal programs from writing the local
-  clipboard (default `true`, including remote terminals attached in this window).
+  clipboard (default `true`, including terminals without a pane and those of other machines).
   OSC 52 accepts base64 UTF-8 text up to 1 MiB: `c` writes the system clipboard,
   `p` writes Linux primary selection. `s` is ignored; cut buffers `0`–`7`
   are treated as the system clipboard.
   Clipboard reads (`?`) are never allowed.
 - `restore_agents`: bring Claude Code back in its conversation after a reboot or
-  core crash (default `true`; apollo-core 0.1.23). Copilot does so by itself.
+  core crash (default `true`). Copilot does so by itself.
 - `hidden_agents`: agents the + menu leaves out, by key (`["codex", "gemini"]`; Settings →
   Agents). Anything else installed is listed, so a new agent shows by itself. Agents that are
   running, and other ways to start one, are unaffected.
@@ -1165,17 +1138,6 @@ What's about the user, never a look:
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and
   drags to move through it.
-- `telemetry`: Apollo collects and sends no usage data, whatever this
-  says: it has no report endpoint, so `telemetry()` in mods reports
-  `off_because: "APOLLO"`, and it leaves the `telemetry` folder in its
-  home alone (another app that shares the home may own it). Only with `APOLLO_TELEMETRY_URL` set (a
-  test server) does it collect: then `false` stops it and deletes what
-  wasn't sent (on when absent; Settings → Privacy shows each report word
-  for word). A report holds counts: version, OS, which known agents ran,
-  how many spaces, tabs and terminals, which layouts, shipped mods and
-  commands were used. Never terminal content, names of files, folders,
-  spaces or the person's own mods; nothing from apollo-core.
-  `DO_NOT_TRACK=1` or `APOLLO_TELEMETRY=0` turns it off for one run.
 
 ## Programs: `programs.json`
 
@@ -1482,8 +1444,7 @@ definite height from their container: a `flex_1()` chain with no explicit
 plain scroll area, the virtual-list pair and `list`; `uniform_list` keeps
 its own position, so pair a `Scrollbar` of the same id instead.
 `.on_drop((event, cx) => …)` on a plain layout element receives external files as
-`event.paths` (absolute paths). The feedback form accepts dropped images with
-the same limits, previews and removal as picked images.
+`event.paths` (absolute paths).
 `.id("file-row").drag_paths([absolutePath], { on: machine })` makes a plain layout
 element a file/folder drag source for terminals. Omit `on` (or use null)
 for local paths; remote paths retain their source machine. Ordinary clicks

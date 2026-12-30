@@ -128,7 +128,6 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
         ]),
         Menu::new("Help").items([
             command("Keyboard Shortcuts", "app.help"),
-            // No "Send Feedback…": Apollo's feedback server is off in Apollo (`APOLLO_APP_RELEASE` unset).
             command(&format!("Welcome to {}", crate::brand::NAME), "app.welcome"),
         ]),
     ]

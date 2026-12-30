@@ -497,7 +497,11 @@ pub fn find_core(configured: Option<&str>) -> Result<Option<PathBuf>, String> {
 
 fn probe_core(candidate: &OsStr, mode: &str) -> Result<Option<String>, String> {
     environment()?;
-    let mut cmd = command("sh", None);
+    probe_core_with(|program| command(program, None), candidate, mode)
+}
+
+fn probe_core_with(guest: impl Fn(&str) -> Command, candidate: &OsStr, mode: &str) -> Result<Option<String>, String> {
+    let mut cmd = guest("sh");
     cmd.args(["-c", find_core_script(), "sh"]).arg(candidate).arg(mode);
     let out = run_wsl_timed(cmd, WSL_TIMEOUT)?;
     core_probe_result(&out)
@@ -522,27 +526,20 @@ pub fn version(bin: &Path) -> Result<Option<String>, String> {
     probe_core(bin.as_os_str(), "version")
 }
 
-/// Installs the Linux `apollo-core` release inside the active WSL distribution.
-pub fn install_core(releases: &str) -> Result<PathBuf, String> {
+/// Installs the Linux `apollo-core` release inside the active WSL distribution, with the shown command.
+pub fn install_core(shown: &str) -> Result<PathBuf, String> {
     environment()?;
-    let mut cmd = command("sh", None);
-    cmd.args([
-        "-c",
-        "script=$(curl -fsSL -- \"$1/core/install.sh\") && printf '%s\\n' \"$script\" | sh",
-        "sh",
-        releases,
-    ]);
+    install_core_with(|program| command(program, None), shown)
+}
+
+fn install_core_with(guest: impl Fn(&str) -> Command, shown: &str) -> Result<PathBuf, String> {
+    let mut cmd = guest("env");
+    // WSL doesn't inherit it, and the installer asks for its files there too.
+    if let Ok(releases) = std::env::var("APC_RELEASES_URL") { cmd.arg(format!("APC_RELEASES_URL={releases}")); }
+    cmd.args(["sh", "-c", shown]);
     let out = run_wsl_timed(cmd, INSTALL_TIMEOUT)?;
-    if !out.status.success() {
-        let err = decode_output(&out.stderr).trim().to_owned();
-        return Err(if err.is_empty() {
-            "the installer failed in WSL".into()
-        } else {
-            err
-        });
-    }
-    probe_core(OsStr::new(""), "installed")?.map(PathBuf::from)
-        .ok_or_else(|| "installed in WSL, but apollo-core doesn't run".into())
+    let found = if out.status.success() { probe_core_with(&guest, OsStr::new(""), "installed")? } else { None };
+    crate::core_bin::installed(out.status.success(), &decode_output(&out.stderr), found.map(PathBuf::from))
 }
 
 /// Decodes output from `wsl.exe`, handling both UTF-8 and UTF-16LE.
@@ -1090,6 +1087,40 @@ mod tests {
             .env("APC_INSTALL_DIR", &root).env("PATH", &bin).output().unwrap();
         assert!(out.status.success());
         assert_eq!(String::from_utf8(out.stdout).unwrap().trim_end(), installed.to_str().unwrap());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_guest_without_a_core_gets_one_and_a_windows_program_is_none() {
+        let _guard = CAPTURE_TESTS.lock().unwrap();
+        let root = std::env::temp_dir().join(format!("apollo-wsl-install-{}", std::process::id()));
+        let (home, windows) = (root.join("home"), root.join("windows"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&windows).unwrap();
+        // Windows folders are on the guest's PATH; interop would run what is in them.
+        for name in ["apc", "apc.exe", "apollo-core", "apollo-core.exe"] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(windows.join(name), "MZ=1\necho 'apollo-core 0.1.0'\n").unwrap();
+            std::fs::set_permissions(windows.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let guest = |program: &str| {
+            let mut c = Command::new(program);
+            c.env("HOME", &home).env("SHELL", "/bin/false").env("PATH", format!("{}:/usr/bin:/bin", windows.display())).env_remove("APC_INSTALL_DIR").env_remove("APC_RELEASES_URL");
+            c
+        };
+        let find = || probe_core_with(guest, OsStr::new(""), "find");
+        // A computer with a core in a folder every guest has too can't show this.
+        if !["/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", "/run/current-system/sw/bin"].iter().any(|d| Path::new(d).join("apollo-core").exists()) {
+            assert_eq!(find(), Ok(None));
+        }
+        assert_eq!(install_core_with(guest, "echo 'needs curl' >&2; exit 1"), Err("needs curl".into()));
+        assert_eq!(install_core_with(guest, "echo 'curl: (6) no host' >&2 | sh"), Err("curl: (6) no host".into()));
+        assert_eq!(install_core_with(guest, "true"), Err("installed, but apollo-core doesn't run".into()));
+        let core = home.join(".local/bin/apollo-core");
+        let install = format!("mkdir -p ~/.local/bin && ln -s '{}' ~/.local/bin/apollo-core", crate::core_bin::tests::fixtures().join("apollo-core").display());
+        assert_eq!(install_core_with(guest, &install), Ok(core.clone()));
+        assert_eq!(find(), Ok(Some(core.to_string_lossy().into_owned())), "the next start finds it");
         std::fs::remove_dir_all(root).unwrap();
     }
 

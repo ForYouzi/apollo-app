@@ -8,8 +8,6 @@ const I = (name) => `frame/welcome/${name}.svg`;
 const W = (name) => `mods/workspace-chrome/${name}.svg`;
 const PAGES = 4;
 const ASK = "Read ~/.config/apollo-app/AGENTS.md, then tell me what you can change in Apollo.";
-// On Windows the command is apollo-app: its zip ships only apollo-app.exe.
-const migrate = () => `Read \`${window()?.platform === "windows" ? "apollo-app" : "apollo-app"} --skill\`, then migrate my keybinds and settings from ~/.config/apollo/config.toml`;
 const APPEARANCES = [
   [null, "System"],
   ["light", "Light"],
@@ -87,7 +85,7 @@ export default class Welcome extends View {
   init(_props, cx) {
     this.page = 1;
     this.machines = [];
-    this.copied = null;
+    this.copied = false;
     this.appearance = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -114,7 +112,7 @@ export default class Welcome extends View {
   async loadMachines() {
     const r = await apc(["machine", "ls", "--json"]).catch(() => null);
     try {
-      this.machines = r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary) : [];
+      this.machines = r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary && m.state !== "disconnected") : [];
     } catch {
       this.machines = [];
     }
@@ -269,8 +267,8 @@ export default class Welcome extends View {
       .child(v_flex().flex_1().min_w(0).gap(3).child(div().text_size("normal").font_semibold().text_color(t.foreground).child(title)).child(this.para(t, body)));
   }
 
-  copyLine(t, text, id = "w-copy") {
-    const copied = this.copied === id;
+  copyLine(t, text) {
+    const copied = this.copied;
     return v_flex()
       .gap(10)
       .p(12)
@@ -282,7 +280,7 @@ export default class Welcome extends View {
       .child(
         h_flex().child(
           div()
-            .id(id)
+            .id("w-copy")
             .px(12)
             .py(5)
             .rounded(7)
@@ -297,33 +295,12 @@ export default class Welcome extends View {
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click((_e, cx) => {
               cx.write_to_clipboard(text);
-              this.copied = id;
+              this.copied = true;
               cx.notify();
             })
             .child(copied ? "Copied" : "Copy"),
         ),
       );
-  }
-
-  comingFromApollo(t) {
-    return v_flex()
-      .gap(12)
-      .p(16)
-      .rounded(12)
-      .border_1()
-      .border_color(t.border)
-      .bg(t.raised)
-      .child(
-        h_flex()
-          .gap(10)
-          .items_center()
-          .child(svg(I("terminal")).size(16).text_color(t.muted))
-          .child(div().text_size("normal").font_semibold().text_color(t.foreground).child("Coming from apollo?")),
-      )
-      .child(this.para(t, "This is a new app on a new core. Your apollo workspaces stay where they are; nothing moves over."))
-      .child(this.para(t, "Same idea as before: spaces, tabs and terminals."))
-      .child(this.para(t, "Want your keybinds and settings carried over? Give your agent this line:"))
-      .child(this.copyLine(t, migrate(), "w-migrate-copy"));
   }
 
   // Pages ---------------------------------------------------------------
@@ -337,8 +314,7 @@ export default class Welcome extends View {
       .child(this.feature(t, "layers", "Your other machines, in the same window", "A server or a Mac mini runs its own apollo-core, so its agents keep going even while this laptop sleeps."))
       .child(div().h(1).bg(t.border))
       .child(h_flex().gap(10).items_center().child(div().w(84).text_size("normal").text_color(t.muted).child("Appearance")).child(this.segment(t, APPEARANCES, this.appearance, (v, cx) => this.setAppearance(v, cx))))
-      .child(h_flex().gap(10).items_center().child(div().w(84).text_size("normal").text_color(t.muted).child("Size")).child(this.sizeControl(t)))
-      .child(this.comingFromApollo(t));
+      .child(h_flex().gap(10).items_center().child(div().w(84).text_size("normal").text_color(t.muted).child("Size")).child(this.sizeControl(t)));
   }
 
   machineRow(t, icon, name, note, ok, login = false) {

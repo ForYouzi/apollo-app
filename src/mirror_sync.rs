@@ -48,6 +48,13 @@ impl Slot {
         else { "unavailable" }
     }
 
+    /// The layout as this window has it now. What a newer build put beside the spaces stays.
+    pub fn projection(&self, model: &crate::model::Model, machine: &str) -> Document {
+        let mut document = Document::capture(model, (!machine.is_empty()).then_some(machine));
+        if let Some(read) = &self.document { document.rest = read.rest.clone(); }
+        document
+    }
+
     pub fn ready(&self) -> bool {
         self.connected && !self.unlisted && self.pending.is_none() && (!self.blocked || self.dirty)
     }
@@ -138,6 +145,18 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_newer_build_put_beside_the_spaces_stays() {
+        let read: Document = serde_json::from_value(json!({"spaces": [], "notes": {"a": 1}})).unwrap();
+        let mut slot = Slot { document: Some(read.clone()), ..Default::default() };
+        assert_eq!(slot.projection(&Default::default(), ""), read, "nothing to write");
+        let mut model = crate::model::Model::default();
+        model.add_space("s", "work", "/work", crate::model::Tab::new("t", "", "p", "t1"));
+        assert_eq!(serde_json::to_value(slot.projection(&model, "")).unwrap()["notes"], json!({"a": 1}));
+        slot.document = None;
+        assert!(serde_json::to_value(slot.projection(&model, "")).unwrap().get("notes").is_none());
+    }
 
     #[test]
     fn a_machine_that_is_away_says_what_happens_next() {
