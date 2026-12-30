@@ -60,6 +60,14 @@ client's usual order.
 In the desktop app, mods pin with `terminal.pin {terminal, pinned}` and
 read `pinned` from `agents()`; they never write the label themselves.
 
+## `apollo.untied=1`: a helper that got a pane
+
+A helper that an agent started with `apc run` ends with that agent. In a pane
+of its own it goes on: the client calls `terminal.keep {outlive_parent: true}`
+and sets this label. When the helper is sent back, the client calls
+`terminal.keep {outlive_parent: false}` and removes the label. Without the
+label it was started to go on by itself, and stays that way.
+
 ## Adding more
 
 Labels suit small values that change at human speed. Use the `apollo.`

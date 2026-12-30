@@ -156,7 +156,7 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             "${only[@]}" "${threads[@]}"
-      # A real apollo-core, crashed. By hand on a Mac: the test's comment says how.
+      # A real apollo-core, crashed. By hand on a Mac.
       - name: Claude Code comes back after a crash
         if: runner.os != 'macOS'
         timeout-minutes: 10
