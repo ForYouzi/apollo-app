@@ -91,7 +91,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Apollo on every start: don't edit, it won't stick |
 | `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Apollo |
 | `app.log`, `app.log.1` | what the app did and what failed, 1 MB each | written by Apollo |
-| `shared.json`, `data/`, `seen.json`, `installed.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
+| `shared.json`, `data/`, `seen.json`, `installed.json`, `github-mods.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
 
 Shared state is saved atomically in the background, with the latest change winning.
 If `shared.json` is invalid, Apollo logs an error and keeps it as
@@ -742,6 +742,28 @@ Asked to add one from a folder, such as one on GitHub (a layout is
 5. `apollo-app check` each mod; for a layout, then `layout.switch {name}`.
    The person's own layout stays as it was; `ctrl-shift-l` switches back,
    and deleting the files removes it.
+
+A mod that is on GitHub by itself has a command:
+
+```sh
+apollo-app mod install owner/repo            # its default branch; owner/repo@v1.2 for a tag, branch or commit
+apollo-app mod install owner/repo/mods/clock # one of several
+apollo-app mod update                        # all of them, or: update clock
+apollo-app mod list
+apollo-app mod remove clock
+```
+
+- It shows the commit, the files and what the code names (programs, network, files), and asks.
+  Without a terminal it only shows that and ends with 2: tell the person what it says, and add
+  `--yes` when they agree. Still read the code first: the list is no proof.
+- The mod is a folder with a `main.js` (or `link.js`): the repository itself, its only `mods/<name>/`, or the
+  folder you name. It goes to `mods/<name>/`, named after its folder or the repository.
+- It runs `apollo-app check` once before the mod counts, with no programs, network or writes. Nothing else of it runs.
+- `update` shows what changed since the commit you have. A tag or commit you named stays the one you named:
+  `install` it again with another one to move.
+- A mod with any change of the person's is never updated or removed. Links, files over 4 MB, a mod
+  over 16 MB and hidden files don't come along: hidden ones are left out, the others stop the install.
+- `github-mods.json` says what came from where. Don't edit it.
 
 ## Keys: `keys.json`
 

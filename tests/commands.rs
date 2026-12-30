@@ -124,3 +124,86 @@ fn commands_need_no_window_or_app_home() {
     }
     assert!(!home.exists(), "listing commands must not initialize an app home");
 }
+
+/// `apollo-app mod` in a home of its own, with a folder in the place of GitHub.
+struct Mods { root: std::path::PathBuf }
+
+impl Mods {
+    fn new(test: &str) -> Mods {
+        let root = std::env::temp_dir().join(format!("apollo-mod-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        Mods { root }
+    }
+
+    fn publish(&self, repo: &str, main_js: &str) {
+        let dir = self.root.join("github").join(repo);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.js"), main_js).unwrap();
+        for args in [&["init", "-q"][..], &["config", "uploadpack.allowFilter", "true"], &["add", "."], &["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "a mod"]] {
+            assert!(Command::new("git").arg("-C").arg(&dir).args(args).status().unwrap().success());
+        }
+    }
+
+    fn run(&self, args: &[&str]) -> (Option<i32>, String) {
+        let github = format!("url.file://{}/.insteadOf", self.root.join("github").to_str().unwrap().replace('\\', "/"));
+        let out = Command::new(env!("CARGO_BIN_EXE_apollo-app")).arg("mod").args(args)
+            .env("APOLLO_APP_HOME", self.root.join("home")).env("XDG_CONFIG_HOME", self.root.join("config")).env("XDG_STATE_HOME", self.root.join("state"))
+            .env("APC_SESSION", format!("mod-{}", std::process::id())).env("OUTSIDE", self.root.join("outside"))
+            .envs([("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_VALUE_0", "https://github.com/")]).env("GIT_CONFIG_KEY_0", github)
+            .env_remove("APC_TERMINAL_ID").env_remove("APC_TERMINAL_SOCKET").env_remove("APC_SOCKET")
+            .stdin(std::process::Stdio::null()).output().unwrap();
+        (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
+}
+
+impl Drop for Mods {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.root); }
+}
+
+#[test]
+fn a_mod_is_only_shown_when_nobody_can_answer() {
+    let mods = Mods::new("shown");
+    mods.publish("ann/clock", "import { exec } from \"apollo\";\nexec(\"ls\");\n");
+    let (code, said) = mods.run(&["install", "ann/clock"]);
+    assert_eq!(code, Some(2), "{said}");
+    for text in ["clock  from ann/clock", "starts programs (main.js)", "nothing was changed", "--yes"] { assert!(said.contains(text), "{said}"); }
+    assert!(!mods.root.join("home/mods/clock").exists());
+    assert_eq!(mods.run(&["list"]), (Some(0), "No mods from GitHub. apollo-app mod install <owner/repo>\n".into()));
+    for wrong in [&[][..], &["install"], &["install", "ann/clock", "--force"], &["remove"], &["steal", "x"]] {
+        let (code, said) = mods.run(wrong);
+        assert!(code == Some(2) && said.contains("usage:"), "{wrong:?}: {said}");
+    }
+}
+
+#[test]
+#[ignore = "requires a native desktop; run cargo test --test commands an_install_checks_the_mod -- --ignored"]
+fn an_install_checks_the_mod_and_nothing_of_it_reaches_outside() {
+    let mods = Mods::new("check");
+    let outside = mods.root.join("outside").to_str().unwrap().replace('\\', "/");
+    let view = "\nexport default class Probe extends View { init() { reach().catch(() => {}); } render() { return div(); } }\n";
+    mods.publish("ann/clock", &format!(r#"import {{ View, div }} from "gpui-kit";
+import {{ apc, exec, writeTextFile }} from "apollo";
+import {{ run }} from "process";
+exec("touch", ["{outside}"]).catch(() => {{}});
+async function reach() {{
+  for (const go of [() => writeTextFile("{outside}", "x", null), () => run("touch", ["{outside}"]), () => exec("touch", ["{outside}"]), () => apc(["ls"])]) {{
+    let done = true;
+    try {{ await go(); }} catch {{ done = false; }}
+    if (done) throw new Error("it reached outside");
+  }}
+}}{view}"#));
+    mods.publish("ann/broken", "import { View } from \"gpui-kit\";\nexport default class Probe extends View { render() { return nothing(); } }\n");
+    let (code, said) = mods.run(&["install", "ann/clock", "--yes"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("Installed mods/clock"), "{said}");
+    assert!(!mods.root.join("outside").exists());
+    let (code, said) = mods.run(&["install", "ann/broken", "--yes"]);
+    assert!(code == Some(1) && said.contains("did not pass the check") && said.contains("nothing"), "{said}");
+    let home = mods.root.join("home");
+    let mut names: Vec<_> = std::fs::read_dir(home.join("mods")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, [".install.lock", "clock"]);
+    assert!(mods.run(&["remove", "clock", "--yes"]).1.contains("Removed mods/clock."));
+    assert!(!home.join("mods/clock").exists());
+}
