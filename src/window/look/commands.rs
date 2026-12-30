@@ -34,7 +34,7 @@ fn a_moved_pane_has_the_same_program_on_a_real_core() {
     core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
     for on in ["", "box"] {
-        let (first, second) = (format!("one {on}"), format!("two {on}"));
+        let (first, second) = (format!("one{on}"), format!("two{on}"));
         let address = look.started(&first, on, "echo here; while read x; do echo got $x; done");
         look.started(&second, on, "sleep 600");
         let pid = |core: &Core| core.call("terminal.get", json!({ "terminal": address })).unwrap()["pid"].clone();
@@ -57,7 +57,7 @@ fn a_moved_pane_has_the_same_program_on_a_real_core() {
         assert_eq!(core.call("terminal.get", json!({ "terminal": address })).unwrap()["labels"]["apollo.pane"], local(&moved));
     }
     let answer = look.edit(|this, window, cx| {
-        let of = |on: &str| this.model.spaces.iter().find(|s| s.name == format!("two {on}")).unwrap().tabs[0].root.panes()[0].id.clone();
+        let of = |on: &str| this.model.spaces.iter().find(|s| s.name == format!("two{on}")).unwrap().tabs[0].root.panes()[0].id.clone();
         let (here, there) = (of(""), of("box"));
         this.run_as("pane.move", json!({ "pane": here, "to": there }), false, window, cx)
     });
@@ -77,7 +77,7 @@ fn a_terminal_is_emptied_and_its_history_opens_on_its_machine_on_a_real_core() {
         std::fs::write(&editor, format!("#!/bin/sh\necho \"$1\" >\"{0}/file\"; cp \"$1\" \"{0}/got\"; echo editing; read x\n", home.display())).unwrap();
         std::fs::set_permissions(&editor, PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::write(home.join(".profile"), "export VISUAL='\"$HOME/my editor\"'\n").unwrap();
-        let address = look.started(&format!("log {on}"), on, "i=0; while [ $i -lt 3000 ]; do echo line $i; i=$((i+1)); done; printf 'half a line'; read x; echo got $x; sleep 600");
+        let address = look.started(&format!("log{on}"), on, "i=0; while [ $i -lt 3000 ]; do echo line $i; i=$((i+1)); done; printf 'half a line'; read x; echo got $x; sleep 600");
         look.run("terminal.history", json!({ "terminal": address }));
         until(&mut look, "the editor", |_| home.join("got").exists());
         let got = std::fs::read_to_string(home.join("got")).unwrap();
