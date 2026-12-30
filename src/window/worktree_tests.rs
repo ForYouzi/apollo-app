@@ -23,6 +23,27 @@ fn worktree_commands(cx: &mut gpui::TestAppContext) {
         let props = this.overlays.iter().map(|o| this.copies[&o.slot].inst.props.clone()).next().unwrap();
         assert_eq!((&props["branch"], &props["path"], &props["machine"]), (&json!("topic"), &Value::Null, &json!("box")), "{props}");
         this.run("overlay.close", json!({}), window, cx);
+        // A no is like no word at all: a person is asked, and a script refused.
+        for command in crate::commands::COMMANDS {
+            for key in command.args.iter().map(|a| a.name).filter(|name| matches!(*name, "confirmed" | "check")) {
+                let args = match command.name {
+                    "space.close" => json!({"id":"s1"}), "tab.close" => json!({"id":"a"}), "worktree.remove" => json!({"space":"s1"}), "machine.remove" => json!({"machine":"box"}),
+                    other => panic!("{other}: say here what it closes"),
+                };
+                let mut no = args.clone();
+                no[key] = json!(false);
+                let mut answers = [args, no].map(|args| {
+                    let said = this.run_as(command.name, args.clone(), true, window, cx);
+                    let dialogs: Vec<_> = this.overlays.iter().map(|o| { let mut props = this.copies[&o.slot].inst.props.clone(); props["overlay"].take(); props }).collect();
+                    assert!(said["error"].is_string() || dialogs.len() == 1, "{} {args}: {said} {dialogs:?}", command.name);
+                    if !dialogs.is_empty() { this.run("overlay.close", json!({}), window, cx); }
+                    assert!(this.model.tab("a").is_some());
+                    (said, dialogs, this.run_as(command.name, args, false, window, cx))
+                }).into_iter();
+                assert_eq!(answers.next(), answers.next(), "{} {key}", command.name);
+                assert!(this.model.tab("a").is_some());
+            }
+        }
         for (name, args, why) in [
             ("worktree.open", json!({}), "needs branch or path"), ("worktree.remove", json!({}), "needs space, path or branch"),
             ("worktree.new", json!({"space":"gone"}), "no space"), ("worktree.new", json!({"from":3}), "from is a text"),
@@ -99,6 +120,8 @@ fn worktree_confirmed(cx: &mut gpui::TestAppContext) {
     // It was asked for a space that is elsewhere by now, or gone: the one that is there stays.
     stays(asked(about("a")), "Nothing was removed");
     stays(asked(about("gone")), "Nothing was removed");
+    // The dialog says so when no space was there: one that came since stays.
+    stays(asked(about("")), "Nothing was removed: b is in");
     // Without a folder a space says which repository, and the worktree's own space closes.
     let (gone, spaces) = asked(json!({ "space": "main", "branch": "one", "confirmed": true }));
     assert!(gone["error"].is_null() && !root.join("one").exists() && spaces == ["main", "a"], "{gone} {spaces:?}");

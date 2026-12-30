@@ -73,9 +73,10 @@ export default class Worktree extends View {
     });
   }
 
-  // The folder names the repository also when its space is closed by now.
+  // The folder names the repository also when its space is closed by now. With no space ("") none
+  // may close: one that came since stays.
   target(repo) {
-    return { folder: repo.top, path: repo.top, space: this.id, machine: this.on ?? "" };
+    return { folder: repo.top, path: repo.top, space: this.id ?? "", machine: this.on ?? "" };
   }
 
   space() {
@@ -128,8 +129,7 @@ export default class Worktree extends View {
   }
 
   async remove() {
-    // No space was there to close: one that came since stays.
-    const r = await ask("worktree.remove", { ...this.target(this.repo), confirmed: Boolean(this.id), force: this.loses });
+    const r = await ask("worktree.remove", { ...this.target(this.repo), confirmed: true, force: this.loses });
     // It names what it would lose when that is more than was shown.
     if (!r.error || !r.loses) return r.error ?? "";
     this.loses = r.loses;

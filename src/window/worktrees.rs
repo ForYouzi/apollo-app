@@ -44,7 +44,7 @@ impl AppWindow {
         let asks = match name {
             "worktree.new" => !given(&["branch", "from", "path"]),
             "worktree.open" => !given(&["branch", "path"]),
-            "worktree.remove" => !given(&["confirmed", "check"]),
+            "worktree.remove" => args["confirmed"] != true && args["check"] != true,
             _ => false,
         };
         if person && asks {
@@ -219,9 +219,7 @@ async fn remove(this: &This, args: Value, machine: Option<String>, folder: Optio
         let mut spaces = this.spaces_in(&repo.top, &all, machine.as_deref());
         if let Some(own) = AppWindow::arg(&args, "space").filter(|id| spaces.iter().any(|s| s == id)) { spaces = vec![own.to_owned()]; }
         if spaces.is_empty() { return Ok(Vec::new()); }
-        if let Some(own) = confirmed.filter(|id| spaces[0] != **id) {
-            return Err(format!("Nothing was removed: {own} is not in this worktree now, but {} is. Ask again for that one.", spaces.join(", ")));
-        }
+        if confirmed.is_some_and(|id| spaces[0] != id) { return Err(format!("Nothing was removed: {} is in this worktree now. Ask again for that one.", spaces.join(", "))); }
         this.require_document(machine.as_deref())?;
         if args["confirmed"] != true { return Err(format!("Its space {} would close, and its terminals end: pass confirmed: true.", spaces.join(", "))); }
         let terminals = spaces.iter().filter_map(|id| this.model.space(id)).flat_map(|s| &s.tabs).flat_map(|tab| tab.root.panes()).filter_map(|pane| pane.terminal().map(str::to_owned)).collect();

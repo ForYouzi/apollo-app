@@ -188,7 +188,7 @@ test("remove is about the worktree that was asked for, and only a key removes it
     expect(d.text()).toContain("It has uncommitted changes");
     await d.enter();
     // With no space there now, one that comes meanwhile is not closed.
-    expect(d.asked[2]).toEqual(["worktree.remove", { folder: other.path, path: other.path, space, machine: "box", confirmed: Boolean(space), force: loses }]);
+    expect(d.asked[2]).toEqual(["worktree.remove", { folder: other.path, path: other.path, space: space ?? "", machine: "box", confirmed: true, force: loses }]);
     expect(d.closed).toEqual(["dialog"]);
   }
   for (const branch of ["gone", ""]) {

@@ -5,7 +5,7 @@
 //! After that `apollo-app check` loads it once, with nothing outside in reach (`mods::held`), and only
 //! then it goes to `mods/`. What a person changed there is never overwritten or removed.
 
-use crate::{logs::{one_line, why}, mods, persist};
+use crate::{logs::{one_line, why}, mods::{self, CONFIG, own_config}, persist};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -22,8 +22,6 @@ usage: apollo-app mod install <owner/repo[/folder][@tag, branch or commit]> [--y
        apollo-app mod remove <name> [--yes]
        apollo-app mod list";
 
-/// How an editor reads a mod. The app writes one where there is none, and then it is the person's.
-const CONFIG: &str = "jsconfig.json";
 const MAX_FILE: u64 = 4 << 20;
 const MAX_ALL: u64 = 16 << 20;
 const MAX_FILES: usize = 1024;
@@ -501,12 +499,6 @@ impl Mods<'_> {
 /// Whether anything there isn't as it was installed. Hidden files are always a person's.
 fn edited(dir: &Path, record: &Record) -> bool {
     !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) || !mods::as_shipped(dir, &record.files) || mods::has_hidden(dir)
-}
-
-/// Whether the jsconfig.json there is a person's: a link, or not what the app writes next to a mod.
-fn own_config(dir: &Path) -> bool {
-    let path = dir.join(CONFIG);
-    std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file() || !std::fs::read(&path).is_ok_and(|text| text == apollo_shell::EDITOR_CONFIG.as_bytes()))
 }
 
 fn listed(can: &[(&str, Vec<String>)]) -> String {
