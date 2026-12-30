@@ -1,6 +1,5 @@
-//! The pictures in README.md, of this version only: `scripts/look readme` draws them into a folder.
+//! The pictures in README.md, of this version only: `scripts/look` draws them into a folder.
 //! Everything in them is invented.
-use super::scenes::{tab, terminal};
 use super::*;
 
 pub(super) const WINDOW: Size<Pixels> = Size { width: px(1280.), height: px(760.) };
@@ -225,7 +224,7 @@ fn shoot(look: &mut Look, name: &str) {
     println!("{}", path.display());
 }
 
-/// Does nothing without `APOLLO_LOOK`, as `pictures`. A run for each world, since a process has one.
+/// Does nothing without `APOLLO_LOOK`, the folder the pictures go to: `scripts/look` sets it. A run for each world, since a process has one.
 #[::std::prelude::v1::test]
 fn readme() {
     let Some(out) = std::env::var_os("APOLLO_LOOK").map(PathBuf::from) else { return };
@@ -360,4 +359,25 @@ fn away(look: &mut Look) {
     look.edit(|this, _, _| this.core_generation += 1);
     look.wait();
     shoot(look, "remote-away");
+}
+
+pub(super) fn terminal(address: &str, title: &str, cwd: &str, argv: &[&str], status: Option<(&str, &str)>, labels: Value) -> Value {
+    json!({
+        "address": address, "state": "live", "argv": ["/bin/zsh", "-l"], "cwd": cwd, "title": title,
+        "foreground": { "argv": argv, "cwd": cwd, "name": argv[0] },
+        "status": status.map(|(app, state)| json!({ "app": app, "state": state })),
+        // Long ago: the words for it stay the same however long a run takes.
+        "status_ms": status.map(|_| 1_700_000_000_000u64), "created_ms": 1_700_000_000_000u64,
+        "turn": 1, "labels": labels, "parent": null, "keep": true, "cols": 100, "rows": 30,
+    })
+}
+
+/// Panes are (id, terminal, the name a person gave it).
+pub(super) fn tab(id: &str, name: &str, kind: &str, panes: &[(&str, &str, &str)]) -> Value {
+    let pane = |(id, terminal, name): &(&str, &str, &str)| {
+        let mut pane = json!({ "id": id, "type": "block", "content": { "terminal": terminal } });
+        if !name.is_empty() { pane["title"] = json!(name); }
+        pane
+    };
+    json!({ "id": id, "name": name, "root": { "id": id, "type": kind, "children": panes.iter().map(pane).collect::<Vec<_>>() } })
 }

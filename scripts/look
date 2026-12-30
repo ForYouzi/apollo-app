@@ -1,93 +1,24 @@
 #!/usr/bin/env bash
-# Pictures of the window, drawn into images: nothing opens on a screen (src/window/look.rs).
+# The pictures of README.md: the window drawn into images, nothing opens on a screen (src/window/look/readme.rs).
 #
-#   scripts/look take <test program> <folder>   draw every screen
-#   scripts/look compare <test program> <before> <after>
-#                                               every pixel that differs, outside the rectangles in
-#                                               tests/look-differences.txt, is an error
-#
-#   scripts/look old <cargo flags>              builds v0.2.5's test program, if it isn't there
-#   scripts/look ci <cargo flags>               all of it: builds v0.2.5 and this version, draws both on
-#                                               this machine, and compares
-#
-#   scripts/look readme <test program> <folder> the pictures of README.md, of this version only
-#                                               (src/window/look/readme.rs); assets/screenshots has them
+#   scripts/look <test program> <folder>    assets/screenshots has them
 #
 # The test program is what `cargo test --no-run` built. Every run has the same folders, PATH, time
 # zone and clock, so two runs of one program give the same bytes.
-#
-# Two sets (src/window/look/scenes.rs, which both versions draw): in the first every pane has a name a
-# person gave it and no agent started another, so both versions must draw the same. The pictures
-# `new-*` show what v1.0.0 has more: default names, the flat list, an agent's own name.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-# The version to look like: v0.2.5, with only this test added. The commit is from pull request 130:
-# GitHub gives it by its hash, also when that was squashed.
-before=415deef90f2d8226cfb376fe57b0da1591c19a3f
-
-take() {
-  local bin=$1 out=$2 kind failed=0 runs=()
-  # Pictures of an earlier run would be counted.
-  if [[ -d $out && -n $(ls -A "$out") ]]; then echo "$out is not empty" >&2; return 1; fi
-  mkdir -p "$out"
-  # A fixed place: the names of these folders are in the pictures.
-  rm -rf /tmp/apollo-look
-  bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
-  out=$(cd "$out" && pwd)
-  for kind in dark light small big new-dark new-light; do
-    draw "$bin" "$out" $kind &
-    runs+=($!)
-  done
-  for kind in "${runs[@]}"; do wait "$kind" || failed=1; done
-  rm -rf /tmp/apollo-look
-  return $failed
-}
-
-# One kind of picture, in folders of its own: their names are in the pictures.
-draw() {
-  local bin=$1 out=$2 kind=$3 root=/tmp/apollo-look/$3 core
-  mkdir -p "$root/user/code" "$root/bin" "$root/home" "$root/tmp"
-  echo '{"machines":[]}' >"$root/bin/machines.json"
-  # No program of the person's answers here. `hc` and `apc` are the core's command, for mods.
-  for core in hc apc; do
-    printf '#!/bin/sh\ncase "$*" in *"machine ls"*) cat "%s/machines.json" ;; *) echo "{}" ;; esac\n' "$root/bin" >"$root/bin/$core"
-    chmod +x "$root/bin/$core"
-  done
-  repos "$root/user/code"
-  run "$bin" "$out" "$kind" "$root" pictures
-}
 
 # One test, with nothing of the person's: run <program> <pictures go to> <kind> <its folders> <test>
 run() {
   local bin=$1 out=$2 kind=$3 root=$4 test=$5
   env -i HOME="$root/user" PATH="$root/bin:/usr/bin:/bin" SHELL=/bin/sh LANG=C.UTF-8 TZ=UTC TMPDIR="$root/tmp" \
     GIT_CONFIG_NOSYSTEM=1 \
-    HERDR_APP_HOME="$root/home" APOLLO_APP_HOME="$root/home" \
-    HERDR_APP_NO_UPDATE=1 APOLLO_APP_NO_UPDATE=1 HERDR_APP_NO_SOUND=1 APOLLO_APP_NO_SOUND=1 \
+    APOLLO_APP_HOME="$root/home" APOLLO_APP_NO_UPDATE=1 APOLLO_APP_NO_SOUND=1 \
     APOLLO_LOOK="$out" APOLLO_LOOK_KIND="$kind" \
     "$bin" --exact "window::look::$test" --nocapture --test-threads=1
 }
 
-# The projects the terminals are in.
-repos() {
-  local repo
-  for repo in storefront api; do
-    mkdir -p "$1/$repo/src"
-    (
-      cd "$1/$repo"
-      export HOME=$1/.. GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_DATE='2025-01-01T00:00:00Z' GIT_COMMITTER_DATE='2025-01-01T00:00:00Z'
-      git init -q -b main
-      git config user.name Sam && git config user.email sam@example.com
-      printf '# %s\n' "$repo" >README.md
-      printf 'pub fn total(prices: &[u32], discount: u32) -> u32 {\n    let sum: u32 = prices.iter().sum();\n    sum - discount - discount\n}\n' >src/cart.rs
-      git add . && git commit -qm 'first'
-      printf 'pub fn total(prices: &[u32], discount: u32) -> u32 {\n    let sum: u32 = prices.iter().sum();\n    sum - discount\n}\n' >src/cart.rs
-      printf 'notes\n' >notes.txt
-    )
-  done
-}
-
-readme() {
+pictures() {
   local bin out kind failed=0 runs=() all
   bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   out=$(cd "$2" && pwd)
@@ -182,57 +113,5 @@ END
   chmod +x "$1/bin/apc"
 }
 
-compare() {
-  local bin=$1 said
-  said=$(APOLLO_LOOK_COMPARE="$2:$3" APOLLO_LOOK_DIFFERENCES="$here/tests/look-differences.txt" \
-    "$bin" --exact window::look::compare --nocapture --test-threads=1 2>&1) || { echo "$said"; return 1; }
-  echo "$said"
-  # A test that isn't there any more passes too.
-  grep -Eq 'compared [1-9][0-9]* screens, 0 wrong,' <<<"$said" || { echo "nothing was compared" >&2; return 1; }
-}
-
-# The test program of a checkout, built if need be: program <folder> <package flags> <cargo flags>
-program() {
-  local dir=$1 packages=$2
-  shift 2
-  # shellcheck disable=SC2086
-  (cd "$dir" && cargo test --locked $packages "$@" --no-run --message-format=json-render-diagnostics) |
-    jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1
-}
-
-# Where v0.2.5's test program is: another one for other scenes.
-before() { echo "$here/target/look/before-$before-$(git hash-object "$here/src/window/look/scenes.rs")"; }
-
-old() {
-  local work=$here/target/look old built ghostty
-  old=$(before)
-  [[ ! -x $old ]] || return 0
-  mkdir -p "$work"
-  git -C "$here" fetch --depth 1 origin "$before"
-  git -C "$here" worktree add --force --detach "$work/src" "$before"
-  ghostty=$(git -C "$here" rev-parse "$before:vendor/ghostty")
-  git -C "$here/vendor/ghostty" fetch --depth 1 https://github.com/ghostty-org/ghostty "$ghostty"
-  git -C "$here/vendor/ghostty" archive "$ghostty" | tar -x -C "$work/src/vendor/ghostty"
-  cp "$here/src/window/look/scenes.rs" "$work/src/src/window/look/scenes.rs"
-  built=$(CARGO_TARGET_DIR=$here/target program "$work/src" "-p herdr-app -p herdr-shell" "${@//apollo-shell/herdr-shell}")
-  cp "$built" "$old.tmp"
-  strip "$old.tmp"
-  mv "$old.tmp" "$old"
-  git -C "$here" worktree remove --force "$work/src"
-  # Both checkouts have a crate of this name, and cargo takes one for the other: this one is built again.
-  touch "$here"/crates/ghostty-sys/build.rs "$here"/crates/ghostty-sys/src/*.rs
-}
-
-ci() {
-  local work=$here/target/look new
-  old "$@"
-  new=$(program "$here" "$PKGS" "$@")
-  take "$(before)" "$work/old"
-  take "$new" "$work/new"
-  compare "$new" "$work/old" "$work/new"
-}
-
-case ${1:-} in
-  take | compare | old | ci | readme) "$@" ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
-esac
+[[ $# == 2 ]] || { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+pictures "$@"

@@ -12,7 +12,7 @@ const old = "her" + "dr", command = "h" + "c";
 async function check(file?: string, line = "", broken = "") {
   const dir = await mkdtemp(join(tmpdir(), "check-name-"));
   try {
-    for (const path of ["scripts/check-name", "scripts/look", "scripts/install-windows.ps1", "README.md", "NOTICE", "src/import.rs", "wiki/Install.md", "wiki/Install-zh-CN.md"]) {
+    for (const path of ["scripts/check-name", "scripts/install-windows.ps1", "README.md", "NOTICE", "src/import.rs", "wiki/Install.md", "wiki/Install-zh-CN.md"]) {
       await mkdir(dirname(join(dir, path)), { recursive: true });
       await cp(join(root, path), join(dir, path));
     }
@@ -37,7 +37,7 @@ test("the old name is only where the plan has it", async () => {
 });
 
 test("anywhere else it is found, also in vendored code, lock files and beside what is allowed", async () => {
-  for (const file of ["src/a.rs", "vendor/kit/src/a.rs", "vendor/kit/LICENSE", "Cargo.lock", "bun.lock", "licenses/a.txt", "THIRD-PARTY-NOTICES", "tests/import.rs", "tests/look-differences.txt", "README.md", "scripts/look", "scripts/install-windows.ps1"]) {
+  for (const file of ["src/a.rs", "vendor/kit/src/a.rs", "vendor/kit/LICENSE", "Cargo.lock", "bun.lock", "licenses/a.txt", "THIRD-PARTY-NOTICES", "tests/import.rs", "tests/a.txt", "README.md", "scripts/install-windows.ps1"]) {
     for (const line of [`run ${old} now`, `run ${command} now`]) {
       const { code, out } = await check(file, line);
       expect([file, code, out.includes(line)]).toEqual([file, 1, true]);

@@ -1,7 +1,7 @@
 //! What a day with the window leaves in app.log: a few lines, and nothing a person typed, a program
 //! printed or a server said. Every such text here has SECRET in it.
 use super::*;
-use super::scenes::{tab, terminal};
+use super::readme::{tab, terminal};
 use ::std::prelude::v1::test; // gpui has a `test` of its own
 
 const NAME: &str = "window::look::day::a_day";

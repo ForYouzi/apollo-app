@@ -12,15 +12,13 @@ allowed=(
   scripts/check-name
 )
 # Files where only some words are allowed. Their other lines, and the rest of these, are checked.
-some=(README.md scripts/install-windows.ps1 scripts/look)
+some=(README.md scripts/install-windows.ps1)
 rest() {
   case $1 in
     # The thanks.
     README.md) awk '/^## /{skip = $0 == "## Thanks, herdr"} !skip' "$1" ;;
     # The folder Apollo was in up to v0.2.5: the installer moves it.
     scripts/install-windows.ps1) sed "s/'Programs\\\\herdr-app'//" "$1" ;;
-    # It builds and runs v0.2.5, which has the old names, to compare the pictures. Goes when v1.0.0 is out.
-    scripts/look) sed -E 's/HERDR_APP_(HOME|NO_UPDATE|NO_SOUND)//g; s/herdr-(app|shell)//g; s/`hc` and `apc`//; s/for core in hc apc;//' "$1" ;;
   esac
 }
 
