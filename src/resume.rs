@@ -555,8 +555,11 @@ fn procargs(bytes: &[u8]) -> Option<HashMap<String, String>> {
     Some(pairs(rest[start..].split(|b| *b == 0).skip(argc).take_while(|s| !s.is_empty())))
 }
 
+#[cfg(all(test, unix))]
+pub(crate) use tests::{claude_stand_in, crash, pids};
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::apc::RpcError;
     use std::cell::{Cell, RefCell};
