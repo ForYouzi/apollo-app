@@ -18,7 +18,8 @@
 # `new-*` show what v1.0.0 has more: default names, the flat list, an agent's own name.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-# The version to look like: v0.2.5, with only this test added.
+# The version to look like: v0.2.5, with only this test added. The commit is from pull request 130:
+# GitHub gives it by its hash, also when that was squashed.
 before=415deef90f2d8226cfb376fe57b0da1591c19a3f
 
 take() {
