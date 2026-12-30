@@ -8,7 +8,7 @@
 use crate::mods::{self, Installed};
 use serde_json::{Map, Value};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The module mods imported before, and what a mod that still does is told.
 pub const MODULE: &str = "herdr";
@@ -35,53 +35,136 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// All of it or nothing: the copy is made beside the home and moved in as the last step.
 fn import(from: &Path, home: &Path) -> io::Result<String> {
     if !from.is_dir() {
         return Err(io::Error::other(format!("{} is not a folder", from.display())));
     }
-    if from.canonicalize()? == home.canonicalize().unwrap_or_else(|_| home.to_owned()) {
+    let (source, target) = (from.canonicalize()?, real(home)?);
+    if source == target {
         return Err(io::Error::other("that is this home"));
     }
-    if std::fs::read_dir(home).is_ok_and(|mut entries| entries.next().is_some()) {
-        return Err(io::Error::other(format!("{} is not empty. Quit {}, move that folder aside, and try again.", home.display(), crate::brand::NAME)));
+    if overlap(&source, &target) {
+        return Err(io::Error::other(format!("{} and {} are in each other", from.display(), home.display())));
     }
-    let installed: Installed = std::fs::read_to_string(from.join("installed.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    std::fs::create_dir_all(home)?;
-    let mut report = Report::default();
+    match std::fs::read_dir(&target) {
+        Ok(mut entries) => if entries.next().is_some() {
+            return Err(io::Error::other(format!("{} is not empty. Quit {}, move that folder aside, and try again.", home.display(), crate::brand::NAME)));
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(at(home)(error)),
+    }
+    let mut report = Report { from: from.to_owned(), ..Default::default() };
+    for folder in ["layouts", "themes", "fonts", "mods"] {
+        let folder = from.join(folder);
+        if folder.try_exists().map_err(at(&folder))? { files(&folder, &target, &mut Vec::new(), &mut Report::default())?; } else { report.lost(&folder); }
+    }
 
-    if let Some(mut settings) = read_object(&from.join("settings.json"), &mut report) {
+    let parent = target.parent().unwrap_or(&target);
+    std::fs::create_dir_all(parent).map_err(at(parent))?;
+    let name = format!("{}.import-{}", target.file_name().unwrap_or_default().to_string_lossy(), std::process::id());
+    let stage = parent.join(mods::available_name(parent, &name, "", |_| false));
+    std::fs::create_dir(&stage).map_err(at(&stage))?;
+    if let Err(error) = fill(from, &stage, &mut report).and_then(|()| move_in(&stage, &target).map_err(at(home))) {
+        // This folder is the import's own. Links were copied as what they lead to: none is in it.
+        return Err(match std::fs::remove_dir_all(&stage) {
+            Ok(()) => error,
+            Err(_) => io::Error::other(format!("{error} ({} is left of this try)", stage.display())),
+        });
+    }
+    Ok(report.text(from, home))
+}
+
+fn at(path: &Path) -> impl Fn(io::Error) -> io::Error + '_ {
+    move |error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
+/// Where a path leads, also when its end isn't there yet.
+fn real(path: &Path) -> io::Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    for there in path.ancestors() {
+        match there.canonicalize() {
+            Ok(real) => return Ok(real.components().chain(path.strip_prefix(there).unwrap().components()).collect()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && std::fs::symlink_metadata(there).is_err() => {}
+            Err(error) => return Err(at(there)(error)),
+        }
+    }
+    Ok(path)
+}
+
+fn overlap(a: &Path, b: &Path) -> bool { a.starts_with(b) || b.starts_with(a) }
+
+/// In one step, so that another import or the app itself can't mix with this one: a home that isn't
+/// empty any more is refused by the system.
+fn move_in(stage: &Path, home: &Path) -> io::Result<()> {
+    let empty = std::fs::metadata(home).ok();
+    if let Some(empty) = &empty { std::fs::set_permissions(stage, empty.permissions())?; }
+    // Only Unix puts a folder in the place of an empty one. This removes no other.
+    if cfg!(windows) && empty.is_some() { std::fs::remove_dir(home)?; }
+    std::fs::rename(stage, home).inspect_err(|_| if cfg!(windows) && empty.is_some() { let _ = std::fs::create_dir(home); })
+}
+
+fn fill(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
+    let installed: Installed = report.read(&from.join("installed.json"))?.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+
+    if let Some(mut settings) = report.read_object(&from.join("settings.json"))? {
         // The other app's core.
         settings.remove("core");
         write(&home.join("settings.json"), pretty(settings).as_bytes())?;
         report.copied("settings.json");
     }
     for name in ["keys.json", "programs.json", "AGENTS.local.md"] {
-        if let Ok(bytes) = std::fs::read(from.join(name)) {
+        if let Some(bytes) = report.read(&from.join(name))? {
             write(&home.join(name), &bytes)?;
             report.copied(name);
         }
     }
-    if let Some(shared) = read_object(&from.join("shared.json"), &mut report) {
+    if let Some(shared) = report.read_object(&from.join("shared.json"))? {
         // Each layout keeps its sidebar under a key of its own: ["sidebar.width","main"].
-        let per_layout = |key: &str| serde_json::from_str::<Vec<String>>(key).is_ok_and(|k| k[0].starts_with("sidebar."));
+        let per_layout = |key: &str| serde_json::from_str::<Vec<String>>(key).is_ok_and(|k| k.first().is_some_and(|k| k.starts_with("sidebar.")));
         let kept: Map<String, Value> = shared.into_iter().filter(|(key, _)| SHARED.contains(&key.as_str()) || per_layout(key)).collect();
         if !kept.is_empty() { write(&home.join("shared.json"), pretty(kept).as_bytes())?; }
     }
-    layouts(from, home, &installed, &mut report)?;
-    themes(from, home, &mut report)?;
+    layouts(from, home, &installed, report)?;
+    themes(from, home, report)?;
     if from.join("fonts").is_dir() {
-        copy_dir(&from.join("fonts"), &home.join("fonts"), &mut |_, bytes| bytes)?;
+        copy_dir(&from.join("fonts"), &home.join("fonts"), report, &mut |_, bytes| bytes)?;
         report.copied("fonts");
     }
-    own_mods(from, home, &installed, &mut report)?;
-    Ok(report.text(from, home))
+    own_mods(from, home, &installed, report)
 }
 
 #[derive(Default)]
-struct Report { copied: Vec<String>, notes: Vec<String>, unsure: Vec<String> }
+struct Report { from: PathBuf, copied: Vec<String>, notes: Vec<String>, unsure: Vec<String> }
 
 impl Report {
     fn copied(&mut self, what: impl Into<String>) { self.copied.push(what.into()); }
+
+    fn left_out(&mut self, path: &Path, why: &str) {
+        self.notes.push(format!("{} was left out: {why}", path.strip_prefix(&self.from).unwrap_or(path).display()));
+    }
+
+    /// Says it of a link to nothing. What isn't there at all is no news.
+    fn lost(&mut self, path: &Path) {
+        if std::fs::symlink_metadata(path).is_ok() { self.left_out(path, "it is no file, or a link to one that is gone"); }
+    }
+
+    /// A file's bytes, None when there is none. One that is there and can't be read is an error.
+    fn read(&mut self, path: &Path) -> io::Result<Option<Vec<u8>>> {
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.is_file() => return std::fs::read(path).map(Some).map_err(at(path)),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(at(path)(error)),
+            _ => self.lost(path),
+        }
+        Ok(None)
+    }
+
+    fn read_object(&mut self, path: &Path) -> io::Result<Option<Map<String, Value>>> {
+        let Some(bytes) = self.read(path)? else { return Ok(None) };
+        let object = serde_json::from_slice(&bytes).ok();
+        if object.is_none() { self.left_out(path, "it isn't valid JSON"); }
+        Ok(object)
+    }
 
     fn text(&self, from: &Path, home: &Path) -> String {
         let list = |title: &str, lines: &[String]| if lines.is_empty() { String::new() } else { format!("\n{title}\n  {}\n", lines.join("\n  ")) };
@@ -95,49 +178,60 @@ fn pretty(object: Map<String, Value>) -> String {
     serde_json::to_string_pretty(&object).unwrap() + "\n"
 }
 
-fn read_object(path: &Path, report: &mut Report) -> Option<Map<String, Value>> {
-    let text = std::fs::read_to_string(path).ok()?;
-    match serde_json::from_str(&text) {
-        Ok(Value::Object(object)) => Some(object),
-        _ => {
-            report.notes.push(format!("{} was left out: it isn't valid JSON", path.file_name()?.to_string_lossy()));
-            None
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    std::fs::create_dir_all(path.parent().unwrap()).and_then(|()| std::fs::write(path, bytes)).map_err(at(path))
+}
+
+/// Every file under a folder. Links are followed, as the app does: what they lead to is copied, so
+/// the two homes share nothing. One into the folder that is written, or to a folder around it, is
+/// an error, and one back to a folder it is in is left out.
+fn files(dir: &Path, to: &Path, above: &mut Vec<PathBuf>, report: &mut Report) -> io::Result<Vec<PathBuf>> {
+    let here = dir.canonicalize().map_err(at(dir))?;
+    if overlap(&here, to) {
+        return Err(io::Error::other(format!("{} leads to {}, which is written to", dir.display(), here.display())));
+    }
+    if above.iter().any(|folder| folder.starts_with(&here)) {
+        report.left_out(dir, "it leads back to a folder it is in");
+        return Ok(Vec::new());
+    }
+    above.push(here);
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(at(dir))? {
+        let path = entry.map_err(at(dir))?.path();
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() => found.extend(files(&path, to, above, report)?),
+            Ok(meta) if meta.is_file() => found.push(path),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(at(&path)(error)),
+            _ => report.lost(&path),
         }
     }
+    above.pop();
+    Ok(found)
 }
 
-fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    std::fs::write(path, bytes)
-}
-
-/// Links are followed: what they lead to is copied, so the two homes share nothing.
-fn copy_dir(from: &Path, to: &Path, change: &mut impl FnMut(&Path, Vec<u8>) -> Vec<u8>) -> io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let (path, target) = { let e = entry?; (e.path(), to.join(e.file_name())) };
-        if path.is_dir() {
-            if path.canonicalize().is_ok_and(|real| from.canonicalize().is_ok_and(|here| here.starts_with(real))) { continue; }
-            copy_dir(&path, &target, change)?;
-        } else if path.is_file() {
-            let bytes = change(&path, std::fs::read(&path)?);
-            std::fs::write(&target, bytes)?;
-        }
+fn copy_dir(from: &Path, to: &Path, report: &mut Report, change: &mut impl FnMut(&Path, Vec<u8>) -> Vec<u8>) -> io::Result<()> {
+    for path in files(from, to, &mut Vec::new(), report)? {
+        let bytes = change(&path, std::fs::read(&path).map_err(at(&path))?);
+        write(&to.join(path.strip_prefix(from).unwrap()), &bytes)?;
     }
     Ok(())
 }
 
-fn names(dir: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
+fn names(dir: &Path) -> io::Result<Vec<String>> {
+    if !dir.exists() { return Ok(Vec::new()); }
+    let entries: Vec<_> = std::fs::read_dir(dir).and_then(|entries| entries.collect()).map_err(at(dir))?;
+    let mut names: Vec<_> = entries.into_iter().filter_map(|e| e.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
     names.sort();
-    names
+    Ok(names)
 }
 
 fn layouts(from: &Path, home: &Path, installed: &Installed, report: &mut Report) -> io::Result<()> {
     let dir = home.join("layouts");
-    for file in names(&from.join("layouts")) {
+    for file in names(&from.join("layouts"))? {
         let Some(name) = file.strip_suffix(".json") else { continue };
-        let text = std::fs::read_to_string(from.join("layouts").join(&file))?;
+        let path = from.join("layouts").join(&file);
+        let Some(bytes) = report.read(&path)? else { continue };
+        let text = String::from_utf8(bytes).map_err(|error| at(&path)(io::Error::other(error)))?;
         let shipped = crate::window::shipped_layouts().contains(&name);
         // What the person clicked in a layout is kept beside it, for a shipped one too.
         let clicks = from.join("layouts/.state").join(&file);
@@ -145,19 +239,27 @@ fn layouts(from: &Path, home: &Path, installed: &Installed, report: &mut Report)
             if !shipped { continue }
             name.to_owned()
         } else {
-            let to = if shipped { format!("{name}-edited") } else { name.to_owned() };
+            // A shipped one somebody edited is a copy of theirs, as after an update: with its options,
+            // and a name that no layout and no options have.
+            let to = if shipped {
+                let reserved = crate::settings::saved_layout_names(from).unwrap_or_default();
+                mods::available_name(&from.join("layouts"), &format!("{name}-edited"), ".json", |name| reserved.contains(name))
+            } else { name.to_owned() };
             write(&dir.join(format!("{to}.json")), text.as_bytes())?;
+            if to != name && let Err(error) = crate::settings::copy_layout_options(home, name, &to) {
+                report.notes.push(format!("layouts/{to}.json is without the options of {name}: {}", error.error));
+            }
             report.copied(format!("layouts/{to}.json"));
             to
         };
-        if clicks.is_file() { write(&dir.join(".state").join(format!("{to}.json")), &std::fs::read(clicks)?)?; }
+        if let Some(bytes) = report.read(&clicks)? { write(&dir.join(".state").join(format!("{to}.json")), &bytes)?; }
     }
     Ok(())
 }
 
 fn themes(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
-    for file in names(&from.join("themes")) {
-        let bytes = std::fs::read(from.join("themes").join(&file))?;
+    for file in names(&from.join("themes"))? {
+        let Some(bytes) = report.read(&from.join("themes").join(&file))? else { continue };
         if crate::settings::written_theme(&file, &bytes) { continue; }
         write(&home.join("themes").join(&file), &bytes)?;
         report.copied(format!("themes/{file}"));
@@ -167,13 +269,14 @@ fn themes(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
 
 fn own_mods(from: &Path, home: &Path, installed: &Installed, report: &mut Report) -> io::Result<()> {
     let old = from.join("mods");
-    for name in names(&old) {
+    for name in names(&old)? {
         let source = old.join(&name);
+        if !source.exists() { report.lost(&source); }
         if !source.is_dir() || installed.get(&name).is_some_and(|was| mods::as_shipped(&source, was)) { continue; }
         // A shipped mod somebody edited is a copy of theirs, as after an update.
-        let to = if mods::ships_mod(&name) { format!("{name}-edited") } else { name.clone() };
+        let to = if mods::ships_mod(&name) { mods::available_name(&old, &format!("{name}-edited"), "", |_| false) } else { name.clone() };
         let mut unsure = Vec::new();
-        copy_dir(&source, &home.join("mods").join(&to), &mut |path, bytes| {
+        copy_dir(&source, &home.join("mods").join(&to), report, &mut |path, bytes| {
             // Written again for this version when the mod loads.
             if !path.extension().is_some_and(|e| e == "js" || e == "mjs" || e == "ts") || path.to_string_lossy().ends_with(".d.ts") { return bytes; }
             let Ok(text) = String::from_utf8(bytes.clone()) else { return bytes };
@@ -194,7 +297,7 @@ fn convert(source: &str) -> (String, Vec<(usize, String)>) {
     let re = |pattern: &str| regex::Regex::new(pattern).unwrap();
     let mut text = source.to_owned();
     // `import * as h from "herdr"`, `const h = await import("herdr")`: the names it goes by.
-    let spaces: Vec<String> = re(r#"(?:\*\s*as\s+([\w$]+)\s+from\s*|\b(?:const|let|var)\s+([\w$]+)\s*=\s*await\s+import\(\s*)["']herdr["']"#).captures_iter(&text)
+    let spaces: Vec<String> = re(r#"(?:\*\s*as\s+([\w$]+)\s+from\s*|\b(?:const|let|var)\s+([\w$]+)\s*=\s*await\s+import\s*\(\s*)["']herdr["']"#).captures_iter(&text)
         .filter_map(|c| Some(c.get(1).or(c.get(2))?.as_str().to_owned())).collect();
     // The core's command by name: `hc` stays what the code calls it, `apc` is what it imports.
     text = re(r#"(?s)\b((?:import|export)\s*(?:[\w$]+\s*,\s*)?\{[^}]*\}\s*from\s*)(["'])herdr["']"#).replace_all(&text, |c: &regex::Captures| {
@@ -205,10 +308,10 @@ fn convert(source: &str) -> (String, Vec<(usize, String)>) {
         // `x as hc` got a second alias.
         format!("{}{q}apollo{q}", names.replace("as apc as hc", "as hc"), q = &c[2])
     }).into_owned();
-    text = re(r#"(\{[^{}]*)\bhc\b(\s*:)?([^{}]*\}\s*=\s*await\s+import\(\s*["'])herdr(["'])"#)
+    text = re(r#"(\{[^{}]*)\bhc\b(\s*:)?([^{}]*\}\s*=\s*await\s+import\s*\(\s*["'])herdr(["'])"#)
         .replace_all(&text, |c: &regex::Captures| format!("{}{}{}apollo{}", &c[1], if c.get(2).is_some() { "apc:" } else { "apc: hc" }, &c[3], &c[4])).into_owned();
     text = re(r#"(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])herdr["']"#).replace_all(&text, "$1${2}apollo${2}").into_owned();
-    text = re(r#"(\(\s*await\s+import\(\s*["']apollo["']\s*\)\s*\)\s*\.\s*)hc\b"#).replace_all(&text, "${1}apc").into_owned();
+    text = re(r#"(\(\s*await\s+import\s*\(\s*["']apollo["']\s*\)\s*\)\s*(?:\?\.|\.)\s*)hc\b"#).replace_all(&text, "${1}apc").into_owned();
     for name in spaces {
         let name = regex::escape(&name);
         text = re(&format!(r"(?P<n>(?:^|[^\w$.])(?:{name})\s*(?:\?\.|\.)\s*)hc\b")).replace_all(&text, "${n}apc").into_owned();
@@ -221,7 +324,8 @@ fn convert(source: &str) -> (String, Vec<(usize, String)>) {
     text = re(r#"(["'`])herdr\.(space|tab|seen|pinned|launch|right-click)\b"#).replace_all(&text, "${1}apollo.$2").into_owned();
     text = text.replace("frame/welcome/herdr.png", "frame/welcome/apollo.png");
 
-    let left = re(r#"(?i)herdr|["'`]hc["' `]|\bHC_[A-Z]"#);
+    // Also a member `hc`, and one taken out of an object: this may be the module by a way not seen above.
+    let left = re(r#"(?i)herdr|["'`]hc["' `]|\bHC_[A-Z]|\.\s*hc\b|\{(?:[^{}]*,)?\s*hc\s*[,:=}]"#);
     let unsure = text.lines().enumerate()
         .filter(|(_, line)| !line.trim_start().starts_with("//") && !line.trim_start().starts_with('*') && left.is_match(line))
         .map(|(i, line)| (i + 1, line.trim().chars().take(160).collect())).collect();
@@ -245,6 +349,8 @@ mod tests {
             ("const h = await import('herdr'); await h?.hc([]);", "const h = await import('apollo'); await h?.apc([]);"),
             ("const { hc: core } = await import(\"herdr\");", "const { apc: core } = await import(\"apollo\");"),
             ("(await import(\"herdr\")).hc([]);", "(await import(\"apollo\")).apc([]);"),
+            ("const h = await import (\"herdr\"); h.hc([]);", "const h = await import (\"apollo\"); h.apc([]);"),
+            ("const { hc } = await import (\"herdr\"); (await import (\"herdr\"))?.hc([]);", "const { apc: hc } = await import (\"apollo\"); (await import (\"apollo\"))?.apc([]);"),
             (r#"exec("hc", ["ls"]); exec('herdr-core', []); exec("git", ["hc"]);"#, r#"exec("apc", ["ls"]); exec('apollo-core', []); exec("git", ["hc"]);"#),
             (r#"t.labels?.["herdr.space"]; hc(["label", a, `herdr.pinned=1`]);"#, r#"t.labels?.["apollo.space"]; hc(["label", a, `apollo.pinned=1`]);"#),
             (r#"image("frame/welcome/herdr.png")"#, r#"image("frame/welcome/apollo.png")"#),
@@ -254,6 +360,9 @@ mod tests {
         let (text, unsure) = convert("// herdr in a comment\nconst home = `${dir}/.config/herdr-app`;\nconst ok = 1;\nconst c = [\"hc\", \"ls\"];\n");
         assert_eq!(text.lines().count(), 4);
         assert_eq!(unsure.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [2, 4]);
+        // The module by another way: its function may be the one that has a new name.
+        let (_, unsure) = convert("let h;\nh = await import(\"herdr\");\nh.hc([]);\nimport(\"herdr\").then(({ run, hc }) => hc([]));\nconst { apc: hc } = h, all = { run };\nhc([]);\n");
+        assert_eq!(unsure.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [3, 4]);
     }
 
     struct Empty;
