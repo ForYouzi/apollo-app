@@ -781,6 +781,20 @@ test("a disconnected machine can be connected, renamed and removed in Settings",
   } finally { record = false; offMachines = []; }
 });
 
+test("a member of the network that was disconnected keeps its name, and only an admin removes it", () => {
+  const view = new Settings(), t = { muted: "#ccc", foreground: "#fff", accent: "#abc", blocked: "#f00", border: "#333", background: "#111" };
+  view.person = {};
+  record = true;
+  records = [{ name: "peer", state: "disconnected", network: true, key: "k" }];
+  try {
+    for (const [admin, removes] of [[true, true], [false, false]]) {
+      view.herd = { joined: true, admin, members: [{ name: "peer", key: "k", inbound: "everyone" }] };
+      const rows = view.machines(t);
+      expect(["on", "rename", "rm"].map(button => Boolean(control(rows, `st-m-${button}-peer`)))).toEqual([true, false, removes]);
+    }
+  } finally { record = false; records = null; }
+});
+
 test("Settings asks for the machines once and follows what apollo-core tells of them", async () => {
   const view = new Settings(), t = { muted: "#ccc", foreground: "#fff", accent: "#abc", border: "#333", background: "#111" };
   const asked: string[][] = [], every: ((cx: any) => void)[] = [], tasks: Promise<void>[] = [];

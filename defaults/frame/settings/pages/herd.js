@@ -241,12 +241,13 @@ export const herdPage = {
     return row;
   },
 
-  // A machine the person disconnected.
+  // A machine the person disconnected. A member of the network has the name it has there, and only an admin removes it.
   offRow(t, { name }) {
+    const member = this.machineList?.find(m => m.name === name)?.network;
     return this.row(t, machineLabel(name), "Disconnected. Its terminals keep running there.", h_flex().flex_none().gap(6).items_center()
       .child(this.button(t, `st-m-on-${name}`, "Connect", () => run("machine.connect", { machine: name }), "primary"))
-      .child(this.button(t, `st-m-rename-${name}`, "Rename", () => run("machine.rename", { machine: name })))
-      .child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger")));
+      .when(!member, el => el.child(this.button(t, `st-m-rename-${name}`, "Rename", () => run("machine.rename", { machine: name }))))
+      .when(!member || this.herd?.admin !== false, el => el.child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger"))));
   },
 
   selectWsl(value, cx) {

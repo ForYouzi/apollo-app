@@ -10308,6 +10308,15 @@ export default class extends View {
             assert_eq!(dialog.instance.as_ref().unwrap().props["connect"], json!({"name":"bare","target":"sam@bare"}));
             assert!(this.run_as("machine.remove", json!({"machine":"bare"}), false, window, cx)["error"].as_str().unwrap().contains("confirmed"));
         });
+        // Before it removes one, the person hears what it takes to have it again.
+        view.update_in(cx, |this, window, cx| {
+            let network = Some(json!({"machines":[{"id":"b","name":"bare","state":"disconnected"},{"id":"p","name":"peer","state":"disconnected","network":true},{"id":"o","name":"old","state":"unreachable"}]}));
+            this.documents_updated(network, Vec::new(), window, cx);
+            for (machine, detail) in [("bare", "Its terminals keep running there. Add it again to see them."), ("peer", "This device will need a new invite to rejoin.")] {
+                this.run_as("machine.remove", json!({"machine":machine}), true, window, cx);
+                assert_eq!(this.overlays.last().unwrap().instance.as_ref().unwrap().props["detail"], detail);
+            }
+        });
         asked();
         run(cx, "machine.remove", json!({"machine":"bare","confirmed":true}));
         assert_eq!(asked(), [("machine.rm".into(), json!({"machine":"bare"}))]);
