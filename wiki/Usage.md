@@ -16,6 +16,8 @@ Claude Code and Copilot come back in the same conversation. Copilot reports how 
 
 On Windows, neither comes back while apollo-core runs as administrator, and Claude Code does not with `CLAUDE_CONFIG_DIR` set. In WSL, Claude Code does not come back.
 
+Programs go on while apollo-core restarts, or while the line to another machine is away. What you type or paste meanwhile goes to the same program when it is back, all of it and in order. After 10 seconds, with more than 64 KB, or when another program runs there, all of it is dropped, so that half a line never runs. `app.log` says so. With an apollo-core older than 0.1.0 on another machine, nothing you type meanwhile is kept.
+
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
 The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has Apollo's actions by name, so you can keep your hands on the keyboard. It also has what the right-click menus of spaces, agents and machines do. Most of these are [commands](Commands) too: run one with `apollo-app do`, or bind a key to it in `keys.json`.
