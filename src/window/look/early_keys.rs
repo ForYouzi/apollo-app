@@ -10,7 +10,7 @@ fn press(look: &mut Look, keys: &[&'static str]) {
 fn takes(name: &str) -> Value {
     let file = mods::home().join(name);
     std::fs::write(&file, "").unwrap();
-    json!(["/bin/sh", "-c", format!("while read -r line; do echo \"$line\" >>'{}'; done", file.display())])
+    json!(script(format!("while read -r line; do echo \"$line\" >>'{}'; done", file.display())))
 }
 
 fn got(name: &str) -> String { std::fs::read_to_string(mods::home().join(name)).unwrap() }

@@ -6,8 +6,8 @@ fn read(core: &Core, terminal: &str) -> String {
 }
 
 impl Look {
-    fn started(&mut self, name: &str, machine: &str, script: &str) -> String {
-        self.run("space.new", json!({ "name": name, "machine": machine, "argv": ["/bin/sh", "-c", script] }));
+    fn started(&mut self, name: &str, machine: &str, line: &str) -> String {
+        self.run("space.new", json!({ "name": name, "machine": machine, "argv": script(line) }));
         let mut address = None;
         until(self, "its terminal", |look| {
             address = look.edit(|this, _, _| this.model.spaces.iter().find(|s| s.name == name).and_then(|s| model::addresses(&s.tabs[0].root).pop()));
@@ -26,7 +26,7 @@ impl Look {
 fn a_moved_pane_has_the_same_program_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
     let machine = Machine::new();
-    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
     for on in ["", "box"] {
         let (first, second) = (format!("one{on}"), format!("two{on}"));
@@ -61,25 +61,32 @@ fn a_moved_pane_has_the_same_program_on_a_real_core() {
 
 #[::std::prelude::v1::test]
 fn a_terminal_is_emptied_and_its_history_opens_on_its_machine_on_a_real_core() {
-    use std::os::unix::fs::PermissionsExt;
     let Some((mut look, core)) = start() else { return };
     let machine = Machine::new();
-    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     for (on, home) in [("", home.clone()), ("box", home.join("box"))] {
-        let editor = home.join("my editor");
-        std::fs::write(&editor, format!("#!/bin/sh\necho \"$1\" >\"{0}/file\"; cp \"$1\" \"{0}/got\"; echo editing; read x\n", home.display())).unwrap();
-        std::fs::set_permissions(&editor, PermissionsExt::from_mode(0o755)).unwrap();
-        std::fs::write(home.join(".profile"), "export VISUAL='\"$HOME/my editor\"'\n").unwrap();
+        let name = if cfg!(windows) { "cygpath -w" } else { "echo" };
+        let editor = script_program(&home.join("my editor"), &format!("{name} \"$1\" >'{0}/file'; cp \"$1\" '{0}/got'; echo editing; read x\n", home.display()));
+        // There the shell of that machine says it, and on Windows here this window has it.
+        if cfg!(windows) {
+            std::fs::write(home.join(".profile"), "export VISUAL='sh \"$HOME/my editor.sh\"'\n").unwrap();
+            // SAFETY: this process runs this test only, and nothing reads it now.
+            unsafe { std::env::set_var("VISUAL", format!("\"{}\"", editor.display())) };
+        } else {
+            std::fs::write(home.join(".profile"), "export VISUAL='\"$HOME/my editor\"'\n").unwrap();
+        }
         let address = look.started(&format!("log{on}"), on, "i=0; while [ $i -lt 3000 ]; do echo line $i; i=$((i+1)); done; printf 'half a line'; read x; echo got $x; sleep 600");
+        until(&mut look, "all lines", |_| read(&core, &address).contains("half a line"));
         look.run("terminal.history", json!({ "terminal": address }));
-        until(&mut look, "the editor", |_| home.join("got").exists());
+        until(&mut look, "the editor", |_| std::fs::read_to_string(home.join("got")).is_ok_and(|got| got.contains("half a line")));
         let got = std::fs::read_to_string(home.join("got")).unwrap();
         assert!(got.starts_with("line 0\n") && got.contains("line 2999\nhalf a line"), "{} bytes", got.len());
         // In a tab beside it, on that machine. With the editor the tab goes, and the file.
         let file = PathBuf::from(std::fs::read_to_string(home.join("file")).unwrap().trim());
-        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777, 0o600);
         look.wait();
         let (tab, tabs) = look.edit(|this, _, _| {
             let space = this.model.active_space().unwrap();
@@ -88,7 +95,8 @@ fn a_terminal_is_emptied_and_its_history_opens_on_its_machine_on_a_real_core() {
         assert_eq!((tab.len(), tabs, tab[0].starts_with("box/")), (1, 2, on == "box"));
         core.call("terminal.send", json!({ "terminal": tab[0], "text": "done" })).unwrap();
         until(&mut look, "the tab goes", |look| look.edit(|this, _, _| this.model.active_space().unwrap().tabs.len() == 1));
-        assert!(!file.exists());
+        // Here on Windows it stays for an editor with a window of its own.
+        assert_eq!(file.exists(), cfg!(windows) && on.is_empty());
 
         assert!(look.shown(&address).contains("line 2"));
         look.run("terminal.clear", json!({ "terminal": address }));
@@ -112,7 +120,7 @@ fn a_split_starts_with_variables_and_leaves_the_keyboard_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
     let first = look.started("work", "", "sleep 600");
     let pane = look.edit(|this, _, _| this.model.focused_pane()).unwrap();
-    look.run("pane.split", json!({ "direction": "right", "ratio": 0.7, "focus": false, "env": { "PORT": "3000", "WITH SPACE": "a b" }, "argv": ["/bin/sh", "-c", "echo port $PORT; sleep 600"] }));
+    look.run("pane.split", json!({ "direction": "right", "ratio": 0.7, "focus": false, "env": { "PORT": "3000", "WITH SPACE": "a b" }, "argv": script("echo port $PORT; sleep 600") }));
     look.wait();
     let other = look.edit(|this, _, _| {
         assert_eq!(this.model.focused_pane(), Some(pane.clone()));

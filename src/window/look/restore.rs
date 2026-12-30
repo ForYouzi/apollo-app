@@ -8,7 +8,7 @@ use std::process::Command;
 const CONVERSATION: &str = "11111111-2222-3333-4444-555555555555";
 const ZSH: &str = "/bin/zsh";
 /// Ends with an error on a hangup, as zsh does. Any other shell dies of it, and the core knows then.
-pub(super) const SHELL: [&str; 3] = ["/bin/sh", "-c", "trap 'exit 1' HUP; while :; do sleep 0.1; done"];
+pub(super) fn shell() -> Vec<String> { if cfg!(windows) { sleeper() } else { script("trap 'exit 1' HUP; while :; do sleep 0.1; done") } }
 
 pub(super) struct Before { pub(super) look: Look, pub(super) core: Arc<Core>, pub(super) shown: Value }
 
@@ -37,9 +37,9 @@ pub(super) fn set_up() -> Option<Before> {
     let home = mods::home();
     let bin = resume::stand_in(&home, "claude");
     std::fs::write(home.join("next"), CONVERSATION).unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    // A login shell on a Mac sets its own.
-    for profile in [".profile", ".zprofile"] { std::fs::write(home.join(profile), format!("PATH='{path}'\n")).unwrap(); }
+    let path = resume::path_with(&bin);
+    // A login shell on a Mac sets its own. On Windows scripts/on-core puts the folder on the PATH of the account.
+    if cfg!(unix) { for profile in [".profile", ".zprofile"] { std::fs::write(home.join(profile), format!("PATH='{path}'\n")).unwrap(); } }
     // SAFETY: nothing else runs yet; one test per process.
     unsafe {
         std::env::set_var("PATH", path);
@@ -51,10 +51,10 @@ pub(super) fn set_up() -> Option<Before> {
     look.run("space.new", json!({ "name": "storefront", "folder": folder("storefront") }));
     look.wait();
     look.run("tab.rename", json!({ "name": "dev server" }));
-    look.run("pane.split", json!({ "direction": "right", "argv": SHELL }));
+    look.run("pane.split", json!({ "direction": "right", "argv": shell() }));
     look.wait();
     look.run("pane.rename", json!({ "name": "logs" }));
-    look.run("pane.split", json!({ "direction": "down", "argv": SHELL }));
+    look.run("pane.split", json!({ "direction": "down", "argv": shell() }));
     look.wait();
     look.run("pane.resize", json!({ "direction": "up", "px": 90 }));
     look.run("pane.resize", json!({ "direction": "left", "px": 130 }));
@@ -157,7 +157,7 @@ fn everything_is_there_after_the_window_closed_on_a_real_core() {
 #[::std::prelude::v1::test]
 fn everything_is_there_after_core_restarted_on_a_real_core() {
     let Some(mut before) = set_up() else { return };
-    assert!(Command::new("apc").args(["server", "restart"]).output().unwrap().status.success());
+    apc(&["server", "restart"]);
     restarted(&mut before.look);
     same(&shown(&mut before.look), &before.shown, true, "the same window");
     drop(before.look);
@@ -169,9 +169,7 @@ fn everything_is_there_after_core_restarted_on_a_real_core() {
 #[::std::prelude::v1::test]
 fn everything_is_there_after_core_was_updated_on_a_real_core() {
     let Some(mut before) = set_up() else { return };
-    let new = mods::home().join("bin/apollo-core");
-    std::fs::copy(crate::core_bin::path(), &new).unwrap();
-    std::os::unix::fs::symlink("apollo-core", new.with_file_name("apc")).unwrap();
+    let new = copy_core(&mods::home().join("bin"));
     assert!(Command::new(new.with_file_name("apc")).args(["server", "restart"]).output().unwrap().status.success());
     restarted(&mut before.look);
     same(&shown(&mut before.look), &before.shown, true, "the same window");
@@ -184,7 +182,7 @@ fn everything_is_there_after_core_was_updated_on_a_real_core() {
 fn everything_is_there_after_core_was_killed_on_a_real_core() {
     let Some(mut before) = set_up() else { return };
     let (core, _) = pids(&before.core);
-    signal("KILL", core);
+    kill(core);
     restarted(&mut before.look);
     same(&shown(&mut before.look), &before.shown, true, "the same window");
     drop(before.look);
@@ -229,7 +227,7 @@ fn everything_is_there_after_the_computer_was_shut_down_on_a_real_core() {
     drop(before.look);
     signal("TERM", core);
     gone(core);
-    for holder in holders { signal("KILL", holder); }
+    for holder in holders { kill(holder); }
     same(&next_window(), &before.shown, false, "a new window");
     in_its_conversation();
 }

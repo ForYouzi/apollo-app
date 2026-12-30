@@ -29,7 +29,9 @@ fn whole_life(look: &mut Look, home: &std::path::Path, machine: &str) {
     let code = home.join("code");
     std::fs::create_dir_all(&code).unwrap();
     git(&code, &["init", "-q", "--initial-branch=main", "shop"]);
+    // Git says it with slashes, and a folder of a Mac by where its links lead.
     let shop = code.join("shop").canonicalize().unwrap();
+    let shop = if cfg!(windows) { PathBuf::from(shop.to_str().unwrap().trim_start_matches(r"\\?\").replace('\\', "/")) } else { shop };
     git(&shop, &["commit", "-q", "--allow-empty", "-m", "first"]);
     git(&shop, &["checkout", "-q", "-b", "develop"]);
     git(&shop, &["commit", "-q", "--allow-empty", "-m", "second"]);
@@ -38,7 +40,7 @@ fn whole_life(look: &mut Look, home: &std::path::Path, machine: &str) {
         args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         args
     };
-    let shell = json!(["/bin/sh", "-c", "sleep 600"]);
+    let shell = json!(sleeper());
     let made = look.answers("worktree.new", about(json!({ "from": "main", "name": "try it", "argv": shell, "focus": false })));
     let (path, space) = (made["path"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned(), made["space"].clone());
     assert!(made["branch"].as_str().unwrap().starts_with("worktree/") && path.contains("/.apollo/worktrees/shop/worktree-"), "{made}");
@@ -94,11 +96,11 @@ fn worktrees_come_and_go_by_command_on_a_real_core() {
 fn worktrees_of_another_machine_come_and_go_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
     let machine = Machine::new();
-    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
-    let there = machine.0.parent().unwrap().join("box");
-    whole_life(&mut look, &there, "box");
-    assert!(!machine.0.parent().unwrap().join(".apollo").exists(), "nothing was made here");
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    whole_life(&mut look, &home.join("box"), "box");
+    assert!(!home.join(".apollo").exists(), "nothing was made here");
 }
 
 /// The dialog, on the same commands.

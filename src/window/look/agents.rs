@@ -1,11 +1,11 @@
 //! Agents and their names on a real apollo-core (`scripts/on-core`): what a hook says brings each
 //! back in its conversation, here and on another machine, and a name means one agent in every client.
-use super::{on_core::start, *};
+use super::{on_core::{reached, start}, *};
 use crate::{integration, names, resume};
-use std::process::Command;
 
 const HERE: &str = "11111111-2222-3333-4444-555555555555";
 const THERE: &str = "22222222-3333-4444-5555-666666666666";
+const HOOK: &str = if cfg!(windows) { "apollo-agent-state.ps1" } else { "apollo-agent-state.sh" };
 
 fn labels(core: &Core, terminal: &str) -> Value {
     core.call("terminal.get", json!({ "terminal": terminal })).map(|t| t["labels"].clone()).unwrap_or_default()
@@ -21,8 +21,9 @@ fn install(home: &std::path::Path, kind: &str, conversation: &str) {
     let bin = resume::stand_in(home, kind);
     std::fs::write(home.join("next"), conversation).unwrap();
     std::fs::create_dir_all(home.join(format!(".{kind}"))).unwrap();
-    // A login shell on a Mac sets its own.
-    for profile in [".profile", ".zprofile"] { std::fs::write(home.join(profile), format!("PATH='{}:{}'\n", bin.display(), std::env::var("PATH").unwrap())).unwrap(); }
+    // A login shell on a Mac sets its own. On Windows scripts/on-core puts the folder on the PATH of the account.
+    if cfg!(windows) { return; }
+    for profile in [".profile", ".zprofile"] { std::fs::write(home.join(profile), format!("PATH='{}'\n", resume::path_with(&bin))).unwrap(); }
 }
 
 fn agents(look: &mut Look) -> Vec<String> {
@@ -40,7 +41,7 @@ fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
     let machine = on_core::Machine::new();
     install(&there, "codex", THERE);
-    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
 
     // The hooks go in as with `apollo-app integration`.
@@ -48,8 +49,8 @@ fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
     let mine = "{\n  \"theme\" : \"dark\",\n  \"hooks\": {\"Stop\": [ {\"hooks\": []} ]}\n}\n";
     std::fs::write(&settings, mine).unwrap();
     for (agent, on) in [("claude", None), ("codex", Some("box"))] { integration::does(&core, &["install", agent], on).unwrap(); }
-    assert!(std::fs::read_to_string(&settings).unwrap().contains("apollo-agent-state.sh"));
-    assert!(there.join(".codex/apollo-agent-state.sh").exists() && !home.join(".codex").exists());
+    assert!(std::fs::read_to_string(&settings).unwrap().contains(HOOK));
+    assert!(there.join(".codex").join(HOOK).exists() && !home.join(".codex").exists());
 
     look.run("space.new", json!({ "name": "storefront", "folder": home, "argv": ["claude", "--model", "opus", "the first message"] }));
     look.run("space.new", json!({ "name": "remote", "machine": "box", "argv": ["codex", "--yolo"] }));
@@ -64,10 +65,10 @@ fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
     assert_eq!((started(&home).len(), started(&there).len()), (1, 1));
 
     let crash = |core: &Core| {
-        let status = Command::new(&machine.0).arg("apc server status --json").output().unwrap();
+        let status = reached("apc server status --json").output().unwrap();
         let status: Value = serde_json::from_slice(&status.stdout).unwrap();
         for pid in status["holders"].as_array().unwrap().iter().map(|h| &h["pid"]).chain([&status["pid"]]) {
-            assert!(Command::new("kill").args(["-s", "KILL", &pid.to_string()]).status().unwrap().success());
+            kill(pid.as_u64().unwrap());
         }
         resume::crash(core);
     };
@@ -92,7 +93,14 @@ fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
     // Out again: the person's file is as it was.
     integration::does(&core, &["uninstall", "claude"], None).unwrap();
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
-    assert!(!home.join(".claude/hooks/apollo-agent-state.sh").exists());
+    assert!(!home.join(".claude/hooks").join(HOOK).exists());
+}
+
+/// A folder that can go while programs are in it. On Windows only a link to one can.
+fn make_folder(folder: &std::path::Path) {
+    let to = if cfg!(windows) { folder.with_extension("real") } else { folder.into() };
+    std::fs::create_dir(&to).unwrap();
+    if cfg!(windows) { assert!(std::process::Command::new("cmd").args(["/d", "/c", "mklink", "/J"]).args([folder, &to]).status().unwrap().success()); }
 }
 
 /// Two agents whose folders are gone when core comes back: each waits in its pane with its
@@ -106,7 +114,7 @@ fn agents_whose_folders_are_gone_wait_for_them_on_a_real_core() {
     let folders = ["api", "web"].map(|name| home.join(name));
     let mut terminals = Vec::new();
     for (folder, conversation) in folders.iter().zip([HERE, THERE]) {
-        std::fs::create_dir(folder).unwrap();
+        make_folder(folder);
         std::fs::write(home.join("next"), conversation).unwrap();
         look.run("space.new", json!({ "name": folder.file_name().unwrap().to_str().unwrap(), "folder": folder, "argv": ["claude", "--model", "opus"] }));
         until(&mut look, "the agent", |look| agents(look).len() == terminals.len() + 1);
@@ -157,7 +165,7 @@ fn a_file_that_somebody_changed_meanwhile_is_not_written_over_on_a_real_core() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let Some((mut look, core)) = start() else { return };
     let machine = on_core::Machine::new();
-    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
     for (on, home) in [(None, mods::home()), (Some("box"), mods::home().join("box"))] {
         let path = home.join("settings.json");

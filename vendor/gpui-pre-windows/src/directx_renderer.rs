@@ -907,6 +907,52 @@ impl DirectXRenderer {
     }
 }
 
+/// APOLLO: draws scenes into images without a window, as the Metal and WGPU ones do for tests.
+#[cfg(any(test, feature = "test-support"))]
+pub struct DirectXHeadlessRenderer(DirectXRenderer);
+
+#[cfg(any(test, feature = "test-support"))]
+impl DirectXHeadlessRenderer {
+    pub fn new() -> Result<Self> {
+        let devices = DirectXRendererDevices::new(&DirectXDevices::new()?, false)?;
+        Ok(Self(DirectXRenderer {
+            hwnd: HWND::default(),
+            atlas: Arc::new(DirectXAtlas::new(&devices.device, &devices.device_context)),
+            // One for a composition needs no window, and nothing is ever presented.
+            resources: Some(DirectXResources::new(&devices, 1, 1, HWND::default(), false)?),
+            globals: DirectXGlobalElements::new(&devices.device)?,
+            pipelines: DirectXRenderPipelines::new(&devices.device, devices.software)?,
+            devices: Some(devices),
+            direct_composition: None,
+            font_info: DirectXRenderer::get_font_info(),
+            width: 1,
+            height: 1,
+            skip_draws: false,
+        }))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl PlatformHeadlessRenderer for DirectXHeadlessRenderer {
+    fn render_scene_to_image(
+        &mut self,
+        scene: &Scene,
+        size: Size<DevicePixels>,
+    ) -> Result<image::RgbaImage> {
+        self.0.resize(size)?;
+        self.0.render_to_image(scene, WindowBackgroundAppearance::Opaque)
+    }
+
+    fn render_scene(&mut self, scene: &Scene, size: Size<DevicePixels>) -> Result<()> {
+        self.0.resize(size)?;
+        self.0.render(scene, WindowBackgroundAppearance::Opaque)
+    }
+
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        self.0.sprite_atlas()
+    }
+}
+
 impl DirectXResources {
     pub fn new(
         devices: &DirectXRendererDevices,

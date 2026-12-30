@@ -113,7 +113,10 @@ Clone with submodules. Use Rust 1.101.0 and Zig 0.16.0 (the versions in
   `cfg`: CI runs both on each system.
 - Tests named `..._on_a_real_core` do nothing by themselves. `scripts/on-core
   <test program> [test]` runs each on an apollo-core in folders and a session of
-  its own; `APC_BIN` is the folder with `apollo-core` and `apc`.
+  its own; `APC_BIN` is the folder with `apollo-core` and `apc`. CI runs them on Linux
+  and on Windows, there without administrator rights. The few that Windows can't
+  do are in `scripts/not-on-windows.txt`, each with its reason. A program that a
+  test starts comes from `src/on_core.rs`, which has it for each system.
 - Only on GitHub's machines: `scripts/on-wsl` (the app on a real WSL, in the Windows job of ci.yml)
   and `scripts/on-app` (the packaged app as a process on a Mac, in mac-app.yml: for a release's
   tag or by hand, `gh workflow run mac-app.yml --ref <branch>`; no pull request waits for it).

@@ -1,0 +1,3 @@
+# Tests on a real core that can't be on Windows, and why. scripts/on-core reads it.
+window::look::restore::everything_is_there_after_the_computer_was_shut_down_on_a_real_core: it hangs up the shells, and Windows has no such signal
+window::look::agents::agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core: apollo-core keeps no command for a program under Git's sh, whose parent is gone; goes with its next pin

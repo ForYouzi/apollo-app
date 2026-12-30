@@ -79,13 +79,13 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn does(core: &Arc<Core>, words: &[&str], on: Option<&str>) -> Result<Vec<String>> {
     let (verb, _) = parse(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())?;
     There::new(core.clone(), on.map(str::to_owned))?.does(&verb)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn write(core: &Arc<Core>, path: &std::path::Path, text: &str, only: serde_json::Value, on: Option<&str>) -> Result<()> {
     There::new(core.clone(), on.map(str::to_owned))?.write(path.to_str().unwrap(), text.as_bytes(), only)
 }

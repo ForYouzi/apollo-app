@@ -2,46 +2,55 @@
 //! computer, in a home of its own.
 use super::*;
 
-struct There { home: PathBuf, env: Vec<(&'static str, String)> }
+struct There { home: PathBuf, core: PathBuf, env: Vec<(&'static str, String)> }
 
 impl There {
-    /// A machine with apollo-core in its home, or without.
-    fn new(root: &std::path::Path, name: &str, installed: bool) -> Self {
-        use std::os::unix::fs::DirBuilderExt;
+    /// A machine with apollo-core in its home.
+    fn new(root: &std::path::Path, name: &str) -> Self {
         let home = root.join(name);
-        std::fs::create_dir_all(home.join(".local/bin")).unwrap();
-        std::fs::DirBuilder::new().mode(0o700).create(home.join("run")).unwrap();
-        if installed { std::fs::copy(crate::core_bin::path(), home.join(".local/bin/apollo-core")).unwrap(); }
+        std::fs::create_dir_all(home.join("run")).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(home.join("run"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        let core = install_there(&home);
         let at = |folder: &str| home.join(folder).to_str().unwrap().to_owned();
-        let env = vec![
+        let mut env = vec![
             ("HOME", at("")), ("XDG_RUNTIME_DIR", at("run")), ("XDG_STATE_HOME", at("state")), ("XDG_CONFIG_HOME", at("config")),
             ("APC_SESSION", format!("dev-{name}-{}", std::process::id())), ("PATH", "/usr/bin:/bin".into()), ("SHELL", "/bin/sh".into()),
         ];
-        Self { home, env }
+        if cfg!(windows) {
+            env.retain(|(name, _)| *name != "PATH");
+            env.extend([("USERPROFILE", at("")), ("LOCALAPPDATA", at("AppData/Local")), ("APPDATA", at("AppData/Roaming"))]);
+        }
+        Self { home, core, env }
+    }
+
+    fn run(&self, args: &[&str]) -> std::process::Output {
+        let mut command = std::process::Command::new(&self.core);
+        // Nothing starts on Windows without the variables of the system.
+        if cfg!(unix) { command.env_clear(); }
+        command.args(args).envs(self.env.iter().cloned()).output().unwrap()
     }
 
     fn apc(&self, args: &[&str]) -> Value {
-        let out = std::process::Command::new(self.home.join(".local/bin/apollo-core")).args(args).env_clear().envs(self.env.iter().cloned()).output().unwrap();
+        let out = self.run(args);
         serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{args:?}: {out:?}"))
     }
 }
 
 impl Drop for There {
     fn drop(&mut self) {
-        let _ = std::process::Command::new(self.home.join(".local/bin/apollo-core")).args(["server", "stop"]).env_clear().envs(self.env.iter().cloned()).output();
+        self.run(&["server", "stop"]);
     }
 }
 
 /// `$APC_SSH`: `sam@<name>` is the machine of that name. Every call is a line in `dials`.
 fn ssh(root: &std::path::Path, machines: &[(&str, &There)]) {
-    use std::os::unix::fs::PermissionsExt;
-    let hosts: String = machines.iter().map(|(name, there)| {
-        let env: String = there.env.iter().map(|(key, value)| format!("{key}='{value}' ")).collect();
-        format!("*{name}) exec env -i {env}sh -c \"$*\";;\n")
+    let clear = if cfg!(windows) { "" } else { "-i " };
+    let hosts: String = machines.iter().map(|(name, machine)| {
+        let env: String = machine.env.iter().map(|(key, value)| format!("{key}='{value}' ")).collect();
+        format!("*{name}) {} {clear}{env}sh -c \"$*\";;\n", there(&machine.home))
     }).collect();
-    let script = root.join("ssh");
-    std::fs::write(&script, format!("#!/bin/sh\necho x >> '{}'\ntarget=$1; shift\ncase $target in\n{hosts}esac\nexit 255\n", root.join("dials").display())).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = script_program(&root.join("ssh"), &format!("echo x >> '{}'\ntarget=$1; shift\ncase $target in\n{hosts}esac\nexit 255\n", root.join("dials").display()));
     // One test per process, and no core runs yet.
     unsafe { std::env::set_var("APC_SSH", script) };
 }
@@ -73,13 +82,39 @@ impl Look {
     }
 }
 
+/// Another core there, and its record says how far it is meanwhile.
+fn update(look: &mut Look, there: &There) {
+    let old = there.apc(&["server", "status", "--json"])["pid"].clone();
+    let core = look.edit(|this, _, _| this.core.clone());
+    let steps = std::thread::spawn(move || {
+        let mut steps = BTreeSet::new();
+        for _ in 0..3000 {
+            let list = core.call("machine.list", json!({})).unwrap();
+            match list["machines"][0]["updating"].as_str() {
+                Some(step) => { steps.insert(step.to_owned()); }
+                None if !steps.is_empty() => break,
+                None => {}
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        steps
+    });
+    let updated = look.asks("machine.update", json!({ "machine": "dev-box" }));
+    assert!(updated["version"].as_str().is_some_and(|v| v.starts_with("apollo-core ")), "{updated}");
+    let steps = steps.join().unwrap();
+    assert!(steps.contains("copying") && steps.contains("restarting"), "{steps:?}");
+    let status = there.apc(&["server", "status", "--json"]);
+    assert_ne!(status["pid"], old, "{status}");
+    look.until("connected after the update", |this| this.documents.get("dev-box").is_some_and(|slot| slot.available) && this.machines_off.is_empty());
+}
+
 #[::std::prelude::v1::test]
 fn a_machine_is_disconnected_renamed_connected_and_updated_on_a_real_core() {
     let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
     assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
     crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
     let root = PathBuf::from(std::env::var_os("HOME").unwrap());
-    let there = There::new(&root, "devbox", true);
+    let there = There::new(&root, "devbox");
     ssh(&root, &[("devbox", &there)]);
     mods::write_workspace().unwrap();
     let mut look = open("core", out, Default::default(), |_| Core::connect().unwrap());
@@ -90,10 +125,10 @@ fn a_machine_is_disconnected_renamed_connected_and_updated_on_a_real_core() {
 
     assert_eq!(look.asks("machine.add", json!({ "target": "sam@devbox" }))["name"], "devbox");
     look.until("connected", connected("devbox"));
-    let folder = there.home.join("my work/src");
+    let folder = there.home.join("my work").join("src");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("main.rs"), "").unwrap();
-    look.run("space.new", json!({ "machine": "devbox", "folder": folder.parent().unwrap(), "name": "infra", "argv": ["/bin/sh", "-c", "sleep 600"] }));
+    look.run("space.new", json!({ "machine": "devbox", "folder": folder.parent().unwrap(), "name": "infra", "argv": sleeper() }));
     look.until("a terminal there", |this| this.live.keys().any(|t| t.starts_with("devbox/")));
     let pid = || there.apc(&["get", "--json", "t1"])["pid"].as_u64().unwrap();
     let running = pid();
@@ -129,30 +164,11 @@ fn a_machine_is_disconnected_renamed_connected_and_updated_on_a_real_core() {
         assert_eq!((space.name.as_str(), mods::shared("space.colors").unwrap()[&space.id].as_str()), ("infra", Some("ansi5")));
     });
 
-    // Updated: another core there, the same terminal, and its record says how far it is meanwhile.
-    let old = there.apc(&["server", "status", "--json"])["pid"].clone();
-    let core = look.edit(|this, _, _| this.core.clone());
-    let steps = std::thread::spawn(move || {
-        let mut steps = BTreeSet::new();
-        for _ in 0..3000 {
-            let list = core.call("machine.list", json!({})).unwrap();
-            match list["machines"][0]["updating"].as_str() {
-                Some(step) => { steps.insert(step.to_owned()); }
-                None if !steps.is_empty() => break,
-                None => {}
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        steps
-    });
-    let updated = look.asks("machine.update", json!({ "machine": "dev-box" }));
-    assert!(updated["version"].as_str().is_some_and(|v| v.starts_with("apollo-core ")), "{updated}");
-    let steps = steps.join().unwrap();
-    assert!(steps.contains("copying") && steps.contains("restarting"), "{steps:?}");
-    let status = there.apc(&["server", "status", "--json"]);
-    assert_ne!(status["pid"], old, "{status}");
-    assert_eq!(pid(), running, "its terminals kept running");
-    look.until("connected after the update", connected("dev-box"));
+    // Core updates one that runs Windows only with a release, which it downloads.
+    if cfg!(unix) {
+        update(&mut look, &there);
+        assert_eq!(pid(), running, "its terminals kept running");
+    }
     // Replaced in one step, as the sidebar's Connect does for a machine that was rebuilt. One that
     // cannot be reached changes nothing.
     for (target, takes) in [("sam@nowhere", false), ("sam@devbox", true)] {

@@ -1,6 +1,6 @@
 # Runs a command line as this user without administrator rights, as programs run for most
 # people: CI's Windows user has them, and apollo-core brings nothing back for an administrator.
-param([Parameter(Mandatory)][string]$Line)
+param([Parameter(Mandatory)][string]$Line, [int]$Seconds = 60)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
 using System;
@@ -23,7 +23,11 @@ public static class Unelevated {
   [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
   [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out int code);
   static void Check(bool ok) { if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error()); }
-  public static int Run(string line) {
+  [StructLayout(LayoutKind.Sequential)] struct Acl { public IntPtr list; }
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int kind, ref Acl value, int size);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ConvertStringSecurityDescriptorToSecurityDescriptorW(string text, int revision, out IntPtr made, IntPtr size);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetSecurityDescriptorDacl(IntPtr made, out bool there, out IntPtr list, out bool defaulted);
+  public static int Run(string line, int seconds) {
     IntPtr own, token, medium; int elevated, needed, code;
     Check(OpenProcessToken(GetCurrentProcess(), 0xF01FF, out own));
     const uint LUA_TOKEN = 4;
@@ -33,13 +37,20 @@ public static class Unelevated {
     Check(SetTokenInformation(token, 25, ref label, Marshal.SizeOf(label) + GetLengthSid(medium)));
     Check(GetTokenInformation(token, 20, out elevated, 4, out needed));
     if (elevated != 0) throw new Exception("still an administrator");
+    // What an administrator makes is the administrators': as this user alone, its programs could not
+    // end one another.
+    IntPtr made; Acl mine; bool there, defaulted;
+    var user = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptorW("D:(A;;GA;;;SY)(A;;GA;;;" + user + ")", 1, out made, IntPtr.Zero));
+    Check(GetSecurityDescriptorDacl(made, out there, out mine.list, out defaulted));
+    Check(SetTokenInformation(token, 6, ref mine, IntPtr.Size));
     var startup = new Startup(); startup.cb = Marshal.SizeOf(startup);
     Started p;
     Check(CreateProcessAsUserW(token, null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, null, ref startup, out p));
-    WaitForSingleObject(p.process, 60000);
+    if (WaitForSingleObject(p.process, (uint)seconds * 1000) != 0) throw new Exception("still running after " + seconds + " s");
     Check(GetExitCodeProcess(p.process, out code));
     return code;
   }
 }
 '@
-exit [Unelevated]::Run($Line)
+exit [Unelevated]::Run($Line, $Seconds)

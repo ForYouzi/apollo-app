@@ -620,8 +620,8 @@ fn procargs(bytes: &[u8]) -> Option<HashMap<String, String>> {
     Some(pairs(rest[start..].split(|b| *b == 0).skip(argc).take_while(|s| !s.is_empty())))
 }
 
-#[cfg(all(test, unix))]
-pub(crate) use tests::{crash, pids, stand_in};
+#[cfg(test)]
+pub(crate) use tests::{crash, path_with, pids, stand_in};
 
 #[cfg(test)]
 mod tests {
@@ -1542,7 +1542,7 @@ mod tests {
         let end = std::time::Instant::now() + Duration::from_secs(60);
         loop {
             if let Some(found) = ready() { return found; }
-            assert!(std::time::Instant::now() < end, "never: {what}");
+            assert!(std::time::Instant::now() < end, "never: {what}{}", crate::on_core::screens());
             std::thread::sleep(Duration::from_millis(200));
         }
     }
@@ -1556,11 +1556,14 @@ mod tests {
 
     /// The core and what holds its terminals, killed at once, as when the computer fails.
     pub(crate) fn crash(core: &Core) {
-        let (kill, before): (_, &[&str]) = if cfg!(windows) { ("taskkill", &["/F", "/PID"]) } else { ("kill", &["-s", "KILL"]) };
         let (core, holders) = pids(core);
-        for pid in std::iter::once(core).chain(holders) {
-            assert!(std::process::Command::new(kill).args(before).arg(pid.to_string()).status().unwrap().success());
-        }
+        std::iter::once(core).chain(holders).for_each(crate::on_core::kill);
+    }
+
+    /// The PATH with this folder first.
+    pub(crate) fn path_with(folder: &Path) -> String {
+        let path = std::env::var_os("PATH").unwrap();
+        std::env::join_paths(std::iter::once(folder.into()).chain(std::env::split_paths(&path))).unwrap().into_string().unwrap()
     }
 
     /// The folder with a script in place of an agent, whose next conversation is the one in `next`. It
@@ -1592,8 +1595,38 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         bin
     }
 
+    /// The same, as npm installs the agent on Windows. Core gives every program there the home of the account.
+    #[cfg(windows)]
+    pub(crate) fn stand_in(home: &Path, kind: &str) -> PathBuf {
+        let bin = home.join("bin");
+        let script = if kind == "claude" { r"node_modules\@anthropic-ai\claude-code\cli.js" } else { r"node_modules\@openai\codex\bin\codex.js" };
+        std::fs::create_dir_all(bin.join(script).parent().unwrap()).unwrap();
+        std::fs::write(bin.join(format!("{kind}.cmd")), format!("@node \"%~dp0{script}\" %*\r\n")).unwrap();
+        std::fs::write(bin.join(kind), format!("#!/bin/sh\nexec node '{}' \"$@\"\n", bin.join(script).display())).unwrap();
+        std::fs::write(bin.join(script), r#"
+const fs = require("fs"), { join } = require("path"), home = HOME, all = process.argv.slice(2);
+const at = all.findIndex((word) => ["--resume", "resume"].includes(word));
+const id = at < 0 ? fs.readFileSync(join(home, "next"), "utf8").trim() : all[at + 1];
+const quiet = fs.existsSync(join(home, "quiet"));
+if ("KIND" === "claude" && !quiet) {
+  for (const folder of ["sessions", "projects/p"]) fs.mkdirSync(join(home, ".claude", folder), { recursive: true });
+  fs.appendFileSync(join(home, ".claude/projects/p", `${id}.jsonl`), '{"type":"user"}\n');
+  fs.writeFileSync(join(home, ".claude/sessions", `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: id, cwd: process.cwd(), kind: "interactive" }));
+}
+for (const folder of ["", "hooks"]) {
+  const hook = join(home, ".KIND", folder, "apollo-agent-state.ps1");
+  if (quiet || !fs.existsSync(hook)) continue;
+  const input = JSON.stringify({ hook_event_name: "SessionStart", session_id: id, transcript_path: "/x" });
+  require("child_process").spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", hook, "session"], { input });
+}
+fs.appendFileSync(join(home, "started"), `${process.env.APC_TERMINAL_ID} ${all.join(" ")}\n`);
+process.stdin.resume();
+setInterval(() => { if (fs.existsSync(join(home, `end-${id}`))) process.exit(); }, 200);
+"#.replace("KIND", kind).replace("HOME", &json!(home).to_string())).unwrap();
+        bin
+    }
+
     /// With a script in place of Claude Code. `scripts/on-core <test program>` runs it.
-    #[cfg(unix)]
     #[test]
     fn a_conversation_comes_back_once_after_a_crash_on_a_real_core() {
         if std::env::var_os("APOLLO_ON_CORE").is_none() { return }
@@ -1604,10 +1637,12 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         let started = || std::fs::read_to_string(home.join("started")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
 
         let core = Core::connect().unwrap();
-        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let path = path_with(&bin);
+        // Core brings a command back only in PowerShell there, which is what a new tab has.
+        let shell: &[&str] = if cfg!(windows) { &[] } else { &["/bin/sh", "-i"] };
         let open = |id: &str, line: &str| {
             std::fs::write(home.join("next"), id).unwrap();
-            let run = json!({"argv": ["/bin/sh", "-i"], "cwd": home, "literal": true, "keep": true, "env": {"PATH": path}, "labels": {"apollo.by": "app"}});
+            let run = json!({"argv": shell, "cwd": home, "literal": true, "keep": true, "env": {"PATH": path}, "labels": {"apollo.by": "app"}});
             let terminal = core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned();
             let before = started().len();
             core.call("terminal.send", json!({"terminal": terminal, "text": line})).unwrap();
@@ -1630,12 +1665,14 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
             if on { word(&told, &off).map(drop) } else { told.seen[&off].wrote.as_ref().filter(|text| text.ends_with("\"argv\":[]}")).map(drop) }
         });
         says(true);
-        // It is put aside by then.
-        core.call("terminal.keys", json!({"terminal": off, "keys": ["ctrl+z"]})).unwrap();
-        until("the shell in front", || {
-            let record = core.call("terminal.get", json!({"terminal": off})).unwrap();
-            pane(&record, &HashMap::new())?.front.filter(|(_, argv)| argv[0] != "claude").map(drop)
-        });
+        // It is put aside by then. No shell of Windows can do that.
+        if cfg!(unix) {
+            core.call("terminal.keys", json!({"terminal": off, "keys": ["ctrl+z"]})).unwrap();
+            until("the shell in front", || {
+                let record = core.call("terminal.get", json!({"terminal": off})).unwrap();
+                pane(&record, &HashMap::new())?.front.filter(|(_, argv)| argv[0] != "claude").map(drop)
+            });
+        }
         says(false);
         let mut told = Told::default();
         let mut pass = || {

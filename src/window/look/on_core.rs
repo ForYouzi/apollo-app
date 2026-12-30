@@ -21,15 +21,15 @@ fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         if let Some(found) = ready() { return found; }
-        assert!(Instant::now() < end, "never came: {what}");
+        assert!(Instant::now() < end, "never came: {what}{}", screens());
         std::thread::sleep(Duration::from_millis(20));
     }
 }
 
 impl Look {
     /// The space with one terminal running this script, and its address.
-    fn script(&mut self, name: &str, script: &str) -> String {
-        self.run("space.new", json!({ "name": name, "argv": ["/bin/sh", "-c", script] }));
+    fn script(&mut self, name: &str, line: &str) -> String {
+        self.run("space.new", json!({ "name": name, "argv": script(line) }));
         self.wait();
         self.edit(|this, _, _| this.model.spaces.iter().find(|s| s.name == name).and_then(|s| model::addresses(&s.tabs[0].root).pop()).unwrap())
     }
@@ -164,7 +164,7 @@ fn two_windows_writing_the_layout_at_once_agree_on_a_real_core() {
 fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
     let start = |more: Value| {
-        let mut params = json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "keep": true });
+        let mut params = json!({ "argv": sleeper(), "keep": true });
         params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         core.call("terminal.run", params).unwrap()["address"].as_str().unwrap().to_owned()
     };
@@ -191,7 +191,7 @@ fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
     let left = live(&core);
     assert_eq!((&left[&theirs]["labels"], &left[&helper]["labels"]), (&json!({ "tui.popup": "1", "apollo.space": "x" }), &json!({})));
     // Apollo TUI closes that pane and has core forget it: what outlives it stays its own.
-    look.run("space.new", json!({ "name": "again", "argv": ["/bin/sleep", "600"] }));
+    look.run("space.new", json!({ "name": "again", "argv": sleeper() }));
     look.wait();
     look.run("terminal.keep", json!({ "terminal": free, "place": "right" }));
     look.wait();
@@ -209,7 +209,7 @@ fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
 #[::std::prelude::v1::test]
 fn a_long_history_comes_whole_on_a_real_core() {
     let Some((_look, core)) = start() else { return };
-    let run = json!({ "argv": ["/bin/sh", "-c", "seq 12000; echo end; sleep 600"], "size": { "cols": 30, "rows": 20 } });
+    let run = json!({ "argv": script("seq 12000; echo end; sleep 600"), "size": { "cols": 30, "rows": 20 } });
     let address = core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned();
     until("all of it", || core.call("terminal.read", json!({ "terminal": address })).unwrap()["text"].as_str().unwrap().contains("end").then_some(()));
     let mut viewer = Viewer::new(&core, &address, 30, 20);
@@ -252,18 +252,17 @@ fn a_terminal_is_parked_adopted_interrupted_and_closed_on_a_real_core() {
 
 /// 200 letters and an Enter, typed while `away` takes core away, 4 times. Of each the line, and
 /// the lines the program got. `there`: it runs on another machine.
-#[cfg(unix)]
 fn lines_typed_while(there: bool, away: impl Fn(&Core) + Sync) -> Option<Vec<(String, Vec<String>)>> {
     let (mut look, core) = start()?;
     let machine = there.then(Machine::new);
     if let Some(machine) = &machine {
-        core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+        core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
         look.wait();
     }
     let got = mods::home().join("got");
     std::fs::write(&got, "").unwrap();
-    let script = format!("while read -r line; do echo \"$line\" >>'{}'; done", got.display());
-    look.run("space.new", json!({ "name": "typed", "machine": there.then_some("box"), "argv": ["/bin/sh", "-c", script] }));
+    let run = script(format!("while read -r line; do echo \"$line\" >>'{}'; done", got.display()));
+    look.run("space.new", json!({ "name": "typed", "machine": there.then_some("box"), "argv": run }));
     look.wait();
     let address = look.edit(|this, _, _| this.live.keys().next().cloned()).expect("its terminal");
     drop(core);
@@ -298,67 +297,71 @@ fn lines_typed_while(there: bool, away: impl Fn(&Core) + Sync) -> Option<Vec<(St
     }).collect())
 }
 
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn a_line_typed_while_core_restarts_comes_whole_on_a_real_core() {
-    let restart = |_: &Core| assert!(std::process::Command::new("apc").args(["server", "restart"]).output().unwrap().status.success());
+    let restart = |_: &Core| apc(&["server", "restart"]);
     for (line, came) in lines_typed_while(false, restart).unwrap_or_default() { assert_eq!(came, [line]); }
 }
 
 /// The core there restarts, and only the line to it is cut.
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn a_line_typed_while_the_line_to_a_machine_is_away_comes_whole_on_a_real_core() {
-    let reach = PathBuf::from(std::env::var_os("HOME").unwrap()).join("reach");
-    let restart = |_: &Core| assert!(std::process::Command::new(&reach).arg("apc server restart").output().unwrap().status.success());
+    let restart = |_: &Core| {
+        let ran = reached("apc server restart").output().unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+    };
     for (line, came) in lines_typed_while(true, restart).unwrap_or_default() { assert_eq!(came, [line]); }
 }
 
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn a_line_typed_while_core_is_killed_comes_whole_on_a_real_core() {
     // Only core: what holds its terminals lives on, and so do they.
-    let kill = |core: &Core| {
-        let pid = core.call("server.status", json!({})).unwrap()["pid"].as_u64().unwrap();
-        assert!(std::process::Command::new("kill").args(["-s", "KILL", &pid.to_string()]).status().unwrap().success());
-    };
-    for (line, came) in lines_typed_while(false, kill).unwrap_or_default() { assert_eq!(came, [line]); }
+    let away = |core: &Core| kill(core.call("server.status", json!({})).unwrap()["pid"].as_u64().unwrap());
+    for (line, came) in lines_typed_while(false, away).unwrap_or_default() { assert_eq!(came, [line]); }
 }
 
 /// Another machine: a second core in folders of its own beside the first, reached by a command.
-#[cfg(unix)]
-pub(super) struct Machine(pub(super) PathBuf);
+pub(super) struct Machine(Vec<String>);
 
-#[cfg(unix)]
+/// `reach <line>` runs the line there.
+fn reach() -> PathBuf { PathBuf::from(std::env::var_os("HOME").unwrap()).join("reach") }
+
+pub(super) fn reached(line: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(sh());
+    command.arg(reach()).arg(line);
+    command
+}
+
 impl Machine {
     pub(super) fn new() -> Machine {
-        use std::os::unix::fs::PermissionsExt;
-        let root = PathBuf::from(std::env::var_os("HOME").unwrap());
-        let (home, reach) = (root.join("box"), root.join("reach"));
+        let home = reach().with_file_name("box");
         std::fs::create_dir_all(home.join("run")).unwrap();
-        for folder in [home.clone(), home.join("run")] { std::fs::set_permissions(folder, PermissionsExt::from_mode(0o700)).unwrap(); }
         let at = home.display();
-        std::fs::write(&reach, format!("#!/bin/sh\nexec env HOME={at} XDG_CONFIG_HOME={at}/config XDG_STATE_HOME={at}/state XDG_RUNTIME_DIR={at}/run /bin/sh -c \"$1\"\n")).unwrap();
-        std::fs::set_permissions(&reach, PermissionsExt::from_mode(0o755)).unwrap();
-        Machine(reach)
+        // Windows tells the pipes of two cores apart by their session.
+        let session = if cfg!(windows) { "APC_SESSION=\"$APC_SESSION-box\" " } else { "" };
+        let run = script_file(&reach(), &format!("{} {session}HOME='{at}' XDG_CONFIG_HOME='{at}/config' XDG_STATE_HOME='{at}/state' XDG_RUNTIME_DIR='{at}/run' /bin/sh -c \"$1\"\n", there(&home)));
+        #[cfg(unix)]
+        for folder in [home.clone(), home.join("run")] { std::fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap(); }
+        Machine(run)
     }
+
+    /// The command as `machine.add` takes it.
+    pub(super) fn via(&self) -> String { self.0.iter().map(|word| format!("\"{word}\"")).collect::<Vec<_>>().join(" ") }
 }
 
-#[cfg(unix)]
 impl Drop for Machine {
-    fn drop(&mut self) { let _ = std::process::Command::new(&self.0).arg("apc server stop").output(); }
+    fn drop(&mut self) { let _ = reached("apc server stop").output(); }
 }
 
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn a_terminal_on_another_machine_does_the_same_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
     let machine = Machine::new();
-    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
     let known = |look: &mut Look| look.edit(|this, _, _| this.documents.get("box").map(|slot| (slot.connected, slot.available)));
     assert_eq!(known(&mut look), Some((true, true)), "the event stream tells of it, and its layout is read");
-    look.run("space.new", json!({ "name": "there", "machine": "box", "argv": ["/bin/sh", "-c", format!("i=0; while [ $i -lt 5000 ]; do echo line $i; i=$((i+1)); done; printf '\\033[>1u\\033[>5u\\033]8;;https://example.com/77\\033\\\\PR 77\\033]8;;\\033\\\\\\n{PICTURE}'; sleep 600")] }));
+    look.run("space.new", json!({ "name": "there", "machine": "box", "argv": script(format!("i=0; while [ $i -lt 5000 ]; do echo line $i; i=$((i+1)); done; printf '\\033[>1u\\033[>5u\\033]8;;https://example.com/77\\033\\\\PR 77\\033]8;;\\033\\\\\\n{PICTURE}'; sleep 600")) }));
     look.wait();
     let address = look.edit(|this, _, _| this.live.keys().find(|a| a.starts_with("box/")).cloned()).expect("its terminal");
     look.vt(&address, is_whole);
@@ -366,7 +369,7 @@ fn a_terminal_on_another_machine_does_the_same_on_a_real_core() {
     look.wait();
     look.vt(&address, is_whole);
     // One without a pane copies: "from a helper".
-    core.call("terminal.run", json!({ "argv": ["/bin/sh", "-c", "sleep 1; printf '\\033]52;c;ZnJvbSBhIGhlbHBlcg==\\007'; sleep 600"], "on": "box" })).unwrap();
+    core.call("terminal.run", json!({ "argv": script("sleep 1; printf '\\033]52;c;ZnJvbSBhIGhlbHBlcg==\\007'; sleep 600"), "on": "box" })).unwrap();
     look.wait();
     look.wait();
     assert_eq!(look.cx.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text()).as_deref(), Some("from a helper"));

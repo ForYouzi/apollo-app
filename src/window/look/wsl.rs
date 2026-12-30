@@ -1,5 +1,4 @@
-//! "This computer" is a real WSL: `scripts/on-wsl` runs this in CI on Windows. The window is the real
-//! one, without pictures: gpui draws none there without a window on a screen.
+//! "This computer" is a real WSL: `scripts/on-wsl` runs this in CI on Windows.
 use super::*;
 
 /// The first terminal's lines, as this window has them.

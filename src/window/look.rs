@@ -3,30 +3,22 @@
 //!
 //! `scripts/look` runs it for two versions and compares what they draw. The pictures in README.md
 //! are drawn the same way (readme.rs).
-#[cfg(unix)]
 mod background;
-#[cfg(unix)]
 mod agents;
-#[cfg(unix)]
 mod commands;
 #[cfg(unix)]
 mod day;
-#[cfg(unix)]
 mod early_keys;
 #[cfg(unix)]
 mod joint;
 mod on_core;
-#[cfg(unix)]
 mod own_commands;
 mod readme;
-#[cfg(unix)]
 mod restore;
 mod scenes;
-#[cfg(unix)]
 mod shared;
 #[cfg(unix)]
 mod ssh;
-#[cfg(unix)]
 mod worktrees;
 #[cfg(windows)]
 mod wsl;
@@ -34,8 +26,8 @@ mod wsl;
 use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext};
 use std::sync::Mutex;
+use crate::on_core::{apc, copy_core, install_there, kill, script, script_file, script_program, screens, sh, sleeper, there, typed};
 
-#[cfg(unix)]
 mod machines;
 
 /// Where a stand-in's terminals, layouts and machines are. The pictures change it as they go.
@@ -137,6 +129,14 @@ fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
     return Arc::new(gpui_apple::AppleTextSystem::new());
     #[cfg(not(target_os = "macos"))]
     gpui_platform::current_platform(true).text_system()
+}
+
+/// What draws without a window. On Windows ours does: the platform has none.
+fn renderer() -> anyhow::Result<Option<Box<dyn gpui::PlatformHeadlessRenderer>>> {
+    #[cfg(windows)]
+    return Ok(Some(Box::new(gpui_windows::DirectXHeadlessRenderer::new()?)));
+    #[cfg(not(windows))]
+    gpui_platform::current_headless_renderer()
 }
 
 struct Look { cx: HeadlessAppContext, window: AnyWindowHandle, view: Entity<AppWindow>, world: Arc<Mutex<World>>, out: PathBuf, kind: String }
@@ -304,7 +304,7 @@ fn pictures() {
 
 /// The window with the shipped mods in the home that is set, on the core `connect` gives.
 fn open(kind: &str, out: PathBuf, world: Arc<Mutex<World>>, connect: impl FnOnce(&Arc<Mutex<World>>) -> Arc<Core>) -> Look {
-    let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(apollo_shell::AppAssets::new(mods::app_dir())), gpui_platform::current_headless_renderer);
+    let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(apollo_shell::AppAssets::new(mods::app_dir())), renderer);
     cx.allow_parking();
     let requests = cx.update(|cx| {
         cx.set_reduce_motion(true);
@@ -338,11 +338,11 @@ fn a_helper_with_a_pane_outlives_its_starter_on_a_real_core() {
     let core = look.edit(|this, _, _| this.core.clone());
     let get = |address: &str| core.call("terminal.get", json!({ "terminal": address })).unwrap();
     let run = |parent: Option<&str>, outlive: bool| {
-        let params = json!({ "argv": ["/bin/sleep", "600"], "parent": parent, "outlive_parent": outlive, "literal": true });
+        let params = json!({ "argv": sleeper(), "parent": parent, "outlive_parent": outlive, "literal": true });
         core.call("terminal.run", params).unwrap()["address"].as_str().unwrap().to_owned()
     };
     look.wait();
-    look.run("space.new", json!({ "name": "first", "argv": ["/bin/sleep", "600"] }));
+    look.run("space.new", json!({ "name": "first", "argv": sleeper() }));
     look.wait();
     let starter = core.call("terminal.list", json!({})).unwrap()["terminals"][0]["address"].as_str().unwrap().to_owned();
     let (hidden, placed, returned, free) = (run(Some(&starter), false), run(Some(&starter), false), run(Some(&starter), false), run(Some(&starter), true));
@@ -373,8 +373,8 @@ fn a_terminal_runs_on_a_real_core() {
     let core = look.edit(|this, _, _| this.core.clone());
     assert_eq!(crate::apc::check(&core.hello), Ok(()));
     look.wait();
-    let script = "printf 'on %s, tmux [%s]\\n' \"$TERM_PROGRAM\" \"$TMUX\"; sleep 600";
-    look.run("space.new", json!({ "name": "first", "argv": ["/bin/sh", "-c", script] }));
+    let line = "printf 'on %s, tmux [%s]\\n' \"$TERM_PROGRAM\" \"$TMUX\"; sleep 600";
+    look.run("space.new", json!({ "name": "first", "argv": script(line) }));
     look.wait();
     let list = core.call("terminal.list", json!({})).unwrap();
     let terminal = &list["terminals"][0];
@@ -387,18 +387,18 @@ fn a_terminal_runs_on_a_real_core() {
 }
 
 /// A script that says it is an agent of a kind, as real ones do, and repeats what is typed. How to run it.
-#[cfg(unix)]
-fn stand_in(kind: &str) -> [String; 2] {
-    let script = mods::home().join(format!("{kind}.sh"));
-    std::fs::write(&script, format!("printf '\\033]7501;state=idle:app={kind}\\033\\\\ready\\n'\ncat\n")).unwrap();
-    ["/bin/sh".into(), script.to_str().unwrap().into()]
+fn stand_in(kind: &str) -> Vec<String> {
+    script_file(&mods::home().join(format!("{kind}.sh")), &format!("printf '\\033]7501;state=idle:app={kind}\\033\\\\ready\\n'\ncat\n"))
 }
 
 /// Until it is so, on a real core and a clock of its own.
 fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
     let end = Instant::now() + Duration::from_secs(60);
     while !so(look) {
-        assert!(Instant::now() < end, "never: {what}");
+        if Instant::now() > end {
+            let says = look.edit(|this, _, _| this.overlays.iter().filter_map(|o| Some(o.instance.as_ref()?.props.to_string())).collect::<Vec<_>>());
+            panic!("never: {what}; the window says {says:?}{}", screens());
+        }
         look.cx.run_until_parked();
         look.cx.advance_clock(Duration::from_millis(100));
         std::thread::sleep(Duration::from_millis(20));
@@ -406,7 +406,6 @@ fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
 }
 
 /// Apollo TUI gives its own size to terminals that nobody looks at, so it has to know this window.
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn other_clients_know_what_this_window_shows_on_a_real_core() {
     let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
@@ -421,20 +420,19 @@ fn other_clients_know_what_this_window_shows_on_a_real_core() {
     };
     let shows = |look: &mut Look, what: &str, terminals: &[&str]| until(look, what, |_| matches!(&windows()[..], [one] if one["shows"] == json!(terminals)));
     look.wait();
-    look.run("space.new", json!({ "name": "storefront", "argv": ["/bin/sleep", "600"] }));
+    look.run("space.new", json!({ "name": "storefront", "argv": sleeper() }));
     shows(&mut look, "the first terminal", &["t1"]);
     let left = windows()[0]["expires_ms"].as_u64().unwrap().saturating_sub(model::now_ms());
     assert!((30_000..=60_000).contains(&left), "{left}");
-    look.run("tab.new", json!({ "argv": ["/bin/sleep", "600"] }));
+    look.run("tab.new", json!({ "argv": sleeper() }));
     shows(&mut look, "the new tab in its place", &["t2"]);
-    look.run("pane.split", json!({ "direction": "right", "argv": ["/bin/sleep", "600"] }));
+    look.run("pane.split", json!({ "direction": "right", "argv": sleeper() }));
     shows(&mut look, "both panes of the tab", &["t2", "t3"]);
     look.edit(|this, window, cx| this.drain_documents(window, cx));
     assert!(windows().is_empty(), "the window is closed");
 }
 
 /// Its conversation starts in the folder that a person names, and it waits on when that isn't there.
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn a_waiting_terminal_starts_in_another_folder_on_a_real_core() {
     let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
@@ -447,11 +445,11 @@ fn a_waiting_terminal_starts_in_another_folder_on_a_real_core() {
     let core = look.edit(|this, _, _| this.core.clone());
     let ask = |method: &str, params: Value| core.call(method, params).unwrap();
     look.wait();
-    look.run("space.new", json!({ "name": "first", "folder": gone, "argv": ["/bin/sh", "-c", "sleep 600"] }));
+    look.run("space.new", json!({ "name": "first", "folder": gone, "argv": script("sleep 600") }));
     look.wait();
     let terminal = ask("terminal.list", json!({}))["terminals"][0]["address"].as_str().unwrap().to_owned();
     ask("terminal.keep", json!({ "terminal": terminal, "recovery": "manual" }));
-    ask("terminal.resume", json!({ "terminal": terminal, "argv": ["/bin/sh", "-c", "echo talk goes on in $(pwd); sleep 600"], "cwd": gone, "how": "direct" }));
+    ask("terminal.resume", json!({ "terminal": terminal, "argv": script("echo talk goes on in $(pwd); sleep 600"), "cwd": gone, "how": "direct" }));
     ask("terminal.park", json!({ "terminals": [terminal] }));
     std::fs::remove_dir(&gone).unwrap();
     until(&mut look, "it waits", |look| look.edit(|this, _, _| this.live[&terminal]["waiting"] == true));
@@ -464,7 +462,6 @@ fn a_waiting_terminal_starts_in_another_folder_on_a_real_core() {
     until(&mut look, "its pane shows it", |look| look.edit(|this, _, cx| this.terms.values().any(|t| t.address == terminal && t.view.read(cx).is_attached())));
 }
 
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn a_name_and_a_child_agent_live_on_a_real_core() {
     let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
@@ -475,7 +472,6 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     let mut look = open("core", out, Default::default(), |_| Core::connect().unwrap());
     // Another client of the same core, such as another window.
     let other = |method: &str, params: Value| Core::connect().unwrap().call(method, params).unwrap();
-    let apc = |args: &[&str]| assert!(std::process::Command::new("apc").args(args).stdin(std::process::Stdio::null()).output().unwrap().status.success(), "apc {args:?}");
     let shown = |look: &mut Look, terminal: &str| look.edit(|this, _, _| this.agent_name(terminal).map(str::to_owned));
     let agents = |look: &mut Look| look.edit(|_, _, _| mods::published("agents").as_array().unwrap().iter().map(|a| (a["address"].as_str().unwrap().to_owned(), a["focused"] == true)).collect::<Vec<_>>());
     look.wait();
@@ -498,7 +494,7 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
 
     // Agents it starts are in the list, a program is not.
     let start = |argv: &[String]| other("terminal.run", json!({ "argv": argv, "caller": starter }))["address"].as_str().unwrap().to_owned();
-    start(&["sleep".into(), "600".into()]);
+    start(&sleeper());
     let child = start(&stand_in("codex"));
     until(&mut look, "the child is listed", |look| agents(look).len() == 2);
     look.take("two-agents");
@@ -524,12 +520,12 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     look.wait();
     assert_eq!((shown(&mut look, &starter).as_deref(), shown(&mut look, &child).as_deref()), (Some("Ship It"), Some("Second Look")));
     // Its holder dies, and the programs with it. The core brings the terminal back; no agent runs there until it is started again.
-    let holder = other("server.status", json!({}))["holder"]["pid"].as_i64().unwrap();
+    let holder = other("server.status", json!({}))["holder"]["pid"].as_u64().unwrap();
     let pid = other("terminal.get", json!({ "terminal": starter }))["pid"].clone();
-    assert!(std::process::Command::new("kill").args(["-9", &holder.to_string()]).status().unwrap().success());
+    kill(holder);
     until(&mut look, "the terminal is back", |_| Core::connect().and_then(|c| c.call("terminal.get", json!({ "terminal": starter }))).is_ok_and(|r| r["pid"].is_number() && r["pid"] != pid));
     until(&mut look, "the agent is gone", |look| agents(look).iter().all(|(a, _)| *a != starter) && shown(look, &starter).is_none());
-    other("terminal.send", json!({ "terminal": starter, "text": stand_in("claude-code").join(" ") }));
+    other("terminal.send", json!({ "terminal": starter, "text": typed(&stand_in("claude-code")) }));
     until(&mut look, "the agent is back, and its name", |look| shown(look, &starter).as_deref() == Some("Ship It"));
 
     // One that ends while it is shown: its starter is there again.
@@ -546,7 +542,7 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     // Nothing is left for the next test on this core.
     look.run("space.close", json!({ "id": look.view.read_with(&look.cx, |this, _| this.model.active.clone()), "confirmed": true }));
     let list = || other("terminal.list", json!({}))["terminals"].as_array().unwrap().clone();
-    until(&mut look, "all ended", |_| list().iter().all(|t| t["state"] != "live" || t["argv"][0] == "sleep"));
+    until(&mut look, "all ended", |_| list().iter().all(|t| t["state"] != "live" || t["argv"] == json!(sleeper())));
     for t in list() {
         if t["state"] == "live" { other("terminal.kill", json!({ "terminal": t["address"] })); }
         other("terminal.rm", json!({ "terminal": t["address"] }));
@@ -555,31 +551,33 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
 }
 
 /// Its own copy of the core is updated from a folder: terminals live on, and the window is back on it.
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn an_update_keeps_terminals_and_the_window_on_a_real_core() {
     let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
     assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
     // Never the one on PATH: an update replaces the program it is asked of.
     let (bin, site) = (mods::home().join(".local/bin"), mods::home().join("site"));
-    std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(site.join("core")).unwrap();
-    std::fs::copy(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"), bin.join("apollo-core")).unwrap();
-    std::os::unix::fs::symlink("apollo-core", bin.join("apc")).unwrap();
-    crate::core_bin::use_core(bin.join("apollo-core"));
-    let archive = site.join("core.tar.gz");
-    assert!(std::process::Command::new("tar").arg("-czf").arg(&archive).arg("-C").arg(&bin).arg("apollo-core").status().unwrap().success());
+    crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+    crate::core_bin::use_core(copy_core(&bin));
+    let (archive, tar, files): (_, _, &[&str]) = if cfg!(windows) {
+        (site.join("core.zip"), r"C:\Windows\System32\tar.exe", &["-acf", "apollo-core.exe", "apc.exe", "conpty"])
+    } else {
+        (site.join("core.tar.gz"), "tar", &["-czf", "apollo-core"])
+    };
+    assert!(std::process::Command::new(tar).arg(files[0]).arg(&archive).arg("-C").arg(&bin).args(&files[1..]).status().unwrap().success());
+    let url = |path: &std::path::Path| if cfg!(windows) { format!("file:///{}", path.display()).replace('\\', "/") } else { format!("file://{}", path.display()) };
     // SAFETY: this process runs this test only, and nothing reads the environment yet.
-    unsafe { std::env::set_var("APC_RELEASES_URL", format!("file://{}", site.display())) };
+    unsafe { std::env::set_var("APC_RELEASES_URL", url(&site)) };
     let release = |sha: &str| {
         let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-        let list = json!({ "version": "99.0.0", "generation": 2, "notes": "v99.0.0", "targets": { target: { "url": format!("file://{}", archive.display()), "sha256": sha } } });
+        let list = json!({ "version": "99.0.0", "generation": 2, "notes": "v99.0.0", "targets": { target: { "url": url(&archive), "sha256": sha } } });
         std::fs::write(site.join("core/latest.json"), serde_json::to_string_pretty(&list).unwrap()).unwrap();
     };
     mods::write_workspace().unwrap();
     let mut look = open("update", out, Default::default(), |_| Core::connect().unwrap());
     let core = look.edit(|this, _, _| this.core.clone());
-    let address = core.run(vec!["/bin/sh".into(), "-c".into(), "echo here; sleep 600".into()], None, json!({}), None, None, Value::Null).unwrap();
+    let address = core.run(script("echo here; sleep 600"), None, json!({}), None, None, Value::Null).unwrap();
     let pid = |core: &Core| core.call("terminal.get", json!({ "terminal": address })).unwrap()["pid"].clone();
     let before = pid(&core);
 
@@ -603,7 +601,8 @@ fn an_update_keeps_terminals_and_the_window_on_a_real_core() {
     // One that can't serve the app takes its place: the window says so, and takes no part in it.
     let told = |look: &mut Look| look.edit(|this, _, _| this.overlays.iter().filter_map(|o| Some(o.instance.as_ref()?.props.to_string())).find(|p| p.contains("newer apollo-core")));
     let real = crate::core_bin::path();
-    crate::core_bin::use_core(crate::core_bin::tests::fixtures().join("apollo-core"));
+    let other = std::fs::read_to_string(crate::core_bin::tests::fixtures().join("apollo-core")).unwrap();
+    crate::core_bin::use_core(script_program(&mods::home().join("other"), &other));
     let stop = || std::process::Command::new(&real).args(["server", "stop"]).status().unwrap();
     assert!(stop().success());
     let mut said = None;

@@ -388,7 +388,6 @@ pub(crate) mod tests {
     }
 
     // Runtime writes can leave a writer fd in a parallel fork, causing ETXTBSY: the programs are files here.
-    #[cfg(unix)]
     pub(crate) fn fixtures() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-bin") }
 
     #[cfg(unix)]

@@ -35,6 +35,8 @@ mod macos_check;
 mod mods;
 mod mod_files;
 mod names;
+#[cfg(test)]
+mod on_core;
 mod programs;
 mod project_mods;
 mod remote_shell;

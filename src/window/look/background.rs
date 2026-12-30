@@ -1,6 +1,6 @@
 //! Agents without a tab on a real apollo-core (`scripts/on-core`): they run on whatever ends, and are
 //! where a person finds them.
-use super::{restore::{Before, SHELL, in_its_conversation, next_window, restarted, same, set_up, shown}, *};
+use super::{restore::{Before, in_its_conversation, next_window, restarted, same, set_up, shell, shown}, *};
 use crate::resume::crash;
 
 fn detached(look: &mut Look) -> Vec<String> {
@@ -15,7 +15,7 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
     let place = |look: &mut Look, t: &str| look.edit(|this, _, _| this.model.pane_of(t).map(|p| (this.model.space_of(&p).unwrap().name.clone(), this.model.tab_of(&p).unwrap().id.clone(), p)));
     let (_, tab, pane) = place(&mut look, &agent).unwrap();
     look.run("tab.rename", json!({ "id": tab, "name": "cart" }));
-    look.run("pane.split", json!({ "pane": pane, "direction": "right", "argv": SHELL }));
+    look.run("pane.split", json!({ "pane": pane, "direction": "right", "argv": shell() }));
     look.wait();
     let shell = look.edit(|this, _, _| model::addresses(&this.model.tab(&tab).unwrap().root)[1].clone());
 
@@ -46,7 +46,7 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
 
     // Core starts anew, then dies with everything it runs: the agent is back in its conversation,
     // still without a tab.
-    assert!(std::process::Command::new("apc").args(["server", "restart"]).output().unwrap().status.success());
+    apc(&["server", "restart"]);
     restarted(&mut look);
     same(&shown(&mut look), &after, true, "core restarted");
     crash(&Core::connect().unwrap());

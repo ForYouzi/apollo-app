@@ -59,7 +59,7 @@ impl Other {
     fn started(&self, op: &str) -> String {
         let mut labels = json!(start_labels(&self.layout().0, op));
         labels["apollo.by"] = "tui".into();
-        let run = json!({ "argv": ["/bin/sh", "-c", "echo here; while read line; do echo \"got $line\"; done"], "keep": true, "recovery": "manual", "literal": true, "labels": labels, "on": self.on });
+        let run = json!({ "argv": script("echo here; while read line; do echo \"got $line\"; done"), "keep": true, "recovery": "manual", "literal": true, "labels": labels, "on": self.on });
         let address = self.core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned();
         crate::mirror::local(&address, self.on).to_owned()
     }
@@ -81,7 +81,8 @@ impl Other {
 }
 
 fn workspace(name: &str) -> Spot {
-    Spot::NewWorkspace { cwd: "/tmp".into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None }
+    let cwd = if cfg!(windows) { std::env::temp_dir() } else { "/tmp".into() };
+    Spot::NewWorkspace { cwd: cwd.to_str().unwrap().into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None }
 }
 
 fn beside(pane: &str, split: Split, ratio: f32) -> Spot { Spot::Beside { pane: pane.into(), split, ratio, before: false } }
@@ -140,12 +141,12 @@ fn what_another_client_left_goes_on_here_and_back_on_a_real_core() {
     // On it goes here: a split, a tab, a name, and one that closes.
     let pane = |look: &mut Look, terminal: &str| look.edit(|this, _, _| this.model.pane_of(terminal)).unwrap();
     let at = pane(&mut look, &b);
-    look.run("pane.split", json!({ "pane": at, "direction": "down", "argv": ["/bin/sh", "-c", "sleep 600"] }));
+    look.run("pane.split", json!({ "pane": at, "direction": "down", "argv": sleeper() }));
     look.wait();
     look.run("pane.rename", json!({ "pane": at, "name": "tests" }));
     let at = pane(&mut look, &d);
     look.run("pane.close", json!({ "pane": at }));
-    look.run("tab.new", json!({ "name": "server", "argv": ["/bin/sh", "-c", "sleep 600"] }));
+    look.run("tab.new", json!({ "name": "server", "argv": sleeper() }));
     look.wait();
     // This window is closed, and Apollo TUI opened again.
     look.edit(|this, window, cx| this.drain_documents(window, cx));
@@ -282,7 +283,7 @@ fn a_program_with_a_place_goes_on_and_an_imported_one_starts_once_on_a_real_core
     let mut other = Other::new(None);
     let (pane, starter) = other.open(workspace("storefront"));
     let run = |more: Value| {
-        let mut run = json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "literal": true });
+        let mut run = json!({ "argv": sleeper(), "literal": true });
         run.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned()
     };
@@ -314,7 +315,6 @@ fn a_program_with_a_place_goes_on_and_an_imported_one_starts_once_on_a_real_core
 
 /// Apollo TUI imported agents of an older server, and the app is opened first: they go on with their
 /// conversations and options, each once.
-#[cfg(unix)]
 #[::std::prelude::v1::test]
 fn an_imported_agent_goes_on_with_its_conversation_on_a_real_core() {
     use apollo_agents::{Agent, Os, processes::Owner, resume::{self, CONVERSATION_LABEL, PID_LABEL, RESUME_LABEL}};
@@ -330,8 +330,8 @@ fn an_imported_agent_goes_on_with_its_conversation_on_a_real_core() {
         let (label, why) = resume::resume_label(Agent::Claude, &Owner { pid: 0, started_ms: 0, group: None }, resume::start_again(Agent::Claude, Os::HERE, &argv, "").as_deref());
         assert_eq!(why, None);
         let labels = json!({ "tui.import": "work/w1", "tui.import.run": "x", (CONVERSATION_LABEL): format!("claude/{conversation}"), (PID_LABEL): "0", (RESUME_LABEL): label });
-        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-        let run = json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "literal": true, "keep": true, "recovery": "manual", "cwd": home, "env": { "PATH": path }, "labels": labels });
+        let path = crate::resume::path_with(&bin);
+        let run = json!({ "argv": sleeper(), "literal": true, "keep": true, "recovery": "manual", "cwd": home, "env": { "PATH": path }, "labels": labels });
         let terminal = core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned();
         let method = "terminal.park";
         core.call(method, json!({ "terminals": [terminal] })).unwrap();
@@ -376,7 +376,7 @@ fn programs_of_the_other_client_start_again_from_here_on_a_real_core() {
 fn another_machine_shares_its_layout_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
     let machine = on_core::Machine::new();
-    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
     let mut other = Other::new(Some("box"));
     let (pane, a) = other.open(workspace("there"));
@@ -408,7 +408,7 @@ fn another_machine_shares_its_layout_on_a_real_core() {
 fn one_window_rings_for_an_agent_on_another_machine_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
     let machine = on_core::Machine::new();
-    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
     look.wait();
     let mut here = Other::new(None);
     here.open(workspace("here"));
@@ -444,7 +444,7 @@ fn one_window_rings_for_an_agent_on_another_machine_on_a_real_core() {
     front(&core, true);
     assert_eq!((rings(&mut look, &address), rings(&mut look, "t1")), (true, false), "that one hears nothing of the agent there");
     // The same for an agent that another one started: it calls once, and only one of us rings.
-    let child = core.call("terminal.run", json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "parent": "t1", "literal": true })).unwrap()["address"].as_str().unwrap().to_owned();
+    let child = core.call("terminal.run", json!({ "argv": sleeper(), "parent": "t1", "literal": true })).unwrap()["address"].as_str().unwrap().to_owned();
     let calls = |look: &mut Look| look.edit(|this, _, _| this.alerted.iter().filter(|a| **a == child).count());
     for state in ["working", "blocked"] {
         core.call(method, json!({ "terminal": child, "app": "codex", "state": state })).unwrap();

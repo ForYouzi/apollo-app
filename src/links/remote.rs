@@ -113,7 +113,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[cfg(unix)]
     #[test]
     fn paths_are_looked_at_on_a_real_core() {
         if std::env::var_os("APOLLO_ON_CORE").is_none() { return; }
@@ -125,10 +124,17 @@ mod tests {
         std::fs::create_dir_all(cwd.join("src")).unwrap();
         std::fs::create_dir_all(home.join("far/deep")).unwrap();
         std::fs::write(cwd.join("it's $(here)"), "").unwrap();
+        #[cfg(unix)]
         for (to, link) in [("../far/deep", "link"), ("gone", "dangling")] { std::os::unix::fs::symlink(to, cwd.join(link)).unwrap(); }
+        // Only this kind needs no rights there.
+        #[cfg(windows)]
+        for (to, link) in [("far/deep", "link"), ("gone", "dangling")] {
+            let done = std::process::Command::new("cmd").args(["/d", "/c", "mklink", "/J"]).arg(cwd.join(link)).arg(home.join(to).to_str().unwrap().replace('/', "\\")).output().unwrap();
+            assert!(done.status.success(), "{done:?}");
+        }
         // This core stands for the machine: only `on` is another then.
         let stat = |path: &str| core.call("file.stat", json!({ "path": path })).ok();
-        let at = |path: &str, folder| Some(Target::Remote { machine: "devbox".into(), path: home.join(path).to_str().unwrap().into(), folder });
+        let at = |path: &str, folder| Some(Target::Remote { machine: "devbox".into(), path: home.join(path).to_str().unwrap().replace('/', std::path::MAIN_SEPARATOR_STR), folder });
         for (text, expected) in [
             ("src/", at("my work/src", true)), ("./src/../it's $(here):3", at("my work/it's $(here)", false)), ("$HOME/my work", at("my work", true)), ("~/far", at("far", true)),
             ("../far/deep", at("far/deep", true)), ("link", at("my work/link", true)), ("link/..", at("my work/link/..", true)), ("dangling", None), ("src/gone", None),
