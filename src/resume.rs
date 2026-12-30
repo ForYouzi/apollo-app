@@ -1215,6 +1215,14 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
             // The core gives up on one lost within ten seconds of coming back.
             std::thread::sleep(Duration::from_secs(12));
             crash(&core);
+            // CI's Windows user is an administrator, and one that this test started would be too: such a
+            // core brings nothing back. The first one was started the same way.
+            if let Some(script) = std::env::var_os("RESUME_UNELEVATED") {
+                let start = format!("{} server start", crate::core_bin::path().display());
+                let ran = std::process::Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]).arg(script).arg(start).status().unwrap();
+                assert!(ran.success(), "{ran}");
+                until("the core started", || std::process::Command::new(crate::core_bin::path()).args(["server", "status"]).output().unwrap().status.success().then_some(()));
+            }
             core = until("the core again", || Core::connect().ok());
         }
         core.call("terminal.kill", json!({"terminal": t})).unwrap();
