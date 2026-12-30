@@ -9,7 +9,8 @@ impl Scratch {
         let folder = crate::test_tmp().join(format!("apollo-worktree-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        Scratch(folder.canonicalize().unwrap())
+        // As Git spells it, which can't read the `\\?\` that this puts before it on Windows.
+        Scratch(if cfg!(windows) { folder } else { folder.canonicalize().unwrap() })
     }
 
     /// `main` with one commit.
