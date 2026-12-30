@@ -2,8 +2,8 @@ Apollo third-party notices
 =========================
 Regenerate with just notices. See licenses/README.md.
 
-Input-SHA256: 483a0be96deaf4ad0430eed8d97932209b653892c916b41164dd70e3d947742a Cargo.lock
-Input-SHA256: 8d0308d489ea8fc1345cb4865c6ada335e6791013eb48cacc4884debe8e68c0d Cargo.toml
+Input-SHA256: c3c4c083eb5b6e615b8be82854d82931d62fa57c59ce9aca4ce2a1aad23e6a6b Cargo.lock
+Input-SHA256: f87a04f1af47eb43c4b26cc16b4a9e0be0cc34d6ca356ef9c0dedc678b217fd2 Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
 Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt
