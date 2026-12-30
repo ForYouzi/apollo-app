@@ -55,7 +55,8 @@ TRY
 if window "$first"; then
   eval "$e \"\$f\"" </dev/null >/dev/null 2>&1 &
 else
-  printf '%s\n' "$f" "$e" "$PATH"
+  # Core starts the tab, and on Windows it can't read the PATH of Git's sh.
+  printf '%s\n' "$f" "$e" "$(cygpath -wp "$PATH" 2>/dev/null || printf %s "$PATH")"
 fi"#;
 
 /// The file goes with its editor.
@@ -248,6 +249,15 @@ mod tests {
             assert!(got.contains("/ed-it -n a b ") && got.contains("-rw-------") && got.ends_with("first\nit's the last\n"), "{got}");
             let home = Home::new("editor", "export EDITOR=ed-it", &["ed-it", "nvim"]);
             assert!(home.edit(home.find("there")).contains("/ed-it "));
+        }
+
+        /// Core looks for the program of the tab there, and knows only folders as Windows writes them.
+        #[test]
+        fn a_tab_on_windows_gets_a_path_that_windows_can_read() {
+            let home = Home::new("windows", "export EDITOR=ed-it", &["ed-it"]);
+            home.program("my bin/cygpath", "[ \"$1\" = -wp ] && printf '%s' 'C:\\bin;C:\\Windows'");
+            let Opened::InTab { env, .. } = home.find("there") else { panic!("it opened by itself") };
+            assert_eq!(env["PATH"], r"C:\bin;C:\Windows");
         }
 
         #[test]
