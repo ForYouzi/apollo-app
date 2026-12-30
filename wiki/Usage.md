@@ -86,7 +86,7 @@ apollo-app integration uninstall claude
 ```
 
 - Hooks are there for `pi`, `omp`, `claude`, `codex`, `copilot`, `devin`, `droid`, `kimi`, `opencode`, `kilo`, `hermes`, `qodercli`, `qwen`, `cursor`, `mastracode`, `antigravity-cli`, `grok` and `letta`.
-- `status` says which hooks are installed and current. `update` replaces those that are out of date.
+- `status` says which hooks are installed and current. `update` replaces those that are out of date, and repairs those that are only partly there.
 - `install` adds the hook to the settings of the agent, and `uninstall` takes it out. Everything else in these files stays. When you save a file in the meantime, Apollo reads it again and changes what is there now. Your change is never lost.
 - Apollo TUI uses the same hooks.
 

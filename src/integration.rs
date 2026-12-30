@@ -8,7 +8,6 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use apollo_agents::{Agent, Os, hooks::{self, Files, Hook, HookState, Machine, Step}};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -141,7 +140,7 @@ impl There {
     fn does(&self, verb: &Verb) -> Result<Vec<String>> {
         match verb {
             Verb::Install(agent) => self.install(*agent),
-            Verb::Uninstall(agent) => self.follow(|files| hooks::remove(*agent, &self.machine, files)),
+            Verb::Uninstall(agent) => self.follow(|| hooks::remove(*agent, &self.machine, self)),
             Verb::Update => {
                 let mut lines = Vec::new();
                 for (agent, _) in self.states()?.into_iter().filter(|(_, hook)| hook.state == HookState::Outdated) { lines.extend(self.install(agent)?); }
@@ -179,7 +178,7 @@ impl There {
                 needed.check(answer.as_ref().map(|(_, out, _)| crate::remote_shell::written(out))).map_err(anyhow::Error::msg)?
             }
         };
-        let mut lines = self.follow(|files| hooks::install(agent, &self.machine, files))?;
+        let mut lines = self.follow(|| hooks::install(agent, &self.machine, self))?;
         lines.extend(warning);
         Ok(lines)
     }
@@ -190,8 +189,8 @@ impl There {
     }
 
     /// Makes a plan and does it, and starts again with what is there when somebody else changed a file meanwhile.
-    fn follow(&self, plan: impl Fn(&dyn Files) -> Result<hooks::Plan, String>) -> Result<Vec<String>> {
-        let once = || self.carry_out(plan(&OneLook { there: self, read: RefCell::default() }).map_err(anyhow::Error::msg)?);
+    fn follow(&self, plan: impl Fn() -> Result<hooks::Plan, String>) -> Result<Vec<String>> {
+        let once = || self.carry_out(plan().map_err(anyhow::Error::msg)?);
         for _ in 0..2 {
             match once() {
                 Err(e) if e.is::<Changed>() => {}
@@ -265,21 +264,6 @@ impl Files for There {
         let stat = self.core.call("file.stat", json!({"path": path, "on": self.on})).map_err(|e| format!("cannot look at {path}: {e:#}"))?;
         Ok(stat["kind"] == "folder" || stat["to_kind"] == "folder")
     }
-}
-
-/// The files as one plan sees them. It reads some more than once, and what a person saves in between
-/// must not count as the text that it was made from.
-struct OneLook<'a> { there: &'a There, read: RefCell<BTreeMap<String, Option<Vec<u8>>>> }
-
-impl Files for OneLook<'_> {
-    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
-        if let Some(bytes) = self.read.borrow().get(path) { return Ok(bytes.clone()); }
-        let bytes = self.there.read(path)?;
-        self.read.borrow_mut().insert(path.to_owned(), bytes.clone());
-        Ok(bytes)
-    }
-
-    fn is_folder(&self, path: &str) -> Result<bool, String> { self.there.is_folder(path) }
 }
 
 fn describe(hook: &Hook) -> String {
@@ -388,7 +372,7 @@ mod tests {
         all
     }
 
-    /// The plan reads a file more than once.
+    /// Its plan must see each file once.
     #[cfg(unix)]
     #[test]
     fn what_a_person_saves_while_the_plan_is_made_stays() {
@@ -434,6 +418,11 @@ mod tests {
         assert_eq!(there.does(&Verb::Status { outdated_only: true }).unwrap().len(), 1);
         assert!(there.does(&Verb::Update).unwrap()[0].contains("claude"));
         assert_eq!(there.does(&Verb::Update).unwrap(), ["every installed hook is current"]);
+        // The hook is there, and nothing starts it: a write failed, or somebody took the entry out.
+        std::fs::write(home.join(".claude/settings.json"), &before[&home.join(".claude/settings.json")]).unwrap();
+        assert!(state("claude").contains("claude: needs repair (v"), "{}", state("claude"));
+        assert!(there.does(&Verb::Update).unwrap()[0].contains("claude"));
+        assert!(state("claude").contains("claude: current (v") && tree(&home)[&home.join(".claude/settings.json")].contains("apollo-agent-state"));
         for agent in [Agent::Claude, Agent::Qwen] { there.does(&Verb::Uninstall(agent)).unwrap(); }
         let after = tree(&home);
         assert_eq!(after.keys().collect::<Vec<_>>(), before.keys().collect::<Vec<_>>());

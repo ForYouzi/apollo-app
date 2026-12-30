@@ -86,7 +86,7 @@ apollo-app integration uninstall claude
 ```
 
 - 这些智能体有钩子：`pi`、`omp`、`claude`、`codex`、`copilot`、`devin`、`droid`、`kimi`、`opencode`、`kilo`、`hermes`、`qodercli`、`qwen`、`cursor`、`mastracode`、`antigravity-cli`、`grok` 和 `letta`。
-- `status` 说明哪些钩子已安装并且是最新的。`update` 替换过期的钩子。
+- `status` 说明哪些钩子已安装并且是最新的。`update` 替换过期的钩子，并修复不完整的钩子。
 - `install` 把钩子加进智能体的设置，`uninstall` 把它去掉。这些文件中的其他内容保持不变。如果你在此期间保存了文件，Apollo 会重新读取它，并在当前内容上修改。你的更改绝不会丢失。
 - Apollo TUI 使用同样的钩子。
 
