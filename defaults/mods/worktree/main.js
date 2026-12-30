@@ -49,7 +49,9 @@ export default class Worktree extends View {
         const asked = { ...(this.space()?.id ? { space: p.space } : {}), folder: p.folder, machine: this.on ?? "" };
         const found = remove && (p.path ?? p.branch) != null ? answer(await ask("worktree.remove", { ...asked, path: p.path, branch: p.branch, check: true })) : null;
         const r = answer(await ask("worktree.list", found ? { folder: found.path, machine: this.on ?? "" } : asked));
-        if (remove && (found || !p.space)) this.id = r.worktrees.find((c) => c.path === r.folder)?.space;
+        // A space that was named with a folder, or alone, is the one that closes, also when another one is
+        // there by now: then the command refuses. Else it only said which repository.
+        if (remove && (p.space == null || (found && p.folder == null))) this.id = r.worktrees.find((c) => c.path === r.folder)?.space;
         this.userHome = r.home;
         this.folder = r.folder;
         if (!this.opening && !remove) {
