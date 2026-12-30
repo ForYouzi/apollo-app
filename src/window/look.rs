@@ -454,6 +454,16 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     look.keys("ctrl-d");
     until(&mut look, "its starter is there again", |look| agents(look).contains(&(starter.clone(), true)) && look.edit(|this, _, _| this.overlays.is_empty()));
     look.take("back-at-starter");
+
+    // Nothing is left for the next test on this core.
+    look.run("space.close", json!({ "id": look.view.read_with(&look.cx, |this, _| this.model.active.clone()), "confirmed": true }));
+    let list = || other("terminal.list", json!({}))["terminals"].as_array().unwrap().clone();
+    until(&mut look, "all ended", |_| list().iter().all(|t| t["state"] != "live" || t["argv"][0] == "sleep"));
+    for t in list() {
+        if t["state"] == "live" { other("terminal.kill", json!({ "terminal": t["address"] })); }
+        other("terminal.rm", json!({ "terminal": t["address"] }));
+    }
+    until(&mut look, "the layout is saved", |_| other("doc.get", json!({ "name": "apollo-app" }))["value"]["spaces"] == json!([]));
 }
 
 /// The screens shown instead of the window until a core runs.
