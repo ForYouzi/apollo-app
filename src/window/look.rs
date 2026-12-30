@@ -399,7 +399,7 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     let child = start(&stand_in("codex"));
     until(&mut look, "the child is listed", |look| agents(look).len() == 2);
     look.take("two-agents");
-    // It opens over the tab, is the current one, and takes what is typed.
+    // It opens over the tab, is the current one, and gets what is typed into its field.
     look.run("agent.next", json!({}));
     until(&mut look, "the child is shown", |look| agents(look) == [(starter.clone(), false), (child.clone(), true)]);
     look.take("child-shown");
@@ -435,7 +435,8 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     look.run("agent.focus", json!({ "terminal": last }));
     until(&mut look, "it is shown", |look| agents(look).contains(&(last.clone(), true)));
     look.wait();
-    look.keys("ctrl-d");
+    // Tab: the keys go to the program.
+    look.keys("tab ctrl-d");
     until(&mut look, "its starter is there again", |look| agents(look).contains(&(starter.clone(), true)) && look.edit(|this, _, _| this.overlays.is_empty()));
     look.take("back-at-starter");
 

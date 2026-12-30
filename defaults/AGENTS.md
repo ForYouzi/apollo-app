@@ -189,8 +189,11 @@ the highlighted line shows where it will land.
   below its starter, two steps at most, with a small ↳ before its icon. They move together: in both
   orders, pinned with their starter, in the box of its machine, and one that needs the person lifts
   them all. One with a pane has `starter` null and stands for itself. A server or a test an agent started is no agent:
-  it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one over the tab with
-  the keyboard in it, closing that leaves it running, and `terminal.keep` gives one a pane:
+  it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one over the tab, with
+  the cursor in a field under its screen: Enter sends the text as one message (`terminal.send`), and
+  text that was not sent is there again next time. Tab gives the keys to the program, for a question
+  it asks, and back to the field. A peek at a terminal with a pane, or at one that is no agent, has no field:
+  its program has the keys. Closing a peek leaves the terminal running, and `terminal.keep` gives one a pane:
   a tab in the space of the nearest ancestor with a pane on the terminal's machine, else in the
   shown space or the first one there. The peek's Keep button is hidden if that machine has no space.
   Ctrl-click (Cmd-click on macOS) a live terminal address in terminal text to

@@ -223,6 +223,89 @@ fn launch_names(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn a_peek_has_a_field_whose_text_goes_to_the_agent() {
+    in_own_process("peek_field");
+}
+
+#[gpui::test]
+fn peek_field(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("peek_field") { return; }
+    let (view, cx, _requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let (send, sent) = std::sync::mpsc::channel();
+    // It refuses a text that says so.
+    let core = crate::apc::with_test_rpc(move |request| {
+        if request["method"] != "terminal.send" { return Some(Ok(json!({}))); }
+        send.send(request["params"].clone()).unwrap();
+        let refused = |kind: &str| Err(json!({ "message": format!("t3 is {kind}"), "data": { "kind": kind } }));
+        Some(match request["params"]["text"].as_str().unwrap() { "too late" => refused("blocked"), "nobody there" => refused("finished"), _ => Ok(json!({})) })
+    });
+    view.update_in(cx, |this, _, _| this.core = core);
+    let open = |cx: &mut gpui::VisualTestContext| { view.update_in(cx, |this, window, cx| { this.run_as("agent.focus", json!({"terminal":"t3"}), true, window, cx); }); cx.run_until_parked(); };
+    let text = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, cx| this.peek_text("t3", cx));
+    // Whether the field has the keyboard, and whether the program has it.
+    let keys = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| (this.peek_written(window, cx), this.peek_term().is_some_and(|t| t.focus.is_focused(window))));
+    let status = |cx: &mut gpui::VisualTestContext, state: &str| view.update_in(cx, |this, window, cx| {
+        let mut list: Vec<Value> = this.live.values().cloned().collect();
+        for t in &mut list { if t["address"] == "t3" { t["status"] = json!({"state":state,"app":"claude-code"}); } else if t["address"] != "t2" { t["status"] = json!({"state":"working","app":"claude-code"}); } else { t["status"] = json!(null); } }
+        this.terminals_listed(json!({"terminals":list}), window, cx);
+    });
+
+    open(cx);
+    assert_eq!(keys(cx), (true, false), "it opens with the cursor in the field");
+    cx.simulate_input("one");
+    for key in ["shift-enter", "alt-enter", "ctrl-j"] { cx.simulate_keystrokes(key); }
+    cx.simulate_input("two");
+    assert_eq!(text(cx), "one\n\n\ntwo");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo"})], ""));
+    // Nothing to send.
+    cx.simulate_keystrokes("space enter");
+    cx.run_until_parked();
+    assert_eq!(sent.try_iter().count(), 0);
+
+    // Tab goes to the program and back; the text stays.
+    cx.simulate_input("later");
+    cx.simulate_keystrokes("tab");
+    assert_eq!((keys(cx), text(cx)), ((false, true), " later".to_owned()));
+    cx.simulate_keystrokes("y enter");
+    assert_eq!((text(cx).as_str(), sent.try_iter().count()), (" later", 0));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(keys(cx), (true, false));
+    // Esc closes it, and what was not sent is there again.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(view.update_in(cx, |this, _, _| this.overlays.is_empty()));
+    open(cx);
+    assert_eq!((keys(cx), text(cx)), ((true, false), " later".to_owned()));
+
+    // One that asks something is answered with keys: nothing goes out.
+    status(cx, "blocked");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((sent.try_iter().count(), text(cx).as_str()), (0, " later"));
+    status(cx, "working");
+    // Core knew first, or couldn't: the text is back, before what was written since.
+    let told = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.overlays.iter().filter(|o| o.id != super::PEEK).count());
+    for (words, notices) in [("too late", 0), ("nobody there", 1)] {
+        view.update_in(cx, |this, window, cx| {
+            this.set_peek_text("t3", words, window, cx);
+            this.send_from_peek("t3", window, cx);
+            assert_eq!(this.peek_text("t3", cx), "");
+            this.set_peek_text("t3", "more", window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!((text(cx), told(cx)), (format!("{words}\nmore"), notices));
+    }
+    // A terminal with a pane is only looked at.
+    view.update_in(cx, |this, window, cx| {
+        this.peek_terminal("t9", window, cx);
+        assert!(this.peek_term().is_none());
+    });
+}
+
+#[test]
 fn a_kept_helper_is_a_tab_of_its_starters_space_and_nobodys_child() {
     in_own_process("keep_beside_the_starter");
 }

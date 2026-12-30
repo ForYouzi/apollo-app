@@ -428,6 +428,8 @@ fn patience(method: &str, params: &Value) -> Duration {
         "terminal.attach" | "terminal.keep" | "terminal.kill" if afar => 65,
         // 10 s for the program to start or end, and 10 s to save that.
         "terminal.run" | "terminal.kill" => 25,
+        // It waits up to 60 s for a person who types there, and until the program is quiet.
+        "terminal.send" => 75,
         _ => 10,
     })
 }
