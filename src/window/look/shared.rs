@@ -162,6 +162,34 @@ fn what_another_client_left_goes_on_here_and_back_on_a_real_core() {
     assert_eq!(label(&third).as_deref(), Some("logs"));
 }
 
+/// Apollo TUI is closed and this window opened: every terminal has the size of its pane here, and
+/// nobody has to click it. While another client shows it, that one's size stays.
+#[::std::prelude::v1::test]
+fn what_another_client_left_has_the_size_of_this_window_on_a_real_core() {
+    if std::env::var_os("APOLLO_ON_CORE").is_none() { return; }
+    crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+    let mut other = Other::new(None);
+    let (first, a) = other.open(workspace("storefront"));
+    let (_, b) = other.open(beside(&first, Split::Right, 0.5));
+    let (_, c) = other.open(beside(&first, Split::Down, 0.5));
+    let [first, second, _third] = [&a, &b, &c].map(|t| other.core.attach(t, 50, 17, json!({ "cell": [8, 16] }), false, true, "tui").unwrap());
+    // It is closed, but for one that a second window of it shows.
+    for closed in [first, second] { other.core.detach(closed.channel); }
+    let (mut look, core) = start().unwrap();
+    look.wait();
+    let mut sizes = |terminal: &str| {
+        let there = core.call("terminal.get", json!({ "terminal": terminal })).unwrap();
+        let (shown, pane) = look.edit(|this, _, cx| this.terms.values().find(|t| t.address == terminal).unwrap().view.read(cx).test_sizes());
+        assert_eq!(json!([shown.0, shown.1]), json!([there["cols"], there["rows"]]));
+        (shown, pane)
+    };
+    for terminal in [&a, &b] {
+        let (shown, pane) = sizes(terminal);
+        assert!(shown == pane && shown != (50, 17), "{terminal}: {shown:?} in {pane:?}");
+    }
+    assert_eq!(sizes(&c).0, (50, 17));
+}
+
 /// The owner's number: half a second. From the change to the drawn frame, both ways.
 #[::std::prelude::v1::test]
 fn a_change_is_in_the_other_client_within_half_a_second_on_a_real_core() {
