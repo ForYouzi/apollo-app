@@ -111,7 +111,7 @@ impl AppWindow {
     pub(super) fn given_name(&self, address: &str, record: &Record) -> Option<String> {
         let (machine, terminal) = apart(address);
         let Some(slot) = self.names.get(machine).filter(|slot| slot.known) else { return labeled(record).map(str::to_owned) };
-        slot.names.shown(terminal, kind(record).as_deref(), self.conversation(address, record), model::now_ms()).map(str::to_owned)
+        slot.names.shown(terminal, kind(record).as_deref(), self.conversation(address, record), self.time(Some(machine))).map(str::to_owned)
     }
 
     /// What the hook of the agent in front said that it has open. What it said for another one says nothing.
@@ -173,10 +173,10 @@ impl AppWindow {
                 self.names_work(machine, cx, move |core, machine| names::read(core, machine).map(|(names, version)| (names, version, HashSet::new())));
                 continue;
             }
-            let agents = self.agents_on(&machine);
+            let (agents, now_ms) = (self.agents_on(&machine), self.time(Some(&machine)));
             let slot = &self.names[&machine];
             let mut next = slot.names.clone();
-            names::tidy(&mut next, &agents, model::now_ms());
+            names::tidy(&mut next, &agents, now_ms);
             let layout = self.documents[&machine].shared.layout();
             let strangers = slot.strangers(|t| self.live.contains_key(&crate::mirror::qualify(t, (!machine.is_empty()).then_some(&machine))) || layout.remembers(t));
             if next != slot.names || !strangers.is_empty() {
@@ -186,7 +186,7 @@ impl AppWindow {
                     let there = if strangers.is_empty() { HashSet::new() } else { names::still_there(core, machine, &strangers).unwrap_or_else(|| strangers.iter().cloned().collect()) };
                     let gone = |terminal: &str| strangers.iter().any(|t| t == terminal) && !there.contains(terminal);
                     names::change(core, machine, Some(known), |names| {
-                        names::tidy(names, &agents, model::now_ms());
+                        names::tidy(names, &agents, now_ms);
                         names.drop_terminals(|terminal| !gone(terminal));
                         Ok(())
                     }).map(|(names, version)| (names, version, there))
