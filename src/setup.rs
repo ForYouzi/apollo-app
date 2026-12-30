@@ -126,7 +126,10 @@ impl Setup {
                         this.need = need;
                         this.state = warning.map_or(State::Ready, State::Failed);
                     }
-                    Err(error) => this.state = State::Failed(error),
+                    Err(error) => {
+                        crate::logs::error!("{label} It did not work: the window says why");
+                        this.state = State::Failed(error);
+                    }
                 }
                 cx.notify();
             });

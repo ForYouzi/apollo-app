@@ -394,10 +394,10 @@ try {
         .env("APOLLO_WSL_AWAKE", if start { "1" } else { "0" })
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::null())
         .spawn()
     {
-        tracing::warn!("cannot manage the WSL keep-awake client: {error}");
+        crate::logs::error!("cannot tell WSL to stay awake: {}", crate::logs::why(&error));
     }
 }
 

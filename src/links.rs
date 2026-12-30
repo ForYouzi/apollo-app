@@ -912,7 +912,7 @@ where
 /// filesystem, which must never stall the UI.
 pub fn open(target: Target, opener: std::sync::Arc<dyn Opener + Send + Sync>) {
     if let Err(e) = std::thread::Builder::new().name("apollo-link".into()).spawn(move || activate(&target, &*opener)) {
-        tracing::warn!("cannot start a thread to follow a link: {e}");
+        crate::logs::error!("cannot follow a link: {}", crate::logs::why(&e));
     }
 }
 

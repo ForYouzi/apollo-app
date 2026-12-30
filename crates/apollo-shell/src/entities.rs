@@ -1291,7 +1291,7 @@ impl EntityStore {
     fn entity_id(&self, handle: EntityHandle) -> Option<u32> {
         let store = (handle >> STORE_SHIFT) as u32;
         if store != self.id {
-            tracing::error!(
+            failed!(
                 "entity handle {handle} belongs to store {store}, not to store {}",
                 self.id
             );

@@ -16,6 +16,7 @@ mod keys;
 mod layout;
 mod layout_sync;
 mod links;
+mod logs;
 mod model;
 mod mirror;
 mod mirror_sync;
@@ -158,35 +159,39 @@ fn main() {
         }
     }
 
+    logs::start();
     #[cfg(target_os = "macos")]
     core_bin::fill_path();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("APOLLO_APP_LOG")
-                // Keep gpui_shell=info for JS console logs (SCRIPT_TARGET = "gpui_shell::script").
-                .unwrap_or_else(|_| "warn,apollo_app=info,apollo_shell=info,gpui_shell=info".into()),
-        )
-        .init();
-
     install_folder::leave();
     // A first start sizes the app to the screen and the system's text size.
     let fresh = !settings::path().exists();
     let person = settings::load_person();
+    logs::set_level(settings::log_setting(&person));
+    logs::info!("started, {} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
     update::set_mode(settings::updates_setting(&person).unwrap_or_default());
 
     // The core people installed; without one, the setup screen installs it.
     let choices = settings::load_connection_choices().unwrap_or_default();
     wsl::init(choices.wsl);
     let core: Result<std::sync::Arc<apc::Core>, setup::Need> = match core_bin::find(choices.core.as_deref()) {
-        Err(error) => Err(setup::Need::Connect(error)),
-        Ok(None) => Err(setup::Need::Install),
+        Err(error) => {
+            logs::error!("cannot look for apollo-core: the window says why");
+            Err(setup::Need::Connect(error))
+        }
+        Ok(None) => {
+            logs::info!("there is no apollo-core yet");
+            Err(setup::Need::Install)
+        }
         Ok(Some(bin)) => {
             core_bin::use_core(bin);
             match apc::Core::connect() {
                 // One that can't serve this app gets the screen that fixes it.
-                Ok(core) => apc::check(&core.hello).map(|()| core).map_err(setup::Need::Fix),
+                Ok(core) => apc::check(&core.hello).map(|()| core).map_err(|why| {
+                    logs::error!("the apollo-core that runs cannot serve this app");
+                    setup::Need::Fix(why)
+                }),
                 Err(e) => {
-                    eprintln!("apollo-app: {e:#}");
+                    logs::error!("cannot connect to apollo-core: {}", logs::why(e.as_ref()));
                     Err(setup::Need::connection(e))
                 }
             }
@@ -197,7 +202,7 @@ fn main() {
     update::start();
     bench::start();
     if let Err(e) = mods::write_workspace() {
-        eprintln!("apollo-app: cannot write {}: {e}", mods::app_dir().display());
+        logs::error!("cannot write the app's own files in {}: {}", mods::app_dir().display(), logs::why(&e));
     }
 
     gpui_platform::application()
@@ -206,8 +211,8 @@ fn main() {
         .run(move |cx| {
             cx.set_app_identity(brand::BUNDLE_ID, brand::NAME);
             let fonts = settings::BUNDLED_FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect();
-            if let Err(e) = cx.text_system().add_fonts(fonts) {
-                tracing::warn!("bundled fonts not loaded: {e:#}");
+            if cx.text_system().add_fonts(fonts).is_err() {
+                logs::error!("cannot load the fonts that come with the app");
             }
             settings::note_fonts(cx.text_system().all_font_names());
             settings::load_home_fonts(cx);
@@ -230,6 +235,7 @@ fn main() {
                     }
                 }
                 mods::finish_shared();
+                logs::info!("ended");
                 async {}
             })
             .detach();
@@ -251,6 +257,7 @@ fn main() {
                 Ok(core) => open_main(core, requests, cx),
                 Err(need) => setup::open(need, requests, cx),
             }
+            logs::opened();
         });
 }
 

@@ -1200,10 +1200,7 @@ fn load_plugin(
     let id = manifest.id().to_owned();
     let store_path = data_dir.join("store.json");
     if let Err(error) = std::fs::create_dir_all(&data_dir) {
-        tracing::warn!(
-            "storage is unavailable for `{id}`: cannot create {}: {error}",
-            data_dir.display()
-        );
+        error!("storage is unavailable"; format!("`{id}`: cannot create {}: {error}", data_dir.display()));
     }
 
     let policy = Rc::new(
@@ -1394,7 +1391,7 @@ impl ShellRuntime {
 }
 
 fn load_failure_root(message: String, window: &mut Window, cx: &mut App) -> Entity<ShellRoot> {
-    tracing::error!("{message}");
+    failed!("an application could not be loaded"; message);
     let failure = cx.new(|_| ApplicationLoadFailure { message });
     cx.new(|cx| ShellRoot::new(failure.into(), window, cx))
 }

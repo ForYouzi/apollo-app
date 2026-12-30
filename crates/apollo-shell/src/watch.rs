@@ -312,7 +312,7 @@ impl Watcher {
     /// This method has no hidden build-mode policy. A command-line host can
     /// call it after parsing `--watch`; an embedded host can place the call in
     /// a `#[cfg(debug_assertions)]` block. A failed reload leaves the last good
-    /// view running and reports the error through tracing and, when available,
+    /// view running and reports the error in `logs` and, when available,
     /// the window's [`ShellRoot`] toast stack.
     ///
     /// The watcher holds the runtime and view weakly, so it cannot keep an
@@ -360,7 +360,7 @@ impl Watcher {
                     Ok(changed) => changed,
                     Err(error) => {
                         let message = format!("source watch stopped: {error:#}");
-                        tracing::error!("{message}");
+                        failed!("sources are not watched any more"; message);
                         let _ = handle.update(cx, |_, window, cx| {
                             report_failure(handle, &message, window, cx);
                         });
@@ -375,14 +375,14 @@ impl Watcher {
                 let reached = handle.update(cx, |_, window, cx| {
                     match reload(&runtime, &view, &directory, &entry, window, cx) {
                         Ok(()) => {
-                            tracing::info!("reloaded {}", directory.display());
+                            debug!("reloaded"; directory.display());
                             retract_failure(handle, window, cx);
                         }
                         // `{error:#}` keeps the `anyhow` context chain, which is what
                         // names the file and the stage that failed.
                         Err(error) => {
                             let message = format!("{error:#}");
-                            tracing::error!("reload failed: {message}");
+                            failed!("a reload failed"; message);
                             report_failure(handle, &message, window, cx);
                         }
                     }

@@ -151,6 +151,10 @@ impl Policy {
         &self.application
     }
 
+    pub(crate) fn name(&self) -> Rc<str> {
+        self.application.clone()
+    }
+
     pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
         self.capabilities = capabilities;
         self

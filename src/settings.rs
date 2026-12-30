@@ -5,6 +5,7 @@
 //! derived from the palette (dark or light by its background), so every
 //! theme is consistent and overrides only need what they change.
 
+use crate::logs::Level;
 use crate::vt::Rgb;
 use gpui::{Hsla, Pixels, Rgba, px};
 use serde::{Deserialize, Serialize};
@@ -494,6 +495,9 @@ pub struct Person {
     pub appearance: Appearance,
     #[serde(skip_serializing_if = "UpdateMode::is_auto")]
     pub updates: UpdateMode,
+    /// What app.log gets (logs.rs).
+    #[serde(skip_serializing_if = "Level::is_info")]
+    pub log: Level,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<crate::layout::ThemeChoice>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -583,6 +587,7 @@ impl Default for Person {
             option_as_alt: OptionAsAlt::Auto,
             appearance: Appearance::System,
             updates: UpdateMode::Auto,
+            log: Level::Info,
             theme: None,
             colors: BTreeMap::new(),
             layouts: serde_json::Value::Null,
@@ -909,6 +914,11 @@ pub fn updates_setting(person: &Result<Person, String>) -> Option<UpdateMode> {
     }
 }
 
+/// The level of the log at the start, before a wrong file is told.
+pub fn log_setting(person: &Result<Person, String>) -> Level {
+    person.as_ref().map(|person| person.log).unwrap_or_default()
+}
+
 fn read_updates_setting(path: &std::path::Path) -> Option<UpdateMode> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -1155,8 +1165,8 @@ pub fn load_home_fonts(cx: &mut gpui::App) -> bool {
     if new.is_empty() {
         return false;
     }
-    if let Err(e) = cx.text_system().add_fonts(new) {
-        tracing::warn!("fonts in {} not loaded: {e:#}", home.display());
+    if cx.text_system().add_fonts(new).is_err() {
+        crate::logs::error!("cannot load a font in {} or its mods", home.display());
     }
     FONTS_ADDED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     note_fonts(cx.text_system().all_font_names());

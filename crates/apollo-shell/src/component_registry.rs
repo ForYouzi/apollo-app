@@ -1160,20 +1160,20 @@ impl Drop for MaterializeRequest<'_> {
     fn drop(&mut self) {
         let (style, children, slots) = self.unread_parts();
         if style {
-            tracing::warn!(
+            advice!(
                 "{} did not consume its style; call MaterializeRequest::finish or take_style",
                 self.component_name
             );
         }
         if children != 0 {
-            tracing::warn!(
+            advice!(
                 "{} did not consume {} child element(s)",
                 self.component_name,
                 children
             );
         }
         for name in slots {
-            tracing::warn!(
+            advice!(
                 "{} has no `{name}` slot, so the element given to it is not rendered at all",
                 self.component_name
             );
@@ -1536,7 +1536,7 @@ impl ComponentWindowEffects {
                 cx,
             )
         {
-            tracing::error!("component window effect error reporter failed: {report_error:#}");
+            failed!("component window effect error reporter failed"; format!("{report_error:#}"));
         }
         result
     }
@@ -1551,7 +1551,7 @@ pub struct ComponentClickCallback {
 impl ComponentClickCallback {
     pub fn invoke(&self, event: &ClickEvent, window: &mut Window, cx: &mut App) {
         let Some(runtime) = self.runtime.upgrade() else {
-            tracing::debug!("component click callback runtime has been released");
+            debug!("component click callback runtime has been released");
             return;
         };
         runtime.dispatch_click(self.id, event, window, cx);
@@ -1609,7 +1609,7 @@ impl ComponentCallback {
     }
 
     /// Invokes the script callback and reports any failure through the shell's
-    /// tracing subscriber.
+    /// `logs`.
     ///
     /// GPUI event closures cannot return an error. Adapters should use this
     /// entry point instead of discarding the [`Result`] from [`Self::invoke_with`].
@@ -1636,7 +1636,7 @@ impl ComponentCallback {
         cx: &mut App,
     ) {
         if let Err(error) = self.invoke_with(arguments, window, cx) {
-            tracing::error!("{context}: {error:#}");
+            failed!("a component's callback failed"; format!("{context}: {error:#}"));
         }
     }
 }

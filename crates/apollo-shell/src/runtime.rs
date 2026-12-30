@@ -222,10 +222,6 @@ impl ApplicationGeneration {
     }
 
     pub(crate) fn retire(&self) {
-        tracing::trace!(
-            application_generation = self.id,
-            "retiring shell application generation"
-        );
         self.active.set(false);
     }
 }
@@ -388,7 +384,7 @@ impl<T: Clone> CallbackArena<T> {
             // Reached only if a handler is registered outside a script render,
             // which is a host bug. An id no lookup can match is the harmless
             // answer.
-            tracing::error!("a callback was registered outside a snapshot build");
+            failed!("a callback was registered outside a snapshot build");
             return CallbackId::MAX;
         };
         let id = self.next_callback;

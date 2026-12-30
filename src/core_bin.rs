@@ -22,10 +22,10 @@ pub fn install_cli_link() {
     if let Err(e) = std::thread::Builder::new().name("cli-link".into()).spawn(|| {
         let result = std::env::current_exe().and_then(|exe| cli_link::ensure(&crate::mods::home(), &exe));
         if let Err(e) = result {
-            tracing::warn!("cannot install apollo-app CLI link: {e}");
+            crate::logs::error!("cannot put the command apollo-app on the PATH: {}", crate::logs::why(&e));
         }
     }) {
-        tracing::warn!("cannot start apollo-app CLI setup: {e}");
+        crate::logs::error!("cannot put the command apollo-app on the PATH: {}", crate::logs::why(&e));
     }
 }
 

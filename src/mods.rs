@@ -1,7 +1,7 @@
 //! Mods: folders of JavaScript under ~/.config/apollo-app/mods that agents write and
 //! Apollo runs live (gpui-shell), plus the `apollo` module they import.
 
-use crate::{layout::Node, links};
+use crate::{layout::Node, links, logs};
 use gpui::App;
 use apollo_shell::{Capabilities, ExecuteGrant, HostError, HostModule, HostObject, HostValue, NetworkGrant};
 use serde::Deserialize;
@@ -49,6 +49,11 @@ fn checking() -> bool {
     CHECKING.with(|c| c.get())
 }
 
+/// To whoever runs the check, in its terminal.
+fn tell_check(what: &str) {
+    if checking() { eprintln!("WARN  apollo_app::mods: check: {what}"); }
+}
+
 /// The fonts on this machine (`fonts()`): read when the window opens and
 /// again when the home brings new ones.
 static FONTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -80,10 +85,10 @@ pub fn write_workspace() -> std::io::Result<()> {
     let dir = app_dir();
     let tabs = Instance { name: "sheet-tabs".into(), props: Value::Null };
     if let Err(error) = import_shipped_store(&dir, "tabs", &tabs, &[("panels", "panels")]) {
-        tracing::warn!("cannot import the old tabs store: {error}");
+        logs::error!("what the tabs kept before is not taken over: {}", logs::why(&error));
     }
     if let Err(error) = import_sidebar_store(&dir) {
-        tracing::warn!("cannot import the sidebar's old stores: {error}");
+        logs::error!("what the sidebar kept before is not taken over: {}", logs::why(&error));
     }
     std::fs::create_dir_all(mods_dir())?;
     write_if_changed(&dir.join("AGENTS.md"), AGENTS_MD)?;
@@ -127,7 +132,7 @@ fn import_sidebar_store(home: &Path) -> std::io::Result<()> {
             Ok(Some(old)) => { found = true; values.extend(old); }
             Ok(None) => {}
             // One that can't be read does not cost the other.
-            Err(error) => tracing::warn!("cannot read the sidebar's old {part} store: {error}"),
+            Err(error) => logs::error!("what the sidebar kept of its {part} before is not taken over: {}", logs::why(&error)),
         }
     }
     if found { write_store(&path, &values) } else { Ok(()) }
@@ -293,7 +298,7 @@ pub fn sync_layouts(home: &Path, layouts: &[(&str, &str)]) -> std::io::Result<()
                         copy_layout_state(home, name, &clone)?;
                         std::fs::rename(&path, dir.join(format!("{clone}.json")))?;
                         if let Err(error) = crate::settings::copy_layout_options(home, name, &clone) {
-                            tracing::warn!("cannot copy layout options from {name} to {clone}: {}", error.error);
+                            logs::error!("layouts/{clone}.json starts with default options: {}", logs::why(&error.error));
                         }
                         edited_note(&clone);
                     }
@@ -742,10 +747,10 @@ impl SharedStore {
                 Err(error) => {
                     let backup = crate::window::aside(&path, "corrupt");
                     match std::fs::rename(&path, &backup) {
-                        Ok(()) => tracing::warn!("{} is invalid ({error}); kept in {}", path.display(), backup.display()),
+                        Ok(()) => logs::error!("{} is {}: it is kept as {}, and mods start without it", path.display(), logs::why(&error), backup.display()),
                         Err(e) => {
                             writable = false;
-                            tracing::warn!("{} is invalid ({error}); cannot keep it aside: {e}; shared persistence disabled", path.display());
+                            logs::error!("{} is {}, and cannot be moved aside: {}. What mods share is not saved", path.display(), logs::why(&error), logs::why(&e));
                         }
                     }
                     serde_json::Map::new()
@@ -754,7 +759,7 @@ impl SharedStore {
             Err(error) => {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     writable = false;
-                    tracing::warn!("cannot read {}: {error}; shared persistence disabled", path.display());
+                    logs::error!("cannot read {}: {}. What mods share is not saved", path.display(), logs::why(&error));
                 }
                 serde_json::Map::new()
             }
@@ -769,8 +774,8 @@ impl SharedStore {
         self.values.insert(key, value);
         if self.writable {
             let (writer, _) = self.writer.get_or_insert_with(|| shared_writer(self.path.clone()));
-            if let Err(error) = writer.send(serde_json::to_string(&self.values).expect("shared values encode as JSON")) {
-                tracing::warn!("shared writer stopped: {error}");
+            if writer.send(serde_json::to_string(&self.values).expect("shared values encode as JSON")).is_err() {
+                logs::failing("shared", logs::Level::Error, format_args!("what mods share is not saved any more"));
             }
         }
         true
@@ -780,7 +785,7 @@ impl SharedStore {
         if let Some((sender, worker)) = self.writer.take() {
             drop(sender);
             if worker.join().is_err() {
-                tracing::warn!("shared writer stopped before saving finished");
+                logs::failing("shared", logs::Level::Error, format_args!("what mods share is not saved any more"));
             }
         }
     }
@@ -794,9 +799,7 @@ fn shared_writer(path: PathBuf) -> (std::sync::mpsc::Sender<String>, std::thread
             for newer in rx.try_iter() {
                 text = newer;
             }
-            if let Err(error) = crate::persist::write_atomic(&path, text) {
-                tracing::warn!("cannot write {}: {error}", path.display());
-            }
+            logs::written(&path, &crate::persist::write_atomic(&path, text));
         }
     });
     (tx, worker)
@@ -1529,7 +1532,7 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
     let module = HostModule::new("apollo")
         .async_function("exec", |a| {
             let command = a.string(0)?.to_owned();
-            if checking() { tracing::warn!("check: mod exec'd `{command}`; the child runs for real"); }
+            tell_check(&format!("mod exec'd `{command}`; the child runs for real"));
             Ok(exec_future(command, strings(a.get(1)), opt_str(a.get(2), "cwd"), opt_str(a.get(2), "on"), exec_limit(a.get(2))?))
         })
         .async_function("readTextFile", |a| {
@@ -1591,11 +1594,11 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
         .async_function("writeTextFile", |a| {
             let expected = a.get(2).and_then(|v| match v { HostValue::Str(s) => Some(s.clone()), _ => None });
             let path = a.string(0)?.to_owned();
-            if checking() { tracing::warn!("check: mod wrote `{path}`; the write lands for real"); }
+            tell_check(&format!("mod wrote `{path}`; the write lands for real"));
             Ok(crate::mod_files::write_text(path, a.string(1)?.to_owned(), expected))
         })
         .async_function("apc", |a| {
-            if checking() { tracing::warn!("check: mod called apc; it runs for real"); }
+            tell_check("mod called apc; it runs for real");
             Ok(exec_future("apc".into(), strings(a.get(0)), None, None, EXEC_LIMIT))
         })
         .function("checking", |_| Ok(HostValue::Bool(checking())))
@@ -1661,8 +1664,9 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
             }
             let final_kill = (name == "terminal.kill").then(|| FINAL_KILLS.with_borrow(Clone::clone)).flatten();
             if let Some((core, deadline)) = final_kill {
+                let terminal = logs::terminal(args["terminal"].as_str().unwrap_or_default());
                 if let Err(error) = core.call_timeout(&name, args, deadline.saturating_duration_since(std::time::Instant::now())) {
-                    tracing::warn!("final terminal.kill: {error:#}");
+                    logs::error!("cannot end {terminal}: {}", logs::why(error.as_ref()));
                 }
             } else {
                 run(Request::Run { name, args });
@@ -1846,7 +1850,7 @@ pub fn apply_theme(cx: &mut App) {
             theme.appearance = if crate::settings::get().dark { gpui_base::ThemeAppearance::Dark } else { gpui_base::ThemeAppearance::Light };
             theme.tokens.colors = colors;
         }
-        Err(e) => tracing::error!("theme did not map onto mod tokens: {e}"),
+        Err(e) => logs::error!("mods do not get the colors of the theme: {}", logs::why(&e)),
     }
 }
 

@@ -32,7 +32,7 @@ pub fn started(first_install: bool) {
         std::fs::write(&temp, bytes)?;
         std::fs::rename(temp, file)
     });
-    if let Err(e) = saved { tracing::warn!("update notes state: {e}"); }
+    crate::logs::written(&crate::mods::app_dir().join("update-notes.json"), &saved);
 }
 
 pub fn changed() -> bool {

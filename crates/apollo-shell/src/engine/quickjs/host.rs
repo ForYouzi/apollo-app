@@ -964,42 +964,25 @@ pub(super) fn log_object<'js>(ctx: &Ctx<'js>) -> JsResult<Object<'js>> {
 
     // No capability: a script that can run can already say something. Denying
     // logging would only cost the author their diagnostics.
-    log.set(
-        "debug",
-        Func::from(|message: Printable, rest: Rest<Printable>| {
-            tracing::debug!(target: SCRIPT_TARGET, "{}", line(message, rest));
-        }),
-    )?;
-    log.set(
-        "info",
-        Func::from(|message: Printable, rest: Rest<Printable>| {
-            tracing::info!(target: SCRIPT_TARGET, "{}", line(message, rest));
-        }),
-    )?;
-    log.set(
-        "log",
-        Func::from(|message: Printable, rest: Rest<Printable>| {
-            tracing::info!(target: SCRIPT_TARGET, "{}", line(message, rest));
-        }),
-    )?;
-    log.set(
-        "warn",
-        Func::from(|message: Printable, rest: Rest<Printable>| {
-            tracing::warn!(target: SCRIPT_TARGET, "{}", line(message, rest));
-        }),
-    )?;
-    log.set(
-        "error",
-        Func::from(|message: Printable, rest: Rest<Printable>| {
-            tracing::error!(target: SCRIPT_TARGET, "{}", line(message, rest));
-        }),
-    )?;
+    use crate::logs::Kind;
+    for (name, kind) in [
+        ("debug", Kind::Printed),
+        ("info", Kind::Printed),
+        ("log", Kind::Printed),
+        ("warn", Kind::Advice),
+        ("error", Kind::Failed),
+    ] {
+        log.set(
+            name,
+            Func::from(move |message: Printable, rest: Rest<Printable>| {
+                let from = (crate::logs::SCRIPT, line!());
+                crate::logs::say(kind, from, format_args!("console.{name}"), Some(&line(message, rest)));
+            }),
+        )?;
+    }
 
     Ok(log)
 }
-
-/// Script output is separable from host output in a log filter.
-const SCRIPT_TARGET: &str = "gpui_shell::script";
 
 /// Extra arguments are appended space-separated after the message, the way
 /// `console.log` behaves — JS authors write `console.info("loaded", count)` without

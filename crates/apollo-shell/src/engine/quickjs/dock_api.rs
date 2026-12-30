@@ -762,7 +762,7 @@ impl DockChrome for ScriptChrome {
         match (drawn, unplaced) {
             (Some(drawn), None) => drawn,
             (Some(drawn), Some(content)) => {
-                tracing::warn!(
+                advice!(
                     "a dock's chrome handler drew no dock_content(), so the dock's own panels \
                      are drawn after it; place dock_content() where they belong"
                 );
@@ -832,7 +832,7 @@ impl PanelScript for ScriptPanelClass {
         let view_type = self.view_type.borrow().clone()?;
         let handle = runtime
             .instantiate_nested_view(&view_type, self.policy.clone(), None, window, cx)
-            .map_err(|error| tracing::error!("a dock panel's script could not be built: {error}"))
+            .map_err(|error| failed!("a dock panel's script could not be built"; error))
             .ok()?;
         let view = runtime.entities().view(handle)?;
         self.built.borrow_mut().insert(view.entity_id(), handle);

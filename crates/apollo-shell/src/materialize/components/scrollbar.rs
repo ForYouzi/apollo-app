@@ -56,7 +56,7 @@ pub(in crate::materialize) fn scrollbar(
     // it is a positioning box, so a state style here has nowhere to land.
     // Saying so beats dropping it without a word.
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a Scrollbar are ignored; the bar's own colors come from the \
              theme's scrollbar tokens, and the element around it only positions it"
         );
@@ -183,11 +183,7 @@ fn warn_about_two_scrollers(identity: &ElementId, window: &mut Window, cx: &mut 
         return;
     }
     reported.update(cx, |reported, _| *reported = true);
-    tracing::warn!(
-        "{identity:?} names both a scroll area and a lazy list; each keeps scrolling, but a \
-         Scrollbar of that name drives whichever was described last. Give one of them a name \
-         of its own"
-    );
+    advice!("one name is both a scroll area's and a lazy list's; each keeps scrolling, but a Scrollbar of that name drives whichever was described last. Give one of them a name of its own"; format!("{identity:?}"));
 }
 
 /// The scroll position one name can carry.
@@ -313,12 +309,10 @@ fn warn_if_unclaimed(
             state.rendered_once = true;
         } else if unclaimed && !state.reported {
             state.reported = true;
-            tracing::warn!(
-                "Scrollbar(\"{target}\") drives nothing: no element with id(\"{target}\") is \
-                 scrolling, or the one that is has no size. A bar is paired with its scroll \
-                 area by name, and the area owns the scrolling — give it \
-                 `.id(\"{target}\").overflow_y_scroll()`. `overflow_y_scrollbar()` is the other \
-                 arrangement: it paints its own bar and shares nothing"
+            advice!(
+                "a Scrollbar drives nothing: no element with its id is scrolling, or the one that is has no size. A bar is paired \
+                 with its scroll area by name, and the area owns the scrolling: give it `.id(name).overflow_y_scroll()`. \
+                 `overflow_y_scrollbar()` is the other arrangement: it paints its own bar and shares nothing"; format!("Scrollbar(\"{target}\")")
             );
         }
     });

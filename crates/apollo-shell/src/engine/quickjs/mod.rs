@@ -2360,10 +2360,10 @@ impl ShellRuntime {
                 // Declaration generation also walks source directories. Refresh
                 // once per revision, not once for every copy of that revision.
                 if let Err(error) = self.write_type_declarations(&root) {
-                    tracing::debug!("could not update declarations in {}: {error}", root.display());
+                    debug!("could not update the declarations of an application"; format!("{}: {error}", root.display()));
                 }
                 if let Err(error) = self.dependency_store.link_for_editor(&root, &dependencies) {
-                    tracing::debug!("could not link editor dependencies in {}: {error:#}", root.display());
+                    debug!("could not link the dependencies of an application for editors"; format!("{}: {error:#}", root.display()));
                 }
                 let lease = self.app_modules.register_with_dependencies(root.clone(), dependencies);
                 let sources = lease.0.sources.clone();
@@ -3457,7 +3457,6 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("item renderer {id} belongs to a retired application");
             return None;
         }
 
@@ -3522,7 +3521,7 @@ impl ShellRuntime {
         match described {
             Ok((roots, keys)) => Some(crate::spec::ItemSpecs::new(arena, roots, keys)),
             Err(error) => {
-                tracing::error!("error in virtual list item renderer: {error}");
+                failed!("error in virtual list item renderer"; error);
                 None
             }
         }
@@ -3563,7 +3562,6 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("dock chrome handler {id} belongs to a retired application");
             return None;
         }
 
@@ -3607,7 +3605,7 @@ impl ShellRuntime {
             match described {
                 Ok(root) => Some((arena, root)),
                 Err(error) => {
-                    tracing::error!("error in a dock chrome handler: {error}");
+                    failed!("error in a dock chrome handler"; error);
                     None
                 }
             }
@@ -3685,7 +3683,7 @@ impl ShellRuntime {
         match produced {
             Ok(value) => value,
             Err(error) => {
-                tracing::error!("error in a dock panel's serialize(): {error}");
+                failed!("error in a dock panel's serialize()"; error);
                 None
             }
         }
@@ -3726,7 +3724,7 @@ impl ShellRuntime {
             deserialize.call::<_, ()>((This(instance), dock_api::to_js(ctx, data)?))
         });
         if let Err(error) = result {
-            tracing::error!("error in a dock panel's deserialize(data): {error}");
+            failed!("error in a dock panel's deserialize(data)"; error);
         }
         // The view described itself before the payload arrived, so what it
         // described is now out of date.
@@ -3792,7 +3790,6 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("dock callback belongs to a retired application");
             return;
         }
         let view = owner.view.as_ref().and_then(WeakEntity::upgrade);
@@ -3811,7 +3808,7 @@ impl ShellRuntime {
             handler.call::<_, ()>((context_object(ctx, ContextBinding::Call(generation))?,))
         });
         if let Err(error) = result {
-            tracing::error!("error in dock layout handler: {error}");
+            failed!("error in dock layout handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -3864,7 +3861,7 @@ impl ShellRuntime {
         call: impl for<'js> FnOnce(&Ctx<'js>, Function<'js>, Object<'js>) -> JsResult<()>,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("{what} callback {id} belongs to a superseded render pass");
+            debug!("{what} callback {id} belongs to a superseded render pass");
             return;
         };
 
@@ -3873,12 +3870,10 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("{what} callback {id} belongs to a retired application");
             return;
         }
 
         let Some(view) = entry.live_view() else {
-            tracing::debug!("{what} callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -3902,7 +3897,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in {what} handler: {error}");
+            failed!("error in {what} handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -3921,7 +3916,6 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("OTP callback belongs to a retired application");
             return;
         }
         let view = owner.view.as_ref().and_then(WeakEntity::upgrade);
@@ -3945,7 +3939,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in OTP handler: {error}");
+            failed!("error in OTP handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -3958,7 +3952,7 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("click callback {id} belongs to a superseded render pass");
+            debug!("click callback {id} belongs to a superseded render pass");
             return;
         };
 
@@ -3967,12 +3961,10 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("click callback {id} belongs to a retired application");
             return;
         }
 
         let Some(view) = entry.live_view() else {
-            tracing::debug!("click callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -4005,7 +3997,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in click handler: {error}");
+            failed!("error in click handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4033,7 +4025,6 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("input callback belongs to a retired application");
             return;
         }
         let view = owner.view.as_ref().and_then(WeakEntity::upgrade);
@@ -4064,7 +4055,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in input handler: {error}");
+            failed!("error in input handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4094,7 +4085,6 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("calendar callback belongs to a retired application");
             return;
         }
         let view = owner.view.as_ref().and_then(WeakEntity::upgrade);
@@ -4120,7 +4110,7 @@ impl ShellRuntime {
             ))
         });
         if let Err(error) = result {
-            tracing::error!("error in calendar handler: {error}");
+            failed!("error in calendar handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4144,7 +4134,6 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("slider callback belongs to a retired application");
             return;
         }
         let view = owner.view.as_ref().and_then(WeakEntity::upgrade);
@@ -4173,7 +4162,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in slider handler: {error}");
+            failed!("error in slider handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4193,7 +4182,6 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("resize callback {id} belongs to a superseded render pass");
             return;
         };
 
@@ -4202,12 +4190,10 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("resize callback {id} belongs to a retired application");
             return;
         }
 
         let Some(view) = entry.live_view() else {
-            tracing::debug!("resize callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -4237,7 +4223,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in resize handler: {error}");
+            failed!("error in resize handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4271,7 +4257,7 @@ impl ShellRuntime {
             handler.call::<_, ()>((payload, context_object(ctx, ContextBinding::Call(generation))?))
         });
         if let Err(error) = result {
-            tracing::error!("error in size change handler: {error}");
+            failed!("error in size change handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4286,7 +4272,6 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("mouse move callback {id} belongs to a superseded render pass");
             return;
         };
         if entry
@@ -4294,11 +4279,9 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("mouse move callback {id} belongs to a retired application");
             return;
         }
         let Some(view) = entry.live_view() else {
-            tracing::debug!("mouse move callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -4349,7 +4332,7 @@ impl ShellRuntime {
             ))
         });
         if let Err(error) = result {
-            tracing::error!("error in mouse move handler: {error}");
+            failed!("error in mouse move handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4502,7 +4485,7 @@ impl ShellRuntime {
         payload: impl for<'js> FnOnce(&Ctx<'js>) -> JsResult<Object<'js>>,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("{what} callback {id} belongs to a superseded render pass");
+            debug!("{what} callback {id} belongs to a superseded render pass");
             return;
         };
         if entry
@@ -4510,11 +4493,9 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("{what} callback {id} belongs to a retired application");
             return;
         }
         let Some(view) = entry.live_view() else {
-            tracing::debug!("{what} callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -4538,7 +4519,7 @@ impl ShellRuntime {
             ))
         });
         if let Err(error) = result {
-            tracing::error!("error in {what} handler: {error}");
+            failed!("error in {what} handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4584,7 +4565,7 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("key callback {id} belongs to a superseded render pass");
+            debug!("key callback {id} belongs to a superseded render pass");
             return;
         };
         if entry
@@ -4592,11 +4573,9 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("key callback {id} belongs to a retired application");
             return;
         }
         let Some(view) = entry.live_view() else {
-            tracing::debug!("key callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -4631,7 +4610,7 @@ impl ShellRuntime {
             ))
         });
         if let Err(error) = result {
-            tracing::error!("error in key handler: {error}");
+            failed!("error in key handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4646,7 +4625,7 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("change callback {id} belongs to a superseded render pass");
+            debug!("change callback {id} belongs to a superseded render pass");
             return;
         };
 
@@ -4655,12 +4634,10 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("change callback {id} belongs to a retired application");
             return;
         }
 
         let Some(view) = entry.live_view() else {
-            tracing::debug!("change callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -4686,7 +4663,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in change handler: {error}");
+            failed!("error in change handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4699,7 +4676,7 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("host component callback {id} belongs to a superseded render pass");
+            debug!("host component callback {id} belongs to a superseded render pass");
             return;
         };
         if entry
@@ -4734,7 +4711,7 @@ impl ShellRuntime {
             ))
         });
         if let Err(error) = result {
-            tracing::error!("error in host component handler: {error}");
+            failed!("error in host component handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4754,7 +4731,7 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("step callback {id} belongs to a superseded render pass");
+            debug!("step callback {id} belongs to a superseded render pass");
             return;
         };
 
@@ -4763,12 +4740,10 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("step callback {id} belongs to a retired application");
             return;
         }
 
         let Some(view) = entry.live_view() else {
-            tracing::debug!("step callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -4794,7 +4769,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in step handler: {error}");
+            failed!("error in step handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -4813,7 +4788,7 @@ impl ShellRuntime {
         cx: &mut App,
     ) {
         let Some(entry) = self.callbacks.borrow().get(id) else {
-            tracing::debug!("signal callback {id} belongs to a superseded render pass");
+            debug!("signal callback {id} belongs to a superseded render pass");
             return;
         };
 
@@ -4822,12 +4797,10 @@ impl ShellRuntime {
             .as_ref()
             .is_some_and(|application| !application.is_active())
         {
-            tracing::debug!("signal callback {id} belongs to a retired application");
             return;
         }
 
         let Some(view) = entry.live_view() else {
-            tracing::debug!("signal callback {id} owner has been released");
             return;
         };
         let policy = view
@@ -4853,7 +4826,7 @@ impl ShellRuntime {
         });
 
         if let Err(error) = result {
-            tracing::error!("error in signal handler: {error}");
+            failed!("error in signal handler"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
     }
@@ -8942,9 +8915,7 @@ impl ShellRuntime {
         message: &'static str,
     ) {
         if self.warned_deprecated_exports.borrow_mut().insert(export) {
-            tracing::warn!(
-                "JavaScript component export `{export}` is deprecated; use `{replacement}`. {message}"
-            );
+            advice!("JavaScript component export `{export}` is deprecated; use `{replacement}`. {message}");
         }
     }
 

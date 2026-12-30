@@ -106,7 +106,7 @@ pub(in crate::materialize) fn popup(
     let content = take_slot(&mut slots, "content");
     warn_unread_slots(&slots, "Popup");
     if !children.is_empty() {
-        tracing::warn!(
+        advice!(
             "a Popup renders its trigger and its `content` slot and nothing else, so the {} \
              ordinary children given to it are dropped",
             children.len()
@@ -163,7 +163,7 @@ pub(in crate::materialize) fn popover(
     let content = take_slot(&mut slots, "content");
     warn_unread_slots(&slots, "Popover");
     if trigger.is_none() {
-        tracing::warn!(
+        advice!(
             "a Popover with no `trigger` renders nothing: the trigger is the whole of what is \
              on screen while the surface is closed"
         );
@@ -234,7 +234,7 @@ pub(in crate::materialize) fn hover_card(
     let content = take_slot(&mut slots, "content");
     warn_unread_slots(&slots, "HoverCard");
     if trigger.is_none() {
-        tracing::warn!(
+        advice!(
             "a HoverCard with no `trigger` renders nothing, and there is nothing to hover"
         );
     }

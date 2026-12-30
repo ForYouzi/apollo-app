@@ -488,7 +488,6 @@ impl Core {
             let mut buffer = [0u8; 4096];
             while let Ok(n) = stderr.read(&mut buffer) {
                 if n == 0 { break; }
-                let _ = std::io::stderr().write_all(&buffer[..n]);
                 captured.extend_from_slice(&buffer[..n.min(65536 - captured.len())]);
             }
             let _ = error_tx.send(String::from_utf8_lossy(&captured).into_owned());
@@ -605,6 +604,9 @@ impl Core {
         let _ = self.lost.recv().await;
     }
 
+    #[cfg(test)]
+    pub(crate) fn lose(&self) { self.lost.close(); }
+
     pub fn send(&self, channel: u32, kind: u8, payload: &[u8]) {
         let _ = self.writer.send(encode(channel, kind, payload));
     }
@@ -618,7 +620,7 @@ impl Core {
         let (tx, rx) = mpsc::channel();
         {
             let mut routes = self.routes.lock().unwrap();
-            if routes.closed { bail!("{method}: lost the core"); }
+            if routes.closed { return Err(anyhow::Error::new(crate::logs::Known("lost the core")).context(method.to_owned())); }
             routes.replies.insert(id, tx);
         }
         let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
@@ -628,7 +630,7 @@ impl Core {
             Ok(Err(e)) => Err(anyhow::Error::new(RpcError(e)).context(method.to_owned())),
             Err(_) => {
                 self.routes.lock().unwrap().replies.remove(&id);
-                Err(anyhow!("{method}: no reply from core"))
+                Err(anyhow::Error::new(crate::logs::Known("no reply from core")).context(method.to_owned()))
             },
         }
     }

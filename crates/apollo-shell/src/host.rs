@@ -11,21 +11,15 @@
 
 use std::{
     cell::RefCell,
-    fmt::{self, Write as _},
     path::{Path, PathBuf},
     rc::Rc,
 };
 
+use crate::logs::{Kind, Report, SCRIPT};
 use crate::{AppAssets, Capabilities, ShellRoot, ShellRuntime};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, IntoElement, Render,
     TitlebarOptions, Window, WindowBounds, WindowOptions, px, size,
-};
-use tracing::{
-    Event, Level, Metadata, Subscriber,
-    field::{Field, Visit},
-    level_filters::LevelFilter,
-    span,
 };
 
 /// The entry file an application directory must contain. Duplicated from the
@@ -73,9 +67,13 @@ pub fn main_with_brand_and_components(
             return;
         }
         Ok(Invocation::Check(arguments)) => {
-            // A check reports diagnostics, not progress, so only warnings and
-            // errors reach the terminal.
-            install_log_sink(Level::WARN);
+            // A check reports diagnostics, not progress, so only what is wrong
+            // reaches the terminal.
+            crate::logs::listen(|report| {
+                if !matches!(report.kind, Kind::Printed | Kind::Debug) {
+                    print(report);
+                }
+            });
             check(arguments, components);
         }
         Ok(Invocation::Print(text)) => {
@@ -90,12 +88,16 @@ pub fn main_with_brand_and_components(
     };
 
     // Installed before anything else: the runtime reports script errors,
-    // unhandled promise rejections and illegal-phase calls through `tracing`,
-    // and until a subscriber exists every one of them is discarded silently.
-    install_log_sink(if arguments.is_development() {
-        Level::DEBUG
+    // unhandled promise rejections and illegal-phase calls to a listener, and
+    // until there is one every one of them is discarded silently.
+    crate::logs::listen(if arguments.is_development() {
+        print
     } else {
-        Level::INFO
+        |report| {
+            if report.kind != Kind::Debug {
+                print(report);
+            }
+        }
     });
 
     run(arguments, components, brand);
@@ -343,7 +345,7 @@ fn run(arguments: Arguments, components: crate::FrozenComponentRegistry, brand: 
                 // Before `ShellRuntime::new`: the policy is read when the
                 // context is created.
                 crate::set_development_mode(true);
-                tracing::debug!("development mode: eval and the built-in prototypes are open");
+                debug!("development mode: eval and the built-in prototypes are open");
             }
 
             // Read before the catalog is handed to the runtime, which takes it.
@@ -364,7 +366,7 @@ fn run(arguments: Arguments, components: crate::FrozenComponentRegistry, brand: 
             // closing a panel, closing a window, or refusing.
             crate::on_exit_request(|request, _, _| {
                 let code = request.code();
-                tracing::info!("the application asked to exit with {code}");
+                debug!("the application asked to exit with {code}");
                 std::process::exit(code);
             });
 
@@ -610,21 +612,18 @@ fn grant_local_access(root: &Path, manifest: Option<&crate::plugin::PluginManife
     let store = match crate::set_bundle_id(&id) {
         Ok(store) => store,
         Err(error) => {
-            tracing::warn!("storage is unavailable: {error}");
+            advice!("storage is unavailable"; error);
             return;
         }
     };
 
     if let Err(error) = std::fs::create_dir_all(&store) {
-        tracing::warn!(
-            "storage is unavailable: cannot create {}: {error}",
-            store.display()
-        );
+        error!("storage is unavailable"; format!("cannot create {}: {error}", store.display()));
         return;
     }
 
     crate::set_capabilities(local_capabilities(root, &store, manifest));
-    tracing::debug!("storage: {}", store.display());
+    debug!("where the storage is"; store.display());
 }
 
 /// The palette this command ships.
@@ -666,7 +665,7 @@ fn install_palette(cx: &mut App) {
         }
         // The file is compiled in, so a parse error is a build-time mistake
         // that reached a user; the neutral fallback keeps the window legible.
-        Err(error) => tracing::error!("shipped palette did not parse: {error}"),
+        Err(error) => failed!("shipped palette did not parse"; error),
     }
 }
 
@@ -756,8 +755,8 @@ fn watch_sources(
         // Detached on purpose: this watcher lasts as long as the window, and
         // the window is the whole application.
         Ok(Ok(watch)) => watch.forget(),
-        Ok(Err(error)) => tracing::error!("cannot watch for changes: {error}"),
-        Err(error) => tracing::error!("cannot watch for changes: {error}"),
+        Ok(Err(error)) => failed!("cannot watch for changes"; error),
+        Err(error) => failed!("cannot watch for changes"; error),
     }
 }
 
@@ -784,79 +783,19 @@ impl Render for LoadFailure {
 // Logging
 // ---------------------------------------------------------------------------
 
-/// Sends `tracing` events to stderr.
-///
-/// The crate depends on `tracing` but not on `tracing-subscriber`, so without
-/// this every `tracing::error!` the runtime emits — a throwing event handler, an
-/// unhandled promise rejection, an overlay opened from the wrong phase — is
-/// dropped on the floor and the author sees a view that simply stopped
-/// responding. One line per event on stderr is the whole requirement here;
-/// filtering, spans, and formatting are what `tracing-subscriber` is for, and
-/// the day this binary wants any of them it should take that dependency rather
-/// than grow the subscriber below.
-fn install_log_sink(max_level: Level) {
-    // An error means something already installed a subscriber, which is a
-    // better sink than this one by definition.
-    let _ = tracing::subscriber::set_global_default(StderrSubscriber { max_level });
-}
-
-struct StderrSubscriber {
-    max_level: Level,
-}
-
-impl Subscriber for StderrSubscriber {
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        *metadata.level() <= self.max_level
-    }
-
-    /// Lets `tracing` skip the callsite entirely instead of asking on every
-    /// event, which is what keeps a disabled `debug!` in a render path free.
-    fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(LevelFilter::from_level(self.max_level))
-    }
-
-    /// Spans are not recorded, so every span shares one id. A subscriber that
-    /// prints events and nothing else has no use for span identity.
-    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
-        span::Id::from_u64(1)
-    }
-
-    fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
-
-    fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
-
-    fn event(&self, event: &Event<'_>) {
-        let mut fields = EventFields::default();
-        event.record(&mut fields);
-        eprintln!(
-            "{:<5} {}: {}",
-            event.metadata().level(),
-            event.metadata().target(),
-            fields.0
-        );
-    }
-
-    fn enter(&self, _: &span::Id) {}
-
-    fn exit(&self, _: &span::Id) {}
-}
-
-/// One event's fields, flattened to a line.
-#[derive(Default)]
-struct EventFields(String);
-
-impl Visit for EventFields {
-    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        if !self.0.is_empty() {
-            self.0.push(' ');
-        }
-        // The `message` field is the event's own text and is printed bare;
-        // everything else is structured data and keeps its name.
-        let _ = if field.name() == "message" {
-            write!(self.0, "{value:?}")
-        } else {
-            write!(self.0, "{}={value:?}", field.name())
-        };
+/// Prints a report to stderr: one line, what it quotes included. Without it a throwing event handler
+/// or an unhandled promise rejection is a view that simply stopped responding.
+fn print(report: &Report) {
+    let level = match report.kind {
+        Kind::Error | Kind::Failed => "ERROR",
+        Kind::Advice => "WARN",
+        Kind::Printed => "INFO",
+        Kind::Debug => "DEBUG",
+    };
+    match report.quote {
+        Some(quote) if report.from == SCRIPT => eprintln!("{level:<5} {SCRIPT}: {quote}"),
+        Some(quote) => eprintln!("{level:<5} {}: {}: {quote}", report.from, report.text),
+        None => eprintln!("{level:<5} {}: {}", report.from, report.text),
     }
 }
 

@@ -33,7 +33,7 @@ impl Closing {
         }) {
             Ok(pending) => pending,
             Err(error) => {
-                tracing::warn!("error in View.close: {error}");
+                failed!("error in View.close"; error);
                 false
             }
         }
@@ -71,7 +71,7 @@ impl ShellRuntime {
             })
         } else { Ok(None) };
         if let Err(error) = &promise {
-            tracing::warn!("error in View.close: {error}");
+            failed!("error in View.close"; error);
         }
         scheduler::drain_runtime_jobs(self, window, cx);
         Some(Closing { root: root.clone(), view, policy, application, promise: promise.ok().flatten() })

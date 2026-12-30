@@ -22,6 +22,7 @@ use crate::model::{self, Tab, Model};
 use crate::mods::{self, Found, Instance, Request};
 use crate::settings;
 use crate::layout_sync;
+use crate::logs;
 use crate::terminal::{TerminalEvent, TerminalView, scroll_target};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -236,13 +237,9 @@ pub(crate) fn aside(path: &std::path::Path, tag: &str) -> PathBuf {
 /// Writes through a temporary file and a rename, so a reader never sees half
 /// a file. Says whether it worked.
 fn write_atomic(path: &std::path::Path, text: &str) -> bool {
-    match crate::persist::write_atomic(path, text) {
-        Ok(()) => true,
-        Err(error) => {
-            tracing::warn!("cannot write {}: {error}", path.display());
-            false
-        }
-    }
+    let result = crate::persist::write_atomic(path, text);
+    logs::written(path, &result);
+    result.is_ok()
 }
 
 /// The mods a layout file names that aren't in mods/ (frame mods are always there).
@@ -280,9 +277,24 @@ fn missing_mods(name: &str) -> Vec<String> {
     used
 }
 
+/// A layout asks for a mod that isn't in mods/. Once: it is asked for with every popup.
+fn not_there(name: &str, instead: &str) {
+    if logs::began(&format!("mod {name}: gone")) { logs::info!("there is no mod {name:?}: {instead:?} is used"); }
+}
+
+/// Whether a mod could be loaded. Another copy that loads doesn't end what went wrong while it ran.
+fn note_load(name: &str, well: bool) {
+    let what = format!("mod {name}: load");
+    if !well {
+        logs::failing(&what, logs::Level::Info, format_args!("mod {name:?} could not be loaded: `apollo-app check` says why"));
+    } else if logs::ended(&what) {
+        logs::info!("mod {name:?} is loaded again");
+    }
+}
+
 fn install_layouts() {
     if let Err(e) = mods::sync_layouts(&mods::app_dir(), LAYOUTS) {
-        tracing::warn!("cannot install layouts: {e}");
+        logs::error!("cannot write the layouts that come with the app: {}", logs::why(&e));
     }
     settings::remove_retired(&mods::app_dir());
 }
@@ -671,7 +683,7 @@ impl AppWindow {
     }
 
     fn with_file_events(core: Arc<Core>, requests: async_channel::Receiver<Request>, file_events: Option<crate::files::FileEvents>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let runtime = ShellRuntime::new(cx).map_err(|e| tracing::error!("script runtime failed, mods are off: {e:#}")).ok();
+        let runtime = ShellRuntime::new(cx).map_err(|_| logs::error!("mods are off: their runtime does not start")).ok();
         if let (Some(runtime), Some(events)) = (&runtime, &file_events) {
             runtime.set_source_revision_provider(events.revision_provider());
         }
@@ -987,7 +999,7 @@ impl AppWindow {
             loop {
                 let Ok(core) = this.update(cx, |this, _| this.core.clone()) else { break };
                 core.closed().await;
-                tracing::warn!("lost the core; reconnecting");
+                logs::info!("lost apollo-core, connecting again");
                 let mut failures = 0u32;
                 let notice = mods::new_overlay_id();
                 let mut mismatch = None;
@@ -1001,10 +1013,13 @@ impl AppWindow {
                         }).is_err() { return; }
                     }
                     cx.background_executor().timer(delay).await;
-                    if let Ok(core) = cx.background_executor().spawn(async { Core::connect() }).await {
+                    let connected = cx.background_executor().spawn(async { Core::connect() }).await;
+                    if let Err(e) = &connected { logs::debug!("cannot connect to apollo-core: {}", logs::why(e.as_ref())); }
+                    if let Ok(core) = connected {
                         let Err(why) = crate::apc::check(&core.hello) else { break core };
                         // Another core took its place, and can't serve this app: say so once, and wait for one that can.
                         if mismatch.as_ref() != Some(&why) {
+                            logs::error!("the apollo-core that runs now cannot serve this app");
                             let (title, body, foot) = crate::setup::mismatch(&why);
                             let told = json!({"kind":"toast", "notification":{"title":title, "body":format!("{body} {foot}"), "level":"error"}});
                             if this.update_in(cx, |this, window, cx| {
@@ -1055,6 +1070,7 @@ impl AppWindow {
 
     /// Tells the updater which core this is and who owns it (off the UI thread).
     fn note_core(core: &Arc<Core>) {
+        logs::info!("connected to apollo-core {}", logs::word(core.hello["version"].as_str().unwrap_or_default().trim_start_matches("apollo-core ")));
         let core = core.clone();
         std::thread::spawn(move || {
             if let Ok(s) = core.call("server.status", json!({})) {
@@ -1065,7 +1081,6 @@ impl AppWindow {
     }
 
     fn reconnected(&mut self, core: Arc<Core>, cx: &mut Context<Self>) {
-        tracing::info!("reconnected to the core");
         self.core_generation += 1;
         self.documents_watching = false;
         for (machine, slot) in &mut self.documents {
@@ -1085,8 +1100,14 @@ impl AppWindow {
     }
 
     fn report(&self, what: &str, message: &str) {
-        tracing::warn!("{what}.json not applied: {message}");
+        logs::failing(&format!("{what}.json"), logs::Level::Error, format_args!("{what}.json is wrong and does not count: {what}.error says why"));
         let _ = std::fs::write(file(&format!("{what}.error")), format!("{what}.json was not applied: {message}\n"));
+    }
+
+    /// The file is right again, or always was.
+    fn applied(&self, what: &str) {
+        let _ = std::fs::remove_file(file(&format!("{what}.error")));
+        if logs::ended(&format!("{what}.json")) { logs::info!("{what}.json counts again"); }
     }
 
     // ---- config files ------------------------------------------------------
@@ -1097,13 +1118,12 @@ impl AppWindow {
         let broken = settings::load_person().is_err();
         change(&mut self.person);
         if !broken {
-            match settings::write_person(&self.person) {
-                Ok(()) => {
-                    self.watched.settings = None;
-                    self.reload_config(window, cx);
-                    return;
-                }
-                Err(e) => tracing::warn!("cannot write settings.json: {e}"),
+            let result = settings::write_person(&self.person);
+            logs::written(&settings::path(), &result);
+            if result.is_ok() {
+                self.watched.settings = None;
+                self.reload_config(window, cx);
+                return;
             }
         }
         self.apply_look(window, cx);
@@ -1182,9 +1202,10 @@ impl AppWindow {
             }
             match loaded {
                 Ok(p) => {
+                    logs::set_level(p.log);
                     self.option_projection_dirty = true;
                     self.person = p;
-                    let _ = std::fs::remove_file(file("settings.error"));
+                    self.applied("settings");
                 }
                 Err(e) => self.report("settings", &e),
             }
@@ -1195,7 +1216,7 @@ impl AppWindow {
             match crate::keys::load(cx) {
                 Ok(bindings) => {
                     crate::keys::install(bindings, cx);
-                    let _ = std::fs::remove_file(file("keys.error"));
+                    self.applied("keys");
                 }
                 Err(e) => {
                     self.report("keys", &e);
@@ -1211,7 +1232,7 @@ impl AppWindow {
         if programs_changed {
             match crate::programs::load() {
                 Ok(()) => {
-                    let _ = std::fs::remove_file(file("programs.error"));
+                    self.applied("programs");
                 }
                 Err(e) => self.report("programs", &e),
             }
@@ -1328,18 +1349,20 @@ impl AppWindow {
     fn report_skipped_layout_options(&self, layout: &Node) {
         let path = file("layout.error");
         let skipped: Vec<_> = layout.skipped_options().collect();
+        let name = &self.layout_name;
         if skipped.is_empty() {
             let _ = std::fs::remove_file(path);
+            if logs::ended(&format!("layouts/{name}.json")) { logs::info!("layouts/{name}.json counts again"); }
         } else {
-            let message = format!("layouts/{}.json: {}\n", self.layout_name, skipped.join("; "));
-            tracing::warn!("{}", message.trim_end());
+            let message = format!("layouts/{name}.json: {}\n", skipped.join("; "));
+            logs::failing(&format!("layouts/{name}.json"), logs::Level::Info, format_args!("some options in layouts/{name}.json do not count: layout.error says why"));
             let _ = std::fs::write(path, message);
         }
     }
 
     fn report_layout(&self, message: &str) {
         let name = &self.layout_name;
-        tracing::warn!("layouts/{name}.json not applied: {message}");
+        logs::failing(&format!("layouts/{name}.json"), logs::Level::Error, format_args!("layouts/{name}.json is wrong and does not count: layout.error says why"));
         let _ = std::fs::write(file("layout.error"), format!("layouts/{name}.json was not applied: {message}\n"));
     }
 
@@ -1348,10 +1371,7 @@ impl AppWindow {
         let names = layout_names();
         let next = match name {
             Some(n) if mods::valid_name(n) && layout_path(n).exists() => n.to_owned(),
-            Some(n) => {
-                tracing::warn!("no layout {n:?} in layouts/");
-                return;
-            }
+            Some(_) => return,
             None => {
                 let i = names.iter().position(|n| *n == self.layout_name).map_or(0, |i| i + 1);
                 match names.get(i % names.len().max(1)) {
@@ -1467,7 +1487,7 @@ impl AppWindow {
             // wins; the watcher loads it next.
             let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
             if !self.written_layout.is_empty() && on_disk != self.written_layout {
-                tracing::info!("layouts/{}.json changed meanwhile: not overwritten", self.layout_name);
+                logs::debug!("layouts/{}.json changed meanwhile: it is not written over", self.layout_name);
             } else {
                 let layout = layout_sync::text_of(&edited);
                 if write_atomic(&path, &layout) {
@@ -2038,7 +2058,7 @@ impl AppWindow {
             cx.spawn(async move |this, cx| {
                 let params = json!({ "terminal": addr, "labels": { "apollo.seen": turn.to_string() } });
                 let Err(e) = cx.background_executor().spawn(async move { core.call("terminal.label", params) }).await else { return };
-                tracing::warn!("seen label for {addr}: {e:#}");
+                logs::debug!("cannot say that {} was seen: {}", logs::terminal(&addr), logs::why(e.as_ref()));
                 let _ = this.update(cx, |this, _| {
                     if this.written_seen.get(&addr) == Some(&turn) {
                         this.written_seen.remove(&addr);
@@ -2196,13 +2216,14 @@ impl AppWindow {
         self.mod_stamps.borrow_mut().entry(copy.inst.name.clone()).or_insert_with(|| crate::files::mod_stamp(&folder.dir));
         match runtime.try_load(&folder.dir, window, cx) {
             Ok(root) => {
+                note_load(&copy.inst.name, true);
                 if self.file_events.is_none() {
-                    copy._watch = runtime.watch(&root, window, cx).map_err(|e| tracing::warn!("{}: no hot reload: {e:#}", copy.inst.name)).ok();
+                    copy._watch = runtime.watch(&root, window, cx).map_err(|_| logs::debug!("mod {:?} does not load again when its files change", copy.inst.name)).ok();
                 }
                 copy.root = Some(root);
             }
             Err(e) => {
-                tracing::warn!("mod {} failed to load: {e:#}", copy.inst.name);
+                note_load(&copy.inst.name, false);
                 copy.error = Some(format!("{e:#}"));
                 if !self.restarting_mods && (out_of_memory(&e) || runtime.memory_share() >= RESTART_MODS_AT) {
                     // Finish mounting before retrying all copies. Other failures on
@@ -2410,7 +2431,7 @@ impl AppWindow {
             cx.spawn(async move |this, cx| {
                 let params = json!({ "terminal": addr, "labels": labels });
                 let Err(e) = cx.background_executor().spawn(async move { core.call("terminal.label", params) }).await else { return };
-                tracing::warn!("where label for {addr}: {e:#}");
+                logs::debug!("cannot say where {} is: {}", logs::terminal(&addr), logs::why(e.as_ref()));
                 let _ = this.update(cx, |this, _| {
                     if this.written_where.get(&addr) == Some(&labels) {
                         this.written_where.remove(&addr);
@@ -2470,7 +2491,10 @@ impl AppWindow {
         while let Some(address) = self.pending_terminals.keys().next().cloned() {
             let pending = self.pending_terminals.remove(&address).unwrap();
             let timeout = Duration::from_secs(if address.contains('/') { 2 } else { 10 });
-            let result = pending.reply.recv_timeout(timeout).unwrap_or_else(|e| Err(format!("terminal change did not finish before quit: {e}")));
+            let result = pending.reply.recv_timeout(timeout).unwrap_or_else(|e| {
+                logs::error!("{} may not have its new place: no answer before the end ({e})", logs::terminal(&address));
+                Err(format!("terminal change did not finish before quit: {e}"))
+            });
             self.apply_terminal_change(address, pending.change, result, window, cx);
         }
         let machines = self.documents.keys().cloned().collect::<Vec<_>>();
@@ -2482,7 +2506,7 @@ impl AppWindow {
                 match pending.recv_timeout(timeout) {
                     Ok(result) => { self.documents_updated(None, vec![(machine.clone(), result)], window, cx); }
                     Err(e) => {
-                        tracing::error!("layout on {machine:?} could not finish saving before quit: {e}");
+                        logs::error!("the layout of {} may not be saved: no answer before the end ({e})", logs::machine(&machine));
                         continue;
                     }
                 }
@@ -2491,7 +2515,7 @@ impl AppWindow {
             let doc = slot.projection(&self.model, &machine);
             if slot.document.as_ref() == Some(&doc) { continue; }
             if !slot.available {
-                tracing::error!("layout on {machine:?} could not save before quit: {}", slot.error.as_deref().unwrap_or("machine unavailable"));
+                logs::error!("the layout of {} is not saved: it could not be reached before the end", logs::machine(&machine));
                 continue;
             }
             let work = crate::mirror_sync::Work { machine: machine.clone(), version: slot.version, write: Some(doc) };
@@ -2557,7 +2581,7 @@ impl AppWindow {
                     slot.blocked = blocked;
                     if slot.connected || slot.error.is_none() { slot.error = Some(error.clone()); }
                     if notify {
-                        tracing::warn!("layout on {machine:?} unavailable: {error}");
+                        logs::error!("the layout of {} cannot be used or saved", logs::machine(&machine));
                         slot.notified_error = Some(error.clone());
                         self.layout_notice("Layout unavailable", &format!("{}: {error}", if machine.is_empty() { "This machine" } else { &machine }), window, cx);
                     }
@@ -2583,6 +2607,7 @@ impl AppWindow {
             // Temporary machines are agents' short-lived sandboxes: the app leaves them out.
             let kept = || machines["machines"].as_array().into_iter().flatten().filter(|m| m["temporary"] != true);
             let off = machines::disconnected(kept());
+            machines::tell(kept());
             let states = kept().filter(|m| m["state"] != "disconnected").filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
             let names = kept().filter_map(|m| Some((m["id"].as_str()?.to_owned(), m["name"].as_str()?.to_owned()))).collect::<HashMap<_, _>>();
             // Only the last listing counts: a name can go to another machine in between.
@@ -2713,7 +2738,7 @@ impl AppWindow {
                     },
                     Ok(true) => {}
                     Err((name, error)) => {
-                        tracing::warn!(mod_name = %name, "link.js: {error}");
+                        logs::failing(&format!("mod {name}: link"), logs::Level::Info, format_args!("mod {name:?} failed: its link.js"));
                         this.error_notice(&format!("Link handler {name} failed"), &error, window, cx);
                         this.link_errors.insert(name, error);
                     }
@@ -2758,6 +2783,7 @@ impl AppWindow {
             }
             obj.remove(crate::apc::AGENT_SINCE);
         }
+        logs::know(&live);
         self.live = live;
         self.closing_terminals.retain(|addr, completed| !*completed || self.live.contains_key(addr));
         // A new sub-agent changes only this list; mods that show teams need to redraw.
@@ -3115,7 +3141,7 @@ impl AppWindow {
             return;
         }
         let core = self.core.clone();
-        let address = address.to_owned();
+        let (address, which) = (address.to_owned(), logs::terminal(address));
         cx.spawn_in(window, async move |this, cx| {
             let failure = cx.background_executor().spawn(async move {
                 let record = core.call("terminal.get", json!({"terminal": address})).ok()?;
@@ -3124,6 +3150,7 @@ impl AppWindow {
                 launch_failure(&record, output["text"].as_str().unwrap_or_default())
             }).await;
             if let Some(body) = failure {
+                logs::error!("a program ended as soon as it was started, in {which}");
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.open_overlay(mods::new_overlay_id(), json!({"kind":"toast", "notification":{"title":"Terminal failed to start", "body":body, "level":"error"}}), window, cx);
                 });
@@ -3206,7 +3233,10 @@ impl AppWindow {
                     }
                     result => result,
                 }
-            }).map_err(|e| format!("cannot start a terminal: {e:#}"));
+            }).map_err(|e| {
+                logs::error!("cannot start a terminal on {}: {}", logs::machine(on.unwrap_or_default()), logs::why(e.as_ref()));
+                format!("cannot start a terminal: {e:#}")
+            });
             (launch, result)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -3223,11 +3253,13 @@ impl AppWindow {
                     };
                     match committed {
                         Ok(value) => {
+                            logs::debug!("{name} started {address}");
                             this.sync_with_launch(Some(fresh), window, cx);
                             this.flush_documents(false, window, cx);
                             Ok(value)
                         }
                         Err(error) => {
+                            logs::error!("{name} has no place for its terminal {address} any more");
                             if this.model.pane_of(&address).is_none() {
                                 this.kill(vec![address], cx);
                             }
@@ -3236,7 +3268,6 @@ impl AppWindow {
                     }
                 });
                 if let Err(error) = &result {
-                    tracing::warn!("{name} failed: {error}");
                     if reply.is_none() && !this.draining {
                         this.command_error(&name, error, window, cx);
                     }
@@ -3565,7 +3596,10 @@ impl AppWindow {
                 core.call("terminal.label", json!({"terminal":addr,"labels":labels}))?;
                 core.call("terminal.keep", params)?;
                 anyhow::Ok(())
-            })().map_err(|e| format!("{e:#}"));
+            })().map_err(|e| {
+                logs::error!("cannot give {} its new place: {}", logs::terminal(&addr), logs::why(e.as_ref()));
+                format!("{e:#}")
+            });
             let _ = tx.send(result);
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -3582,7 +3616,6 @@ impl AppWindow {
     fn apply_terminal_change(&mut self, address: String, change: TerminalChange, result: Result<(), String>, window: &mut Window, cx: &mut Context<Self>) {
         self.changing_terminals.remove(&address);
         if let Err(error) = result {
-            tracing::error!("terminal change for {address} failed: {error}");
             if !self.draining { self.layout_notice("Could not change terminal pane", &error, window, cx); }
             return;
         }
@@ -3590,8 +3623,8 @@ impl AppWindow {
             TerminalChange::Keep { space, tab, pane, name, target, axis } => {
                 if !self.live.contains_key(&address) { return; }
                 if self.model.space(&space).is_none() {
-                    if let Err(error) = self.park_terminal(&address, window, cx) {
-                        tracing::error!("cannot undo pane placement into closed space: {error}");
+                    if self.park_terminal(&address, window, cx).is_err() {
+                        logs::error!("{} is left without a place: its space was closed", logs::terminal(&address));
                     }
                     return;
                 }
@@ -3639,6 +3672,11 @@ impl AppWindow {
                 let result = cx.background_executor().spawn(async move {
                     core.call("terminal.kill", json!({ "terminal": addr }))
                 }).await;
+                match &result {
+                    Ok(_) => logs::debug!("ended {}", logs::terminal(&address)),
+                    Err(e) if matches!(crate::apc::error_kind(e), Some("not_found" | "finished")) => {}
+                    Err(e) => logs::error!("cannot end {}: {}", logs::terminal(&address), logs::why(e.as_ref())),
+                }
                 let _ = this.update(cx, |this, _| {
                     if result.is_ok() && this.live.contains_key(&address) {
                         // The live snapshot may still predate the kill's reply.
@@ -3693,9 +3731,6 @@ impl AppWindow {
     }
 
     fn answer(&mut self, r: Result<Value, String>) {
-        if let Err(e) = &r {
-            tracing::warn!("{e}");
-        }
         self.reply = Some(r.unwrap_or_else(|e| json!({ "error": e })));
     }
 
@@ -3750,7 +3785,6 @@ impl AppWindow {
             {
                 return json!({ "ok": true });
             }
-            tracing::warn!("unknown command {name:?}");
             return json!({ "error": format!("unknown command {name:?}: see `apollo-app commands`; a mod's are <mod>.<command> and need the mod loaded") });
         };
         if let Err(error) = crate::commands::validate_args(command, &args) {
@@ -4163,7 +4197,7 @@ impl AppWindow {
                 cx.background_executor()
                     .spawn(async move {
                         if let Err(e) = core.call("terminal.label", params) {
-                            tracing::warn!("right-click label: {e:#}");
+                            logs::error!("cannot save where a right-click in {} goes: {}", logs::terminal(&t), logs::why(e.as_ref()));
                         }
                     })
                     .detach();
@@ -4180,7 +4214,7 @@ impl AppWindow {
                 cx.background_executor()
                     .spawn(async move {
                         if let Err(e) = core.call("terminal.label", params) {
-                            tracing::warn!("pin label: {e:#}");
+                            logs::error!("cannot pin or unpin {}: {}", logs::terminal(&t), logs::why(e.as_ref()));
                         }
                     })
                     .detach();
@@ -4333,7 +4367,7 @@ impl AppWindow {
                 }
                 self.switch_layout(Some(&to), window, cx);
                 if let Some(warning) = warning && warning.has_choices.unwrap_or(had_choices) {
-                    tracing::warn!("cannot copy layout options from {name} to {to}: {}", warning.error);
+                    logs::error!("layouts/{to}.json starts with default options: {}", logs::why(&warning.error));
                     self.layout_notice("Layout options weren’t copied", "The duplicate starts with default options because settings.json could not be used.", window, cx);
                 }
                 return;
@@ -4563,15 +4597,13 @@ impl AppWindow {
                 if !crate::update::relaunch() {
                     return self.fail(format!("cannot restart {}; close and reopen it to switch", crate::brand::NAME));
                 }
+                logs::info!("starts again, as asked");
                 cx.quit();
             }
             "window.close" | "window.minimize" | "window.maximize" => return self.window_command(name, window, cx),
             // Hiding apps is macOS's (bound natively there).
             "app.hide" | "app.hide_others" | "app.show_all" => return,
-            other => {
-                tracing::warn!("command {other:?} is listed but not handled");
-                return;
-            }
+            _ => return self.fail("this command does nothing"),
         }
         self.sync(window, cx);
         // Selecting a particular tab or pane wins over a project window.
@@ -4737,7 +4769,7 @@ impl AppWindow {
         let name = if self.view_mod(requested).is_some() {
             requested
         } else {
-            tracing::warn!(mod_name = requested, "terminal menu mod not found; using menu");
+            not_there(requested, "menu");
             "menu"
         };
         let defaults = self.view_mod(name).map(|f| self.overlay_defaults(name, f)).unwrap_or_else(|| json!({}));
@@ -4751,7 +4783,7 @@ impl AppWindow {
         if self.view_mod(requested).is_some() {
             requested
         } else {
-            tracing::warn!(mod_name = requested, "toast mod not found; using toast");
+            not_there(requested, "toast");
             "toast"
         }
     }
@@ -4810,7 +4842,7 @@ impl AppWindow {
         let layout = spec.get("layout").filter(|_| kind != OverlayKind::Toast).and_then(|l| match serde_json::from_value::<Node>(l.clone()) {
             Ok(n) => Some(overlay_layout(n, &id)),
             Err(e) => {
-                tracing::warn!("overlay layout: {e}");
+                logs::debug!("a popup has a layout that is {}", logs::why(&e));
                 None
             }
         });
@@ -4988,7 +5020,7 @@ impl AppWindow {
             }
         }
         let _ = std::fs::remove_file(state_path(&self.layout_name));
-        tracing::warn!("escape hatch: {layout} and keys.json set aside as *.reset-<time>");
+        logs::info!("the default screen is back: {layout} and keys.json are kept as *.reset-<time>");
         self.watched.keys = None;
         install_layouts();
         self.drop_layout_copies(window, cx);
@@ -5261,9 +5293,9 @@ impl AppWindow {
                 exhausted.insert(copy.inst.name.clone());
             }
             let error = error.map(|e| format!("{e:#}"));
-            if let Some(e) = &error {
-                tracing::warn!("mod reload failed: {e}");
-            }
+            note_load(&copy.inst.name, error.is_none());
+            // Edited, it may do what failed before.
+            if error.is_none() { logs::ended(&format!("mod {}", copy.inst.name)); }
             copy.error = error;
         }
         if !exhausted.is_empty() {
@@ -5291,12 +5323,12 @@ impl AppWindow {
     fn restart_mods(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let fresh = match ShellRuntime::replace_default(cx) {
             Ok(fresh) => fresh,
-            Err(e) => {
-                tracing::error!("could not start a new script runtime: {e:#}");
+            Err(_) => {
+                logs::error!("mods are off: their runtime does not start again");
                 return false;
             }
         };
-        tracing::warn!("mod memory was nearly used up; restarting this window's mods");
+        logs::info!("the memory of mods was nearly used up: they are started again");
         if let Some(events) = &self.file_events {
             fresh.set_source_revision_provider(events.revision_provider());
         }

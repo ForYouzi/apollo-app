@@ -41,13 +41,13 @@ fn socket() -> PathBuf {
 pub fn listen(tx: async_channel::Sender<Request>) {
     let path = socket();
     if UnixStream::connect(&path).is_ok() {
-        tracing::warn!("another {} is serving {}; `apollo-app do` goes there", crate::brand::NAME, path.display());
+        crate::logs::info!("another window answers `apollo-app do` at {}", path.display());
         return;
     }
     let _ = std::fs::remove_file(&path);
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
-        Err(e) => return tracing::warn!("cannot serve {}: {e}", path.display()),
+        Err(e) => return crate::logs::error!("`apollo-app do` has no answer: cannot listen at {}: {}", path.display(), crate::logs::why(&e)),
     };
     let _ = std::thread::Builder::new().name("apollo-app-control".into()).spawn(move || {
         for stream in listener.incoming().flatten() {

@@ -230,11 +230,7 @@ thread_local! {
 fn report_missing(requested: &str, resolved: &std::path::Path) {
     let first_time = REPORTED.with(|reported| reported.borrow_mut().insert(requested.to_owned()));
     if first_time {
-        tracing::warn!(
-            "asset `{requested}` was not found at {}; asset paths resolve against the \
-             application directory, not against the file that asked for them",
-            resolved.display()
-        );
+        advice!("an asset was not found: its path counts from the application directory, not from the file that asked for it"; format!("`{requested}` at {}", resolved.display()));
     }
 }
 

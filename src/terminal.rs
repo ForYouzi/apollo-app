@@ -846,7 +846,7 @@ impl TerminalView {
                     Stream::Snapshot(_) => {
                         let Some(whole) = whole else { continue };
                         if !g.restore(&whole, self.search_open.then_some(self.search_query.as_str())) {
-                            tracing::warn!("cannot read the snapshot of {}", self.address);
+                            crate::logs::debug!("cannot read the snapshot of {}: it is painted from its output", crate::logs::terminal(&self.address));
                             self.no_snapshots = true;
                             if let Some(ch) = g.channel.take() { g.core.detach(ch); }
                             self.lost = true;
@@ -1077,7 +1077,7 @@ impl TerminalView {
                 }).await;
                 let _ = this.update(cx, |this, _| match paths {
                     Ok(paths) => this.paste_paths(paths),
-                    Err(e) => tracing::warn!("cannot paste dropped paths: {e}"),
+                    Err(_) => crate::logs::error!("cannot paste the paths of dropped files into {}: WSL does not know them", crate::logs::terminal(&this.address)),
                 });
             }).detach();
             return;
@@ -1125,7 +1125,6 @@ impl TerminalView {
                         let path = match crate::wsl::linux_path_if_active(p) {
                             Ok(path) => path,
                             Err(e) => {
-                                tracing::warn!("cannot send dropped path: {e}");
                                 refused.push((name(), e));
                                 continue;
                             }
@@ -1145,12 +1144,14 @@ impl TerminalView {
             // A closed pane is gone here: its paths go nowhere.
             let _ = this.update(cx, |this, cx| {
                 done.set(true);
+                let sent = there.len();
                 this.sending.retain(|(s, _)| *s != send);
                 cx.notify();
                 if !there.is_empty() {
                     this.paste_paths(there);
                 }
                 if let Some((title, body)) = refusal_notice(&refused) {
+                    crate::logs::error!("{} of {} files did not get to {}", refused.len(), refused.len() + sent, crate::logs::terminal(&this.address));
                     cx.emit(TerminalEvent::Notice { title, body });
                 }
             });
