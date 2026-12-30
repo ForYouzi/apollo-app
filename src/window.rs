@@ -976,7 +976,6 @@ impl AppWindow {
                 let Ok(core) = this.update(cx, |this, _| this.core.clone()) else { break };
                 core.closed().await;
                 tracing::warn!("lost the core; reconnecting");
-                crate::telemetry::count("core_lost");
                 let mut failures = 0u32;
                 let notice = crate::wsl::active().map(|_| mods::new_overlay_id());
                 let fresh = loop {
@@ -1021,29 +1020,7 @@ impl AppWindow {
         } else {
             w.update_success = crate::update_notes::changed();
         }
-        crate::telemetry::window_open();
         w
-    }
-
-    /// What telemetry.rs counts: how much is open, never what's in it.
-    fn observe(&self) {
-        if !crate::telemetry::collecting() {
-            return;
-        }
-        let m = &self.model;
-        let agents: Vec<&model::Agent> = m.agents.iter().filter(|(a, _)| self.live.contains_key(*a) && m.status(a).is_some()).map(|(_, a)| a).collect();
-        crate::telemetry::observe(crate::telemetry::Observation {
-            foreground: self.window_active,
-            agents_working: agents.iter().filter(|a| a.word.as_deref() == Some("working")).count(),
-            agents: agents.iter().map(|a| a.app.clone()).collect(),
-            spaces: m.spaces.len(),
-            tabs: m.spaces.iter().map(|p| p.tabs.len()).sum(),
-            terminals: m.spaces.iter().flat_map(|p| &p.tabs).map(|c| model::addresses(&c.root).len()).sum(),
-            layout: self.layout_name.clone(),
-            mods: self.visible().1.into_iter().map(|(_, i)| i.name).collect(),
-            theme: settings::get().theme.clone(),
-            welcome: mods::shared("frame.welcomed").and_then(|v| v.as_str().map(str::to_owned)),
-        });
     }
 
     fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1177,7 +1154,6 @@ impl AppWindow {
         let settings_changed = s_time.is_none() || s_time != self.watched.settings;
         if settings_changed {
             let loaded = settings::load_person();
-            crate::telemetry::set_setting(settings::telemetry_setting(&loaded));
             if let Some(mode) = settings::updates_setting(&loaded) {
                 crate::update::set_mode(mode);
             }
@@ -3681,7 +3657,6 @@ impl AppWindow {
             return json!({ "error": "a terminal layout block is focused, not a pane; focus a pane or pass an explicit pane id" });
         }
         if name.starts_with("machine.") {
-            if person { crate::telemetry::command(command.name); }
             return self.machine_command(name, &args, person, reply, window, cx);
         }
         if person && name.ends_with(".rename") && args.get("name").is_none_or(Value::is_null) {
@@ -3692,7 +3667,6 @@ impl AppWindow {
             return json!({ "error": format!("{name} needs {arg}") });
         }
         if name == "agent.interrupt" {
-            if person { crate::telemetry::command(command.name); }
             return self.agent_interrupt(&args, reply, window, cx);
         }
         if name == "agent.rename" {
@@ -3702,7 +3676,6 @@ impl AppWindow {
             return self.run_command(name, args, person, reply, window, cx);
         }
         if person {
-            crate::telemetry::command(command.name);
             // A page has the terminals' place: that is what closes, not a terminal nobody sees.
             if closes_shown(name, &args) && !self.shows_tab() && self.shown_chrome().page().is_some() {
                 self.chrome_mut().uncover_tab();
@@ -4406,17 +4379,6 @@ impl AppWindow {
                 }
                 return;
             }
-            "app.feedback" => {
-                let from = Self::owned(a, "from").unwrap_or_else(|| "person".into());
-                if !matches!(from.as_str(), "person" | "agent") {
-                    return self.fail("from must be person or agent");
-                }
-                // A window, not a dialog: the app stays usable behind it (copy an error, paste it in).
-                let spec = json!({ "mod": "frame-feedback", "kind": "window", "key": "feedback", "width": 680,
-                    "props": { "message": Self::owned(a, "message").unwrap_or_default(), "from": from, "layout": self.layout_name } });
-                self.open_overlay(mods::new_overlay_id(), spec, window, cx);
-                return;
-            }
             "app.settings" => {
                 let section = Self::owned(a, "section");
                 if self.overlays.iter().any(|o| o.id == "settings") {
@@ -5082,7 +5044,6 @@ impl AppWindow {
         // was missed.
         self.polls += 1;
         if self.polls.is_multiple_of(25) {
-            self.observe();
             // The theme's own file: nothing else looks at it.
             self.apply_look(window, cx);
         }

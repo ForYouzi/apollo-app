@@ -258,7 +258,6 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("settings".into(), serde_json::to_value(crate::settings::Settings::default()).unwrap()),
         ("themes".into(), json!([{"name":"graphite", "colors": &*crate::settings::theme()}])),  ("fonts".into(), json!(["Monospace", "Sans"])),
         ("updates".into(), update),
-        ("telemetry".into(), json!({"enabled":true,"setting":true,"sends":true,"off_because":null,"endpoint":"https://invalid.example", "draft":{},"queued":[],"last_sent":null})),
         ("window".into(), json!({"platform":"linux","titlebar":"none","buttons":true,"maximized":false,"fullscreen":false,"active":true,"visible":true})),
         ("placement".into(), Value::Null),
         ("home".into(), json!("/fixture")), ("appHome".into(), json!("/fixture/app")),
@@ -287,11 +286,6 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     for (name, value) in values {
         module = module.function(name, move |_| Ok(to_host(&value)));
     }
-    module = module.function("feedbackPreview", |a| {
-        Ok(to_host(
-            &json!({"available":false,"body":{"message":a.string(0)?,"email":a.string(1)?}}),
-        ))
-    });
     let shared = calls.clone();
     module = module.function("shared", move |a| {
         Ok(shared.borrow().shared.get(a.string(0)?).map(to_host).unwrap_or(HostValue::Null))
@@ -326,10 +320,6 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
             })
         });
     }
-    for name in ["feedbackPasteImage", "feedbackClearImages", "feedbackAttachImages"] {
-        module = module.function(name, |_| Ok(HostValue::Null));
-    }
-    module = module.async_function("feedbackPickImages", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("knownAgents", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("highlightCode", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("pasteText", |_| Ok(async { Ok(HostValue::Null) }));
@@ -339,7 +329,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.async_function("nextCommand", |_| Ok(std::future::pending::<apollo_shell::HostResult>()));
     module = module.async_function("nextSystemNotificationClick", |_| Ok(std::future::pending::<apollo_shell::HostResult>()));
     module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<apollo_shell::HostResult>()));
-    for name in ["exec", "apc", "readTextFile", "writeTextFile", "sendFeedback"] {
+    for name in ["exec", "apc", "readTextFile", "writeTextFile"] {
         let calls = calls.clone();
         module = module.async_function(name, move |a| {
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
@@ -1872,24 +1862,6 @@ fn a_machine_that_needs_a_login_has_a_sign_in_button_everywhere(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn privacy_says_why_usage_data_is_off(cx: &mut TestAppContext) {
-    cx.update(apollo_shell::init);
-    let staged = Staged::new();
-    for (why, says) in [("APOLLO", "Off: Apollo collects no usage data."), ("DO_NOT_TRACK", "Off for now: DO_NOT_TRACK is set where Apollo started.")] {
-        let mut p = props();
-        p["section"] = json!("privacy");
-        let mut values = fixture(true, p, updates("current", "current"));
-        values.insert("telemetry".into(), json!({"enabled":false,"setting":true,"sends":why != "APOLLO","off_because":why,"endpoint":"https://invalid.example","draft":null,"queued":[],"last_sent":null}));
-        let tree = describe_with_values(cx, &staged, "frame/settings", values, None).unwrap();
-        assert!(tree.contains(says), "{why}: {tree}");
-        if why == "APOLLO" {
-            assert!(!tree.contains("Off for now") && !tree.contains("built from source"), "{why}: {tree}");
-            assert!(tree.contains("Apollo never sends usage data."), "{why}: {tree}");
-        }
-    }
-}
-
-#[gpui::test]
 fn palette_lists_the_entries_mods_declare_in_their_mod_json(cx: &mut TestAppContext) {
     cx.update(apollo_shell::init);
     let staged = Staged::new();
@@ -1943,7 +1915,7 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
     cx.update(apollo_shell::init);
     let start = Instant::now();
     let staged = Staged::new();
-    for section in ["look", "alerts", "privacy", "updates"] {
+    for section in ["look", "alerts", "updates"] {
         let mut p = props();
         p["section"] = json!(section);
         describe(cx, &staged, "frame/settings", true, p, updates("current", "current"), None).unwrap();
@@ -2146,31 +2118,7 @@ fn local_state_and_overlay_initial_descriptions(cx: &mut TestAppContext) {
         )
         .unwrap();
         let expected = ["Apollo runs your terminals in the background", "Add your other machines", "Choose your panels", "Make it yours"][page - 1];
-        assert!(tree.contains(expected) && !tree.contains("Send feedback"), "welcome page {page}: {tree}");
-    }
-    for setup in ["", "this.sent = true;", "this.error = 'Fixture error';"] {
-        let tree = describe(
-            cx,
-            &staged,
-            "frame/feedback",
-            true,
-            props(),
-            updates("current", "current"),
-            Some(setup),
-        )
-        .unwrap();
-        assert!(tree.contains("Apollo does not send feedback.") && !tree.contains("feedback-send"), "{tree}");
-        if setup.is_empty() {
-            assert!(
-                tree.contains("Input #") && tree.contains("Textarea #") && tree.contains("A prefilled message"),
-                "{tree}"
-            );
-        } else {
-            assert!(
-                tree.contains(if setup.contains("sent") { "Sent. Thanks" } else { "Fixture error" }),
-                "{tree}"
-            );
-        }
+        assert!(tree.contains(expected), "welcome page {page}: {tree}");
     }
     for query in ["settings", "no-such-command"] {
         let tree = describe(

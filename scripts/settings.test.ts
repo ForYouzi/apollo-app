@@ -113,7 +113,7 @@ mock.module("gpui-base", () => ({
 mock.module("apollo", () => ({
   terminals: () => [], sendText: async () => null, machineLabel: (name: string) => name, machines: () => offMachines, agents: () => [],
   theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
-  telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
+  playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
   nextCommand: () => new Promise(() => {}),
@@ -363,12 +363,12 @@ test("a theme with the name of a layout can be picked", () => {
   }
 });
 
-test("Apollo Settings neither enables usage reporting nor offers to send feedback", () => {
+test("Settings has no page about usage data and offers no feedback", () => {
   record = true;
   try {
     const view = new Settings();
-    expect(control(view.navigation({}, false), "st-feedback")).toBeUndefined();
-    expect(control(view.privacy({}), "st-telemetry")?.click).toBeUndefined();
+    expect(control(view.navigation({}, false), "st-s-updates")).toBeDefined();
+    for (const gone of ["st-feedback", "st-s-privacy"]) expect(control(view.navigation({}, false), gone)).toBeUndefined();
     expect(view.layoutTitle("main")).toBe("Apollo");
     expect(view.layoutTitle("terminals")).toBe("Terminals");
   } finally {
@@ -667,7 +667,7 @@ test("Settings saves Windows as no distro", async () => {
   expect(JSON.parse(disk.raw!)).toEqual({ font: "Geist" });
 });
 
-test("Your herd keeps the paused cloud link and gates setup and invites by core state", () => {
+test("Your herd says when relay access is paused, and gates setup and invites by core state", () => {
   const view = new Settings();
   const t = { dim: "#aaa", working: "#aa0", border: "#333", background: "#111" };
   record = true;
@@ -675,7 +675,6 @@ test("Your herd keeps the paused cloud link and gates setup and invites by core 
     view.herd = { joined: true, admin: true, relay_state: "cut", sync_state: "connected" };
     let tree = view.herdStatus(t);
     expect(Array.from(renderedItems(tree))).toContain("Relay access paused");
-    expect(control(tree, "st-herd-cloud")?.click).toBeDefined();
     expect(control(view.machineHeaderAction(t), "st-herd-invite")?.click).toBeDefined();
 
     view.herd = { joined: true, admin: false, mode: "hosted", sync_state: "connected" };

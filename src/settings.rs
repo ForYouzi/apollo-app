@@ -466,9 +466,6 @@ pub struct Person {
     pub ui_text_small: f32,
     pub ui_text_normal: f32,
     pub ui_text_big: f32,
-    /// Anonymous usage data (telemetry.rs). On unless set to false.
-    #[serde(skip_serializing_if = "is_true")]
-    pub telemetry: bool,
     /// Allow terminal programs (including remote ones) to copy text locally.
     #[serde(skip_serializing_if = "is_true")]
     pub clipboard_write: bool,
@@ -574,7 +571,6 @@ impl Default for Person {
             ui_text_small: 1.0,
             ui_text_normal: 1.0,
             ui_text_big: 1.0,
-            telemetry: true,
             clipboard_write: true,
             copy_on_select: true,
             restore_agents: true,
@@ -901,15 +897,6 @@ fn parse_person(text: &str) -> Result<Person, String> {
     Ok(person)
 }
 
-/// The value of settings.json's own `telemetry`, read even when the file has
-/// another problem: an explicit `false` always counts.
-pub fn telemetry_setting(person: &Result<Person, String>) -> bool {
-    match person {
-        Ok(p) => p.telemetry,
-        Err(_) => raw_setting("telemetry").unwrap_or(true),
-    }
-}
-
 /// Honor an update choice even if another setting is invalid. Keep the current
 /// mode on reload if the update choice can't be read.
 pub fn updates_setting(person: &Result<Person, String>) -> Option<UpdateMode> {
@@ -930,12 +917,6 @@ fn read_updates_setting(path: &std::path::Path) -> Option<UpdateMode> {
         Some(value) => UpdateMode::deserialize(value).ok(),
         None => Some(UpdateMode::Auto),
     }
-}
-
-fn raw_setting<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
-    let text = std::fs::read_to_string(path()).ok()?;
-    let raw: serde_json::Value = serde_json::from_str(&text).ok()?;
-    T::deserialize(raw.get(key)?).ok()
 }
 
 pub fn write_person(person: &Person) -> std::io::Result<()> {
@@ -1308,11 +1289,11 @@ mod tests {
 
     #[test]
     fn zoom_writes_preserve_mod_preferences_and_clear_unset_app_fields() {
-        let raw = r#"{"zoom":1,"font":"custom","telemetry":false,"worktrees":{"directory":"~/Developer/worktrees","future":true},"another_mod":{"enabled":true}}"#;
+        let raw = r#"{"zoom":1,"font":"custom","clipboard_write":false,"worktrees":{"directory":"~/Developer/worktrees","future":true},"another_mod":{"enabled":true}}"#;
         let mut person: Person = serde_json::from_str(raw).unwrap();
         person.zoom = 1.5;
         person.font = None;
-        person.telemetry = true;
+        person.clipboard_write = true;
         let mut latest: serde_json::Value = serde_json::from_str(raw).unwrap();
         latest["layouts"] = serde_json::json!({"example":{"compact":false,"retired":["untouched"]}});
         let saved: serde_json::Value = serde_json::from_str(&person_text(&person, &latest.to_string()).unwrap()).unwrap();
@@ -1321,7 +1302,7 @@ mod tests {
         assert_eq!(saved["worktrees"], serde_json::json!({"directory":"~/Developer/worktrees","future":true}));
         assert_eq!(saved["another_mod"], serde_json::json!({"enabled":true}));
         assert!(saved.get("font").is_none());
-        assert!(saved.get("telemetry").is_none());
+        assert!(saved.get("clipboard_write").is_none());
         assert_eq!(serde_json::from_value::<Person>(saved).unwrap().zoom, 1.5);
         for broken in ["{", "null", "[]", r#"{"zoom":"big"}"#] {
             assert!(person_text(&person, broken).is_err());
@@ -1523,7 +1504,7 @@ mod tests {
     /// settings.json key.
     #[test]
     fn the_guide_explains_every_setting() {
-        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, restore_agents: false, hidden_agents: vec![String::new()], appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
+        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), clipboard_write: false, copy_on_select: false, restore_agents: false, hidden_agents: vec![String::new()], appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
         let keys: Vec<String> = serde_json::to_value(&all).unwrap().as_object().unwrap().keys().cloned().collect();
         let guide = include_str!("../defaults/AGENTS.md");
         let section = guide.split("## The person").nth(1).and_then(|s| s.split("\n## ").next()).unwrap_or_default();
