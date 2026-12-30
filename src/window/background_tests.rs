@@ -192,6 +192,7 @@ fn whose_background(cx: &mut gpui::TestAppContext) {
         }
         assert_eq!((&of("t10")["starter"], &of("t11")["starter"], &of("t11")["depth"]), (&json!(null), &json!("t10"), &json!(1)));
         assert_eq!(this.world()["background"].as_array().unwrap().iter().map(|t| t["terminal"].as_str().unwrap()).collect::<Vec<_>>(), ["devbox/t2", "t10", "t9"]);
+        crate::commands::schema::hold("ls", &this.world());
         assert_eq!(this.world()["background"][1]["started"][0]["terminal"], "t11");
         // Its agent ended, and left a shell there: that is still in its place, or nobody would find it.
         let shell = this.live.get_mut("t9").unwrap();
