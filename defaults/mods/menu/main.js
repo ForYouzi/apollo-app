@@ -197,6 +197,9 @@ function shortcut(name, args) {
   return formatShortcut(directKey(name, `${name}:${value}`), window()?.platform === "macos");
 }
 
+// What an entry runs, and with what.
+const keyOf = ([, command, args]) => JSON.stringify([command, args]);
+
 export default class Menu extends View {
   init(_props, cx) {
     this.at = 0;
@@ -213,8 +216,21 @@ export default class Menu extends View {
       });
   }
 
-  choose(i, cx) {
-    const it = items(props(), this.git)[i];
+  // The list can change while it is open: the chosen entry stays chosen, and `at` is only the row it is
+  // in now. False once it is gone: then nothing is chosen, until the person moves.
+  follow(list) {
+    if (this.on && this.on.at === this.at) {
+      const i = list.findIndex(it => keyOf(it) === this.on.key);
+      this.at = this.on.at = i < 0 ? Math.max(0, Math.min(this.at, list.length - 1)) : i;
+      return i >= 0;
+    }
+    this.at = Math.max(0, Math.min(this.at, list.length - 1));
+    this.on = list[this.at] && { at: this.at, key: keyOf(list[this.at]) };
+    return Boolean(this.on);
+  }
+
+  choose(key) {
+    const it = items(props(), this.git).find(it => keyOf(it) === key);
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
@@ -223,7 +239,8 @@ export default class Menu extends View {
 
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git);
+    const list = items(props(), this.git), chosen = this.follow(list);
+    const move = by => { this.at = (this.at + by + list.length) % list.length; this.on = null; };
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
@@ -233,9 +250,9 @@ export default class Menu extends View {
       .bg(t.popover)
       .text_size("normal")
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % list.length;
-        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") this.choose(this.at, cx);
+        if (e.key === "down") move(1);
+        else if (e.key === "up") move(-1);
+        else if (e.key === "enter") this.choose(this.on?.key);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.notify();
@@ -245,7 +262,7 @@ export default class Menu extends View {
           v_flex()
             .when(i > 0 && (it[1].endsWith(".close") && !it[2]?.keep_agents || ["machine.remove", "terminal.kill"].includes(it[1]) || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
-            .id(`mi-${i}`)
+            .id(`mi-${keyOf(it)}`)
             .h(31)
             .px(8)
             .gap(9)
@@ -253,9 +270,9 @@ export default class Menu extends View {
             .items_center()
             .justify_between()
             .text_color(t.foreground)
-            .when(i === this.at, (el) => el.bg(t.selected))
+            .when(chosen && i === this.at, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => this.choose(i, cx))
+            .on_click(() => this.choose(keyOf(it)))
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))
             .child(div().text_size("small").text_color(t.dim).child(shortcut(it[1], it[2])))),

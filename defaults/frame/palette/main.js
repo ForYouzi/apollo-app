@@ -205,11 +205,19 @@ function projectEntries(projects) {
   });
 }
 
+// The terminal in front: over the tab, or in a pane or a block, also in the place of its own.
+function inFront() {
+  const here = focused(), child = here?.pane && agents().find((a) => a.focused && !a.pane);
+  return child?.address ?? here?.shown ?? here?.terminal ?? null;
+}
+// Without a terminal these are about the one in front.
+const OF_FRONT = new Set(["agent.rename", "agent.interrupt", "terminal.clear", "terminal.history"]);
+
 const COLORS = ["cyan", "yellow", "blue", "magenta", "green", "red"];
 
 // What the right-click menus do, for what is shown now and for each machine: the keyboard is enough.
-// `open` opens a dialog instead of running a command.
-function hereEntries() {
+// `open` opens a dialog instead of running a command. `terminal`: the one that was in front.
+function hereEntries(terminal) {
   const list = [];
   const add = (group, title, name, args, words = "", open, child = false) => list.push({ name, args, group, title, words, open, child });
   // The parts of this layout that can be hidden, and the pages beside the terminals.
@@ -249,7 +257,7 @@ function hereEntries() {
   const tabs = space?.tabs ?? [], tab = tabs.find((c) => c.active);
   if (tab && tabs.filter((c) => !c.settled).length > 1) for (const [side, by] of [["left", -1], ["right", 1]]) add("Tab", `Move tab ${side}`, "tab.move", { id: tab.id, by }, "order");
   for (const c of tabs) if (c.settled) add("Tab", `Bring back tab: ${c.name}`, "tab.unsettle", { id: c.id }, "settled away");
-  const here = focused(), terminal = here?.terminal, live = terminals(), own = live.find((k) => k.address === terminal);
+  const live = terminals(), own = live.find((k) => k.address === terminal);
   const everyone = agents(), agent = everyone.find((a) => a.address === terminal);
   // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
   const apart = (list, name) => (one) => list.some((other) => other !== one && name(other) === name(one)) ? `${name(one)} (${one.address})` : name(one);
@@ -263,7 +271,7 @@ function hereEntries() {
   const title = apart(everyone, agentName);
   for (const a of everyone) if (a !== agent) add("Agent", `Go to agent: ${title(a)}`, "agent.focus", { terminal: a.address }, `switch ${a.space_name ?? ""} ${a.program?.name ?? ""} ${a.status ?? ""}`);
   const parent = own?.parent && live.find((k) => k.address === own.parent);
-  if (parent) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  if (parent && panes().some((p) => p.terminal === terminal)) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
   else if (agent?.pane) add("Agent", "Keep agent in the background", "agent.background", { terminal }, "detach hide run on without a tab");
   if (tab && everyone.some((a) => a.tab === tab.id)) add("Tab", "Close tab, keep agents", "tab.close", { id: tab.id, keep_agents: true }, "background detach run on");
   const shown = new Set(panes().map((p) => p.terminal));
@@ -343,7 +351,7 @@ function agentName(a) {
 }
 
 // `start`: the agents this space's machine can start.
-function entries(mods = [], start = []) {
+function entries(mods = [], start = [], front = inFront()) {
   const known = new Map(commands().map((c) => [c.name, c]));
   const mac = win()?.platform === "macos";
   const list = NAMED.filter(([n]) => known.has(n))
@@ -365,7 +373,7 @@ function entries(mods = [], start = []) {
   for (const [section, about] of PAGES) if (mac || section !== "keyboard") list.push({ name: "app.settings", args: { section }, group: "App", title: `Settings: ${about}`, words: "preferences options" });
   const space = spaces().find((s) => s.active)?.id;
   for (const a of start) list.push({ name: "tab.new", args: { space, argv: a.run }, group: "Agent", title: `Start ${a.name}`, words: `new agent tab ${a.key}` });
-  list.push({ name: "app.settings", args: { section: "machines" }, group: "Machine", title: "Manage machines", words: "settings remote ssh" }, ...hereEntries());
+  list.push({ name: "app.settings", args: { section: "machines" }, group: "Machine", title: "Manage machines", words: "settings remote ssh" }, ...hereEntries(front));
   // Anything new in the app shows up too, until it gets a better name here.
   const named = new Set(NAMED.map(([n]) => n));
   for (const c of known.values()) {
@@ -477,12 +485,20 @@ function fuzzy(q, text) {
   return { score: score - text.length * 0.02, hits };
 }
 
+// What an entry runs. One that opens or hides a page does it in steps.
+const choiceOf = (e) => e.steps ? `${e.id} ${JSON.stringify(e.steps)}` : e.id;
+
 export default class Palette extends View {
   init(_props, cx) {
+    // It takes the keyboard, and what is in front can end while it is open.
+    this.front = inFront();
     this.query = "";
     this.input = InputState.new({ placeholder: "Type a command…" });
-    this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; cx.notify(); });
-    this.input.on("submit", () => this.go(this.rows()[this.at]?.e));
+    this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; this.on = null; cx.notify(); });
+    this.input.on("submit", () => {
+      const rows = this.rows();
+      if (this.follow(rows)) this.go(rows[this.at].e);
+    });
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
     this.at = 0;
@@ -494,15 +510,17 @@ export default class Palette extends View {
     // As the + menu starts them, from the list it keeps.
     const machine = spaces().find((s) => s.active)?.machine ?? null;
     const startable = (list) => { const hidden = settings().hidden_agents ?? []; this.start = (list ?? []).filter((a) => a.installed && !hidden.includes(a.key)); };
+    // What it still has to read goes into the list before the person has moved.
+    const read = (cx) => { if (!this.at) this.on = null; cx.notify(); };
     startable(shared("new-menu.agents")?.[machine ?? ""]);
     cx.spawn(async (cx) => {
-      try { startable(await knownAgents({ on: machine })); cx.notify(); } catch {}
+      try { startable(await knownAgents({ on: machine })); read(cx); } catch {}
     });
     cx.spawn(async (cx) => {
       const mods = await modPalettes(appHome());
       if (!mods.length) return;
       this.mods.push(...mods);
-      cx.notify();
+      read(cx);
     });
   }
 
@@ -510,8 +528,25 @@ export default class Palette extends View {
     closeOverlay(props().overlay);
   }
 
+  // The list can change while it is open: the chosen entry stays chosen, and `at` is only the row it is
+  // in now. False once it is gone: then nothing is chosen, until the person moves.
+  follow(list) {
+    if (this.on && this.on.at === this.at) {
+      const i = list.findIndex(it => choiceOf(it.e) === this.on.key);
+      this.at = this.on.at = i < 0 ? Math.max(0, Math.min(this.at, list.length - 1)) : i;
+      return i >= 0;
+    }
+    this.at = Math.max(0, Math.min(this.at, list.length - 1));
+    this.on = list[this.at] && { at: this.at, key: choiceOf(list[this.at].e) };
+    return Boolean(this.on);
+  }
+
+  choose(key) {
+    const row = this.rows().find((r) => choiceOf(r.e) === key);
+    if (row) this.go(row.e);
+  }
+
   go(e) {
-    if (!e) return;
     this.recent = [e.id, ...this.recent.filter((r) => r !== e.id)].slice(0, 20);
     localStorage.setItem("recent", JSON.stringify(this.recent));
     this.close();
@@ -523,13 +558,14 @@ export default class Palette extends View {
         command: { name: "mod.clone", args: {} },
       } });
     } else {
-      run(e.name, e.name === "layout.clone" && !e.args.name ? { name: shared("layout") ?? "main" } : e.args);
+      const args = OF_FRONT.has(e.name) && !e.args.terminal && this.front ? { ...e.args, terminal: this.front } : e.args;
+      run(e.name, e.name === "layout.clone" && !e.args.name ? { name: shared("layout") ?? "main" } : args);
     }
   }
 
   // The rows to show: grouped when empty, ranked while typing.
   rows() {
-    const all = entries(this.mods, this.start);
+    const all = entries(this.mods, this.start, this.front);
     const q = this.query.trim().toLowerCase().replace(/\s+/g, "");
     if (!q) {
       const recent = this.recent.map((id) => all.find((e) => e.id === id)).filter(Boolean).slice(0, 5);
@@ -571,7 +607,7 @@ export default class Palette extends View {
     const t = theme();
     const rows = this.rows();
     const bound = keys();
-    this.at = Math.min(this.at, Math.max(0, rows.length - 1));
+    const chosen = this.follow(rows);
     // One continuous strip: each row (and the group title before it) at a
     // fixed y. Scrolling moves the strip in pixels, only as far as it takes to
     // keep the selected row (and its group's title, if it opens one) in view.
@@ -585,7 +621,7 @@ export default class Palette extends View {
     const total = y;
     const fixed = total > LIST_H;
     this.maxScroll = Math.max(0, total - LIST_H);
-    const sel = tops[this.at];
+    const sel = chosen && tops[this.at];
     if (sel) {
       const from = sel.head ? sel.title : sel.row;
       if (from < this.scroll) this.scroll = from;
@@ -607,11 +643,11 @@ export default class Palette extends View {
       const { head, title, row } = tops[i];
       if (head && visible(title, row)) list.push(place(h_flex(), title, row).px(14).pb(4).items_end().text_size("small").font_semibold().text_color(t.dim).child(r.head));
       if (!visible(row, row + ROW_H)) return;
-      const on = i === this.at;
+      const on = chosen && i === this.at;
       const k = keyOf(r.e, bound);
       list.push(
         place(h_flex(), row, row + ROW_H)
-          .id(`pl-${i}`)
+          .id(`pl-${choiceOf(r.e)}`)
           .mx(6)
           .px(10)
           .gap(10)
@@ -621,7 +657,7 @@ export default class Palette extends View {
           .text_size("normal")
           .when(on, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
-          .on_click(() => this.go(r.e))
+          .on_click(() => this.choose(choiceOf(r.e)))
           .when(Boolean(r.e.child), (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).mr(-4).flex_none().text_color(t.dim)))
           .child(div().flex_1().min_w(0).child(this.title(t, r.e.title, r.hits, on)))
           .when(Boolean(this.query), (el) => el.child(div().text_size("small").text_color(t.dim).child(r.e.group)))
@@ -645,6 +681,7 @@ export default class Palette extends View {
         else if (k === "pagedown") this.at = Math.min(this.at + SHOWN, rows.length - 1);
         else if (k === "pageup") this.at = Math.max(this.at - SHOWN, 0);
         else return;
+        this.on = null;
         cx.stop_propagation();
         cx.notify();
       })
