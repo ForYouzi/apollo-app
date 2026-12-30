@@ -324,8 +324,8 @@ fn peek_message_waits(cx: &mut gpui::TestAppContext) {
     let front = Arc::new(AtomicU64::new(10));
     let now = front.clone();
     let core = crate::apc::with_test_rpc(move |request| Some(Ok(match request["method"].as_str().unwrap() {
-        "terminal.get" => json!({"address":"t3","state":"live","foreground":{"pid":now.load(SeqCst)}}),
         "terminal.send" => {
+            if request["params"]["if_front"] != now.load(SeqCst) { return Some(Err(json!({"message":"another program is in front","data":{"kind":"refused"}}))); }
             let text = request["params"]["text"].as_str().unwrap().to_owned();
             // It ends once it has this one, and its shell is in front.
             if text == "bye" { now.store(11, SeqCst); }
