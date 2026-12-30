@@ -1,15 +1,19 @@
-//! Latest-state CAS flushing, with one request per machine and no operation queue.
+//! Reads and writes the layout of each machine, in that machine's core: one request at a time.
+//! What programs that died left half done is finished here too (`repair`).
 use crate::{
     apc::{self, Core},
-    mirror::Document,
+    model::now_ms,
+    shared::Shared,
 };
-use serde_json::json;
-use std::{sync::mpsc, time::Duration};
+use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, label_changes};
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::{LazyLock, mpsc}, time::Duration};
 
 #[derive(Default)]
 pub struct Slot {
-    pub document: Option<Document>,
-    pub version: u64,
+    pub shared: Shared,
+    /// It was read once, so what the window shows of the machine is its own.
+    pub known: bool,
     pub available: bool,
     pub read_attempted: bool,
     pub connected: bool,
@@ -25,6 +29,12 @@ pub struct Slot {
     pub unlisted: bool,
     pub error: Option<String>,
     pub notified_error: Option<String>,
+    /// When it was last written, and whether somebody waits to write what a drag changed since.
+    pub wrote: Option<std::time::Instant>,
+    pub waits: bool,
+    /// A repair runs, and when the last one ended.
+    pub mending: bool,
+    pub mended: Option<std::time::Instant>,
     /// Its machine can't be reached: what to tell the person over its terminals.
     pub away: Option<String>,
 }
@@ -48,13 +58,6 @@ impl Slot {
         else { "unavailable" }
     }
 
-    /// The layout as this window has it now. What a newer build put beside the spaces stays.
-    pub fn projection(&self, model: &crate::model::Model, machine: &str) -> Document {
-        let mut document = Document::capture(model, (!machine.is_empty()).then_some(machine));
-        if let Some(read) = &self.document { document.rest = read.rest.clone(); }
-        document
-    }
-
     pub fn ready(&self) -> bool {
         self.connected && !self.unlisted && self.pending.is_none() && (!self.blocked || self.dirty)
     }
@@ -65,6 +68,7 @@ impl Slot {
             self.dirty = true;
             self.available = false;
             self.read_attempted = false;
+            self.mended = None;
             self.error = None;
         } else if !connected {
             self.available = false;
@@ -77,14 +81,15 @@ impl Slot {
 
 pub struct Work {
     pub machine: String,
-    pub version: u64,
-    pub write: Option<Document>,
+    /// With the version it was made from.
+    pub write: Option<(Layout, u64)>,
 }
 
 pub enum Outcome {
-    Read(Document, u64),
-    Written(Document, u64),
-    Conflict(Document, u64),
+    Read(Layout, u64),
+    Written(Layout, u64),
+    /// Somebody wrote since: this is there now.
+    Conflict(Layout, u64),
     Undecodable(String),
     Blocked(String),
     Unavailable(String),
@@ -102,32 +107,24 @@ fn rpc_error(error: anyhow::Error) -> Outcome {
     }
 }
 
-fn read(core: &Core, machine: &str, timeout: Duration) -> Result<(Document, u64), Outcome> {
-    let on = (!machine.is_empty()).then_some(machine);
-    let result = core.call_timeout("doc.get", json!({"name":"apollo-app", "on":on}), timeout).map_err(rpc_error)?;
-    let mut document: Document = if result["value"].is_null() {
-        Document::default()
-    } else {
-        serde_json::from_value(result["value"].clone()).map_err(|e| Outcome::Undecodable(format!("Cannot read this machine's layout: {e}")))?
-    };
-    document.number_panes();
+fn read(core: &Core, machine: &str, timeout: Duration) -> Result<(Layout, u64), Outcome> {
+    let result = core.call_timeout("doc.get", json!({"name":apollo_layout::DOCUMENT, "on":on(machine)}), timeout).map_err(rpc_error)?;
+    let layout = Layout::read(result["value"].clone()).map_err(|e| Outcome::Undecodable(format!("Cannot use this machine's layout: {e}")))?;
     let version = result["version"].as_u64().ok_or_else(|| Outcome::Undecodable("Layout document has no version".into()))?;
-    Ok((document, version))
+    Ok((layout, version))
 }
+
+fn on(machine: &str) -> Option<&str> { (!machine.is_empty()).then_some(machine) }
 
 pub fn round(core: &Core, work: Work) -> (String, Outcome) {
     round_timeout(core, work, Duration::from_secs(10))
 }
 
 pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Outcome) {
-    let on = (!work.machine.is_empty()).then_some(work.machine.as_str());
     let deadline = std::time::Instant::now() + timeout;
     let result = match work.write {
-        Some(document) => match core.call_timeout("doc.set", json!({"name":"apollo-app", "on":on, "version":work.version, "value":document}), timeout) {
-            Ok(v) => match v["version"].as_u64() {
-                Some(version) => Outcome::Written(document, version),
-                None => Outcome::Undecodable("Layout write returned no version".into()),
-            },
+        Some((layout, version)) => match set(core, &work.machine, &layout, version, timeout) {
+            Ok(version) => Outcome::Written(layout, version),
             Err(e) if apc::error_kind(&e) == Some("conflict") => match read(core, &work.machine, deadline.saturating_duration_since(std::time::Instant::now())) {
                 Ok((d, v)) => Outcome::Conflict(d, v),
                 Err(e) => e,
@@ -142,21 +139,133 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
     (work.machine, result)
 }
 
+fn set(core: &Core, machine: &str, layout: &Layout, version: u64, timeout: Duration) -> anyhow::Result<u64> {
+    let answer = core.call_timeout("doc.set", json!({"name":apollo_layout::DOCUMENT, "on":on(machine), "version":version, "value":layout}), timeout)?;
+    answer["version"].as_u64().ok_or_else(|| anyhow::anyhow!("Layout write returned no version"))
+}
+
+/// Gives a machine's terminals their labels, as its layout says.
+pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) {
+    for (terminal, labels) in labels {
+        let address = crate::mirror::qualify(&terminal, on(machine));
+        let labels: serde_json::Map<_, _> = labels.into_iter().map(|(name, value)| (name.to_owned(), value.unwrap_or_default().into())).collect();
+        if let Err(e) = core.call("terminal.label", json!({"terminal":address, "labels":labels})) && apc::error_kind(&e) != Some("not_found") {
+            crate::logs::error!("cannot give {} its labels: {}", crate::logs::terminal(&address), crate::logs::why(e.as_ref()));
+        }
+    }
+}
+
+/// This process, in what it starts and ends: when it is gone, another one finishes that.
+pub fn writer(core: &Core) -> Writer {
+    static STARTED: LazyLock<u64> = LazyLock::new(now_ms);
+    Writer { computer: core.hello["core"]["id"].as_str().unwrap_or_default().to_owned(), pid: std::process::id(), started_ms: *STARTED }
+}
+
+/// Of those who started or ended something: the ones that surely run no more. Only for this computer
+/// can that be said.
+fn gone(layout: &Layout, me: &Writer) -> Vec<Writer> {
+    let writers = layout.pending.values().filter_map(|p| p.by.clone()).chain(layout.closing.values().filter_map(|c| c.by.clone()));
+    writers.filter(|w| w.computer == me.computer && w != me && (w.pid == me.pid || !crate::resume::runs(w.pid))).collect()
+}
+
+fn seen(layout: &Layout, me: &Writer, live: Vec<LiveTerminal>) -> Seen {
+    Seen { live, now_ms: now_ms(), gone: gone(layout, me) }
+}
+
+fn living(address: &str, record: &Value) -> LiveTerminal {
+    LiveTerminal {
+        id: crate::mirror::local(address, address.split_once('/').map(|(m, _)| m)).to_owned(),
+        created_ms: record["created_ms"].as_u64().unwrap_or_default(),
+        cwd: record["cwd"].as_str().unwrap_or_default().to_owned(),
+        labels: serde_json::from_value(record["labels"].clone()).unwrap_or_default(),
+    }
+}
+
+/// Whether the layout and the terminals that run fit together, by what the window knows.
+pub fn fits(layout: &Layout, core: &Core, machine: &str, live: &HashMap<String, Value>) -> bool {
+    let here = live.iter().filter(|(address, _)| address.split_once('/').map_or("", |(m, _)| m) == machine).map(|(a, r)| living(a, r)).collect();
+    apollo_layout::fits(layout, &seen(layout, &writer(core), here))
+}
+
+/// So long nobody else repairs.
+const LEASE_MS: u64 = 15_000;
+const LEASE: &str = "apollo.lease.layout";
+
+/// Brings a machine's layout and its terminals together again, from what the core has now. Every
+/// window and Apollo TUI do that when a core comes back, so on this computer one after the other.
+/// Whether it changed something.
+pub fn repair(core: &Core, machine: &str) -> anyhow::Result<bool> {
+    let me = writer(core);
+    let owner = format!("{}:{}:{}", me.computer, me.pid, me.started_ms);
+    // Another machine's core keeps such a document for its own clients only: there the version alone decides.
+    let lease = machine.is_empty();
+    if lease {
+        let held = core.call("doc.get", json!({"name":LEASE}))?;
+        let theirs = held["value"]["owner"].as_str().is_some_and(|o| o != owner) && held["value"]["expires_ms"].as_u64().is_some_and(|at| at > now_ms() && at <= now_ms() + LEASE_MS);
+        if theirs { return Ok(false); }
+        let mine = json!({"name":LEASE, "ephemeral":true, "version":held["version"], "value":{"owner":owner, "expires_ms":now_ms() + LEASE_MS}});
+        if let Err(e) = core.call("doc.set", mine) { return if apc::error_kind(&e) == Some("conflict") { Ok(false) } else { Err(e) }; }
+    }
+    let result = repair_now(core, machine, &me);
+    if lease {
+        let held = core.call("doc.get", json!({"name":LEASE}))?;
+        if held["value"]["owner"] == owner { let _ = core.call("doc.set", json!({"name":LEASE, "ephemeral":true, "version":held["version"], "value":null})); }
+    }
+    result
+}
+
+fn repair_now(core: &Core, machine: &str, me: &Writer) -> anyhow::Result<bool> {
+    let timeout = Duration::from_secs(10);
+    let mut changed = false;
+    for _ in 0..3 {
+        let (layout, version) = read(core, machine, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
+        // After the layout, so that nothing that started in between looks gone.
+        let list = core.call("terminal.list", json!({"on":on(machine)}))?;
+        let live = list["terminals"].as_array().into_iter().flatten().filter_map(|t| Some(living(t["address"].as_str()?, t))).collect();
+        let done = apollo_layout::repair(&layout, &seen(&layout, me, live));
+        if done.layout != layout {
+            match set(core, machine, &done.layout, version, timeout) {
+                Err(e) if apc::error_kind(&e) == Some("conflict") => continue,
+                written => { written?; }
+            }
+            changed = true;
+        }
+        label(core, machine, label_changes(&layout, &done.layout));
+        let ended = end(core, machine, done.kill);
+        if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
+        return Ok(changed);
+    }
+    Ok(changed)
+}
+
+/// Ends these terminals. Those that are gone now.
+pub fn end(core: &Core, machine: &str, terminals: Vec<String>) -> Vec<String> {
+    terminals.into_iter().filter(|terminal| {
+        let address = crate::mirror::qualify(terminal, on(machine));
+        match core.call("terminal.kill", json!({"terminal":address})) {
+            Ok(_) => { crate::logs::debug!("ended {}", crate::logs::terminal(&address)); true }
+            Err(e) if matches!(apc::error_kind(&e), Some("not_found" | "finished")) => true,
+            Err(e) => { crate::logs::error!("cannot end {}: {}", crate::logs::terminal(&address), crate::logs::why(e.as_ref())); false }
+        }
+    }).collect()
+}
+
+/// They ended: nobody has to look after them any more.
+fn forget(core: &Core, machine: &str, terminals: Vec<String>, timeout: Duration) -> anyhow::Result<()> {
+    for _ in 0..3 {
+        let (layout, version) = read(core, machine, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
+        let Ok(done) = layout.apply(&apollo_layout::Intent::Gone { terminals: terminals.clone() }) else { return Ok(()) };
+        match set(core, machine, &done.layout, version, timeout) {
+            Err(e) if apc::error_kind(&e) == Some("conflict") => continue,
+            written => return written.map(drop),
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn what_a_newer_build_put_beside_the_spaces_stays() {
-        let read: Document = serde_json::from_value(json!({"spaces": [], "notes": {"a": 1}})).unwrap();
-        let mut slot = Slot { document: Some(read.clone()), ..Default::default() };
-        assert_eq!(slot.projection(&Default::default(), ""), read, "nothing to write");
-        let mut model = crate::model::Model::default();
-        model.add_space("s", "work", "/work", crate::model::Tab::new("t", "", "p", "t1"));
-        assert_eq!(serde_json::to_value(slot.projection(&model, "")).unwrap()["notes"], json!({"a": 1}));
-        slot.document = None;
-        assert!(serde_json::to_value(slot.projection(&model, "")).unwrap().get("notes").is_none());
-    }
 
     #[test]
     fn a_machine_that_is_away_says_what_happens_next() {

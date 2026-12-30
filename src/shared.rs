@@ -1,0 +1,509 @@
+//! The layout of one machine as this window has it: the document that every window and Apollo TUI
+//! share (`apollo-layout`), and what was done here and is not written yet. The window shows it as
+//! its own tree of rows and columns; a tab's tree goes back into the document only when a person
+//! changed it here, so that reading one writes nothing.
+use crate::{
+    layout::{Axis, Content, Kind, Node, Size},
+    mirror::{View, local, qualify},
+    model::{Model, Space, Tab},
+};
+use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Tree, label_changes};
+use serde_json::{Value, json};
+
+/// The field of the app on a pane, a tab or a part of its tree: what only the app knows of it.
+const APP: &str = "app";
+
+#[derive(Default)]
+pub struct Shared {
+    /// As the core has it.
+    saved: Layout,
+    pub version: u64,
+    /// With all that was done here since.
+    now: Layout,
+    /// Not written yet, oldest first.
+    waiting: Vec<Act>,
+    last: u64,
+    /// The last one in the write that is under way; none is.
+    sent: Option<u64>,
+}
+
+struct Act {
+    number: u64,
+    intent: Intent,
+    /// The terminals that end when it is written.
+    ends: Vec<String>,
+    /// Who waits until it is written.
+    told: Option<async_channel::Sender<Result<(), String>>>,
+}
+
+/// What follows a write.
+#[derive(Debug, Default, PartialEq)]
+pub struct Follows {
+    pub ends: Vec<String>,
+    pub labels: Vec<(String, Labels)>,
+}
+
+impl Shared {
+    pub fn layout(&self) -> &Layout { &self.now }
+
+    pub fn is_saved(&self) -> bool { self.waiting.is_empty() }
+
+    /// Does it here at once. It is written with the next `write`.
+    pub fn act(&mut self, intent: Intent) -> Result<Made, Refused> {
+        self.act_and_tell(intent, None)
+    }
+
+    /// The same; `told` hears when it is written, or that it can't be.
+    pub fn act_and_tell(&mut self, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, Refused> {
+        let done = self.now.apply(&intent)?;
+        let changed = done.layout != self.now || !done.kill.is_empty();
+        self.now = done.layout;
+        if !changed && told.is_none() { return Ok(done.made); }
+        // A border that is dragged says where it is many times a second: the last one counts.
+        if let (Intent::Arrange { tab, .. }, Some(Act { number, intent: Intent::Arrange { tab: before, .. }, .. })) = (&intent, self.waiting.last())
+            && tab == before && self.sent.is_none_or(|sent| sent < *number)
+        {
+            self.waiting.pop();
+        }
+        self.last += 1;
+        self.waiting.push(Act { number: self.last, intent, ends: done.kill, told });
+        Ok(done.made)
+    }
+
+    /// What to write now, if anything is new and no write is under way.
+    pub fn write(&mut self) -> Option<(Layout, u64)> {
+        if self.sent.is_some() { return None; }
+        self.sent = Some(self.waiting.last()?.number);
+        Some((self.now.clone(), self.version))
+    }
+
+    /// The write under way is in the core.
+    pub fn written(&mut self, layout: Layout, version: u64) -> Follows {
+        let sent = self.sent.take().unwrap_or_default();
+        let done = self.waiting.iter().take_while(|act| act.number <= sent).count();
+        let mut follows = Follows { ends: Vec::new(), labels: label_changes(&self.saved, &layout) };
+        for act in self.waiting.drain(..done) {
+            follows.ends.extend(act.ends);
+            if let Some(told) = act.told { let _ = told.try_send(Ok(())); }
+        }
+        (self.saved, self.version) = (layout, version);
+        follows
+    }
+
+    /// No answer, or a no: it is written again later.
+    pub fn not_written(&mut self) { self.sent = None; }
+
+    /// Another layout is in the core. What was done here is done again on it. Whether it shows
+    /// something else now.
+    pub fn read(&mut self, layout: Layout, version: u64) -> bool {
+        let before = std::mem::replace(&mut self.now, layout.clone());
+        (self.saved, self.version, self.sent) = (layout, version, None);
+        self.waiting.retain_mut(|act| match self.now.apply(&act.intent) {
+            Ok(done) => {
+                self.now = done.layout;
+                act.ends = done.kill;
+                true
+            }
+            Err(why) => {
+                if let Some(told) = &act.told { let _ = told.try_send(Err(why.to_string())); }
+                false
+            }
+        });
+        self.now != before
+    }
+
+    /// Nobody waits any longer for what can't be written.
+    pub fn give_up(&mut self, why: &str) {
+        for told in self.waiting.iter_mut().filter_map(|act| act.told.take()) { let _ = told.try_send(Err(why.to_owned())); }
+    }
+
+    /// The window's spaces of this machine become those of the layout. What only this window knows
+    /// of them stays: the tab in front, the focus, the zoom.
+    pub fn show(&self, model: &mut Model, machine: Option<&str>) {
+        let view = View::capture(model);
+        let at = model.spaces.iter().position(|s| s.machine.as_deref() == machine).unwrap_or(model.spaces.len());
+        model.spaces.retain(|s| s.machine.as_deref() != machine);
+        let id = |s: &str| qualify(s, machine);
+        let spaces = self.now.workspaces.iter().map(|space| Space {
+            id: id(&space.id),
+            name: space.name.clone().unwrap_or_default(),
+            folder: space.cwd.clone(),
+            machine: machine.map(str::to_owned),
+            active: None,
+            tabs: space.tabs.iter().map(|tab| Tab {
+                id: id(&tab.id),
+                name: tab.name.clone().unwrap_or_default(),
+                automatic: tab.automatic,
+                root: root(tab, &id),
+                focused: None, before: vec![], zoomed: None, settled: None,
+            }).collect(),
+        });
+        model.spaces.splice(at..at, spaces);
+        model.order_spaces();
+        view.apply(model);
+    }
+
+    /// A tab has this tree in the window now. `None`: as the layout has it, but for what no screen shows.
+    pub fn arranged(&self, tab: &str, root: &Node, machine: Option<&str>) -> Option<Intent> {
+        let tab = self.now.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == local(tab, machine))?;
+        let layout = tree(root, &tab.layout, machine)?;
+        (layout != tab.layout).then(|| Intent::Arrange { tab: tab.id.clone(), layout })
+    }
+
+    /// The tree of a tab when this pane is gone: its place goes to the one before it.
+    pub fn without(&self, pane: &str) -> Option<Tree> {
+        let tab = self.now.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.panes.contains_key(pane))?;
+        let mut root = root(tab, &str::to_owned);
+        root.remove(pane)?;
+        let mut left = tab.clone();
+        left.retain(|id| id != pane).then(|| tree(&root, &left.layout, None))?
+    }
+}
+
+/// What a pane of the layout shows. One that only another program knows is empty.
+fn content(pane: &Pane, id: &impl Fn(&str) -> String) -> Content {
+    match (&pane.terminal, &pane.app) {
+        (Some(terminal), _) => Content::Terminal { terminal: id(terminal) },
+        (None, app) => {
+            let app = app.as_ref().unwrap_or(&Value::Null);
+            Content::Mod { name: app["mod"].as_str().unwrap_or_default().to_owned(), props: app["props"].clone() }
+        }
+    }
+}
+
+/// A new pane for a mod.
+pub fn mod_pane(name: &str, props: Value) -> Pane {
+    let mut pane = Pane::new(String::new());
+    let mut app = json!({ "mod": name });
+    if !props.is_null() { app["props"] = props; }
+    (pane.terminal, pane.app) = (None, Some(app));
+    pane
+}
+
+fn axis(split: Split) -> Axis {
+    match split { Split::Right => Axis::Row, Split::Down => Axis::Column }
+}
+
+pub fn split(axis: Axis) -> Split {
+    match axis { Axis::Row => Split::Right, Axis::Column => Split::Down }
+}
+
+/// The tree of a tab as the window has it: a row of what is side by side, however it was split.
+fn root(tab: &apollo_layout::Tab, id: &impl Fn(&str) -> String) -> Node {
+    let mut children = Vec::new();
+    match &tab.layout {
+        Tree::Split { split: Split::Right, .. } => side_by_side(&tab.layout, Split::Right, 1.0, true, tab, id, &mut children),
+        other => children.push(node(other, tab, id)),
+    }
+    with_look(Node::container(id(&tab.id), Axis::Row, children), tab.extra.get(APP), id)
+}
+
+fn node(tree: &Tree, tab: &apollo_layout::Tab, id: &impl Fn(&str) -> String) -> Node {
+    match tree {
+        Tree::Pane { pane, extra } => {
+            let Some(entry) = tab.panes.get(pane) else { return Node::block(id(pane), Content::Mod { name: String::new(), props: Value::Null }) };
+            let mut node = Node::block(id(pane), content(entry, id));
+            node.title = entry.label.clone().filter(|name| !name.is_empty());
+            node.number = u32::try_from(entry.number).ok();
+            with_look(node, extra.get(APP), id)
+        }
+        Tree::Split { split, first, second, extra, .. } => {
+            let mut children = Vec::new();
+            side_by_side(tree, *split, 1.0, true, tab, id, &mut children);
+            let name = format!("s:{}:{}", first.panes().first().unwrap_or(&""), second.panes().first().unwrap_or(&""));
+            with_look(Node::container(id(&name), axis(*split), children), extra.get(APP), id)
+        }
+    }
+}
+
+/// The parts of splits of one direction, each with its share. One that the app draws in a way of its
+/// own (`APP`) stays a part.
+fn side_by_side(tree: &Tree, direction: Split, share: f32, top: bool, tab: &apollo_layout::Tab, id: &impl Fn(&str) -> String, out: &mut Vec<Node>) {
+    match tree {
+        Tree::Split { split, ratio, first, second, extra } if *split == direction && (top || !extra.contains_key(APP)) => {
+            side_by_side(first, direction, share * ratio, false, tab, id, out);
+            side_by_side(second, direction, share * (1.0 - ratio), false, tab, id, out);
+        }
+        part => {
+            let mut node = node(part, tab, id);
+            node.size.get_or_insert(Size::Weight { weight: share });
+            out.push(node);
+        }
+    }
+}
+
+/// What the layout has fields for.
+const KNOWN: [&str; 6] = ["id", "type", "content", "children", "title", "number"];
+
+/// The rest of a node: a width in pixels, colors, what floats over it.
+fn look(node: &Node) -> Option<Value> {
+    let mut look = serde_json::to_value(node).ok()?;
+    let fields = look.as_object_mut()?;
+    for name in KNOWN { fields.remove(name); }
+    if matches!(node.size, Some(Size::Weight { .. })) { fields.remove("size"); }
+    if let Kind::Stack { .. } = node.kind { fields.insert("type".into(), "stack".into()); }
+    (!fields.is_empty()).then_some(look)
+}
+
+fn with_look(node: Node, look: Option<&Value>, id: &impl Fn(&str) -> String) -> Node {
+    let Some(look) = look.and_then(Value::as_object) else { return node };
+    let Ok(Value::Object(mut fields)) = serde_json::to_value(&node) else { return node };
+    fields.extend(look.iter().filter(|(name, _)| *name == "type" || !KNOWN.contains(&name.as_str())).map(|(name, value)| (name.clone(), value.clone())));
+    if let Some(active) = fields.get_mut("active") && let Some(child) = active.as_str() { *active = id(child).into(); }
+    serde_json::from_value(Value::Object(fields)).unwrap_or(node)
+}
+
+/// The window's tree as the layout has it. `old` keeps its splits where only sizes changed.
+fn tree(root: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
+    let mut kept = old.clone();
+    if refit(&mut kept, root, machine) { return Some(kept); }
+    let shown: Vec<_> = root.children().iter().collect();
+    parts(&shown, root.axis().unwrap_or(Axis::Row), old, machine)
+}
+
+fn weight(node: &Node) -> f32 {
+    match node.size { Some(Size::Weight { weight }) if weight > 0.0 => weight, _ => 1.0 }
+}
+
+fn holds(node: &Node, pane: &str, machine: Option<&str>) -> bool {
+    node.panes().iter().any(|p| local(&p.id, machine) == pane)
+}
+
+/// Gives the splits of `tree` the sizes that the window has, if both have the same places.
+fn refit(tree: &mut Tree, root: &Node, machine: Option<&str>) -> bool {
+    match tree {
+        Tree::Pane { pane, extra } => {
+            let Some(node) = root.panes().into_iter().find(|n| local(&n.id, machine) == pane) else { return false };
+            set_look(extra, look(node), machine);
+            true
+        }
+        Tree::Split { split, ratio, first, second, extra } => {
+            let (a, b) = (first.panes(), second.panes());
+            let (Some(one), Some(other)) = (a.first(), b.first()) else { return false };
+            // The row or column where the two sides part.
+            let mut at = root;
+            while let Some(child) = at.children().iter().find(|c| holds(c, one, machine) && holds(c, other, machine)) { at = child; }
+            if at.axis() != Some(axis(*split)) || (extra.contains_key(APP) || at.id != root.id) && look(at) != extra.get(APP).cloned() { return false; }
+            let side = |panes: &[&str]| -> Option<(usize, usize, f32)> {
+                let of: Vec<_> = at.children().iter().enumerate().filter(|(_, c)| panes.iter().any(|p| holds(c, p, machine))).collect();
+                let whole = of.iter().map(|(_, c)| c.panes().len()).sum::<usize>() == panes.len();
+                let (from, to) = (of.first()?.0, of.last()?.0);
+                (whole && to - from + 1 == of.len()).then(|| (from, to, of.iter().map(|(_, c)| weight(c)).sum()))
+            };
+            let (Some((_, end, first_share)), Some((start, _, second_share))) = (side(&a), side(&b)) else { return false };
+            if end + 1 != start { return false; }
+            let new = first_share / (first_share + second_share);
+            // A share is a product of ratios: what comes back from it is not the same to the last digit.
+            if (new - *ratio).abs() > 1e-5 { *ratio = (new * 1e6).round() / 1e6; }
+            refit(first, root, machine) && refit(second, root, machine)
+        }
+    }
+}
+
+fn set_look(extra: &mut Extra, look: Option<Value>, machine: Option<&str>) {
+    let Some(mut look) = look else { extra.remove(APP); return };
+    if let Some(active) = look.get_mut("active") && let Some(child) = active.as_str() { *active = local(child, machine).into(); }
+    extra.insert(APP.into(), look);
+}
+
+fn part(node: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
+    if node.is_pane() {
+        let pane = local(&node.id, machine).to_owned();
+        let mut extra = leaf_extra(old, &pane).cloned().unwrap_or_default();
+        set_look(&mut extra, look(node), machine);
+        return Some(Tree::Pane { pane, extra });
+    }
+    let shown: Vec<_> = node.children().iter().collect();
+    let mut tree = parts(&shown, node.axis().unwrap_or(Axis::Row), old, machine)?;
+    if let Tree::Split { extra, .. } = &mut tree { set_look(extra, look(node), machine); }
+    Some(tree)
+}
+
+/// Side by side, as splits that each part off the first of what is left.
+fn parts(nodes: &[&Node], direction: Axis, old: &Tree, machine: Option<&str>) -> Option<Tree> {
+    let (first, rest) = nodes.split_first()?;
+    let one = part(first, old, machine);
+    let Some(other) = parts(rest, direction, old, machine) else { return one };
+    let Some(one) = one else { return Some(other) };
+    let all: f32 = nodes.iter().map(|n| weight(n)).sum();
+    Some(Tree::Split { split: split(direction), ratio: (weight(first) / all * 1e6).round() / 1e6, first: Box::new(one), second: Box::new(other), extra: Extra::new() })
+}
+
+fn leaf_extra<'a>(tree: &'a Tree, id: &str) -> Option<&'a Extra> {
+    match tree {
+        Tree::Pane { pane, extra } => (pane == id).then_some(extra),
+        Tree::Split { first, second, .. } => leaf_extra(first, id).or_else(|| leaf_extra(second, id)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use apollo_layout::{Spot, What, Writer};
+
+    fn me() -> Writer { Writer { computer: "c".into(), pid: 1, started_ms: 1 } }
+
+    /// What a person does in a day, in the layout alone. Terminals are t1, t2, and so on.
+    struct Day { shared: Shared, started: usize }
+
+    impl Day {
+        fn new() -> Self { Self { shared: Shared::default(), started: 0 } }
+
+        fn start(&mut self, to: Spot) -> String {
+            self.started += 1;
+            let (op, terminal) = (format!("op{}", self.started), format!("t{}", self.started));
+            let mut content = Pane::new(String::new());
+            content.terminal = None;
+            self.shared.act(Intent::Begin { op: op.clone(), content: Box::new(content), to, by: me(), now_ms: 1 }).unwrap();
+            self.shared.act(Intent::Started { op, terminal, now_ms: 1 }).unwrap().pane.unwrap()
+        }
+
+        fn beside(&mut self, pane: &str, axis: Axis) -> String {
+            self.start(Spot::Beside { pane: pane.into(), split: split(axis), ratio: 0.5, before: false })
+        }
+
+        fn model(&self, machine: Option<&str>) -> Model {
+            let mut model = Model::default();
+            self.shared.show(&mut model, machine);
+            model
+        }
+    }
+
+    fn space(name: &str) -> Spot { Spot::NewWorkspace { cwd: format!("/code/{name}"), name: Some(name.into()), tab_name: None, worktree: None, at: None } }
+
+    fn sizes(node: &Node) -> Vec<(String, f32)> { node.children().iter().map(|c| (c.id.clone(), (weight(c) * 1000.0).round() / 1000.0)).collect() }
+
+    #[test]
+    fn splits_of_one_direction_are_one_row_and_a_border_moves_two_of_them() {
+        for machine in [None, Some("devbox")] {
+            let mut day = Day::new();
+            let a = day.start(space("storefront"));
+            let b = day.beside(&a, Axis::Row);
+            let c = day.beside(&b, Axis::Row);
+            let d = day.beside(&c, Axis::Column);
+            let id = |s: &str| qualify(s, machine);
+            let mut model = day.model(machine);
+            let root = &model.spaces[0].tabs[0].root;
+            assert_eq!(sizes(root), [(id(&a), 0.5), (id(&b), 0.25), (id("s:w1:p3:w1:p4"), 0.25)]);
+            assert_eq!(sizes(&root.children()[2]), [(id(&c), 0.5), (id(&d), 0.5)]);
+            assert_eq!(day.shared.arranged(&id("w1:t1"), root, machine), None, "reading it writes nothing");
+            // The border between the first two: the third stays as wide as it is.
+            let tab = model.tab_mut(&id("w1:t1")).unwrap();
+            tab.root.find_mut(&id(&a)).unwrap().size = Some(Size::Weight { weight: 0.3 });
+            tab.root.find_mut(&id(&b)).unwrap().size = Some(Size::Weight { weight: 0.45 });
+            let intent = day.shared.arranged(&id("w1:t1"), &model.tab(&id("w1:t1")).unwrap().root, machine).unwrap();
+            day.shared.act(intent).unwrap();
+            let shown = day.model(machine);
+            assert_eq!(sizes(&shown.spaces[0].tabs[0].root), [(id(&a), 0.3), (id(&b), 0.45), (id("s:w1:p3:w1:p4"), 0.25)]);
+        }
+    }
+
+    #[test]
+    fn what_only_the_app_knows_of_a_part_stays_with_it() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Column);
+        day.shared.act(Intent::Show { content: Box::new(mod_pane("files", json!({ "root": "src" }))), to: Spot::Beside { pane: b.clone(), split: Split::Right, ratio: 0.5, before: false } }).unwrap();
+        let mut model = day.model(Some("devbox"));
+        let root = &mut model.tab_mut("devbox/w1:t1").unwrap().root;
+        assert_eq!(root.find("devbox/w1:p3").unwrap().content(), Some(&Content::Mod { name: "files".into(), props: json!({ "root": "src" }) }));
+        root.find_mut("devbox/w1:p3").unwrap().size = Some(Size::Px { px: 300.0 });
+        root.find_mut("devbox/w1:p1").unwrap().hidden = true;
+        root.find_mut("devbox/s:w1:p1:w1:p2").unwrap().gap = Some(4.0);
+        let wanted = root.clone();
+        let intent = day.shared.arranged("devbox/w1:t1", &wanted, Some("devbox")).unwrap();
+        day.shared.act(intent).unwrap();
+        let shown = day.model(Some("devbox"));
+        let shown = &shown.tab("devbox/w1:t1").unwrap().root;
+        let part = |root: &Node, id: &str| { let n = root.find(id).unwrap(); (n.size, n.hidden, n.gap) };
+        for id in ["devbox/w1:p1", "devbox/w1:p3", "devbox/s:w1:p1:w1:p2"] { assert_eq!(part(shown, id), part(&wanted, id), "{id}"); }
+        assert_eq!(day.shared.arranged("devbox/w1:t1", shown, Some("devbox")), None);
+        assert!(!serde_json::to_string(day.shared.layout()).unwrap().contains("devbox"), "the machine is not in its own layout");
+    }
+
+    #[test]
+    fn the_place_of_a_closed_pane_goes_to_the_one_before_it() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        let c = day.beside(&b, Axis::Row);
+        let layout = day.shared.without(&b);
+        assert!(layout.is_some());
+        day.shared.act(Intent::Close { what: What::Pane(b), layout, by: me(), now_ms: 2 }).unwrap();
+        assert_eq!(sizes(&day.model(None).spaces[0].tabs[0].root), [(a, 0.75), (c, 0.25)]);
+    }
+
+    #[test]
+    fn it_is_done_at_once_written_later_and_done_again_on_a_newer_layout() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let (layout, version) = day.shared.write().unwrap();
+        assert_eq!(day.shared.write(), None, "one at a time");
+        let (told, hears) = async_channel::bounded(1);
+        // Done while that is under way.
+        day.shared.act_and_tell(Intent::Close { what: What::Pane(a.clone()), layout: None, by: me(), now_ms: 2 }, Some(told)).unwrap();
+        assert!(day.shared.layout().workspaces.is_empty());
+        let follows = day.shared.written(layout.clone(), version + 1);
+        assert_eq!(follows.ends, [""; 0], "that one is not written yet");
+        assert_eq!(follows.labels[0].0, "t1");
+        assert!(hears.try_recv().is_err());
+        // Another window named the space meanwhile.
+        let (_, version) = day.shared.write().unwrap();
+        let newer = layout.apply(&Intent::Rename { what: What::Workspace("w1".into()), name: Some("shop".into()) }).unwrap().layout;
+        assert!(!day.shared.read(newer, version + 1), "it is closed here all the same");
+        let (layout, version) = day.shared.write().unwrap();
+        assert_eq!(day.shared.written(layout, version + 1), Follows { ends: vec!["t1".into()], labels: vec![] });
+        assert_eq!(hears.try_recv(), Ok(Ok(())));
+        assert!(day.shared.is_saved() && day.shared.write().is_none());
+        // What it was about is gone.
+        let (told, hears) = async_channel::bounded(1);
+        let b = day.start(space("docs"));
+        let (layout, version) = day.shared.write().unwrap();
+        day.shared.written(layout, version + 1);
+        day.shared.act_and_tell(Intent::Rename { what: What::Pane(b), name: Some("logs".into()) }, Some(told)).unwrap();
+        assert!(day.shared.read(Layout::default(), version + 2));
+        assert!(matches!(hears.try_recv(), Ok(Err(_))) && day.shared.is_saved());
+    }
+
+    #[test]
+    fn a_drag_is_one_change_unless_a_write_took_the_last_one() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        day.beside(&a, Axis::Row);
+        let mut to = |shared: &mut Shared, share: f32| {
+            let mut model = Model::default();
+            shared.show(&mut model, None);
+            let root = &mut model.spaces[0].tabs[0].root;
+            root.children_mut().unwrap()[0].size = Some(Size::Weight { weight: share });
+            root.children_mut().unwrap()[1].size = Some(Size::Weight { weight: 1.0 - share });
+            let intent = shared.arranged("w1:t1", root, None).unwrap();
+            shared.act(intent).unwrap();
+            shared.waiting.len()
+        };
+        let before = day.shared.waiting.len();
+        assert_eq!([0.4, 0.3, 0.2].map(|share| to(&mut day.shared, share)), [before + 1; 3]);
+        day.shared.write().unwrap();
+        assert_eq!([0.6, 0.7].map(|share| to(&mut day.shared, share)), [before + 2; 2]);
+    }
+
+    /// The examples of the crate, as Apollo TUI and the app write them.
+    #[test]
+    fn a_layout_that_is_only_shown_is_not_changed() {
+        let mut tabs = 0;
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/crates/apollo-layout/examples")).unwrap() {
+            let example: Value = serde_json::from_slice(&std::fs::read(file.unwrap().path()).unwrap()).unwrap();
+            for layout in [&example["layout"], &example["result"]["layout"]].into_iter().filter(|l| !l.is_null()) {
+                let mut shared = Shared::default();
+                shared.read(Layout::read(layout.clone()).unwrap(), 1);
+                let mut model = Model::default();
+                shared.show(&mut model, Some("devbox"));
+                for tab in model.tabs() {
+                    assert_eq!(shared.arranged(&tab.id, &tab.root, Some("devbox")), None, "{}", example["about"]);
+                    tabs += 1;
+                }
+                assert!(shared.is_saved());
+            }
+        }
+        assert!(tabs > 50);
+    }
+}

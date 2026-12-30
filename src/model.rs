@@ -24,9 +24,6 @@ pub struct Tab {
     /// Put away (ms since the epoch): out of the lists, still running. Comes
     /// back when it's shown or one of its agents needs the person.
     pub settled: Option<u64>,
-    /// Fields of its document entry this build doesn't read (a newer build's),
-    /// written back as they were.
-    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A place to work, plus the folder its new terminals start in.
@@ -42,9 +39,6 @@ pub struct Space {
     pub tabs: Vec<Tab>,
     /// The selected tab.
     pub active: Option<String>,
-    /// Fields of its document entry this build doesn't read (a newer build's),
-    /// written back as they were.
-    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A closed space, so opening it again doesn't ask for its name.
@@ -95,8 +89,6 @@ pub struct Model {
     /// Each pane's live folder, for its display name.
     pub pane_folders: BTreeMap<String, String>,
     pub agents: HashMap<String, Agent>,
-    /// Where the panes were whose programs ended by themselves a moment ago (mirror.rs).
-    pub ended: Vec<crate::mirror::Ended>,
     seq: u64,
     /// Where each terminal works now: its repo (worktrees included) and branch.
     pub folder_info: HashMap<String, FolderInfo>,
@@ -130,7 +122,6 @@ impl Tab {
             root: Node::container(id, Axis::Row, vec![pane]),
             zoomed: None,
             settled: None,
-            rest: Default::default(),
         }
     }
 
@@ -323,7 +314,7 @@ impl Model {
     fn insert_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab, show: bool) {
         let show = show || self.active_index().is_none();
         let active = Some(ctx.id.clone());
-        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, tabs: vec![ctx], active, rest: Default::default() });
+        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, tabs: vec![ctx], active });
         self.number_panes(id);
         self.recent.retain(|r| r.name != name);
         if show {

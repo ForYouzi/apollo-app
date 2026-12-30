@@ -35,6 +35,7 @@ mod remote_shell;
 mod resume;
 mod settings;
 mod setup;
+mod shared;
 mod sound;
 mod spawn;
 mod sprites;

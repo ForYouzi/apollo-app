@@ -1,0 +1,168 @@
+//! What a person does to spaces, tabs and panes goes into the layout that every window and Apollo
+//! TUI share. The window does it in its own model first, which knows what is in front afterwards,
+//! then here, and shows what the layout has then.
+use super::*;
+use crate::{mirror::{local, qualify}, mirror_sync, shared::mod_pane};
+use apollo_layout::{Intent, Made, Pane, Spot, What};
+
+/// While a border is dragged, others see it this often.
+const DRAG_WRITES: Duration = Duration::from_millis(100);
+/// How long after a repair the next one may come.
+const REPAIR_PAUSE: Duration = Duration::from_secs(5);
+
+/// The machine of an id or address; None: this one.
+pub(super) fn on(id: &str) -> Option<&str> { id.split_once('/').map(|(machine, _)| machine) }
+
+impl AppWindow {
+    pub(super) fn share(&mut self, machine: Option<&str>, intent: Intent) -> Result<Made, String> {
+        self.share_and_tell(machine, intent, None)
+    }
+
+    /// `told` hears when it is written. The ids are those of the layout, without the machine.
+    pub(super) fn share_and_tell(&mut self, machine: Option<&str>, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, String> {
+        self.require_document(machine)?;
+        let Some(slot) = self.documents.get_mut(machine.unwrap_or("")) else { return Err("This machine has no layout.".into()) };
+        let made = slot.shared.act_and_tell(intent, told);
+        // Also when it was refused: the window showed it done already.
+        slot.shared.show(&mut self.model, machine);
+        made.map_err(|e| e.to_string())
+    }
+
+    /// For what can only fail when its place is gone, which the window shows then.
+    pub(super) fn shared_too(&mut self, machine: Option<&str>, intent: Intent) {
+        if let Err(e) = self.share(machine, intent) { logs::debug!("a change of the layout did not count: {}", logs::why(&std::io::Error::other(e))); }
+    }
+
+    pub(super) fn writer(&self) -> apollo_layout::Writer { mirror_sync::writer(&self.core) }
+
+    /// The tree of a tab was changed here.
+    pub(super) fn share_tab(&mut self, tab: &str) {
+        let machine = on(tab).map(str::to_owned);
+        let Some(root) = self.model.tab(tab).map(|t| t.root.clone()) else { return };
+        let Some(slot) = self.documents.get(machine.as_deref().unwrap_or("")) else { return };
+        if let Some(intent) = slot.shared.arranged(tab, &root, machine.as_deref()) { self.shared_too(machine.as_deref(), intent); }
+    }
+
+    pub(super) fn share_name(&mut self, id: &str, what: fn(String) -> What, name: &str) {
+        let machine = on(id).map(str::to_owned);
+        let what = what(local(id, machine.as_deref()).to_owned());
+        self.shared_too(machine.as_deref(), Intent::Rename { what, name: (!name.is_empty()).then(|| name.to_owned()) });
+    }
+
+    /// Its programs end when that is written.
+    pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) {
+        let machine = on(id).map(str::to_owned);
+        let what = what(local(id, machine.as_deref()).to_owned());
+        let layout = match &what {
+            What::Pane(pane) => self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(pane)),
+            _ => None,
+        };
+        let by = self.writer();
+        self.shared_too(machine.as_deref(), Intent::Close { what, layout, by, now_ms: model::now_ms() });
+    }
+
+    /// Where a new tab goes: after the one that is shown, or at the end.
+    pub(super) fn new_tab_spot(&self, space: &str, name: &str, automatic: bool, focus: bool) -> Spot {
+        let at = self.model.space(space).filter(|_| focus).and_then(|s| s.tabs.iter().position(|t| Some(&t.id) == s.active.as_ref())).map(|at| at + 1);
+        Spot::NewTab { workspace: local(space, on(space)).to_owned(), name: (!name.is_empty()).then(|| name.to_owned()), automatic, at }
+    }
+
+    pub(super) fn beside(target: &str, axis: Axis) -> Spot {
+        Spot::Beside { pane: local(target, on(target)).to_owned(), split: crate::shared::split(axis), ratio: 0.5, before: false }
+    }
+
+    /// Shows what was just made, or leaves what is in front.
+    pub(super) fn go_to_made(&mut self, made: &Made, machine: Option<&str>, focus: bool) -> (String, String, String) {
+        let id = |id: &Option<String>| id.as_deref().map(|id| qualify(id, machine)).unwrap_or_default();
+        let (space, tab, pane) = (id(&made.workspace), id(&made.tab), id(&made.pane));
+        if focus {
+            self.model.select_tab(&tab);
+            if let Some(tab) = self.model.tab_mut(&tab) {
+                tab.zoomed = None;
+                tab.focus(&pane);
+            }
+        }
+        (space, tab, pane)
+    }
+
+    /// A pane for a mod.
+    pub(super) fn share_mod(&mut self, machine: Option<&str>, name: &str, props: Value, to: Spot) -> Result<Made, String> {
+        self.share(machine, Intent::Show { content: Box::new(mod_pane(name, props)), to })
+    }
+
+    /// A program that runs already gets a pane.
+    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot) -> Result<Made, String> {
+        let machine = on(address).map(str::to_owned);
+        let terminal = local(address, machine.as_deref()).to_owned();
+        let mut content = Pane::new(terminal.clone());
+        content.cwd = cwd.filter(|cwd| !cwd.is_empty());
+        self.share(machine.as_deref(), Intent::Adopt { terminal, content: Box::new(content), to })
+    }
+
+    /// Whether the last change of this machine may be written now. A border that is dragged waits a little.
+    pub(super) fn may_write(&mut self, machine: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.drag.is_none() { return true; }
+        let Some(slot) = self.documents.get_mut(machine) else { return false };
+        if slot.wrote.is_none_or(|at| at.elapsed() >= DRAG_WRITES) { return true; }
+        if !std::mem::replace(&mut slot.waits, true) {
+            let machine = machine.to_owned();
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(DRAG_WRITES).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if let Some(slot) = this.documents.get_mut(&machine) { slot.waits = false; }
+                    this.flush_documents(false, window, cx);
+                });
+            }).detach();
+        }
+        false
+    }
+
+    /// The layout is written: its terminals get their labels, and those that were closed end.
+    pub(super) fn follow_write(&mut self, machine: &str, follows: crate::shared::Follows, cx: &mut Context<Self>) {
+        if follows == Default::default() { return; }
+        let on = (!machine.is_empty()).then_some(machine);
+        self.closing_terminals.extend(follows.ends.iter().map(|t| (qualify(t, on), false)));
+        let (core, machine) = (self.core.clone(), machine.to_owned());
+        cx.spawn(async move |this, cx| {
+            let (named, ends) = (follows.ends.clone(), follows.ends);
+            let (at, there) = (machine.clone(), core.clone());
+            // Off the UI thread: a kill waits for the program to go, and for slow machines.
+            let gone = cx.background_executor().spawn(async move {
+                mirror_sync::label(&there, &at, follows.labels);
+                mirror_sync::end(&there, &at, ends)
+            }).await;
+            let _ = this.update(cx, |this, _| {
+                let on = (!machine.is_empty()).then_some(machine.as_str());
+                for terminal in named {
+                    let address = qualify(&terminal, on);
+                    // The live snapshot may still predate the kill's reply.
+                    if gone.contains(&terminal) && this.live.contains_key(&address) { this.closing_terminals.insert(address, true); }
+                    else { this.closing_terminals.remove(&address); }
+                }
+                if !gone.is_empty() { this.shared_too(on, Intent::Gone { terminals: gone }); }
+            });
+        }).detach();
+    }
+
+    /// When a core came back, or something was left half done, the layout and its terminals are
+    /// brought together again.
+    pub(super) fn mend(&mut self, cx: &mut Context<Self>) {
+        if self.draining || !self.listed_once { return; }
+        let core = self.core.clone();
+        for (machine, slot) in &mut self.documents {
+            if !slot.available || slot.mending || slot.mended.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || !slot.shared.is_saved() { continue; }
+            if mirror_sync::fits(slot.shared.layout(), &core, machine, &self.live) { continue; }
+            slot.mending = true;
+            let (core, machine) = (core.clone(), machine.clone());
+            cx.spawn(async move |this, cx| {
+                let at = machine.clone();
+                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at) }).await;
+                if let Err(e) = &done { logs::error!("cannot bring the layout of {} and its terminals together: {}", logs::machine(&machine), logs::why(e.as_ref())); }
+                let _ = this.update(cx, |this, _| {
+                    let Some(slot) = this.documents.get_mut(&machine) else { return };
+                    (slot.mending, slot.mended, slot.dirty) = (false, Some(Instant::now()), true);
+                });
+            }).detach();
+        }
+    }
+}
