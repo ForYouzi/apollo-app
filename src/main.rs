@@ -27,7 +27,6 @@ mod macos;
 mod macos_check;
 mod mods;
 mod mod_files;
-mod process_cwd;
 mod programs;
 mod project_mods;
 mod remote_shell;
@@ -112,11 +111,6 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     #[cfg(target_os = "macos")]
     macos_check::startup(&args);
-    // Before it joins a console: it is for the pane's (src/resume/windows.rs).
-    #[cfg(windows)]
-    if args.get(1).is_some_and(|a| a == resume::windows::REPORT) {
-        std::process::exit(resume::windows::helper(&args[2..]));
-    }
     #[cfg(windows)]
     if args.len() > 1 {
         attach_console();

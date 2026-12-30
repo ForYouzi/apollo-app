@@ -333,6 +333,40 @@ fn open(kind: &str, out: PathBuf, world: Arc<Mutex<World>>, connect: impl FnOnce
     Look { cx, window: window.into(), view: view.unwrap(), world, out, kind: kind.to_owned() }
 }
 
+/// A person gives a helper a tab, and its starter ends: it goes on. Sent back, it ends with it.
+#[::std::prelude::v1::test]
+fn a_helper_with_a_pane_outlives_its_starter_on_a_real_core() {
+    let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
+    assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+    crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+    mods::write_workspace().unwrap();
+    let mut look = open("core", out, Default::default(), |_| Core::connect().unwrap());
+    let core = look.edit(|this, _, _| this.core.clone());
+    let get = |address: &str| core.call("terminal.get", json!({ "terminal": address })).unwrap();
+    let run = |parent: Option<&str>, outlive: bool| {
+        let params = json!({ "argv": ["/bin/sleep", "600"], "parent": parent, "outlive_parent": outlive, "literal": true });
+        core.call("terminal.run", params).unwrap()["address"].as_str().unwrap().to_owned()
+    };
+    look.wait();
+    look.run("space.new", json!({ "name": "first", "argv": ["/bin/sleep", "600"] }));
+    look.wait();
+    let starter = core.call("terminal.list", json!({})).unwrap()["terminals"][0]["address"].as_str().unwrap().to_owned();
+    let (hidden, placed, returned, free) = (run(Some(&starter), false), run(Some(&starter), false), run(Some(&starter), false), run(Some(&starter), true));
+    look.wait();
+    let ties = |look: &mut Look| { look.wait(); [&placed, &returned, &free].map(|t| get(t)["die_with_parent"] == true) };
+    for helper in [&placed, &returned, &free] { look.run("terminal.keep", json!({ "terminal": helper })); look.wait(); }
+    assert_eq!(ties(&mut look), [false, false, false]);
+    for helper in [&returned, &free] { look.run("terminal.park", json!({ "terminal": helper })); }
+    assert_eq!(ties(&mut look), [false, true, false], "one started to outlive its starter still does");
+    assert_eq!((get(&placed)["keep"].clone(), get(&returned)["keep"].clone()), (json!(true), json!(false)));
+    let pane = look.edit(|this, _, _| this.model.pane_of(&starter).unwrap());
+    look.run("pane.close", json!({ "pane": pane }));
+    look.wait();
+    let live = |t: &str| get(t)["state"] == "live";
+    assert_eq!([&starter, &hidden, &returned, &placed, &free].map(|t| live(t)), [false, false, false, true, true]);
+    assert!(look.edit(|this, _, _| this.model.pane_of(&placed).is_some()));
+}
+
 /// On a real core, in a home and a session of its own: `scripts/on-core <test program>` runs it.
 #[::std::prelude::v1::test]
 fn a_terminal_runs_on_a_real_core() {

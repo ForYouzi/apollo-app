@@ -38,10 +38,14 @@ placed_children() {
   ' >/dev/null
 }
 
-app_saw_dependent() {
-  "$app" ls | jq -e --arg parent "$parent" --arg dependent "$dependent" '
-    any(.spaces[].tabs[].terminals[]; .terminal == $parent and (.sub_agents | index($dependent) != null))
+app_saw_helper() {
+  "$app" ls | jq -e --arg parent "$parent" --arg helper "$1" '
+    any(.spaces[].tabs[].terminals[]; .terminal == $parent and (.sub_agents | index($helper) != null))
   ' >/dev/null
+}
+
+ends_with_parent() {
+  sandbox apc get "$1" | jq -e --argjson dies "$2" '.die_with_parent == $dies' >/dev/null
 }
 
 finished() {
@@ -77,7 +81,17 @@ for scenario in close kill; do
   ' >/dev/null
   # Seeing this later event confirms the app received the label removal too.
   dependent=$(child "$parent" "$scenario-dependent")
-  wait_for 'app to see the dependent child' app_saw_dependent
+  wait_for 'app to see the dependent child' app_saw_helper "$dependent"
+  # A person gives a helper a pane, and sends one back.
+  kept=$(child "$parent" "$scenario-kept")
+  returned=$(child "$parent" "$scenario-returned")
+  for helper in "$kept" "$returned"; do
+    wait_for 'app to see the helper' app_saw_helper "$helper"
+    sandbox do terminal.keep --terminal "$helper"
+    wait_for 'the helper to be untied' ends_with_parent "$helper" false
+  done
+  sandbox do terminal.park --terminal "$returned"
+  wait_for 'the helper to be tied again' ends_with_parent "$returned" true
   placed_children
 
   if [[ $scenario == close ]]; then
@@ -89,10 +103,11 @@ for scenario in close kill; do
   fi
   wait_for 'the parent to finish' finished "$parent"
   wait_for 'the dependent child to finish' finished "$dependent"
+  wait_for 'the returned helper to finish' finished "$returned"
   # The app dispatches kills in the background. Check survivors after the core
   # and window have had time to apply any remaining kills and remove panes.
   sleep 1
-  for survivor in "$pane" "$labeled" "$kept_nested"; do
+  for survivor in "$pane" "$labeled" "$kept_nested" "$kept"; do
     assert_live "$survivor"
   done
   if [[ $scenario == close ]]; then

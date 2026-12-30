@@ -142,16 +142,18 @@ the highlighted line shows where it will land.
   terminal (core crash, reboot, logout) returns in its last folder with the
   same address. Programs that provide resume instructions (OSC 7577) start
   again there; other panes get a fresh shell. Splits and mod panes stay.
-  Copilot reports its own. The app reports for Claude Code in its local terminals,
+  Copilot reports its own. The app tells core how for Claude Code in its local terminals,
   so it comes back in the same conversation, with the options it was started with,
   never with a first message; one without messages starts new. When the app can't
   carry everything over exactly, the pane gets a shell instead: an option it doesn't
   know (`src/resume.rs` lists the known ones), one with line breaks, a very long
-  command (about 6 KB or 64 arguments), or a relative `CLAUDE_CONFIG_DIR` (on Windows,
-  any). This needs apollo-core 0.1.23, a terminal opened on it, and the window open while
-  Claude Code runs; not in WSL, nor on Windows as administrator. `"restore_agents":
+  command (8 KB or 64 arguments), or a relative `CLAUDE_CONFIG_DIR` (on Windows,
+  any). A conversation open in two terminals comes back in the one it was opened in
+  last; the other gets a shell. This needs the window open while Claude Code runs; it
+  doesn't work in WSL, nor on Windows as administrator. `"restore_agents":
   false` in settings.json turns off the app's part, not Copilot's,
-  and takes back what this window reported.
+  and takes back what this window told core. Apollo leaves the terminals of Apollo TUI
+  (a label that starts with `tui.`), and all they started, to it.
   An exited or killed terminal is closed, not restarted.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
 - Every terminal is a core terminal. Apollo labels the ones it starts with
@@ -161,6 +163,8 @@ the highlighted line shows where it will land.
   Labels use ids local to that machine; remote ids shown by the app have a
   `<machine>/` prefix (strip it when writing labels on that machine). Adoption
   also enables core keep; `terminal.park` removes the pane and disables keep.
+  `terminal.keep` also lets a helper outlive the agent that started it, and
+  `terminal.park` ties it to that agent again, unless it was started to outlive it.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
   with `pending: true`, then apply after the machine replies; failures show a toast.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
@@ -1141,7 +1145,7 @@ What's about the user, never a look:
   are treated as the system clipboard.
   Clipboard reads (`?`) are never allowed.
 - `restore_agents`: bring Claude Code back in its conversation after a reboot or
-  core crash (default `true`; apollo-core 0.1.23). Copilot does so by itself.
+  core crash (default `true`). Copilot does so by itself.
 - `hidden_agents`: agents the + menu leaves out, by key (`["codex", "gemini"]`; Settings →
   Agents). Anything else installed is listed, so a new agent shows by itself. Agents that are
   running, and other ways to start one, are unaffected.

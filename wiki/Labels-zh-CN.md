@@ -60,6 +60,14 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 在桌面应用中，mod 用 `terminal.pin {terminal, pinned}` 置顶，并
 从 `agents()` 读取 `pinned`；它们从不自己写入标签。
 
+## `apollo.untied=1`：得到窗格的助手
+
+智能体用 `apc run` 启动的助手会随该智能体一起结束。有了自己的窗格后，
+它会继续运行：客户端调用 `terminal.keep {outlive_parent: true}`，
+并设置此标签。助手被送回时，客户端调用
+`terminal.keep {outlive_parent: false}`，并移除此标签。没有此标签，
+说明它启动时就会独立运行，并保持这样。
+
 ## 添加更多
 
 标签适合以人的速度变化的小数据。请使用 `apollo.`

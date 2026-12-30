@@ -589,6 +589,8 @@ pub struct AppWindow {
     cwds: HashMap<String, String>,
     /// When each terminal's repo and branch were last read, and what it was doing.
     folders_checked: HashMap<String, FolderCheck>,
+    /// The folder of the shell behind a program whose own can't be read (sudo), by that program.
+    shell_folders: HashMap<String, (Option<u64>, Option<String>)>,
     /// When Apollo started each terminal: a listing already in flight can't know them yet.
     born: RefCell<HashMap<String, Instant>>,
     /// Connection epoch: ignore replies from an old connection.
@@ -727,6 +729,7 @@ impl AppWindow {
             listed_once: false,
             cwds: HashMap::new(),
             folders_checked: HashMap::new(),
+            shell_folders: HashMap::new(),
             born: RefCell::new(HashMap::new()),
             core_generation: 0,
             agents_told: Some(Default::default()),
@@ -2741,13 +2744,14 @@ impl AppWindow {
     /// back in their conversations (resume.rs). An agent switches conversations on its own.
     fn tend_agents(&mut self, cx: &mut Context<Self>) {
         if self.draining || self.agents_told_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) { return; }
+        let Some(here) = crate::resume::Here::new(&self.core) else { return };
         let Some(mut told) = self.agents_told.take() else { return }; // a pass is running
         self.agents_told_at = Some(Instant::now());
-        let panes: Vec<_> = self.live.values().filter_map(crate::resume::pane).collect();
-        let (on, home) = (settings::get().restore_agents, mods::home());
+        let panes: Vec<_> = self.live.values().filter_map(|t| crate::resume::pane(t, &self.live)).collect();
+        let (on, home, generation) = (settings::get().restore_agents, mods::home(), self.core_generation);
         cx.spawn(async move |this, cx| {
             let told = cx.background_executor().spawn(async move {
-                crate::resume::tend(&panes, on, &home, &|| model::now_ms() / 1000, &crate::resume::Here, &mut told);
+                crate::resume::tend(&panes, on, &home, generation, &here, &mut told);
                 told
             }).await;
             let _ = this.update(cx, |this, _| this.agents_told = Some(told));
@@ -2948,16 +2952,22 @@ impl AppWindow {
     fn track_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let home = mods::home().to_string_lossy().into_owned();
         let mut todo: HashMap<(Option<String>, String), Vec<String>> = HashMap::new();
-        let mut moved = false;
+        let (mut moved, mut behind) = (false, Vec::new());
         for (addr, rec) in &self.live {
-            // Core's live folder of what runs there (any machine), else the shell's (local).
+            // Core's live folder of what runs there (any machine), else the shell's.
+            let front = rec.get("foreground").and_then(|f| f.get("pid")).and_then(Value::as_u64);
             let cwd = rec
                 .get("foreground")
                 .and_then(|f| f.get("cwd"))
                 .and_then(Value::as_str)
                 .map(str::to_owned)
-                // (a pid on another machine or inside WSL means nothing here)
-                .or_else(|| rec.get("pid").and_then(Value::as_u64).filter(|_| !addr.contains('/') && crate::wsl::active().is_none()).and_then(crate::process_cwd::read).map(|p| p.to_string_lossy().into_owned()))
+                .or_else(|| {
+                    if self.shell_folders.get(addr).is_none_or(|(of, _)| *of != front) {
+                        self.shell_folders.insert(addr.clone(), (front, self.cwds.get(addr).cloned()));
+                        behind.extend(rec.get("pid").and_then(Value::as_u64).map(|shell| (addr.clone(), front, shell)));
+                    }
+                    self.shell_folders[addr].1.clone()
+                })
                 .or_else(|| rec.get("cwd").and_then(Value::as_str).map(str::to_owned));
             let Some(cwd) = cwd else { continue };
             let busy = busy(rec);
@@ -2974,6 +2984,19 @@ impl AppWindow {
             }
         }
         self.folders_checked.retain(|a, _| self.live.contains_key(a));
+        self.shell_folders.retain(|a, _| self.live.contains_key(a));
+        for (addr, front, shell) in behind {
+            let (core, terminal) = (self.core.clone(), addr.clone());
+            cx.spawn(async move |this, cx| {
+                let answer = cx.background_executor().spawn(async move { core.call("terminal.processes", json!({ "terminal": terminal })) }).await;
+                let Ok(answer) = answer else { return };
+                let Some(cwd) = answer["processes"].as_array().into_iter().flatten().find(|p| p["pid"] == shell).and_then(|p| p["cwd"].as_str()) else { return };
+                // The next look at the folders uses it.
+                let _ = this.update(cx, |this, _| {
+                    if let Some(known) = this.shell_folders.get_mut(&addr).filter(|(of, _)| *of == front) { known.1 = Some(cwd.to_owned()); }
+                });
+            }).detach();
+        }
         // Refresh unnamed spaces when a terminal moves.
         if moved {
             self.save();
@@ -3465,7 +3488,7 @@ impl AppWindow {
 
     fn start_terminal_change(&mut self, address: String, change: TerminalChange, window: &mut Window, cx: &mut Context<Self>) {
         let machine = address.split_once('/').map(|(m, _)| m);
-        let (keep, labels) = match &change {
+        let (keep, mut labels) = match &change {
             TerminalChange::Keep { space, tab, .. } => (true, json!({
                 "apollo.space":crate::mirror::local(space, machine), "apollo.tab":crate::mirror::local(tab, machine),
             })),
@@ -3479,8 +3502,17 @@ impl AppWindow {
         // The drain must not need the foreground continuation to start this work.
         let job = cx.background_executor().spawn(async move {
             let result = (|| {
+                let record = core.call("terminal.get", json!({"terminal":addr}))?;
+                let mut params = json!({"terminal":addr,"keep":keep});
+                // In a pane of its own it doesn't end with the agent that started it. The label
+                // remembers that, so sending it back ties only one that was tied before.
+                if keep && record["die_with_parent"] == true {
+                    (params["outlive_parent"], labels["apollo.untied"]) = (true.into(), "1".into());
+                } else if !keep && record.pointer("/labels/apollo.untied").is_some() {
+                    (params["outlive_parent"], labels["apollo.untied"]) = (false.into(), "".into());
+                }
                 core.call("terminal.label", json!({"terminal":addr,"labels":labels}))?;
-                core.call("terminal.keep", json!({"terminal":addr,"keep":keep}))?;
+                core.call("terminal.keep", params)?;
                 anyhow::Ok(())
             })().map_err(|e| format!("{e:#}"));
             let _ = tx.send(result);
@@ -9909,6 +9941,91 @@ export default class extends View {
         view.update_in(cx, |this, _, _| {
             assert!(this.overlays.iter().any(|overlay| overlay.kind == super::OverlayKind::Toast));
         });
+    }
+
+    #[test]
+    fn a_helper_in_a_pane_of_its_own_outlives_its_starter() {
+        in_own_process("untied_helper");
+    }
+
+    #[gpui::test]
+    fn untied_helper(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("untied_helper") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        // t2 ends with its starter, and t3 was started to outlive it.
+        let mut records = std::collections::HashMap::from([("t2", json!({"die_with_parent":true,"labels":{}})), ("t3", json!({"die_with_parent":false,"labels":{}}))]);
+        let core = crate::apc::with_test_rpc(move |request| {
+            let (method, params) = (request["method"].as_str().unwrap(), &request["params"]);
+            let Some(record) = params["terminal"].as_str().and_then(|t| records.get_mut(t)) else { return Some(Ok(json!({}))) };
+            match method {
+                "terminal.label" => for (key, value) in params["labels"].as_object().unwrap() {
+                    if value == "" { record["labels"].as_object_mut().unwrap().remove(key); } else { record["labels"][key] = value.clone(); }
+                },
+                "terminal.keep" => {
+                    send.send(params.clone()).unwrap();
+                    if let Some(outlive) = params["outlive_parent"].as_bool() { record["die_with_parent"] = (!outlive).into(); }
+                }
+                _ => {}
+            }
+            Some(Ok(record.clone()))
+        });
+        view.update_in(cx, |this, _, _| {
+            this.core = core;
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "", "pa", "t1"));
+            for t in ["t1", "t2", "t3"] { this.live.insert(t.into(), json!({"state":"live","parent":"t1","labels":{}})); }
+        });
+        for (terminal, name, sent) in [
+            ("t2", "terminal.keep", json!({"terminal":"t2","keep":true,"outlive_parent":true})),
+            ("t2", "terminal.park", json!({"terminal":"t2","keep":false,"outlive_parent":false})),
+            ("t2", "terminal.keep", json!({"terminal":"t2","keep":true,"outlive_parent":true})),
+            ("t3", "terminal.keep", json!({"terminal":"t3","keep":true})),
+            ("t3", "terminal.park", json!({"terminal":"t3","keep":false})),
+        ] {
+            view.update_in(cx, |this, window, cx| {
+                assert_eq!(this.run_as(name, json!({"terminal":terminal}), false, window, cx)["pending"], true);
+            });
+            cx.run_until_parked();
+            assert_eq!(requests.try_iter().collect::<Vec<_>>(), [sent]);
+        }
+    }
+
+    #[test]
+    fn the_shells_folder_stands_in_for_one_that_cannot_be_read() {
+        in_own_process("shell_folders");
+    }
+
+    #[gpui::test]
+    fn shell_folders(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("shell_folders") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| {
+            if request["method"] != "terminal.processes" { return Some(Ok(json!({}))); }
+            send.send(request["params"]["terminal"].as_str().unwrap().to_owned()).unwrap();
+            Some(Ok(json!({"processes":[{"pid":10,"cwd":"/shell"},{"pid":20,"name":"sudo"}],"complete":false})))
+        });
+        view.update_in(cx, |this, _, _| this.core = core);
+        let look = |cx: &mut gpui::VisualTestContext, front: serde_json::Value| {
+            for _ in 0..2 {
+                view.update_in(cx, |this, window, cx| {
+                    for t in ["t1", "box/t1"] { this.live.insert(t.into(), json!({"state":"live","pid":10,"cwd":"/start","foreground":front})); }
+                    this.track_folders(window, cx);
+                });
+                cx.run_until_parked();
+            }
+            let mut asked: Vec<_> = requests.try_iter().collect();
+            asked.sort();
+            (asked, view.update_in(cx, |this, _, _| [this.cwds["t1"].clone(), this.cwds["box/t1"].clone()]))
+        };
+        let both = |cwd: &str| [cwd.to_owned(), cwd.to_owned()];
+        assert_eq!(look(cx, json!({"pid":10,"cwd":"/there"})), (vec![], both("/there")));
+        assert_eq!(look(cx, json!({"pid":20,"name":"sudo"})), (vec!["box/t1".to_owned(), "t1".into()], both("/shell")));
+        assert_eq!(look(cx, json!({"pid":20,"name":"sudo"})), (vec![], both("/shell")));
+        assert_eq!(look(cx, json!({"pid":10,"cwd":"/back"})), (vec![], both("/back")));
     }
 
     #[test]
