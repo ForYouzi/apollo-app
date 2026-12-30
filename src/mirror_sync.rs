@@ -3,18 +3,20 @@
 use crate::{
     apc::{self, Core},
     model::now_ms,
-    process::{Process, process},
     shared::Shared,
 };
-use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, label_changes};
+use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, gone, label_changes, missing_labels};
 use serde_json::{Value, json};
-use std::{collections::{HashMap, HashSet}, sync::{LazyLock, mpsc}, time::Duration};
+use std::{collections::{HashMap, HashSet}, sync::mpsc, time::Duration};
 
 #[derive(Default)]
 pub struct Slot {
     pub shared: Shared,
     /// It was read once, so what the window shows of the machine is its own.
     pub known: bool,
+    /// A test put it together (`seed_layouts`).
+    #[cfg(test)]
+    pub seeded: bool,
     pub available: bool,
     pub read_attempted: bool,
     pub connected: bool,
@@ -61,6 +63,13 @@ impl Slot {
         if self.available { "ready" }
         else if self.connected && !self.read_attempted { "loading" }
         else { "unavailable" }
+    }
+
+    /// This version is what the window shows. After a new connection it can be another core's.
+    pub fn has(&self, version: u64) -> bool {
+        #[cfg(test)]
+        if self.seeded && self.shared.version == version { return true; }
+        self.available && self.known && self.shared.version == version
     }
 
     pub fn ready(&self) -> bool {
@@ -162,28 +171,14 @@ pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) {
     }
 }
 
+/// The id of the core of this computer: by it a process there is known.
+fn computer(core: &Core) -> &str { core.hello["core"]["id"].as_str().unwrap_or_default() }
+
 /// This process, in what it starts and ends: when it is gone, another one finishes that.
-pub fn writer(core: &Core) -> Writer {
-    static STARTED: LazyLock<u64> = LazyLock::new(|| match process(std::process::id()) { Process::Since(at) => at, _ => now_ms() });
-    Writer { computer: core.hello["core"]["id"].as_str().unwrap_or_default().to_owned(), pid: std::process::id(), started_ms: *STARTED }
-}
+pub fn writer(core: &Core) -> Writer { Writer::here(computer(core)) }
 
-/// The start of a process is known to a second or two.
-const SAME_START_MS: u64 = 2_000;
-
-/// Of those who started or ended something: the ones that surely run no more. Only for this computer
-/// can that be said.
-fn gone(layout: &Layout, me: &Writer) -> Vec<Writer> {
-    let writers = layout.pending.values().filter_map(|p| p.by.clone()).chain(layout.closing.values().filter_map(|c| c.by.clone()));
-    writers.filter(|w| w.computer == me.computer && match process(w.pid) {
-        Process::Gone => true,
-        Process::Since(at) => at.abs_diff(w.started_ms) > SAME_START_MS,
-        Process::Unknown => false,
-    }).collect()
-}
-
-fn seen(layout: &Layout, me: &Writer, live: Vec<LiveTerminal>) -> Seen {
-    Seen { live, now_ms: now_ms(), gone: gone(layout, me) }
+fn seen(layout: &Layout, core: &Core, live: Vec<LiveTerminal>) -> Seen {
+    Seen { live, now_ms: now_ms(), gone: gone(layout, computer(core)) }
 }
 
 fn living(address: &str, record: &Value) -> LiveTerminal {
@@ -199,7 +194,8 @@ fn living(address: &str, record: &Value) -> LiveTerminal {
 /// starts again but who shows them: those that Apollo TUI started.
 fn waiting<'a>(layout: &Layout, records: impl Iterator<Item = (&'a str, &'a Value)>) -> Vec<String> {
     let known: HashSet<_> = layout.terminals().into_iter().collect();
-    let waits = |record: &Value| record["waiting"] == true && record["reason"] != "parked";
+    // Core itself starts one whose folder is gone, once that is back.
+    let waits = |record: &Value| record["waiting"] == true && record["reason"] != "parked" && !record["missing_folder"].is_string();
     records.filter(|(address, record)| waits(record) && known.contains(local(address))).map(|(address, _)| address.to_owned()).collect()
 }
 
@@ -210,46 +206,54 @@ fn local(address: &str) -> &str { crate::mirror::local(address, address.split_on
 pub fn fits(layout: &Layout, core: &Core, machine: &str, live: &HashMap<String, Value>, tried: &HashSet<String>) -> bool {
     let here = || live.iter().filter(|(address, _)| address.split_once('/').map_or("", |(m, _)| m) == machine).map(|(a, r)| (a.as_str(), r));
     waiting(layout, here()).iter().all(|address| tried.contains(address))
-        && apollo_layout::fits(layout, &seen(layout, &writer(core), here().map(|(a, r)| living(a, r)).collect()))
+        && apollo_layout::fits(layout, &seen(layout, core, here().map(|(a, r)| living(a, r)).collect()))
 }
 
 /// Brings a machine's layout and its terminals together again, from what the core has now. Every
 /// window and Apollo TUI do that when a core comes back: the first one writes, the others read that
 /// and find nothing to do. Programs that wait start again. Those that did not.
 pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
-    let me = writer(core);
     let timeout = Duration::from_secs(10);
     for _ in 0..3 {
         let (layout, version) = read(core, machine, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
         // After the layout, so that nothing that started in between looks gone.
         let list = core.call("terminal.list", json!({"on":on(machine)}))?;
-        let listed = || list["terminals"].as_array().into_iter().flatten().filter_map(|t| Some((t["address"].as_str()?, t)));
-        let live = listed().map(|(address, t)| living(address, t)).collect();
-        let done = apollo_layout::repair(&layout, &seen(&layout, &me, live));
+        // Without a list, nothing says that a program is gone.
+        let listed: Vec<_> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?, t))).collect();
+        let live: Vec<_> = listed.iter().map(|(address, t)| living(address, t)).collect();
+        let done = apollo_layout::repair(&layout, &seen(&layout, core, live.clone()));
         if done.layout != layout {
             match set(core, machine, &done.layout, version, timeout) {
                 Err(e) if apc::error_kind(&e) == Some("conflict") => continue,
                 written => { written?; }
             }
         }
-        // By what they have, not by what changed: who wrote before may have died before this.
-        let has = |terminal: &str, name: &str| listed().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["labels"][name].as_str().map(str::to_owned));
-        let mut labels = label_changes(&Layout::default(), &done.layout);
-        labels.extend(label_changes(&layout, &done.layout).into_iter().filter(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str())));
-        for (terminal, labels) in &mut labels { labels.retain(|name, value| has(terminal, name) != *value); }
-        labels.retain(|(_, labels)| !labels.is_empty());
+        let mut labels = label_changes(&layout, &done.layout);
+        labels.retain(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str()));
+        labels.extend(missing_labels(&done.layout, &live));
         label(core, machine, labels);
+        // One that a script started for a space, or for nothing, stays from now on.
+        let placed = |address: &str| done.layout.terminals().contains(local(address)) && !layout.terminals().contains(local(address));
+        for (address, _) in listed.iter().filter(|(address, record)| placed(address) && record["keep"] == false) { keep(core, address); }
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
-        return Ok(waiting(&done.layout, listed()).into_iter().filter(|address| !starts_again(core, address)).collect());
+        let folder = |address: &str| listed.iter().find(|(a, _)| *a == address).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
+        return Ok(waiting(&done.layout, listed.iter().copied()).into_iter().filter(|address| !starts_again(core, address, folder(address))).collect());
     }
     Ok(Vec::new())
 }
 
-/// Core starts it with its resume command, else its shell, in the folder where it was. When somebody
-/// else did meanwhile, that is as good.
-fn starts_again(core: &Core, address: &str) -> bool {
-    let Err(e) = core.call("terminal.recover", json!({"terminal":address})) else { return true };
+fn keep(core: &Core, address: &str) {
+    if let Err(e) = core.call("terminal.keep", json!({"terminal":address, "keep":true})) {
+        crate::logs::error!("cannot keep {} over a restart: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
+    }
+}
+
+/// Core starts it with its resume command, else its shell, in the folder where it was and in no
+/// other: elsewhere an agent doesn't find its conversation. When somebody else did meanwhile, that is
+/// as good.
+fn starts_again(core: &Core, address: &str, folder: Option<String>) -> bool {
+    let Err(e) = core.call("terminal.recover", json!({"terminal":address, "cwd":folder.filter(|f| !f.is_empty())})) else { return true };
     if apc::error_kind(&e) == Some("refused") { return true; }
     crate::logs::error!("cannot start {} again: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
     false

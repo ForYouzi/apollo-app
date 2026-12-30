@@ -32,6 +32,17 @@ function said(a) {
   const path = /^[~/]|^[A-Za-z]:\\/.test((a?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   return live && live !== (a?.terminal ?? a?.address) && live !== program?.name && !path && !live.includes("@") && live.toLowerCase() !== program?.key ? live : "";
 }
+// An agent, and right after it those it started that have no pane, as agents() lists them: they stay together.
+// `items`: agents, or { agent } of each.
+function families(items) {
+  const found = [];
+  for (const item of items) (item.agent ?? item).starter && found.length ? found.at(-1).push(item) : found.push([item]);
+  return found;
+}
+// Whose box each agent is in: that of the machine its family's first runs on.
+export const homes = list => new Map(families(list).flatMap(family => family.map(a => [a.address, machineOf(family[0])])));
+// How far a card is set in: a step for each agent above it, two at most.
+const indent = (a, narrow) => Math.min(a.depth ?? 0, 2) * (narrow ? 8 : 16);
 // It opens over the tab.
 const goTo = a => paneless(a) ? run("terminal.peek", { terminal: a.address }) : run("pane.focus", { pane: a.pane });
 const menuOf = a => openMenu(paneless(a) ? "helper" : "agent", { terminal: a.address });
@@ -53,7 +64,7 @@ function labelsFor(list) {
     if (paneless(a)) {
       const k = all.get(a.address) ?? a, own = a.tab_name !== a.program?.name && a.tab_name;
       // One whose pane was taken away is called as its card was before that.
-      const alone = a.background && !list.some(b => b.address === k.parent);
+      const alone = a.background && !a.starter;
       const name = alone && (a.agent_name || a.pane_name || own || said(a)) || called(k);
       labels.set(a.address, { label: name, detail: name });
       continue;
@@ -112,6 +123,9 @@ export function badge(t, status) {
     .child(div().size(8).rounded(4).bg(t[status]));
 }
 
+// Before the icon of an agent that another one started, where it has no pane of its own.
+const childMark = t => svg("mods/workspace-chrome/corner-down-right.svg").size(12).flex_none().text_color(t.dim);
+
 export function mark(t, status, compact = false) {
   if (status === "blocked") return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
     .bg(tint(t.blocked, "26") ?? t.raised).text_color(t.blocked).text_size("small").font_semibold().child(compact ? "!" : "Needs you");
@@ -133,8 +147,9 @@ export function agentsTall(folded) {
   if (folded) return 90 + list.length * 42;
   if (!list.length) return 80;
   const groupOf = a => a.pinned ? "pinned" : a.background ? "background" : groupedBySpace() ? `space-${a.space}` : null;
-  const groups = new Set(list.map(groupOf).filter(Boolean)), hidden = foldedGroups();
-  return 40 + list.filter(a => !hidden.has(groupOf(a))).length * (CARD + GAP) + groups.size * 30;
+  const all = families(list).map(family => [groupOf(family[0]), family.length]);
+  const groups = new Set(all.map(([group]) => group).filter(Boolean)), hidden = foldedGroups();
+  return 40 + all.reduce((sum, [group, count]) => sum + (hidden.has(group) ? 0 : count), 0) * (CARD + GAP) + groups.size * 30;
 }
 
 export class AgentList {
@@ -190,20 +205,20 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  // `boxed`: in its machine's box, whose heading names the machine.
-  row(t, a, { label, detail }, now, byPriority, boxed) {
+  // `box`: the machine whose box it is in, and whose heading says so; undefined without boxes. `from`: the agent that started it.
+  row(t, a, { label, detail }, now, byPriority, box, from) {
     const machine = machineOf(a), gone = awayOf(machine), away = Boolean(gone);
     // Away, its status is what it was then.
     const duration = away ? agoOf(gone) : age(now - this.changed[a.address].at);
     const pic = appIcon(a.program, 18, t);
     const word = away ? was[a.status] : sections[a.status], ink = away || a.status === "idle" ? t.dim : t[a.status];
     // Under a space's own heading, its name would only repeat.
-    const where = [byPriority || a.pinned || a.background ? a.space_name : null, boxed || !machine ? null : machineLabel(machine), duration].filter(Boolean).join(" · ");
-    return h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
+    const where = [byPriority || a.pinned || a.background ? a.space_name : null, machine === (box ?? null) ? null : machine ? machineLabel(machine) : "This computer", duration].filter(Boolean).join(" · ");
+    return h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).ml(indent(a, this.narrow)).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
       .bg(a.focused ? here(t) : t.raised)
       .when(!a.focused, el => el.hover(s => s.bg(t.hover))).cursor_pointer()
       .child(bar(spaceColor(t, a), Boolean(a.focused)))
-      .tooltip([a.space_name, detail, machine && machineLabel(machine)].filter(Boolean).join(" · "))
+      .tooltip([a.space_name, detail, from && `from ${from}`, machine && machineLabel(machine)].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -211,13 +226,14 @@ export class AgentList {
       })
       .on_click(() => goTo(a))
       .on_mouse_down("right", () => menuOf(a))
+      .when(Boolean(a.starter), el => el.child(childMark(t).mr(-5)))
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().when(away, icon => icon.opacity(0.4)).child(pic)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().w_full().truncate().line_height(1.3).text_color(away ? t.dim : a.status === "idle" && !a.focused ? t.muted : t.foreground).child(nameOf(a, { label, detail })))
         .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size("small").line_height(1.3).text_color(t.dim)
           .when(Boolean(word), el => el.child(div().flex_none().text_color(ink).child(word)).child("·"))
           .child(div().flex_1().min_w(0).truncate().child(where))))
-      .when(this.hovered === a.address, el => el.child(
+      .when(this.hovered === a.address && !a.starter, el => el.child(
         div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip(a.pinned ? "Unpin" : "Pin to the top")
@@ -244,29 +260,34 @@ export class AgentList {
     this.track(list, now);
     const top = list.map(a => ({ agent: a, state: known(a) }));
     const byPriority = !groupedBySpace();
+    // An agent moves with those it started. One of them that needs the person lifts them all.
+    const all = families(top), lead = family => family.find(item => item.state === "blocked") ?? family[0];
     // Those of machines that are away come last, in the order they had.
-    if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
-      || (a.state || b.state ? 0 : urgency(b.agent.status) - urgency(a.agent.status))
-      || this.changed[b.agent.address].at - this.changed[a.agent.address].at
-      || b.agent.seq - a.agent.seq);
-    const pinned = top.filter(item => item.agent.pinned);
-    const rest = top.filter(item => !item.agent.pinned && !item.agent.background);
-    // Those without a tab: a group of their own at the end.
-    const background = top.filter(item => !item.agent.pinned && item.agent.background);
+    if (byPriority) all.sort((x, y) => {
+      const a = lead(x), b = lead(y);
+      return urgency(b.state) - urgency(a.state)
+        || (a.state || b.state ? 0 : urgency(b.agent.status) - urgency(a.agent.status))
+        || this.changed[b.agent.address].at - this.changed[a.agent.address].at
+        || b.agent.seq - a.agent.seq;
+    });
+    // Each with the one that started it, in the box of its machine. Those without a tab are a group at the end.
+    const groupOf = agent => agent.pinned ? "pinned" : agent.background ? "background" : "rest";
+    const of = (group, machine) => all.filter(([{ agent }]) => groupOf(agent) === group && (machine === undefined || machineOf(agent) === machine)).flat();
 
     const parts = boxes
-      ? boxes.map(machine => ({ machine, pinned: pinned.filter(({ agent }) => machineOf(agent) === machine), rest: rest.filter(({ agent }) => machineOf(agent) === machine), background: background.filter(({ agent }) => machineOf(agent) === machine) }))
-      : [{ pinned, rest, background }];
+      ? boxes.map(machine => ({ machine, pinned: of("pinned", machine), rest: of("rest", machine), background: of("background", machine) }))
+      : [{ pinned: of("pinned"), rest: of("rest"), background: of("background") }];
     const ordered = parts.flatMap(part => [...part.pinned, ...part.rest, ...part.background]);
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     const titles = labelsFor(ordered.map(({ agent }) => agent));
+    const named = new Map(ordered.map(({ agent }) => [agent.address, nameOf(agent, titles.get(agent.address))]));
     const tile = ({ agent: a, state }) => {
-      const name = nameOf(a, titles.get(a.address)), away = awayOf(machineOf(a));
+      const name = named.get(a.address), away = awayOf(machineOf(a));
       return h_flex().relative().h(42).flex_none().items_center().justify_center()
         .when(Boolean(a.focused), el => el.child(foldedBar(spaceColor(t, a))))
         .child(h_flex().id(`agent-${a.address}`).relative().size(34).rounded(9).items_center().justify_center().cursor_pointer()
           .bg(a.focused ? here(t) : tint(spaceColor(t, a), "38") ?? t.raised).hover(s => s.bg(t.hover))
-          .tooltip([name, a.space_name, away ? was[a.status] : sections[state], agoOf(away)].filter(Boolean).join(" · ")).on_click(() => goTo(a))
+          .tooltip([name, a.starter && `from ${named.get(a.starter)}`, a.space_name, away ? was[a.status] : sections[state], agoOf(away)].filter(Boolean).join(" · ")).on_click(() => goTo(a))
           .on_mouse_down("right", () => menuOf(a))
           .child(div().when(Boolean(away) || (state === "idle" && !a.focused), el => el.opacity(away ? 0.4 : 0.55))
             .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))
@@ -303,7 +324,7 @@ export class AgentList {
           .child(div().flex_1())
           .when(!open && top && top !== "idle", el => el.child(mark(t, top, true)))
           .when(!open, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(13).text_color(t.dim)));
-        return [...(header ? [header] : []), ...(open ? members.map(({ agent: a }) => this.row(t, a, titles.get(a.address), now, byPriority, Boolean(boxes))) : [])];
+        return [...(header ? [header] : []), ...(open ? members.map(({ agent: a }) => this.row(t, a, titles.get(a.address), now, byPriority, boxes ? machine : undefined, a.starter && named.get(a.starter))) : [])];
       });
     };
     return boxes ? parts.map(draw) : draw(parts[0]);

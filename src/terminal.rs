@@ -4,6 +4,7 @@
 mod drag_paths;
 
 use crate::apc::{Core, Snapshot, Stream};
+use crate::typing::Typing;
 use crate::vt::{self, CursorShape, Rgb, Select, Vt};
 use ghostty_sys::*;
 use gpui::prelude::FluentBuilder as _;
@@ -158,6 +159,9 @@ struct ProgramPadding {
 struct Grid {
     padding: Option<ProgramPadding>,
     vt: Vt,
+    /// The terminal as it was when the connection went, until it is painted again: what is typed
+    /// goes out as its program wants it.
+    before: Option<Vt>,
     fitted: (u16, u16),
     size_control: bool,
     leads: Option<bool>,
@@ -206,6 +210,11 @@ pub struct TerminalView {
     pub exit_code: Option<i64>,
     /// The core connection dropped; waiting to reattach.
     pub lost: bool,
+    typing: RefCell<Typing>,
+    /// By this core counts what is typed here, also when the view comes back.
+    input_id: String,
+    /// Asks which program is there, after the line to its machine is back.
+    program_check: Option<Task<()>>,
     /// A left-button selection drag is in progress.
     selecting: bool,
     /// That drag began with Shift+click on a selection: it moves the selection's end.
@@ -340,6 +349,11 @@ pub fn initial_display(window: &Window) -> serde_json::Value {
 }
 
 impl Grid {
+    /// What says how the program wants keys and pastes.
+    fn modes(&mut self) -> &mut Vt {
+        self.before.as_mut().unwrap_or(&mut self.vt)
+    }
+
     fn ready_to_attach(&mut self) {
         self.attach_ready = true;
         if let Some(ready) = self.fit_ready.take() {
@@ -471,6 +485,9 @@ impl TerminalView {
             ended: None,
             exit_code: None,
             lost: false,
+            typing: RefCell::default(),
+            input_id: format!("{:016x}", std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), ())),
+            program_check: None,
             selecting: false,
             extending: false,
             published_selection: None,
@@ -489,8 +506,9 @@ impl TerminalView {
             grid: Rc::new(RefCell::new(Grid {
                 padding: None,
                 vt: Vt::new(size_hint.0.max(2), size_hint.1.max(1)),
+                before: None,
                 fitted: (size_hint.0.max(2), size_hint.1.max(1)),
-                size_control: core.supports_size_control(),
+                size_control: true,
                 leads: None,
                 core: core.clone(),
                 channel: None,
@@ -560,6 +578,7 @@ impl TerminalView {
     /// take seconds, and the window must keep drawing meanwhile.
     fn connect(&mut self, core: Arc<Core>, resumed: bool, cx: &mut Context<Self>) {
         self._render_hold = None;
+        self.program_check = None;
         self.links_lost = false;
         self.snapshot.cut();
         self.replays = resumed;
@@ -567,11 +586,14 @@ impl TerminalView {
         let fit_ready = {
             let mut g = self.grid.borrow_mut();
             g.leads = None;
-            g.size_control = core.supports_size_control();
+            g.size_control = true;
             let (cols, rows) = g.fitted;
             // The core repaints the whole screen (and history) on attach.
             let cell = device_cell(g.cell, g.scale);
-            g.vt = Vt::new(cols, rows);
+            let before = std::mem::replace(&mut g.vt, Vt::new(cols, rows));
+            let typing = self.typing.get_mut();
+            if g.channel.take().is_some() { typing.lost(); }
+            if typing.keeps(Instant::now()) { g.before.get_or_insert(before); }
             g.vt.resize(cols, rows, cell.0, cell.1);
             if self.search_open {
                 g.vt.start_search(&self.search_query);
@@ -579,7 +601,6 @@ impl TerminalView {
             g.vt_cell = cell;
             g.told_display = None;
             g.core = core.clone();
-            g.channel = None;
             if g.attach_ready {
                 None
             } else {
@@ -589,7 +610,7 @@ impl TerminalView {
             }
         };
         self.selection_changed(cx);
-        let (address, snapshots) = (self.address.clone(), !self.no_snapshots);
+        let (address, snapshots, input_id) = (self.address.clone(), !self.no_snapshots, self.input_id.clone());
         let deadline = cx.background_executor().timer(self.attach_deadline.saturating_duration_since(cx.background_executor().now()));
         // Replacing the task drops an attach still in flight for an older connection.
         self._reader = Some(cx.spawn(async move |this, cx| {
@@ -611,7 +632,7 @@ impl TerminalView {
                 let facts = display_update(&mut g.told_display, &vt::theme(), cell).unwrap();
                 (g.fitted.0, g.fitted.1, facts)
             }) else { return };
-            let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, resumed, snapshots) }).await;
+            let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, resumed, snapshots, &input_id) }).await;
             let Ok(Some(rx)) = this.update(cx, |this, cx| this.attached(attached, (cols, rows), cx)) else {
                 return;
             };
@@ -679,6 +700,7 @@ impl TerminalView {
                     g.core.focus(attached.channel, true);
                 }
                 drop(g);
+                self.send_kept(&attached.terminal, attached.received);
                 if let Some(t) = attached.terminal.get("title").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
                     self.set_title(t, cx);
                 }
@@ -844,10 +866,35 @@ impl TerminalView {
         assert!(self.ingest([Stream::Data(bytes.to_vec())], cx));
     }
 
+    /// The program can be another one by now: only the core there knows.
+    fn line_is_back(&mut self, number: u32, received: u64, cx: &mut Context<Self>) {
+        let (core, address) = (self.grid.borrow().core.clone(), self.address.clone());
+        self.program_check = Some(cx.spawn(async move |this, cx| {
+            let record = cx.background_executor().spawn(async move { core.call("terminal.get", json!({"terminal": address})) }).await;
+            let _ = this.update(cx, |this, _| {
+                let g = this.grid.borrow();
+                let Some(channel) = g.channel else { return };
+                g.core.send(channel, crate::apc::REATTACHED, &[&number.to_le_bytes()[..], &received.to_le_bytes()].concat());
+                drop(g);
+                this.send_kept(&record.unwrap_or_default(), Some(received));
+            });
+        }));
+    }
+
+    /// Sends what was typed while the terminal was away, before anything new.
+    fn send_kept(&self, terminal: &Value, received: Option<u64>) {
+        let kept = self.typing.borrow_mut().back(terminal, received, Instant::now());
+        match kept {
+            Ok(kept) => self.type_in(&kept),
+            Err(why) => crate::logs::error!("what was typed into {} while apollo-core was away is dropped: {why}", crate::logs::terminal(&self.address)),
+        }
+    }
+
     /// Feeds relayed bytes in; returns false once the stream is over.
     fn ingest(&mut self, batch: impl IntoIterator<Item = Stream>, cx: &mut Context<Self>) -> bool {
         let mut open = true;
         let mut size_changed = false;
+        let mut reattached = None;
         let title = {
             let mut g = self.grid.borrow_mut();
             for item in batch {
@@ -857,6 +904,7 @@ impl TerminalView {
                         if let Some(ch) = g.channel { g.core.credit(ch, piece.len()); }
                         whole = self.snapshot.push(piece);
                     }
+                    Stream::Confirmed(_) => {}
                     _ => self.snapshot.cut(),
                 }
                 match item {
@@ -866,12 +914,15 @@ impl TerminalView {
                             crate::logs::debug!("cannot read the snapshot of {}: it is painted from its output", crate::logs::terminal(&self.address));
                             self.no_snapshots = true;
                             if let Some(ch) = g.channel.take() { g.core.detach(ch); }
+                            self.typing.get_mut().lost();
                             self.lost = true;
                             cx.notify();
                             return false;
                         }
+                        g.before = None;
                     }
                     Stream::Data(bytes) => {
+                        g.before = None;
                         g.vt.allow_clipboard_write(crate::settings::get().clipboard_write);
                         g.vt.write(&bytes);
                         let [clipboard, primary] = g.vt.take_clipboard();
@@ -903,6 +954,7 @@ impl TerminalView {
                     Stream::SizeControl { .. } => {}
                     Stream::Closed(why) if why["reason"] == "size_control_lost" => {
                         g.channel = None;
+                        self.typing.get_mut().lost();
                         self.lost = true;
                         cx.notify();
                         return false;
@@ -911,10 +963,18 @@ impl TerminalView {
                         open = false;
                         g.channel = None;
                         self.exit_code = why["exit_code"].as_i64();
+                        // What comes there next is another program.
+                        *self.typing.get_mut() = Typing::default();
                         self.ended = Some(why.get("reason").and_then(|r| r.as_str()).unwrap_or("ended").to_owned());
+                    }
+                    Stream::Confirmed(bytes) => self.typing.get_mut().confirmed(bytes),
+                    Stream::Reattached { number, received } => {
+                        self.typing.get_mut().lost();
+                        reattached = Some((number, received));
                     }
                     Stream::Lost => {
                         g.channel = None;
+                        self.typing.get_mut().lost();
                         self.lost = true;
                         cx.notify();
                         return false;
@@ -923,6 +983,7 @@ impl TerminalView {
             }
             g.vt.take_title()
         };
+        if let Some((number, received)) = reattached { self.line_is_back(number, received, cx); }
         if let Some(title) = title {
             let title = if title.is_empty() { self.address.clone() } else { title };
             self.set_title(&title, cx);
@@ -1036,13 +1097,25 @@ impl TerminalView {
 
     fn send(&self, bytes: &[u8]) {
         self.typed_at.set(Some(Instant::now()));
+        self.type_in(bytes);
+    }
+
+    fn type_in(&self, bytes: &[u8]) {
         let mut g = self.grid.borrow_mut();
-        if let Some(ch) = g.channel
-            && !bytes.is_empty()
+        let mut typing = self.typing.borrow_mut();
+        if !bytes.is_empty()
+            && (g.channel.is_some() || typing.is_away())
+            && typing.passes(bytes, true, Instant::now())
+            && let Some(ch) = g.channel
         {
             g.vt.scroll_to_bottom();
             g.core.input(ch, bytes);
         }
+    }
+
+    /// Whether what is typed goes to the program, now or when it is back.
+    fn takes_typing(&self) -> bool {
+        self.is_attached() || self.typing.borrow().keeps(Instant::now())
     }
 
     fn send_pointer_input(&self, g: &Grid, bytes: &[u8], interactive: bool) {
@@ -1052,7 +1125,7 @@ impl TerminalView {
             if interactive {
                 self.typed_at.set(Some(Instant::now()));
             }
-            g.core.input(ch, bytes);
+            if self.typing.borrow_mut().passes(bytes, false, Instant::now()) { g.core.input(ch, bytes); }
         }
     }
 
@@ -1061,7 +1134,7 @@ impl TerminalView {
         let local_windows = cfg!(windows) && crate::wsl::active().is_none();
         match drag_paths::quote_paths(paths, &self.address, local_windows) {
             Ok(text) => {
-                let bytes = self.grid.borrow().vt.paste_bytes(&text);
+                let bytes = self.grid.borrow_mut().modes().paste_bytes(&text);
                 self.send(&bytes);
             }
             Err(body) => drag_paths::unavailable(body),
@@ -1188,7 +1261,7 @@ impl TerminalView {
         if let Some(paths) = copied_files(&item) {
             self.dropped(paths, cx);
         } else if let Some(text) = item.text() {
-            let bytes = self.grid.borrow().vt.paste_bytes(&text);
+            let bytes = self.grid.borrow_mut().modes().paste_bytes(&text);
             self.send(&bytes);
         } else if item.entries().iter().any(|e| matches!(e, ClipboardEntry::Image(_))) {
             self.paste_image(cx);
@@ -1199,14 +1272,15 @@ impl TerminalView {
     /// that takes no pastes would read each line as typed and run it.
     pub fn paste_text(&mut self, text: &str) -> Result<(), String> {
         let bytes = {
-            let grid = self.grid.borrow();
-            if grid.channel.is_none() {
+            if !self.takes_typing() {
                 return Err("the terminal is not connected".into());
             }
-            if !grid.vt.takes_pastes() {
+            let mut grid = self.grid.borrow_mut();
+            let modes = grid.modes();
+            if !modes.takes_pastes() {
                 return Err("the program in that terminal does not accept pasted text right now".into());
             }
-            grid.vt.paste_bytes(&plain_text(text))
+            modes.paste_bytes(&plain_text(text))
         };
         self.send(&bytes);
         Ok(())
@@ -1218,7 +1292,7 @@ impl TerminalView {
             return;
         }
         let text = if cfg!(windows) { cx.read_from_clipboard().and_then(|c| c.text()) } else { None };
-        let bytes = paste_image_fallback(&mut self.grid.borrow_mut().vt, text.as_deref());
+        let bytes = paste_image_fallback(self.grid.borrow_mut().modes(), text.as_deref());
         if let Some(bytes) = bytes {
             self.send(&bytes);
         }
@@ -1427,7 +1501,7 @@ impl TerminalView {
 
     pub fn send_key(&mut self, keys: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let event = synthetic_key(keys)?;
-        if self.grid.borrow().channel.is_none() {
+        if !self.takes_typing() {
             return Err(format!("terminal {:?} has no attached input channel", self.address));
         }
         self.send_key_event(&event, true, cx);
@@ -1456,7 +1530,7 @@ impl TerminalView {
         if !k.key.starts_with("shift") && !k.key.starts_with("control") && !k.key.starts_with("alt") {
             self.clear_selection(cx);
         }
-        let bytes = key_bytes_with_alt_override(&mut self.grid.borrow_mut().vt, ev, force_alt);
+        let bytes = key_bytes_with_alt_override(self.grid.borrow_mut().modes(), ev, force_alt);
         if let Some(bytes) = bytes {
             self.send(&bytes);
             return true;
@@ -3867,7 +3941,7 @@ impl Render for TerminalView {
                     // macOS has no PRIMARY selection, so an unclaimed middle-click does nothing.
                     #[cfg(target_os = "linux")]
                     if let Some(text) = _cx.read_from_primary().and_then(|item| item.text()).filter(|text| !text.is_empty()) {
-                        let bytes = this.grid.borrow().vt.paste_bytes(&text);
+                        let bytes = this.grid.borrow_mut().modes().paste_bytes(&text);
                         this.send(&bytes);
                     }
                     #[cfg(target_os = "windows")]
@@ -4317,7 +4391,7 @@ mod tests {
                     Stream::SizeControl { cols: 90, rows: 24, leads: true } => assert_eq!(received.len(), 997),
                     Stream::SizeControl { .. } => panic!("unexpected geometry"),
                     Stream::Snapshot(_) => panic!("unexpected snapshot"),
-                    Stream::Lost => panic!("unexpected lost connection"),
+                    _ => panic!("unexpected lost connection"),
                 }
             }
         }
@@ -4483,7 +4557,7 @@ mod tests {
         let (_tx, stream) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: false };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(0), channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
 
             terminal.ingest([super::Stream::SizeControl { cols: 88, rows: 24, leads: false }], cx);
@@ -4519,7 +4593,7 @@ mod tests {
         let (_output, stream) = async_channel::unbounded();
         let row = |terminal: &super::TerminalView| terminal.grid.borrow().vt.viewport_row(0).unwrap().iter().map(|c| c.text.clone()).collect::<String>();
         terminal.update(cx, |terminal, cx| {
-            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: true };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(0), channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: true };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             while frames.try_recv().is_ok() {}
             terminal.ingest([SizeControl { cols: 30, rows: 5, leads: true }, Data(b"old".to_vec())], cx);
@@ -4547,6 +4621,108 @@ mod tests {
         }
         assert_eq!(credit, 3 + whole.len() - 1 + 2 + whole.len() + 5, "for every piece");
         assert!(!resized, "the links are there: the program is not asked to draw again");
+    }
+
+    #[gpui::test]
+    fn what_is_typed_and_pasted_while_core_is_away_goes_first_as_the_program_wants_it(cx: &mut gpui::TestAppContext) {
+        use super::{Stream, TerminalView};
+        use gpui::AppContext;
+        let (core, _frames) = crate::apc::test_core(true);
+        let terminal = cx.new(|cx| TerminalView::attach(core, "t1".into(), (40, 5), cx));
+        cx.run_until_parked();
+        // A program with the kitty keyboard that takes pastes, on the stream of a core.
+        let attach = |terminal: &mut TerminalView, pid: u64, received: u64, cx: &mut gpui::Context<TerminalView>| {
+            let (core, frames) = crate::apc::test_core(true);
+            terminal.reattach(core, cx);
+            let stream = async_channel::unbounded().1;
+            let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(received), channel: 7, stream, terminal: json!({"pid": pid}), size_control: true, snapshots: false };
+            assert!(terminal.attached(Ok(attached), (40, 5), cx).is_some());
+            frames
+        };
+        let typed = |frames: &std::sync::mpsc::Receiver<Vec<u8>>| frames.try_iter().filter(|frame| frame[..5] == [7, 0, 0, 0, crate::apc::DATA])
+            .map(|frame| String::from_utf8(frame[9..].to_vec()).unwrap()).collect::<Vec<_>>();
+        let modes = || Stream::Data(b"\x1b[?2004h\x1b[>1u".to_vec());
+        terminal.update(cx, |terminal, cx| {
+            assert!(terminal.send_key("a", cx).is_err(), "never attached yet");
+            let frames = attach(terminal, 7, 0, cx);
+            terminal.ingest([modes()], cx);
+            for key in ["x", "y", "a"] { terminal.send_key(key, cx).unwrap(); }
+            terminal.ingest([Stream::Confirmed(1)], cx);
+            assert_eq!(typed(&frames), ["x", "y", "a"]);
+
+            assert!(!terminal.ingest([Stream::Lost], cx));
+            terminal.send_key("b", cx).unwrap();
+            terminal.paste_text("c\nd").unwrap();
+            // What the pointer did belongs to that moment.
+            { let grid = terminal.grid.borrow(); terminal.send_pointer_input(&grid, b"mouse", true); }
+            // It got y too, before core could say so.
+            let frames = attach(terminal, 7, 2, cx);
+            terminal.send_key("ctrl-e", cx).unwrap();
+            assert_eq!(typed(&frames), ["ab\x1b[200~c\nd\x1b[201~", "\x1b[101;5u"], "all of it before the next, in the modes of its program");
+            terminal.ingest([modes()], cx);
+
+            assert!(!terminal.ingest([Stream::Lost], cx));
+            terminal.send_key("f", cx).unwrap();
+            let frames = attach(terminal, 8, 2, cx);
+            assert_eq!(typed(&frames), [""; 0], "another program");
+            terminal.ingest([modes()], cx);
+            terminal.send_key("enter", cx).unwrap();
+            terminal.send_key("g", cx).unwrap();
+            assert_eq!(typed(&frames), ["g"], "after the end of that line it goes on");
+
+            // Its program ends: nothing is kept for the one after it.
+            assert!(!terminal.ingest([Stream::Closed(json!({"reason": "holder_lost"}))], cx));
+            assert!(terminal.send_key("h", cx).is_err());
+            assert_eq!(typed(&attach(terminal, 8, 2, cx)), [""; 0]);
+        });
+    }
+
+    #[gpui::test]
+    fn what_is_typed_while_the_line_to_a_machine_is_away_goes_when_it_is_back(cx: &mut gpui::TestAppContext) {
+        use super::{Stream, TerminalView};
+        use crate::apc::{DATA, REATTACHED};
+        use gpui::AppContext;
+        cx.executor().allow_parking();
+        let there = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(7));
+        let pid = there.clone();
+        let (sent, frames) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_frames(move |frame| drop(sent.send(frame)), move |request| {
+            let record = json!({"pid": pid.load(super::Ordering::Relaxed)});
+            if request["method"] == "terminal.get" { return Some(Ok(record)); }
+            assert_eq!((&request["method"], request["params"]["input_id"].as_str().unwrap().len()), (&json!("terminal.attach"), 16));
+            Some(Ok(json!({"channel": 7, "terminal": record, "size_control": true, "input_received": 0})))
+        });
+        let terminal = cx.new(|cx| TerminalView::attach(core, "box/t1".into(), (40, 5), cx));
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        while !terminal.read_with(cx, |terminal, _| terminal.is_attached()) { cx.run_until_parked(); }
+        // The program got `a` before, and in the second round all of the first.
+        for (program, number, received, goes) in [(7, 1, 1, vec!["a", "b", "back", "bc", "\x03", "d"]), (8, 2, 6, vec!["a", "b", "back", "\x03", "d"])] {
+            terminal.update(cx, |terminal, cx| {
+                terminal.send_key("a", cx).unwrap();
+                terminal.ingest([Stream::Confirmed(1)], cx);
+                // Into a line that is away already.
+                terminal.send_key("b", cx).unwrap();
+                there.store(program, super::Ordering::Relaxed);
+                // The line went once more before that was answered: only the last time counts.
+                terminal.ingest([Stream::Reattached { number: 9, received: 0 }, Stream::Reattached { number, received }], cx);
+                terminal.send_key("c", cx).unwrap();
+            });
+            while terminal.read_with(cx, |terminal, _| terminal.typing.borrow().keeps(super::Instant::now())) { cx.run_until_parked(); }
+            terminal.update(cx, |terminal, cx| {
+                for key in ["ctrl-c", "d"] { terminal.send_key(key, cx).unwrap(); }
+                terminal.ingest([Stream::Confirmed(4)], cx);
+            });
+            let mut seen = Vec::new();
+            while seen.last().is_none_or(|last| last != "d") {
+                let frame: Vec<u8> = frames.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                if frame[..4] != [7, 0, 0, 0] { continue; }
+                match frame[4] { DATA => seen.push(String::from_utf8(frame[9..].to_vec()).unwrap()), REATTACHED => {
+                    assert_eq!(frame[9..], [&u32::to_le_bytes(number)[..], &u64::to_le_bytes(received)].concat(), "the same frame");
+                    seen.push("back".into());
+                } _ => {} }
+            }
+            assert_eq!(seen, goes, "process {program}");
+        }
     }
 
     #[gpui::test]
@@ -4599,7 +4775,7 @@ mod tests {
             cx.executor().advance_clock(Duration::from_secs(9));
             let (_output, stream) = async_channel::unbounded();
             terminal.update(cx, |terminal, cx| {
-                let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: serde_json::Value::Null, size_control: true, snapshots: false };
+                let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(0), channel: 7, stream, terminal: serde_json::Value::Null, size_control: true, snapshots: false };
                 assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             });
             while frames.try_recv().is_ok() {}
@@ -4636,7 +4812,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false, snapshots: false };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(0), channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false, snapshots: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_none());
             assert!(terminal.grid.borrow().channel.is_none());
             assert_ne!(terminal.title, "outdated replay");

@@ -217,9 +217,51 @@ fn launch_names(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     view.update_in(cx, |this, window, cx| { this.run_as("tab.new", json!({"name":"three"}), false, window, cx); });
     cx.run_until_parked();
-    let mut names: Vec<_> = requests.try_iter().map(|labels| labels["apollo.pane-name"].as_str().unwrap().to_owned()).collect();
-    names.sort();
-    assert_eq!(names, ["店面 #2", "店面 #3", "店面 #4"]);
+    // They are asked for with the name that was free, and get their own once they are there.
+    view.update_in(cx, |this, _, _| {
+        let space = this.model.active_space().unwrap();
+        let mut names: Vec<_> = space.tabs.iter().flat_map(|t| t.root.panes()).map(|p| this.model.default_pane_name(space, p, "/")).collect();
+        names.sort();
+        assert_eq!(names, ["店面 #1", "店面 #2", "店面 #3", "店面 #4"]);
+    });
+}
+
+#[test]
+fn a_kept_helper_is_a_tab_of_its_starters_space_and_nobodys_child() {
+    in_own_process("keep_beside_the_starter");
+}
+
+#[gpui::test]
+fn keep_beside_the_starter(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("keep_beside_the_starter") { return; }
+    let (view, cx, _requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+    let below = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, cx| {
+        this.publish(cx);
+        crate::mods::published("agents").as_array().unwrap().iter().map(|a| (a["address"].clone(), a["starter"].clone(), a["depth"].clone(), a["space"].clone())).collect::<Vec<_>>()
+    });
+    assert!(below(cx).contains(&(json!("t3"), json!("t1"), json!(1), json!("s"))));
+    view.update_in(cx, |this, window, cx| {
+        this.model.add_space("s2", "other", "", crate::model::Tab::new("v", "", "p5", "t5"));
+        this.run_as("space.select", json!({"id":"s2"}), true, window, cx);
+        this.run_as("terminal.keep", json!({"terminal":"t3"}), true, window, cx);
+    });
+    cx.run_until_parked();
+    // It is shown at once, in the space of the one that started it, and stands below nobody.
+    view.update_in(cx, |this, _, _| {
+        let pane = this.model.pane_of("t3").unwrap();
+        assert_eq!((this.model.active.as_deref(), this.model.focused_pane(), this.model.tab_of(&pane).unwrap().root.panes().len()), (Some("s"), Some(pane), 1));
+    });
+    assert!(below(cx).contains(&(json!("t3"), json!(null), json!(0), json!("s"))));
+    // Next to the pane the person is in: there it stays.
+    view.update_in(cx, |this, window, cx| { this.run_as("terminal.park", json!({"terminal":"t3"}), true, window, cx); });
+    cx.run_until_parked();
+    view.update_in(cx, |this, window, cx| {
+        this.run_as("space.select", json!({"id":"s2"}), true, window, cx);
+        this.run_as("terminal.keep", json!({"terminal":"t3","place":"right"}), true, window, cx);
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |this, _, _| assert_eq!(this.model.space_of(&this.model.pane_of("t3").unwrap()).unwrap().id, "s2"));
 }
 
 #[test]

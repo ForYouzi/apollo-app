@@ -69,10 +69,11 @@ const NAMED = [
 // Commands that act on something you point at (ids, terminals): not for a list.
 const HIDDEN = new Set([
   "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep",
-  "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
+  "terminal.park", "terminal.start_again", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
   "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
-  "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
-  // One entry for each machine instead (`hereEntries`).
+  "tab.settle", "tab.unsettle", "pane.info", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
+  // One entry for each machine, or for the shown space, instead (`hereEntries`).
+  "worktree.list", "worktree.new", "worktree.open", "worktree.remove",
   "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove",
   "app.palette", "app.hide", "app.hide_others", "app.show_all", "app.theme", "app.settings",
 ]);
@@ -168,7 +169,7 @@ const COLORS = ["cyan", "yellow", "blue", "magenta", "green", "red"];
 // `open` opens a dialog instead of running a command.
 function hereEntries() {
   const list = [];
-  const add = (group, title, name, args, words = "", open) => list.push({ name, args, group, title, words, open });
+  const add = (group, title, name, args, words = "", open, child = false) => list.push({ name, args, group, title, words, open, child });
   // The parts of this layout that can be hidden, and the pages beside the terminals.
   const walk = (node, up = []) => [{ node, up }, ...(node?.children ?? []).flatMap((c) => walk(c, [...up, node]))];
   for (const { node, up } of walk(layout())) {
@@ -194,17 +195,16 @@ function hereEntries() {
       { mod: "worktree", kind: "dialog", ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: { space: space.id, action } });
   }
   const here = focused(), terminal = here?.terminal, live = terminals(), own = live.find((k) => k.address === terminal);
-  const agent = agents().find((a) => a.address === terminal);
+  const everyAgent = agents(), agent = everyAgent.find((a) => a.address === terminal);
   if (agent) add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
   const parent = own?.parent && live.find((k) => k.address === own.parent);
   if (parent) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
   else if (agent?.pane) add("Agent", "Keep agent in the background", "agent.background", { terminal }, "detach hide run on without a tab");
   const tab = space?.tabs?.find((c) => c.active);
-  if (tab && agents().some((a) => a.tab === tab.id)) add("Tab", "Close tab, keep agents", "tab.close", { id: tab.id, keep_agents: true }, "background detach run on");
+  if (tab && everyAgent.some((a) => a.tab === tab.id)) add("Tab", "Close tab, keep agents", "tab.close", { id: tab.id, keep_agents: true }, "background detach run on");
   const shown = new Set(panes().map((p) => p.terminal));
   // Those in the background that no agent there started.
-  const listed = agents(), of = new Map(live.map((k) => [k.address, k.parent]));
-  const loose = new Map(listed.filter((a) => a.background && !listed.some((b) => b.address === of.get(a.address))).map((a) => [a.address, a]));
+  const loose = new Map(everyAgent.filter((a) => a.background && !a.starter).map((a) => [a.address, a]));
   const helpers = live.filter(k => (k.parent || loose.has(k.address)) && k.state === "live" && !shown.has(k.address));
   // One in the background goes by what its pane and its tab were called, or by its title, as on its card.
   const was = a => a && (a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || (a.title !== a.address && a.title));
@@ -219,13 +219,16 @@ function hereEntries() {
       add("Agent", `End agent in the background: ${name}`, "terminal.kill", { terminal: k.address }, "stop kill close");
       continue;
     }
-    add("Agent", `Peek at helper: ${name}`, "terminal.peek", { terminal: k.address }, "sub-agent");
-    add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", { terminal: k.address }, "sub-agent");
-    add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", { terminal: k.address }, "sub-agent stop");
-    add("Agent", `End helper: ${name}`, "terminal.kill", { terminal: k.address }, "sub-agent kill close");
+    // An agent has the sign its card has; what else an agent started has none.
+    const child = everyAgent.some((a) => a.address === k.address && a.starter), of = { terminal: k.address };
+    add("Agent", `Peek at helper: ${name}`, "terminal.peek", of, "sub-agent", undefined, child);
+    add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", of, "sub-agent", undefined, child);
+    add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", of, "sub-agent stop", undefined, child);
+    add("Agent", `End helper: ${name}`, "terminal.kill", of, "sub-agent kill close", undefined, child);
   }
   const grouped = shared("agents.sort") === "grouped";
   add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
+  if (own?.waiting) add("Terminal", "Start in another folder…", "terminal.start_again", { terminal }, "again missing gone conversation");
   if (own) {
     const program = own.labels?.["apollo.right-click"] === "program";
     add("Pane", program ? "Use Apollo right-click menu" : "Send right-clicks to pane", "terminal.right_click", { terminal, to: program ? "menu" : "program" }, "mouse");
@@ -243,6 +246,24 @@ function hereEntries() {
     add("Machine", `Remove ${label}`, "machine.remove", { machine }, `${words} forget delete`);
   }
   return list;
+}
+
+// The lines of the person's own keys (`shell.run`), by the name they gave or by what they run.
+function ownLines(command) {
+  if (!command) return [];
+  return keys().flatMap(({ action }) => {
+    let args;
+    if (action.startsWith("shell.run:")) args = { line: action.slice(10) };
+    else if (action.startsWith("{")) {
+      try {
+        const own = JSON.parse(action);
+        if (own.command === "shell.run") args = own.args;
+      } catch {}
+    }
+    if (typeof args?.line !== "string" || !args.line.trim()) return [];
+    const title = typeof args.name === "string" && args.name.trim() ? args.name : `Run ${args.line}`;
+    return [{ name: "shell.run", args, group: "Terminal", title, words: `${args.line} my own command key shell`, modArgs: command.args, id: entryId("shell.run", args) }];
+  });
 }
 
 function entries(mods = []) {
@@ -271,6 +292,7 @@ function entries(mods = []) {
     list.push({ name: c.name, args: {}, ...titleOf(c.name), words: c.about });
   }
   const all = list.map((e) => ({ ...e, id: `${e.name}:${JSON.stringify(e.args)}` }));
+  for (const e of ownLines(known.get("shell.run"))) if (!all.some((o) => o.id === e.id)) all.push(e);
   if (!mods.length) return all;
   const have = new Set(all.map((e) => entryId(e.name, e.args)));
   for (const p of mods) {
@@ -512,6 +534,7 @@ export default class Palette extends View {
           .when(on, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .on_click(() => this.go(r.e))
+          .when(Boolean(r.e.child), (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).mr(-4).flex_none().text_color(t.dim)))
           .child(div().flex_1().min_w(0).child(this.title(t, r.e.title, r.hits, on)))
           .when(Boolean(this.query), (el) => el.child(div().text_size("small").text_color(t.dim).child(r.e.group)))
           .when(Boolean(k), (el) => el.child(div().flex_none().text_size("small").text_color(t.dim).child(formatShortcut(k, mac)))),

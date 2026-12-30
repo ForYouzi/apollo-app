@@ -184,6 +184,7 @@ fn whose_background(cx: &mut gpui::TestAppContext) {
         let agents = crate::mods::published("agents");
         let of = |a: &str| agents.as_array().unwrap().iter().find(|r| r["address"] == a).unwrap().clone();
         assert_eq!((&of("t9")["pane_name"], &of("t9")["space"], &of("t10")["space"], &of("t9")["pane"]), (&json!("server"), &json!("s"), &json!(""), &json!("")));
+        assert_eq!((&of("t10")["starter"], &of("t11")["starter"], &of("t11")["depth"]), (&json!(null), &json!("t10"), &json!(1)));
         assert_eq!(this.world()["background"].as_array().unwrap().iter().map(|t| t["terminal"].as_str().unwrap()).collect::<Vec<_>>(), ["devbox/t2", "t10", "t9"]);
         assert_eq!(this.world()["background"][1]["started"][0]["terminal"], "t11");
         // Its agent ended, and left a shell there: that is still in its place, or nobody would find it.
@@ -191,6 +192,10 @@ fn whose_background(cx: &mut gpui::TestAppContext) {
         (shell["status"], shell["report"], shell["foreground"]) = (json!(null), json!(null), json!({"argv":["zsh"]}));
         this.tend_terminals(true, window, cx);
         assert_eq!(crate::mods::published("agents").as_array().unwrap().iter().find(|r| r["address"] == "t9").unwrap()["status"], "idle");
+        // A command of the person's own over the tab ends with that view.
+        this.popup = super::shell_run::Popup::Shows("t10".into());
+        assert!(!this.is_unplaced("t10"));
+        this.popup = Default::default();
         // A block of the layout that shows one is its place.
         let chrome = std::mem::replace(&mut this.chrome, serde_json::from_value(json!({"id":"test","type":"row","children":[{"id":"one","type":"block","content":{"terminal":"t10"}}]})).unwrap());
         assert!(!this.is_unplaced("t10") && this.is_unplaced("t9"));

@@ -9,13 +9,17 @@ New tabs start in the focused terminal's folder.
 
 The window arranges terminals; [apollo-core](https://github.com/ForYouzi/apollo-core) runs them.
 Closing the window leaves them running; closing a pane or tab ends its terminals.
-[Apollo TUI](https://github.com/ForYouzi/apollo-tui) on the same core has the same spaces, tabs and panes: close one, open the other, and go on. The page [Layout](Layout) says what they share.
+[Apollo TUI](https://github.com/ForYouzi/apollo-tui) on the same core has the same spaces, tabs and panes: close one, open the other, and go on. The page [Layout](https://github.com/ForYouzi/apollo-core/wiki/Layout) says what they share.
 A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 
 Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo does it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. A conversation that is open in two terminals comes back in the one where you opened it last; the other gets a shell. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
 
+If the folder of an agent is gone when it should come back, its pane waits and keeps the conversation. A notification says which folder is missing. The agent starts by itself when the folder is there again. To start it in another folder, click the notification, or choose **Start in another folder…** in the command palette. An agent may find a conversation only in the folder it belongs to.
+
 On Windows, neither comes back while apollo-core runs as administrator, and Claude Code does not with `CLAUDE_CONFIG_DIR` set. In WSL, Claude Code does not come back.
+
+Programs go on while apollo-core restarts, or while the line to another machine is away. What you type or paste meanwhile goes to the same program when it is back, all of it and in order. After 10 seconds, with more than 64 KB, or when another program runs there, all of it is dropped, so that half a line never runs. `app.log` says so. With an apollo-core older than 0.1.0 on another machine, nothing you type meanwhile is kept.
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
@@ -27,7 +31,7 @@ On Windows, choose a WSL distribution in **Settings → Machines** and restart A
 
 ## Agents
 
-The agents sidebar brings agents from your spaces into one list. An agent that another agent started is a card like every other, in the space of the one that started it. A server or a test an agent started is no agent, so it is not in the list. The button beside **Agents** sorts the list: those that need you first, or grouped by space.
+The agents sidebar brings agents from your spaces into one list. An agent that another agent started stands below that one, set in, with a small ↳ before its icon. It moves with it in the list, and one that needs you brings both up. **Keep as a tab** gives it a tab in the same space, and from then on it is a card like every other. A server or a test an agent started is no agent, so it is not in the list. The button beside **Agents** sorts the list: those that need you first, or grouped by space.
 Agents that report status show as:
 
 | Status | Means |
@@ -41,9 +45,9 @@ An agent that another agent started and that has no pane is never **Done**: it r
 
 The **+** button beside the tabs starts an agent. Choose which agents it lists in **Settings → Agents**. An agent you install later is listed until you turn it off. Turning one off does not stop it where it runs. For an agent that is not installed, **Install** runs its vendor's command in a new tab. The page shows that command first. Some agents have no **Install** button, because Apollo knows no command for them.
 
-Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
+Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery. To see none about agents and keep the sounds, see [Settings only in the file](Customize#settings-only-in-the-file).
 
-Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
+Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top with those it started, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
 apollo-core keeps the name exactly as you typed it. It is still there after Apollo, apollo-core or the computer restarts, and every window shows it. The name belongs to that kind of agent: when it ends, or another kind of agent runs in the terminal, the usual name shows. Yours is back when that kind runs there again.
 
@@ -62,13 +66,32 @@ An address such as `t7` means a terminal on the same machine as the terminal sho
 
 ### Agents in the background
 
-An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends. **Close** still ends all of it. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
+An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
 
-These agents are in the group **Background** at the end of the list, with those that they started. An agent that a script or Apollo TUI left without a pane is there, too. They count and alert like every other agent, and the keys, the picker (**Go to space or tab…**) and the command palette reach them.
+These agents are in the group **Background** at the end of the list, with those that they started below them. A pinned one stays under **Pinned**. An agent that a script or Apollo TUI left without a pane is there, too. They count and alert like every other agent, and the keys, the picker (**Go to space or tab…**) and the command palette reach them.
 
 Click one to see it in **peek**. Right-click it for more: **Keep as a tab** brings it back to the space it came from, or to the shown space when that one is gone. **End** stops it.
 
 They are still there after you close the window, and after apollo-core or the computer restarts.
+
+## Git worktrees
+
+A Git worktree is one more checkout of a repository, with a branch of its own. In Apollo it has its own space, on this computer or on another machine. Right-click a space for **New worktree**, **Open worktree** and **Remove worktree**; the command palette has them too.
+
+New worktrees go to `~/.apollo/worktrees/<repository>/<branch>`. `"worktrees": { "directory": "..." }` in settings.json picks another folder.
+
+Agents and scripts have the same as commands. In a shell, they are about the repository you are in:
+
+```sh
+apollo-app do worktree.new --from main
+apollo-app do worktree.list
+apollo-app do worktree.open --branch fix-login
+apollo-app do worktree.remove --branch fix-login --confirmed true
+```
+
+`worktree.new` starts a new branch at the current commit, or at `--from`. Without `--branch` it picks a name such as `worktree/calm-river-3f2a`. `--path` picks the folder and `--name` the space's name.
+
+Removing a worktree closes its space and keeps its branch. Files that Git ignores go with it. When uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost, the dialog says so first. The command refuses then, until you pass `--force true`.
 
 ## Files and changes
 
@@ -203,6 +226,37 @@ When a machine cannot be reached, its box says **away** and for how long. What r
 
 Each machine keeps its spaces, tabs and splits in its core. Connected screens share that structure and the live terminals, but keep their own focus and zoom.
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.
+
+## From a shell
+
+`apollo-app --help` lists what the command can do. These work without a window or apollo-core:
+
+### Complete commands with Tab
+
+`apollo-app completion` prints a script for your shell. It completes the words of `apollo-app`, every [command](Commands) and its arguments. Load it when the shell starts:
+
+| Shell | Line | File |
+| --- | --- | --- |
+| zsh | `source <(apollo-app completion zsh)` | `~/.zshrc`, after `compinit` |
+| bash | `eval "$(apollo-app completion bash)"` | `~/.bashrc` |
+| fish | `apollo-app completion fish \| source` | `~/.config/fish/config.fish` |
+| PowerShell | `apollo-app completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
+### Check your settings
+
+`apollo-app check-settings` reads `settings.json`, `keys.json`, `programs.json`, your themes and your layouts, and changes none of them. It says what does not count and why, and names settings that Apollo does not have. If something is wrong, it exits with 1.
+
+### Report a bug
+
+`apollo-app report` prints what a bug report needs, ready to paste:
+
+- the versions of Apollo and apollo-core, and whether apollo-core runs
+- the system and the shell
+- whether the settings are all right, and whether Apollo looks for updates
+- how many mods, layouts and themes of your own there are, and errors in the log
+- how many spaces, tabs, terminals and other machines the open window has
+
+It has no names, folders, texts or settings of yours. It sends nothing and does not start apollo-core.
 
 ## Logs
 

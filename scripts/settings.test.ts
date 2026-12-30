@@ -278,6 +278,19 @@ test("Alerts saves System, sends a test and restores the in-app default", async 
   }
 });
 
+test("Alerts leaves what only settings.json can say as it is", async () => {
+  resetDisk('{"notifications":"off","start_folder":"~/code","history_mb":50,"sounds":{"off_for":["codex"]}}');
+  const view = new Settings();
+  await view.load();
+  record = true;
+  try {
+    await settled(cx => control(view.alerts({}), "st-sounds")!.click!(null, cx));
+  } finally {
+    record = false;
+  }
+  expect(JSON.parse(disk.raw!)).toEqual({ notifications: "off", start_folder: "~/code", history_mb: 50, sounds: { off_for: ["codex"], enabled: false } });
+});
+
 const codex = { key: "codex", name: "Codex", icon: "icons/codex.svg", run: ["codex"], installed: false, install: { command: "curl codex | sh", argv: ["/bin/sh", "-c", "curl codex | sh"] } };
 
 test("Agents saves the ones turned off, and only offers to install what is missing", async () => {

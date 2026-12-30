@@ -44,7 +44,7 @@ struct Viewer { attached: crate::apc::Attached, vt: Vt, whole: crate::apc::Snaps
 
 impl Viewer {
     fn new(core: &Core, address: &str, cols: u16, rows: u16) -> Viewer {
-        let attached = core.attach(address, cols, rows, json!({ "graphics": true, "cell": [8, 16] }), false, true).unwrap();
+        let attached = core.attach(address, cols, rows, json!({ "graphics": true, "cell": [8, 16] }), false, true, "other").unwrap();
         assert!(attached.snapshots, "core has the Ghostty of this app: {}", core.hello["codec"]);
         Viewer { attached, vt: Vt::new(cols, rows), whole: Default::default() }
     }
@@ -170,7 +170,7 @@ fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
     };
     let run = |labels: Value, parent: Option<&str>| start(json!({ "labels": labels, "parent": parent }));
     let ours = look.script("ours", "sleep 600");
-    let theirs = start(json!({ "labels": { "tui.pane": "1", "apollo.space": "x" }, "name": "reviewer" }));
+    let theirs = start(json!({ "labels": { "tui.popup": "1", "apollo.space": "x" }, "name": "reviewer" }));
     let free = start(json!({ "parent": theirs, "outlive_parent": true }));
     let helper = run(json!({}), Some(&theirs));
     let hidden = run(json!({}), Some(&ours));
@@ -189,7 +189,7 @@ fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
     look.run("terminal.park", json!({ "terminal": "reviewer" }));
     look.wait();
     let left = live(&core);
-    assert_eq!((&left[&theirs]["labels"], &left[&helper]["labels"]), (&json!({ "tui.pane": "1", "apollo.space": "x" }), &json!({})));
+    assert_eq!((&left[&theirs]["labels"], &left[&helper]["labels"]), (&json!({ "tui.popup": "1", "apollo.space": "x" }), &json!({})));
     // Apollo TUI closes that pane and has core forget it: what outlives it stays its own.
     look.run("space.new", json!({ "name": "again", "argv": ["/bin/sleep", "600"] }));
     look.wait();
@@ -248,6 +248,85 @@ fn a_terminal_is_parked_adopted_interrupted_and_closed_on_a_real_core() {
     look.run("pane.close", json!({ "pane": pane }));
     look.wait();
     assert!(!list(&core).iter().any(|t| t["address"] == address.as_str() && t["state"] == "live"));
+}
+
+/// 200 letters and an Enter, typed while `away` takes core away, 4 times. Of each the line, and
+/// the lines the program got. `there`: it runs on another machine.
+#[cfg(unix)]
+fn lines_typed_while(there: bool, away: impl Fn(&Core) + Sync) -> Option<Vec<(String, Vec<String>)>> {
+    let (mut look, core) = start()?;
+    let machine = there.then(Machine::new);
+    if let Some(machine) = &machine {
+        core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+        look.wait();
+    }
+    let got = mods::home().join("got");
+    std::fs::write(&got, "").unwrap();
+    let script = format!("while read -r line; do echo \"$line\" >>'{}'; done", got.display());
+    look.run("space.new", json!({ "name": "typed", "machine": there.then_some("box"), "argv": ["/bin/sh", "-c", script] }));
+    look.wait();
+    let address = look.edit(|this, _, _| this.live.keys().next().cloned()).expect("its terminal");
+    drop(core);
+    let attached = |look: &mut Look| look.edit(|this, _, cx| this.terms.values().any(|t| t.address == address && t.view.read(cx).is_attached()));
+    let lines = || std::fs::read_to_string(&got).unwrap().lines().map(str::to_owned).collect::<Vec<_>>();
+    let press = |look: &mut Look, key: &'static str| {
+        look.keys(key);
+        look.cx.advance_clock(Duration::from_millis(20));
+        look.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(8));
+    };
+    Some((0..4).map(|turn| {
+        let core = Core::connect().unwrap();
+        // No two turns type the same.
+        let line: Vec<&'static str> = (0..200).map(|i| (i + turn) % 26).map(|i| &"abcdefghijklmnopqrstuvwxyz"[i..=i]).collect();
+        let before = lines().len();
+        std::thread::scope(|s| {
+            for (i, letter) in line.iter().enumerate() {
+                // Another place in the time between two letters each turn.
+                if i == 40 { s.spawn(|| { std::thread::sleep(Duration::from_millis(turn as u64 * 2)); away(&core) }); }
+                press(&mut look, letter);
+            }
+        });
+        press(&mut look, "enter");
+        until("the terminal again", || { look.wait(); attached(&mut look).then_some(()) });
+        until("the line", || { look.wait(); (lines().len() > before).then_some(()) });
+        let came = lines().split_off(before);
+        for key in ["o", "k", "enter"] { press(&mut look, key); }
+        until("typing goes on", || { look.wait(); (lines().last()? == "ok").then_some(()) });
+        println!("{came:?}");
+        (line.concat(), came)
+    }).collect())
+}
+
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn a_line_typed_while_core_restarts_comes_whole_on_a_real_core() {
+    let restart = |_: &Core| assert!(std::process::Command::new("apc").args(["server", "restart"]).output().unwrap().status.success());
+    for (line, came) in lines_typed_while(false, restart).unwrap_or_default() { assert_eq!(came, [line]); }
+}
+
+/// The core there restarts, and only the line to it is cut.
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn a_line_typed_while_the_line_to_a_machine_is_away_comes_whole_on_a_real_core() {
+    let reach = PathBuf::from(std::env::var_os("HOME").unwrap()).join("reach");
+    let restart = |_: &Core| assert!(std::process::Command::new(&reach).arg("apc server restart").output().unwrap().status.success());
+    for (line, came) in lines_typed_while(true, restart).unwrap_or_default() { assert_eq!(came, [line]); }
+}
+
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn a_line_typed_while_core_is_killed_comes_whole_on_a_real_core() {
+    // Only core: what holds its terminals lives on, and so do they.
+    let kill = |core: &Core| {
+        let pid = core.call("server.status", json!({})).unwrap()["pid"].as_u64().unwrap();
+        assert!(std::process::Command::new("kill").args(["-s", "KILL", &pid.to_string()]).status().unwrap().success());
+    };
+    for (line, came) in lines_typed_while(false, kill).unwrap_or_default() {
+        // The key that core was passing on when it was killed can come twice.
+        let once = came.iter().map(|got| { let mut keys: Vec<_> = got.chars().collect(); keys.dedup(); String::from_iter(keys) }).collect::<Vec<_>>();
+        assert!(once == [line.clone()] && came[0].len() <= line.len() + 1, "{line}: {came:?}");
+    }
 }
 
 /// Another machine: a second core in folders of its own beside the first, reached by a command.

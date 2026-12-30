@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ghostty-sys", "crates/apollo-shell", "crates/apollo-layout"]
+members = ["crates/ghostty-sys", "crates/apollo-shell"]
 exclude = ["vendor/gpui-kit", "vendor/gpui-pre", "vendor/gpui-pre-wgpu", "vendor/gpui-pre-apple", "vendor/gpui-pre-linux", "vendor/gpui-pre-macos", "vendor/gpui-pre-windows", "vendor/quickjs-jit-runtime", "vendor/zed-xim", "vendor/xim-ctext"]
 resolver = "2"
 
@@ -20,13 +20,13 @@ ghostty-sys = { path = "crates/ghostty-sys" }
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["render-to-image"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 apollo-shell = { path = "crates/apollo-shell" }
-apollo-layout = { path = "crates/apollo-layout" }
+apollo-layout = { git = "https://github.com/ForYouzi/apollo-core", rev = "6d32389f303e90b7008140e98dab7d1346a1b57c" }
 gpui-base = { path = "vendor/gpui-kit/crates/base" }
 anyhow = "1"
 async-channel = "2"
-base64 = "0.22"
+base64 = "0.23"
 image = { version = "0.25", default-features = false, features = ["png", "tiff", "bmp"] }
-png = "0.17"
+png = "0.18"
 ttf-parser = "0.25"
 smallvec = "1"
 serde = { version = "1", features = ["derive"] }
@@ -34,11 +34,13 @@ serde_json = "1"
 jiff = "1.0"
 log = "0.4"
 unicode-bidi = "0.3.18"
-fancy-regex = "0.19"
+fancy-regex = "0.22"
 unicode-general-category = "1.1"
+unicode-width = "0.2"
 regex = "1"
-notify = "7"
-sha2 = "0.10"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+notify = "9"
+sha2 = "0.11"
 
 [[test]]
 name = "shot_pixels"
@@ -85,7 +87,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["N
 gpui_windows = { package = "gpui-pre-windows", version = "=0.3.14", features = ["render-to-image"] }
 uds_windows = "1.2"
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_System_Com", "Win32_Media_Multimedia", "Wdk_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_System_Com", "Win32_Media_Multimedia", "Wdk_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Threading"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

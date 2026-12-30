@@ -5,7 +5,7 @@
 # settings-* is for all screens that start so. "macos: " or "linux: " before it: only there.
 # In pixels of the picture. A name without -dark, -light, -small or -big is for each of them.
 double-click-header: 961,590,71,27 880,733,198,25 946,803,141,24 | U2, G6: with an agent in the pane the field is for the agent's name, not the pane's
-menu-agent: 777,432,71,27 972,492,32,24 | U2: "Rename agent" in place of "Rename", and it has no key
+menu-agent: 777,432,71,27 | U2: "Rename agent" in place of "Rename"
 menu-machine-connected: 365,754,138,28 | U2: apollo-core
 menu-machine-unreachable: 365,754,138,28 | U2: apollo-core
 menu-pane: 972,430,32,24 777,432,71,27 634,490,157,31 958,492,46,25 628,553,28,28 733,554,68,29 936,554,68,25 628,616,173,28 890,616,114,25 628,677,376,30 542,728,548,226 | U2: one entry more, "Rename agent"; the others move down

@@ -96,7 +96,9 @@ export function checkExample(source: string, ref: Reference): string[] {
     if (!verb) continue;
     if (!verbs.has(verb)) { errors.push(`unknown command or flag: ${verb}`); continue; }
     if (verb !== "do") {
-      for (const arg of args) if (arg.startsWith("-")) errors.push(`unknown flag for ${verb}: ${arg}`);
+      // What the help says of it: from its line to the next command's.
+      const known = [...ref.help.matchAll(/^\s+apollo-app\s+([\w-]+)(.*(?:\n(?!\s+apollo-app|\s*\n).*)*)/gm)].filter(m => m[1] === verb).flatMap(m => m[2].match(/--[\w-]+/g) ?? []);
+      for (const arg of args) if (arg.startsWith("-") && !known.includes(arg)) errors.push(`unknown flag for ${verb}: ${arg}`);
       continue;
     }
     const name = args.shift();

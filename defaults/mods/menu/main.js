@@ -189,6 +189,8 @@ function formatShortcut(keys, mac) {
 
 // The key bound to a command, for the hint on the right.
 function shortcut(name, args) {
+  // The key of a rename asks for a name; this one takes it away.
+  if (args?.name === "") return "";
   if (args?.keep_agents) return ""; // The key of tab.close ends them.
   // `pane.split:right` binds pane.split with { direction: "right" }.
   const value = args && Object.values(args)[0];

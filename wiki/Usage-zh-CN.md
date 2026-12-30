@@ -9,13 +9,17 @@
 
 窗口负责排列终端；[apollo-core](https://github.com/ForYouzi/apollo-core) 负责运行终端。
 关闭窗口后终端继续运行；关闭窗格或标签页会结束其中的终端。
-同一个 core 上的 [Apollo TUI](https://github.com/ForYouzi/apollo-tui) 有相同的空间、标签页和窗格：关闭一个，打开另一个，然后继续工作。[布局文档](Layout-zh-CN)说明两者共享什么。
+同一个 core 上的 [Apollo TUI](https://github.com/ForYouzi/apollo-tui) 有相同的空间、标签页和窗格：关闭一个，打开另一个，然后继续工作。[布局文档](https://github.com/ForYouzi/apollo-core/wiki/Layout-zh-CN)说明两者共享什么。
 智能体启动的助手会随该智能体一起结束。给助手一个自己的标签页或窗格，它就会继续运行；**Send back** 会让它重新跟随该智能体。
 重启电脑或 core 崩溃后，保留的窗格会回到各自最后所在的文件夹。通过 [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) 报告了如何恢复的程序会在那里重新启动；其他窗格得到一个新的 shell。
 
 Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢复；对于本机上的 Claude Code，由 Apollo 在窗口打开时处理。Claude Code 会保留启动时的选项，它的第一条消息不会再次发送。如果 Apollo 无法原样带回所有内容，该窗格会得到一个 shell：例如遇到不认识的选项、带换行的值或过长的命令。如果同一个对话在两个终端中打开，它会回到你最后打开它的那个终端；另一个得到一个 shell。在 settings.json 中设置 `"restore_agents": false` 可以关闭 Apollo 负责的部分。
 
+如果智能体要恢复时它的文件夹已不存在，它的窗格会等待并保留对话。一条通知会说明缺少哪个文件夹。文件夹重新出现后，智能体会自动启动。要在另一个文件夹中启动它，请点击该通知，或在命令面板中选择 **Start in another folder…**。智能体可能只能在对话所属的文件夹中找到该对话。
+
 在 Windows 上，apollo-core 以管理员身份运行时，两者都不会恢复；设置了 `CLAUDE_CONFIG_DIR` 时，Claude Code 不会恢复。在 WSL 中，Claude Code 不会恢复。
+
+apollo-core 重启时，或与其他机器的连接中断时，程序会继续运行。这段时间里你输入或粘贴的内容，会在恢复后按顺序全部送到同一个程序。如果超过 10 秒、内容多于 64 KB，或那里运行的已是另一个程序，这些内容会全部丢弃，这样就不会只运行半行命令。`app.log` 会记录这一点。如果其他机器上的 apollo-core 早于 0.1.0，这段时间里输入的内容不会保留。
 
 在默认布局中，当前标签页下方有一条线。转动的标记表示智能体正在该标签页中工作，圆点表示它需要你或已完成。名称后面的 `#2` 是切换到该标签页的按键编号。在 Windows 上，盾牌标记以管理员身份运行的标签页。双击标签页可以重命名它。双击窗格标题可以重命名其中的智能体；没有智能体运行时，重命名窗格。F2 始终重命名窗格。右键点击空间，可以选择 **New tab**、**Move up**、**Move down** 等。
 
@@ -27,7 +31,7 @@ Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢
 
 ## 智能体
 
-智能体侧边栏把各个空间里的智能体汇集到一个列表中。由其他智能体启动的智能体和别的智能体一样是一张卡片，属于启动它的智能体所在的空间。智能体启动的服务器或测试不是智能体，所以不在列表中。**Agents** 旁边的按钮用来排序：需要你的排在前面，或者按空间分组。
+智能体侧边栏把各个空间里的智能体汇集到一个列表中。由其他智能体启动的智能体排在启动它的智能体下方，向右缩进，图标前有一个小小的 ↳。它在列表中随启动它的智能体一起移动；它需要你时，两者会一起上移。**Keep as a tab** 会在同一空间里给它一个标签页，此后它就和别的智能体一样是一张卡片。智能体启动的服务器或测试不是智能体，所以不在列表中。**Agents** 旁边的按钮用来排序：需要你的排在前面，或者按空间分组。
 会报告状态的智能体显示为：
 
 | 状态 | 含义 |
@@ -41,9 +45,9 @@ Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢
 
 标签页旁边的 **+** 按钮用来启动智能体。在 **Settings → Agents** 中选择它列出哪些智能体。之后安装的智能体会自动列出，直到你关闭它。关闭某个智能体不会停止正在运行的它。对于尚未安装的智能体，**Install** 会在新标签页中运行其厂商提供的命令。该页面会先显示这条命令。有些智能体没有 **Install** 按钮，因为 Apollo 不知道它们的安装命令。
 
-在 **Settings → Alerts** 中选择在 Apollo 内还是通过操作系统显示通知。可以在那里发送一条测试通知，检查系统能否送达。
+在 **Settings → Alerts** 中选择在 Apollo 内还是通过操作系统显示通知。可以在那里发送一条测试通知，检查系统能否送达。如果不想看到关于智能体的通知，但保留声音，见[只在文件中的设置](Customize-zh-CN#只在文件中的设置)。
 
-右键点击智能体或它的窗格并选择 **Rename agent**，可以为它命名。命令面板中也有这一项，用于你当前所在的智能体。每个智能体都可以命名，包括由其他智能体启动的和其他机器上的。右键点击智能体还可以把它固定到顶部、中断它、拆分它的窗格或关闭它；选择 **Use its own title** 会去掉你起的名称。
+右键点击智能体或它的窗格并选择 **Rename agent**，可以为它命名。命令面板中也有这一项，用于你当前所在的智能体。每个智能体都可以命名，包括由其他智能体启动的和其他机器上的。右键点击智能体还可以把它连同它启动的智能体固定到顶部、中断它、拆分它的窗格或关闭它；选择 **Use its own title** 会去掉你起的名称。
 
 apollo-core 会原样保存你输入的名称。Apollo、apollo-core 或电脑重启后它仍然在，每个窗口也都会显示它。名称属于这一类智能体：它结束后，或者终端中运行另一类智能体时，显示平常的名称。这类智能体再次在那里运行时，你起的名称会恢复。
 
@@ -62,13 +66,32 @@ apollo-core 会原样保存你输入的名称。Apollo、apollo-core 或电脑�
 
 ### 后台的智能体
 
-智能体可以在没有标签页的情况下继续运行。右键点击标签页并选择 **Close, keep agents**：标签页关闭，其中的智能体继续运行，其他程序都会结束。**Close** 仍然会结束其中的一切。对于单个智能体，右键点击它的卡片并选择 **Keep in the background**。最后一个标签页会连同其空间一起关闭。如果其中有程序会结束，Apollo 会先询问。
+智能体可以在没有标签页的情况下继续运行。右键点击标签页并选择 **Close, keep agents**：标签页关闭，其中的智能体继续运行，其他程序（例如 shell 和服务器）都会结束。**Close** 仍然会结束其中的一切。对于单个智能体，右键点击它的卡片并选择 **Keep in the background**。最后一个标签页会连同其空间一起关闭。如果其中有程序会结束，Apollo 会先询问。
 
-这些智能体在列表末尾的 **Background** 分组中，它们启动的智能体也在那里。由脚本或 Apollo TUI 留下、没有窗格的智能体也在其中。它们和其他智能体一样计数和提醒，也可以用按键、选择器（**Go to space or tab…**）和命令面板到达。
+这些智能体在列表末尾的 **Background** 分组中，它们启动的智能体排在它们下方。置顶的智能体留在 **Pinned** 中。由脚本或 Apollo TUI 留下、没有窗格的智能体也在其中。它们和其他智能体一样计数和提醒，也可以用按键、选择器（**Go to space or tab…**）和命令面板到达。
 
 点击一个即可在**速览**中查看它。右键点击它有更多选项：**Keep as a tab** 把它带回原来的空间，如果该空间已不在，则带到当前显示的空间。**End** 结束它。
 
 关闭窗口后，以及 apollo-core 或电脑重启后，它们仍然在那里。
+
+## Git 工作树
+
+Git 工作树是一个仓库的另一个检出，有自己的分支。在 Apollo 中它有自己的空间，可以在本机，也可以在另一台机器上。右键点击一个空间，可以选择 **New worktree**、**Open worktree** 和 **Remove worktree**；命令面板中也有它们。
+
+新的工作树放在 `~/.apollo/worktrees/<仓库>/<分支>`。settings.json 中的 `"worktrees": { "directory": "..." }` 可以选择另一个文件夹。
+
+智能体和脚本可以用命令做同样的事。在 shell 中，它们针对你所在的仓库：
+
+```sh
+apollo-app do worktree.new --from main
+apollo-app do worktree.list
+apollo-app do worktree.open --branch fix-login
+apollo-app do worktree.remove --branch fix-login --confirmed true
+```
+
+`worktree.new` 从当前提交开始一个新分支，或者从 `--from` 开始。没有 `--branch` 时，它会选一个名称，例如 `worktree/calm-river-3f2a`。`--path` 选择文件夹，`--name` 选择空间的名称。
+
+移除工作树会关闭它的空间，并保留它的分支。Git 忽略的文件会一起删除。如果会丢失未提交的更改、不在任何分支上的提交，或子模块中未推送的提交，对话框会先说明。这时命令会拒绝，直到你传入 `--force true`。
 
 ## 文件与更改
 
@@ -203,6 +226,37 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 
 每台机器把自己的空间、标签页和拆分保存在它的 core 中。连接到它的各个屏幕共享这一结构和活动终端，但各自保留焦点和缩放。
 只要远程机器和 core 保持运行，关闭本地窗口或让笔记本睡眠都不会中断远程工作。
+
+## 在 shell 中
+
+`apollo-app --help` 列出这个命令能做什么。下面的功能不需要窗口，也不需要 apollo-core：
+
+### 用 Tab 补全命令
+
+`apollo-app completion` 会打印适用于你的 shell 的脚本。它补全 `apollo-app` 的各个用法、每个[命令](Commands-zh-CN)及其参数。在 shell 启动时加载它：
+
+| Shell | 要添加的一行 | 文件 |
+| --- | --- | --- |
+| zsh | `source <(apollo-app completion zsh)` | `~/.zshrc`，放在 `compinit` 之后 |
+| bash | `eval "$(apollo-app completion bash)"` | `~/.bashrc` |
+| fish | `apollo-app completion fish \| source` | `~/.config/fish/config.fish` |
+| PowerShell | `apollo-app completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
+### 检查你的设置
+
+`apollo-app check-settings` 读取 `settings.json`、`keys.json`、`programs.json`、你的主题和布局，不会更改它们。它会说明哪些内容不起作用以及原因，并指出 Apollo 没有的设置。如果有错误，退出码为 1。
+
+### 报告问题
+
+`apollo-app report` 打印问题报告所需的内容，可以直接粘贴：
+
+- Apollo 和 apollo-core 的版本，以及 apollo-core 是否在运行
+- 系统和 shell
+- 设置是否正常，以及 Apollo 是否检查更新
+- 你自己的 mod、布局和主题的数量，以及日志中的错误数量
+- 已打开窗口中空间、标签页、终端和其他机器的数量
+
+其中没有你的名称、文件夹、文字或设置。它不发送任何内容，也不会启动 apollo-core。
 
 ## 日志
 

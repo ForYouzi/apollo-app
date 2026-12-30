@@ -61,6 +61,9 @@ impl ShownView {
     pub(super) fn is(&self, terminal: &str) -> bool { self.terminal == terminal }
 }
 
+/// An agent without a pane, the agent it stands below in a list, and how many agents are above it there.
+pub(super) struct Child { pub(super) address: String, pub(super) starter: String, pub(super) depth: usize }
+
 /// When the view in front went by itself, and what is in front since then.
 pub(super) struct LeftView { at: Instant, pane: Option<String>, front: Option<String> }
 
@@ -146,20 +149,22 @@ impl AppWindow {
         json!({ "ok": true })
     }
 
-    /// The agents an agent started, and those they started, that have no pane of their own. What else
-    /// it started (a server, a test) is no agent.
-    pub(super) fn child_agents(&self, starter: &str) -> Vec<String> {
-        let (mut found, mut seen, mut next) = (Vec::new(), HashSet::new(), vec![starter.to_owned()]);
-        while let Some(at) = next.pop() {
+    /// The agents an agent started, and those they started, that have no pane of their own, each after
+    /// the agent that started it. What else it started (a server, a test) is no agent.
+    pub(super) fn child_agents(&self, root: &str) -> Vec<Child> {
+        let (mut found, mut seen, mut next) = (Vec::new(), HashSet::new(), vec![(root.to_owned(), root.to_owned(), 1)]);
+        // What a program that is no agent started stands below the agent that started the program.
+        while let Some((at, mut starter, mut depth)) = next.pop() {
             if !seen.insert(at.clone()) { continue; }
-            if at != starter && self.model.status(&at).is_some() {
+            if at != root && self.model.status(&at).is_some() {
                 // One with a pane is in the list by itself, and those it started after it.
                 if self.model.pane_of(&at).is_some() { continue; }
-                found.push(at.clone());
+                found.push(Child { address: at.clone(), starter, depth });
+                (starter, depth) = (at.clone(), depth + 1);
             }
             let mut started: Vec<_> = self.live.iter().filter(|(_, r)| r["parent"] == at.as_str() && r["state"] == "live").map(|(a, r)| (r["created_ms"].as_u64(), a.clone())).collect();
             started.sort();
-            next.extend(started.into_iter().rev().map(|(_, a)| a));
+            next.extend(started.into_iter().rev().map(|(_, a)| (a, starter.clone(), depth)));
         }
         found
     }
@@ -176,7 +181,7 @@ impl AppWindow {
             "title": record.and_then(|r| r["title"].as_str()).unwrap_or_default(),
             "seq": agent.map_or(0, |a| a.seq), "since": record.and_then(crate::apc::agent_since),
             "pinned": record.and_then(|r| r.pointer("/labels/apollo.pinned")).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
-            "focused": false, "background": false,
+            "focused": false, "background": false, "starter": null, "depth": 0,
         })
     }
 

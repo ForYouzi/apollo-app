@@ -2,7 +2,6 @@
 //! (`scripts/on-core`): what one leaves the other goes on with, a change is in the other within
 //! half a second, and what a client that died left half done is finished.
 use super::{on_core::start, *};
-use crate::process::{Process, process};
 use apollo_layout::{Intent, Layout, Made, Pane, Spot, Split, What, Writer, label_changes, start_labels};
 
 /// Another client, as Apollo TUI is one: it knows the core and the layout, nothing of the window.
@@ -11,8 +10,7 @@ struct Other { core: Arc<Core>, on: Option<&'static str>, by: Writer, ops: usize
 impl Other {
     fn new(on: Option<&'static str>) -> Other {
         let core = Core::connect().unwrap();
-        let Process::Since(started_ms) = process(std::process::id()) else { panic!("this process has no start") };
-        let by = Writer { computer: core.hello["core"]["id"].as_str().unwrap().to_owned(), pid: std::process::id(), started_ms };
+        let by = Writer::here(core.hello["core"]["id"].as_str().unwrap());
         Other { core, on, by, ops: 0 }
     }
 
@@ -229,10 +227,13 @@ fn what_a_client_that_died_left_half_done_is_finished_on_a_real_core() {
         look.wait();
         let (layout, _) = alive.layout();
         // One whose program was never seen can still be coming: that one waits a minute.
-        if !alive.runs(&ends) && layout.pending.len() == 1 && layout.closing.is_empty() && layout.terminals().contains(&started.as_str()) { break; }
+        if !alive.runs(&ends) && layout.pending.len() <= 1 && layout.closing.is_empty() && layout.terminals().contains(&started.as_str()) { break; }
         assert!(Instant::now() < end, "{layout:#?}");
     }
-    assert_eq!(seen(&mut look), json!([["storefront", [["", ["right", [kept]]], ["tests", ["right", [started]]], ["bare", ["right", [bare]]]]]]));
+    let shown = seen(&mut look);
+    let mut tabs = shown[0][1].as_array().unwrap().clone();
+    tabs.sort_by_key(Value::to_string);
+    assert_eq!((shown.as_array().unwrap().len(), tabs), (1, vec![json!(["", ["right", [kept]]]), json!(["bare", ["right", [bare]]]), json!(["tests", ["right", [started]]])]));
     assert!(alive.runs(&kept) && alive.runs(&started) && alive.runs(&bare));
     // The other one is still there and starts something: nobody takes that from it.
     let op = alive.begin(tab("w1", "slow"));

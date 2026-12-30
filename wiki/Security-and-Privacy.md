@@ -9,6 +9,12 @@ Mods can also run programs on connected machines.
 There is no permission prompt for each program or network request. Read a mod before installing it, and treat it like a shell script you would run yourself.
 Layouts can load mods. Check those references too.
 
+## Mods from GitHub
+
+`apollo-app mod install` gets a repository with `git`, only when you run it. It shows what the code names, such as programs or the network. A mod can hide that, so the list is no proof: read the code.
+After your yes, a check loads the mod once, without programs, network or writes. An installed mod has the same access as your own.
+`github-mods.json` in the app home records the repository, the commit and a fingerprint of each file.
+
 ## Project mods
 
 A local Git repository can offer views from `.apollo/mods/<name>/` in its main checkout, also while you work in a linked worktree. Review all of them before you accept. They have the same access as your own mods.

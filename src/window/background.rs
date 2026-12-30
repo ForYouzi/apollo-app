@@ -1,7 +1,7 @@
 //! Agents in the background: they run without a pane, and no agent here has them as its child. The
 //! layout keeps those whose pane somebody took away (`detached`), here or in Apollo TUI. An agent that
 //! a script started belongs to them, too.
-use super::{shared::on, *};
+use super::{agent_names::Child, shared::on, *};
 use crate::mirror::{local, qualify};
 use apollo_layout::{Detached, Intent, Spot, What};
 
@@ -18,7 +18,9 @@ impl AppWindow {
         if self.model.pane_of(address).is_some() || self.closing_terminals.contains_key(address) { return false; }
         // Its agent may have ended, and left a shell: a person has to find that, too.
         if self.detached(address).is_some() { return true; }
-        // A block of the layout around the tabs shows it.
+        // A command of the person's own over the tab ends with that view. A block of the layout around
+        // the tabs shows it.
+        if self.popup == shell_run::Popup::Shows(address.to_owned()) { return false; }
         if self.chrome.terminals().iter().any(|n| n.terminal() == Some(address)) { return false; }
         // One that is about to get a pane has a label that says so.
         let coming = ["apollo.pane", "apollo.space"].iter().any(|name| record["labels"][name].as_str().is_some_and(|v| !v.is_empty()));
@@ -33,18 +35,18 @@ impl AppWindow {
     }
 
     /// The agents in the background, each with those it started that have no pane.
-    pub(super) fn background_agents(&self) -> Vec<(String, Vec<String>)> {
+    pub(super) fn background_agents(&self) -> Vec<(String, Vec<Child>)> {
         let mut all: Vec<_> = self.live.keys().filter(|a| self.is_unplaced(a)).map(|a| (self.has_starter(a), self.live[a]["created_ms"].as_u64(), a.clone())).collect();
         all.sort();
         let mut listed: HashSet<String> = HashSet::new();
         if all.iter().any(|(started, ..)| *started) {
-            for agent in self.model.all_addresses().iter().filter(|a| self.model.status(a).is_some()) { listed.extend(self.child_agents(agent)); }
+            for agent in self.model.all_addresses().iter().filter(|a| self.model.status(a).is_some()) { listed.extend(self.child_agents(agent).into_iter().map(|c| c.address)); }
         }
         let mut found = Vec::new();
         for (_, _, address) in all {
             if listed.contains(&address) { continue; }
             let children = self.child_agents(&address);
-            listed.extend(children.iter().cloned());
+            listed.extend(children.iter().map(|c| c.address.clone()));
             found.push((address, children));
         }
         found
@@ -73,7 +75,11 @@ impl AppWindow {
             if first["status"].is_null() { first["status"] = "idle".into(); }
             first["pane_name"] = was.and_then(|d| d.label.as_deref()).filter(|name| !name.is_empty()).into();
             first["tab_name"] = was.and_then(|d| d.tab_name.as_deref()).unwrap_or_default().into();
-            let children: Vec<_> = children.iter().map(|child| self.agent_json(child, &space, home)).collect();
+            let children: Vec<_> = children.iter().map(|Child { address, starter, depth }| {
+                let mut child = self.agent_json(address, &space, home);
+                (child["starter"], child["depth"]) = (json!(starter), json!(depth));
+                child
+            }).collect();
             std::iter::once(first).chain(children)
         }).map(|mut agent| {
             (agent["background"], agent["focused"]) = (true.into(), (agent["address"].as_str() == shown).into());

@@ -679,7 +679,7 @@ test("the sidebar always says a space's folder and branch, main and matching nam
 
 test("the agents list says how tall it is, without what is folded", async () => {
   const source = await readFile(new URL("../defaults/mods/sheet-side/agents.js", import.meta.url), "utf8");
-  const body = source.slice(source.indexOf("const FOLDED"), source.indexOf("export class AgentList"));
+  const body = source.slice(source.indexOf("function families"), source.indexOf("// Whose box")) + source.slice(source.indexOf("const FOLDED"), source.indexOf("export class AgentList"));
   let list: any[] = [], hidden: string[] = [], grouped = false;
   const tall = new Function("agents", "shared", "groupedBySpace", "CARD", "GAP", `${body.replace("export ", "")}; return agentsTall;`)(() => list, () => hidden, () => grouped, 42, 4);
   list = Array.from({ length: 8 }, (_, i) => ({ address: `t${i}`, space: "a" }));
@@ -690,9 +690,16 @@ test("the agents list says how tall it is, without what is folded", async () => 
   expect(tall(false)).toBe(70); // One heading.
   hidden = []; grouped = false; list = [{ address: "t0", space: "a" }, { address: "t1", space: "a", pane: "" }];
   expect(tall(false)).toBe(40 + 2 * 46); // One that another started is a card too.
-  list.push({ address: "t2", space: "a", pane: "", background: true });
-  expect(tall(false)).toBe(40 + 3 * 46 + 30); // Those in the background have a heading.
+  // It is in the group of the one that started it, and folded with it, whatever it says itself.
+  list = [{ address: "t0", space: "a", pinned: true }, { address: "t1", space: "a", starter: "t0" }, { address: "t2", space: "a" }, { address: "t3", space: "a", starter: "t2", pinned: true }];
+  expect(tall(false)).toBe(40 + 4 * 46 + 30);
+  // Those in the background have a heading, and those they started are with them.
+  list.push({ address: "t4", space: "a", background: true }, { address: "t5", space: "a", starter: "t4", background: true });
+  expect(tall(false)).toBe(40 + 6 * 46 + 60);
   hidden = ["background"];
+  expect(tall(false)).toBe(40 + 4 * 46 + 60);
+  list.splice(-2);
+  hidden = ["pinned"];
   expect(tall(false)).toBe(40 + 2 * 46 + 30);
 });
 

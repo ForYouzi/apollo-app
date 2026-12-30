@@ -3,14 +3,14 @@
 // apollo-core says what is missing as JSON, but asks for passwords and trust only in a terminal.
 // So signing in and installing run it in a hidden one: this reads its screen, and sends what the
 // person answers over the app's own connection to the core.
-import { exec, machineLabel, machineRecords, run, sendText, settings, terminals, window } from "apollo";
+import { exec, machineLabel, machineRecords, machines, run, sendText, settings, terminals, window } from "apollo";
 import { explain, hostOf, question, sameTarget, shortened, shown, sshCommand } from "./questions.js";
 
 const LABEL = "apollo.machine", BY_HAND = "apollo.by-hand";
 // Installs started here, by machine: { at, address }. The window hears of a new terminal a moment
 // later, and a dialog that closes meanwhile never learns its address.
 const installs = new Map();
-const SETTLED = 1000, UNKNOWN = 4000, LONG = 15000, BACK = 15000, LAUNCH = 10000; // ms
+const SETTLED = 1000, UNKNOWN = 4000, LONG = 15000, BACK = 15000, LAUNCH = 10000, KNOWN = 5000; // ms
 const SECRET = ["password", "passphrase", "pin", "code"];
 
 async function apc(args, timeout = 60000) {
@@ -74,6 +74,15 @@ export class Setup {
     this.changed();
   }
 
+  // Apollo hears of a machine a moment after apollo-core has it. Ready is said once a space can be opened
+  // there, or when that takes too long: `tick` looks again.
+  arrive(ready, until = Date.now() + KNOWN) {
+    const known = machines().some((m) => m.name === ready.name && m.layout === "ready");
+    this.arriving = known || Date.now() >= until ? null : { ready, until };
+    if (!this.arriving) this.to(ready);
+    else if (!["connecting", "installing"].includes(this.step.at)) this.to({ at: "connecting" });
+  }
+
   fail(during, text) {
     const x = this.x;
     this.to({ at: "failed", during, ...(during === "install"
@@ -92,7 +101,7 @@ export class Setup {
     const { ok, value, error } = await (this.again ? this.connect() : apc(["machine", ...this.adding()]));
     if (this.closed) return;
     const text = String(error.message ?? ""), untrusted = text.includes("Host key verification failed");
-    if (ok) this.to({ at: "ready", name: value.name });
+    if (ok) this.arrive({ at: "ready", name: value.name });
     else if (error.kind === "apc_missing" || error.kind === "incompatible") this.to({ at: "missing", outdated: error.kind === "incompatible" });
     else if (canAsk() && (untrusted || error.kind === "needs_login")) return this.open(this.adding());
     else if (untrusted) this.to({ at: "failed", during: "sign-in", title: `Can't tell if this is ${this.x}`,
@@ -168,9 +177,10 @@ export class Setup {
   // Looks at the terminal. The view calls it a few times a second.
   async tick() {
     const terminal = this.terminal;
-    if (this.looking || this.closed || !(terminal || this.until || this.then)) return;
+    if (this.looking || this.closed || !(terminal || this.until || this.then || this.arriving)) return;
     this.looking = true;
     try {
+      if (this.arriving) return this.arrive(this.arriving.ready, this.arriving.until);
       if (this.then) return await this[this.then]();
       if (!terminal) return await this.back();
       const { ok, value: record, error } = await apc(["get", "--json", "--", terminal]);
@@ -262,7 +272,7 @@ export class Setup {
       this.until = Date.now() + BACK;
       this.told = null;
       this.to({ at: "connecting" });
-    } else if (ok) this.to({ at: "ready", installed: installing, name: this.again?.name ?? answer?.name ?? await this.added() ?? this.target });
+    } else if (ok) this.arrive({ at: "ready", installed: installing, name: this.again?.name ?? answer?.name ?? await this.added() ?? this.target });
     else if (declined) this.to({ at: "missing", outdated: declined.outdated });
     // An update asks nothing: sign in, then the choice to install is there again.
     else if (installing && this.again && answer?.error?.kind === "needs_login" && canAsk()) return this.open(this.adding());
@@ -283,7 +293,7 @@ export class Setup {
     }
     if (machine && !["connected", "needs_login"].includes(machine.state) && Date.now() < this.until) return;
     this.until = null;
-    if (machine?.state === "connected") this.to({ at: "ready", name });
+    if (machine?.state === "connected") this.arrive({ at: "ready", name });
     else if (machine?.state === "needs_login" && !canAsk()) this.needsKey();
     else this.fail("sign-in", machine?.state === "needs_login" ? "Permission denied" : machine?.why ?? "no answer within 15 s");
   }
@@ -292,12 +302,12 @@ export class Setup {
 
   // Someone added it another way meanwhile. An install says itself when it is done.
   async check() {
-    const waits = () => !this.login && !this.closed && !this.installing && (this.terminal || ["missing", "failed"].includes(this.step.at));
+    const waits = () => !this.login && !this.closed && !this.installing && !this.arriving && (this.terminal || ["missing", "failed"].includes(this.step.at));
     const name = waits() && await this.added();
     if (!name || !waits()) return;
     const { terminal } = this;
     this.terminal = null;
-    this.to({ at: "ready", name });
+    this.arrive({ at: "ready", name });
     if (terminal) await this.end(terminal);
   }
 
