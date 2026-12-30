@@ -117,24 +117,27 @@ pub struct EventLines {
     core: Value,
     /// Apollo TUI's by what started them, once the core has forgotten the one that did.
     of_apollo_tui: HashSet<String>,
-    /// Since the last `take_layouts`.
-    layouts: HashMap<String, u64>,
+    /// Since the last `take_documents`.
+    documents: Documents,
 }
+
+/// The layouts and the names of agents that changed, by machine, and the version that each has now.
+#[derive(Default)]
+pub struct Documents { pub layouts: HashMap<String, u64>, pub names: HashMap<String, u64> }
 
 /// What a push changed.
 #[derive(Default)]
 pub struct Pushed {
-    /// A layout changed.
+    /// A layout changed, or the names of agents.
     pub docs: bool,
-    /// Events were missed: read the layouts again.
+    /// Events were missed: read them again.
     pub missed: bool,
     pub terminals: bool,
     pub machines: bool,
 }
 
 impl EventLines {
-    /// The layouts that changed, by machine, and the version that each has now.
-    pub fn take_layouts(&mut self) -> HashMap<String, u64> { std::mem::take(&mut self.layouts) }
+    pub fn take_documents(&mut self) -> Documents { std::mem::take(&mut self.documents) }
 
     /// From the next subscription's reply, or null when there is none. What the core has forgotten stays known.
     pub fn again(mut self, snapshot: &Value) -> Self {
@@ -287,11 +290,13 @@ impl EventLines {
                     self.seq = p["seq"].as_u64().unwrap_or(self.seq);
                     match p["type"].as_str() {
                         Some("doc") => {
-                            if p["data"]["name"] == apollo_layout::DOCUMENT {
-                                let at = p["machine"].as_str().unwrap_or_default().to_owned();
-                                self.layouts.insert(at, p["data"]["version"].as_u64().unwrap_or_default());
-                                pushed.docs = true;
-                            }
+                            let versions = match p["data"]["name"].as_str() {
+                                Some(apollo_layout::DOCUMENT) => &mut self.documents.layouts,
+                                Some(apollo_agents::names::DOCUMENT) => &mut self.documents.names,
+                                _ => continue,
+                            };
+                            versions.insert(p["machine"].as_str().unwrap_or_default().to_owned(), p["data"]["version"].as_u64().unwrap_or_default());
+                            pushed.docs = true;
                         }
                         Some("machine") => {
                             self.apply_machine(&p["data"]);
@@ -462,7 +467,7 @@ pub const USES: &[&str] = &[
     "terminal.run", "terminal.list", "terminal.get", "terminal.read", "terminal.send", "terminal.interrupt", "terminal.label", "terminal.keep",
     "terminal.kill", "terminal.attach", "terminal.clear", "terminal.processes", "terminal.resume", "terminal.recover",
     "machine.list", "machine.add", "machine.connect", "machine.disconnect", "machine.update", "machine.rename", "machine.rm", "machine.exec",
-    "file.stat", "file.list",
+    "file.stat", "file.list", "file.read", "file.write",
     // Through its command.
     "terminal.put", "terminal.rm",
 ];
@@ -1097,8 +1102,12 @@ mod tests {
         assert!(got.terminals && got.docs, "missed: everything again");
         assert_eq!(addresses(&lines), ["t9"]);
         assert!(lines.push(format!("{}\n", json!({"method": "event", "params": {"seq": 21, "type": "doc", "machine": "box", "data": {"name": apollo_layout::DOCUMENT, "version": 4}}})).as_bytes()).docs);
-        assert_eq!(lines.take_layouts(), HashMap::from([("box".to_owned(), 4)]));
-        assert!(!lines.push(format!("{}\n", json!({"method": "event", "params": {"seq": 22, "type": "doc", "data": {"name": "apollo.names", "version": 9}}})).as_bytes()).docs, "another document");
+        assert_eq!(lines.take_documents().layouts, HashMap::from([("box".to_owned(), 4)]));
+        let doc = |seq: u64, name: &str| format!("{}\n", json!({"method": "event", "params": {"seq": seq, "type": "doc", "data": {"name": name, "version": 9}}}));
+        assert!(lines.push(doc(22, "apollo.names").as_bytes()).docs);
+        let told = lines.take_documents();
+        assert_eq!((told.names, told.layouts.len()), (HashMap::from([(String::new(), 9)]), 0));
+        assert!(!lines.push(doc(23, "another").as_bytes()).docs);
     }
 
     #[test]

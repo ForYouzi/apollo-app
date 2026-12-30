@@ -5,6 +5,7 @@
 //! rewritten when they change). Mods read the result as `program` on
 //! panes, agents and terminals.
 
+use apollo_agents::{Agent, Elsewhere, ForegroundJob, ForegroundProcess, identify_agent_in_job, is_shell};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -46,9 +47,9 @@ struct Entry {
     /// The vendor's own command that installs it, for Settings → Agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     install: Option<Install>,
-    /// Only what an agent itself reports: another program has the same name on disk.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    reported: bool,
+    /// Only in the person's table: without `run` it is no agent to them.
+    #[serde(skip)]
+    own: bool,
 }
 
 /// A line for a Unix shell and one for PowerShell; an agent may have only one.
@@ -96,7 +97,6 @@ impl Entry {
             self.run = mine.run;
         }
         self.install = mine.install.or(self.install.take());
-        self.reported = mine.reported;
     }
 }
 
@@ -229,7 +229,7 @@ pub fn load() -> Result<(), String> {
                 table.shells.extend(mine.shells);
                 table.interpreters.extend(mine.interpreters);
                 for (key, entry) in mine.programs {
-                    table.programs.entry(key).or_default().over(entry);
+                    table.programs.entry(key).or_insert_with(|| Entry { own: true, ..Entry::default() }).over(entry);
                 }
                 Ok(())
             }
@@ -251,13 +251,25 @@ pub fn name(app: &str) -> String {
     TABLE.with(|t| find(&t.borrow(), app).map(|(key, e)| e.name.clone().unwrap_or_else(|| key.to_owned()))).unwrap_or_else(|| app.to_owned())
 }
 
-/// Whether the program in front (`argv` of the foreground process) is an agent
-/// people start: argv[0] resolves exactly as the display does (key first, then
-/// `match` names) to an entry with `run`, so the list shows that entry. Only
-/// the program itself: an interpreter's or shell's script isn't guessed at, so
-/// `bash --rcfile /tmp/claude` or `node server.js claude` never count.
+/// Whether the program in front (`argv` of the foreground process) is an agent: one that
+/// `apollo-agents` finds there, or one of the person's or the app's own table that people start
+/// (`run`). `bash --rcfile /tmp/claude` or `node server.js claude` never count.
 pub fn runs_agent(argv: &[String]) -> bool {
     TABLE.with(|t| runs_agent_in(&t.borrow(), argv))
+}
+
+/// The agent that `apollo-agents` finds in this command, as both clients do. Not behind a shell: one
+/// that was started for an agent stays when that has ended (PowerShell's `-NoExit`).
+fn agent_in(argv: &[String]) -> Option<Agent> {
+    let name = argv.first()?.rsplit(['/', '\\']).next().filter(|name| !is_shell(name))?.to_owned();
+    let process = ForegroundProcess { pid: 1, name, argv0: argv.first().cloned(), argv: Some(argv.to_vec()), cmdline: None };
+    identify_agent_in_job(&ForegroundJob { process_group_id: 1, processes: vec![process] }, &Elsewhere).map(|(agent, _)| agent)
+}
+
+/// Whether two words mean one kind of agent: the table's keys are not everywhere the words of
+/// `apollo-agents`, which labels, documents and hooks have.
+pub fn same_agent(one: &str, other: &str) -> bool {
+    one == other || Agent::parse(one).is_some_and(|agent| Agent::parse(other) == Some(agent))
 }
 
 /// Which agent it is, so that what is kept for one isn't taken for another's: the key of one Apollo
@@ -289,17 +301,23 @@ fn agent_kind_in(t: &Table, app: Option<&str>, argv: &[String]) -> Option<String
         let key = known(entry).unwrap_or_else(|| name.to_owned());
         (!only_runs(t, &key)).then_some(key)
     };
-    let program = || argv.first().map(|a| base(a)).and_then(|name| kind(name, find_program(t, name)));
+    let program = || match agent_in(argv) {
+        Some(agent) => kind(agent.label(), find(t, agent.label())),
+        None => argv.first().map(|a| base(a)).and_then(|name| kind(name, find(t, name))),
+    };
     app.and_then(|app| kind(app, find(t, app))).or_else(program)
 }
 
 fn runs_agent_in(t: &Table, argv: &[String]) -> bool {
     let Some(name) = argv.first().map(|a| base(a)) else { return false };
-    if t.shells.iter().chain(&t.interpreters).any(|l| l.eq_ignore_ascii_case(name)) {
-        return false;
+    let any = |list: &[String]| list.iter().any(|l| l.eq_ignore_ascii_case(name));
+    if any(&t.shells) { return false; }
+    if any(&t.interpreters) { return agent_in(argv).is_some(); }
+    match find(t, name) {
+        // The entry the display shows: a person's own one without `run` isn't an agent.
+        Some((_, e)) if e.own || !e.run.is_empty() => !e.run.is_empty(),
+        _ => agent_in(argv).is_some(),
     }
-    // The entry the display shows (a person's own entry without `run` isn't an agent).
-    find_program(t, name).is_some_and(|(_, e)| !e.run.is_empty())
 }
 
 fn base(s: &str) -> &str {
@@ -359,18 +377,9 @@ fn powershell_words(line: &str) -> Option<Vec<String>> {
 }
 
 fn find<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
-    find_among(t, name, |_| true)
-}
-
-/// An entry for the name of a program on disk.
-fn find_program<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
-    find_among(t, name, |e| !e.reported)
-}
-
-fn find_among<'a>(t: &'a Table, name: &str, counts: impl Fn(&Entry) -> bool) -> Option<(&'a str, &'a Entry)> {
     let lower = name.to_lowercase();
-    let by_key = t.programs.iter().find(|(k, e)| counts(e) && (k.as_str() == name || k.to_lowercase() == lower));
-    let by_match = t.programs.iter().find(|(_, e)| counts(e) && e.also.iter().any(|a| a == name || a.to_lowercase() == lower));
+    let by_key = t.programs.iter().find(|(k, _)| k.as_str() == name || k.to_lowercase() == lower);
+    let by_match = t.programs.iter().find(|(_, e)| e.also.iter().any(|a| a == name || a.to_lowercase() == lower));
     // An explicit key wins — including a person's own `programs.json` entry —
     // except the generic `agent` fallback, which yields to a `match` (Cursor's
     // CLI process is named `agent`).
@@ -413,16 +422,17 @@ fn resolve(t: &Table, app: Option<&str>, argv: &[String]) -> Value {
     };
     // `node .../vite.js dev`, `npx vite`, `uv run pytest`: the program they run, when it's known.
     if t.interpreters.iter().any(|i| i == first) {
+        if let Some((key, e)) = agent_in(argv).and_then(|agent| find(t, agent.label())) { return shown(key, e, None, false, false); }
         for arg in argv[1..].iter().filter(|a| !a.starts_with('-')) {
             // A script's name without its extension (`vite.js`), never a module path (`http.server`).
             let name = base(arg);
             let stem = [".js", ".mjs", ".cjs", ".ts", ".py", ".rb"].iter().find_map(|x| name.strip_suffix(x)).unwrap_or(name);
-            if let Some((key, e)) = find_program(t, stem).filter(|(k, _)| !t.interpreters.iter().any(|i| i == k)) {
+            if let Some((key, e)) = find(t, stem).filter(|(k, e)| !t.interpreters.iter().any(|i| i == k) && (e.own || Agent::parse(k).is_none())) {
                 return shown(key, e, None, false, false);
             }
         }
     }
-    if let Some((key, e)) = find_program(t, first) {
+    if let Some((key, e)) = find(t, first).or_else(|| find(t, agent_in(argv)?.label())) {
         return shown(key, e, None, false, false);
     }
     if t.shells.iter().any(|s| s == first) {
@@ -485,20 +495,31 @@ mod tests {
         assert_eq!(claude.install.as_ref().unwrap().here(false).unwrap()["command"], "brew install --cask claude-code");
     }
 
-    /// Kilo is also an editor, and a script can be called droid.py.
+    /// Both clients find the same agents, and each has its entry here with a name and an icon.
     #[test]
-    fn a_name_two_programs_share_is_the_agent_only_when_it_says_so() {
-        for name in ["cline", "devin", "droid", "kilo", "letta", "maki", "qwen"] {
-            assert_eq!(key(Some(name), &[name]), name);
-            assert_eq!(key(None, &[name]), "program", "{name}");
+    fn every_agent_of_the_crate_is_one_here_and_a_script_with_its_name_is_not() {
+        let t = t();
+        for agent in Agent::ALL {
+            let (name, program) = (agent.label(), agent.command(apollo_agents::Os::Linux));
+            let (entry, _) = find(&t, name).unwrap_or_else(|| panic!("{name} has no entry"));
+            assert!(same_agent(entry, name) && !same_agent(entry, "goose"), "{entry} {name}");
+            for argv in [program.to_owned(), format!("/opt/bin/{program}")] {
+                assert_eq!((key(None, &[&argv]), key(Some(name), &["zsh"])), (entry.to_owned(), entry.to_owned()));
+                assert!(runs_agent_in(&t, &[argv.clone()]), "{name}");
+                assert_eq!(agent_kind_in(&t, None, &[argv]).as_deref(), Some(entry));
+            }
             assert_eq!(key(None, &["python3", &format!("{name}.py")]), "python", "{name}");
         }
-        let mut t = t();
-        t.programs.insert("my-editor".into(), serde_json::from_str(r#"{"name":"My Editor","match":["kilo"]}"#).unwrap());
-        assert_eq!(resolve(&t, None, &["kilo".into()])["name"], "My Editor");
-        assert_eq!(resolve(&t, Some("kilo"), &["kilo".into()])["name"], "Kilo Code");
-        t.programs.get_mut("kilo").unwrap().over(serde_json::from_str(r#"{"name":"My Kilo"}"#).unwrap());
-        assert_eq!(resolve(&t, None, &["kilo".into()])["name"], "My Kilo", "a person's own entry counts for both");
+        // What npm and others start.
+        for (argv, entry) in [(["node", "/lib/node_modules/@qwen-code/qwen-code/dist/index.js"], "qwen"), (["node", "/usr/local/bin/codex"], "codex"), (["bun", "/home/me/.bun/bin/opencode"], "opencode")] {
+            assert_eq!(key(None, &argv), entry);
+            assert!(runs_agent_in(&t, &argv.map(String::from)));
+        }
+        // Another name for it changes nothing else.
+        let mut mine = t;
+        mine.programs.get_mut("kilo").unwrap().over(serde_json::from_str(r#"{"name":"My Kilo"}"#).unwrap());
+        assert_eq!(resolve(&mine, None, &["kilo".into()])["name"], "My Kilo");
+        assert!(runs_agent_in(&mine, &["kilo".into()]));
     }
 
     /// The agents list keeps a running agent whose status the core reset: only
@@ -537,7 +558,7 @@ mod tests {
         mine.programs.insert("bare".into(), Entry { run: vec!["my-bare".into()], ..Entry::default() });
         assert!(!runs(&mine, &["my-bare"]));
         // A person's own entry without `run` wins over a built-in alias, as on display.
-        mine.programs.insert("cursor-agent".into(), Entry { name: Some("My tool".into()), ..Entry::default() });
+        mine.programs.insert("cursor-agent".into(), Entry { name: Some("My tool".into()), own: true, ..Entry::default() });
         assert!(!runs(&mine, &["cursor-agent"]));
     }
 

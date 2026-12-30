@@ -632,6 +632,10 @@ pub struct AppWindow {
     reply: Option<Value>,
     /// The `where` label last written per terminal address.
     written_where: HashMap<String, Value>,
+    /// The names of agents, by machine; the empty key is this core.
+    names: HashMap<String, crate::names::Slot>,
+    /// What hooks said: by terminal the process in front there, and the conversation it has open.
+    conversations: HashMap<String, (u32, String)>,
     /// Terminals whose agent's new name isn't saved yet.
     renaming: HashSet<String>,
     /// Terminals whose pin is being saved, with what was asked last.
@@ -664,7 +668,8 @@ pub struct AppWindow {
     agents_told: Option<crate::resume::Told>,
     /// Terminals whose folder is gone, that the person was told of.
     folderless: HashSet<String>,
-    agents_told_at: Option<Instant>,
+    /// When the last pass was, and what it saw.
+    agents_told_at: Option<(Instant, u64)>,
     /// Launch labels keep a terminal list event from placing a pane before its run reply.
     /// By pane: the space it goes to, and its number there.
     launch_view: LaunchView,
@@ -794,6 +799,8 @@ impl AppWindow {
             notification_actions: VecDeque::new(),
             reply: None,
             written_where: HashMap::new(),
+            names: HashMap::new(),
+            conversations: HashMap::new(),
             renaming: HashSet::new(),
             pinning: HashMap::new(),
             peek_starter: None,
@@ -1039,7 +1046,7 @@ impl AppWindow {
                 event_lines = lines;
                 let (seen, resynced) = event_lines.take_seen();
                 let copied = event_lines.take_copied();
-                let layouts = event_lines.take_layouts();
+                let documents = event_lines.take_documents();
                 if this.update_in(cx, |this, window, cx| {
                     if generation != this.core_generation { return; }
                     // Our seen writes the core has applied (or, after a fresh
@@ -1061,7 +1068,10 @@ impl AppWindow {
                     if changed { this.sync(window, cx); }
                     this.fit_hidden_tabs(window, cx);
                     this.mend(cx);
-                    for (machine, version) in layouts { if let Some(slot) = this.documents.get_mut(&machine) { slot.news = version; } }
+                    for (machine, version) in documents.layouts { if let Some(slot) = this.documents.get_mut(&machine) { slot.news = version; } }
+                    for (machine, version) in documents.names { if let Some(slot) = this.names.get_mut(&machine) { slot.news = version; } }
+                    if refresh { for slot in this.names.values_mut() { slot.known = false; } }
+                    this.tend_names(cx);
                     this.flush_documents(refresh, window, cx);
                 }).is_err() { break; }
             }
@@ -1151,6 +1161,7 @@ impl AppWindow {
     fn reconnected(&mut self, core: Arc<Core>, cx: &mut Context<Self>) {
         self.core_generation += 1;
         self.documents_watching = false;
+        self.names.clear();
         for (machine, slot) in &mut self.documents {
             slot.available = false;
             slot.connected = machine.is_empty();
@@ -2857,8 +2868,8 @@ impl AppWindow {
             if let Some(title) = obj.get("title").and_then(Value::as_str).map(|t| crate::terminal::shown_title(t).into_owned()) {
                 obj.insert("title".into(), title.into());
             }
-            let name = agent_names::of(obj).into();
-            obj.insert("agent_name".into(), name);
+            let name = obj.get("address").and_then(Value::as_str).and_then(|address| self.given_name(address, obj));
+            obj.insert("agent_name".into(), name.into());
             if let Some(a) = obj.get("address").and_then(Value::as_str) {
                 live.insert(a.to_owned(), Value::Object(obj.clone()));
             }
@@ -2876,6 +2887,7 @@ impl AppWindow {
         if terminals_changed {
             self.refresh_snapshot_mods(cx);
         }
+        self.tend_names(cx);
     }
 
     /// What programs copied in terminals without a pane. A pane does it from its own stream.
@@ -2888,21 +2900,25 @@ impl AppWindow {
         }
     }
 
-    /// Every few seconds: tells the core how to bring the agents in this window's terminals
-    /// back in their conversations (resume.rs). An agent switches conversations on its own.
+    /// Every few seconds, and at once when an agent comes or opens another conversation: tells the
+    /// core how to bring the agents back in their conversations (resume.rs).
     fn tend_agents(&mut self, cx: &mut Context<Self>) {
-        if self.draining || self.agents_told_at.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) { return; }
-        let Some(here) = crate::resume::Here::new(&self.core) else { return };
-        let Some(mut told) = self.agents_told.take() else { return }; // a pass is running
-        self.agents_told_at = Some(Instant::now());
+        if self.draining { return; }
         let panes: Vec<_> = self.live.values().filter_map(|t| crate::resume::pane(t, &self.live)).collect();
-        let (on, home, generation) = (settings::get().restore_agents, mods::home(), self.core_generation);
+        let news = crate::resume::news(&panes);
+        if self.agents_told_at.is_some_and(|(at, last)| last == news && at.elapsed() < Duration::from_secs(3)) { return; }
+        let Some(mut told) = self.agents_told.take() else { return }; // a pass is running
+        self.agents_told_at = Some((Instant::now(), news));
+        let (cores, on, home, generation) = (crate::resume::Cores::new(&self.core), settings::get().restore_agents, mods::home(), self.core_generation);
         cx.spawn(async move |this, cx| {
             let told = cx.background_executor().spawn(async move {
-                crate::resume::tend(&panes, on, &home, generation, &here, &mut told);
+                crate::resume::tend(&panes, on, &home, generation, &cores, &mut told);
                 told
             }).await;
-            let _ = this.update(cx, |this, _| this.agents_told = Some(told));
+            let _ = this.update(cx, |this, _| {
+                this.conversations = told.conversations();
+                this.agents_told = Some(told);
+            });
         }).detach();
     }
 
@@ -3983,6 +3999,11 @@ impl AppWindow {
         };
         if let Err(error) = crate::commands::validate_args(command, &args) {
             return json!({ "error": error });
+        }
+        match Self::arg(&args, "terminal").map(|said| self.terminal_called(said)) {
+            Some(Ok(Some(address))) => args["terminal"] = address.into(),
+            Some(Err(error)) => return json!({ "error": error }),
+            _ => {}
         }
         // The pane a click on its header or menu names. A script that names one means that one.
         let named = Self::arg(&args, "pane").filter(|_| person && name == "pane.close").map(str::to_owned);
@@ -10977,14 +10998,21 @@ export default class extends View {
         let answers: std::sync::Arc<std::sync::Mutex<Vec<Result<Value, Value>>>> = Default::default();
         let next = answers.clone();
         let core = crate::apc::with_test_rpc(move |request| {
-            if request["method"] != "terminal.label" || request["params"]["labels"].get("apollo.name").is_none() { return Some(Ok(json!({}))); }
-            send.send(request["params"].clone()).unwrap();
-            Some(next.lock().unwrap().pop().unwrap_or(Ok(json!({}))))
+            let params = &request["params"];
+            match request["method"].as_str() {
+                Some("doc.set") if params["name"] == "apollo.names" => return Some(next.lock().unwrap().pop().unwrap_or(Ok(json!({})))),
+                Some("terminal.label") if params["labels"].get("apollo.name").is_some() => send.send(params.clone()).unwrap(),
+                _ => {}
+            }
+            Some(Ok(json!({})))
         });
         let claude = |address: &str, labels: Value| json!({"address":address,"state":"live","title":"","labels":labels,
             "status":{"state":"idle","app":"claude-code"},"foreground":{"argv":["claude"]}});
         let named = |name: &str, kind: &str| json!({"apollo.name":name,"apollo.name-kind":kind});
-        let list = |cx: &mut gpui::VisualTestContext, terminals: Value| view.update_in(cx, |this, window, cx| this.terminals_listed(json!({"terminals":terminals}), window, cx));
+        let list = |cx: &mut gpui::VisualTestContext, terminals: Value| {
+            view.update_in(cx, |this, window, cx| this.terminals_listed(json!({"terminals":terminals}), window, cx));
+            cx.run_until_parked();
+        };
         let run = |cx: &mut gpui::VisualTestContext, args: Value| {
             let (tx, rx) = std::sync::mpsc::channel();
             let now = view.update_in(cx, |this, window, cx| this.run_command("agent.rename", args, false, &mut Some(tx), window, cx));
@@ -11004,15 +11032,20 @@ export default class extends View {
         // The core gets the exact text and the kind of agent; nothing else is renamed.
         assert_eq!(run(cx, json!({"terminal":"t1","name":"  Fix Login · 修复 🔴 "})), json!({"ok":true}));
         assert_eq!(requests.try_iter().collect::<Vec<_>>(), [json!({"terminal":"t1","labels":named("Fix Login · 修复 🔴", "claude")})]);
-        view.update_in(cx, |this, _, _| {
+        view.update_in(cx, |this, window, cx| {
             assert_eq!((this.model.tab("t").unwrap().name.as_str(), &this.model.tab("t").unwrap().root.find("p").unwrap().title), ("", &None));
-            assert_eq!(this.agent_name("t1"), None, "shown once the core says so");
+            assert_eq!(this.agent_name("t1"), Some("Fix Login · 修复 🔴"));
+            // Commands take it as the terminal, and an address comes first.
+            assert_eq!((this.terminal_called("Fix Login · 修复 🔴"), this.terminal_called("t2"), this.terminal_called("nobody")), (Ok(Some("t1".into())), Ok(None), Ok(None)));
+            assert_eq!(this.run_as("agent.focus", json!({"terminal":"Fix Login · 修复 🔴"}), false, window, cx), json!({"ok":true}));
+            assert_eq!(this.run_as("agent.focus", json!({"terminal":"nobody"}), false, window, cx)["error"], "no running terminal \"nobody\"");
         });
 
         // What can't be a name, or has no agent to belong to.
         refused(run(cx, json!({"terminal":"t1"})), "needs name");
-        refused(run(cx, json!({"terminal":"t1","name":"a\nb"})), "one line");
-        refused(run(cx, json!({"terminal":"t1","name":"é".repeat(513)})), "too long");
+        refused(run(cx, json!({"terminal":"t1","name":"a\nb"})), "single line");
+        refused(run(cx, json!({"terminal":"t1","name":"é".repeat(513)})), "exceeds 1024");
+        refused(run(cx, json!({"terminal":"t1","name":"w1:p2"})), "pane ID");
         refused(run(cx, json!({"terminal":"t2","name":"x"})), "no agent runs");
         refused(run(cx, json!({"terminal":"t9","name":"x"})), "no agent to rename");
         refused(run(cx, json!({"terminal":"t1","kind":"codex","name":"x"})), "another agent");
@@ -11039,21 +11072,33 @@ export default class extends View {
         let mut unreported = ended.clone();
         unreported["foreground"]["argv"] = json!(["/opt/bin/claude", "--resume"]);
         for (record, expected) in [
+            // Another client wrote only the label: the name is taken over.
             (claude("t1", named("Fix Login", "claude")), Some("Fix Login")),
             (codex, None),
             (ended.clone(), None),
             (unreported, Some("Fix Login")),
-            (claude("t1", json!({"apollo.name":"Fix Login"})), None),
-            // Another program can write the label too: only what could be typed is a name.
-            (claude("t1", named("Fix\nLogin", "claude")), None),
-            (claude("t1", named("Fix \u{1b}[31mLogin", "claude")), None),
-            (claude("t1", named(&"é".repeat(513), "claude")), None),
-            (claude("t1", named("  ", "claude")), None),
-            (claude("t1", named(" Fix Login ", "claude")), Some("Fix Login")),
+            // What nobody could type is no name.
+            (claude("t1", named("Fix\nLogin", "claude")), Some("Fix Login")),
         ] {
             list(cx, json!([record, shell]));
             assert_eq!(shown(cx).as_deref(), expected, "{record}");
         }
+        requests.try_iter().count();
+
+        // Two have it at once: the older terminal keeps it, and the next one has a number.
+        let mut second = claude("t2", named("Fix Login", "claude"));
+        second["created_ms"] = 9.into();
+        list(cx, json!([second, claude("t1", named("Fix Login", "claude"))]));
+        view.update_in(cx, |this, _, _| assert_eq!((this.agent_name("t1"), this.agent_name("t2")), (Some("Fix Login"), Some("Fix Login 2"))));
+        assert_eq!(requests.try_iter().last(), Some(json!({"terminal":"t2","labels":named("Fix Login 2", "claude")})));
+        refused(run(cx, json!({"terminal":"t2","name":"Fix Login"})), "Agent name already in use");
+        view.update_in(cx, |this, window, cx| assert_eq!(this.run_as("agent.rename", json!({"terminal":"Fix Login 2","name":" Fix Login"}), true, window, cx)["error"], "Agent name already in use"));
+        // Its own is no other one's, and a name that is given back is free.
+        assert_eq!(run(cx, json!({"terminal":"t2","name":"Fix Login 2"})), json!({"ok":true}));
+        list(cx, json!([second, claude("t1", named("Fix Login", "claude"))]));
+        assert_eq!(run(cx, json!({"terminal":"t2","name":""})), json!({"ok":true}));
+        requests.try_iter().count();
+
         // A hidden name can be taken away.
         list(cx, json!([ended, shell]));
         assert_eq!(run(cx, json!({"terminal":"t1","name":" "})), json!({"ok":true}));
@@ -11063,22 +11108,24 @@ export default class extends View {
         taken["status"]["app"] = "codex".into();
         let mut left = taken.clone();
         (left["status"], left["foreground"]["argv"]) = (Value::Null, json!(["zsh"]));
-        for record in [taken, left] {
+        list(cx, json!([taken, shell]));
+        for record in [taken.clone(), left] {
             list(cx, json!([record, shell]));
             refused(run(cx, json!({"terminal":"t1","kind":"claude","name":""})), "another agent");
-            assert_eq!(requests.try_iter().count(), 0);
-            for args in [json!({"terminal":"t1","name":""}), json!({"terminal":"t1","kind":"codex","name":""})] {
-                assert_eq!(run(cx, args), json!({"ok":true}));
-                assert_eq!(requests.try_iter().count(), 1);
-            }
         }
         // Claude is back, and Codex's name is kept there: that one isn't Claude's to give up.
         list(cx, json!([claude("t1", named("Port", "codex")), shell]));
+        assert_eq!(shown(cx), None);
         refused(run(cx, json!({"terminal":"t1","kind":"claude","name":""})), "another agent");
         assert_eq!(requests.try_iter().count(), 0);
+        list(cx, json!([taken, shell]));
+        assert_eq!((shown(cx).as_deref(), run(cx, json!({"terminal":"t1","kind":"codex","name":""}))), (Some("Port"), json!({"ok":true})));
         list(cx, json!([ended, shell]));
         assert_eq!(run(cx, json!({"terminal":"t1","kind":"claude","name":""})), json!({"ok":true}), "its own, also when it has ended");
         requests.try_iter().count();
+
+        // Core took the label away.
+        list(cx, json!([claude("t1", json!({})), shell]));
 
         // A tab without a name follows its focused pane, and no other split.
         list(cx, json!([claude("t1", named("Fix Login", "claude")), claude("t2", json!({})), claude("t3", named("Helper", "claude"))]));

@@ -243,7 +243,7 @@ export interface AgentInfo {
   /** Its pane's name (`pane.rename`), or null. */
   pane_name: string | null;
   /** The name someone gave this agent (`agent.rename`), or null. Show it before anything else, then
-   *  pane_name. apollo-core keeps it, for the kind of agent it was given to. */
+   *  pane_name. No other agent on its machine has it. apollo-core keeps it, for the kind of agent it was given to. */
   agent_name: string | null;
   /** Higher = changed more recently. */
   seq: number;
@@ -257,7 +257,7 @@ export interface AgentInfo {
 }
 
 /** Agents, in space, tab, pane order: terminals whose program reports a status,
- *  and terminals running a known agent (programs.json entries with `run`)
+ *  and terminals running a known agent (one Apollo knows, or a programs.json entry with `run`)
  *  that hasn't reported, as `idle` (the core resets a status whenever the terminal's
  *  own shell is in front, even for a moment). Agents that one of them started and that have no pane
  *  come right after it, on any machine, with `starter` and `depth`; other programs it started are only in `terminals()`. Live. */

@@ -898,6 +898,16 @@ pub fn publish_terminals(mut v: Value) -> bool {
         (std::mem::replace(&mut s.terminals, v.clone()), v)
     })
 }
+/// By address, for terminals that are published already.
+pub fn publish_agent_names(names: &HashMap<String, Option<String>>) -> bool {
+    publish("terminals", |s| {
+        let old = s.terminals.clone();
+        for terminal in s.terminals.as_array_mut().into_iter().flatten() {
+            if let Some(name) = terminal["address"].as_str().and_then(|address| names.get(address)) { terminal["agent_name"] = json!(name); }
+        }
+        (old, s.terminals.clone())
+    })
+}
 /// Only selection changes refresh readers; output and cursor motion do not.
 pub fn publish_selection(address: &str, selection: Value) -> bool {
     publish("terminals", |s| {

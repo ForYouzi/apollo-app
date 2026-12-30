@@ -151,18 +151,20 @@ the highlighted line shows where it will land.
   terminal (core crash, reboot, logout) returns in its last folder with the
   same address. Programs that provide resume instructions (OSC 7577) start
   again there; other panes get a fresh shell. Splits and mod panes stay.
-  Copilot reports its own. The app tells core how for Claude Code in its local terminals,
-  so it comes back in the same conversation, with the options it was started with,
-  never with a first message; one without messages starts new. When the app can't
-  carry everything over exactly, the pane gets a shell instead: an option it doesn't
-  know (`src/resume.rs` lists the known ones), one with line breaks, a very long
-  command (8 KB or 64 arguments), or a relative `CLAUDE_CONFIG_DIR` (on Windows,
-  any). A conversation open in two terminals comes back in the one it was opened in
-  last; the other gets a shell. This needs the window open while Claude Code runs; it
-  doesn't work in WSL, nor on Windows as administrator. `"restore_agents":
-  false` in settings.json turns off the app's part, not Copilot's,
-  and takes back what this window told core. Apollo doesn't do this for the terminals of
-  Apollo TUI (a label that starts with `tui.`) and what they started.
+  Agents that Apollo knows come back in the same conversation, on this computer, on other
+  machines and in WSL: Claude Code, Codex, Pi, Cursor, Devin, Antigravity, oh-my-pi, Mastra Code,
+  OpenCode, Copilot, Kimi, Droid, Grok, Hermes, Kilo Code, Qoder, Qwen Code and Letta. The agent's
+  **hook** tells core which conversation is open (`apollo-app integration install <agent>`, see
+  Commands). Claude Code on this computer comes back without one too, while the window is open;
+  Copilot and Pi also report to core by themselves. An agent keeps the options it was started with,
+  never gets more rights, and its first message isn't sent again. The pane gets a shell instead when
+  an option isn't known (all of Claude Code and Codex are; of the others only those that pick a
+  conversation), with a value with line breaks, a very long command (8 KB or 64 arguments), or a
+  relative `CLAUDE_CONFIG_DIR` or `CODEX_HOME` (on Windows, any). A conversation open in two
+  terminals comes back in the newest; the other gets a shell. Nothing comes back while core runs as
+  administrator on Windows. `"restore_agents": false` in settings.json turns this off for every
+  agent, and takes back what core was told. A popup of Apollo TUI (a label that starts with `tui.`)
+  and what it started are left alone.
   An exited or killed terminal is closed, not restarted.
   When the folder of an agent that would come back is gone, its pane waits with its
   conversation, and a notification says so once. Core starts it when the folder is back;
@@ -999,12 +1001,18 @@ The main ones:
   Selection endpoints are inclusive: start is the anchor, end is the moving end, even when reversed.
   Selection is null when absent or when no terminal view is attached.
   `agent.rename {terminal?, name, kind?}` names an agent, sub-agents too ("": its own title again).
-  apollo-core keeps the name exactly as typed (one line, at most 1024 bytes), so it is back after a
-  restart and in every window. It belongs to that kind of agent: with none running in the terminal,
-  or another kind, it isn't shown, and it is back when that kind runs there again. It answers once
+  A name is one line of at most 1024 bytes, and no pane id such as `w1:p2`. It means one agent on its
+  machine: a name another one has fails with `Agent name already in use`. When two get the same name
+  anyway, the older terminal keeps it and the next one gets `name 2`. apollo-core keeps the names in
+  the document `apollo.names`, so they are there after a restart, in every window and in Apollo TUI.
+  A name belongs to that kind of agent: with none running in the terminal, or another kind, it isn't
+  shown and others can take it, and it is back when its agent runs there again. It answers once
   core has saved it. With `kind`, it fails when another kind runs there now, or the name left there is another kind's. Read it as `agent_name`
   on `agents()`, `panes()`, `terminals()` and a space's tabs. It never changes a pane's or tab's
   name, nor the address or `apc run --name` agents talk to it by.
+  Every command with `terminal` takes the name of an agent too: `terminal.peek {terminal: "Fix login"}`.
+  An address wins over a name, and an agent on this computer over one elsewhere; `box/Fix login` is the
+  one on `box`.
   `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
   `agent.sort {by: "space" | "priority"}` orders the agent lists.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
@@ -1088,6 +1096,13 @@ apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors
                        # --space <id or name>: only that one; --mine: the one your terminal is in; --table: to read
 apollo-app commands    # every command and its arguments; --schema: JSON Schema of them and of every answer
 ```
+
+`apollo-app integration install <agent>` installs the hook that brings an agent back in its
+conversation; `uninstall <agent>` removes it, `status` says which are installed and current, and
+`update` replaces the outdated ones. `--machine <name>` does it on another machine. The agents:
+`pi`, `omp`, `claude`, `codex`, `copilot`, `devin`, `droid`, `kimi`, `opencode`, `kilo`, `hermes`,
+`qodercli`, `qwen`, `cursor`, `mastracode`, `antigravity-cli`, `grok`, `letta`. It changes the settings
+of the agent, so ask the person first. What else is in them stays as it is.
 
 `apollo-app report` prints what a report about a bug needs: versions, the system, whether the
 settings are all right, and counts. It has no names, paths or texts, and works without a window or a core.
@@ -1226,8 +1241,8 @@ What's about the user, never a look:
   `p` writes Linux primary selection. `s` is ignored; cut buffers `0`–`7`
   are treated as the system clipboard.
   Clipboard reads (`?`) are never allowed.
-- `restore_agents`: bring Claude Code back in its conversation after a reboot or
-  core crash (default `true`). Copilot does so by itself.
+- `restore_agents`: bring agents back in their conversations after a reboot or
+  core crash (default `true`). It means all of them.
 - `hidden_agents`: agents the + menu leaves out, by key (`["codex", "gemini"]`; Settings →
   Agents). Anything else installed is listed, so a new agent shows by itself. Agents that are
   running, and other ways to start one, are unaffected.
@@ -1266,8 +1281,6 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
 - `icon`: a path in the home folder. `tint: true` for a one-color glyph
   (drawn in `color` on a tile, or the text color), false for a picture.
 - `match`: other process names (or agents' `app` names) for the entry.
-- `reported`: true for a name other programs have too (`kilo`, `droid`): only
-  what the agent itself reports counts, not the name of the running program.
 - `install`: the vendor's command that installs it, `{ "unix": "…", "windows": "…" }` (PowerShell).
   Settings → Agents shows the one for this computer, and **Install** runs it in a new tab.
 - `run`: how to start it (`["agent"]` for Cursor), for agents people start
@@ -1276,9 +1289,8 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   `"claude": { "run": ["my-claude"] }` or add
   `"claude-alt": { "name": "Claude (alt)", "icon": "icons/claude.svg", "run": ["my-claude-alt"], "match": ["my-claude-alt"] }`
   inside `programs`. While an entry with `run` is the program in front of a
-  pane (by its own process name: the entry's key or `match` names, not a
-  script an interpreter or shell runs, so npm installs started through `node`
-  aren't covered), the agents list keeps it as `idle` until it
+  pane (by its own process name: the entry's key or `match` names), or an agent
+  that Apollo knows (also started through `node`, `bun` or `python`), the agents list keeps it as `idle` until it
   reports a status: the core resets a status whenever the terminal's own shell
   is in front. Use programs or shell functions, not aliases (the launcher
   does not expand them). On macOS both checks and the menu launcher load login

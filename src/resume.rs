@@ -1,20 +1,17 @@
-//! Claude Code back in its own conversation after a crash or a restart.
+//! Agents back in their own conversation after a crash, a restart or an update, here and on other
+//! machines.
 //!
-//! apollo-core starts a lost kept terminal's program again from a command that the program
-//! reported (OSC 7577) or a client set. Claude Code reports none, so the app sets it: it finds
-//! the conversation from Claude's own files, by process id. The core checks that the process
-//! belongs to that terminal, and forgets the command once Claude exits on its own. The app
-//! never types, kills or starts anything in a terminal.
+//! apollo-core starts a lost kept terminal's program again from a command that somebody gave it.
+//! What that command is only `apollo-agents` says, with the same rules for every client and for the
+//! hooks. The app does what needs a client: it finds the agent in front of each terminal, writes on
+//! it how it starts again (`apollo.resume`), and gives core the command when the conversation is
+//! known. It never types, kills or starts anything in a terminal.
 //!
-//! Programs that report for themselves (Copilot, pi) are left alone: they know better, such
-//! as which permissions were taken away since they started.
+//! The hook of an agent says which conversation it has open. Claude Code on this computer comes back
+//! without one too, as long as the app is open: the app reads that in Claude's own files.
 //!
-//! Claude comes back exactly as it was started or not at all: with an option this file
-//! doesn't know, or one the core can't keep, the pane gets a shell, as without this. A
-//! conversation open in two terminals comes back in one of them.
-//!
-//! Terminals on this computer only, and not in WSL: the files and the variable that moves
-//! them are read here.
+//! Copilot and Pi report to core how they come back. With options that the crate doesn't know they
+//! are left alone: they know better, such as which permissions were taken away since they started.
 
 #[cfg(windows)]
 mod windows;
@@ -22,90 +19,99 @@ mod windows;
 use windows::environment;
 
 use crate::apc::{Core, error_kind};
+use apollo_agents::{Agent, Conversation, Os, hooks, is_shell, processes::{Owner, Processes, Sight}, resume::{self, CONVERSATION_LABEL, FOLDER_LABEL, PID_LABEL, RESUME_LABEL}};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// What the core keeps at most.
-const LONGEST: usize = 8192;
-const MOST_ARGS: usize = 64;
-
-/// A terminal of the app's, and what the core lists in front there.
+/// A terminal that the clients brought up, and what core lists in front there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pane {
     address: String,
-    front: Option<(u32, Vec<String>)>,
+    front: Option<Front>,
+    labels: BTreeMap<String, String>,
 }
 
-/// A running process, as `terminal.processes` has it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Process {
-    pid: u32,
-    parent: u32,
-    started_ms: u64,
-    argv: Vec<String>,
-}
+type Front = (u32, Vec<String>);
 
-/// What the app asks the core and the system for.
+/// What the app asks core and the system for.
 pub trait System {
-    /// Every process of a terminal. None: it can't tell now.
-    fn processes(&self, terminal: &str) -> Option<Vec<Process>>;
-    /// A variable of a process, empty without one. None: it can't be read. The core doesn't tell
-    /// variables, so this is read here.
+    /// What `terminal.processes` answers. None: it can't tell now.
+    fn processes(&self, terminal: &str) -> Option<Value>;
+    /// The system of the terminal's machine. None: its core keeps no commands, or isn't known yet.
+    fn os(&self, terminal: &str) -> Option<Os>;
+    /// Its files and variables can be read by the app: it runs on this computer, and not in WSL.
+    fn is_here(&self, terminal: &str) -> bool;
+    /// A variable of a process here, empty without one. None: it can't be read.
     fn variable(&self, pid: u32, name: &str) -> Option<String>;
+    /// Writes how the agent in front starts again.
+    fn label(&self, terminal: &str, text: &str) -> anyhow::Result<()>;
     /// What a lost terminal starts again, as long as `pid` runs. None: only a shell.
     fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()>;
 }
 
-type Command = (Vec<String>, String);
-
-/// How to start a Claude again, and in which conversation: none while it has no message.
 #[derive(Debug, Clone, PartialEq)]
-struct Return {
-    command: Command,
-    conversation: Option<String>,
+pub struct Command {
+    argv: Vec<String>,
+    /// None: where its process ran.
+    cwd: Option<String>,
+    /// The conversation: core keeps one command for each.
+    key: Option<String>,
 }
 
-/// The Claude in front of a terminal: found once, as long as the core lists the same there.
-struct Agent {
-    listed: (u32, Vec<String>),
-    process: Process,
-    /// Its CLAUDE_CONFIG_DIR.
-    moved: String,
+/// The agent in front of a terminal, as its processes were looked at last.
+struct Running {
+    agent: Agent,
+    who: Owner,
+    /// Without a conversation. None: it can't come back as it is.
+    start: Option<Vec<String>>,
+    folder: String,
+    /// What its hook said.
+    conversation: Option<Conversation>,
 }
 
-/// What the core was last told about a terminal.
-struct Word {
-    who: (u32, u64),
-    back: Option<Return>,
-    /// Another program was in front since, or it is another core: it may have heard otherwise.
-    old: bool,
-}
-
-/// A terminal, its Claude by process and start time, and what the core is to know of it.
-type Wish = (String, (u32, u64), Option<Return>);
-
-fn conversation(back: &Option<Return>) -> Option<&str> {
-    back.as_ref()?.conversation.as_deref()
+#[derive(Default)]
+struct Seen {
+    /// What was in front and on the labels when the processes were looked at.
+    looked: Option<(Front, [Option<String>; 3])>,
+    /// It may change without core listing anything else.
+    unsure: bool,
+    /// Also while another program is in front.
+    agent: Option<(Agent, Owner)>,
+    running: Option<Running>,
+    /// The last text of the app's on `apollo.resume`: it writes each only once, whatever others do.
+    wrote: Option<String>,
+    /// What core was told last, and for which process.
+    told: Option<((u32, u64), Option<Command>)>,
 }
 
 /// By address.
 #[derive(Default)]
 pub struct Told {
     generation: u64,
-    agents: HashMap<String, Agent>,
-    words: HashMap<String, Word>,
+    seen: HashMap<String, Seen>,
+}
+
+impl Told {
+    /// The conversations that hooks told: by terminal the process that is in front there, and the id.
+    pub fn conversations(&self) -> HashMap<String, (u32, String)> {
+        self.seen.iter().filter_map(|(address, seen)| {
+            Some((address.clone(), (seen.looked.as_ref()?.0.0, seen.running.as_ref()?.conversation.as_ref()?.id().to_owned())))
+        }).collect()
+    }
 }
 
 /// The listed terminal, if it is one the app may speak for. `live` has every other one.
 pub fn pane(record: &Value, live: &HashMap<String, Value>) -> Option<Pane> {
-    let address = record["address"].as_str().filter(|a| !a.contains('/'))?;
-    let label = |name: &str| record["labels"][name].as_str().filter(|value| !value.is_empty());
-    // Who started it brings it back. One that a script put into a space was started by neither client.
-    let ours = label("apollo.by").map_or(label("apollo.pane").is_some(), |by| by == "app");
+    let address = record["address"].as_str()?;
+    let labels: BTreeMap<String, String> = record["labels"].as_object()?.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect();
+    // One that a client started or that is in the layout: which client doesn't matter, all say the same.
+    let ours = ["apollo.by", "apollo.pane"].iter().any(|name| labels.get(*name).is_some_and(|value| !value.is_empty()));
     if !ours || record["state"] != "live" || record["keep"] != true || crate::apc::of_apollo_tui(address, live) {
         return None;
     }
@@ -113,138 +119,230 @@ pub fn pane(record: &Value, live: &HashMap<String, Value>) -> Option<Pane> {
         let argv = record.pointer("/foreground/argv")?.as_array()?.iter().map(|a| a.as_str().map(str::to_owned)).collect::<Option<_>>()?;
         Some((u32::try_from(record.pointer("/foreground/pid")?.as_u64()?).ok()?, argv))
     };
-    Some(Pane { address: address.to_owned(), front: front() })
+    Some(Pane { address: address.to_owned(), front: front(), labels })
 }
 
-/// The program `argv` runs, its folder with a `/` at each end, and where it stands: npm
-/// installs run as `node <script>`.
-fn program(argv: &[String]) -> Option<(String, String, usize)> {
-    let split = |path: &str| {
-        let path = if cfg!(windows) { path.replace('\\', "/").to_lowercase() } else { path.to_owned() };
-        let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
-        (name.strip_suffix(".exe").filter(|_| cfg!(windows)).unwrap_or(name).to_owned(), format!("/{folder}/"))
+/// The labels that a hook writes.
+fn told_by_hook(labels: &BTreeMap<String, String>) -> [Option<String>; 3] {
+    [CONVERSATION_LABEL, PID_LABEL, FOLDER_LABEL].map(|name| labels.get(name).cloned())
+}
+
+/// Another number when an agent may have come or opened another conversation.
+pub fn news(panes: &[Pane]) -> u64 {
+    // In any order.
+    panes.iter().map(|pane| {
+        let mut hasher = DefaultHasher::new();
+        (&pane.address, pane.front.as_ref().map(|(pid, _)| pid), told_by_hook(&pane.labels)).hash(&mut hasher);
+        hasher.finish()
+    }).fold(0, u64::wrapping_add)
+}
+
+fn number(value: &Value) -> Option<u32> { u32::try_from(value.as_u64()?).ok() }
+
+fn listed(answer: &Value) -> impl Iterator<Item = &Value> { answer["processes"].as_array().into_iter().flatten() }
+
+/// The program at the start of `argv`, without its folder.
+fn program(argv: &Value) -> Option<String> {
+    let path = argv.get(0)?.as_str()?;
+    let name = path.rsplit(['/', '\\']).next()?.to_lowercase();
+    Some(name.strip_suffix(".exe").map_or(name.clone(), str::to_owned))
+}
+
+/// Windows has no process groups: core lists only one program in front, which can be the one that
+/// started the agent. That is core's own helper, which started it again, and npm's `claude.cmd`.
+fn past_what_started_it(answer: &mut Value) {
+    let starts_another = |p: &Value| match program(&p["argv"]).as_deref() {
+        Some("cmd") => true,
+        Some("apc" | "apollo-core") => p["argv"][1] == "__resume",
+        _ => false,
     };
-    let (name, folder) = split(argv.first()?);
-    if !matches!(name.as_str(), "node" | "bun") {
-        return Some((name, folder, 0));
-    }
-    let at = argv.iter().skip(1).position(|a| !a.starts_with('-'))? + 1;
-    let (name, folder) = split(&argv[at]);
-    Some((name, folder, at))
-}
-
-/// Where Claude Code stands in `argv`, if that is what it runs.
-fn claude(argv: &[String]) -> Option<usize> {
-    let (name, folder, at) = program(argv)?;
-    (name == "claude" || name == "cli.js" && folder.contains("/@anthropic-ai/claude-code/")).then_some(at)
-}
-
-/// It says itself how it comes back.
-fn reports_itself(argv: &[String]) -> bool {
-    program(argv).is_some_and(|(name, folder, _)| matches!(name.as_str(), "copilot" | "pi") || folder.contains("/@github/copilot/"))
-}
-
-/// What the core lists in front on Windows while Claude runs behind it: its own helper,
-/// which started it again, and npm's `claude.cmd`.
-fn starts_another(argv: &[String]) -> bool {
-    cfg!(windows) && program(argv).is_some_and(|(name, ..)| name == "cmd" || matches!(name.as_str(), "apc" | "apollo-core") && argv.get(1).is_some_and(|a| a == "__resume"))
-}
-
-/// The process in front, past those that only started it.
-fn front(listed: u32, here: &[Process]) -> u32 {
-    let mut pid = listed;
     for _ in 0..4 {
-        if !here.iter().any(|p| p.pid == pid && starts_another(&p.argv)) {
-            return pid;
-        }
-        let mut children = here.iter().filter(|p| p.parent == pid);
-        match (children.next(), children.next()) {
-            (Some(child), None) => pid = child.pid,
-            _ => return listed,
+        let Some(front) = listed(answer).find(|p| p["foreground"] == true && starts_another(p)).map(|p| p["pid"].clone()) else { return };
+        let children: Vec<_> = listed(answer).filter(|p| p["parent"] == front).map(|p| p["pid"].clone()).collect();
+        let [child] = &children[..] else { return };
+        for process in answer["processes"].as_array_mut().into_iter().flatten() {
+            process["foreground"] = (process["pid"] == *child).into();
         }
     }
-    listed
 }
 
-/// The options Claude can come back with, by how they take values, and those that only
-/// picked a conversation or started it (`gone`), which must not be used twice.
-struct Options {
-    alone: &'static [&'static str],
-    one: &'static [&'static str],
-    /// One value, then any that don't look like options.
-    many: &'static [&'static str],
-    maybe: &'static [&'static str],
-    gone_alone: &'static [&'static str],
-    gone_one: &'static [&'static str],
-    gone_maybe: &'static [&'static str],
+/// Whether `pid` is `of`, or was started by it or by what it started.
+fn belongs(answer: &Value, pid: u32, of: u32) -> bool {
+    let mut at = Some(pid);
+    for _ in 0..64 {
+        if at == Some(of) { return true; }
+        at = at.and_then(|at| listed(answer).find(|p| number(&p["pid"]) == Some(at))).and_then(|p| number(&p["parent"]));
+    }
+    false
 }
 
-const CLAUDE: Options = Options {
-    alone: &[
-        "--allow-account-switch", "--allow-dangerously-skip-permissions", "--dangerously-skip-permissions", "--ax-screen-reader",
-        "--bare", "--brief", "--chrome", "--no-chrome", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections",
-        "--ide", "--restricted", "--safe-mode", "--strict-mcp-config", "--verbose",
-    ],
-    one: &[
-        "--model", "--permission-mode", "--effort", "--agent", "--agents", "--append-system-prompt", "--append-system-prompt-file",
-        "--system-prompt", "--system-prompt-file", "--system-prompt-snapshot", "--settings", "--setting-sources", "--fallback-model",
-        "--plugin-dir", "--plugin-url", "--autocompact", "--debug-file", "--remote-control-session-name-prefix",
-    ],
-    many: &["--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config", "--betas"],
-    maybe: &["--debug", "-d", "--prompt-suggestions", "--remote-control"],
-    gone_alone: &["--continue", "-c", "--fork-session"],
-    // The conversation keeps the name it has now.
-    gone_one: &["--name", "-n", "--session-id"],
-    gone_maybe: &["--resume", "-r", "--from-pr", "--worktree", "-w"],
-};
+/// What only this computer can look up of its processes.
+struct Lookup<'a>(&'a dyn System, bool);
 
-/// The options to start Claude with again, without a first message. None: one isn't
-/// known here, so what it allows or takes away can't be promised.
-fn kept(args: &[String]) -> Option<Vec<String>> {
-    let o = &CLAUDE;
-    let (mut out, mut args) = (Vec::new(), args.iter().peekable());
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            break;
+impl apollo_agents::System for Lookup<'_> {
+    fn told(&self, pid: u32) -> Option<Agent> {
+        Agent::parse(&self.0.variable(pid, "APOLLO_AGENT").filter(|_| self.1)?)
+    }
+    fn real_path(&self, path: &str) -> Option<String> {
+        std::fs::canonicalize(path).ok().filter(|_| self.1)?.to_str().map(str::to_owned)
+    }
+}
+
+/// Looks at the processes of a terminal, and what its agent needs to come back. Nothing changes while
+/// it can't tell: a guess could bring the wrong one back.
+fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen) {
+    let Some(mut answer) = system.processes(&pane.address) else { return };
+    if os == Os::Windows { past_what_started_it(&mut answer); }
+    let is_here = system.is_here(&pane.address);
+    let processes = Processes::read(&answer);
+    let sight = processes.look_for(seen.agent, &Lookup(system, is_here));
+    seen.looked = Some((front.clone(), told_by_hook(&pane.labels)));
+    seen.unsure = matches!(sight, Sight::Behind | Sight::Unclear);
+    let (agent, owner) = match sight {
+        Sight::InFront(agent, owner) => (agent, owner),
+        Sight::Behind | Sight::Unclear => return,
+        Sight::Gone => {
+            (seen.agent, seen.running, seen.told) = (None, None, None);
+            return;
         }
-        if !arg.starts_with('-') || arg == "-" {
+    };
+    seen.agent = Some((agent, owner));
+    let argv_of = |pid: u32| -> Option<Vec<String>> { serde_json::from_value(listed(&answer).find(|p| number(&p["pid"]) == Some(pid))?["argv"].clone()).ok() };
+    // Its hook names the nearest process above it. npm's launcher and the program it starts are both
+    // the agent: from then on the one that the hook knows counts.
+    let told = pane.labels.get(PID_LABEL).and_then(|pid| pid.parse().ok()).filter(|pid| belongs(&answer, *pid, owner.pid));
+    let conversation = Conversation::of_terminal(&pane.labels, &processes).filter(|c| told.is_some() && c.agent() == agent);
+    let who = told.filter(|pid| argv_of(*pid).is_some_and(|argv| resume::runs(agent, &argv)))
+        .and_then(|pid| Some(Owner { pid, started_ms: listed(&answer).find(|p| number(&p["pid"]) == Some(pid))?["started_ms"].as_u64()?, group: None })).unwrap_or(owner);
+    let folder = match resume::folder_variable(agent) {
+        None => Some(String::new()),
+        Some(variable) => told.and_then(|pid| resume::told_folder(&pane.labels, pid)).map(str::to_owned)
+            .or_else(|| system.variable(who.pid, variable).filter(|_| is_here)),
+    };
+    let Some(folder) = folder else {
+        // Its hook says it with the conversation. Here it is the system that doesn't let the app look now.
+        seen.unsure = is_here;
+        if is_here { seen.looked = None; } else { (seen.running, seen.told) = (None, None); }
+        return;
+    };
+    let start = resume::start_again(agent, os, &argv_of(who.pid).unwrap_or_default(), &folder);
+    seen.running = Some(Running { agent, who, start, folder, conversation });
+}
+
+/// A label up to its command, which names the process, and whether it has one.
+fn parts(label: &str) -> Option<(&str, bool)> {
+    label.split_once("\"argv\":").map(|(process, argv)| (process, argv != "[]}"))
+}
+
+/// Writes on the terminal how its agent starts again. The first client that sees the agent does, so
+/// another one's word for this process stays, unless this app has it that no agent comes back.
+fn write_label(pane: &Pane, text: String, system: &dyn System, seen: &mut Seen) -> bool {
+    let there = pane.labels.get(RESUME_LABEL).and_then(|label| parts(label));
+    if there == parts(&text) { return true; }
+    if seen.wrote.as_ref() == Some(&text) { return true; }
+    let done = system.label(&pane.address, &text);
+    if done.is_ok() { seen.wrote = Some(text); }
+    done.is_ok()
+}
+
+/// What core is to start again, if there is something to say. None: nothing is known, so it keeps
+/// what it has.
+fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Option<Command>> {
+    let Some(start) = running.start.as_ref().filter(|_| parts(label).is_some_and(|(_, has)| has)) else { return Some(None) };
+    let with = |conversation: &Conversation, cwd: Option<String>| resume::from_label(label, &running.who, conversation).map(|argv| Command { argv, cwd, key: Some(conversation.key()) });
+    if let Some(conversation) = &running.conversation { return Some(with(conversation, None)); }
+    if running.agent != Agent::Claude || !is_here { return None; }
+    let dir = if running.folder.is_empty() { home.join(".claude") } else { PathBuf::from(&running.folder) };
+    let session = session(&dir, &running.who)?;
+    let cwd = Some(session.cwd).filter(|cwd| Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control))?;
+    // It can't open one without a message.
+    if !session.started { return Some(Some(Command { argv: start.clone(), cwd: Some(cwd), key: None })); }
+    Some(with(&session.conversation, Some(cwd)))
+}
+
+/// Tells core how to bring back the agent in front in each pane; with `on` false (`restore_agents`),
+/// that none comes back. Off the UI thread. `generation` counts the cores the app was connected to.
+pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn System, told: &mut Told) {
+    if told.generation != generation {
+        told.generation = generation;
+        for seen in told.seen.values_mut() { (seen.looked, seen.wrote, seen.told) = (None, None, None); }
+    }
+    let here: HashSet<&str> = panes.iter().map(|p| p.address.as_str()).collect();
+    told.seen.retain(|address, _| here.contains(address.as_str()));
+    let mut wishes: Vec<(&Pane, Owner, Option<Command>)> = Vec::new();
+    for pane in panes {
+        let Some(front) = &pane.front else { continue };
+        let Some(os) = system.os(&pane.address) else { continue };
+        let seen = told.seen.entry(pane.address.clone()).or_default();
+        // Written before, by any client, for an agent that may not be in front now.
+        if !on && let Some((process, true)) = pane.labels.get(RESUME_LABEL).and_then(|label| parts(label)) {
+            let text = format!("{process}\"argv\":[]}}");
+            if seen.wrote.as_ref() != Some(&text) && system.resume(&pane.address, 0, None).is_ok() { write_label(pane, text, system, seen); }
+            seen.told = None;
+        }
+        let changed = seen.looked.as_ref().is_none_or(|(before, labels)| before != front || *labels != told_by_hook(&pane.labels));
+        if changed || seen.unsure {
+            // A shell alone is no agent, and most of what changes is that one came back.
+            let shell = front.1.first().is_some_and(|name| is_shell(name)) && front.1.iter().skip(1).all(|arg| arg.starts_with('-'));
+            if shell && seen.agent.is_none() { continue; }
+            look(pane, front, os, system, seen);
+        }
+        let Some(running) = &seen.running else { continue };
+        let start = running.start.as_deref().filter(|_| on);
+        let itself = matches!(running.agent, Agent::GithubCopilot | Agent::Pi) && start.is_none() && on;
+        // The others never come back, and nobody says a conversation of theirs.
+        if itself || !hooks::AGENTS.contains(&running.agent) {
+            seen.told = None;
             continue;
         }
-        if let Some((name, _)) = arg.split_once('=') {
-            if [o.one, o.many, o.maybe].iter().any(|l| l.contains(&name)) {
-                out.push(arg.clone());
-            } else if ![o.gone_one, o.gone_maybe].iter().any(|l| l.contains(&name)) {
-                return None;
-            }
+        let (text, why) = resume::resume_label(running.agent, &running.who, start);
+        if let Some(why) = why.filter(|_| on && seen.wrote.as_ref() != Some(&text)) {
+            crate::logs::debug!("{} gets a shell after a restart, not its agent: {why}", crate::logs::terminal(&pane.address));
+        }
+        let (who, wish) = (running.who, wish(running, &text, system.is_here(&pane.address), home));
+        // Without its label the hook would take the command back.
+        if !write_label(pane, text, system, seen) { continue; }
+        // Of another process in this terminal nothing may come back in its place.
+        let word = wish.or_else(|| seen.told.as_ref().is_none_or(|(told, _)| *told != (who.pid, who.started_ms)).then_some(None));
+        if let Some(wish) = word { wishes.push((pane, who, wish)); }
+    }
+    // A conversation that two terminals have open comes back in the newest: core takes it from the
+    // other one when it is told.
+    let machine = |pane: &Pane| pane.address.rsplit_once('/').map(|(machine, _)| machine.to_owned());
+    let held: Vec<_> = wishes.iter().filter_map(|(pane, who, wish)| Some(((machine(pane), wish.as_ref()?.key.clone()?), pane.address.as_str(), who.started_ms))).collect();
+    let lost: HashSet<&str> = held.iter().filter(|(key, address, _)| {
+        resume::who_keeps(held.iter().filter(|(other, ..)| other == key).map(|(_, address, since)| (*address, *since))) != Some(address)
+    }).map(|(_, address, _)| *address).collect();
+    for (pane, who, wish) in wishes {
+        let Some(seen) = told.seen.get_mut(&pane.address) else { continue };
+        if lost.contains(pane.address.as_str()) {
+            seen.told = None;
             continue;
         }
-        let has = |list: &[&str]| list.contains(&arg.as_str());
-        let mut taken = vec![arg.clone()];
-        // A required value is the next word, even one that looks like an option.
-        if has(o.one) || has(o.many) || has(o.gone_one) {
-            taken.push(args.next()?.clone());
-        }
-        if has(o.maybe) || has(o.gone_maybe) {
-            taken.extend(args.next_if(|a| !a.starts_with('-')).cloned());
-        }
-        if has(o.many) {
-            while let Some(value) = args.next_if(|a| !a.starts_with('-')) {
-                taken.push(value.clone());
-            }
-        }
-        if [o.alone, o.one, o.many, o.maybe].iter().any(|l| has(l)) {
-            out.append(&mut taken);
-        } else if ![o.gone_alone, o.gone_one, o.gone_maybe].iter().any(|l| has(l)) {
-            return None;
+        let word = ((who.pid, who.started_ms), wish);
+        if seen.told.as_ref() != Some(&word) && tell(&pane.address, who.pid, word.1.as_ref(), system) { seen.told = Some(word); }
+    }
+}
+
+/// Whether core has it now, or never will.
+fn tell(address: &str, pid: u32, command: Option<&Command>, system: &dyn System) -> bool {
+    let done = match system.resume(address, pid, command) {
+        // One it can't keep must not leave an earlier one to come instead.
+        Err(e) if error_kind(&e) == Some("invalid_params") && command.is_some() => system.resume(address, pid, None),
+        done => done,
+    };
+    match done {
+        Ok(()) => { crate::logs::ended(&format!("resume {address}")); }
+        Err(e) if matches!(error_kind(&e), Some("finished" | "not_found")) => {}
+        // The next pass tries again.
+        Err(e) => {
+            crate::logs::failing(&format!("resume {address}"), crate::logs::Level::Error, format_args!(
+                "the conversation in {} would not come back after a restart: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref())
+            ));
+            return false;
         }
     }
-    Some(out)
-}
-
-/// Conversation ids name files and go on a command line: only real ones count.
-fn is_id(id: &str) -> bool {
-    let groups: Vec<&str> = id.split('-').collect();
-    groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.bytes().all(|b| b.is_ascii_hexdigit()))
+    true
 }
 
 /// Opens a regular file. Anything else (a pipe would never end) is an error.
@@ -270,12 +368,12 @@ fn is_absent(e: &std::io::Error) -> bool {
 
 /// When a file was written, if the running process wrote it: one an earlier process with
 /// its id left behind is older than it.
-fn written(path: &Path, process: &Process) -> std::io::Result<Option<SystemTime>> {
+fn written(path: &Path, started_ms: u64) -> std::io::Result<Option<SystemTime>> {
     let meta = match std::fs::metadata(path) {
         Err(e) if is_absent(&e) => return Ok(None),
         meta => meta?,
     };
-    Ok(Some(meta.modified()?).filter(|at| meta.is_file() && *at + SLACK >= UNIX_EPOCH + Duration::from_millis(process.started_ms)))
+    Ok(Some(meta.modified()?).filter(|at| meta.is_file() && *at + SLACK >= UNIX_EPOCH + Duration::from_millis(started_ms)))
 }
 
 /// Whether a conversation's file has a record of this type: a message of the person's.
@@ -300,221 +398,64 @@ fn has_message(path: &Path, kind: &str) -> Option<bool> {
     Some(false)
 }
 
+/// What Claude Code writes about itself.
 struct Session {
-    id: String,
+    conversation: Conversation,
     cwd: String,
     /// It has a message. One without can't be resumed: Claude just starts again.
     started: bool,
 }
 
-fn session(dir: &Path, process: &Process) -> Option<Session> {
-    let path = dir.join("sessions").join(format!("{}.json", process.pid));
+/// None: it can't be read just now, or isn't one of a person.
+fn session(dir: &Path, who: &Owner) -> Option<Session> {
+    let path = dir.join("sessions").join(format!("{}.json", who.pid));
     let file: Value = serde_json::from_reader(open(&path).ok()?.take(1 << 20)).ok()?;
-    if written(&path, process).ok()?.is_none() || file["pid"].as_u64() != Some(process.pid.into()) || file["kind"].as_str().is_some_and(|k| k != "interactive") || file["spare"] == true {
+    if written(&path, who.started_ms).ok()?.is_none() || file["pid"].as_u64() != Some(who.pid.into()) || file["kind"].as_str().is_some_and(|k| k != "interactive") || file["spare"] == true {
         return None;
     }
-    let id = file["sessionId"].as_str().filter(|id| is_id(id))?.to_owned();
+    // It names files too.
+    let conversation = Conversation::new(Agent::Claude, file["sessionId"].as_str()?).filter(|c| !c.id().contains([':', '.']))?;
     let mut started = false;
     for project in std::fs::read_dir(dir.join("projects")).ok()? {
         // One that can't be read isn't an empty conversation: say nothing rather than start anew.
-        started |= has_message(&project.ok()?.path().join(format!("{id}.jsonl")), "user")?;
+        started |= has_message(&project.ok()?.path().join(format!("{}.jsonl", conversation.id())), "user")?;
     }
-    Some(Session { id, cwd: file["cwd"].as_str()?.to_owned(), started })
+    Some(Session { conversation, cwd: file["cwd"].as_str()?.to_owned(), started })
 }
 
-/// How to bring this Claude back. None: it can't be read just now. Some(None): it can't come
-/// back as it is.
-fn back(agent: &Agent, home: &Path) -> Option<Option<Return>> {
-    let Agent { process, moved, .. } = agent;
-    // Its folder, when a variable moved it, must come back too.
-    let dir = if moved.is_empty() { home.join(".claude") } else { PathBuf::from(moved) };
-    let at = claude(&process.argv)?;
-    if !dir.is_absolute() {
-        return Some(None);
+/// The core of this computer, and through it those of the others.
+pub struct Cores { core: Arc<Core>, machines: OnceCell<Value> }
+
+impl Cores {
+    pub fn new(core: &Arc<Core>) -> Cores { Cores { core: core.clone(), machines: OnceCell::new() } }
+}
+
+impl System for Cores {
+    fn processes(&self, terminal: &str) -> Option<Value> {
+        self.core.call("terminal.processes", json!({"terminal": terminal})).ok()
     }
-    let session = session(&dir, process)?;
-    let back = || {
-        // `env` starts it with the folder a one-time variable gave it. Windows has none.
-        let mut argv: Vec<String> = match moved.as_str() {
-            "" => Vec::new(),
-            _ if cfg!(windows) => return None,
-            dir => vec!["env".into(), format!("CLAUDE_CONFIG_DIR={dir}")],
+    fn os(&self, terminal: &str) -> Option<Os> {
+        let Some((machine, _)) = terminal.split_once('/') else {
+            let hello = &self.core.hello;
+            // One that runs as administrator keeps none.
+            return (hello["resume_commands"] != false).then(|| hello.pointer("/facts/os").and_then(Value::as_str).map_or(Os::HERE, Os::read));
         };
-        argv.push("claude".into());
-        argv.extend(kept(&process.argv[at + 1..])?);
-        if session.started {
-            argv.extend(["--resume".into(), session.id.clone()]);
-        }
-        let cwd = Some(session.cwd.clone()).filter(|d| Path::new(d).is_absolute())?;
-        let fits = argv.len() <= MOST_ARGS && argv.iter().map(String::len).sum::<usize>() <= LONGEST;
-        (fits && argv.iter().chain([&cwd]).all(|a| !a.chars().any(char::is_control)))
-            .then(|| Return { command: (argv, cwd), conversation: session.started.then(|| session.id.clone()) })
-    };
-    Some(back())
-}
-
-/// The Claude in front of this terminal. None: it can't tell now. Some(None): none is.
-fn agent(pane: &Pane, listed: &(u32, Vec<String>), system: &dyn System) -> Option<Option<Agent>> {
-    if claude(&listed.1).is_none() && !starts_another(&listed.1) {
-        return Some(None);
+        let machines = self.machines.get_or_init(|| self.core.call("machine.list", json!({})).unwrap_or_default());
+        machines["machines"].as_array()?.iter().find(|m| m["name"] == machine)?.pointer("/facts/os")?.as_str().map(Os::read)
     }
-    // The core's list has every argument; what it lists in front can lack empty ones.
-    let here = system.processes(&pane.address)?;
-    let pid = front(listed.0, &here);
-    let process = here.into_iter().find(|p| p.pid == pid)?;
-    if claude(&process.argv).is_none() {
-        return Some(None);
-    }
-    let moved = system.variable(pid, "CLAUDE_CONFIG_DIR")?;
-    Some(Some(Agent { listed: listed.clone(), process, moved }))
-}
-
-/// Tells the core how to bring back the Claude in front in each pane; with `on` false
-/// (`restore_agents`), that none comes back, once for each terminal: an earlier run of the app may
-/// have told it. Off the UI thread. `generation` counts the cores the app was connected to.
-pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn System, told: &mut Told) {
-    if told.generation != generation {
-        told.generation = generation;
-        told.agents.clear();
-        told.words.values_mut().for_each(|word| word.old = true);
-    }
-    let here: HashSet<&str> = panes.iter().map(|p| p.address.as_str()).collect();
-    told.agents.retain(|address, _| here.contains(address.as_str()));
-    told.words.retain(|address, _| here.contains(address.as_str()));
-    let mut backs: Vec<Wish> = Vec::new();
-    for pane in panes {
-        let Some(listed) = &pane.front else { continue };
-        if reports_itself(&listed.1) {
-            // What it reports counts now, and isn't the app's to take back.
-            told.words.remove(&pane.address);
-            continue;
-        }
-        if !on {
-            // The core has a command only while its Claude runs, in front or put aside.
-            if told.words.get(&pane.address).is_none_or(|word| word.old) && let Some(here) = system.processes(&pane.address) {
-                match here.iter().find(|p| claude(&p.argv).is_some()) {
-                    Some(p) => backs.push((pane.address.clone(), (p.pid, p.started_ms), None)),
-                    None => drop(told.words.insert(pane.address.clone(), Word { who: (0, 0), back: None, old: false })),
-                }
-            }
-            continue;
-        }
-        // One behind another program may change without the core listing it.
-        if !told.agents.get(&pane.address).is_some_and(|a| a.listed == *listed && claude(&listed.1).is_some()) {
-            // What isn't certain waits for the next pass: a guess could bring the wrong one back.
-            let Some(found) = agent(pane, listed, system) else { continue };
-            told.agents.remove(&pane.address);
-            let Some(found) = found else {
-                if let Some(word) = told.words.get_mut(&pane.address) { word.old = true; }
-                continue;
-            };
-            told.agents.insert(pane.address.clone(), found);
-        }
-        let agent = &told.agents[&pane.address];
-        let who = (agent.process.pid, agent.process.started_ms);
-        // Its files can't be read just now: it still has what it had.
-        let back = back(agent, home).unwrap_or_else(|| told.words.get(&pane.address).filter(|w| w.who == who).and_then(|w| w.back.clone()));
-        backs.push((pane.address.clone(), who, back));
-    }
-    let front: HashSet<String> = backs.iter().map(|(address, ..)| address.clone()).collect();
-    if on {
-        one_of_each(&mut backs, system, told);
-    } else {
-        backs.extend(told.words.iter().filter(|(address, _)| !front.contains(*address)).map(|(address, word)| (address.clone(), word.who, None)));
-    }
-    backs.retain(|(address, who, back)| told.words.get(address).is_none_or(|w| w.old && front.contains(address) || w.who != *who || w.back != *back));
-    // What is taken back goes first, so no conversation is ever kept for two terminals.
-    backs.sort_by_key(|(.., back)| back.is_some());
-    let mut held = HashSet::new();
-    for (address, who, back) in backs {
-        if conversation(&back).is_some_and(|c| held.contains(c)) {
-            continue;
-        }
-        let command = back.as_ref().map(|b| &b.command);
-        let done = match system.resume(&address, who.0, command) {
-            // One it can't keep must not leave an earlier one to come instead.
-            Err(e) if error_kind(&e) == Some("invalid_params") && command.is_some() => system.resume(&address, who.0, None),
-            done => done,
-        };
-        match done {
-            Ok(()) => {
-                crate::logs::ended(&format!("resume {address}"));
-                told.words.insert(address, Word { who, back, old: false });
-            }
-            Err(e) if matches!(error_kind(&e), Some("finished" | "not_found")) => drop(told.words.remove(&address)),
-            // The next pass tries again.
-            Err(e) => {
-                crate::logs::failing(&format!("resume {address}"), crate::logs::Level::Error, format_args!(
-                    "the conversation in {} would not come back after a restart: {}", crate::logs::terminal(&address), crate::logs::why(e.as_ref())
-                ));
-                if let Some(word) = told.words.get_mut(&address) {
-                    word.old = true;
-                    held.extend(conversation(&word.back).map(str::to_owned));
-                }
-            }
-        }
-    }
-}
-
-/// Leaves every conversation to one terminal, the one it was opened in last: two that come back
-/// in it would write over each other. Also one put aside with Ctrl+Z counts.
-fn one_of_each(backs: &mut Vec<Wish>, system: &dyn System, told: &mut Told) {
-    let wanted: HashSet<&str> = backs.iter().filter_map(|(.., back)| conversation(back)).collect();
-    let aside: Vec<_> = told.words.iter()
-        .filter(|(address, word)| !backs.iter().any(|(a, ..)| a == *address) && conversation(&word.back).is_some_and(|c| wanted.contains(c)))
-        .map(|(address, word)| (address.clone(), word.who, word.back.clone())).collect();
-    for (address, who, back) in aside {
-        // It may be over since: then the core has forgotten it, and nothing is in the way.
-        if system.processes(&address).is_some_and(|here| !here.iter().any(|p| (p.pid, p.started_ms) == who)) {
-            told.words.remove(&address);
-        } else {
-            backs.push((address, who, back));
-        }
-    }
-    let mut last: HashMap<String, (u64, String)> = HashMap::new();
-    for (address, (_, started), back) in backs.iter() {
-        let Some(conversation) = conversation(back) else { continue };
-        let last = last.entry(conversation.to_owned()).or_default();
-        *last = std::mem::take(last).max((*started, address.clone()));
-    }
-    for (address, _, back) in backs {
-        if conversation(back).is_some_and(|c| last[c].1 != *address) { *back = None; }
-    }
-}
-
-/// The core, and this computer.
-pub struct Here(Arc<Core>);
-
-impl Here {
-    /// None where nothing can come back: this core keeps no commands (as administrator), or
-    /// its programs run in WSL, where neither their files nor their variables can be read here.
-    pub fn new(core: &Arc<Core>) -> Option<Here> {
-        (core.hello["resume_commands"] != false && crate::wsl::active().is_none()).then(|| Here(core.clone()))
-    }
-}
-
-/// The core's answer to `terminal.processes`.
-fn processes(answer: &Value) -> Vec<Process> {
-    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
-    let words = |v: &Value| v.as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
-    answer["processes"].as_array().into_iter().flatten().filter_map(|p| {
-        Some(Process { pid: number(&p["pid"])?, parent: number(&p["parent"])?, started_ms: p["started_ms"].as_u64()?, argv: words(&p["argv"]) })
-    }).collect()
-}
-
-impl System for Here {
-    fn processes(&self, terminal: &str) -> Option<Vec<Process>> {
-        Some(processes(&self.0.call("terminal.processes", json!({"terminal": terminal})).ok()?))
-    }
+    fn is_here(&self, terminal: &str) -> bool { !terminal.contains('/') && crate::wsl::active().is_none() }
     fn variable(&self, pid: u32, name: &str) -> Option<String> {
         Some(environment(pid)?.remove(name).unwrap_or_default())
     }
+    fn label(&self, terminal: &str, text: &str) -> anyhow::Result<()> {
+        self.core.call("terminal.label", json!({"terminal": terminal, "labels": {RESUME_LABEL: text}})).map(drop)
+    }
     fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
         let params = match command {
-            Some((argv, cwd)) => json!({"terminal": terminal, "argv": argv, "cwd": cwd, "how": "shell", "pid": pid}),
+            Some(Command { argv, cwd, key }) => json!({"terminal": terminal, "argv": argv, "cwd": cwd, "how": "shell", "pid": pid, "key": key}),
             None => json!({"terminal": terminal, "argv": null}),
         };
-        self.0.call("terminal.resume", params).map(drop)
+        self.core.call("terminal.resume", params).map(drop)
     }
 }
 
@@ -558,14 +499,13 @@ fn procargs(bytes: &[u8]) -> Option<HashMap<String, String>> {
 }
 
 #[cfg(all(test, unix))]
-pub(crate) use tests::{claude_stand_in, crash, pids};
+pub(crate) use tests::{crash, pids, stand_in};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::apc::RpcError;
     use std::cell::{Cell, RefCell};
-    use std::collections::BTreeMap;
 
     const ID: &str = "98eb3f24-ff28-46d9-b8ef-923a94959ad1";
     const OTHER: &str = "0baf6529-a466-4813-ad07-5edfed0205d8";
@@ -573,84 +513,110 @@ mod tests {
     const WORK: &str = if cfg!(windows) { r"C:\work" } else { "/work" };
     const MOVED: &str = if cfg!(windows) { r"C:\moved" } else { "/moved" };
 
-    /// A core with the terminals t1 (mostly) and t2. The shell is 10, the program in front mostly 20.
-    #[derive(Default)]
     struct Fake {
-        /// With what CLAUDE_CONFIG_DIR is there.
-        processes: BTreeMap<u32, (Process, String)>,
-        second: Vec<u32>,
+        /// By terminal, as core lists them, each with its variables.
+        processes: BTreeMap<String, Vec<(Value, BTreeMap<String, String>)>>,
+        labels: RefCell<BTreeMap<String, BTreeMap<String, String>>>,
+        os: Os,
         /// Its variables can't be read now.
         hidden: Vec<u32>,
         /// The core lists no processes now.
         blind: bool,
         /// The core takes no command now.
         busy: bool,
+        /// A word that the core takes in no command.
+        refused: Option<&'static str>,
         asked: Cell<usize>,
-        /// Every command it was given, or that there is none.
+        /// What it was told, or that there is no command.
         said: RefCell<Vec<(String, u32, Option<Command>)>>,
     }
 
     impl System for Fake {
-        fn processes(&self, terminal: &str) -> Option<Vec<Process>> {
+        fn processes(&self, terminal: &str) -> Option<Value> {
             self.asked.set(self.asked.get() + 1);
-            (!self.blind).then(|| self.on(terminal).cloned().collect())
+            (!self.blind).then(|| json!({"processes": self.processes[terminal].iter().map(|(p, _)| p).collect::<Vec<_>>(), "complete": true}))
         }
+        fn os(&self, _: &str) -> Option<Os> { Some(self.os) }
+        fn is_here(&self, terminal: &str) -> bool { !terminal.contains('/') }
         fn variable(&self, pid: u32, name: &str) -> Option<String> {
-            assert_eq!(name, "CLAUDE_CONFIG_DIR");
-            (!self.hidden.contains(&pid)).then(|| self.processes[&pid].1.clone())
+            if self.hidden.contains(&pid) { return None; }
+            Some(self.processes.values().flatten().find(|(p, _)| p["pid"] == pid)?.1.get(name).cloned().unwrap_or_default())
+        }
+        fn label(&self, terminal: &str, text: &str) -> anyhow::Result<()> {
+            self.hook(terminal, &[(RESUME_LABEL, text)]);
+            Ok(())
         }
         fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
             let fail = |kind: &str| Err(RpcError(json!({"message": "no", "data": {"kind": kind}})).into());
             if self.busy { return fail("unavailable"); }
-            let ours = |(argv, _): &Command| argv.iter().map(String::len).sum::<usize>() <= LONGEST && argv.len() <= MOST_ARGS && argv[0] != "refused";
-            if command.is_some_and(|c| !ours(c) || !self.on(terminal).any(|p| p.pid == pid)) { return fail("invalid_params"); }
+            let runs = self.processes[terminal].iter().any(|(p, _)| p["pid"] == pid);
+            if command.is_some_and(|c| !runs || c.argv.iter().any(|a| Some(a.as_str()) == self.refused)) { return fail("invalid_params"); }
             self.said.borrow_mut().push((terminal.into(), pid, command.cloned()));
             Ok(())
         }
     }
 
-    fn process(pid: u32, parent: u32, argv: &[&str]) -> Process {
-        Process { pid, parent, started_ms: 1_000_000, argv: argv.iter().map(|a| a.to_string()).collect() }
-    }
-
+    /// The shell is 10, and what a test starts 20 and more. Each started later than the one before it.
     fn running(argv: &[&str]) -> Fake {
-        Fake::default().with(process(10, 1, &["-zsh"])).with(process(20, 10, argv))
+        let fake = Fake { processes: BTreeMap::new(), labels: Default::default(), os: Os::HERE, hidden: vec![], blind: false, busy: false, refused: None, asked: Cell::new(0), said: Default::default() };
+        fake.with("t1", 10, 1, &["-zsh"]).with("t1", 20, 10, argv)
     }
 
-    fn at(address: &str, pid: u32, argv: &[&str]) -> Pane {
-        Pane { address: address.into(), front: Some((pid, argv.iter().map(|a| a.to_string()).collect())) }
-    }
+    fn started(pid: u32) -> u64 { 1_000_000 + u64::from(pid) * 1000 }
 
     impl Fake {
-        fn with(mut self, process: Process) -> Self { self.processes.insert(process.pid, (process, String::new())); self }
-        fn set(mut self, change: impl FnOnce(&mut Process)) -> Self { change(&mut self.processes.get_mut(&20).unwrap().0); self }
-        fn on(&self, terminal: &str) -> impl Iterator<Item = &Process> {
-            self.processes.values().map(|(p, _)| p).filter(move |p| self.second.contains(&p.pid) == (terminal == "t2"))
+        fn with(mut self, terminal: &str, pid: u32, parent: u32, argv: &[&str]) -> Self {
+            let name = argv[0].rsplit(['/', '\\']).next();
+            self.processes.entry(terminal.into()).or_default().push((json!({"pid": pid, "parent": parent, "group": pid, "name": name, "argv": argv, "started_ms": started(pid)}), BTreeMap::new()));
+            self
         }
-        fn pane(&self, address: &str, pid: u32) -> Pane { Pane { address: address.into(), front: Some((pid, self.processes[&pid].0.argv.clone())) } }
-        fn tend(&self, home: &Path, on: bool, panes: &[Pane], told: &mut Told) { tend(panes, on, home, 1, self, told); }
-        fn pass(&self, home: &Path, on: bool, front: u32, told: &mut Told) { self.tend(home, on, &[self.pane("t1", front)], told); }
+        fn change(&mut self, pid: u32) -> &mut (Value, BTreeMap<String, String>) { self.processes.values_mut().flatten().find(|(p, _)| p["pid"] == pid).unwrap() }
+        fn moved(mut self, folder: &str) -> Self { self.change(20).1.insert("CLAUDE_CONFIG_DIR".into(), folder.into()); self }
+        fn end(&mut self, pid: u32) { for list in self.processes.values_mut() { list.retain(|(p, _)| p["pid"] != pid); } }
+        fn hook(&self, terminal: &str, labels: &[(&str, &str)]) {
+            self.labels.borrow_mut().entry(terminal.into()).or_default().extend(labels.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        }
+        fn opened(&self, terminal: &str, pid: u32, conversation: &str) { self.hook(terminal, &[(CONVERSATION_LABEL, conversation), (PID_LABEL, &pid.to_string())]); }
+        /// This one is in front in its terminal.
+        fn front(&mut self, terminal: &str, pid: u32) -> Pane {
+            let mut front = None;
+            for (process, _) in self.processes.get_mut(terminal).unwrap() {
+                process["foreground"] = (process["group"] == pid || process["pid"] == pid).into();
+                if process["pid"] == pid { front = Some((pid, serde_json::from_value(process["argv"].clone()).unwrap())); }
+            }
+            Pane { address: terminal.into(), front, labels: self.labels.borrow().get(terminal).cloned().unwrap_or_default() }
+        }
+        fn tend(&mut self, home: &Path, on: bool, fronts: &[(&str, u32)], told: &mut Told) {
+            let panes: Vec<_> = fronts.iter().map(|(terminal, pid)| self.front(terminal, *pid)).collect();
+            tend(&panes, on, home, 1, self, told);
+        }
+        fn pass(&mut self, home: &Path, on: bool, front: u32, told: &mut Told) { self.tend(home, on, &[("t1", front)], told); }
         /// What starts if the terminal is lost now: the last word, while its process runs.
         fn back_in(&self, terminal: &str) -> Option<Command> {
             let said = self.said.borrow();
-            let (_, pid, command) = said.iter().rfind(|(t, ..)| t == terminal)?;
-            command.clone().filter(|_| self.processes.contains_key(pid))
+            let (at, (_, pid, command)) = said.iter().enumerate().rfind(|(_, (t, ..))| t == terminal)?;
+            // One terminal at most has a conversation.
+            let taken = command.as_ref().is_some_and(|c| c.key.is_some() && said[at + 1..].iter().any(|(_, _, other)| other.as_ref().is_some_and(|other| other.key == c.key)));
+            command.clone().filter(|_| !taken && self.processes[terminal].iter().any(|(p, _)| p["pid"] == *pid))
         }
         fn back(&self) -> Option<Command> { self.back_in("t1") }
         fn told(&self) -> usize { self.said.borrow().len() }
-        fn once(&self, home: &Path) -> Option<Command> {
+        fn once(&mut self, home: &Path) -> Option<Command> {
             self.pass(home, true, 20, &mut Told::default());
             self.back()
         }
+        fn label_of(&self, terminal: &str) -> String { self.labels.borrow()[terminal].get(RESUME_LABEL).cloned().unwrap_or_default() }
     }
 
-    fn command(argv: &[&str]) -> Option<Command> {
-        Some((argv.iter().map(|a| a.to_string()).collect(), WORK.into()))
+    fn words(argv: &[&str]) -> Vec<String> { argv.iter().map(|a| a.to_string()).collect() }
+
+    /// Of Claude, from its files.
+    fn command(argv: &[&str], id: Option<&str>) -> Option<Command> {
+        let resume = id.into_iter().flat_map(|id| ["--resume", id]);
+        Some(Command { argv: words(&argv.iter().copied().chain(resume).collect::<Vec<_>>()), cwd: Some(WORK.into()), key: id.map(|id| format!("claude/{id}")) })
     }
 
-    fn resume(id: &str) -> Option<Command> {
-        command(&["claude", "--resume", id])
-    }
+    fn resume_of(id: &str) -> Option<Command> { command(&["claude"], Some(id)) }
 
     struct Home(PathBuf);
     impl std::ops::Deref for Home { type Target = Path; fn deref(&self) -> &Path { &self.0 } }
@@ -680,81 +646,159 @@ mod tests {
         std::fs::write(dir.join(format!("projects/-work/{id}.jsonl")), if message { format!("{META}{{\"type\":\"user\"}}\n") } else { META.into() }).unwrap();
     }
 
-    fn later() -> u64 {
-        crate::model::now_ms() + 60_000
-    }
-
     #[test]
     fn claude_comes_back_with_its_options_and_without_its_first_message() {
         let home = two("claude");
-        let system = running(&["claude", "--model", "opus", "--permission-mode", "plan", "--resume", OTHER, "--tools", "", "--add-dir", "/a", "/b", "--verbose", "delete everything"]);
-        assert_eq!(system.once(&home), command(&["claude", "--model", "opus", "--permission-mode", "plan", "--tools", "", "--add-dir", "/a", "/b", "--verbose", "--resume", ID]));
+        let mut system = running(&["claude", "--model", "opus", "--permission-mode", "plan", "--resume", OTHER, "--tools", "", "--verbose", "delete everything"]);
+        assert_eq!(system.once(&home), command(&["claude", "--model", "opus", "--permission-mode", "plan", "--tools", "", "--verbose"], Some(ID)));
+        // The hook puts its conversation there, also when the app is closed.
+        let label: Value = serde_json::from_str(&system.label_of("t1")).unwrap();
+        assert_eq!((&label["pid"], &label["started_ms"], label["argv"].as_array().unwrap().last().unwrap()), (&json!(20), &json!(started(20)), &json!("{conversation}")));
+    }
+
+    /// Of every kind the crate knows, on any machine: what its hook says is enough, and the variable
+    /// that moves its folder is told too.
+    #[test]
+    fn every_agent_comes_back_by_what_its_hook_says_here_and_on_another_machine() {
+        let home = home("hooks");
+        for terminal in ["t1", "box/t1"] {
+            for (argv, conversation, expected) in [
+                (&["claude", "--model", "opus"][..], "claude/x1", &["claude", "--model", "opus", "--resume", "x1"][..]),
+                (&["codex", "--yolo"], "codex/x2", &["codex", "resume", "x2", "--yolo"]),
+                (&["opencode"], "opencode/x3", &["opencode", "--session", "x3"]),
+                (&["pi"], "pi//work/a b.jsonl", &["pi", "--session", "/work/a b.jsonl"]),
+                (&["copilot"], "copilot/x4", &["copilot", "--resume=x4"]),
+                (&["agy"], "agy/x5", &["agy", "--conversation", "x5"]),
+            ] {
+                let mut system = running(argv);
+                system.os = Os::Linux;
+                let list = system.processes.remove("t1").unwrap();
+                system.processes.insert(terminal.into(), list);
+                let mut told = Told::default();
+                system.tend(&home, true, &[(terminal, 20)], &mut told);
+                assert_eq!(system.back_in(terminal), None, "{argv:?}: nobody said its conversation");
+                system.opened(terminal, 20, conversation);
+                for _ in 0..2 { system.tend(&home, true, &[(terminal, 20)], &mut told); }
+                assert_eq!(system.back_in(terminal), Some(Command { argv: words(expected), cwd: None, key: Some(conversation.into()) }), "{terminal}");
+                assert_eq!(told.conversations()[terminal], (20, conversation.split_once('/').unwrap().1.to_owned()));
+                // It opens another one.
+                let told_before = system.told();
+                system.opened(terminal, 20, &conversation.replace(['1', '2', '3', '4', '5'], "9"));
+                system.tend(&home, true, &[(terminal, 20)], &mut told);
+                assert_eq!(system.told(), told_before + usize::from(!conversation.starts_with("pi/")));
+            }
+        }
+    }
+
+    #[test]
+    fn an_agent_whose_folder_nobody_said_waits_for_its_hook() {
+        let home = home("folder");
+        let mut system = running(&["codex"]);
+        system.os = Os::Linux;
+        let list = system.processes.remove("t1").unwrap();
+        system.processes.insert("box/t1".into(), list);
+        let mut told = Told::default();
+        // The label is of the agent that ran there before.
+        system.hook("box/t1", &[(CONVERSATION_LABEL, "codex/old"), (PID_LABEL, "19"), (FOLDER_LABEL, "/old")]);
+        system.tend(&home, true, &[("box/t1", 20)], &mut told);
+        assert_eq!((system.told(), system.label_of("box/t1")), (0, String::new()));
+        system.hook("box/t1", &[(CONVERSATION_LABEL, "codex/new"), (PID_LABEL, "20"), (FOLDER_LABEL, "/moved")]);
+        system.tend(&home, true, &[("box/t1", 20)], &mut told);
+        assert_eq!(system.back_in("box/t1").unwrap().argv, words(&["env", "CODEX_HOME=/moved", "codex", "resume", "new"]));
+        assert!(system.label_of("box/t1").contains("CODEX_HOME=/moved"));
+    }
+
+    /// npm's launcher leads, and the program it starts runs the hook.
+    #[test]
+    fn a_hook_below_the_launcher_of_its_agent_counts() {
+        let home = home("launcher");
+        let mut system = running(&["node", "/lib/node_modules/@openai/codex/bin/codex.js", "--yolo"]).with("t1", 21, 20, &["/lib/vendor/codex", "--yolo"]);
+        system.change(21).0["group"] = 20.into();
+        let mut told = Told::default();
+        system.pass(&home, true, 20, &mut told);
+        assert!(system.label_of("t1").contains("\"pid\":20,"));
+        system.opened("t1", 21, "codex/x");
+        system.pass(&home, true, 20, &mut told);
+        assert!(system.label_of("t1").contains("\"pid\":21,"), "the hook looks for its own process: {}", system.label_of("t1"));
+        assert_eq!(system.back().unwrap().argv, words(&["codex", "resume", "x", "--yolo"]));
+        assert_eq!(system.said.borrow().last().unwrap().1, 21);
     }
 
     #[test]
     fn only_a_change_is_told_and_processes_are_read_once() {
         let (home, mut told) = (two("change"), Told::default());
         let dir = home.join(".claude");
-        let system = running(&["claude"]);
+        let mut system = running(&["claude"]);
         for _ in 0..3 { system.pass(&home, true, 20, &mut told); }
-        assert_eq!((system.told(), system.asked.get(), system.back()), (1, 1, resume(ID)));
-        for (message, expected) in [(false, command(&["claude"])), (true, resume(OTHER))] {
+        assert_eq!((system.told(), system.asked.get(), system.back()), (1, 1, resume_of(ID)));
+        for (message, expected) in [(false, command(&["claude"], None)), (true, resume_of(OTHER))] {
             write_session(&dir, 20, OTHER, message);
             system.pass(&home, true, 20, &mut told);
             assert_eq!(system.back(), expected, "a new conversation is empty until its first message");
         }
         std::fs::write(dir.join("sessions/20.json"), json!({"pid": 20, "sessionId": OTHER, "cwd": MOVED}).to_string()).unwrap();
         system.pass(&home, true, 20, &mut told);
-        assert_eq!((system.back().unwrap().1.as_str(), system.told(), system.asked.get()), (MOVED, 4, 1));
+        assert_eq!((system.back().unwrap().cwd.as_deref(), system.told(), system.asked.get()), (Some(MOVED), 4, 1));
         // Another core, or the same after a crash, is told again.
-        tend(&[system.pane("t1", 20)], true, &home, 2, &system, &mut told);
+        let pane = system.front("t1", 20);
+        tend(&[pane], true, &home, 2, &system, &mut told);
         assert_eq!((system.told(), system.asked.get()), (5, 2));
     }
 
     #[test]
-    fn an_empty_conversation_starts_again_as_it_was_started() {
-        let home = home("empty");
-        write_session(&home.join(".claude"), 20, ID, false);
-        assert_eq!(running(&["claude", "--model", "opus", "hello"]).once(&home), command(&["claude", "--model", "opus"]));
+    fn news_is_another_agent_or_another_conversation() {
+        let mut system = running(&["claude"]).with("t2", 30, 10, &["codex"]);
+        let now = |system: &mut Fake, front: u32| { let panes = [system.front("t1", front), system.front("t2", 30)]; (news(&panes), news(&[panes[1].clone(), panes[0].clone()])) };
+        let (before, other_way) = now(&mut system, 20);
+        assert_eq!(before, other_way);
+        system.hook("t1", &[(RESUME_LABEL, "x")]);
+        assert_eq!(now(&mut system, 20).0, before, "not the app's own label");
+        assert_ne!(now(&mut system, 10).0, before);
+        system.opened("t2", 30, "codex/x");
+        assert_ne!(now(&mut system, 20).0, before);
     }
 
     #[test]
-    fn a_program_that_reports_for_itself_is_left_alone() {
+    fn a_program_that_reports_for_itself_is_left_alone_with_options_nobody_knows() {
         let home = two("itself");
-        for argv in [&["copilot", "--yolo"][..], &["node", "/opt/homebrew/bin/copilot"], &["node", "/lib/@github/copilot/npm-loader.js"], &["pi"]] {
-            let (system, mut told) = (running(&["claude"]).with(process(30, 10, argv)), Told::default());
+        for argv in [&["copilot", "--allow-all"][..], &["node", "/opt/homebrew/bin/copilot", "--allow-all"], &["pi", "--extension", "x"]] {
+            let (mut system, mut told) = (running(&["claude"]).with("t1", 30, 10, argv), Told::default());
             system.pass(&home, true, 30, &mut told);
-            system.pass(&home, false, 30, &mut told);
-            assert_eq!((system.told(), system.asked.get()), (0, 0), "{argv:?} alone");
-            // A Claude put aside for it: its report counts, and turning this off takes back nothing.
+            assert_eq!((system.told(), system.labels.borrow().len()), (0, 0), "{argv:?}: the hook must not take back what it reported");
             system.pass(&home, true, 20, &mut told);
-            for on in [true, false] { system.pass(&home, on, 30, &mut told); }
+            system.pass(&home, true, 30, &mut told);
             assert_eq!(system.told(), 1, "{argv:?}");
             // Claude in front again has to be told again.
             system.pass(&home, true, 20, &mut told);
-            assert_eq!((system.told(), system.back()), (2, resume(ID)), "{argv:?}");
+            assert_eq!((system.told(), system.back()), (2, resume_of(ID)), "{argv:?}");
         }
     }
 
     #[test]
-    fn claude_in_front_again_is_told_again() {
+    fn an_agent_in_front_again_is_told_once() {
         let (home, mut told) = (two("again"), Told::default());
-        // An editor may report what to start again too.
-        let system = running(&["claude"]).with(process(30, 10, &["vim"]));
-        for (front, told_by_then) in [(20, 1), (10, 1), (30, 1), (20, 2), (20, 2)] {
-            system.pass(&home, true, front, &mut told);
-            assert_eq!(system.told(), told_by_then, "{front} in front");
-        }
+        let mut system = running(&["claude"]).with("t1", 30, 10, &["vim"]);
+        for front in [20, 10, 30, 20, 20] { system.pass(&home, true, front, &mut told); }
+        assert_eq!((system.told(), system.back()), (1, resume_of(ID)));
+        // It ended, and another one is there.
+        system.end(20);
+        system.pass(&home, true, 10, &mut told);
+        let mut system = system.with("t1", 40, 10, &["claude"]);
+        write_session(&home.join(".claude"), 40, ID, true);
+        system.pass(&home, true, 40, &mut told);
+        assert_eq!((system.told(), system.back()), (2, resume_of(ID)));
     }
 
     #[test]
     fn files_an_earlier_process_left_are_not_this_ones() {
         let home = home("stale");
         write_session(&home.join(".claude"), 20, ID, true);
-        assert_eq!(running(&["claude"]).set(|p| p.started_ms = later()).once(&home), None);
+        let mut later = running(&["claude"]);
+        later.change(20).0["started_ms"] = (crate::model::now_ms() + 60_000).into();
+        assert_eq!(later.once(&home), None);
         let path = home.join(".claude/sessions/20.json");
         std::fs::File::options().write(true).open(&path).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(1000)).unwrap();
-        let at = |started_ms| written(&path, &Process { started_ms, ..process(1, 0, &[]) }).unwrap().is_some();
+        let at = |started_ms| written(&path, started_ms).unwrap().is_some();
         assert!(at(1_000_000));
         assert_eq!(at(1_000_500), cfg!(target_os = "linux"), "only Linux rounds start times");
         assert!(!at(1_002_000));
@@ -769,59 +813,38 @@ mod tests {
         let dir = home.join("alternate");
         for folder in ["sessions", "projects/-work"] { std::fs::create_dir_all(dir.join(folder)).unwrap(); }
         write_session(&dir, 20, ID, true);
-        let at = |dir: &str| {
-            let mut system = running(&["claude"]);
-            system.processes.get_mut(&20).unwrap().1 = dir.into();
-            system.once(&home)
-        };
         let variable = format!("CLAUDE_CONFIG_DIR={}", dir.display());
-        let expected = command(&["env", &variable, "claude", "--resume", ID]);
-        assert_eq!(at(dir.to_str().unwrap()), expected.filter(|_| !cfg!(windows)), "Windows has no `env`");
-        assert_eq!(at("alternate"), None, "a relative one depends on where it was set");
+        let expected = command(&["env", &variable, "claude"], Some(ID));
+        assert_eq!(running(&["claude"]).moved(dir.to_str().unwrap()).once(&home), expected.filter(|_| !cfg!(windows)), "Windows has no `env`");
+        assert_eq!(running(&["claude"]).moved("alternate").once(&home), None, "a relative one depends on where it was set");
     }
 
     #[test]
     fn what_cannot_come_back_as_it_was_does_not_come_back() {
         let home = two("strict");
-        let long = "x".repeat(LONGEST);
-        let many: Vec<String> = (0..70).map(|n| format!("/{n}")).collect();
-        let many: Vec<&str> = ["claude", "--add-dir"].into_iter().chain(many.iter().map(|s| s.as_str())).collect();
-        for argv in [&["claude", "--new-option"][..], &["claude", "--new-option=x"], &["claude", "--print"], &["claude", "--model"], &["claude", "--append-system-prompt", "two\nlines"], &["claude", "--append-system-prompt", &long], &many] {
-            let system = running(argv);
-            assert_eq!(system.once(&home), None, "{:?}", &argv[..2]);
+        for argv in [&["claude", "--new-option"][..], &["claude", "--model"], &["claude", "--append-system-prompt", "two\nlines"], &["opencode", "--auto"]] {
+            let mut system = running(argv);
+            system.opened("t1", 20, &format!("{}/{ID}", argv[0]));
+            assert_eq!(system.once(&home), None, "{argv:?}");
             assert_eq!(system.told(), 1, "what the core may have is taken back");
+            assert!(system.label_of("t1").ends_with("\"argv\":[]}"), "and by the hook too");
         }
+        // Another client had the same agent come back.
+        let mut system = running(&["gemini"]);
+        assert_eq!((system.once(&home), system.told()), (None, 0), "one that never does");
     }
 
     #[test]
     fn a_command_the_core_refuses_leaves_no_earlier_one() {
-        struct Refuses(Fake);
-        impl System for Refuses {
-            fn processes(&self, terminal: &str) -> Option<Vec<Process>> { self.0.processes(terminal) }
-            fn variable(&self, pid: u32, name: &str) -> Option<String> { self.0.variable(pid, name) }
-            fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
-                let refused = (vec!["refused".into()], WORK.into());
-                self.0.resume(terminal, pid, command.map(|c| if c.0.iter().any(|a| a == OTHER) { &refused } else { c }))
-            }
-        }
         let (home, mut told) = (two("refused"), Told::default());
-        let system = Refuses(running(&["claude"]));
-        for (id, expected) in [(ID, resume(ID)), (OTHER, None), (OTHER, None)] {
+        let mut system = running(&["claude"]);
+        system.refused = Some(OTHER);
+        for (id, expected) in [(ID, resume_of(ID)), (OTHER, None), (OTHER, None)] {
             write_session(&home.join(".claude"), 20, id, true);
-            tend(&[system.0.pane("t1", 20)], true, &home, 1, &system, &mut told);
-            assert_eq!(system.0.back(), expected);
+            system.pass(&home, true, 20, &mut told);
+            assert_eq!(system.back(), expected);
         }
-        assert_eq!(system.0.told(), 2, "and it is not asked again and again");
-    }
-
-    #[test]
-    fn a_value_is_never_read_as_an_option() {
-        let keep = |args: &[&str]| kept(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
-        let some = |args: &[&str]| Some(args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
-        assert_eq!(keep(&["--name", "--dangerously-skip-permissions"]), some(&[]));
-        assert_eq!(keep(&["--append-system-prompt", "--dangerously-skip-permissions", "hi"]), some(&["--append-system-prompt", "--dangerously-skip-permissions"]));
-        assert_eq!(keep(&["--append-system-prompt", "", "first message"]), some(&["--append-system-prompt", ""]));
-        assert_eq!(keep(&["--effort=high", "-c", "--fork-session", "-n", "old name", "--debug", "--", "--verbose"]), some(&["--effort=high", "--debug"]));
+        assert_eq!(system.told(), 2, "and it is not asked again and again");
     }
 
     #[test]
@@ -834,22 +857,24 @@ mod tests {
     }
 
     #[test]
-    fn only_the_apps_own_local_terminals_count() {
+    fn terminals_of_both_clients_count_and_no_popup_of_apollo_tui() {
         let record = |labels: Value| json!({"address": "t1", "state": "live", "keep": true, "pid": 10, "parent": null, "labels": labels, "foreground": {"pid": 20, "argv": ["claude"]}});
         let ours = record(json!({"apollo.by": "app"}));
-        assert_eq!(pane(&ours, &HashMap::new()), Some(at("t1", 20, &["claude"])));
-        for (path, value) in [("/address", json!("vps/t1")), ("/state", json!("finished")), ("/keep", json!(false)), ("/labels", json!({}))] {
+        let front = Some((20, words(&["claude"])));
+        assert_eq!(pane(&ours, &HashMap::new()), Some(Pane { address: "t1".into(), front, labels: BTreeMap::from([("apollo.by".into(), "app".into())]) }));
+        for (path, value) in [("/state", json!("finished")), ("/keep", json!(false)), ("/labels", json!({}))] {
             let mut other = ours.clone();
             *other.pointer_mut(path).unwrap() = value;
             assert_eq!(pane(&other, &HashMap::new()), None, "{path}");
         }
-        // Lost, or not read yet: still one of the app's.
+        let mut there = ours.clone();
+        there["address"] = "box/t1".into();
+        assert!(pane(&there, &HashMap::new()).is_some());
+        // Lost, or not read yet: still one of them.
         let mut lost = ours.clone();
         lost["foreground"] = Value::Null;
-        assert_eq!(pane(&lost, &HashMap::new()), Some(Pane { address: "t1".into(), front: None }));
-        // Apollo TUI brings back its own, and what those started.
-        assert!(pane(&record(json!({"apollo.pane": "w1:p1"})), &HashMap::new()).is_some());
-        assert_eq!(pane(&record(json!({"apollo.pane": "w1:p1", "apollo.by": "tui"})), &HashMap::new()), None);
+        assert_eq!(pane(&lost, &HashMap::new()).unwrap().front, None);
+        for labels in [json!({"apollo.pane": "w1:p1"}), json!({"apollo.pane": "w1:p1", "apollo.by": "tui"})] { assert!(pane(&record(labels), &HashMap::new()).is_some()); }
         let theirs = record(json!({"apollo.by": "app", "tui.popup": "1"}));
         assert_eq!(pane(&theirs, &HashMap::from([("t1".to_owned(), theirs.clone())])), None);
         let mut helper = ours.clone();
@@ -864,17 +889,12 @@ mod tests {
     }
 
     #[test]
-    fn claude_is_told_from_programs_that_only_name_it() {
-        let words = |argv: &[&str]| argv.iter().map(|a| a.to_string()).collect::<Vec<_>>();
-        for argv in [&["vim", "claude"][..], &["bash", "claude"], &["node", "server.js", "claude"], &["node", "/bin/copilot-relay"], &["zsh"]] {
-            assert_eq!(claude(&words(argv)), None, "{argv:?}");
-        }
-        assert!(claude(&words(&["node", "/lib/node_modules/@anthropic-ai/claude-code/cli.js"])).is_some());
-        for argv in [&[r"C:\Users\me\.local\bin\Claude.EXE"][..], &["node.exe", r"C:\npm\node_modules\@anthropic-ai\claude-code\cli.js"]] {
-            assert_eq!(claude(&words(argv)).is_some(), cfg!(windows), "{argv:?}");
-        }
-        for argv in [&[r"C:\core\apollo-core.exe", "__resume", "x.json"][..], &[r"C:\WINDOWS\system32\cmd.exe", "/c", "claude.cmd"]] {
-            assert_eq!(starts_another(&words(argv)), cfg!(windows), "{argv:?}");
+    fn programs_that_only_name_an_agent_are_none() {
+        let home = two("names");
+        for argv in [&["vim", "claude"][..], &["node", "server.js", "claude"], &["node", "/bin/copilot-relay"], &["zsh"]] {
+            let mut system = running(argv);
+            system.pass(&home, true, 20, &mut Told::default());
+            assert_eq!((system.told(), system.labels.borrow().len()), (0, 0), "{argv:?}");
         }
     }
 
@@ -882,10 +902,10 @@ mod tests {
     fn the_agent_in_front_comes_back_beside_others_and_from_within_them() {
         let home = two("front");
         for parent in [10, 20] {
-            let (system, mut told) = (running(&["claude"]).with(process(30, parent, &["claude"])), Told::default());
+            let (mut system, mut told) = (running(&["claude"]).with("t1", 30, parent, &["claude"]), Told::default());
             for (front, expected) in [(20, ID), (30, OTHER), (30, OTHER), (20, ID), (30, OTHER)] {
                 system.pass(&home, true, front, &mut told);
-                assert_eq!(system.back(), resume(expected), "{front} in front, 30 started by {parent}");
+                assert_eq!(system.back(), resume_of(expected), "{front} in front, 30 started by {parent}");
             }
             assert_eq!(system.told(), 4, "one word a change");
         }
@@ -894,17 +914,18 @@ mod tests {
     #[test]
     fn one_that_cannot_come_back_leaves_no_other_to_come_instead() {
         let home = two("instead");
-        let changes: [(&str, fn(&mut (Process, String))); 3] = [
-            ("an unknown option", |p| p.0.argv.push("--new-option".into())),
-            ("a relative folder", |p| p.1 = "relative".into()),
-            ("no session", |p| p.0.started_ms = later()),
+        let changes: [(&str, fn(&mut (Value, BTreeMap<String, String>))); 4] = [
+            ("an unknown option", |p| p.0["argv"] = json!(["claude", "--new-option"])),
+            ("a relative folder", |p| { p.1.insert("CLAUDE_CONFIG_DIR".into(), "relative".into()); }),
+            ("no session", |p| p.0["started_ms"] = (crate::model::now_ms() + 60_000).into()),
+            ("no hook", |p| p.0["argv"] = json!(["codex"])),
         ];
         for (what, change) in changes {
             // Beside the other, and the one that started it.
             for (front, other, parent) in [(30, 20, 10), (20, 30, 20)] {
-                let mut system = running(&["claude"]).with(process(30, parent, &["claude"]));
+                let mut system = running(&["claude"]).with("t1", 30, parent, &["claude"]);
                 let mut told = Told::default();
-                change(system.processes.get_mut(&front).unwrap());
+                change(system.change(front));
                 system.pass(&home, true, other, &mut told);
                 assert!(system.back().is_some());
                 system.pass(&home, true, front, &mut told);
@@ -923,18 +944,18 @@ mod tests {
         ];
         for (what, fault) in faults {
             for reopened in [false, true] {
-                let mut system = running(&["claude"]).with(process(30, 20, &["claude"]));
+                let mut system = running(&["claude"]).with("t1", 30, 20, &["claude"]);
                 let mut told = Told::default();
                 system.pass(&home, true, 20, &mut told);
                 if reopened { told = Told::default(); }
                 fault(&mut system);
                 for _ in 0..2 {
                     system.pass(&home, true, 30, &mut told);
-                    assert_eq!(system.back(), resume(ID), "{what}: nothing half done");
+                    assert_eq!(system.back(), resume_of(ID), "{what}: nothing half done");
                 }
                 system = Fake { hidden: vec![], blind: false, busy: false, ..system };
                 system.pass(&home, true, 30, &mut told);
-                assert_eq!(system.back(), resume(OTHER), "{what}, reopened: {reopened}");
+                assert_eq!(system.back(), resume_of(OTHER), "{what}, reopened: {reopened}");
             }
         }
     }
@@ -942,125 +963,111 @@ mod tests {
     #[test]
     fn a_session_that_cannot_be_read_for_a_moment_keeps_its_command() {
         let home = two("moment");
-        let (system, mut told) = (running(&["claude"]), Told::default());
+        let (mut system, mut told) = (running(&["claude"]), Told::default());
         system.pass(&home, true, 20, &mut told);
         std::fs::rename(home.join(".claude"), home.join("away")).unwrap();
         for _ in 0..2 {
             system.pass(&home, true, 20, &mut told);
-            assert_eq!(system.back(), resume(ID));
+            assert_eq!(system.back(), resume_of(ID));
         }
     }
 
-    /// What the core lists in front there once it brought one back, and with npm's `.cmd`.
-    #[cfg(windows)]
+    /// What core lists in front on Windows once it brought one back, and with npm's `.cmd`.
     #[test]
-    fn claude_is_found_behind_what_started_it() {
-        let home = two("behind");
-        let helper = || process(40, 10, &[r"C:\core\apollo-core.exe", "__resume", "x.json"]);
-        for (system, expected) in [
-            (running(&["claude"]).set(|p| p.parent = 40).with(helper()), resume(ID)),
-            (running(&["claude"]).set(|p| p.parent = 41).with(helper()).with(process(41, 40, &["cmd.exe", "/c", "claude.cmd"])), resume(ID)),
-            (running(&["claude"]).set(|p| p.parent = 40).with(helper()).with(process(30, 40, &["claude"])), None),
-            (running(&["claude"]).with(helper()), None),
+    fn an_agent_is_found_behind_what_started_it_on_windows() {
+        let home = home("behind");
+        let helper = |argv: &[&str], parent: u32| {
+            let mut fake = Fake { os: Os::Windows, ..running(argv) }.with("t1", 40, 10, &[r"C:\core\apollo-core.exe", "__resume", "x.json"]);
+            fake.change(20).0["parent"] = parent.into();
+            fake
+        };
+        for (mut system, expected) in [
+            (helper(&["claude.exe"], 40), true),
+            (helper(&["claude.exe"], 41).with("t1", 41, 40, &["cmd.exe", "/c", "claude.cmd"]), true),
+            (helper(&["claude.exe"], 40).with("t1", 30, 40, &["claude.exe"]), false),
+            (helper(&["claude.exe"], 10), false),
         ] {
+            system.opened("t1", 20, "claude/x");
             system.pass(&home, true, 40, &mut Told::default());
-            assert_eq!(system.back(), expected);
+            assert_eq!(system.back().map(|c| c.argv), expected.then(|| words(&["claude", "--resume", "x"])));
         }
     }
 
     #[test]
-    fn a_conversation_in_two_terminals_comes_back_in_the_last_one() {
+    fn a_conversation_in_two_terminals_comes_back_in_the_newest() {
         let home = two("twice");
         write_session(&home.join(".claude"), 30, ID, true);
-        let mut system = running(&["claude"]).with(Process { started_ms: 2_000_000, ..process(30, 11, &["claude"]) });
-        system.second = vec![30];
+        let mut system = running(&["claude"]).with("t2", 11, 1, &["-zsh"]).with("t2", 30, 11, &["claude"]).with("box/t1", 50, 1, &["claude"]);
         let both = |system: &Fake| (system.back_in("t1"), system.back_in("t2"));
         let mut told = Told::default();
         system.pass(&home, true, 20, &mut told);
-        assert_eq!(both(&system), (resume(ID), None));
-        // Opened there too. While the first can't be taken back, the second isn't told.
-        let panes = [system.pane("t1", 20), system.pane("t2", 30)];
+        assert_eq!(both(&system), (resume_of(ID), None));
+        let panes = [("t1", 20), ("t2", 30)];
         system.busy = true;
         system.tend(&home, true, &panes, &mut told);
-        assert_eq!(both(&system), (resume(ID), None));
+        assert_eq!(both(&system), (resume_of(ID), None));
         system.busy = false;
         for _ in 0..2 { system.tend(&home, true, &panes, &mut told); }
-        assert_eq!(both(&system), (None, resume(ID)));
-        assert_eq!(system.told(), 3, "taken back first, then told: {:?}", system.said);
+        assert_eq!((both(&system), system.told()), ((None, resume_of(ID)), 2), "in one step, and once: {:?}", system.said);
         // A new window decides the same.
         system.tend(&home, true, &panes, &mut Told::default());
-        assert_eq!(both(&system), (None, resume(ID)));
+        assert_eq!(both(&system), (None, resume_of(ID)));
+        // Another machine has its own core.
+        system.opened("box/t1", 50, &format!("claude/{ID}"));
+        system.tend(&home, true, &[("t1", 20), ("t2", 30), ("box/t1", 50)], &mut told);
+        assert_eq!(system.said.borrow().last().unwrap().0, "box/t1");
         // Put aside with Ctrl+Z there, it still has the conversation. Ended, it hasn't.
-        let shell = [system.pane("t1", 20), at("t2", 11, &["-zsh"])];
+        let shell = [("t1", 20), ("t2", 11)];
+        let before = system.told();
         system.tend(&home, true, &shell, &mut told);
-        assert_eq!(both(&system), (None, resume(ID)));
-        system.processes.remove(&30);
+        assert_eq!(system.told(), before);
+        system.end(30);
         system.tend(&home, true, &shell, &mut told);
-        assert_eq!(both(&system), (resume(ID), None));
-    }
-
-    #[test]
-    fn a_conversation_opened_again_elsewhere_moves_there() {
-        let home = two("moves");
-        write_session(&home.join(".claude"), 30, ID, true);
-        let mut system = running(&["claude"]).with(Process { started_ms: 2_000_000, ..process(30, 11, &["claude"]) });
-        system.second = vec![30];
-        let mut told = Told::default();
-        system.pass(&home, true, 20, &mut told);
-        // The first was put aside: the second takes the conversation from it all the same.
-        system.tend(&home, true, &[system.pane("t1", 10), system.pane("t2", 30)], &mut told);
-        assert_eq!((system.back_in("t1"), system.back_in("t2")), (None, resume(ID)));
-        // One without a message is no conversation yet: both start new.
-        for pid in [20, 30] { write_session(&home.join(".claude"), pid, OTHER, false); }
-        system.tend(&home, true, &[system.pane("t1", 20), system.pane("t2", 30)], &mut told);
-        assert_eq!((system.back_in("t1"), system.back_in("t2")), (command(&["claude"]), command(&["claude"])));
+        assert_eq!(both(&system), (resume_of(ID), None));
     }
 
     #[test]
     fn turned_off_none_comes_back() {
         let home = two("off");
-        let mut system = running(&["claude"]);
-        // An earlier run of the app told the core. This one starts turned off, and says it once.
-        system.pass(&home, true, 20, &mut Told::default());
-        assert_eq!(system.back(), resume(ID));
-        let mut told = Told::default();
-        for _ in 0..3 { system.pass(&home, false, 20, &mut told); }
-        assert_eq!((system.back(), system.told(), system.asked.get()), (None, 2, 2));
-        // The same with it put aside, for the shell or an editor. A terminal without one is asked about once.
-        for front in [10, 30] {
-            let mut system = running(&["claude"]).with(process(30, 10, &["vim"])).with(process(40, 1, &["-zsh"]));
-            system.second = vec![40];
-            system.pass(&home, true, 20, &mut Told::default());
-            let mut told = Told::default();
-            for _ in 0..3 { system.tend(&home, false, &[system.pane("t1", front), system.pane("t2", 40)], &mut told); }
-            assert_eq!((system.back(), system.told(), system.asked.get()), (None, 2, 3), "{front} in front");
-            // Turned on again.
-            system.pass(&home, true, 20, &mut told);
-            assert_eq!(system.back(), resume(ID));
+        for kind in ["claude", "copilot"] {
+            let mut system = running(&[kind]).with("t1", 30, 10, &["vim"]);
+            system.opened("t1", 20, &format!("{kind}/{ID}"));
+            // An earlier run of the app told the core. This one starts turned off, whatever is in front.
+            for front in [20, 10, 30] {
+                system.pass(&home, true, 20, &mut Told::default());
+                assert!(system.back().is_some() && system.label_of("t1").contains("{conversation}"));
+                let mut told = Told::default();
+                system.pass(&home, false, front, &mut told);
+                let before = system.told();
+                for _ in 0..3 { system.pass(&home, false, front, &mut told); }
+                assert_eq!((system.back(), system.told()), (None, before), "{kind}, {front} in front");
+                // Nor by its hook, when no window is open.
+                assert!(system.label_of("t1").ends_with("\"argv\":[]}"));
+                // Turned on again.
+                system.pass(&home, true, 20, &mut told);
+                assert!(system.back().is_some());
+            }
         }
-        system.said.borrow_mut().clear();
+        // While the core takes nothing, it is still to be told.
+        let (mut system, mut told) = (running(&["claude"]), Told::default());
         system.pass(&home, true, 20, &mut told);
-        std::fs::remove_file(home.join(".claude/sessions/20.json")).unwrap();
         system.busy = true;
         system.pass(&home, false, 20, &mut told);
-        assert_eq!(system.back(), resume(ID));
+        assert_eq!(system.back(), resume_of(ID));
         system.busy = false;
-        for front in [10, 20] { system.pass(&home, false, front, &mut told); }
-        assert_eq!((system.back(), system.told()), (None, 2), "also without its session, or put aside");
-        write_session(&home.join(".claude"), 20, ID, true);
-        system.pass(&home, true, 20, &mut told);
-        assert_eq!(system.back(), resume(ID), "and on again");
+        system.pass(&home, false, 20, &mut told);
+        assert_eq!(system.back(), None);
     }
 
     #[test]
     fn a_terminal_is_forgotten_when_it_goes() {
         let (home, mut told) = (two("forgotten"), Told::default());
-        let system = running(&["claude"]);
+        let mut system = running(&["claude"]);
         system.pass(&home, true, 20, &mut told);
-        system.tend(&home, true, &[Pane { address: "t1".into(), front: None }], &mut told);
-        assert_eq!((told.words.len(), told.agents.len()), (1, 1), "not while what is in front can't be read");
+        tend(&[Pane { front: None, ..system.front("t1", 20) }], true, &home, 1, &system, &mut told);
+        assert_eq!(told.seen.len(), 1, "not while what is in front can't be read");
         system.tend(&home, true, &[], &mut told);
-        assert_eq!((told.words.len(), told.agents.len()), (0, 0));
+        assert_eq!(told.seen.len(), 0);
     }
 
     #[cfg(unix)]
@@ -1112,23 +1119,30 @@ mod tests {
             let seen = seen.clone();
             crate::apc::stand_in(hello, move |method, params, _| {
                 seen.lock().unwrap().push((method.to_owned(), params.clone()));
-                Ok(json!({"processes": [
-                    {"pid": 20, "parent": 10, "group": 20, "foreground": true, "name": "claude", "argv": ["claude", "--tools", ""], "cwd": "/", "started_ms": 5},
-                    // Refused by the system: another person's.
-                    {"pid": 21, "parent": 20, "name": "sudo"},
-                ], "complete": false}))
+                Ok(json!({"machines": [{"name": "box", "facts": {"os": "windows"}}, {"name": "new", "facts": null}]}))
             })
         };
-        assert!(Here::new(&core(json!({"resume_commands": false}))).is_none(), "a core that keeps none is not asked");
-        let here = Here::new(&core(json!({"resume_commands": true}))).unwrap();
-        assert_eq!(here.processes("t1"), Some(vec![Process { started_ms: 5, ..process(20, 10, &["claude", "--tools", ""]) }]));
-        here.resume("t1", 20, resume(ID).as_ref()).unwrap();
-        here.resume("t1", 20, None).unwrap();
+        assert_eq!(Cores::new(&core(json!({"resume_commands": false}))).os("t1"), None, "a core that keeps none is not asked");
+        let cores = Cores::new(&core(json!({"resume_commands": true, "facts": {"os": "linux"}})));
+        assert_eq!(["t1", "box/t1", "new/t1", "gone/t1"].map(|t| cores.os(t)), [Some(Os::Linux), Some(Os::Windows), None, None]);
+        assert!(cores.is_here("t1") && !cores.is_here("box/t1"));
+        cores.processes("box/t1").unwrap();
+        cores.label("t1", "text").unwrap();
+        cores.resume("box/t1", 20, resume_of(ID).as_ref()).unwrap();
+        cores.resume("t1", 20, None).unwrap();
         assert_eq!(*calls.lock().unwrap(), [
-            ("terminal.processes".to_owned(), json!({"terminal": "t1"})),
-            ("terminal.resume".to_owned(), json!({"terminal": "t1", "argv": ["claude", "--resume", ID], "cwd": WORK, "how": "shell", "pid": 20})),
+            ("machine.list".to_owned(), json!({})),
+            ("terminal.processes".to_owned(), json!({"terminal": "box/t1"})),
+            ("terminal.label".to_owned(), json!({"terminal": "t1", "labels": {"apollo.resume": "text"}})),
+            ("terminal.resume".to_owned(), json!({"terminal": "box/t1", "argv": ["claude", "--resume", ID], "cwd": WORK, "how": "shell", "pid": 20, "key": format!("claude/{ID}")})),
             ("terminal.resume".to_owned(), json!({"terminal": "t1", "argv": null})),
         ]);
+    }
+
+    /// The command that core has for a terminal, and for which process.
+    fn word(told: &Told, terminal: &str) -> Option<((u32, u64), Command)> {
+        let (who, command) = told.seen.get(terminal)?.told.as_ref()?;
+        Some((*who, command.clone()?))
     }
 
     fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
@@ -1156,23 +1170,30 @@ mod tests {
         }
     }
 
-    /// The folder with a script in place of Claude Code, whose next conversation is the one in `next`.
+    /// The folder with a script in place of an agent, whose next conversation is the one in `next`. It
+    /// keeps the files that Claude Code keeps, runs its hook if one is installed, and writes down its
+    /// arguments.
     #[cfg(unix)]
-    pub(crate) fn claude_stand_in(home: &Path) -> PathBuf {
+    pub(crate) fn stand_in(home: &Path, kind: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let bin = home.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        // It is called `claude`, keeps the files Claude Code keeps, and writes down its arguments.
-        std::fs::write(bin.join("claude"), "#!/bin/sh\nexec perl -e 'exec { \"/bin/sh\" } \"claude\", @ARGV' \"$HOME/bin/agent\" \"$@\"\n").unwrap();
-        std::fs::write(bin.join("agent"), r#"
-id=$(cat "$HOME/next"); [ "$1" = --resume ] && id=$2
-mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/p"
-echo '{"type":"user"}' >>"$HOME/.claude/projects/p/$id.jsonl"
-echo "{\"pid\":$$,\"sessionId\":\"$id\",\"cwd\":\"$PWD\",\"kind\":\"interactive\"}" >"$HOME/.claude/sessions/$$.json"
-echo "$APC_TERMINAL_ID $*" >>"$HOME/started"
+        std::fs::write(bin.join(kind), format!("#!/bin/sh\nexec perl -e 'exec {{ \"/bin/sh\" }} \"{kind}\", @ARGV' \"$HOME/bin/agent-{kind}\" \"$@\"\n")).unwrap();
+        std::fs::write(bin.join(format!("agent-{kind}")), r#"
+id=$(cat "$HOME/next"); all=$*
+while [ $# -gt 0 ]; do case $1 in --resume | resume) id=$2;; esac; shift; done
+if [ KIND = claude ]; then
+  mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/p"
+  echo '{"type":"user"}' >>"$HOME/.claude/projects/p/$id.jsonl"
+  echo "{\"pid\":$$,\"sessionId\":\"$id\",\"cwd\":\"$PWD\",\"kind\":\"interactive\"}" >"$HOME/.claude/sessions/$$.json"
+fi
+for hook in "$HOME/.KIND/apollo-agent-state.sh" "$HOME/.KIND/hooks/apollo-agent-state.sh"; do
+  [ ! -e "$hook" ] || printf '{"hook_event_name":"SessionStart","session_id":"%s","transcript_path":"/x"}' "$id" | bash "$hook" session
+done
+echo "$APC_TERMINAL_ID $all" >>"$HOME/started"
 while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
-"#).unwrap();
-        std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+"#.replace("KIND", kind)).unwrap();
+        std::fs::set_permissions(bin.join(kind), std::fs::Permissions::from_mode(0o755)).unwrap();
         bin
     }
 
@@ -1184,7 +1205,7 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
         crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
         let home = crate::mods::home();
-        let bin = claude_stand_in(&home);
+        let bin = stand_in(&home, "claude");
         let started = || std::fs::read_to_string(home.join("started")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
 
         let core = Core::connect().unwrap();
@@ -1209,23 +1230,24 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         let says = |on: bool| until("a word on it", || {
             let mut told = Told::default();
             let record = core.call("terminal.get", json!({"terminal": off})).unwrap();
-            tend(&[pane(&record, &HashMap::new())?], on, &home, 1, &Here::new(&core).unwrap(), &mut told);
-            told.words.values().next().filter(|w| w.back.is_some() == on).map(drop)
+            tend(&[pane(&record, &HashMap::new())?], on, &home, 1, &Cores::new(&core), &mut told);
+            // Turned off, its label says so, whatever is in front.
+            if on { word(&told, &off).map(drop) } else { told.seen[&off].wrote.as_ref().filter(|text| text.ends_with("\"argv\":[]}")).map(drop) }
         });
         says(true);
         // It is put aside by then.
         core.call("terminal.keys", json!({"terminal": off, "keys": ["ctrl+z"]})).unwrap();
         until("the shell in front", || {
             let record = core.call("terminal.get", json!({"terminal": off})).unwrap();
-            pane(&record, &HashMap::new())?.front.filter(|(_, argv)| claude(argv).is_none()).map(drop)
+            pane(&record, &HashMap::new())?.front.filter(|(_, argv)| argv[0] != "claude").map(drop)
         });
         says(false);
         let mut told = Told::default();
         let mut pass = || {
             let list = core.call("terminal.list", json!({})).unwrap();
             let panes: Vec<_> = list["terminals"].as_array().unwrap().iter().filter(|t| t["address"] != off.as_str()).filter_map(|t| pane(t, &HashMap::new())).collect();
-            tend(&panes, true, &home, 1, &Here::new(&core).unwrap(), &mut told);
-            told.words.values().filter(|w| w.back.is_some()).count()
+            tend(&panes, true, &home, 1, &Cores::new(&core), &mut told);
+            panes.iter().filter(|p| word(&told, &p.address).is_some()).count()
         };
         until("the core knows three of the four", || (pass() == 3).then_some(()));
         std::fs::write(home.join(format!("end-{OTHER}")), "").unwrap();
@@ -1269,13 +1291,12 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
             let mut told = Told::default();
             before = until(round, || {
                 let record = core.call("terminal.get", json!({"terminal": t})).ok()?;
-                tend(&[pane(&record, &HashMap::new())?], true, &home, 1, &Here::new(&core).unwrap(), &mut told);
-                let word = told.words.values().next()?;
-                let (argv, cwd) = word.back.as_ref()?.command.clone();
-                let same = before.as_ref().is_none_or(|(last, command)| word.who != *last && command.0 == argv);
-                (same && argv.iter().any(|a| a == "--resume")).then(|| Some((word.who, (argv, cwd))))
+                tend(&[pane(&record, &HashMap::new())?], true, &home, 1, &Cores::new(&core), &mut told);
+                let (who, command) = word(&told, t)?;
+                let same = before.as_ref().is_none_or(|(last, before)| who != *last && before.argv == command.argv);
+                (same && command.key.is_some()).then_some(Some((who, command)))
             });
-            eprintln!("RESULT {round}: {:?}", before.as_ref().unwrap().1.0);
+            eprintln!("RESULT {round}: {:?}", before.as_ref().unwrap().1.argv);
             // The core gives up on one lost within ten seconds of coming back.
             std::thread::sleep(Duration::from_secs(12));
             crash(&core);

@@ -2,7 +2,7 @@
 //! its own. A window is set up as a person would, then it or what it runs on ends, and a window in a
 //! process of its own shows the same.
 use super::*;
-use crate::{resume::{claude_stand_in, crash, pids}};
+use crate::{resume::{self, crash, pids}};
 use std::process::Command;
 
 const CONVERSATION: &str = "11111111-2222-3333-4444-555555555555";
@@ -34,7 +34,7 @@ fn shown(look: &mut Look) -> Value {
 fn set_up() -> Option<Before> {
     std::env::var_os("APOLLO_ON_CORE")?;
     let home = mods::home();
-    let bin = claude_stand_in(&home);
+    let bin = resume::stand_in(&home, "claude");
     std::fs::write(home.join("next"), CONVERSATION).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     // A login shell on a Mac sets its own.
