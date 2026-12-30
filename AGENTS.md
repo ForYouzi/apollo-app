@@ -108,7 +108,7 @@ Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
 - Nothing stays that nothing uses: after a build,
   `python3 scripts/dead-code.py test --locked -p apollo-app --bins --no-run`
   lists unused Rust of our crates (public items too) and unused dependencies,
-  and `bun test scripts/unused.test.ts` the same for the shipped mods. What
+  and `bun test scripts/unused.test.ts` the same for the shipped mods and the runtime's script. What
   only tests need is behind `#[cfg(test)]`, what one system needs behind its
   `cfg`: CI runs both on each system.
 - Tests named `..._on_a_real_core` do nothing by themselves. `scripts/on-core
