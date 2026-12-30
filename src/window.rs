@@ -980,24 +980,35 @@ impl AppWindow {
                 core.closed().await;
                 tracing::warn!("lost the core; reconnecting");
                 let mut failures = 0u32;
-                let notice = crate::wsl::active().map(|_| mods::new_overlay_id());
+                let notice = mods::new_overlay_id();
+                let mut mismatch = None;
                 let fresh = loop {
                     let (delay, message) = reconnect_wait(crate::wsl::active(), failures);
-                    if failures == 3 && let (Some(message), Some(id)) = (message, notice.as_ref()) {
+                    if failures == 3 && mismatch.is_none() && let Some(message) = message {
                         if this.update_in(cx, |this, window, cx| {
-                            this.open_overlay(id.clone(), json!({"kind":"toast", "notification":{
+                            this.open_overlay(notice.clone(), json!({"kind":"toast", "notification":{
                                 "title":message, "body":format!("{} will reconnect automatically. Your last layout is kept.", crate::brand::NAME), "level":"warning"
                             }}), window, cx);
                         }).is_err() { return; }
                     }
                     cx.background_executor().timer(delay).await;
                     if let Ok(core) = cx.background_executor().spawn(async { Core::connect() }).await {
-                        break core;
+                        let Err(why) = crate::apc::check(&core.hello) else { break core };
+                        // Another core took its place, and can't serve this app: say so once, and wait for one that can.
+                        if mismatch.as_ref() != Some(&why) {
+                            let (title, body, foot) = crate::setup::mismatch(&why);
+                            let told = json!({"kind":"toast", "notification":{"title":title, "body":format!("{body} {foot}"), "level":"error"}});
+                            if this.update_in(cx, |this, window, cx| {
+                                this.close_overlay(&notice, window, cx);
+                                this.open_overlay(notice.clone(), told, window, cx);
+                            }).is_err() { return; }
+                            mismatch = Some(why);
+                        }
                     }
                     failures = failures.saturating_add(1);
                 };
                 if this.update_in(cx, |this, window, cx| {
-                    if let Some(id) = &notice { this.close_overlay(id, window, cx); }
+                    this.close_overlay(&notice, window, cx);
                     this.reconnected(fresh, cx);
                 }).is_err() {
                     break;
@@ -3637,8 +3648,7 @@ impl AppWindow {
     }
 
     fn command_error(&mut self, name: &str, error: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let spec = json!({"kind":"toast", "notification":{"title":format!("{name} failed"),"body":error,"level":"error"}});
-        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
+        self.error_notice(&format!("{name} failed"), error, window, cx);
     }
 
     /// Runs a command and says what it made or why not. Scripts and agents
@@ -4680,7 +4690,9 @@ impl AppWindow {
     }
 
     fn error_notice(&mut self, title: &str, body: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let spec = json!({"kind":"toast", "notification":{"title":title, "body":body, "level":"error"}});
+        // A click on it updates the machine whose core is too old for what was asked.
+        let action = crate::apc::outdated(body).map(|machine| json!({ "name": "machine.update", "args": { "machine": machine } }));
+        let spec = json!({"kind":"toast", "notification":{"title":title, "body":body, "level":"error", "action":action}});
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
 
@@ -10095,6 +10107,26 @@ export default class extends View {
         });
         assert_eq!(run(cx, "machine.remove", json!({"machine":"new","confirmed":true})), json!({"ok":true}));
         assert!(off().is_empty());
+    }
+
+    #[test]
+    fn a_notice_that_a_machine_is_too_old_updates_it() {
+        in_own_process("notice_updates_machine");
+    }
+
+    #[gpui::test]
+    fn notice_updates_machine(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("notice_updates_machine") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            let mut action = |error: &str| {
+                this.command_error("terminal.keep", error, window, cx);
+                this.overlays.last().unwrap().instance.as_ref().unwrap().props["action"].clone()
+            };
+            assert_eq!(action("devbox's apc is older (apc machine update devbox)"), json!({"name":"machine.update","args":{"machine":"devbox"}}));
+            assert_eq!(action("devbox is unreachable: timed out"), json!(null));
+        });
     }
 
     #[test]

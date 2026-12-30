@@ -952,7 +952,7 @@ The main ones:
   `app.download_update` and `app.update` only open Apollo's GitHub Releases page.
   Neither command downloads, installs or restarts the app.
   `app.update_core` (a newer apollo-core of this generation, terminals kept;
-  never one a package manager owns), `app.welcome`, `app.whats_new`, `app.reset`,
+  never one a package manager owns; the notice that another machine's is too old runs `machine.update` there when clicked), `app.welcome`, `app.whats_new`, `app.reset`,
   `app.theme {name}`, `app.zoom_in`, `app.zoom_out`, `app.zoom_reset`,
   `app.restart` (save layout documents and relaunch Apollo; terminals keep running).
   Add a machine lists SSH hosts by default. With `APOLLO_HERD=1`, Machines

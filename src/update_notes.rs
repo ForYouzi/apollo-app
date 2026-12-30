@@ -6,9 +6,6 @@ use std::sync::Mutex;
 #[derive(Default, Deserialize, Serialize)]
 struct Record {
     last_run: Option<String>,
-    /// Apollo's, which shares the file: written back as it was.
-    #[serde(default)]
-    presented: Vec<String>,
 }
 
 impl Record {
@@ -52,9 +49,9 @@ mod tests {
             (Some("1.5.0"), "1.8.0", false, true), (None, "1.8.0", false, true), (None, "1.8.0", true, false),
             (Some("1.8.0"), "1.8.0", false, false), (Some("1.8.0"), "1.5.0", false, false),
         ] {
-            let mut record = Record { last_run: before.map(Into::into), presented: vec!["1.4.0".into()] };
+            let mut record = Record { last_run: before.map(Into::into) };
             assert_eq!(record.launch(running, first_install), changed, "{before:?} -> {running}");
-            assert_eq!((record.last_run.as_deref(), record.presented.as_slice()), (Some(running), &["1.4.0".to_owned()][..]));
+            assert_eq!(record.last_run.as_deref(), Some(running));
         }
     }
 }

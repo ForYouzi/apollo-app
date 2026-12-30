@@ -2,9 +2,9 @@
 //! uses the core people installed, or installs the core's own release.
 //!
 //! Where it looks, in order: `core` in settings.json; this process's PATH;
-//! the person's login shell's PATH (an app opened from the Dock or a
-//! launcher doesn't get it); then the usual install places. A candidate
-//! counts only if `--version` says `apollo-core …`: other programs are
+//! the usual install places; then, slower, the person's login shell's PATH (an app
+//! opened from the Dock or a launcher doesn't get it). A candidate
+//! counts only if `--version` says `apollo-core X.Y.Z`: other programs are
 //! called `apc` too.
 
 use std::path::{Path, PathBuf};
@@ -120,14 +120,21 @@ fn merged_path(login: Option<&std::ffi::OsStr>, usual: &[PathBuf], current: &std
     std::env::join_paths(dirs).ok()
 }
 
+/// What a program's `--version` says, if it is apollo-core: `apollo-core X.Y.Z`.
+fn ours(said: &str) -> Option<String> {
+    let version = said.trim().strip_prefix("apollo-core ")?;
+    let numbers = version.split_once('-').map_or(version, |(numbers, _)| numbers);
+    let parts: Vec<&str> = numbers.split('.').collect();
+    (parts.len() == 3 && parts.iter().all(|p| p.parse::<u64>().is_ok())).then(|| said.trim().to_owned())
+}
+
 /// `apollo-core X.Y.Z` if this binary is apollo-core and runs.
 pub fn version(bin: &Path) -> Option<String> {
     if crate::wsl::active().is_some() {
         return crate::wsl::version(bin).ok().flatten();
     }
     let out = crate::spawn::command(bin).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (out.status.success() && text.starts_with("apollo-core ")).then_some(text)
+    if out.status.success() { ours(&String::from_utf8_lossy(&out.stdout)) } else { None }
 }
 
 /// The first apollo-core found, or None; WSL reachability failures remain errors.
@@ -170,8 +177,8 @@ fn dirs_on(path: &std::ffi::OsStr) -> impl Iterator<Item = PathBuf> + '_ {
     std::env::split_paths(path)
 }
 
-/// Where apollo-core gets installed: its own installer and Apollo 1.x's
-/// (~/.local/bin), Homebrew, mise, Nix, cargo.
+/// Where apollo-core gets installed: its own installer (~/.local/bin),
+/// Homebrew, mise, Nix, cargo.
 fn usual_dirs(home: &Path) -> Vec<PathBuf> {
     if cfg!(windows) {
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| home.join("AppData/Local"));
@@ -230,131 +237,73 @@ fn login_path_answer(out: &str) -> Option<std::ffi::OsString> {
     (!path.is_empty() && path != "$PATH").then(|| path.into())
 }
 
+/// Where a file of the core's latest release is: `install.sh`, `manifest.json`. `APC_RELEASES_URL`
+/// names a test's folder instead, laid out as the core's own installer and `apc update` expect.
+pub fn release_file(name: &str) -> String {
+    match std::env::var("APC_RELEASES_URL") {
+        Ok(base) => format!("{}/core/{}", base.trim_end_matches('/'), if name == "manifest.json" { "latest.json" } else { name }),
+        Err(_) => format!("https://github.com/ForYouzi/apollo-core/releases/latest/download/{name}"),
+    }
+}
+
+/// The command that installs apollo-core here: what the setup screen shows is what runs.
+pub fn install_command() -> String {
+    if cfg!(windows) && crate::wsl::active().is_none() {
+        format!("powershell -c \"{}\"", powershell_install())
+    } else {
+        format!("curl -fsSL {} | sh", release_file("install.sh"))
+    }
+}
+
+fn powershell_install() -> String {
+    format!("irm {} | iex", release_file("install.ps1"))
+}
+
 /// Installs the core's latest release with its own installer (into
 /// ~/.local/bin, or APC_INSTALL_DIR), then finds it. Err: what went wrong.
 pub fn install() -> Result<PathBuf, String> {
-    let releases = std::env::var("APC_RELEASES_URL").unwrap_or_else(|_| "https://releases.herdr.dev".into());
     if crate::wsl::active().is_some() {
-        return crate::wsl::install_core(&releases);
+        return crate::wsl::install_core(&install_command());
     }
     let mut cmd = if cfg!(windows) {
         let mut c = crate::spawn::command("powershell");
-        c.args(["-NoProfile", "-Command", &format!("irm {releases}/core/install.ps1 | iex")]);
+        c.args(["-NoProfile", "-Command", &powershell_install()]);
         c
     } else {
         let mut c = crate::spawn::command("sh");
-        c.args(["-c", &format!("curl -fsSL {releases}/core/install.sh | sh")]);
+        c.args(["-c", &install_command()]);
         c
     };
     let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("cannot run the installer: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(if err.is_empty() { "the installer failed".into() } else { err });
-    }
     let home = crate::mods::home();
-    let dir = std::env::var_os("APC_INSTALL_DIR").map(PathBuf::from).unwrap_or_else(|| {
-        if cfg!(windows) {
-            usual_dirs(&home).remove(0)
-        } else {
-            home.join(".local/bin")
-        }
-    });
+    let dir = std::env::var_os("APC_INSTALL_DIR").map(PathBuf::from).unwrap_or_else(|| usual_dirs(&home).remove(0));
     let bin = dir.join(format!("apollo-core{}", std::env::consts::EXE_SUFFIX));
-    version(&bin).map(|_| bin).ok_or_else(|| "installed, but apollo-core doesn't run".into())
+    installed(out.status.success(), &String::from_utf8_lossy(&out.stderr), version(&bin).map(|_| bin))
+}
+
+/// What came of an installer. A download that failed says so on stderr only: `sh` ends well on an empty script.
+pub fn installed(ended_well: bool, said: &str, found: Option<PathBuf>) -> Result<PathBuf, String> {
+    let otherwise = if ended_well { "installed, but apollo-core doesn't run" } else { "the installer failed" };
+    found.filter(|_| ended_well).ok_or_else(|| if said.trim().is_empty() { otherwise.into() } else { said.trim().to_owned() })
 }
 
 /// Updates the core to its latest release (`apc update`: same generation only,
 /// terminals kept). Ok: the version it runs now. Err: what it said, e.g.
-/// "belongs to Homebrew: brew upgrade apollo-core".
+/// "belongs to homebrew (brew upgrade apollo-core)".
 pub fn update() -> Result<String, String> {
-    update_to(None)
-}
-
-/// `apc update --version X`: at least X (a newer core stays). Cores before 0.1.5 lack it.
-pub fn update_to(at_least: Option<&str>) -> Result<String, String> {
-    let mut cmd = command();
-    cmd.args(["update", "--json"]);
-    if let Some(v) = at_least {
-        cmd.args(["--version", v]);
-    }
-    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("cannot run apc update: {e}"))?;
-    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let out = command().args(["update", "--json"]).stdin(Stdio::null()).output().map_err(|e| format!("cannot run apc update: {e}"))?;
     if out.status.success() {
-        let now = reply.get("now").and_then(|v| v.as_str()).unwrap_or("the latest").to_owned();
-        #[cfg(target_os = "macos")]
-        ensure_core_bundle(&now)?;
-        return Ok(now);
+        let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        return Ok(reply["now"].as_str().unwrap_or("the latest").trim_start_matches("apollo-core ").to_owned());
     }
     let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap_or_default();
     let message = err.pointer("/error/message").and_then(|v| v.as_str()).map(str::to_owned);
-    let hint = err.pointer("/error/hint").and_then(|v| v.as_str()).map(|h| format!(" ({h})")).unwrap_or_default();
+    let hint = err.pointer("/error/hint").and_then(|v| v.as_str()).filter(|h| !h.is_empty()).map(|h| format!(" ({h})")).unwrap_or_default();
     Err(message.map(|m| m + &hint).unwrap_or_else(|| String::from_utf8_lossy(&out.stderr).trim().to_owned()))
 }
 
-#[cfg(any(target_os = "macos", all(test, unix)))]
-const BUNDLE_INSTALL_SCRIPT: &str = "installer=$(curl -fsSL \"$1/core/install.sh\") && case \"$installer\" in *APC_BUNDLE_ONLY*) printf '%s\\n' \"$installer\" | sh ;; *) exit 0 ;; esac";
-
-#[cfg(any(target_os = "macos", all(test, unix)))]
-fn bundle_completion_path(bin: &Path, home: &Path) -> bool {
-    bin.starts_with(home)
-        && !bin.ends_with("Contents/MacOS/apollo-core")
-        && !["/Cellar/", "/nix/store/", "/mise/installs/"]
-            .iter().any(|marker| bin.to_string_lossy().contains(marker))
-}
-
-#[cfg(any(target_os = "macos", all(test, unix)))]
-fn bundle_completion_writable(bin: &Path) -> bool {
-    bin.parent().is_some_and(|dir| {
-        Command::new("/bin/sh").args(["-c", "test -w \"$1\"", "sh"]).arg(dir).status().is_ok_and(|status| status.success())
-    })
-}
-
-/// Old core updaters copied only the bare executable. Finish that upgrade
-/// with the current installer, which retains the complete signed app bundle.
-#[cfg(target_os = "macos")]
-fn ensure_core_bundle(version: &str) -> Result<(), String> {
-    let bin = path();
-    let resolved = bin.canonicalize().unwrap_or_else(|_| bin.clone());
-    if !bundle_completion_path(&resolved, &crate::mods::home()) || !bundle_completion_writable(&resolved) {
-        return Ok(());
-    }
-    // Never replace a contributor's build, package-manager core, or a host app.
-    let official = crate::spawn::command("/usr/bin/codesign")
-        .args(["--verify", "--strict", "-R", "=identifier \"io.github.foryouzi.apollo-core\" and anchor apple generic and certificate leaf[subject.OU] = \"2W9652Q7QR\""])
-        .arg(&bin).output().is_ok_and(|out| out.status.success());
-    if !official {
-        return Ok(());
-    }
-    let releases = std::env::var("APC_RELEASES_URL").unwrap_or_else(|_| "https://releases.herdr.dev".into());
-    let mut cmd = crate::spawn::command("sh");
-    cmd.args([
-        "-c",
-        BUNDLE_INSTALL_SCRIPT,
-        "sh",
-        &releases,
-    ]);
-    cmd.env("APC_BUNDLE_ONLY", "1");
-    if let Some(v) = version.strip_prefix("apollo-core ") {
-        cmd.env("APC_VERSION", v);
-    }
-    if resolved.is_absolute()
-        && let Some(dir) = resolved.parent()
-    {
-        cmd.env("APC_INSTALL_DIR", dir);
-    }
-    let out = cmd
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot finish core bundle installation: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -422,56 +371,93 @@ mod tests {
         assert_eq!(std::env::split_paths(&fallback).collect::<Vec<_>>(), ["/home/test/.local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"].map(PathBuf::from));
     }
 
+    /// Runs a test again in a process with an environment of its own; true there.
     #[cfg(unix)]
-    #[test]
-    fn bundle_completion_skips_managed_and_system_paths() {
-        let home = Path::new("/Users/test");
-        assert!(bundle_completion_path(&home.join(".local/bin/apollo-core"), home));
-        for bin in [
-            "/usr/local/bin/apollo-core",
-            "/opt/homebrew/Cellar/apollo-core/1/bin/apollo-core",
-            "/nix/store/abc/bin/apollo-core",
-            "/Users/test/.local/share/mise/installs/apollo-core/1/apollo-core",
-            "/Users/test/.local/share/apollo-core/current/Contents/MacOS/apollo-core",
-        ] {
-            assert!(!bundle_completion_path(Path::new(bin), home), "{bin}");
-        }
+    pub(crate) fn alone(test: &str, env: &[(&str, &std::ffi::OsStr)]) -> bool {
+        const CHILD: &str = "APOLLO_TEST_ALONE";
+        if std::env::var_os(CHILD).is_some() { return true; }
+        let output = Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture"])
+            .env_remove("APOLLO_CORE_DIRS").env_remove("APC_INSTALL_DIR").env_remove("APC_RELEASES_URL").envs(env.iter().copied()).env(CHILD, "1").output().unwrap();
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        false
     }
+
+    // Runtime writes can leave a writer fd in a parallel fork, causing ETXTBSY: the programs are files here.
+    #[cfg(unix)]
+    pub(crate) fn fixtures() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-bin") }
 
     #[cfg(unix)]
     #[test]
-    fn bundle_completion_skips_unwritable_directories() {
-        assert!(bundle_completion_writable(&std::env::temp_dir().join("apollo-core")));
-        assert!(!bundle_completion_writable(Path::new("/nonexistent/apollo-core")));
-        let root = Command::new("id").arg("-u").output().unwrap().stdout == b"0\n";
-        if !root {
-            assert!(!bundle_completion_writable(Path::new("/usr/bin/apollo-core")));
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn bundle_completion_does_not_run_a_legacy_installer() {
-        for (installer, expected) in [("echo restarted", ""), ("# APC_BUNDLE_ONLY\necho bundled", "bundled\n")] {
-            let out = Command::new("sh")
-                .args(["-c", &format!("curl() {{ printf '%s\\n' \"$INSTALLER\"; }}; {BUNDLE_INSTALL_SCRIPT}")])
-                .env("INSTALLER", installer)
-                .output().unwrap();
-            assert!(out.status.success());
-            assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
-        }
-    }
-
-    // Fakes the binary with a shell script.
-    #[cfg(unix)]
-    #[test]
-    fn only_a_binary_that_says_apc_counts() {
-        // Runtime writes can leave a writer fd in a parallel fork, causing ETXTBSY.
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/core-bin");
-        assert_eq!(version(&dir.join("apc")), None);
+    fn only_a_binary_that_says_apollo_core_counts() {
+        let dir = fixtures();
+        assert_eq!(version(&dir.join("other/apc")), None);
+        assert_eq!(version(&dir.join("old/apollo-core")), None, "the core from before is another program");
         let real = dir.join("apollo-core");
         assert_eq!(version(&real).as_deref(), Some("apollo-core 0.1.1"));
         assert_eq!(find(Some(real.to_str().unwrap())), Ok(Some(real)));
+        assert_eq!(ours("apollo-core 0.2.0-rc.1\n").as_deref(), Some("apollo-core 0.2.0-rc.1"));
+        for other in ["", "apc 0.1.0", "apollo-core", "apollo-core dev", "apollo-core 1.2", "apollo-corelli 1.2.3", "my apollo-core 0.1.0"] {
+            assert_eq!(ours(other), None, "{other:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn other_programs_called_apc_are_passed_over() {
+        let root = std::env::temp_dir().join(format!("apollo-core-find-{}", std::process::id()));
+        let spaced = root.join("my tools");
+        if std::env::var_os("APOLLO_TEST_ALONE").is_none() {
+            std::fs::create_dir_all(&root).unwrap();
+            std::os::unix::fs::symlink(fixtures(), &spaced).unwrap();
+        }
+        let path = std::env::join_paths([fixtures().join("other"), fixtures().join("old"), spaced.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+        if !alone("core_bin::tests::other_programs_called_apc_are_passed_over", &[("PATH", &path), ("HOME", root.as_os_str()), ("SPACED", spaced.as_os_str())]) {
+            std::fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        let core = PathBuf::from(std::env::var_os("SPACED").unwrap()).join("apollo-core");
+        // Also when the settings still name the core from before.
+        let old = fixtures().join("old/apollo-core");
+        for configured in [None, old.to_str()] {
+            assert_eq!(find(configured), Ok(Some(core.clone())), "{configured:?}");
+        }
+        // SAFETY: this process runs this test only.
+        unsafe { std::env::set_var("APOLLO_CORE_DIRS", std::env::join_paths([fixtures().join("other"), fixtures().join("old")]).unwrap()) };
+        assert_eq!(find(None), Ok(None), "never one of the others");
+        use_core(core.clone());
+        let path = std::env::var_os("PATH").unwrap();
+        assert!(std::env::split_paths(&path).next().is_some_and(|first| first == core.parent().unwrap()), "programs find ours first: {path:?}");
+    }
+
+    #[test]
+    fn a_release_is_on_github() {
+        if std::env::var_os("APC_RELEASES_URL").is_some() { return; }
+        let at = "https://github.com/ForYouzi/apollo-core/releases/latest/download";
+        assert_eq!(release_file("manifest.json"), format!("{at}/manifest.json"));
+        assert_eq!(install_command(), if cfg!(windows) { format!("powershell -c \"irm {at}/install.ps1 | iex\"") } else { format!("curl -fsSL {at}/install.sh | sh") });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installs_with_the_cores_own_installer_or_says_why_not() {
+        let root = std::env::temp_dir().join(format!("apollo-core-install-{}", std::process::id()));
+        let url = std::ffi::OsString::from(format!("file://{}/", root.display()));
+        if std::env::var_os("APOLLO_TEST_ALONE").is_none() { std::fs::create_dir_all(root.join("core")).unwrap(); }
+        if !alone("core_bin::tests::installs_with_the_cores_own_installer_or_says_why_not", &[("HOME", root.as_os_str()), ("APC_RELEASES_URL", &url)]) {
+            std::fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        let root = crate::mods::home();
+        assert_eq!(install_command(), format!("curl -fsSL file://{}/core/install.sh | sh", root.display()));
+        let error = install().unwrap_err();
+        assert!(error.contains("curl"), "nothing to download: {error}");
+        let installer = root.join("core/install.sh");
+        for (script, says) in [("echo 'no build for this machine' >&2; exit 1", "no build for this machine"), ("exit 1", "the installer failed"), ("exit 0", "installed, but apollo-core doesn't run")] {
+            std::fs::write(&installer, script).unwrap();
+            assert_eq!(install(), Err(says.to_owned()));
+        }
+        std::fs::write(&installer, format!("mkdir -p ~/.local/bin && ln -s '{}' ~/.local/bin/apollo-core", fixtures().join("apollo-core").display())).unwrap();
+        assert_eq!(install(), Ok(root.join(".local/bin/apollo-core")));
     }
 
     /// Folders under a fresh temp root, each holding the named (empty) programs.

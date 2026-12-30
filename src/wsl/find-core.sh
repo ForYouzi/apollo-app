@@ -14,7 +14,7 @@ $magic
 EOF
         if [ "$first" = 77 ] && [ "$second" = 90 ]; then continue; fi
         v=$("$f" --version 2>/dev/null) || continue
-        case "$v" in 'apc '*)
+        case "$v" in 'apollo-core '[0-9]*.[0-9]*.[0-9]*)
             if [ "$mode" = version ]; then printf '%s\n' "$v"; else printf '%s\n' "$f"; fi
             exit 0 ;;
         esac

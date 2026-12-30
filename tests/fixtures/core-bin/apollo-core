@@ -1,2 +1,12 @@
 #!/bin/sh
-echo 'apollo-core 0.1.1'
+# A core that updates itself when asked, and can do nothing else.
+case "$1" in
+  update)
+    [ -z "$FAILS" ] || { echo '{"error":{"kind":"refused","message":"the download is damaged","hint":"try again"}}' >&2; exit 1; }
+    echo '{"was":"apollo-core 0.1.1","now":"apollo-core 0.1.2","updated":true}' ;;
+  connect)
+    read -r hello
+    echo '{"jsonrpc":"2.0","id":0,"result":{"generation":1,"version":"9.9.9","methods":["terminal.run"]}}'
+    exec cat >/dev/null ;;
+  *) echo 'apollo-core 0.1.1' ;;
+esac

@@ -55,7 +55,7 @@ SSH 会在登录最后一次使用后保持 10 分钟。把密钥放进 SSH agen
 
 发布版本会检查 GitHub 上有没有更新的 Apollo 版本。共用的 `updates` 模式 `"auto"` 和 `"notify"` 都会每小时检查一次，并且只通知你。`"off"` 仍可手动检查。`APOLLO_APP_NO_UPDATE=1` 会关闭应用内的检查和更新，包括 apollo-core 的更新。在 macOS 上，从 Finder 和 Dock 启动的应用不会继承 shell 的环境变量；请在 `settings.json` 中使用 `"updates": "off"` 关闭后台检查。
 
-apollo-core 单独更新。发布版本会在 `https://releases.herdr.dev` 检查同一代的更新版本，由 Settings → Updates 使用 core 自己的更新程序（`apc update`）安装。由包管理器管理的 core 交给该包管理器更新。
+apollo-core 单独更新。发布版本会读取[其最新发布](https://github.com/ForYouzi/apollo-core/releases/latest)的清单，检查有没有同一代的更新版本，由 Settings → Updates 使用 core 自己的更新程序（`apc update`）安装。由包管理器管理的 core 交给该包管理器更新。
 
 [发布说明](https://github.com/ForYouzi/apollo-app/releases)会写明 macOS 构建是临时（ad-hoc）签名、用 Developer ID 签名，还是另外经过公证。Windows 构建没有签名。
 不要假定下载的文件经过公证或证书签名。

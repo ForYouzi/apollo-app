@@ -1,12 +1,10 @@
-//! Updates. Apollo never replaces itself: Apollo's app server (`releases.herdr.dev/app`)
-//! ships Apollo, not Apollo, and its self-update (download, stage, swap on restart or
-//! quit) is gone. `APOLLO_APP_RELEASE` is never set. A release build (`APOLLO_RELEASE`
-//! set at build time) looks up the latest Apollo release on GitHub and says when a
-//! newer one is out; the person downloads it from the Releases page.
+//! Updates. Apollo never replaces itself: a release build (`APOLLO_RELEASE` set at build
+//! time) looks up the latest Apollo release on GitHub and says when a newer one is out;
+//! the person downloads it from the Releases page.
 //!
-//! The core (apollo-core) keeps updating: a release build checks `core/latest.json`
-//! a little after it opens and every hour; a build from source checks only when
-//! `APC_RELEASES_URL` points at a test server. A newer core of the same generation
+//! The core (apollo-core) is updated in place: a release build reads `manifest.json` of its
+//! latest release a little after it opens and every hour; a build from source only when
+//! `APC_RELEASES_URL` points at a test's folder. A newer core of the same generation
 //! is offered, unless a package manager owns it. Within a generation a newer core
 //! only adds. Auto and Notify both check without downloading the app; Off waits
 //! for a manual check. APOLLO_APP_NO_UPDATE also disables manual checks and core updates.
@@ -21,10 +19,6 @@ use crate::settings::UpdateMode;
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// After a failed check (offline, a damaged file).
 const RETRY: Duration = Duration::from_secs(30 * 60);
-
-fn releases() -> String {
-    std::env::var("APC_RELEASES_URL").unwrap_or_else(|_| "https://releases.herdr.dev".into())
-}
 
 /// GitHub's API, or a test server (`APOLLO_GITHUB_API`).
 fn github() -> String {
@@ -184,7 +178,7 @@ pub fn start() {
         let mut deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let manual = UPDATER.wait_for_check(deadline);
-            let succeeded = UPDATER.check_pass(&products, &github(), &releases(), &CORE, manual);
+            let succeeded = UPDATER.check_pass(&products, &github(), &crate::core_bin::release_file("manifest.json"), &CORE, manual);
             deadline = Instant::now() + if succeeded { EVERY } else { RETRY };
         }
     });
@@ -204,13 +198,13 @@ impl Updater {
                 "latest": version,
                 "available": version,
                 "url": state.latest.as_ref().map_or(crate::brand::RELEASES_PAGE, |r| r.url.as_str()),
-                // Compatibility with Apollo mods: Apollo never stages an app update.
+                // Older mods read these: Apollo never stages an app update.
                 "ready": null,
                 "updates": false,
                 "downloading": false,
                 "error": null,
             },
-            // Compatibility with Apollo mods: what changed is on the Releases page.
+            // Older mods read it: what changed is on the Releases page.
             "notes": [],
             "core": core(),
             "mode": state.mode,
@@ -262,7 +256,7 @@ impl Updater {
     }
 
     /// Recheck the mode between requests in case the user turned checks off mid-pass.
-    fn check_pass(&self, products: &[Product], github: &str, releases: &str, core: &Mutex<CoreInfo>, manual: bool) -> bool {
+    fn check_pass(&self, products: &[Product], github: &str, manifest: &str, core: &Mutex<CoreInfo>, manual: bool) -> bool {
         let allowed = || manual || self.state().mode != UpdateMode::Off;
         let mut succeeded = true;
         if products.contains(&Product::App) && allowed() {
@@ -275,7 +269,7 @@ impl Updater {
             }
         }
         if products.contains(&Product::Core) && allowed()
-            && let Err(e) = check_core(releases, core)
+            && let Err(e) = check_core(manifest, core)
         {
             tracing::warn!("core update check: {e}");
             succeeded = false;
@@ -322,10 +316,10 @@ fn parse_latest(json: &serde_json::Value) -> Option<AppRelease> {
 }
 
 /// Looks for a newer core of this app's generation.
-fn check_core(releases: &str, core: &Mutex<CoreInfo>) -> Result<(), String> {
+fn check_core(manifest: &str, core: &Mutex<CoreInfo>) -> Result<(), String> {
     let have = core.lock().unwrap_or_else(std::sync::PoisonError::into_inner).version.clone();
     let Some(have) = have else { return Ok(()) };
-    let latest = latest_core_from(releases)?;
+    let latest = latest_core_from(manifest)?;
     let same = latest.generation == Some(crate::apc::GENERATION);
     core.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ready = (same && newer(&latest.version, &have)).then_some(latest.version);
     Ok(())
@@ -337,9 +331,9 @@ struct CoreRelease {
     generation: Option<u64>,
 }
 
-fn latest_core_from(releases: &str) -> Result<CoreRelease, String> {
-    let text = curl_text(&format!("{releases}/core/latest.json"))?;
-    serde_json::from_str(&text).map_err(|e| format!("core/latest.json: {e}"))
+fn latest_core_from(manifest: &str) -> Result<CoreRelease, String> {
+    let text = curl_text(manifest)?;
+    serde_json::from_str(&text).map_err(|e| format!("{manifest}: {e}"))
 }
 
 /// `apc update` (terminals keep running; the app reconnects when the core restarts).
@@ -361,7 +355,7 @@ pub fn update_core() {
         c.updating = false;
         match result {
             Ok(now) => {
-                c.version = Some(now.trim_start_matches("apollo-core ").to_owned());
+                c.version = Some(now);
                 c.ready = None;
             }
             Err(e) => {
@@ -633,14 +627,13 @@ mod tests {
     }
 
     /// "Check now" end to end, against local servers: it wakes the checker, whose pass
-    /// asks GitHub for the latest release and the release server for `core/latest.json`,
-    /// and nothing under `app/` (Apollo's app downloads).
+    /// asks GitHub for the latest release and the core's for its manifest.
     #[test]
     fn check_now_looks_up_github_and_the_core_only() {
         let endpoint = format!("/repos/{}/releases/latest", crate::brand::GITHUB_REPO);
         let release = serde_json::json!({"tag_name": "v99.0.0", "draft": false, "prerelease": false, "html_url": format!("{}/tag/v99.0.0", crate::brand::RELEASES_PAGE)}).to_string();
         let core_body = format!(r#"{{"version":"99.0.0","generation":{}}}"#, crate::apc::GENERATION);
-        let (url, seen, stop) = serve(vec![(Box::leak(endpoint.clone().into_boxed_str()), release), ("/core/latest.json", core_body)]);
+        let (url, seen, stop) = serve(vec![(Box::leak(endpoint.clone().into_boxed_str()), release), ("/manifest.json", core_body)]);
 
         let products = plan(true, true, true);
         let core = Mutex::new(CoreInfo { version: Some("0.0.1".into()), ..Default::default() });
@@ -653,7 +646,7 @@ mod tests {
             let manual = worker.wait_for_check(Instant::now() + Duration::from_secs(20));
             assert!(manual);
             let woke = woke.elapsed();
-            (woke, worker.check_pass(&products, &url, &url, &core, manual), core.into_inner().unwrap().ready)
+            (woke, worker.check_pass(&products, &url, &format!("{url}/manifest.json"), &core, manual), core.into_inner().unwrap().ready)
         });
         updater.check_now().unwrap();
         let (woke, succeeded, ready) = checker.join().unwrap();
@@ -661,8 +654,7 @@ mod tests {
 
         assert!(woke < Duration::from_secs(10), "Check now did not wake the checker ({woke:?})");
         let seen = seen.lock().unwrap().clone();
-        assert_eq!(seen, [endpoint.as_str(), "/core/latest.json"]);
-        assert!(!seen.iter().any(|p| p.starts_with("/app/")));
+        assert_eq!(seen, [endpoint.as_str(), "/manifest.json"]);
         assert!(succeeded);
         assert_eq!(ready.as_deref(), Some("99.0.0"));
         assert_eq!(updater.state().latest.as_ref().map(|r| r.version.as_str()), Some("99.0.0"));
@@ -677,33 +669,58 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn managed_cores_report_new_releases_without_running_updates() {
-        const CHILD: &str = "APOLLO_TEST_MANAGED_CORE_UPDATE";
-        if std::env::var_os(CHILD).is_none() {
-            let root = std::env::temp_dir().join(format!("apollo-managed-release-{}", std::process::id()));
-            std::fs::create_dir_all(root.join("core")).unwrap();
-            std::fs::write(root.join("core/latest.json"), r#"{"version":"0.1.20","generation":1}"#).unwrap();
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "update::tests::managed_cores_report_new_releases_without_running_updates", "--nocapture"])
-                .env(CHILD, "1")
-                .env("APC_RELEASES_URL", format!("file://{}", root.display()))
-                .output().unwrap();
+    fn a_newer_core_of_this_generation_is_offered_unless_it_is_managed_and_a_failure_is_told() {
+        let root = std::env::temp_dir().join(format!("apollo-core-release-{}", std::process::id()));
+        let url = std::ffi::OsString::from(format!("file://{}", root.display()));
+        if std::env::var_os("APOLLO_TEST_ALONE").is_none() { std::fs::create_dir_all(root.join("core")).unwrap(); }
+        if !crate::core_bin::tests::alone("update::tests::a_newer_core_of_this_generation_is_offered_unless_it_is_managed_and_a_failure_is_told", &[("APC_RELEASES_URL", &url), ("HOME", root.as_os_str())]) {
             std::fs::remove_dir_all(root).unwrap();
-            assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
             return;
+        }
+        let manifest = crate::core_bin::release_file("manifest.json");
+        let file = crate::mods::home().join("core/latest.json");
+        set_core(Some("0.1.1".into()), None);
+        assert!(check_core(&manifest, &CORE).is_err(), "no list there");
+        for (version, generation, offered) in [("0.1.2", 1, true), ("0.1.1", 1, false), ("0.1.0", 1, false), ("0.2.0", 2, false), ("0.1.2", 1, true)] {
+            std::fs::write(&file, format!(r#"{{"version":"{version}","generation":{generation},"notes":"v{version}","targets":{{}}}}"#)).unwrap();
+            check_core(&manifest, &CORE).unwrap();
+            assert_eq!(core().ready.as_deref(), offered.then_some(version), "{version}, generation {generation}");
         }
         crate::core_bin::use_core(PathBuf::from("/nonexistent/apollo-core"));
         for manager in ["nix", "homebrew", "mise", "system package manager"] {
             CORE.lock().unwrap().error = Some("an earlier update failed".into());
-            set_core(Some("0.1.18".into()), Some(manager.into()));
-            check_core(&releases(), &CORE).unwrap();
-            assert_eq!(core().ready.as_deref(), Some("0.1.20"));
+            set_core(Some("0.1.1".into()), Some(manager.into()));
             update_core();
             let state = core();
-            assert_eq!(state.managed.as_deref(), Some(manager));
-            assert!(!state.updating);
-            assert!(state.error.is_none());
-            assert_eq!(state.ready.as_deref(), Some("0.1.20"));
+            assert_eq!((state.managed.as_deref(), state.ready.as_deref()), (Some(manager), Some("0.1.2")), "said, not done");
+            assert!(!state.updating && state.error.is_none());
+        }
+        set_core(Some("0.1.1".into()), None);
+        crate::core_bin::use_core(crate::core_bin::tests::fixtures().join("apollo-core"));
+        let update = || {
+            update_core();
+            while core().updating { std::thread::sleep(Duration::from_millis(10)); }
+            core()
+        };
+        // SAFETY: this process runs this test only, and no update runs now.
+        unsafe { std::env::set_var("FAILS", "1") };
+        let state = update();
+        assert_eq!((state.version.as_deref(), state.ready.as_deref(), state.error.as_deref()), (Some("0.1.1"), Some("0.1.2"), Some("the download is damaged (try again)")));
+        unsafe { std::env::remove_var("FAILS") };
+        let state = update();
+        assert_eq!((state.version.as_deref(), state.ready, state.error), (Some("0.1.2"), None, None));
+    }
+
+    /// Everything the app fetches or opens is its own project's, not the one it was forked from.
+    #[test]
+    fn nothing_asks_the_servers_of_the_app_it_was_forked_from() {
+        let host = concat!("her", "dr.dev");
+        let mut folders = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"), PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("defaults")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()) {
+                if entry.is_dir() { folders.push(entry); continue; }
+                assert!(!String::from_utf8_lossy(&std::fs::read(&entry).unwrap()).contains(host), "{}", entry.display());
+            }
         }
     }
 
