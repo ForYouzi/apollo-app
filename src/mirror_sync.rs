@@ -96,6 +96,7 @@ impl Slot {
 }
 
 pub struct Work {
+    /// By its id: another one can have its name by the time that core is asked.
     pub machine: String,
     /// With the version it was made from.
     pub write: Option<(Layout, u64)>,
@@ -163,7 +164,7 @@ fn set(core: &Core, machine: &str, layout: &Layout, version: u64, timeout: Durat
     answer["version"].as_u64().ok_or_else(|| anyhow::anyhow!("Layout write returned no version"))
 }
 
-/// Gives a machine's terminals their labels, as its layout says.
+/// Gives a machine's terminals their labels, as its layout says. `machine` is its id.
 pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) {
     for (terminal, labels) in labels {
         let address = crate::mirror::qualify(&terminal, on(machine));
@@ -199,7 +200,7 @@ fn waiting<'a>(layout: &Layout, records: impl Iterator<Item = (&'a str, &'a Valu
     let known: HashSet<_> = layout.terminals().into_iter().collect();
     // Core itself starts one whose folder is gone, once that is back.
     let waits = |record: &Value| record["waiting"] == true && record["reason"] != "parked" && !record["missing_folder"].is_string();
-    records.filter(|(address, record)| waits(record) && known.contains(local(address))).map(|(address, _)| address.to_owned()).collect()
+    records.filter(|(address, record)| waits(record) && known.contains(local(address))).map(|(address, _)| local(address).to_owned()).collect()
 }
 
 fn local(address: &str) -> &str { crate::mirror::local(address, address.split_once('/').map(|(m, _)| m)) }
@@ -207,29 +208,33 @@ fn local(address: &str) -> &str { crate::mirror::local(address, address.split_on
 /// Whether the layout and the terminals that run fit together, by what the window knows. `tried` can't
 /// be started again.
 pub fn fits(layout: &Layout, core: &Core, machine: &str, live: &HashMap<String, Value>, tried: &HashSet<String>) -> bool {
-    let here = || live.iter().filter(|(address, _)| address.split_once('/').map_or("", |(m, _)| m) == machine).map(|(a, r)| (a.as_str(), r));
-    waiting(layout, here()).iter().all(|address| tried.contains(address))
+    let here = || live.iter().filter(|(address, _)| of(address) == machine).map(|(a, r)| (a.as_str(), r));
+    waiting(layout, here()).iter().all(|terminal| tried.contains(terminal))
         && apollo_layout::fits(layout, &seen(layout, core, here().map(|(a, r)| living(a, r)).collect()))
 }
 
+/// The machine that an address is on.
+fn of(address: &str) -> &str { address.split_once('/').map_or("", |(machine, _)| machine) }
+
 /// The programs with a place that would still end with their starter, or not come back: whoever gave
 /// them the place died before it kept them.
-fn loose(layout: &Layout, machine: &str, live: &HashMap<String, Value>) -> Vec<String> {
+fn loose<'a>(layout: &Layout, machine: &str, live: &'a HashMap<String, Value>) -> Vec<(&'a str, &'a Value)> {
     let placed = layout.terminals();
-    live.iter().filter(|(address, record)| address.split_once('/').map_or("", |(m, _)| m) == machine && placed.contains(local(address))
+    live.iter().filter(|(address, record)| of(address) == machine && placed.contains(local(address))
         && (record["keep"] == false || record["die_with_parent"] == true) && !apc::of_apollo_tui(address, live))
-        .map(|(address, _)| address.clone()).collect()
+        .map(|(address, record)| (local(address), record)).collect()
 }
 
 /// Whether the programs of the layout have what goes with their places: their labels, and that they go on.
 pub fn kept(layout: &Layout, machine: &str, live: &HashMap<String, Value>) -> bool {
-    let here: Vec<_> = live.iter().filter(|(address, _)| address.split_once('/').map_or("", |(m, _)| m) == machine).map(|(a, r)| living(a, r)).collect();
+    let here: Vec<_> = live.iter().filter(|(address, _)| of(address) == machine).map(|(a, r)| living(a, r)).collect();
     missing_labels(layout, &here).is_empty() && loose(layout, machine, live).is_empty()
 }
 
 /// Brings a machine's layout and its terminals together again, from what the core has now. Every
 /// window and Apollo TUI do that when a core comes back: the first one writes, the others read that
-/// and find nothing to do. Programs that wait start again. Those that did not.
+/// and find nothing to do. Programs that wait start again. Those that did not. `machine` is its id: its
+/// name can pass on to another one meanwhile.
 pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
     let timeout = Duration::from_secs(10);
     for _ in 0..3 {
@@ -237,9 +242,10 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         // After the layout, so that nothing that started in between looks gone.
         let list = core.call("terminal.list", json!({"on":on(machine)}))?;
         // Without a list, nothing says that a program is gone.
-        // Core lists those of its machines, too, when it is asked for its own: box/t1 is not t1.
-        let here = |address: &str| address.split_once('/').map_or("", |(m, _)| m) == machine;
-        let listed: Vec<_> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?, t))).filter(|(address, _)| here(address)).collect();
+        // Core lists those of its machines, too, when it is asked for its own: box/t1 is not t1. The
+        // addresses have its name, whatever it is now.
+        let here = |address: &str| of(address).is_empty() == machine.is_empty();
+        let listed: HashMap<String, Value> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?.to_owned(), t.clone()))).filter(|(address, _)| here(address)).collect();
         let live: Vec<_> = listed.iter().map(|(address, t)| living(address, t)).collect();
         let done = apollo_layout::repair(&layout, &seen(&layout, core, live.clone()));
         if done.layout != layout {
@@ -253,12 +259,13 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         labels.extend(missing_labels(&done.layout, &live));
         label(core, machine, labels);
         // Also one that a script started for a space: when the agent that started it ends, it goes on.
-        let records: HashMap<_, _> = listed.iter().map(|(address, record)| ((*address).to_owned(), (*record).clone())).collect();
-        for address in loose(&done.layout, machine, &records) { keep(core, &address, records[&address]["die_with_parent"] == true); }
+        let name = listed.keys().next().map_or("", |address| of(address));
+        let at = |terminal: &str| crate::mirror::qualify(terminal, on(machine));
+        for (terminal, record) in loose(&done.layout, name, &listed) { keep(core, &at(terminal), record["die_with_parent"] == true); }
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
-        let folder = |address: &str| listed.iter().find(|(a, _)| *a == address).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
-        return Ok(waiting(&done.layout, listed.iter().copied()).into_iter().filter(|address| !starts_again(core, address, folder(address))).collect());
+        let folder = |terminal: &str| listed.iter().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
+        return Ok(waiting(&done.layout, listed.iter().map(|(a, t)| (a.as_str(), t))).into_iter().filter(|terminal| !starts_again(core, &at(terminal), folder(terminal))).collect());
     }
     Ok(Vec::new())
 }

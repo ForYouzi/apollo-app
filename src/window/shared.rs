@@ -30,6 +30,17 @@ impl AppWindow {
         }
     }
 
+    /// A machine in calls that wait: its id, which core takes for its name. Another one can get the name
+    /// meanwhile.
+    pub(super) fn sure(&self, machine: &str) -> String {
+        self.machine_names.iter().find(|(_, name)| *name == machine).map_or(machine, |(id, _)| id).to_owned()
+    }
+
+    /// The name that a machine has now. None: it is gone.
+    pub(super) fn named(&self, sure: &str) -> Option<String> {
+        self.machine_names.get(sure).cloned().or_else(|| self.documents.contains_key(sure).then(|| sure.to_owned()))
+    }
+
     pub(super) fn share(&mut self, machine: Option<&str>, intent: Intent) -> Result<Made, String> {
         self.share_and_tell(machine, intent, None)
     }
@@ -172,22 +183,23 @@ impl AppWindow {
         if follows == Default::default() { return; }
         let on = (!machine.is_empty()).then_some(machine);
         self.closing_terminals.extend(follows.ends.iter().map(|t| (qualify(t, on), false)));
-        let (core, machine) = (self.core.clone(), machine.to_owned());
+        let (there, machine, sure) = (self.core.clone(), machine.to_owned(), self.sure(machine));
         cx.spawn(async move |this, cx| {
-            let (named, ends) = (follows.ends.clone(), follows.ends);
-            let (at, there) = (machine.clone(), core.clone());
+            let (named, ends, at) = (follows.ends.clone(), follows.ends, sure.clone());
             // Off the UI thread: a kill waits for the program to go, and for slow machines.
             let gone = cx.background_executor().spawn(async move {
                 mirror_sync::label(&there, &at, follows.labels);
                 mirror_sync::end(&there, &at, ends)
             }).await;
             let _ = this.update(cx, |this, _| {
+                let was = (!machine.is_empty()).then_some(machine.as_str());
+                for terminal in &named { this.closing_terminals.remove(&qualify(terminal, was)); }
+                let Some(machine) = this.named(&sure) else { return };
                 let on = (!machine.is_empty()).then_some(machine.as_str());
                 for terminal in named {
                     let address = qualify(&terminal, on);
                     // The live snapshot may still predate the kill's reply.
                     if gone.contains(&terminal) && this.live.contains_key(&address) { this.closing_terminals.insert(address, true); }
-                    else { this.closing_terminals.remove(&address); }
                 }
                 if !gone.is_empty() { this.shared_too(on, Intent::Gone { terminals: gone }); }
             });
@@ -206,13 +218,15 @@ impl AppWindow {
             let layout = slot.shared.layout();
             if mirror_sync::fits(layout, &core, machine, &self.live, &slot.tried) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
             slot.mending = true;
-            let (core, machine) = (core.clone(), machine.clone());
+            // As `sure`, which can't be asked here.
+            let machine = self.machine_names.iter().find(|(_, name)| *name == machine).map_or(machine, |(id, _)| id).clone();
+            let core = core.clone();
             cx.spawn(async move |this, cx| {
                 let at = machine.clone();
                 let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at) }).await;
                 if let Err(e) = &done { logs::error!("cannot bring the layout of {} and its terminals together: {}", logs::machine(&machine), logs::why(e.as_ref())); }
                 let _ = this.update(cx, |this, _| {
-                    let Some(slot) = this.documents.get_mut(&machine) else { return };
+                    let Some(slot) = this.named(&machine).and_then(|name| this.documents.get_mut(&name)) else { return };
                     (slot.mending, slot.mended, slot.dirty) = (false, Some(Instant::now()), true);
                     slot.tried.extend(done.into_iter().flatten());
                 });

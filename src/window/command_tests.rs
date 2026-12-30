@@ -439,3 +439,49 @@ fn lost_answers(cx: &mut gpui::TestAppContext) {
         assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Toast), "nobody else tells the person");
     });
 }
+
+#[test]
+fn a_start_finds_its_machine_by_another_name_and_gives_up_when_it_is_gone() {
+    in_own_process("start_on_a_renamed_machine");
+}
+
+#[gpui::test]
+fn start_on_a_renamed_machine(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("start_on_a_renamed_machine") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let list = |cx: &mut gpui::VisualTestContext, all: &[(&str, &str)]| view.update_in(cx, |this, window, cx| {
+        this.documents_updated(Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})), Vec::new(), window, cx);
+        for (_, name) in all { this.documents.get_mut(*name).unwrap().available = true; }
+        this.sync(window, cx);
+    });
+    let split = |cx: &mut gpui::VisualTestContext, pane: &str| {
+        let (reply, result) = std::sync::mpsc::channel();
+        view.update_in(cx, |this, window, cx| this.handle(super::Request::Control { cmd: json!({"do":"pane.split","args":{"pane":pane,"direction":"right"}}), reply }, window, cx));
+        result
+    };
+    // The machines that core was asked to do something on.
+    let asked = |method: &str| requests.try_iter().filter(|(m, _)| m == method).map(|(_, p)| p["on"].as_str().or(p["terminal"].as_str()).unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    list(cx, &[("m1", "box")]);
+    cx.run_until_parked();
+    asked("");
+    let answer = split(cx, "box/w1:p1");
+    // It is called den now, and another machine box.
+    list(cx, &[("m1", "den"), ("m2", "box")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.run"), ["m1"]);
+    let started = answer.try_recv().unwrap();
+    assert_eq!((&started["terminal"], started["pane"].as_str().map(|p| p.starts_with("den/w1:"))), (&json!("den/t20"), Some(true)), "{started}");
+    // What is closed there ends there, whatever is called so by then.
+    view.update_in(cx, |this, window, cx| { this.run_as("pane.close", json!({"pane":"den/w1:p1"}), false, window, cx); });
+    list(cx, &[("m1", "hut"), ("m2", "den")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.kill"), ["m1/t1"]);
+    // Gone before the start.
+    let answer = split(cx, &format!("hut/{}", started["pane"].as_str().unwrap().trim_start_matches("den/")));
+    list(cx, &[("m2", "hut")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.run"), [""; 0]);
+    assert!(answer.try_recv().unwrap()["error"].is_string());
+    view.update_in(cx, |this, _, _| assert!(!this.model.all_addresses().iter().any(|a| a.starts_with("hut/"))));
+}

@@ -2553,7 +2553,7 @@ impl AppWindow {
         if self.draining || !self.documents_watching && !cfg!(test) { return; }
         let generation = self.core_generation;
         for machine in self.documents.keys().cloned().collect::<Vec<_>>() {
-            let may_write = self.may_write(&machine, window, cx);
+            let (may_write, sure) = (self.may_write(&machine, window, cx), self.sure(&machine));
             let slot = self.documents.get_mut(&machine).unwrap();
             slot.dirty |= refresh;
             if !slot.ready() { continue; }
@@ -2565,7 +2565,7 @@ impl AppWindow {
             let request = slot.request;
             // What was written meanwhile by others is read after it.
             if write.is_none() { slot.dirty = false; } else { slot.wrote = Some(Instant::now()); }
-            let work = crate::mirror_sync::Work { machine, write };
+            let work = crate::mirror_sync::Work { machine: sure, write };
             let core = self.core.clone();
             // Quit can block the foreground before the continuation gets a turn.
             let job = cx.background_executor().spawn(async move {
@@ -2611,7 +2611,7 @@ impl AppWindow {
         }
         let machines = self.documents.keys().cloned().collect::<Vec<_>>();
         for machine in machines {
-            let timeout = Duration::from_secs(if machine.is_empty() { 10 } else { 2 });
+            let (timeout, sure) = (Duration::from_secs(if machine.is_empty() { 10 } else { 2 }), self.sure(&machine));
             let deadline = Instant::now() + timeout;
             loop {
                 let pending = self.documents.get_mut(&machine).and_then(|s| s.pending.take());
@@ -2630,9 +2630,9 @@ impl AppWindow {
                     logs::error!("the layout of {} is not saved: it could not be reached before the end", logs::machine(&machine));
                     break;
                 }
-                let work = crate::mirror_sync::Work { machine: machine.clone(), write: slot.shared.write() };
-                let result = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
-                self.documents_updated(None, vec![result], window, cx);
+                let work = crate::mirror_sync::Work { machine: sure.clone(), write: slot.shared.write() };
+                let (_, result) = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
+                self.documents_updated(None, vec![(machine.clone(), result)], window, cx);
             }
         }
         self.save_view();
@@ -3440,7 +3440,7 @@ impl AppWindow {
             Some(slot) if slot.available => Ok(()),
             Some(slot) => Err(slot.error.clone().unwrap_or_else(|| "This machine's layout is unavailable. Try again when it reconnects.".into())),
             None => Err(match machine {
-                Some(m) => format!("{app} has no machine called {m}. See apc machine ls; machines added with --hidden stay out of {app}.", app = crate::brand::NAME),
+                Some(m) => no_machine(m),
                 None => "This machine's layout is unavailable. Try again when it reconnects.".into(),
             }),
         }
@@ -3477,6 +3477,8 @@ impl AppWindow {
         // then, the program gets it. It starts once, after that.
         let op = self.model.fresh_id("op");
         let (told, written) = async_channel::bounded(1);
+        // Its machine can be gone, or called something else, whenever an answer comes.
+        let sure = launch.machine.as_deref().map(|machine| self.sure(machine));
         let begun = self.begin_launch(&launch, &op, told);
         self.flush_documents(false, window, cx);
         let job = cx.spawn(async move |this, cx| {
@@ -3485,15 +3487,19 @@ impl AppWindow {
                 let closed = || "the window closed during launch".to_owned();
                 written.recv().await.unwrap_or_else(|_| Err(closed())).map_err(|e| format!("cannot start a terminal: {e}"))?;
                 // What it is called now: somebody else may have taken the first name of its pane.
-                let (core, labels) = this.update(cx, |this, _| (this.core.clone(), this.launch_labels(launch.machine.as_deref(), &op))).map_err(|_| closed())?;
-                let launch = launch.clone();
+                let (core, labels) = this.update(cx, |this, _| Ok::<_, String>((this.core.clone(), this.launch_labels(this.launch_machine(&launch, sure.as_deref())?.as_deref(), &op)?))).map_err(|_| closed())??;
+                let launch = TerminalLaunch { machine: sure.clone(), ..launch.clone() };
                 cx.background_executor().spawn(async move { run_launch(&core, &launch, labels, display) }).await
             }.await;
-            (launch, op, result)
+            (launch, op, sure, result)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (launch, op, result) = job.await;
+            let (mut launch, op, sure, result) = job.await;
             let result = this.update_in(cx, |this, window, cx| {
+                let result = this.launch_machine(&launch, sure.as_deref()).map_err(NotStarted::from).and_then(|machine| {
+                    launch.machine = machine;
+                    result.map(|(address, cwd)| (crate::mirror::qualify(address.rsplit('/').next().unwrap_or_default(), launch.machine.as_deref()), cwd))
+                });
                 // One that may run all the same keeps its place: a repair gives it that, or finds nothing.
                 if result.as_ref().is_err_and(|e| !e.may_run) { this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() }); }
                 let result = result.map_err(|e| e.why).and_then(|(address, cwd)| {
@@ -3548,12 +3554,18 @@ impl AppWindow {
         self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms: model::now_ms() }, Some(told)).map(drop)
     }
 
+    /// What the machine of a launch (`sure`: its id) is called now.
+    fn launch_machine(&self, launch: &TerminalLaunch, sure: Option<&str>) -> Result<Option<String>, String> {
+        sure.map(|sure| self.named(sure).ok_or_else(|| no_machine(launch.machine.as_deref().unwrap_or_default()))).transpose()
+    }
+
     /// What a program that is about to start is called, as the layout says it now.
-    fn launch_labels(&self, machine: Option<&str>, op: &str) -> Value {
-        let mut labels = json!(apollo_layout::start_labels(self.documents[machine.unwrap_or("")].shared.layout(), op));
+    fn launch_labels(&self, machine: Option<&str>, op: &str) -> Result<Value, String> {
+        let slot = self.documents.get(machine.unwrap_or("")).ok_or_else(|| no_machine(machine.unwrap_or_default()))?;
+        let mut labels = json!(apollo_layout::start_labels(slot.shared.layout(), op));
         labels["apollo.seen"] = "0".into();
         labels["apollo.by"] = "app".into();
-        labels
+        Ok(labels)
     }
 
     fn commit_launch(&mut self, launch: TerminalLaunch, op: String, address: &str, cwd: String, same_view: bool) -> Result<Value, String> {
@@ -3933,10 +3945,13 @@ impl AppWindow {
         self.closing_terminals.extend(addresses.iter().cloned().map(|a| (a, false)));
         // Off the UI thread: a kill waits for the program to go, and for slow machines.
         let core = self.core.clone();
+        let addresses: Vec<_> = addresses.into_iter().map(|address| {
+            let at = address.split_once('/').map(|(machine, id)| format!("{}/{id}", self.sure(machine)));
+            (at.unwrap_or_else(|| address.clone()), address)
+        }).collect();
         cx.spawn(async move |this, cx| {
-            for address in addresses {
+            for (addr, address) in addresses {
                 let core = core.clone();
-                let addr = address.clone();
                 let result = cx.background_executor().spawn(async move {
                     core.call("terminal.kill", json!({ "terminal": addr }))
                 }).await;
@@ -6982,6 +6997,10 @@ fn reconnect_wait(distro: Option<&str>, failures: u32) -> (Duration, Option<Stri
 }
 
 /// Starts the program of a launch. Its address and its folder. It waits for the machine.
+fn no_machine(name: &str) -> String {
+    format!("{app} has no machine called {name}. See apc machine ls; machines added with --hidden stay out of {app}.", app = crate::brand::NAME)
+}
+
 /// Why a launch has no terminal, and whether its program may run all the same.
 struct NotStarted { why: String, may_run: bool }
 
