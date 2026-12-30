@@ -147,7 +147,7 @@ export default class Picker extends View {
       for (const ctx of w.tabs) {
         const mine = all.get(ctx.id) ?? [];
         const own = perTab.get(ctx.id) ?? [];
-        const name = label(ctx, own.find((p) => p.program?.agent) ?? own[0]);
+        const first = own.find((p) => p.program?.agent) ?? own[0], name = label(ctx, first);
         const who = mine.map((a) => a.program?.name ?? "agent").join(" · ");
         let found = [{ hint: "", agent: null }];
         if (words.length) {
@@ -168,29 +168,33 @@ export default class Picker extends View {
           // A pane's default name starts with its space's, which says nothing about its agent.
           const plain = new Set(own.map((p) => p.default_name)), tells = (s, word) => s?.toLowerCase().includes(word) && !(plain.has(s) && w.name.toLowerCase().includes(word));
           // The tab, and each agent there that it doesn't lead to; else what they say together.
-          const rows = [matches(words, text, [[null, names.get(null)]])];
+          const tab = matches(words, text, [[null, names.get(null)]]), rows = [tab && { ...tab, own: true }];
+          // The agent the tab's own row is called after is not listed again: that row goes to it.
+          const lead = own.find((p) => ctx.agent_name && p.agent_name === ctx.agent_name) ?? first;
           for (const [agent, its] of names) {
             const row = agent && matches(words, text, [[agent, its]]);
-            if (row && its.some((s) => words.some((word) => tells(s, word)))) rows.push({ hint: row.hint || called(terms.get(agent) ?? { address: agent }), agent });
+            if (!row || !its.some((s) => words.some((word) => tells(s, word)))) continue;
+            if (rows[0] && agent === (lead.agent_terminal || lead.terminal)) rows[0].agent = agent === lead.terminal ? agent : null; // A child shown there is there.
+            else rows.push({ hint: row.hint || called(terms.get(agent) ?? { address: agent }), agent });
           }
           found = rows.filter(Boolean);
           if (!found.length) found = [matches(words, text, names)].filter(Boolean);
           // Who each row is, for two of one name: its agent, or the one whose name says why the tab is there.
           for (const f of found) {
-            if (f.agent) { f.is = { address: f.agent, name: called(terms.get(f.agent) ?? { address: f.agent }) }; continue; }
+            if (f.agent && !f.own) { f.is = { address: f.agent, name: called(terms.get(f.agent) ?? { address: f.agent }) }; continue; }
             const p = own.find((p) => p.agent_name && (ctx.agent_name === p.agent_name || f.hint.includes(p.agent_name)));
             if (p) f.is = { address: p.agent_terminal ?? p.terminal, name: p.agent_name, tab: Boolean(ctx.agent_name) };
           }
         }
         let team = 0;
         for (const a of mine) team += descendants(a.address, false).length;
-        found.forEach(({ hint, agent, is }, i) => ctxs.push({ id: i ? `${ctx.id}-${agent}` : ctx.id, w, ctx, name, who, hint, agent, is, team }));
+        found.forEach(({ hint, agent, is, own }, i) => ctxs.push({ id: i ? `${ctx.id}-${agent}` : ctx.id, w, ctx, name, who, hint, agent, is, own, team }));
       }
       return { w, ctxs };
     });
     // Two of one name, or two rows that say the same: their addresses tell them apart, as in the palette.
     const rows = groups.flatMap((g) => g.ctxs).filter((c) => c.is), same = new Map();
-    const keys = (c) => [`name ${c.is.name}`, ...(c.agent ? [`row ${c.ctx.id} ${c.hint}`] : [])];
+    const keys = (c) => [`name ${c.is.name}`, ...(c.agent && !c.own ? [`row ${c.ctx.id} ${c.hint}`] : [])];
     for (const c of rows) for (const key of keys(c)) same.set(key, (same.get(key) ?? new Set()).add(c.is.address));
     for (const [c, twice] of rows.map((c) => [c, keys(c).some((key) => same.get(key).size > 1)])) {
       if (twice) c[c.is.tab ? "name" : "hint"] += ` (${c.is.address})`;
@@ -357,7 +361,7 @@ export default class Picker extends View {
         else if (k === "up") this.at = (this.at + pickable.length - 1) % pickable.length;
         else if (k === "d" && e.modifiers.control) {
           // Not from an agent's row: it would end the others in that tab, too.
-          if (sel?.kind === "ctx" && !sel.agent) {
+          if (sel?.kind === "ctx" && (sel.own || !sel.agent)) {
             this.close();
             run("tab.close", { id: sel.ctx.id });
           }

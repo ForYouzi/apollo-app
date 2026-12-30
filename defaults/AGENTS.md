@@ -948,6 +948,7 @@ The main ones:
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`. They go to
   sub-agents too: one without a pane opens over the tab. `pane.close` and `tab.close` without a target
   close only that view, and so does the person going to a tab, a space or a pane; the sub-agent runs on.
+  For a second after that view went because its terminal ended, they do nothing, so that the agent behind it stays.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
   (personal tree edits; on shipped layouts only click/look fields change),
