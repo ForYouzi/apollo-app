@@ -4151,7 +4151,7 @@ impl AppWindow {
                     let ends = p.tab(&id).map_or(0, |t| t.root.panes().len()) - self.agent_panes(&id).len();
                     if p.tabs.len() == 1 && ends > 0 && a.get("confirmed").and_then(Value::as_bool) != Some(true) {
                         if !person { return self.fail("the last tab takes its space with it, and what is no agent there ends: pass confirmed: true"); }
-                        let detail = format!("{} \u{2014} {ends} {} end, its agents keep running", self.model.space_name(p, &home()), if ends == 1 { "pane" } else { "panes" });
+                        let detail = format!("{} \u{2014} {ends} {}, its agents keep running", self.model.space_name(p, &home()), if ends == 1 { "pane ends" } else { "panes end" });
                         self.confirm("Close space?", &detail, "tab.close", json!({ "id": id, "keep_agents": true, "confirmed": true }), window, cx);
                         return;
                     }

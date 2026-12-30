@@ -43,7 +43,7 @@ fn close_and_keep(cx: &mut gpui::TestAppContext) {
     assert_eq!(ended(&told), ["t2"], "the shell ends, and no agent");
     // One write has all of it: nothing that dies in between ends an agent, or leaves the shell.
     let first = &told.iter().find(|(method, _)| method == "doc.set").unwrap().1["value"];
-    assert_eq!((&first["detached"][0]["terminal"], first["closing"].as_object().unwrap().keys().collect::<Vec<_>>()), (&json!("t1"), vec!["t2"]), "{first}");
+    assert_eq!((&first["detached"][0]["terminal"], first["closing"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>()), (&json!("t1"), vec!["t2"]), "{first}");
     assert!(told.iter().any(|(method, p)| method == "terminal.label" && p["terminal"] == "t1" && p["labels"]["apollo.detached"] == "1"));
     view.update_in(cx, |this, _, _| {
         assert_eq!((detached(this), this.model.active_tab().unwrap().id.as_str()), (vec![("t1", "s")], "u"));
@@ -68,7 +68,7 @@ fn close_and_keep(cx: &mut gpui::TestAppContext) {
         assert!(this.run_as("tab.close", args.clone(), false, window, cx)["error"].as_str().unwrap().contains("confirmed"));
         this.run("tab.close", args, window, cx);
         let asked = this.overlays.iter().find_map(|o| o.instance.as_ref().filter(|i| i.name == "confirm")).unwrap().props.clone();
-        assert!(asked["detail"].as_str().unwrap().ends_with("1 pane end, its agents keep running"), "{asked}");
+        assert!(asked["detail"].as_str().unwrap().ends_with("1 pane ends, its agents keep running"), "{asked}");
         assert_eq!(asked["command"]["name"], "tab.close");
         this.run("tab.close", asked["command"]["args"].clone(), window, cx);
         assert!(this.model.spaces.is_empty() && detached(this).len() == 2);

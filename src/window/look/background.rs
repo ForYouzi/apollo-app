@@ -33,11 +33,12 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
     let mut agents = [&after, &before].map(|s| s["agents"].as_array().unwrap().clone());
     for list in &mut agents { list.sort_by_key(Value::to_string); }
     assert_eq!(agents[0], agents[1]);
+    look.take("background");
     look.run("agent.focus", json!({ "terminal": agent }));
     look.wait();
     look.keys("h e l l o");
     until(&mut look, "it was typed into", |_| core.call("terminal.read", json!({ "terminal": agent })).unwrap()["text"].as_str().unwrap().contains("hello"));
-    look.take("background");
+    look.take("background-peek");
     look.run("overlay.close", json!({}));
 
     // Core starts anew, then dies with everything it runs: the agent is back in its conversation,
