@@ -50,6 +50,8 @@ export default class Peek extends View {
     const parent = k?.parent ? terminals().find((p) => p.address === k.parent) : null;
     const pane = panes().find((p) => p.terminal === terminal), home = Boolean(pane);
     const given = (k) => k?.agent_name || panes().find((p) => p.terminal === k?.address)?.name;
+    // What an agent says it is at work on, without its status glyph, as its card shows it.
+    const doing = (k) => k.program?.agent && k.title !== k.address ? (k.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim() : "";
     // A pane stays on its terminal's machine: without a space there, nothing can keep it.
     const machine = terminal?.includes("/") ? terminal.split("/")[0] : null, room = home || spaces().some((s) => (s.machine ?? null) === machine);
     // One that another agent started: "↳ tests · working · from claude".
@@ -71,7 +73,7 @@ export default class Peek extends View {
       .when(child, (el) => el.child(dot()))
       .when(Boolean(st), (el) => el.child(div().flex_none().text_color(t[st] ?? t.dim).child(WORDS[st] ?? st)))
       .when(child && Boolean(parent), (el) => el.child(dot()))
-      .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${given(parent) || parent.name || parent.address}`)))
+      .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${given(parent) || parent.name || doing(parent) || parent.program?.name || parent.address}`)))
       .child(div().flex_1())
       .when(room, (el) =>
         el.child(
