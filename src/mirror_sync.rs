@@ -219,7 +219,9 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         // After the layout, so that nothing that started in between looks gone.
         let list = core.call("terminal.list", json!({"on":on(machine)}))?;
         // Without a list, nothing says that a program is gone.
-        let listed: Vec<_> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?, t))).collect();
+        // Core lists those of its machines, too, when it is asked for its own: box/t1 is not t1.
+        let here = |address: &str| address.split_once('/').map_or("", |(m, _)| m) == machine;
+        let listed: Vec<_> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?, t))).filter(|(address, _)| here(address)).collect();
         let live: Vec<_> = listed.iter().map(|(address, t)| living(address, t)).collect();
         let done = apollo_layout::repair(&layout, &seen(&layout, core, live.clone()));
         if done.layout != layout {
@@ -397,7 +399,10 @@ mod tests {
             ]);
             let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let (hears, mut document, mut version, mut turn) = (asked.clone(), json!(layout), 3, 0);
-            let listed = records.clone();
+            // The list has those of another machine as well, with the same ids.
+            let other = |id: &str| if machine.is_empty() { format!("box/{id}") } else { id.to_owned() };
+            let mut listed = records.as_array().unwrap().clone();
+            for id in ["t1", "t2", "t4"] { listed.push(json!({ "address": other(id), "created_ms": 1, "cwd": "/code", "waiting": true, "labels": { "apollo.pane": "w1:p9" } })); }
             let mut core = apc::with_test_rpc(move |request| {
                 let (method, params) = (request["method"].as_str().unwrap(), &request["params"]);
                 Some(Ok(match method {

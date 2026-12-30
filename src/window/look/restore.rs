@@ -21,7 +21,8 @@ pub(super) fn shown(look: &mut Look) -> Value {
             let (this, home) = (&*this, &home);
             t.root.panes().into_iter().map(move |p| json!({
                 "space": this.model.space_name(s, home), "tab": Model::tab_name(s, t), "pane": p.title.clone().unwrap_or_else(|| this.model.default_pane_name(s, p, home)),
-                "agent": p.terminal().and_then(|a| this.agent_name(a)), "folder": p.terminal().and_then(|a| this.cwds.get(a)),
+                "agent": p.terminal().and_then(|a| this.agent_name(a)), // macOS says /private/var for /var, once the program was asked.
+                "folder": p.terminal().and_then(|a| this.cwds.get(a)).map(|cwd| std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.into())),
             }))
         }).collect();
         let pages: Vec<_> = this.chrome.walk().iter().map(|n| json!([n.id, n.hidden, n.active_child().map(|c| &c.id)])).collect();
