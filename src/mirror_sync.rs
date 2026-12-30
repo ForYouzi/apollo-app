@@ -104,8 +104,10 @@ pub struct Work {
 pub enum Outcome {
     Read(Layout, u64),
     Written(Layout, u64),
-    /// Somebody wrote since: this is there now.
+    /// Somebody wrote since, or the answer was lost: this is there now.
     Conflict(Layout, u64),
+    /// The core never takes this layout.
+    Refused(String),
     Undecodable(String),
     Blocked(String),
     Unavailable(String),
@@ -141,7 +143,8 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
     let result = match work.write {
         Some((layout, version)) => match set(core, &work.machine, &layout, version, timeout) {
             Ok(version) => Outcome::Written(layout, version),
-            Err(e) if apc::error_kind(&e) == Some("conflict") => match read(core, &work.machine, deadline.saturating_duration_since(std::time::Instant::now())) {
+            Err(e) if apc::error_kind(&e) == Some("invalid_params") => Outcome::Refused(format!("{e:#}")),
+            Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, deadline.saturating_duration_since(std::time::Instant::now())) {
                 Ok((d, v)) => Outcome::Conflict(d, v),
                 Err(e) => e,
             },
@@ -373,6 +376,23 @@ mod tests {
             let Outcome::Blocked(reason) = rpc_error(error) else { panic!("must not retry this error on a timer") };
             assert!(reason.contains("cannot use machine"));
             assert!(reason.contains("run apc machine login"));
+        }
+    }
+
+    #[test]
+    fn after_a_write_without_a_clear_answer_the_layout_is_read() {
+        for (kind, what) in [("unavailable", "there"), ("conflict", "there"), ("invalid_params", "never"), ("denied", "later")] {
+            let core = apc::with_test_rpc(move |request| Some(match request["method"].as_str().unwrap() {
+                "doc.set" => Err(json!({ "message": "no", "data": { "kind": kind } })),
+                _ => Ok(json!({ "version": 4, "value": layout() })),
+            }));
+            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)) }).1 {
+                Outcome::Conflict(there, 4) if there == layout() => "there",
+                Outcome::Refused(_) => "never",
+                Outcome::Unavailable(_) => "later",
+                _ => "else",
+            };
+            assert_eq!(told, what, "{kind}");
         }
     }
 

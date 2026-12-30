@@ -1,5 +1,5 @@
-/// The next layout that `with_spaces` is to write is refused: another window was faster.
-static CONFLICT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What `with_spaces` answers to the next layouts, instead of a yes. "lost": they are written all the same.
+static ANSWERS: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
 
 /// Two spaces here and one on `box`: `w1` has a tab with two panes and a tab with one. What core is
 /// asked goes to the receiver.
@@ -12,7 +12,14 @@ fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::App
     let core = crate::apc::with_test_rpc(move |request| {
         let (method, params) = (request["method"].as_str().unwrap().to_owned(), request["params"].clone());
         let _ = send.send((method.clone(), params.clone()));
-        if method == "doc.set" && CONFLICT.swap(false, std::sync::atomic::Ordering::SeqCst) { return Some(Err(json!({"message":"somebody else wrote it","data":{"kind":"conflict"}}))); }
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && let Some(answer) = ANSWERS.lock().unwrap().pop() {
+            if answer == "lost" {
+                let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
+                let (version, value) = documents.get_mut(&(String::new(), apollo_layout::DOCUMENT.to_owned())).unwrap();
+                (*version, *value) = (*version + 1, params["value"].clone());
+            }
+            return Some(Err(json!({"message":answer,"data":{"kind": if answer == "lost" { "unavailable" } else { answer }}})));
+        }
         Some(Ok(match method.as_str() {
             "terminal.run" => { started += 1; json!({"address":format!("t{started}")}) }
             "terminal.clear" => json!({"cleared": params["terminal"] != "t2"}),
@@ -383,7 +390,7 @@ fn close_meets_another(cx: &mut gpui::TestAppContext) {
     theirs = theirs.apply(&apollo_layout::Intent::Adopt { terminal: "theirs".into(), content: Box::new(apollo_layout::Pane::new("theirs".into())), to }).unwrap().layout;
     crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(key, (version + 1, json!(theirs)));
     requests.try_iter().count();
-    CONFLICT.store(true, std::sync::atomic::Ordering::SeqCst);
+    ANSWERS.lock().unwrap().push("conflict");
     run(cx, "tab.close", json!({"id":"w1:t2"}));
     run(cx, "tab.close", json!({"id":"w1:t1"}));
     let mut ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
@@ -392,5 +399,43 @@ fn close_meets_another(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, _, _| {
         assert_eq!(this.model.all_addresses(), ["t3", "theirs", "t4", "box/t1"]);
         assert!(!this.closing_terminals.contains_key("t3"));
+    });
+}
+
+#[test]
+fn a_lost_answer_does_nothing_twice_and_a_no_for_good_blocks_nothing() {
+    in_own_process("lost_answers");
+}
+
+#[gpui::test]
+fn lost_answers(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("lost_answers") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let run = |cx: &mut gpui::VisualTestContext, answer: &'static str, name: &str, args| {
+        // Each on its own: that a program is gone is written later.
+        view.update_in(cx, |this, window, cx| this.flush_documents(false, window, cx));
+        cx.run_until_parked();
+        ANSWERS.lock().unwrap().push(answer);
+        let said = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        assert!(said.get("error").is_none(), "{name}: {said}");
+        cx.run_until_parked();
+        assert!(ANSWERS.lock().unwrap().is_empty());
+        view.update_in(cx, |this, _, _| {
+            assert!(this.documents[""].available);
+            (this.model.all_addresses().join(" "), this.model.tabs().count())
+        })
+    };
+    let ended = || requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(run(cx, "lost", "pane.swap", json!({"pane":"w1:p1","target":"w1:p2"})), ("t2 t1 t3 t4 box/t1".into(), 4));
+    assert_eq!(run(cx, "lost", "tab.new", json!({"space":"w1","mod":"unused"})).1, 5);
+    assert_eq!(run(cx, "lost", "tab.close", json!({"id":"w1:t2"})), ("t2 t1 t4 box/t1".into(), 4));
+    assert_eq!(ended(), ["t3"]);
+    // Refused for good: the pane is there again, with its program.
+    assert_eq!(run(cx, "invalid_params", "pane.close", json!({"pane":"w1:p1"})).0, "t2 t1 t4 box/t1");
+    assert_eq!(ended(), [""; 0]);
+    view.update_in(cx, |this, _, _| {
+        assert!(!this.closing_terminals.contains_key("t1") && this.documents[""].shared.is_saved());
+        assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Toast), "nobody else tells the person");
     });
 }

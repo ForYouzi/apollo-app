@@ -24,8 +24,18 @@ pub struct Shared {
     /// Not written yet, oldest first.
     waiting: Vec<Act>,
     last: u64,
-    /// The last one in the write that is under way; none is.
-    sent: Option<u64>,
+    writes: bool,
+    /// What was sent and may be in the core: an answer can be lost.
+    sent: Vec<Sent>,
+    /// The core refused several together: each goes alone, until the one that it doesn't take is found.
+    alone: bool,
+}
+
+/// A layout with all up to this act, made from this version.
+struct Sent {
+    number: u64,
+    version: u64,
+    layout: Layout,
 }
 
 struct Act {
@@ -60,7 +70,7 @@ impl Shared {
         if !changed && told.is_none() { return Ok(done.made); }
         // A border that is dragged says where it is many times a second: the last one counts.
         if let (Intent::Arrange { tab, .. }, Some(Act { number, intent: Intent::Arrange { tab: before, .. }, .. })) = (&intent, self.waiting.last())
-            && tab == before && self.sent.is_none_or(|sent| sent < *number)
+            && tab == before && self.sent.iter().all(|sent| sent.number < *number)
         {
             self.waiting.pop();
         }
@@ -71,14 +81,18 @@ impl Shared {
 
     /// What to write now, if anything is new and no write is under way.
     pub fn write(&mut self) -> Option<(Layout, u64)> {
-        if self.sent.is_some() { return None; }
-        self.sent = Some(self.waiting.last()?.number);
-        Some((self.now.clone(), self.version))
+        if self.writes { return None; }
+        let act = if self.alone { self.waiting.first() } else { self.waiting.last() }?;
+        let layout = self.alone.then(|| self.saved.apply(&act.intent).ok()).flatten().map_or_else(|| self.now.clone(), |done| done.layout);
+        self.sent.push(Sent { number: act.number, version: self.version, layout: layout.clone() });
+        self.writes = true;
+        Some((layout, self.version))
     }
 
     /// The write under way is in the core.
     pub fn written(&mut self, layout: Layout, version: u64) -> Follows {
-        let sent = self.sent.take().unwrap_or_default();
+        self.writes = false;
+        let sent = std::mem::take(&mut self.sent).last().map_or(0, |sent| sent.number);
         let done = self.waiting.iter().take_while(|act| act.number <= sent).count();
         let mut follows = Follows { ends: Vec::new(), labels: label_changes(&self.saved, &layout) };
         for act in self.waiting.drain(..done) {
@@ -86,17 +100,42 @@ impl Shared {
             if let Some(told) = act.told { let _ = told.try_send(Ok(())); }
         }
         (self.saved, self.version) = (layout, version);
+        self.alone &= !self.waiting.is_empty();
         follows
     }
 
-    /// No answer, or a no: it is written again later.
-    pub fn not_written(&mut self) { self.sent = None; }
+    /// Whether what the core has now is what was sent: then it was written, whatever the answer was.
+    pub fn found(&mut self, layout: &Layout, version: u64) -> Option<Follows> {
+        let at = self.sent.iter().rposition(|sent| sent.layout == *layout)?;
+        self.sent.truncate(at + 1);
+        Some(self.written(layout.clone(), version))
+    }
+
+    /// No clear answer, or none was possible: what the core has says what became of it.
+    pub fn not_written(&mut self) { self.writes = false; }
+
+    /// The core never takes this write. The one change in it that is to blame is taken back, once it is
+    /// known: true if nobody waited to hear that.
+    pub fn refused(&mut self, why: &str) -> Option<bool> {
+        self.writes = false;
+        let sent = self.sent.pop()?;
+        if self.waiting.iter().take_while(|act| act.number <= sent.number).count() > 1 {
+            self.alone = true;
+            return None;
+        }
+        self.alone = false;
+        let told = self.waiting.remove(0).told;
+        self.read(self.saved.clone(), self.version);
+        Some(told.is_none_or(|told| told.try_send(Err(why.to_owned())).is_err()))
+    }
 
     /// Another layout is in the core. What was done here is done again on it, to the same programs
     /// wherever they are now. Whether it shows something else now.
     pub fn read(&mut self, layout: Layout, version: u64) -> bool {
         let before = std::mem::replace(&mut self.now, layout.clone());
-        (self.saved, self.version, self.sent) = (layout, version, None);
+        (self.saved, self.version, self.writes) = (layout, version, false);
+        // One that was made from this version can still arrive.
+        self.sent.retain(|sent| sent.version >= version);
         self.waiting.retain_mut(|act| match again(&act.intent, &act.about, &self.now).and_then(|intent| Ok((self.now.apply(&intent)?, intent))) {
             Ok((done, intent)) => {
                 self.now = done.layout;
@@ -609,6 +648,67 @@ mod tests {
         day.shared.act_and_tell(Intent::Rename { what: What::Pane(b), name: Some("logs".into()) }, Some(told)).unwrap();
         assert!(day.shared.read(Layout::default(), version + 2));
         assert!(matches!(hears.try_recv(), Ok(Err(_))) && day.shared.is_saved());
+    }
+
+    #[test]
+    fn a_write_without_an_answer_is_not_done_twice() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        let (layout, version) = day.shared.write().unwrap();
+        day.shared.written(layout, version + 1);
+        let order = |shared: &Shared| shared.layout().workspaces.iter().flat_map(|s| &s.tabs).map(|t| t.layout.panes().join(" ")).collect::<Vec<_>>();
+        let swap = Intent::Swap { one: a.clone(), other: b.clone() };
+        let tab = Intent::Show { content: Box::new(mod_pane("files", Value::Null)), to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None } };
+        for act in [swap.clone(), tab, Intent::Close { what: What::Pane(b.clone()), layout: None, by: me(), now_ms: 2 }] { day.shared.act(act).unwrap(); }
+        let (sent, version) = day.shared.write().unwrap();
+        day.shared.not_written();
+        let done = [a.clone(), "w1:p3".to_owned()];
+        assert_eq!(order(&day.shared), done);
+        // The next look says that it is there, as the core gives it back.
+        let back = |layout: &Layout| Layout::read(json!(layout)).unwrap();
+        assert_eq!(day.shared.found(&back(&sent), version + 1).unwrap().ends, ["t2"]);
+        assert_eq!((order(&day.shared), day.shared.is_saved(), day.shared.version), (done.to_vec(), true, version + 1));
+        // It was not there, so it is sent again, and then the first one comes late.
+        let c = day.beside(&a, Axis::Row);
+        let (layout, version) = day.shared.write().unwrap();
+        day.shared.written(layout.clone(), version + 1);
+        day.shared.act(Intent::Swap { one: a.clone(), other: c.clone() }).unwrap();
+        let (first, version) = day.shared.write().unwrap();
+        day.shared.not_written();
+        assert!(day.shared.found(&back(&layout), version).is_none());
+        day.shared.read(layout, version);
+        day.shared.act(Intent::Rename { what: What::Pane(c.clone()), name: Some("logs".into()) }).unwrap();
+        day.shared.write().unwrap();
+        assert!(day.shared.found(&back(&first), version + 1).is_some());
+        assert_eq!((order(&day.shared)[0].clone(), day.shared.is_saved()), (format!("{c} {a}"), false), "the name is still to be written");
+    }
+
+    #[test]
+    fn what_the_core_never_takes_is_taken_back_and_the_rest_goes_on() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let (layout, version) = day.shared.write().unwrap();
+        day.shared.written(layout, version + 1);
+        let name = |name: &str| Intent::Rename { what: What::Workspace("w1".into()), name: Some(name.into()) };
+        let (told, hears) = async_channel::bounded(1);
+        day.shared.act(name("shop")).unwrap();
+        day.shared.act_and_tell(Intent::Rename { what: What::Pane(a.clone()), name: Some("too long".into()) }, Some(told)).unwrap();
+        day.shared.act(Intent::Rename { what: What::Tab("w1:t1".into()), name: Some("tests".into()) }).unwrap();
+        // The core: a document with that name is too large for it.
+        let mut core = version + 1;
+        let mut write = |shared: &mut Shared| {
+            let (layout, _) = shared.write().unwrap();
+            if json!(layout).to_string().contains("too long") { return shared.refused("too large"); }
+            core += 1;
+            shared.written(layout, core);
+            None
+        };
+        assert_eq!([(); 4].map(|()| write(&mut day.shared)), [None, None, Some(false), None]);
+        assert_eq!(hears.try_recv(), Ok(Err("too large".into())));
+        let space = &day.shared.layout().workspaces[0];
+        assert_eq!((space.name.as_deref(), space.tabs[0].name.as_deref(), space.tabs[0].panes[&a].label.as_deref()), (Some("shop"), Some("tests"), None));
+        assert!(day.shared.is_saved() && !day.shared.alone);
     }
 
     /// Between two writes this window gives ids that another one gives, too: it may have written first.

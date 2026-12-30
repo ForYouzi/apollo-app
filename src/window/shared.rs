@@ -159,6 +159,14 @@ impl AppWindow {
         false
     }
 
+    /// What was closed here can be there all the same: it was taken back, or somebody else has something
+    /// in it, too.
+    pub(super) fn still_open(&mut self, machine: Option<&str>) {
+        let Some(slot) = self.documents.get(machine.unwrap_or("")) else { return };
+        let there = slot.shared.layout().terminals();
+        self.closing_terminals.retain(|address, _| on(address) != machine || !there.contains(local(address, machine)));
+    }
+
     /// The layout is written: its terminals get their labels, and those that were closed end.
     pub(super) fn follow_write(&mut self, machine: &str, follows: crate::shared::Follows, cx: &mut Context<Self>) {
         if follows == Default::default() { return; }

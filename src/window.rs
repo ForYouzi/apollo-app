@@ -2683,6 +2683,16 @@ impl AppWindow {
                     None
                 }
                 Outcome::Conflict(layout, version) => Some((layout, version)),
+                Outcome::Refused(why) => {
+                    if let Some(tell) = slot.shared.refused(&why) {
+                        slot.shared.show(&mut self.model, on);
+                        self.still_open(on);
+                        logs::error!("a change of the layout of {} cannot be saved", logs::machine(&machine));
+                        if tell { self.layout_notice("Layout not saved", &format!("{}: {why}", on.unwrap_or("This machine")), window, cx); }
+                        changed = true;
+                    }
+                    continue;
+                }
                 Outcome::Unknown => {
                     // What it was asked goes out again, under the name it has then.
                     slot.shared.not_written();
@@ -2714,10 +2724,8 @@ impl AppWindow {
             slot.blocked = false;
             if slot.connected { slot.error = None; slot.notified_error = None; }
             let Some((layout, version)) = show else { continue };
-            slot.shared.read(layout, version);
-            // One that was closed here is there all the same: somebody else has something in it, too.
-            let there = slot.shared.layout().terminals();
-            self.closing_terminals.retain(|a, _| shared::on(a) != on || !there.contains(crate::mirror::local(a, on)));
+            let follows = slot.shared.found(&layout, version);
+            if follows.is_none() { slot.shared.read(layout, version); }
             let first = !std::mem::replace(&mut slot.known, true);
             let front = self.model.active.clone();
             let gone = self.before_end.as_ref().map_or(0, |b| b.missing(&self.model));
@@ -2728,6 +2736,8 @@ impl AppWindow {
                 before.show(&mut self.model, on, &front);
                 if before.missing(&self.model) == 0 && before.is_whole() { self.before_end = None; }
             }
+            self.still_open(on);
+            if let Some(follows) = follows { self.follow_write(&machine, follows, cx); }
             changed = true;
         }
         if let Some(machines) = machines {
