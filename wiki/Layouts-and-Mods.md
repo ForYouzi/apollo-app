@@ -41,6 +41,7 @@ After `@` comes a tag, a branch or a commit. Without it you get the default bran
 - Your answer is about one commit. `update` shows what changed since then, and asks again.
 - `apollo-app check` loads the mod once before it counts. In this check it can't start programs, use the network or write files. Nothing else runs.
 - A mod you changed is never updated or removed. To take a new version, rename your folder and install the mod again.
+- Your own `jsconfig.json` in a mod stays when you update the mod. While it is there, the mod is not removed.
 - A tag or commit stays the one you named. To move to another one, install the mod again with it.
 
 Apollo refuses links, paths that leave the folder, files over 4 MB and mods over 16 MB. It leaves hidden files out.

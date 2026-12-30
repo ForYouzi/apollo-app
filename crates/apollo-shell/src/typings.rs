@@ -116,7 +116,7 @@ const TYPESCRIPT_CONFIG_FILE_NAME: &str = "tsconfig.json";
 /// It is only ever written into a directory that has no configuration at all,
 /// so `checkJs` turns checking on for an application that had none rather than
 /// changing the terms under an application that already chose.
-const EDITOR_CONFIG: &str = r#"{
+pub const EDITOR_CONFIG: &str = r#"{
   "// why": [
     "Written once by gpui-shell, then yours: an existing jsconfig.json or",
     "tsconfig.json is never replaced, and this file is not rewritten.",
