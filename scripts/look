@@ -18,7 +18,11 @@ before=4b254f7ab1e2af78b7290bf139c45a35fabf7015
 
 take() {
   local bin=$1 out=$2 kind failed=0 runs=()
+  # Pictures of an earlier run would be counted.
+  if [[ -d $out && -n $(ls -A "$out") ]]; then echo "$out is not empty" >&2; return 1; fi
   mkdir -p "$out"
+  # A fixed place: the names of these folders are in the pictures.
+  rm -rf /tmp/apollo-look
   bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
   out=$(cd "$out" && pwd)
   for kind in dark light small big; do
@@ -33,7 +37,6 @@ take() {
 # One kind of picture, in folders of its own: their names are in the pictures.
 draw() {
   local bin=$1 out=$2 kind=$3 root=/tmp/apollo-look/$3 core
-  rm -rf "$root"
   mkdir -p "$root/user/code" "$root/bin" "$root/home" "$root/tmp"
   echo '{"machines":[]}' >"$root/bin/machines.json"
   # No program of the person's answers here. `hc` and `apc` are the core's command, for mods.
@@ -101,7 +104,6 @@ ci() {
     mv "$old.tmp" "$old"
     git -C "$here" worktree remove --force "$work/src"
   fi
-  rm -rf "$work/old" "$work/new"
   take "$old" "$work/old"
   take "$new" "$work/new"
   compare "$new" "$work/old" "$work/new"
