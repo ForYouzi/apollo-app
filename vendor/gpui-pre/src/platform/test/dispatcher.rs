@@ -45,7 +45,7 @@ impl TestDispatcher {
         &self.scheduler
     }
 
-    /// HERDR: with `GPUI_TEST_THREADS` set, background tasks run on threads of their own, as in an
+    /// APOLLO: with `GPUI_TEST_THREADS` set, background tasks run on threads of their own, as in an
     /// app, for tests that measure how long something takes.
     pub(crate) fn background_scheduler(&self) -> Arc<dyn Scheduler> {
         if std::env::var_os("GPUI_TEST_THREADS").is_some() {
@@ -157,7 +157,7 @@ impl PlatformDispatcher for TestDispatcher {
     }
 }
 
-/// HERDR: a test scheduler whose background tasks don't wait for each other.
+/// APOLLO: a test scheduler whose background tasks don't wait for each other.
 struct OnThreads(Arc<TestScheduler>);
 
 impl Scheduler for OnThreads {

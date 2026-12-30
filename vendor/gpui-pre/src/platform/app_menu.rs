@@ -328,12 +328,23 @@ pub enum OsAction {
     Redo,
 }
 
+/// APOLLO: called when the person opens the menu bar.
+pub struct AppMenuOpened(pub std::rc::Rc<dyn Fn(&mut App)>);
+
+impl crate::Global for AppMenuOpened {}
+
 pub(crate) fn init_app_menus(platform: &dyn Platform, cx: &App) {
     platform.on_will_open_app_menu(Box::new({
         let cx = cx.to_async();
         move || {
             if let Some(app) = cx.app.upgrade() {
-                app.borrow_mut().update(|cx| cx.clear_pending_keystrokes());
+                app.borrow_mut().update(|cx| {
+                    cx.clear_pending_keystrokes();
+                    // APOLLO: what a command of the menu is about is what was there when it opened.
+                    if let Some(opened) = cx.try_global::<AppMenuOpened>().map(|g| g.0.clone()) {
+                        opened(cx);
+                    }
+                });
             }
         }
     }));
