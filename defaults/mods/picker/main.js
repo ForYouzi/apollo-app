@@ -57,6 +57,9 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
+// What an agent's card calls it.
+const called = (k) => k.agent_name || k.name || k.template || k.program?.name || k.address;
+
 function by(items, key) {
   const groups = new Map();
   for (const item of items) {
@@ -67,7 +70,7 @@ function by(items, key) {
   return groups;
 }
 
-// `names`: [name, the agent without a pane that has it].
+// `names`: [name, the agent that has it, when its tab isn't enough to get there].
 function matches(words, visible, names) {
   const text = visible.toLowerCase();
   const hints = new Set();
@@ -143,23 +146,37 @@ export default class Picker extends View {
         const own = perTab.get(ctx.id) ?? [];
         const name = label(ctx, own.find((p) => p.program?.agent) ?? own[0]);
         const who = mine.map((a) => a.program?.name ?? "agent").join(" · ");
-        let hint = "", agent = null;
+        let found = [{ hint: "", agent: null }];
         if (words.length) {
           const names = [[ctx.name]], add = (of, ...more) => names.push(...more.map((name) => [name, of]));
           for (const p of own) {
-            add(null, p.agent_name, p.title, p.name, p.program?.name, p.default_name); // A named pane hides its program.
+            // An agent beside the focused pane; the tab alone leads to the others.
+            const to = own.length > 1 && !p.focused && mine.some((a) => a.address === p.terminal) ? p.terminal : null;
             const term = terms.get(p.terminal);
+            // A named pane hides its program. A child shown there for now has its own name below.
+            add(to, p.agent_terminal && p.agent_terminal !== p.terminal ? null : p.agent_name, p.title, p.name, p.program?.name, p.default_name);
             if (!term) continue;
-            add(null, term.agent_name, term.title, term.name);
-            for (const child of descendants(term.address, true)) add(paneless.has(child.address) ? child.address : null, child.agent_name, child.title, child.name);
+            add(to, term.agent_name, term.title, term.name);
+            // One without a name goes by what its card says.
+            for (const child of descendants(term.address, true)) add(paneless.has(child.address) ? child.address : null, child.agent_name, child.title, child.name, called(child));
           }
-          const found = matches(words, [w.name, name, who].join(" "), names);
-          if (!found) continue;
-          ({ hint, agent } = found);
+          const text = [w.name, name, who].join(" "), of = (agent) => names.filter(([, a]) => (a ?? null) === agent);
+          // A pane's default name starts with its space's, which says nothing about its agent.
+          const plain = new Set(own.map((p) => p.default_name)), tells = (s, word) => s?.toLowerCase().includes(word) && !(plain.has(s) && w.name.toLowerCase().includes(word));
+          // The tab, and each agent there that it doesn't lead to; else what they say together.
+          const rows = [matches(words, text, of(null))];
+          for (const agent of new Set(names.map(([, a]) => a).filter(Boolean))) {
+            const its = of(agent), row = matches(words, text, its);
+            if (row && its.some(([s]) => words.some((word) => tells(s, word)))) rows.push({ hint: row.hint || called(terms.get(agent) ?? { address: agent }), agent });
+          }
+          found = rows.filter(Boolean);
+          if (!found.length) found = [matches(words, text, names)].filter(Boolean);
+          // Two of one name: their addresses tell them apart, as in the palette.
+          found = found.map((f) => f.agent && found.some((o) => o !== f && o.hint === f.hint) ? { ...f, hint: `${f.hint} (${f.agent})` } : f);
         }
         let team = 0;
         for (const a of mine) team += descendants(a.address, false).length;
-        ctxs.push({ w, ctx, name, who, hint, agent, team });
+        found.forEach(({ hint, agent }, i) => ctxs.push({ id: i ? `${ctx.id}-${agent}` : ctx.id, w, ctx, name, who, hint, agent: agent ?? null, team }));
       }
       return { w, ctxs };
     });
@@ -195,7 +212,7 @@ export default class Picker extends View {
     this.close();
     if (r.kind === "ctx") {
       run("tab.select", { id: r.ctx.id });
-      // Found by an agent that has no pane: on to that one.
+      // Found by an agent the tab alone doesn't show: on to that one.
       if (r.agent) run("agent.focus", { terminal: r.agent });
     }
     else if (r.kind === "new") run("tab.new");
@@ -290,7 +307,7 @@ export default class Picker extends View {
       }
       const here = r.w.active && r.ctx.active;
       return h_flex()
-        .id(`pk-${r.ctx.id}`)
+        .id(`pk-${r.id}`)
         .mx(4)
         .px(10)
 .h(32)
