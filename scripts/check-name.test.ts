@@ -45,7 +45,7 @@ test("anywhere else it is found, also in vendored code, lock files and beside wh
   }
   expect((await check(`src/${old}.rs`)).code).toBe(1);
   expect((await check(`defaults/${command}.js`)).code).toBe(1);
-});
+}, 60_000); // 26 repositories: more than the usual 5 seconds on a busy machine.
 
 test("a check that can't look is no pass", async () => {
   for (const broken of ["grep", "ls-files"]) expect([broken, (await check(undefined, "", broken)).code]).toEqual([broken, 1]);
