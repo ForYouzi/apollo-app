@@ -45,6 +45,6 @@ linux: settings-small: 63,477,134,30 | U2, N11: "Privacy" is gone
 # Keys have words there, not signs, so they reach further left.
 linux: menu-pane: 905,494,55,84 | U2: one entry more, "Rename agent"; the others move down
 linux: setup-install: 974,635,6,17 | U2: apollo-core and how to install it
-linux: palette: 1651,758,50,23 1655,822,50,23 1659,886,50,6 | the owner, #139: every action is in it, so "Tab" has more entries
+linux: palette: 1651,758,50,23 1655,822,50,23 1659,886,50,6 1703,769,1,2 | the owner, #139: every action is in it, so "Tab" has more entries
 linux: palette-big: 1583,751,166,37 1589,815,160,37 1591,879,159,13 | the owner, #139: every action is in it, so "Tab" has more entries
 linux: palette-rename: 1556,846,195,27 | the owner, #139: every action is in it, so other entries follow the four that fit best
