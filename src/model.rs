@@ -95,6 +95,8 @@ pub struct Model {
     /// Each pane's live folder, for its display name.
     pub pane_folders: BTreeMap<String, String>,
     pub agents: HashMap<String, Agent>,
+    /// Where the panes were whose programs ended by themselves a moment ago (mirror.rs).
+    pub ended: Vec<crate::mirror::Ended>,
     seq: u64,
     /// Where each terminal works now: its repo (worktrees included) and branch.
     pub folder_info: HashMap<String, FolderInfo>,

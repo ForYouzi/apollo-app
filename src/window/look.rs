@@ -7,6 +7,8 @@
 mod day;
 mod on_core;
 mod readme;
+#[cfg(unix)]
+mod restore;
 mod scenes;
 
 use super::*;

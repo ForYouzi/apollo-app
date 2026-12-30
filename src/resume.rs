@@ -556,7 +556,7 @@ fn procargs(bytes: &[u8]) -> Option<HashMap<String, String>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::apc::RpcError;
     use std::cell::{Cell, RefCell};
@@ -1133,26 +1133,26 @@ mod tests {
         }
     }
 
-    /// The core and what holds its terminals, killed at once, as when the computer fails.
-    fn crash(core: &Core) {
+    /// Of core, and of what holds its terminals.
+    pub(crate) fn pids(core: &Core) -> (u64, Vec<u64>) {
         let status = core.call("server.status", json!({})).unwrap();
-        let holders = status["holders"].as_array().unwrap().iter().map(|h| &h["pid"]);
-        let pids: Vec<String> = std::iter::once(&status["pid"]).chain(holders).map(|pid| pid.as_u64().unwrap().to_string()).collect();
+        let holders = status["holders"].as_array().unwrap().iter().map(|h| h["pid"].as_u64().unwrap()).collect();
+        (status["pid"].as_u64().unwrap(), holders)
+    }
+
+    /// The core and what holds its terminals, killed at once, as when the computer fails.
+    pub(crate) fn crash(core: &Core) {
         let (kill, before): (_, &[&str]) = if cfg!(windows) { ("taskkill", &["/F", "/PID"]) } else { ("kill", &["-s", "KILL"]) };
-        for pid in pids {
-            assert!(std::process::Command::new(kill).args(before).arg(pid).status().unwrap().success());
+        let (core, holders) = pids(core);
+        for pid in std::iter::once(core).chain(holders) {
+            assert!(std::process::Command::new(kill).args(before).arg(pid.to_string()).status().unwrap().success());
         }
     }
 
-    /// With a script in place of Claude Code. `scripts/on-core <test program>` runs it.
+    /// The folder with a script in place of Claude Code, whose next conversation is the one in `next`.
     #[cfg(unix)]
-    #[test]
-    fn a_conversation_comes_back_once_after_a_crash_on_a_real_core() {
+    pub(crate) fn claude_stand_in(home: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        if std::env::var_os("APOLLO_ON_CORE").is_none() { return }
-        assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
-        crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
-        let home = crate::mods::home();
         let bin = home.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         // It is called `claude`, keeps the files Claude Code keeps, and writes down its arguments.
@@ -1161,11 +1161,23 @@ mod tests {
 id=$(cat "$HOME/next"); [ "$1" = --resume ] && id=$2
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/p"
 echo '{"type":"user"}' >>"$HOME/.claude/projects/p/$id.jsonl"
-echo "{\"pid\":$$,\"sessionId\":\"$id\",\"cwd\":\"$HOME\",\"kind\":\"interactive\"}" >"$HOME/.claude/sessions/$$.json"
+echo "{\"pid\":$$,\"sessionId\":\"$id\",\"cwd\":\"$PWD\",\"kind\":\"interactive\"}" >"$HOME/.claude/sessions/$$.json"
 echo "$APC_TERMINAL_ID $*" >>"$HOME/started"
 while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
 "#).unwrap();
         std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        bin
+    }
+
+    /// With a script in place of Claude Code. `scripts/on-core <test program>` runs it.
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_comes_back_once_after_a_crash_on_a_real_core() {
+        if std::env::var_os("APOLLO_ON_CORE").is_none() { return }
+        assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+        crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+        let home = crate::mods::home();
+        let bin = claude_stand_in(&home);
         let started = || std::fs::read_to_string(home.join("started")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
 
         let core = Core::connect().unwrap();

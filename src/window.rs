@@ -652,6 +652,8 @@ pub struct AppWindow {
     /// The machines a person disconnected, as the core listed them last. They have no document.
     machines_off: std::collections::BTreeMap<String, Value>,
     initial_view: Option<crate::mirror::View>,
+    /// What was in front before programs ended a moment ago: a shutdown ends them, and then all is back.
+    before_end: Option<Box<crate::mirror::Before>>,
     pointer: Point<Pixels>,
     /// Where a press on a `window_drag` node started, until it moves the window.
     drag_from: Option<Point<Pixels>>,
@@ -793,6 +795,7 @@ impl AppWindow {
             machine_names: HashMap::new(),
             machines_off: Default::default(),
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
+            before_end: None,
             pointer: Point::default(),
             drag_from: None,
             titlebar_applied: None,
@@ -820,6 +823,7 @@ impl AppWindow {
             place_write: None,
             _visibility: None,
         };
+        w.before_end = w.initial_view.as_mut().and_then(|v| v.before.take());
         w._focus_lost = Some(cx.on_focus_lost(window, |this, window, cx| this.restore_focus(window, cx)));
         w._place = Some(cx.observe_window_bounds(window, |this, window, cx| {
             if let Some(t) = crate::place::changed(window, cx) {
@@ -1525,6 +1529,7 @@ impl AppWindow {
 
     fn save_view(&mut self) {
         let mut view = crate::mirror::View::capture(&self.model);
+        view.before = self.before_end.clone();
         if let Some(saved) = &self.initial_view {
             view.preserve_unloaded(saved, |machine| self.documents.get(machine.unwrap_or("")).is_some_and(|s| s.document.is_some()));
         }
@@ -2564,6 +2569,7 @@ impl AppWindow {
     fn rename_machine(&mut self, old: &str, new: &str) {
         crate::mirror::View::rename_machine(&mut self.model, old, new);
         self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, new));
+        self.before_end = self.before_end.as_ref().map(|before| Box::new(before.renamed(old, new)));
     }
 
     fn documents_updated(&mut self, machines: Option<Value>, results: Vec<(String, crate::mirror_sync::Outcome)>, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -2587,13 +2593,13 @@ impl AppWindow {
                     let replace = !slot.available || slot.version != v || slot.document.is_none();
                     let projection = slot.projection(&self.model, &machine);
                     let unsent = slot.document.as_ref().is_some_and(|old| old != &projection);
-                    let conflict = replace && unsent && projection != d;
+                    let conflict = replace && unsent && !projection.same_layout(&d);
                     (d, v, replace, conflict)
                 }
                 Outcome::Written(d, v) => (d, v, false, false),
                 Outcome::Conflict(d, v) => {
                     let projection = slot.projection(&self.model, &machine);
-                    let conflict = projection != d;
+                    let conflict = !projection.same_layout(&d);
                     (d, v, true, conflict)
                 }
                 Outcome::Unknown => {
@@ -2965,6 +2971,11 @@ impl AppWindow {
         if !missing.is_empty() && !self.checking_closed {
             self.check_closed(missing, window, cx);
         }
+        let mut changed = false;
+        while let Some(layout) = self.before_end.as_mut().and_then(|b| b.slot_back(&self.chrome, |a| self.live.contains_key(a))) {
+            *self.chrome_mut() = layout;
+            changed = true;
+        }
         let mut orphans = BTreeMap::<String, Vec<Adoption>>::new();
         for (addr, record) in &self.live {
             let machine = addr.split_once('/').map(|(m, _)| m);
@@ -2988,7 +2999,7 @@ impl AppWindow {
         for (machine, orphans) in orphans {
             self.start_adoptions(machine, orphans, window, cx);
         }
-        false
+        changed
     }
 
     fn start_adoptions(&mut self, machine: String, orphans: Vec<Adoption>, window: &mut Window, cx: &mut Context<Self>) {
@@ -3037,7 +3048,19 @@ impl AppWindow {
         }).detach();
     }
 
-    fn adopt(&mut self, verified: Vec<Adoption>) {
+    fn adopt(&mut self, mut verified: Vec<Adoption>) {
+        // One that ended a moment before the core did has its place back; the last that ended first.
+        let ended: Vec<_> = self.model.ended.iter().rev().map(|e| e.terminal.clone()).collect();
+        let front = self.model.active.clone();
+        let mut back = None;
+        for terminal in ended {
+            if let Some(i) = verified.iter().position(|(addr, ..)| *addr == terminal) && crate::mirror::put_back(&mut self.model, &terminal) {
+                verified.remove(i);
+                back = Some(terminal);
+            }
+        }
+        // A batch is of one machine.
+        if let (Some(terminal), Some(before)) = (back, &self.before_end) { before.show(&mut self.model, terminal.split_once('/').map(|(m, _)| m), &front); }
         adopt_layouts(&mut self.model, verified, |addr| {
             // Its live folder may not be read yet: the core's record has it.
             let rec = self.live.get(addr);
@@ -3161,16 +3184,41 @@ impl AppWindow {
             // The program ended on its own (or was killed): its pane goes now. A
             // stream that just broke (the core died) says neither.
             let closed = matches!(why.as_str(), "exited" | "killed" | "finished");
-            if closed && self.chrome.find(block).and_then(Node::terminal) == Some(t.address.as_str()) {
-                self.chrome_mut().remove_slot(block);
+            let address = t.address.clone();
+            if closed && self.chrome.find(block).and_then(Node::terminal) == Some(address.as_str()) {
+                self.slot_closed(block, address, why != "killed");
                 return self.sync(window, cx);
             }
-            if closed && self.model.address_of(block).as_deref() == Some(t.address.as_str()) {
-                self.model.remove_pane(block);
+            if closed && self.model.address_of(block).as_ref() == Some(&address) {
+                self.pane_closed(block, why != "killed");
                 return self.sync(window, cx);
             }
         }
         // Otherwise the next listing checks closure; core owns lost terminals.
+    }
+
+    /// The pane of a program that is gone. One that ended by itself can come back after a shutdown.
+    fn pane_closed(&mut self, pane: &str, itself: bool) {
+        if itself {
+            self.note_before_end();
+            let live = &self.live;
+            crate::mirror::note_ended(&mut self.model, pane, model::now_ms(), |a| live.contains_key(a));
+        }
+        self.model.remove_pane(pane);
+        if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.went(&self.model); }
+    }
+
+    /// The same for a terminal that the layout around the tabs holds itself.
+    fn slot_closed(&mut self, slot: &str, address: String, itself: bool) {
+        if itself { self.note_before_end(); }
+        let with = self.chrome.clone();
+        self.chrome_mut().remove_slot(slot);
+        if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.slot_went(address, with, self.chrome.clone()); }
+    }
+
+    /// The first of those that end together.
+    fn note_before_end(&mut self) {
+        if self.before_end.is_none() || !crate::mirror::just_ended(&self.model, model::now_ms()) { self.before_end = Some(crate::mirror::Before::new(&self.model)); }
     }
 
     fn notify_launch_failure(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3530,17 +3578,19 @@ impl AppWindow {
             if self.chrome.find(&pane).and_then(Node::terminal) == Some(addr.as_str()) {
                 // A failed lookup is not evidence the program exited.
                 if result.as_ref().is_ok_and(|v| v["state"] == "finished") {
-                    self.chrome_mut().remove_slot(&pane);
+                    let itself = result.as_ref().is_ok_and(|v| v["reason"] == "exited");
+                    self.slot_closed(&pane, addr, itself);
                     changed = true;
                 }
             } else if self.model.address_of(&pane).as_deref() == Some(&addr) {
+                let itself = result.as_ref().is_ok_and(|v| v["reason"] == "exited");
                 let closed = match result {
                     Ok(v) => matches!(v["reason"].as_str(), Some("exited" | "killed")),
                     Err(e) => crate::apc::error_kind(&e) == Some("not_found"),
                 };
                 if closed {
                     self.notify_launch_failure(&addr, window, cx);
-                    self.model.remove_pane(&pane);
+                    self.pane_closed(&pane, itself);
                     changed = true;
                 }
             }

@@ -3,7 +3,7 @@ use super::*;
 use crate::{apc::Stream, mirror_sync::{Outcome, Work, round}, vt::Vt};
 
 /// The window, and a second connection to its core; nothing without `APOLLO_ON_CORE`.
-fn start() -> Option<(Look, Arc<Core>)> {
+pub(super) fn start() -> Option<(Look, Arc<Core>)> {
     let out = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from)?;
     assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
     crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));

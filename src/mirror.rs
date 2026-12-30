@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 pub struct Document {
     #[serde(default)]
     pub spaces: Vec<SharedSpace>,
+    /// Oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ended: Vec<Ended>,
     /// Fields this build doesn't read, kept so a newer build's survive this one's write.
     #[serde(flatten)]
     pub rest: serde_json::Map<String, serde_json::Value>,
@@ -42,6 +45,27 @@ struct SharedTab {
     rest: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A terminal whose program ended by itself, and where its pane was. When the computer shuts down a
+/// shell can end before the core does, which looks like any other end; the core has it again at the
+/// next start, and then it gets its place back (`put_back`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ended {
+    pub terminal: String,
+    #[serde(default)]
+    at_ms: u64,
+    /// Its space with its tab only, as that was with the pane, and where both stood.
+    space: SharedSpace,
+    #[serde(default)]
+    space_at: usize,
+    #[serde(default)]
+    tab_at: usize,
+    #[serde(flatten)]
+    rest: serde_json::Map<String, serde_json::Value>,
+}
+
+/// The core takes back only what ended this long before it, and a little more.
+const ENDED_MS: u64 = 10_000;
+
 fn empty_root() -> Node {
     Node::container("", crate::layout::Axis::Row, vec![])
 }
@@ -53,6 +77,19 @@ pub struct View {
     tabs: BTreeMap<String, TabView>,
     recent: Vec<Recent>,
     attention: BTreeMap<String, Seen>,
+    /// What it was before programs ended a moment ago: they may come back (`put_back`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Box<Before>>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Before {
+    view: View,
+    /// The space in front once they were gone: another one is the person's choice since.
+    after: Option<String>,
+    /// The layout around the tabs with each terminal of its own that ended, and without it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    slots: Vec<(String, Node, Node)>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -97,7 +134,96 @@ fn map_node(node: &mut Node, map: &impl Fn(&str) -> String) {
     }
 }
 
+fn shared_tab(t: &Tab, map: &impl Fn(&str) -> String) -> SharedTab {
+    let mut root = t.root.clone();
+    map_node(&mut root, map);
+    SharedTab { id: map(&t.id), name: t.name.clone(), automatic: t.automatic, root, rest: t.rest.clone() }
+}
+
+fn tab(t: &SharedTab, map: &impl Fn(&str) -> String) -> Tab {
+    let mut root = t.root.clone();
+    map_node(&mut root, map);
+    Tab { id: map(&t.id), name: t.name.clone(), automatic: t.automatic, root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
+}
+
+fn machine_of(address: &str) -> Option<&str> {
+    address.split_once('/').map(|(m, _)| m)
+}
+
+/// Whether a program ended by itself a moment ago.
+pub fn just_ended(model: &Model, now_ms: u64) -> bool {
+    model.ended.iter().any(|e| now_ms.abs_diff(e.at_ms) < ENDED_MS)
+}
+
+/// The program of this pane ended by itself: remembers its place, before it goes. `live`: whether
+/// the core has a terminal now.
+pub fn note_ended(model: &mut Model, pane: &str, now_ms: u64, live: impl Fn(&str) -> bool) {
+    let (Some(terminal), Some(space), Some(t)) = (model.address_of(pane), model.space_of(pane), model.tab_of(pane)) else { return };
+    let machine = space.machine.as_deref();
+    let map = |s: &str| local(s, machine).to_owned();
+    let ended = Ended {
+        at_ms: now_ms,
+        space_at: model.spaces.iter().filter(|s| s.machine == space.machine).position(|s| s.id == space.id).unwrap_or(0),
+        tab_at: space.tabs.iter().position(|x| x.id == t.id).unwrap_or(0),
+        space: SharedSpace { id: map(&space.id), name: space.name.clone(), folder: space.folder.clone(), tabs: vec![shared_tab(t, &map)], rest: space.rest.clone() },
+        terminal: terminal.clone(),
+        rest: Default::default(),
+    };
+    // Whoever is still gone after that ended for good.
+    model.ended.retain(|e| e.terminal != terminal && (live(&e.terminal) || now_ms.abs_diff(e.at_ms) < ENDED_MS));
+    model.ended.push(ended);
+}
+
+/// The core has this terminal again: its pane is where it was, in the tab and the space it was in,
+/// also when those went with it. Of several, the one that ended last comes first, so that each finds
+/// its tab as it was. False: nothing is known of it.
+pub fn put_back(model: &mut Model, terminal: &str) -> bool {
+    let Some(at) = model.ended.iter().rposition(|e| e.terminal == terminal) else { return false };
+    let Ended { space, space_at, tab_at, .. } = model.ended.remove(at);
+    let machine = machine_of(terminal);
+    let map = |s: &str| qualify(s, machine);
+    let Some(mut was) = space.tabs.first().map(|t| tab(t, &map)) else { return false };
+    let is_it = |n: &&Node| n.terminal() == Some(terminal);
+    let Some(pane) = was.root.panes().into_iter().find(is_it).map(|n| n.id.clone()) else { return false };
+    let now = model.tab(&was.id).map(|t| t.root.panes().into_iter().cloned().collect::<Vec<_>>()).unwrap_or_default();
+    if model.tabs().any(|t| t.root.find(&pane).is_some()) || now.iter().any(|n| was.root.find(&n.id).is_none()) {
+        return false; // The tab got another pane since: its old order means nothing any more.
+    }
+    // Everything where it was, without the panes that are not there.
+    for id in was.root.panes().into_iter().map(|n| n.id.clone()).collect::<Vec<_>>() {
+        match now.iter().find(|n| n.id == id) {
+            // It may have another name or program by now.
+            Some(n) => { let old = was.root.find_mut(&id).unwrap(); *old = Node { size: old.size, ..n.clone() }; }
+            None if id != pane => { was.root.remove(&id); }
+            None => {}
+        }
+    }
+    let id = map(&space.id);
+    if let Some(tab) = model.tab_mut(&was.id) {
+        tab.root = was.root;
+    } else if let Some(space) = model.space_mut(&id) {
+        was.focused = Some(pane);
+        space.tabs.insert(tab_at.min(space.tabs.len()), was);
+    } else {
+        was.focused = Some(pane);
+        model.recent.retain(|r| r.name != space.name || r.folder != space.folder);
+        let first = model.spaces.iter().position(|s| s.machine.as_deref() == machine).unwrap_or(model.spaces.len());
+        let count = model.spaces.iter().filter(|s| s.machine.as_deref() == machine).count();
+        let active = Some(was.id.clone());
+        model.spaces.insert(first + space_at.min(count), Space { id: id.clone(), name: space.name, folder: space.folder, machine: machine.map(str::to_owned), active, tabs: vec![was], rest: space.rest });
+        model.order_spaces();
+        model.active.get_or_insert_with(|| id.clone());
+    }
+    model.number_panes(&id);
+    true
+}
+
 impl Document {
+    /// Whether both show the same.
+    pub fn same_layout(&self, other: &Self) -> bool {
+        self.spaces == other.spaces && self.rest == other.rest
+    }
+
     /// Numbers for panes from before they had any. Done as it is read, so that every window has the
     /// same ones and none has to write them.
     pub fn number_panes(&mut self) {
@@ -118,15 +244,12 @@ impl Document {
                     tabs: s
                         .tabs
                         .iter()
-                        .map(|t| {
-                            let mut root = t.root.clone();
-                            map_node(&mut root, &map);
-                            SharedTab { id: map(&t.id), name: t.name.clone(), automatic: t.automatic, root, rest: t.rest.clone() }
-                        })
+                        .map(|t| shared_tab(t, &map))
                         .collect(),
                     rest: s.rest.clone(),
                 })
                 .collect(),
+            ended: model.ended.iter().filter(|e| machine_of(&e.terminal) == machine).map(|e| Ended { terminal: map(&e.terminal), ..e.clone() }).collect(),
             rest: Default::default(),
         }
     }
@@ -145,17 +268,45 @@ impl Document {
             tabs: s
                 .tabs
                 .iter()
-                .map(|t| {
-                    let mut root = t.root.clone();
-                    map_node(&mut root, &map);
-                    Tab { id: map(&t.id), name: t.name.clone(), automatic: t.automatic, root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
-                })
+                .map(|t| tab(t, &map))
                 .collect(),
             rest: s.rest.clone(),
         });
         model.spaces.splice(at..at, spaces);
+        model.ended.retain(|e| machine_of(&e.terminal) != machine);
+        model.ended.extend(self.ended.iter().map(|e| Ended { terminal: map(&e.terminal), ..e.clone() }));
         model.order_spaces();
         view.apply(model);
+    }
+}
+
+impl Before {
+    pub fn new(model: &Model) -> Box<Self> {
+        Box::new(Self { view: View::capture(model), after: None, slots: Vec::new() })
+    }
+
+    /// The machine `old` is called `new`.
+    pub fn renamed(&self, old: &str, new: &str) -> Self {
+        let after = self.after.as_ref().map(|id| match id.split_once('/') { Some((m, rest)) if m == old => format!("{new}/{rest}"), _ => id.clone() });
+        Self { view: self.view.renamed(old, new), after, slots: self.slots.clone() }
+    }
+
+    /// One more pane is gone.
+    pub fn went(&mut self, model: &Model) { self.after = model.active.clone(); }
+
+    pub fn slot_went(&mut self, terminal: String, with: Node, without: Node) { self.slots.push((terminal, with, without)); }
+
+    /// The layout around the tabs with this terminal in its place, if nothing else changed there.
+    pub fn slot_back(&mut self, now: &Node, live: impl Fn(&str) -> bool) -> Option<Node> {
+        self.slots.pop_if(|(terminal, _, without)| without == now && live(terminal)).map(|(_, with, _)| with)
+    }
+
+    /// Panes of a machine are back: its tabs show what they showed, and the space that was in front
+    /// is there again unless the person went to another one since (`now`: the one in front then).
+    pub fn show(&self, model: &mut Model, machine: Option<&str>, now: &Option<String>) {
+        let mut view = self.view.clone();
+        if *now != self.after { view.active = None; }
+        view.apply_machine(model, machine);
     }
 }
 
@@ -167,6 +318,7 @@ impl View {
             spaces: model.spaces.iter().map(|s| (s.id.clone(), s.active.clone())).collect(),
             tabs: model.tabs().map(|t| (t.id.clone(), TabView { focused: t.focused.clone(), before: t.before.clone(), zoomed: t.zoomed.clone(), settled: t.settled })).collect(),
             attention: model.agents.iter().map(|(a, s)| (a.clone(), Seen { word: s.word.clone(), seen: s.seen })).collect(),
+            before: None,
         }
     }
 
@@ -226,6 +378,7 @@ impl View {
             focused: t.focused.as_deref().map(map), before: t.before.iter().map(|id| map(id)).collect(), zoomed: t.zoomed.as_deref().map(map), settled: t.settled,
         })).collect();
         view.attention = self.attention.iter().map(|(a, s)| (map(a), s.clone())).collect();
+        view.before = self.before.as_ref().map(|b| Box::new(b.renamed(old, new)));
         view
     }
 
@@ -233,6 +386,7 @@ impl View {
     pub fn rename_machine(model: &mut Model, old: &str, new: &str) {
         let (view, document) = (Self::capture(model).renamed(old, new), Document::capture(model, Some(old)));
         model.spaces.retain(|s| s.machine.as_deref() != Some(old));
+        model.ended.retain(|e| machine_of(&e.terminal) != Some(old));
         model.agents = std::mem::take(&mut model.agents).into_iter().map(|(address, agent)| match address.split_once('/') {
             Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), agent),
             _ => (address, agent),
@@ -324,6 +478,120 @@ mod tests {
         assert_eq!(written["spaces"][0]["tabs"][0]["root"]["children"][0]["number"], 2);
         assert_eq!(written["spaces"][0]["tabs"][1]["root"]["children"][1]["number"], 4);
     }
+    /// Three spaces; the one in the middle has splits with sizes, names, and a page beside a shell.
+    fn day(machine: Option<&str>) -> Model {
+        let id = |s: &str| qualify(s, machine);
+        let mut m = Model::default();
+        for (space, name) in [("a", "infra"), ("b", ""), ("c", "docs")] {
+            m.add_space(&id(space), name, &format!("/code/{space}"), Tab::new(&id(&format!("{space}1")), "", &id(&format!("{space}p")), &id(&format!("{space}t"))));
+            m.space_mut(&id(space)).unwrap().machine = machine.map(str::to_owned);
+        }
+        m.split(&id("bp"), Axis::Row, &id("bp2"), &id("bt2"));
+        m.split(&id("bp2"), Axis::Column, &id("bp3"), &id("bt3"));
+        m.split_with(&id("bp3"), Axis::Row, Node::block(id("files"), Content::Mod { name: "files".into(), props: serde_json::Value::Null }));
+        let root = &mut m.tab_mut(&id("b1")).unwrap().root;
+        root.find_mut(&id("bp")).unwrap().size = Some(crate::layout::Size::Weight { weight: 0.7 });
+        root.find_mut(&id("bp3")).unwrap().title = Some("logs".into());
+        m.add_tab(&id("b"), Tab::new(&id("b2"), "tests", &id("bp4"), &id("bt4")));
+        m.split(&id("bp4"), Axis::Row, &id("bp5"), &id("bt5"));
+        m
+    }
+
+    #[test]
+    fn what_was_in_front_is_there_again_unless_the_person_went_elsewhere() {
+        let was = || { let mut m = day(None); m.focus_pane("bp5"); m.active = Some("b".into()); m };
+        let shown = |m: &Model| (m.active.clone().unwrap(), m.space("b").unwrap().active.clone().unwrap(), m.tab("b2").unwrap().focused.clone().unwrap());
+        for elsewhere in [false, true] {
+            let mut m = was();
+            let mut before = Before::new(&m);
+            for t in ["bt4", "bt5", "bt", "bt2", "bt3"] { ends(&mut m, t, 1); before.went(&m); }
+            // In view.json, for the next window.
+            let mut before: Before = serde_json::from_str(&serde_json::to_string(&before).unwrap()).unwrap();
+            if elsewhere { m.active = Some(if m.active.as_deref() == Some("a") { "c" } else { "a" }.into()); }
+            let now = m.active.clone();
+            all_back(&mut m);
+            before.show(&mut m, None, &now);
+            let (space, tab, pane) = shown(&was());
+            assert_eq!(shown(&m), (if elsewhere { now.unwrap() } else { space }, tab, pane));
+            let (with, without) = (m.tab("b1").unwrap().root.clone(), m.tab("b2").unwrap().root.clone());
+            before.slot_went("lt".into(), with.clone(), without.clone());
+            assert_eq!(before.slot_back(&without, |_| false), None);
+            assert_eq!(before.slot_back(&with, |_| true), None, "it was changed since");
+            assert_eq!(before.slot_back(&without, |t| t == "lt"), Some(with));
+            assert_eq!(before.slot_back(&without, |_| true), None);
+        }
+    }
+
+    fn ends(m: &mut Model, terminal: &str, at: u64) {
+        let pane = m.pane_of(terminal).unwrap();
+        note_ended(m, &pane, at, |_| false);
+        m.remove_pane(&pane);
+    }
+
+    fn all_back(m: &mut Model) {
+        for terminal in m.ended.iter().rev().map(|e| e.terminal.clone()).collect::<Vec<_>>() { assert!(put_back(m, &terminal), "{terminal}"); }
+    }
+
+    #[test]
+    fn panes_whose_programs_a_shutdown_ended_first_are_back_where_they_were() {
+        const ALL: [&str; 7] = ["at", "bt", "bt2", "bt3", "bt4", "bt5", "ct"];
+        for machine in [None, Some("devbox")] {
+            let was = Document::capture(&day(machine), machine);
+            for turn in 0..ALL.len() {
+                for back in [false, true] {
+                    let mut order = ALL.map(|t| qualify(t, machine));
+                    order.rotate_left(turn);
+                    if back { order.reverse(); }
+                    let mut m = Model::default();
+                    was.replace(&mut m, machine);
+                    // Some of them only: the others ran until the core ended.
+                    for (i, terminal) in order.iter().enumerate().take(ALL.len() - turn / 2) { ends(&mut m, terminal, 1000 + i as u64); }
+                    // Saved, and read by another window the next day.
+                    let text = serde_json::to_string(&Document::capture(&m, machine)).unwrap();
+                    let mut m = Model::default();
+                    serde_json::from_str::<Document>(&text).unwrap().replace(&mut m, machine);
+                    all_back(&mut m);
+                    assert_eq!(Document::capture(&m, machine), was, "{order:?}");
+                    assert!(m.recent.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pane_that_comes_back_leaves_what_changed_since() {
+        let mut m = day(None);
+        ends(&mut m, "bt2", 1);
+        m.tab_mut("b1").unwrap().root.find_mut("bp").unwrap().title = Some("server".into());
+        assert!(put_back(&mut m, "bt2"));
+        assert_eq!(m.tab("b1").unwrap().root.find("bp").unwrap().title.as_deref(), Some("server"));
+        assert!(!put_back(&mut m, "bt2"), "once");
+        // Its tab has another pane by now: it is placed like any other.
+        ends(&mut m, "bt2", 1);
+        m.split("bp", Axis::Row, "new", "nt");
+        let before = Document::capture(&m, None);
+        assert!(!put_back(&mut m, "bt2"));
+        assert_eq!((m.ended.len(), before.same_layout(&Document::capture(&m, None))), (0, true));
+    }
+
+    #[test]
+    fn what_ended_for_good_is_forgotten_with_the_next_one() {
+        let mut m = day(None);
+        ends(&mut m, "at", 1_000);
+        ends(&mut m, "bt", 1_000);
+        ends(&mut m, "ct", 5_000);
+        assert_eq!(m.ended.len(), 3);
+        // The core has this one again: a window is about to put it back.
+        note_ended(&mut m, "bp4", 60_000, |t| t == "at");
+        assert_eq!(m.ended.iter().map(|e| e.terminal.as_str()).collect::<Vec<_>>(), ["at", "bt4"]);
+        // Two windows see an end at different times: that alone is no other layout.
+        let mut other = Document::capture(&m, None);
+        other.ended.clear();
+        assert!(other.same_layout(&Document::capture(&m, None)));
+        View::rename_machine(&mut m, "x", "y");
+        assert_eq!(m.ended.len(), 2);
+    }
+
     #[test]
     fn a_single_pane_does_not_restore_zoom() {
         let mut m = model();
