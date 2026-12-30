@@ -17,7 +17,7 @@ Apollo is a desktop app for terminals and coding agents.
 
 - [Commands](Commands) — every app command and its arguments
 - [For Agents](For-Agents) — how agents inspect and drive the window
-- [Labels](Labels) — seen and pinned state shared between Apollo clients
+- [Labels](Labels) — what Apollo clients share about an agent: seen, pinned and its name
 
 ### Build and contribute
 

@@ -111,8 +111,8 @@ the highlighted line shows where it will land.
 - A **space** is a place to work, on one machine: this one, or another
   from `apc machine ls` (`spaces()[i].machine`). Apollo leaves out machines
   added with `--hidden` (an agent's short-lived sandbox): no spaces, not in
-  `machines()`, and mods listing machines skip `temporary`. Names work as in Apollo:
-  a space nobody named is called after where its first terminal is now
+  `machines()`, and mods listing machines skip `temporary`.
+  A space nobody named is called after where its first terminal is now
   (its repo, else its folder, `~` at home) and follows it; once named
   (`space.rename`), the name stays; renaming to "" goes back.
   `spaces()[i].named` says which. Where a space is now is its terminals'
@@ -123,7 +123,7 @@ the highlighted line shows where it will land.
   that machine's home. Explicit invalid folders still fail.
 - A **tab** is a piece of work in a space: its terminals and how they're
   split right and down. One nobody named is called by its place (1, 2,
-  ...), as in Apollo; `tab.rename` names it ("fix login"). A space
+  ...); `tab.rename` names it ("fix login"). A space
   has one or more; closing the last one closes the space (it stays in
   `recent`).
   The + menu opens agents in unnamed tabs. The tab bar follows the
@@ -152,8 +152,8 @@ the highlighted line shows where it will land.
   last; the other gets a shell. This needs the window open while Claude Code runs; it
   doesn't work in WSL, nor on Windows as administrator. `"restore_agents":
   false` in settings.json turns off the app's part, not Copilot's,
-  and takes back what this window told core. Apollo leaves the terminals of Apollo TUI
-  (a label that starts with `tui.`), and all they started, to it.
+  and takes back what this window told core. Apollo doesn't do this for the terminals of
+  Apollo TUI (a label that starts with `tui.`) and what they started.
   An exited or killed terminal is closed, not restarted.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
 - Every terminal is a core terminal. Apollo labels the ones it starts with
@@ -168,7 +168,7 @@ the highlighted line shows where it will land.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
   with `pending: true`, then apply after the machine replies; failures show a toast.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
-  An id Apollo doesn't know becomes a new space or tab (unnamed: Apollo's names).
+  An id Apollo doesn't know becomes a new space or tab, with an automatic name.
   Terminals without the labels (another app's) stay out of Apollo's
   screens, and so do other machines' terminals, unless Apollo started them
   for a space on that machine.
@@ -511,16 +511,12 @@ even if a Show click was saved. Commands to show, hide or toggle a block
 whose mod is missing report the missing mod. The saved click and option
 preference return when the mod returns. `layoutOptions()` still reports
 the preference.
-Older versions that support options but ignore `set` keep the original
-controls and show the authored fields. They still count hidden blocks
-with absent mods as missing and may fall back to the default layout.
 
-### The look: on the layout, cascading
+### The look: on the layout
 
 A layout's own look wins; settings.json fills what it leaves unset.
 The theme picker overrides both. These go
-on any node, and the nearest node up the tree wins, so the root sets the
-layout's look and a block can differ:
+on the root; on any other node they do nothing:
 
 ```json
 { "id": "root", "type": "row", "theme": "graphite", "colors": { "accent": "#a7b4c6" },
@@ -540,8 +536,8 @@ layout's look and a block can differ:
 - `themes/<name>.json`: `{ "background", "foreground", "selection",
   "cursor"?, "ansi": [16 colors], "colors"?: {...} }`, all `#rrggbb`; panel
   colors are derived from these, `colors` overrides them. Apollo ships
-  `apollo` and `atom-one-dark`. An unedited original Atom One Dark file
-  is upgraded to readable terminal colors; edited theme files are kept.
+  `apollo` and `atom-one-dark`. It writes them when they are missing and keeps
+  the ones you edited.
 - `terminal_line_height`: row height multiplier (default 1, clamped to 0.8..2).
   Text stays centred; joining characters, cursors and images follow the rows.
 - `terminal_cell_width`: column width multiplier (default 1, clamped to 0.8..2),
@@ -586,7 +582,6 @@ layout's look and a block can differ:
   (a pane frame's, the layout's gradient) shows through its text.
 - Switching layouts switches the look. The theme menu changes the shown
   layout's root `theme`.
-- Today only the root's look applies; a block's own look is coming.
 
 ### Pane frames
 
@@ -785,7 +780,6 @@ shortcuts must then be added by hand.
   keyboard-layout characters rather than acting as Alt.
 - On macOS, shifted punctuation shortcuts accept both spellings from the
   current layout: `cmd-shift-]` and `cmd-}` match the same US-layout keypress.
-  Existing `keys.json` files don't need to change.
 - The macOS menu bar runs the same commands and shows the key that keys.json
   binds to each (string actions only). Rebinding updates the menus live.
 - Terminal keys honor the program's negotiated Kitty mode, including on Windows.
@@ -818,7 +812,7 @@ The main ones:
   each space's `machine`, null here. Without folder, its terminals start in
   the focused terminal's folder when that terminal is on the same machine,
   else in that machine's home),
-  `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": Apollo's name again),
+  `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": its automatic name again),
   `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
@@ -857,7 +851,7 @@ The main ones:
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name` and `agents()[i].pane_name`, kept with its tab, so every
   window shows it; its header, the tab bar and agents list show it in place of the title an
-  agent sets, the tab bar until someone names the tab), `pane.resize {direction, pane?, px?}` (moves
+  agent sets, the tab bar until someone names the tab; the agent's own name comes before it), `pane.resize {direction, pane?, px?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard
   resize mode is a mod that runs it on h/j/k/l).
   `pane.zoom` also makes the pane its tab's focused one (the tab isn't
@@ -885,7 +879,7 @@ The main ones:
   pane or `apollo.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}`, `terminal.park {terminal}`
   (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,
-  can be shown in a pane; the app never labels, pins or ends it),
+  can be shown in a pane; the app never pins or ends it, and labels it only with a name for its agent),
   `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
   `terminal.show {terminal?, pane?}`, `terminal.search` (screen and scrollback;
   find bar state stays with that terminal), `terminal.select_all {terminal?}` (selects the whole
@@ -944,9 +938,8 @@ The main ones:
   Shift+click with a selection moves its end to the clicked cell, keeping its start.
   Terminals display Kitty graphics, including Unicode placeholder images used by
   programs such as yazi; partial images and scrolling follow the placeholder cells.
-  A core started inside tmux or screen passes `TMUX`, `TMUX_PANE` or `STY` to its
-  terminals, and programs such as Claude Code then hide their images. The app empties
-  those the core has in terminals it opens; ones already running keep what they started with.
+  A core started inside tmux or screen has `TMUX`, `TMUX_PANE` or `STY`, and with those
+  programs such as Claude Code hide their images. Terminals the app opens start without them.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`. They go to
   sub-agents too: one without a pane opens over the tab.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
@@ -981,13 +974,12 @@ The main ones:
   added card warns that agents stop when you disconnect and offers the administrator's
   `sudo loginctl enable-linger -- <user>` command with Copy. A warning mark in
   Settings > Machines and the sidebar opens that card; it clears automatically
-  after the administrator enables lingering. Older cores show no warning.
+  after the administrator enables lingering.
   A machine that needs a login shows Sign in in Settings > Machines, its sidebar group,
   the welcome screen and the failed New space toast; it opens the same dialog
   (`openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: name } })`).
   A machine is called after its host. Rename in Settings > Machines opens the same dialog with
-  `props: { rename: name, target }`; the name takes small letters, digits, `-`, `_` and `.`, spaces
-  become `-`. Its spaces stay where they are, and addresses start with the new name (`devbox/t7`). If a remote machine was rebuilt
+  `props: { rename: name, target }`; the name is typed and shown as above. Its spaces stay where they are, and addresses start with the new name (`devbox/t7`). If a remote machine was rebuilt
   or replaced and a different core answers there, its sidebar offers Connect:
   explicitly forget the old identity and pair again with the same name and target.
   Other unreachable machines don't offer this.
@@ -1040,7 +1032,8 @@ What's about the user, never a look:
   toasts. `"system"` sends them to the OS. Change this live in Settings > Alerts.
 - `core`: the apollo-core binary to use, when it isn't where Apollo looks
   (PATH, the login shell's PATH, `~/.local/bin`, Homebrew, mise, Nix,
-  cargo). Read at start.
+  cargo; on Windows `%LOCALAPPDATA%\Programs\apollo-core`). Read at start. Any other
+  program called `apc` is skipped.
 - `wsl`: Windows only. Choose the distro for **This computer** in Settings → Machines,
   then let the person choose Restart (`app.restart`) to apply it. The app and
   `appHome()` stay on Windows.
@@ -1053,7 +1046,7 @@ What's about the user, never a look:
   settings.json; the path and `~` refer to the space's machine, including remote
   spaces. Read when New worktree opens; existing checkouts are not moved, and
   Open / Remove worktree still use Git's checkout list. No mod clones needed.
-  The app does not read the TUI's config.toml; set its `[worktrees] directory`
+  The app does not read Apollo TUI's config.toml; set its `[worktrees] directory`
   to the same place if both should create checkouts together.
 - `terminal_line_height` (default 1, 0.8..2), `terminal_cell_width`
   (default 1, 0.8..2) and `terminal_scroll_speed` (default 1, 0.1..5):
@@ -1109,8 +1102,8 @@ What's about the user, never a look:
   key act as Alt; the other types characters. Changes apply immediately, including layout
   switches. Linux and Windows are unchanged.
 - `minimum_contrast`: terminal text contrast ratio, `1` (default) leaves
-  program colors unchanged. Set it to `1.6` to enable the previous readability
-  adjustment, or another number from `1` to `21`. Text below that ratio is
+  program colors unchanged. `1.6` corrects only text that is
+  hard to read; any number from `1` to `21` works. Text below that ratio is
   replaced with near-white or near-black, whichever contrasts more with its
   background; this is a threshold, not a guaranteed resulting ratio.
   Box/block, Powerline and sprite glyph colors are never adjusted.
@@ -1626,9 +1619,10 @@ Other built-ins: `localStorage` (shared by mod and props), `console.log`, `fetch
 ## apollo-core (`apc`)
 
 `apollo-app --skill` prints the manual for driving this window;
-`apc --skill` prints the manual for running and coordinating programs and agents,
-including a small apollo-core skill you can install with the user's permission.
+`apc --skill` prints the manual for running and coordinating programs and agents.
 `apollo-app commands` lists app commands and arguments without needing an open window.
+`apollo-app import <folder>` brings settings, keys, layouts, themes and mods from another
+app home into an empty one, once.
 
 - `apc ls --json`, `apc read t3 --lines 50`, `apc run --json --cwd <dir> --label k=v -- <cmd>`,
   `apc label t3 k=v`, `apc send t3 "text"`, `apc wait t3`. `apc --help` for all.

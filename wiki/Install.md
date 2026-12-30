@@ -43,9 +43,15 @@ Set `GPUI_SOFTWARE_RENDER` to `force` to draw that way on a GPU too, or `off` to
 
 ## apollo-core
 
-Apollo runs your terminals in [apollo-core](https://github.com/ForYouzi/apollo-core). It installs the core when it is missing, and can update a core it cannot use.
+Apollo runs your terminals in [apollo-core](https://github.com/ForYouzi/apollo-core), and in no other core. Its command is `apollo-core`, or `apc` for short.
 
-Apollo keeps its settings in `~/.config/apollo-app` and works with no other core.
+- **It is missing.** Click **Install it for me**. Apollo runs apollo-core's own installer from GitHub, and shows that command first. It goes into `~/.local/bin`, or `%LOCALAPPDATA%\Programs\apollo-core` on Windows. With WSL, it goes into the distribution you use.
+- **It is somewhere else.** Click **I have it somewhere…** and pick the file.
+- **It is too old.** Click **Update apollo-core**. Your terminals keep running.
+
+Another program called `apc` is never used or replaced.
+
+Apollo keeps its settings in `~/.config/apollo-app`.
 
 ## Coming from version 0.2 or from herdr
 
@@ -70,7 +76,7 @@ apollo-app import ~/.config/herdr-app
 
 **Mods you wrote** import from `"apollo"` now, and `hc()` is `apc()`.
 
-**A build installed with `just install` on Windows** moves from `Programs\herdr-app` to `Programs\apollo-app` by itself, with its PATH entry and its shortcut.
+**A build installed with `just install` on Windows** moves from `Programs\herdr-app` to `Programs\apollo-app` when you run `just install` again, with its PATH entry, its shortcut and its entry in Installed apps. A folder with other files in it is left alone.
 
 ## Updates
 
