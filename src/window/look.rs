@@ -8,6 +8,8 @@ mod background;
 #[cfg(unix)]
 mod agents;
 #[cfg(unix)]
+mod commands;
+#[cfg(unix)]
 mod day;
 #[cfg(unix)]
 mod joint;

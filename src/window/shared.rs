@@ -99,8 +99,8 @@ impl AppWindow {
         Spot::NewTab { workspace: local(space, on(space)).to_owned(), name: (!name.is_empty()).then(|| name.to_owned()), automatic, asked_for: None, at }
     }
 
-    pub(super) fn beside(target: &str, axis: Axis) -> Spot {
-        Spot::Beside { pane: local(target, on(target)).to_owned(), split: crate::shared::split(axis), ratio: 0.5, before: false }
+    pub(super) fn beside(target: &str, axis: Axis, ratio: f32) -> Spot {
+        Spot::Beside { pane: local(target, on(target)).to_owned(), split: crate::shared::split(axis), ratio, before: false }
     }
 
     /// Shows what was just made, or leaves what is in front.

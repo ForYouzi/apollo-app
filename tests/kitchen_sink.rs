@@ -233,6 +233,7 @@ fn build_apollo_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ),
         ("settings", json!({ "dark": true, "zoom": 1.0 })),
         ("keys", json!([{ "section": "spaces", "keys": "ctrl-tab", "action": "space.next" }])),
+        ("directKey", json!(null)),
         ("props", json!({ "overlay": "ks-overlay" })),
     ];
 

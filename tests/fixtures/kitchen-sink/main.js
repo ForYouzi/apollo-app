@@ -137,6 +137,7 @@ import {
   updates,
   presentUpdateNotes,
   settings,
+  directKey,
   keys,
   openOverlay,
   closeOverlay,
@@ -470,6 +471,7 @@ export default class KitchenSink extends View {
     presentUpdateNotes(["0.1.18"]);
     void settings();
     void keys();
+    void directKey("pane.split", "pane.split:right");
     const overlayId = openOverlay({ mod: "kitchen-sink", kind: "dialog", width: 320, height: 240 });
     closeOverlay(overlayId);
     notify({ title: "Kitchen Sink", body: "Loaded", level: "info" });

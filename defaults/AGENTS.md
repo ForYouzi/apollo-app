@@ -257,7 +257,7 @@ person can comment on lines and give the comments to an agent whose folder is in
 the same machine: they arrive as one paste in its input ("Please address these review comments on the
 changes in this repository:", then `file:line`, the quoted line and the comment), and the person
 presses Enter. It can also undo a change, open a file in an editor, and commit only ticked files.
-`changes.next`, `changes.previous` and `changes.find` work while it is open. `files.open` gives
+`changes.next`, `changes.previous`, `changes.find`, `changes.menu` (what a right-click offers, for the row the keys are on), `changes.wrap` and `changes.split` work while it is open. `files.open` gives
 the Files panel the keyboard (arrow keys, Enter, Esc) once it shows; the command palette has Show files and Show Git changes. In your own layout, put
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
 panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
@@ -835,8 +835,13 @@ shortcuts must then be added by hand.
   keyboard-layout characters rather than acting as Alt.
 - On macOS, shifted punctuation shortcuts accept both spellings from the
   current layout: `cmd-shift-]` and `cmd-}` match the same US-layout keypress.
+- Keys can follow each other: `"ctrl-b x"` is ctrl+b, then x. Such a key is shown only beside its action in the
+  command palette and in the list of keys. Menus, buttons and hints show a key only when one press is enough, and none
+  when there is no such key. In a mod, `directKey("pane.close")` gives the key to show; `keys()` has them all.
 - The macOS menu bar runs the same commands and shows the key that keys.json
   binds to each (string actions only). Rebinding updates the menus live.
+- On macOS, Cmd-K empties the focused terminal (`terminal.clear`), Cmd-; goes back to the pane before
+  (`pane.last`) and Cmd-Shift-A to the newest alert (`agent.alert`). Linux and Windows have no default for them.
 - Terminal keys honor the program's negotiated Kitty mode, including on Windows.
 - Windows terminal Escape stays separate from the following key.
 - Renaming: `f2` names the focused pane (`pane.rename`), `alt-f2` the tab
@@ -860,7 +865,7 @@ Target IDs (`id`, `pane`, `space`, `terminal`) must be strings. Other non-null
 types are rejected before a current-target default applies; null means omitted.
 The main ones:
 
-- Spaces: `space.new {name?, folder?, tab?, argv?, task?, machine?, focus?}`
+- Spaces: `space.new {name?, folder?, tab?, argv?, task?, machine?, focus?, env?}`
   (machine: another machine from `apc machine ls`; omitted: the focused space's
   machine for keys and clicks, this computer for scripts; `""`: this computer.
   The space lives there, its tabs and splits stay there, and `spaces()` gives
@@ -903,7 +908,7 @@ The main ones:
   Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
   `machineLabel(name)` gives. Commands, addresses and `--on` take the name apollo-core has,
   in small letters with - for a space (`dev-box`).
-- Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?}` (argv: an
+- Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?, env?}` (argv: an
   agent to run, task: its first message). Agents run in your interactive
   shell (including fish), which stays open after the agent exits. A terminal
   that exits with a nonzero code within two seconds of launch shows an error
@@ -921,9 +926,19 @@ The main ones:
   assuming focus). `focus: false` on `space.new` or
   `tab.new` keeps the shown space and the target space's selected tab (with no
   space shown, the new space is shown), for work the person looks at later;
-  such tabs go last in their space, in the order made. `focus` is a boolean.
-- Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?}` (a new
-  terminal, or a mod pane), `pane.close {pane?}`,
+  such tabs go last in their space, in the order made. On `pane.split` and `terminal.open` it leaves the
+  keyboard where the person types. `focus` is a boolean.
+- `env` on `space.new`, `tab.new`, `pane.split` and `terminal.open` gives the program variables:
+  `{"PORT": "3000"}`. The values are texts. The core keeps them for when it starts the program again.
+- Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?}` (a new
+  terminal, or a mod pane; `ratio` is the part that the split pane keeps, between 0 and 1: 0.7 gives the
+  new one 30%), `pane.close {pane?}`,
+  `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
+  tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
+  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Only on its own machine. In another
+  space the pane gets a new id: take it from the answer, `{space, tab, pane}`. Without `to` a person is asked),
+  `pane.next`, `pane.prev` (in turn, in the shown tab), `pane.last` (the pane focused before, also in another
+  tab or space),
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}` (both: a sub-agent `terminal.show` put there stays), `pane.go {direction}`,
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name` and `agents()[i].pane_name`, kept with its tab, so every
@@ -954,7 +969,7 @@ The main ones:
   model pane; composition edits belong to the mod (edit its layout instead).
   Closing panes, tabs or spaces ends the terminals in them. Core ends dependent
   children and keeps children started with `--outlive-parent` running.
-- Terminals: `terminal.open {argv?, folder?, place?, name?}` (`folder` sets the
+- Terminals: `terminal.open {argv?, folder?, place?, name?, ratio?, focus?, env?}` (`folder` sets the
   starting directory for tabs and right/down splits, with or without `argv`),
   `shell.run {line, place?, folder?, name?, width?, height?}` (a shell line of the person's own, in
   their shell with its aliases, on the shown space's machine, in the focused pane's folder, else the
@@ -971,7 +986,12 @@ The main ones:
   can be shown in a pane; the app never pins or ends it, and labels it only with a name for its agent),
   `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
   `terminal.show {terminal?, pane?}`, `terminal.search` (screen and scrollback;
-  find bar state stays with that terminal), `terminal.select_all {terminal?}` (selects the whole
+  find bar state stays with that terminal), `terminal.clear {terminal?}` (empties the screen and the history in the
+  core, so in every window; the line being typed stays; a program that draws its own screen is left alone, and
+  the answer is `{"cleared": false}`), `terminal.history {terminal?}` (all it has printed, in an editor on the
+  terminal's own machine: `$VISUAL`, else `$EDITOR`, else the first of VS Code, Cursor, Zed, Sublime Text, Xcode, Neovim,
+  Vim and Helix that is there, on another machine only those that run in a terminal. Those open in a new tab, and the
+  file is removed when they close. The newest 8 MB; another machine needs `sh` for it), `terminal.select_all {terminal?}` (selects the whole
   screen and scrollback for copying; only the alternate screen in vim and similar apps;
   Cmd+A on macOS, no default on Linux/Windows), `terminal.copy`, `terminal.paste` (copied
   files, such as Finder's or a clipboard manager's image, as if dropped; an image
@@ -1038,7 +1058,8 @@ The main ones:
   programs such as yazi; partial images and scrolling follow the placeholder cells.
   A core started inside tmux or screen has `TMUX`, `TMUX_PANE` or `STY`, and with those
   programs such as Claude Code hide their images. Terminals the app opens start without them.
-- Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`. They go to
+- Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`, `agent.alert` (the agent
+  that alerted last and still waits). They go to
   sub-agents and agents in the background too: one without a pane opens over the tab.
   `agent.background {terminal?}` takes an agent's pane away (default: the one shown), and it runs on in the background. `pane.close` and `tab.close` without a target
   close only that view, and so does the person going to a tab, a space or a pane; the sub-agent runs on.
@@ -1048,6 +1069,8 @@ The main ones:
   (personal tree edits; on shipped layouts only click/look fields change),
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
+- `app.notify {title, body?, level?}` shows a message, in Apollo or through the system as Settings > Alerts says:
+  `apollo-app do app.notify --title "Build done" --level success`. level: `info` (default), `success`, `warning`, `error`.
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
   (sections: `look`, `machines`, `agents`, `alerts`, `updates`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
   `app.test_notification` sends a test system notification.

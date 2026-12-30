@@ -62,7 +62,7 @@ fn close_and_keep(cx: &mut gpui::TestAppContext) {
         assert_eq!((this.model.spaces.len(), this.model.address_of(&this.model.focused_pane().unwrap()).as_deref(), detached(this)), (1, Some("t9"), vec![("t1", "s")]));
         // With a shell in the last tab, that ends: a script says so, a person is asked.
         let pane = this.model.focused_pane().unwrap();
-        this.share(None, apollo_layout::Intent::Adopt { terminal: "t2".into(), content: Box::new(apollo_layout::Pane::new("t2".into())), to: super::AppWindow::beside(&pane, crate::layout::Axis::Row) }).unwrap();
+        this.share(None, apollo_layout::Intent::Adopt { terminal: "t2".into(), content: Box::new(apollo_layout::Pane::new("t2".into())), to: super::AppWindow::beside(&pane, crate::layout::Axis::Row, 0.5) }).unwrap();
         this.live.insert("t2".into(), agent("t2", json!({"status":null,"foreground":{"argv":["zsh"]}})));
         let args = json!({"keep_agents":true});
         assert!(this.run_as("tab.close", args.clone(), false, window, cx)["error"].as_str().unwrap().contains("confirmed"));
@@ -239,6 +239,8 @@ fn background_rings(cx: &mut gpui::TestAppContext) {
             live.iter_mut().find(|r| r["address"] == address).unwrap()["status"]["state"] = state.into();
             this.terminals_listed(json!({"terminals":live}), window, cx);
         });
+        cx.run_until_parked();
+        cx.executor().advance_clock(std::time::Duration::from_secs(1)); // An alert waits that long.
         cx.run_until_parked();
         view.update_in(cx, |this, window, cx| {
             let notes: Vec<_> = this.overlays.iter().filter_map(|o| o.instance.as_ref()).filter(|i| i.name == "toast").map(|i| i.props.clone()).collect();

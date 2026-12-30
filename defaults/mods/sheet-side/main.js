@@ -1,6 +1,6 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, apc, keys, layout, machineLabel, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
+import { agents, checking, apc, directKey, layout, machineLabel, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
 import { AgentList, agentsTall, awayOf, groupedBySpace, homes, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
@@ -58,7 +58,7 @@ export default class SheetSide extends View {
   }
 
   search(t, mac, width) {
-    const hint = formatShortcut(keys().find(k => k.section === "global" && k.action === "app.palette")?.keys, mac);
+    const hint = formatShortcut(directKey("app.palette"), mac);
     return h_flex().id("sheet-search").h(28).flex_1().min_w(0).items_center().px(9).gap(8).rounded(7)
       .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))

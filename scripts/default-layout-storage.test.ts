@@ -544,7 +544,7 @@ test("the right-click menus of agents, helpers and machines offer what applies",
 
 test("an entry that takes a name away shows no key: the key asks for a name", async () => {
   const shortcut = await load("menu", "main.js", "shortcut", { View: class {}, window: () => ({ platform: "macos" }),
-    keys: () => [["f2", "pane.rename"], ["alt-f2", "tab.rename"]].map(([keys, action]) => ({ section: "global", keys, action })) });
+    directKey: (action: string) => ({ "pane.rename": "f2", "tab.rename": "alt-f2" })[action] ?? null });
   expect([shortcut("pane.rename", { pane: "p1" }), shortcut("tab.rename", { id: "b1" })]).toEqual(["F2", "⌥F2"]);
   expect([shortcut("pane.rename", { pane: "p1", name: "" }), shortcut("tab.rename", { id: "b1", name: "" })]).toEqual(["", ""]);
 });

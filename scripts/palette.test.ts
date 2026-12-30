@@ -319,7 +319,7 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   const signs = () => entries().filter((e: any) => e.title.includes("helper")).map((e: any) => e.child);
   expect(signs()).toEqual([false, false, false, false]);
   app.agents.push({ address: "t2", pane: "", starter: "t1" });
-  expect(signs()).toEqual([true, true, true, true]);
+  expect(signs()).toEqual([true, true, true, true, true]);
   icons.length = 0;
   Object.assign(view, { query: "end helper" }).render();
   expect(icons.filter((path: string) => path.includes("corner-down-right"))).toHaveLength(1);
@@ -338,6 +338,8 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   expect(runs("Close tab, keep agents")).toEqual(["tab.close", { id: "x", keep_agents: true }]);
   expect(runs("Peek at agent in the background: Fix the flaky test")).toEqual(["terminal.peek", { terminal: "t5" }]);
   expect(runs("Bring agent back from the background: Fix the flaky test")).toEqual(["terminal.keep", { terminal: "t5" }]);
+  expect(runs("Rename agent in the background: Fix the flaky test")).toEqual(["agent.rename", { terminal: "t5" }]);
+  expect(runs("Go to agent: Fix the flaky test")).toEqual(["agent.focus", { terminal: "t5" }]);
   expect(runs("End agent in the background: Fix the flaky test")).toEqual(["terminal.kill", { terminal: "t5" }]);
   expect(runs("End helper: review")).toEqual(["terminal.kill", { terminal: "t6" }]); // One that it started is its helper.
   app.spaces[1].tabs[1].active = false;
@@ -348,7 +350,7 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   const [, center, panel] = app.layout.children;
   center.active = "changes"; panel.hidden = false;
   const open = entries().map((e: any) => e.title);
-  for (const title of ["Hide files", "Go to files", "Hide Git changes", "Find in Git changes…", "Next changed file", "Previous changed file"]) expect(open).toContain(title);
+  for (const title of ["Hide files", "Go to files", "Hide Git changes", "Find in Git changes…", "Next changed file", "Previous changed file", "Git changes: actions for this line…"]) expect(open).toContain(title);
   center.active = "main"; panel.hidden = true;
   expect(does("Group agents by space")).toEqual([["agent.sort", { by: "space" }]]);
   expect(does("New worktree…")).toEqual([{ mod: "worktree", kind: "dialog", width: 440, height: 260, props: { space: "b", action: "new" } }]);
