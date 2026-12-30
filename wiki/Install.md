@@ -65,7 +65,7 @@ apollo-app import ~/.config/herdr-app
 ```
 
 - It copies your settings, keys, themes, fonts, and the layouts and mods you made or changed. On Windows the folder is `%USERPROFILE%\.config\herdr-app`.
-- In mods it changes the names Apollo has changed, such as the module they import. It lists the lines it isn't sure of.
+- In mods it changes the names Apollo has changed, such as the module they import. It lists the files it changed, and the lines it isn't sure of. The old files stay as they are.
 - The new folder must be empty. If you have opened the new Apollo already, quit it and move `~/.config/apollo-app` aside first.
 - On macOS the command is there after the first start. Before it, run `/Applications/Apollo.app/Contents/MacOS/Apollo import ~/.config/herdr-app`.
 

@@ -65,7 +65,7 @@ apollo-app import ~/.config/herdr-app
 ```
 
 - 它会复制你的设置、按键、主题、字体，以及你自己制作或修改过的布局和 mod。在 Windows 上，该目录是 `%USERPROFILE%\.config\herdr-app`。
-- 它会在 mod 中替换 Apollo 改过的名称，例如它们导入的模块，并列出它不能确定的行。
+- 它会在 mod 中替换 Apollo 改过的名称，例如它们导入的模块，并列出它改过的文件和它不能确定的行。旧文件保持不变。
 - 新目录必须为空。如果你已经打开过新的 Apollo，请先退出它，并把 `~/.config/apollo-app` 移到别处。
 - 在 macOS 上，首次启动后才有这个命令。在此之前，请运行 `/Applications/Apollo.app/Contents/MacOS/Apollo import ~/.config/herdr-app`。
 

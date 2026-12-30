@@ -71,6 +71,7 @@ fn a_home_comes_along_once_and_only_what_the_person_made() {
     for there in ["keys.json", "themes/mine.json", "layouts/mine.json", "layouts/main-edited.json"] { assert!(new.join(there).is_file(), "{there}"); }
     assert!(!new.join("view.json").exists() && !new.join("layouts/main.json").exists());
     for line in ["mods/menu-edited", "layouts/main-edited.json", "keys.json"] { assert!(said.contains(line), "{said}"); }
+    assert!(said.contains("wherever they stood:\n  keys.json\n"), "{said}");
     assert_eq!(read(&old.join("settings.json"))["core"], "/opt/old/core", "the source stays as it was");
 
     let again = app(&root, &["import", old.to_str().unwrap()]);

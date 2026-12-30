@@ -132,7 +132,11 @@ fn fill(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
     }
     for name in ["keys.json", "programs.json", "AGENTS.local.md"] {
         if let Some(mut bytes) = report.read(&from.join(name))? {
-            if name == "keys.json" && let Ok(text) = std::str::from_utf8(&bytes) { bytes = current(text).into_bytes(); }
+            if name == "keys.json" && let Ok(text) = std::str::from_utf8(&bytes) {
+                let new = current(text);
+                if new != text { report.renamed.push(name.into()); }
+                bytes = new.into_bytes();
+            }
             write(&home.join(name), &bytes)?;
             report.copied(name);
         }
@@ -152,7 +156,7 @@ fn fill(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
 }
 
 #[derive(Default)]
-struct Report { from: PathBuf, copied: Vec<String>, notes: Vec<String>, unsure: Vec<String> }
+struct Report { from: PathBuf, copied: Vec<String>, renamed: Vec<String>, notes: Vec<String>, unsure: Vec<String> }
 
 impl Report {
     fn copied(&mut self, what: impl Into<String>) { self.copied.push(what.into()); }
@@ -187,7 +191,7 @@ impl Report {
         let list = |title: &str, lines: &[String]| if lines.is_empty() { String::new() } else { format!("\n{title}\n  {}\n", lines.join("\n  ")) };
         let head = if self.copied.is_empty() { format!("Nothing of yours to bring from {}.\n", from.display()) }
             else { format!("Copied from {} to {}. Nothing was changed there.\n", from.display(), home.display()) };
-        head + &list("Copied:", &self.copied) + &list("Notes:", &self.notes) + &list("Look at these lines yourself: they name the old app, and were left as they are.", &self.unsure)
+        head + &list("Copied:", &self.copied) + &list("Old names were replaced in these copies, wherever they stood:", &self.renamed) + &list("Notes:", &self.notes) + &list("Look at these lines yourself: they name the old app, and were left as they are.", &self.unsure)
     }
 }
 
@@ -346,19 +350,22 @@ fn own_mods(from: &Path, home: &Path, installed: &Installed, report: &mut Report
         if !source.exists() { report.lost(&source); }
         if !source.is_dir() || installed.get(&name).is_some_and(|was| mods::as_shipped(&source, was)) { continue; }
         let to = if mods::ships_mod(&name) { edited(&old, &name, "", &[])? } else { name.clone() };
-        let mut unsure = Vec::new();
+        let (mut unsure, mut renamed) = (Vec::new(), Vec::new());
         copy_dir(&source, &home.join("mods").join(&to), report, &mut |path, bytes| {
             // Written again for this version when the mod loads.
             if !path.extension().is_some_and(|e| e == "js" || e == "mjs" || e == "ts") || path.to_string_lossy().ends_with(".d.ts") { return bytes; }
-            let Ok(text) = String::from_utf8(bytes.clone()) else { return bytes };
-            let (mut text, lines) = convert(&text);
-            if to != name { text = mods::rewrite_mod(&text, &name, &to, &to); }
+            let Ok(mut text) = String::from_utf8(bytes.clone()) else { return bytes };
             let file = path.strip_prefix(&source).unwrap_or(path).display().to_string();
+            let (mut new, lines) = convert(&text);
+            if to != name { new = mods::rewrite_mod(&new, &name, &to, &to); }
+            if new != text { renamed.push(format!("mods/{to}/{file}")); }
+            text = new;
             unsure.extend(lines.into_iter().map(|(n, line)| format!("mods/{to}/{file}:{n}: {line}")));
             text.into_bytes()
         })?;
         report.copied(format!("mods/{to}"));
         report.unsure.extend(unsure);
+        report.renamed.extend(renamed);
     }
     Ok(())
 }

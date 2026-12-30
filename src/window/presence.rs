@@ -12,6 +12,9 @@ use std::sync::atomic::AtomicBool;
 
 const RENEWED: Duration = Duration::from_secs(20);
 const LASTS_MS: u64 = 60_000;
+/// For so long an alert waits for the line over which the windows decide who rings. Then it rings anyway:
+/// better twice than never.
+const NO_LINE: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(super) struct Presence {
@@ -167,17 +170,32 @@ impl AppWindow {
     }
 
     /// Does it unless another window, which can be Apollo TUI's, rings for the same alert of this agent. The
-    /// clients of the core that has the agent decide that: others don't hear of it.
+    /// clients of the core that has the agent decide that: others don't hear of it. While there is no line
+    /// to it, the alert waits, and is dropped when the agent is no longer what it was about.
     pub(super) fn if_it_rings(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>, ring: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
         if !self.core.hello["core"]["id"].is_string() { return ring(self, window, cx); }
-        let core = match shared::on(agent) {
-            None => Some((self.core.clone(), 0)),
-            Some(machine) => self.presence.places.get(machine).and_then(|place| Some((place.line.clone()?, place.ahead_ms))),
-        };
-        // Without a line to it nobody can be asked: better twice than not at all.
-        let (Some((core, ahead_ms)), Some(id)) = (core, self.presence.id.as_deref()) else { return ring(self, window, cx) };
-        let (kind, own) = (self.agent_kind(agent), name(id));
+        let (agent, about) = (agent.to_owned(), self.model.status(agent).map(str::to_owned));
         cx.spawn_in(window, async move |this, cx| {
+            let mut waited = Duration::ZERO;
+            let (core, ahead_ms, kind, own) = loop {
+                let asks = this.update(cx, |this, _| {
+                    let (core, ahead_ms) = match shared::on(&agent) {
+                        None => (this.core.clone(), 0),
+                        Some(machine) => this.presence.places.get(machine).and_then(|place| Some((place.line.clone().filter(|line| !line.gone())?, place.ahead_ms)))?,
+                    };
+                    Some((core, ahead_ms, this.agent_kind(&agent), name(this.presence.id.as_deref()?)))
+                });
+                match asks {
+                    Err(_) => return,
+                    Ok(Some(asks)) => break asks,
+                    Ok(None) if waited >= NO_LINE => { let _ = this.update_in(cx, ring); return; }
+                    Ok(None) => {}
+                }
+                let step = Duration::from_millis(250);
+                cx.background_executor().timer(step).await;
+                waited += step;
+                if !this.update(cx, |this, _| this.model.status(&agent) == about.as_deref()).unwrap_or_default() { return; }
+            };
             let (others, own) = cx.background_executor().spawn(async move { (others(&core, &own), own) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let mine = (this.window_active, there(this.presence.used_ms, ahead_ms), own.as_str());
@@ -194,6 +212,15 @@ impl AppWindow {
             let Some(core) = (if machine.is_empty() { Some(self.core.clone()) } else { place.line }) else { continue };
             let _ = write(&core, &id, place.version, &Value::Null, Duration::from_secs(1), &AtomicBool::new(false));
         }
+    }
+}
+
+#[cfg(test)]
+impl Presence {
+    /// This window as `id`, which knows a machine, with a line to it or without.
+    pub(super) fn set_up(&mut self, id: &str, machine: &str, line: Option<Arc<Core>>) {
+        self.id = Some(id.into());
+        self.places.insert(machine.into(), Place { line, at: Some(Instant::now()), again: Some(Instant::now() + Duration::from_secs(60)), ..Place::default() });
     }
 }
 

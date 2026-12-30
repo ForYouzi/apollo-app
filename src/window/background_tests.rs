@@ -256,6 +256,48 @@ fn background_rings(cx: &mut gpui::TestAppContext) {
     assert_eq!(status(cx), "done", "until the person looks");
 }
 
+/// The windows decide over the line to a machine who rings for an agent there: without it nobody does.
+#[test]
+fn an_alert_waits_for_the_line_to_its_machine() {
+    in_own_process("alert_without_a_line");
+}
+
+#[gpui::test]
+fn alert_without_a_line(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    use std::{cell::Cell, rc::Rc, time::Duration};
+    if !running_alone("alert_without_a_line") { return; }
+    let (view, cx, _requests) = with_a_child(cx, "unused", "", serde_json::from_str(TAB_ONLY).unwrap());
+    let there = |others: serde_json::Value| crate::apc::stand_in(json!({}), move |method, _, _| Ok(match method {
+        "doc.list" => json!({ "docs": others.as_object().unwrap().keys().map(|name| json!({ "name": name })).collect::<Vec<_>>() }),
+        _ => json!({ "value": others["apollo.window.b"] }),
+    }));
+    let focused = json!({ "apollo.window.b": { "focused": true, "used_ms": 9, "expires_ms": u64::MAX } });
+    for (what, others, comes, state, rang) in [
+        ("nobody else is there", json!({}), true, "blocked", 1), ("another one is in use", focused, true, "blocked", 0),
+        ("it was answered meanwhile", json!({}), true, "working", 0), ("it never comes", json!({}), false, "blocked", 1),
+    ] {
+        let rings = Rc::new(Cell::new(0));
+        view.update_in(cx, |this, window, cx| {
+            this.core = crate::apc::stand_in(json!({ "core": { "id": "c" } }), |_, _, _| Ok(json!({})));
+            this.presence = Default::default();
+            this.presence.set_up("a", "box", None);
+            this.model.agents.insert("box/t1".into(), crate::model::Agent { word: Some("blocked".into()), running: true, ..Default::default() });
+            let heard = rings.clone();
+            this.if_it_rings("box/t1", window, cx, move |_, _, _| heard.set(heard.get() + 1));
+        });
+        let wait = |cx: &mut gpui::VisualTestContext, secs: u64| for _ in 0..secs * 4 { cx.run_until_parked(); cx.executor().advance_clock(Duration::from_millis(250)); cx.run_until_parked(); };
+        wait(cx, 5);
+        assert_eq!(rings.get(), 0, "{what}: not without a line");
+        view.update_in(cx, |this, _, _| {
+            if comes { this.presence.set_up("a", "box", Some(there(others))); }
+            this.model.agents.get_mut("box/t1").unwrap().word = Some(state.into());
+        });
+        wait(cx, 26);
+        assert_eq!(rings.get(), rang, "{what}");
+    }
+}
+
 #[test]
 fn a_helper_with_a_place_does_not_end_with_its_starter() {
     in_own_process("helpers_with_a_place");
