@@ -170,7 +170,7 @@ impl apollo_agents::System for Lookup<'_> {
 /// still name the process before it.
 fn goes_on(pane: &Pane, agent: Agent, owner: Owner, answer: &Value) -> Option<(Conversation, u32)> {
     let before = pane.labels.get(PID_LABEL)?.parse::<u32>().ok()?;
-    if answer["complete"] == false || listed(answer).any(|p| number(&p["pid"]) == Some(before)) { return None; }
+    if listed(answer).any(|p| number(&p["pid"]) == Some(before)) { return None; }
     let conversation = Conversation::parse(pane.labels.get(CONVERSATION_LABEL)?).filter(|c| c.agent() == agent)?;
     let names = |word: &String| word.strip_suffix(conversation.id()).is_some_and(|start| start.is_empty() || start.ends_with('='));
     let opened: Vec<u32> = listed(answer).filter_map(|p| {
@@ -210,6 +210,13 @@ fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen
     let goes_on = goes_on(pane, agent, owner, &answer);
     let who = told.filter(|pid| argv_of(*pid).is_some_and(|argv| resume::runs(agent, &argv))).or(goes_on.as_ref().map(|(_, pid)| *pid))
         .and_then(|pid| Some(Owner { pid, started_ms: listed(&answer).find(|p| number(&p["pid"]) == Some(pid))?["started_ms"].as_u64()?, group: None })).unwrap_or(owner);
+    // One that starts or ends just then can't be read, and the list isn't whole: the process that the
+    // hook named, or how the agent was started, may only be missing.
+    let argv = argv_of(who.pid);
+    if argv.is_none() || told.is_none() && answer["complete"] == false && pane.labels.contains_key(PID_LABEL) {
+        (seen.running, seen.unsure) = (None, true);
+        return;
+    }
     let folder = match resume::folder_variable(agent) {
         None => Some(String::new()),
         Some(variable) => told.and_then(|pid| resume::told_folder(&pane.labels, pid)).map(str::to_owned)
@@ -230,7 +237,7 @@ fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen
             return;
         }
     }
-    let start = resume::start_again(agent, os, &argv_of(who.pid).unwrap_or_default(), &folder);
+    let start = resume::start_again(agent, os, &argv.unwrap_or_default(), &folder);
     let mut labels = pane.labels.clone();
     if goes_on.is_some() { labels.remove(NEW_LABEL); }
     let beside = listed(&answer).filter_map(|p| Some((number(&p["pid"])?, p["started_ms"].as_u64()?))).collect();
@@ -292,7 +299,8 @@ fn has_one_of_ours(pane: &Pane, told: Option<&((u32, u64), Option<Command>)>, ru
 pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn System, told: &mut Told) {
     if told.generation != generation {
         told.generation = generation;
-        for seen in told.seen.values_mut() { (seen.looked, seen.wrote, seen.told) = (None, None, None); }
+        // Of a process from before, core would only forget the command.
+        for seen in told.seen.values_mut() { (seen.looked, seen.running, seen.wrote, seen.told) = (None, None, None, None); }
     }
     let here: HashSet<&str> = panes.iter().map(|p| p.address.as_str()).collect();
     told.seen.retain(|address, _| here.contains(address.as_str()));
@@ -576,6 +584,8 @@ mod tests {
         hidden: Vec<u32>,
         /// The core lists no processes now.
         blind: bool,
+        /// One of the processes can't be read now.
+        partial: bool,
         /// The core takes no command now.
         busy: bool,
         /// The terminal of which it takes none.
@@ -590,7 +600,7 @@ mod tests {
     impl System for Fake {
         fn processes(&self, terminal: &str) -> Option<Value> {
             self.asked.set(self.asked.get() + 1);
-            (!self.blind).then(|| json!({"processes": self.processes[terminal].iter().map(|(p, _)| p).collect::<Vec<_>>(), "complete": true}))
+            (!self.blind).then(|| json!({"processes": self.processes[terminal].iter().map(|(p, _)| p).collect::<Vec<_>>(), "complete": !self.partial}))
         }
         fn os(&self, _: &str) -> Option<Os> { Some(self.os) }
         fn is_here(&self, terminal: &str) -> bool { !terminal.contains('/') }
@@ -614,7 +624,7 @@ mod tests {
 
     /// The shell is 10, and what a test starts 20 and more. Each started later than the one before it.
     fn running(argv: &[&str]) -> Fake {
-        let fake = Fake { processes: BTreeMap::new(), labels: Default::default(), os: Os::HERE, hidden: vec![], blind: false, busy: false, deaf: None, refused: None, asked: Cell::new(0), said: Default::default() };
+        let fake = Fake { processes: BTreeMap::new(), labels: Default::default(), os: Os::HERE, hidden: vec![], blind: false, partial: false, busy: false, deaf: None, refused: None, asked: Cell::new(0), said: Default::default() };
         fake.with("t1", 10, 1, &["-zsh"]).with("t1", 20, 10, argv)
     }
 
@@ -1148,6 +1158,11 @@ mod tests {
                 let before = [(CONVERSATION_LABEL, conversation), (PID_LABEL, "20"), (FOLDER_LABEL, folder), (NEW_LABEL, "20"), (RESUME_LABEL, &resume)];
                 system.hook(terminal, &before);
                 let mut told = Told::default();
+                // Core can't list one that starts just then: the app looks again.
+                system.partial = true;
+                system.tend(&home, true, &[(terminal, 40)], &mut told);
+                assert_eq!((system.told(), &system.labels.borrow()[terminal][RESUME_LABEL]), (0, &resume), "nothing half done");
+                system.partial = false;
                 for _ in 0..3 { system.tend(&home, true, &[(terminal, 40)], &mut told); }
                 let labels = system.labels.borrow()[terminal].clone();
                 assert_eq!((labels[CONVERSATION_LABEL].as_str(), labels[PID_LABEL].as_str(), labels[FOLDER_LABEL].as_str()), (conversation, "40", folder), "{terminal}");
@@ -1172,6 +1187,23 @@ mod tests {
         system.opened("t1", 9, "codex/x");
         system.pass(&home, true, 20, &mut Told::default());
         assert_eq!((system.labels.borrow()["t1"][PID_LABEL].as_str(), system.said.borrow().last().unwrap().1), ("21", 21));
+    }
+
+    /// What the app knew is of the process before.
+    #[test]
+    fn a_core_that_started_again_keeps_its_commands_until_the_agent_is_seen() {
+        let (home, mut told) = (two("restart"), Told::default());
+        let mut system = running(&["claude"]);
+        system.pass(&home, true, 20, &mut told);
+        assert_eq!(system.told(), 1);
+        system.end(20);
+        let mut system = system.with("t1", 40, 10, &["claude", "--resume", ID]);
+        system.blind = true;
+        for _ in 0..2 {
+            let pane = system.front("t1", 40);
+            tend(&[pane], true, &home, 2, &system, &mut told);
+        }
+        assert_eq!(system.told(), 1, "{:?}", system.said);
     }
 
     /// Copilot and Pi report how they come back, and no other program is asked what it reported.
