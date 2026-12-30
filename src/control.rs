@@ -88,10 +88,17 @@ pub fn raise_running() -> bool {
 }
 
 fn raise_running_at(path: &std::path::Path) -> bool {
-    let Ok(mut stream) = UnixStream::connect(path) else { return false };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-    if stream.write_all(format!("{}\n", json!({ "raise": true })).as_bytes()).is_ok() {
-        let _ = BufReader::new(&stream).read_line(&mut String::new());
+    use std::io::ErrorKind::{TimedOut, WouldBlock};
+    // It ends while it is asked, and then there is none.
+    for _ in 0..60 {
+        let Ok(mut stream) = UnixStream::connect(path) else { return false };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        match stream.write_all(format!("{}\n", json!({ "raise": true })).as_bytes()).and_then(|()| BufReader::new(&stream).read_line(&mut String::new())) {
+            Ok(0) => {}
+            Err(e) if !matches!(e.kind(), TimedOut | WouldBlock) => {}
+            _ => return true,
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
     true
 }
@@ -403,6 +410,12 @@ web    ship it  p-t2  t2        idle     claude
         });
         assert!(raise_running_at(&path));
         assert_eq!(asked.join().unwrap(), json!({ "raise": true }));
+        // One that ends just then answers nobody: this launch opens a window after all.
+        std::fs::remove_file(&path).unwrap();
+        let listener = UnixListener::bind(&path).unwrap();
+        let ends = std::thread::spawn(move || drop(listener.accept().unwrap()));
+        assert!(!raise_running_at(&path));
+        ends.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
