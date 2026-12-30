@@ -12,6 +12,7 @@ pub(super) const POPUP: &str = "shell-popup";
 const BACKGROUND: Duration = Duration::from_secs(3600);
 
 /// What a launch needs to know of a line: on a machine without sh it goes to PowerShell.
+#[derive(Clone)]
 pub(super) struct Line {
     pub(super) text: String,
     pub(super) env: Value,

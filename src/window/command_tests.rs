@@ -287,3 +287,70 @@ fn start_options(cx: &mut gpui::TestAppContext) {
         assert!(matches!(size, Some(crate::layout::Size::Weight { weight }) if (weight - 0.2).abs() < 1e-5), "{size:?}");
     });
 }
+
+#[test]
+fn a_shell_starts_with_the_first_write_and_again_when_its_place_was_taken() {
+    in_own_process("shell_with_first_write");
+}
+
+/// `taken`: another client got the pane id first, so the write is refused once.
+#[gpui::test]
+fn shell_with_first_write(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("shell_with_first_write") { return; }
+    let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+    let (send, calls) = std::sync::mpsc::channel();
+    let taken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (take, mut started) = (taken.clone(), 0);
+    let core = crate::apc::with_test_rpc(move |request| {
+        let (method, params) = (request["method"].as_str().unwrap().to_owned(), &request["params"]);
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && take.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
+            let (version, value) = documents.get_mut(&(String::new(), apollo_layout::DOCUMENT.to_owned())).unwrap();
+            let to = apollo_layout::Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None };
+            let content = Box::new(apollo_layout::Pane::new(format!("theirs{started}")));
+            let theirs = apollo_layout::Layout::read(value.clone()).unwrap().apply(&apollo_layout::Intent::Adopt { terminal: format!("theirs{started}"), content, to }).unwrap();
+            (*version, *value) = (*version + 1, json!(theirs.layout));
+            return Some(Err(json!({"message":"somebody else wrote it","data":{"kind":"conflict"}})));
+        }
+        Some(Ok(match method.as_str() {
+            "terminal.run" => {
+                started += 1;
+                send.send(format!("run {}", params["labels"]["apollo.pane"].as_str().unwrap())).unwrap();
+                json!({ "address": format!("t{started}") })
+            }
+            "terminal.kill" => { send.send(format!("kill {}", params["terminal"].as_str().unwrap())).unwrap(); json!({}) }
+            _ => json!({}),
+        }))
+    });
+    view.update_in(cx, |this, _, _| {
+        this.core = core;
+        this.documents.entry(String::new()).or_default().available = true;
+        this.model.add_space("w1", "one", "", crate::model::Tab::new("w1:t1", "", "w1:p1", "t0"));
+        this.seed_layouts();
+        // As it comes from core: with the next free ids.
+        let slot = this.documents.get_mut("").unwrap();
+        let (layout, version) = (apollo_layout::Layout::read(json!(slot.shared.layout())).unwrap(), slot.shared.version);
+        slot.shared.read(layout.clone(), version);
+        crate::apc::TEST_DOCUMENTS.lock().unwrap().insert((String::new(), apollo_layout::DOCUMENT.to_owned()), (version, json!(layout)));
+    });
+    let split = |cx: &mut gpui::VisualTestContext, args: serde_json::Value| {
+        view.update_in(cx, |this, window, cx| this.run_as("pane.split", args, false, window, cx));
+        cx.run_until_parked();
+        calls.try_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(split(cx, json!({"direction":"right"})), ["run w1:p2"]);
+    taken.store(true, std::sync::atomic::Ordering::SeqCst);
+    let told = split(cx, json!({"direction":"down"}));
+    assert_eq!(told, ["run w1:p3", "kill t2", "run w1:p4"], "one shell is left, and it knows its pane");
+    // A program of the person's own never runs twice: it waits for the write.
+    taken.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(split(cx, json!({"direction":"down","argv":["make"]})), ["run w1:p6"]);
+    view.update_in(cx, |this, _, _| {
+        let mut all = this.model.all_addresses();
+        all.retain(|t| !t.starts_with("theirs"));
+        all.sort();
+        assert_eq!(all, ["t0", "t1", "t3", "t4"]);
+        assert!(this.documents[""].shared.layout().pending.is_empty());
+    });
+}

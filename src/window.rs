@@ -524,6 +524,7 @@ pub fn follow_notification_clicks(cx: &mut App) {
     });
 }
 
+#[derive(Clone)]
 enum LaunchTarget {
     Space { name: String, tab_name: String },
     /// `automatic`: the app gives it its name, after what is started.
@@ -532,6 +533,7 @@ enum LaunchTarget {
     Split { target: String, axis: Axis, ratio: f32 },
 }
 
+#[derive(Clone)]
 struct TerminalLaunch {
     target: LaunchTarget,
     machine: Option<String>,
@@ -3443,38 +3445,43 @@ impl AppWindow {
         let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
-        // The place of the pane is written first: whatever happens to this window then, the program
-        // gets it.
+        // The place of the pane is written before a program starts: whatever happens to this window
+        // then, the program gets it.
         let op = self.model.fresh_id("op");
         let (told, written) = async_channel::bounded(1);
         let begun = self.begin_launch(&launch, &op, told);
         self.flush_documents(false, window, cx);
-        let job = cx.background_executor().spawn(async move {
-            let on = launch.machine.as_deref();
-            let argv = launch.argv.as_deref().unwrap_or_default();
-            let labels = match begun {
-                Ok(labels) => labels,
-                Err(e) => return (launch, op, Err(e)),
-            };
-            if let Err(e) = written.recv().await.unwrap_or_else(|_| Err("the window closed during launch".into())) { return (launch, op, Err(format!("cannot start a terminal: {e}"))); }
-            let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
-                let mut env = launch.env.clone();
-                if let Some(Value::Object(own)) = launch.line.as_ref().map(|line| &line.env) { env.extend(own.clone()); }
-                let more = json!({ "env": env });
-                let run = |argv, cwd| core.run_with(argv, cwd, labels.clone(), on, launch.size, display.clone(), more.clone());
-                match run(argv.to_vec(), cwd.clone()) {
-                    // A machine without sh may have PowerShell instead.
-                    Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
-                        && crate::apc::error_data(&e, "cause") == Some("no_program") =>
-                    {
-                        run(launch.line.as_ref().map_or_else(|| Self::powershell_argv(argv), |line| shell_run::powershell("powershell.exe".into(), &line.text)), cwd)
+        let start = move |launch: &TerminalLaunch, labels: Value| {
+            let (core, display, launch) = (core.clone(), display.clone(), launch.clone());
+            move || run_launch(&core, &launch, labels, display)
+        };
+        // A plain shell starts meanwhile, which saves a trip to its machine. It has done nothing yet, so
+        // it can go again when its place was taken.
+        let plain = launch.argv.as_ref().is_none_or(Vec::is_empty) && launch.line.is_none();
+        let early = begun.as_ref().ok().filter(|_| plain).map(|labels| {
+            let run = start(&launch, labels.clone());
+            cx.background_executor().spawn(async move { run() })
+        });
+        let kills = self.core.clone();
+        let job = cx.spawn(async move |this, cx| {
+            let result = async {
+                let labels = begun?;
+                let written = written.recv().await.unwrap_or_else(|_| Err("the window closed during launch".into()));
+                // What it is called now: somebody else may have taken the first name of its pane.
+                let now = this.update(cx, |this, _| this.launch_labels(launch.machine.as_deref(), &op)).ok().filter(|_| written.is_ok());
+                if let Some(early) = early {
+                    let ran = early.await;
+                    if now.as_ref() == Some(&labels) { return ran; }
+                    if let Ok((address, _)) = ran {
+                        cx.background_executor().spawn(async move {
+                            if let Err(e) = kills.call("terminal.kill", json!({ "terminal": address })) { logs::error!("cannot end {}, whose place was taken: {}", logs::terminal(&address), logs::why(e.as_ref())); }
+                        }).await;
                     }
-                    result => result,
                 }
-            }).map_err(|e| {
-                logs::error!("cannot start a terminal on {}: {}", logs::machine(on.unwrap_or_default()), logs::why(e.as_ref()));
-                format!("cannot start a terminal: {e:#}")
-            });
+                written.map_err(|e| format!("cannot start a terminal: {e}"))?;
+                let run = start(&launch, now.unwrap_or(labels));
+                cx.background_executor().spawn(async move { run() }).await
+            }.await;
             (launch, op, result)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -3531,10 +3538,15 @@ impl AppWindow {
         };
         let by = self.writer();
         self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms: model::now_ms() }, Some(told))?;
+        Ok(self.launch_labels(machine, op))
+    }
+
+    /// What a program that is about to start is called, as the layout says it now.
+    fn launch_labels(&self, machine: Option<&str>, op: &str) -> Value {
         let mut labels = json!(apollo_layout::start_labels(self.documents[machine.unwrap_or("")].shared.layout(), op));
         labels["apollo.seen"] = "0".into();
         labels["apollo.by"] = "app".into();
-        Ok(labels)
+        labels
     }
 
     fn commit_launch(&mut self, launch: TerminalLaunch, op: String, address: &str, cwd: String, same_view: bool) -> Result<Value, String> {
@@ -6955,6 +6967,30 @@ fn reconnect_wait(distro: Option<&str>, failures: u32) -> (Duration, Option<Stri
         ),
         None => (Duration::from_secs(1), None),
     }
+}
+
+/// Starts the program of a launch. Its address and its folder. It waits for the machine.
+fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Value) -> Result<(String, String), String> {
+    let on = launch.machine.as_deref();
+    let argv = launch.argv.as_deref().unwrap_or_default();
+    run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
+        let mut env = launch.env.clone();
+        if let Some(Value::Object(own)) = launch.line.as_ref().map(|line| &line.env) { env.extend(own.clone()); }
+        let more = json!({ "env": env });
+        let run = |argv, cwd| core.run_with(argv, cwd, labels.clone(), on, launch.size, display.clone(), more.clone());
+        match run(argv.to_vec(), cwd.clone()) {
+            // A machine without sh may have PowerShell instead.
+            Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
+                && crate::apc::error_data(&e, "cause") == Some("no_program") =>
+            {
+                run(launch.line.as_ref().map_or_else(|| AppWindow::powershell_argv(argv), |line| shell_run::powershell("powershell.exe".into(), &line.text)), cwd)
+            }
+            result => result,
+        }
+    }).map_err(|e| {
+        logs::error!("cannot start a terminal on {}: {}", logs::machine(on.unwrap_or_default()), logs::why(e.as_ref()));
+        format!("cannot start a terminal: {e:#}")
+    })
 }
 
 /// A failed implicit folder gets one retry in the machine's home, without local probes.
