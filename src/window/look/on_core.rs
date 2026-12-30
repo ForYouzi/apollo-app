@@ -216,3 +216,54 @@ fn a_terminal_is_parked_adopted_interrupted_and_closed_on_a_real_core() {
     look.wait();
     assert!(!list(&core).iter().any(|t| t["address"] == address.as_str() && t["state"] == "live"));
 }
+
+/// Another machine: a second core in folders of its own beside the first, reached by a command.
+#[cfg(unix)]
+struct Machine(PathBuf);
+
+#[cfg(unix)]
+impl Machine {
+    fn new() -> Machine {
+        use std::os::unix::fs::PermissionsExt;
+        let root = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let (home, reach) = (root.join("box"), root.join("reach"));
+        std::fs::create_dir_all(home.join("run")).unwrap();
+        for folder in [home.clone(), home.join("run")] { std::fs::set_permissions(folder, PermissionsExt::from_mode(0o700)).unwrap(); }
+        let at = home.display();
+        std::fs::write(&reach, format!("#!/bin/sh\nexec env HOME={at} XDG_CONFIG_HOME={at}/config XDG_STATE_HOME={at}/state XDG_RUNTIME_DIR={at}/run /bin/sh -c \"$1\"\n")).unwrap();
+        std::fs::set_permissions(&reach, PermissionsExt::from_mode(0o755)).unwrap();
+        Machine(reach)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Machine {
+    fn drop(&mut self) { let _ = std::process::Command::new(&self.0).arg("apc server stop").output(); }
+}
+
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn a_terminal_on_another_machine_does_the_same_on_a_real_core() {
+    let Some((mut look, core)) = start() else { return };
+    let machine = Machine::new();
+    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    look.wait();
+    let known = |look: &mut Look| look.edit(|this, _, _| this.documents.get("box").map(|slot| (slot.connected, slot.available)));
+    assert_eq!(known(&mut look), Some((true, true)), "the event stream tells of it, and its layout is read");
+    look.run("space.new", json!({ "name": "there", "machine": "box", "argv": ["/bin/sh", "-c", format!("i=0; while [ $i -lt 5000 ]; do echo line $i; i=$((i+1)); done; printf '\\033[>1u\\033[>5u\\033]8;;https://example.com/77\\033\\\\PR 77\\033]8;;\\033\\\\\\n{PICTURE}'; sleep 600")] }));
+    look.wait();
+    let address = look.edit(|this, _, _| this.live.keys().find(|a| a.starts_with("box/")).cloned()).expect("its terminal");
+    look.vt(&address, is_whole);
+    look.edit(|this, _, cx| this.reconnected(Core::connect().unwrap(), cx));
+    look.wait();
+    look.vt(&address, is_whole);
+    // One without a pane copies: "from a helper".
+    core.call("terminal.run", json!({ "argv": ["/bin/sh", "-c", "sleep 1; printf '\\033]52;c;ZnJvbSBhIGhlbHBlcg==\\007'; sleep 600"], "on": "box" })).unwrap();
+    look.wait();
+    look.wait();
+    assert_eq!(look.cx.update(|cx| cx.read_from_clipboard()).and_then(|item| item.text()).as_deref(), Some("from a helper"));
+    core.call("machine.rm", json!({ "machine": "box" })).unwrap();
+    look.wait();
+    assert_eq!(known(&mut look), None, "and of its going");
+    assert!(look.edit(|this, _, _| this.live.is_empty()));
+}
