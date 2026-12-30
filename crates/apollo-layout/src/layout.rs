@@ -287,6 +287,8 @@ pub struct Writer {
     /// The id of the core of that computer.
     pub computer: String,
     pub pid: u32,
+    /// When it started, in milliseconds since 1970 by the clock of that computer. Two seconds of
+    /// difference are the same time: two clients can work it out in two ways.
     pub started_ms: u64,
 }
 
@@ -396,10 +398,10 @@ impl Space {
     }
 }
 
-impl Pane {
-    pub fn new(terminal: String) -> Self {
+impl Default for Pane {
+    fn default() -> Self {
         Self {
-            terminal: Some(terminal),
+            terminal: None,
             app: None,
             number: 0,
             label: None,
@@ -409,6 +411,15 @@ impl Pane {
             argv: None,
             resume: None,
             extra: Extra::new(),
+        }
+    }
+}
+
+impl Pane {
+    pub fn new(terminal: String) -> Self {
+        Self {
+            terminal: Some(terminal),
+            ..Self::default()
         }
     }
 
@@ -634,6 +645,21 @@ impl Layout {
             .filter_map(|(_, _, _, pane)| pane.terminal.as_deref())
             .chain(self.detached.iter().map(|entry| entry.terminal.as_str()))
             .collect()
+    }
+
+    /// Whether what is known about a program has to stay: it has a place, or may get it back.
+    pub fn remembers(&self, terminal: &str) -> bool {
+        self.terminals().contains(terminal)
+            || self.ended.iter().any(|entry| entry.terminal == terminal)
+    }
+
+    /// The same for a workspace, which goes with its last pane.
+    pub fn remembers_workspace(&self, id: &str) -> bool {
+        let places = self.ended.iter().filter_map(|entry| entry.place.as_ref());
+        let there = self.workspaces.iter();
+        there
+            .chain(places.map(|place| &place.workspace))
+            .any(|workspace| workspace.id == id)
     }
 
     /// The ids of the panes that exist, those of detached agents included.

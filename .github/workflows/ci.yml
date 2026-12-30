@@ -294,12 +294,6 @@ jobs:
       - name: Only one name
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: scripts/check-name
-      # Apollo TUI has the same files: they change there.
-      - name: Shared crates are the copies that their README names
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
-        run: |
-          set -o pipefail
-          python3 scripts/shared-crates.py | while read -r crate hash; do grep -qx "$crate $hash" "crates/$crate/README.md"; done
       - name: Check documentation
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |

@@ -3,12 +3,11 @@
 use crate::{
     apc::{self, Core},
     model::now_ms,
-    process::{Process, process},
     shared::Shared,
 };
-use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, label_changes};
+use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, gone, label_changes, missing_labels};
 use serde_json::{Value, json};
-use std::{collections::{HashMap, HashSet}, sync::{LazyLock, mpsc}, time::Duration};
+use std::{collections::{HashMap, HashSet}, sync::mpsc, time::Duration};
 
 #[derive(Default)]
 pub struct Slot {
@@ -172,28 +171,14 @@ pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) {
     }
 }
 
+/// The id of the core of this computer: by it a process there is known.
+fn computer(core: &Core) -> &str { core.hello["core"]["id"].as_str().unwrap_or_default() }
+
 /// This process, in what it starts and ends: when it is gone, another one finishes that.
-pub fn writer(core: &Core) -> Writer {
-    static STARTED: LazyLock<u64> = LazyLock::new(|| match process(std::process::id()) { Process::Since(at) => at, _ => now_ms() });
-    Writer { computer: core.hello["core"]["id"].as_str().unwrap_or_default().to_owned(), pid: std::process::id(), started_ms: *STARTED }
-}
+pub fn writer(core: &Core) -> Writer { Writer::here(computer(core)) }
 
-/// The start of a process is known to a second or two.
-const SAME_START_MS: u64 = 2_000;
-
-/// Of those who started or ended something: the ones that surely run no more. Only for this computer
-/// can that be said.
-fn gone(layout: &Layout, me: &Writer) -> Vec<Writer> {
-    let writers = layout.pending.values().filter_map(|p| p.by.clone()).chain(layout.closing.values().filter_map(|c| c.by.clone()));
-    writers.filter(|w| w.computer == me.computer && match process(w.pid) {
-        Process::Gone => true,
-        Process::Since(at) => at.abs_diff(w.started_ms) > SAME_START_MS,
-        Process::Unknown => false,
-    }).collect()
-}
-
-fn seen(layout: &Layout, me: &Writer, live: Vec<LiveTerminal>) -> Seen {
-    Seen { live, now_ms: now_ms(), gone: gone(layout, me) }
+fn seen(layout: &Layout, core: &Core, live: Vec<LiveTerminal>) -> Seen {
+    Seen { live, now_ms: now_ms(), gone: gone(layout, computer(core)) }
 }
 
 fn living(address: &str, record: &Value) -> LiveTerminal {
@@ -221,14 +206,13 @@ fn local(address: &str) -> &str { crate::mirror::local(address, address.split_on
 pub fn fits(layout: &Layout, core: &Core, machine: &str, live: &HashMap<String, Value>, tried: &HashSet<String>) -> bool {
     let here = || live.iter().filter(|(address, _)| address.split_once('/').map_or("", |(m, _)| m) == machine).map(|(a, r)| (a.as_str(), r));
     waiting(layout, here()).iter().all(|address| tried.contains(address))
-        && apollo_layout::fits(layout, &seen(layout, &writer(core), here().map(|(a, r)| living(a, r)).collect()))
+        && apollo_layout::fits(layout, &seen(layout, core, here().map(|(a, r)| living(a, r)).collect()))
 }
 
 /// Brings a machine's layout and its terminals together again, from what the core has now. Every
 /// window and Apollo TUI do that when a core comes back: the first one writes, the others read that
 /// and find nothing to do. Programs that wait start again. Those that did not.
 pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
-    let me = writer(core);
     let timeout = Duration::from_secs(10);
     for _ in 0..3 {
         let (layout, version) = read(core, machine, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
@@ -236,20 +220,17 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         let list = core.call("terminal.list", json!({"on":on(machine)}))?;
         // Without a list, nothing says that a program is gone.
         let listed: Vec<_> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?, t))).collect();
-        let live = listed.iter().map(|(address, t)| living(address, t)).collect();
-        let done = apollo_layout::repair(&layout, &seen(&layout, &me, live));
+        let live: Vec<_> = listed.iter().map(|(address, t)| living(address, t)).collect();
+        let done = apollo_layout::repair(&layout, &seen(&layout, core, live.clone()));
         if done.layout != layout {
             match set(core, machine, &done.layout, version, timeout) {
                 Err(e) if apc::error_kind(&e) == Some("conflict") => continue,
                 written => { written?; }
             }
         }
-        // By what they have, not by what changed: who wrote before may have died before this.
-        let has = |terminal: &str, name: &str| listed.iter().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["labels"][name].as_str().map(str::to_owned));
-        let mut labels = label_changes(&Layout::default(), &done.layout);
-        labels.extend(label_changes(&layout, &done.layout).into_iter().filter(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str())));
-        for (terminal, labels) in &mut labels { labels.retain(|name, value| has(terminal, name) != *value); }
-        labels.retain(|(_, labels)| !labels.is_empty());
+        let mut labels = label_changes(&layout, &done.layout);
+        labels.retain(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str()));
+        labels.extend(missing_labels(&done.layout, &live));
         label(core, machine, labels);
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, ended, timeout)?; }

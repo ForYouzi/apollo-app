@@ -1,7 +1,12 @@
 # apollo-layout
 
-The layout that the Apollo app and Apollo TUI share: its format, what a person can do to it, and how it is repaired. The page [Layout](https://github.com/ForYouzi/apollo-app/wiki/Layout) describes it.
+The layout that Apollo TUI and the Apollo app share in apollo-core: its format, what an action
+makes of it, and how it is repaired after a crash. It draws nothing, waits for nothing and calls
+nothing. The contract in words is the Wiki page `Layout`.
 
-The same files are in `apollo-tui`, where they change. This is a copy of `apollo-tui` commit 49db61861a1bffcb0ba858c79c0d71a1dab06347. CI checks that nobody changed it here:
+- `Layout::read` reads the document `apollo.layout` and keeps every field it does not know.
+- `Layout::apply` applies an `Intent`, and says which programs end after the write.
+- `repair` brings the document and the living programs together.
+- `examples` has one file for each rule. Both clients run them.
 
-apollo-layout a9d49e5cb8e164acd14b82fa993fc0309e0bc90829283f10ac501dc41e677ae1
+It uses no other crate of its repository. License: Apache-2.0, see `LICENSE`.

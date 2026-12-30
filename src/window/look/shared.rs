@@ -2,7 +2,6 @@
 //! (`scripts/on-core`): what one leaves the other goes on with, a change is in the other within
 //! half a second, and what a client that died left half done is finished.
 use super::{on_core::start, *};
-use crate::process::{Process, process};
 use apollo_layout::{Intent, Layout, Made, Pane, Spot, Split, What, Writer, label_changes, start_labels};
 
 /// Another client, as Apollo TUI is one: it knows the core and the layout, nothing of the window.
@@ -11,8 +10,7 @@ struct Other { core: Arc<Core>, on: Option<&'static str>, by: Writer, ops: usize
 impl Other {
     fn new(on: Option<&'static str>) -> Other {
         let core = Core::connect().unwrap();
-        let Process::Since(started_ms) = process(std::process::id()) else { panic!("this process has no start") };
-        let by = Writer { computer: core.hello["core"]["id"].as_str().unwrap().to_owned(), pid: std::process::id(), started_ms };
+        let by = Writer::here(core.hello["core"]["id"].as_str().unwrap());
         Other { core, on, by, ops: 0 }
     }
 

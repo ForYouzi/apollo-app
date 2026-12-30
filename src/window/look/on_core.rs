@@ -170,7 +170,7 @@ fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
     };
     let run = |labels: Value, parent: Option<&str>| start(json!({ "labels": labels, "parent": parent }));
     let ours = look.script("ours", "sleep 600");
-    let theirs = start(json!({ "labels": { "tui.pane": "1", "apollo.space": "x" }, "name": "reviewer" }));
+    let theirs = start(json!({ "labels": { "tui.popup": "1", "apollo.space": "x" }, "name": "reviewer" }));
     let free = start(json!({ "parent": theirs, "outlive_parent": true }));
     let helper = run(json!({}), Some(&theirs));
     let hidden = run(json!({}), Some(&ours));
@@ -189,7 +189,7 @@ fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
     look.run("terminal.park", json!({ "terminal": "reviewer" }));
     look.wait();
     let left = live(&core);
-    assert_eq!((&left[&theirs]["labels"], &left[&helper]["labels"]), (&json!({ "tui.pane": "1", "apollo.space": "x" }), &json!({})));
+    assert_eq!((&left[&theirs]["labels"], &left[&helper]["labels"]), (&json!({ "tui.popup": "1", "apollo.space": "x" }), &json!({})));
     // Apollo TUI closes that pane and has core forget it: what outlives it stays its own.
     look.run("space.new", json!({ "name": "again", "argv": ["/bin/sleep", "600"] }));
     look.wait();
