@@ -2,7 +2,7 @@
 //! its own. A window is set up as a person would, then it or what it runs on ends, and a window in a
 //! process of its own shows the same.
 use super::*;
-use crate::{mirror::Document, resume::tests::{claude_stand_in, crash, pids}};
+use crate::{mirror::Document, resume::{claude_stand_in, crash, pids}};
 use std::process::Command;
 
 const CONVERSATION: &str = "11111111-2222-3333-4444-555555555555";

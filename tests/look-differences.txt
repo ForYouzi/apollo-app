@@ -29,6 +29,10 @@ terminals-layout: 1281,131,292,27 | U2, G4: the name a person gave the pane
 welcome: 1838,274,16,626 1499,373,235,29 845,697,666,29 1096,820,705,29 586,1173,1232,71 | U2, N12, G10: apollo-core, helpers are in the list, the question about the app before is gone and with it the scrollbar
 worktree-new: 1062,383,619,29 | U2, N6: ~/.apollo/worktrees
 # The list of pages: Linux has no Keyboard, so it is a row shorter there.
+settings-*: 567,145,63,25 | the version of the app
+settings-big: 527,138,103,38 | the version of the app
+settings-small: 227,81,63,25 | the version of the app
+settings-updates: 832,322,63,25 | the version of the app
 macos: settings-*: 319,605,134,30 | U2, N11: "Privacy" is gone
 linux: settings-*: 319,541,134,30 | U2, N11: "Privacy" is gone
 macos: settings-big: 319,604,160,35 | U2, N11: "Privacy" is gone
