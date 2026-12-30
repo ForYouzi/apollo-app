@@ -16,7 +16,12 @@ export default class Prompt extends View {
     this.text = props()?.value ?? "";
     this.input = InputState.new({ value: this.text });
     if (this.text) this.input.set_selected_range({ start: 0, end: this.text.length });
-    this.input.on("change", (_e, cx) => { this.text = this.input.value(); this.taken = false; cx.notify(); });
+    this.input.on("change", (_e, cx) => {
+      const text = this.input.value();
+      if (text !== this.text) this.taken = false;
+      this.text = text;
+      cx.notify();
+    });
     this.input.on("submit", (_e, cx) => this.submit(cx));
     this.inputFocused = true;
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
@@ -28,7 +33,7 @@ export default class Prompt extends View {
 
   submit(cx) {
     const p = props();
-    if (isTaken(p.command, this.text.trim())) { this.taken = true; cx.notify(); return; }
+    if (isTaken(p.command, this.text.trim())) { this.taken = true; this.input.focus(); cx.notify(); return; }
     closeOverlay(p.overlay);
     run(p.command.name, { ...(p.command.args ?? {}), [p.arg ?? "name"]: this.text });
   }
@@ -50,8 +55,8 @@ export default class Prompt extends View {
       .child(h_flex().items_center().child(div().flex_1().text_size("big").font_semibold().child((p.title ?? "").replace(/^./, (c) => c.toUpperCase())))
         .child(div().text_size("small").text_color(t.dim).child("Esc")))
       .child(label(p.label ?? "Name"))
-      .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(this.taken ? t.danger : this.inputFocused ? t.accent : t.input).bg(t.background).text_size("normal").text_color(t.foreground))
-      .when(Boolean(this.taken || p.hint), el => el.child(div().pt(6).text_size("small").text_color(this.taken ? t.danger : t.dim).child(this.taken ? TAKEN : p.hint)))
+      .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(this.taken ? t.blocked : this.inputFocused ? t.accent : t.input).bg(t.background).text_size("normal").text_color(t.foreground))
+      .when(Boolean(this.taken || p.hint), el => el.child(div().pt(6).text_size("small").text_color(this.taken ? t.blocked : t.dim).child(this.taken ? TAKEN : p.hint)))
       .child(h_flex().pt(20).gap(8).justify_end()
         .child(button("pm-cancel", "Cancel", false, () => closeOverlay(p.overlay)))
         .child(button("pm-save", p.save ?? "Save", true, (_e, cx) => this.submit(cx))));

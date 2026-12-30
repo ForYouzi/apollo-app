@@ -104,9 +104,12 @@ fn a_name_means_one_agent_in_every_client_on_a_real_core() {
     look.settle();
     look.keys("F i x space l o g i n enter");
     look.take("name-in-use");
-    assert!(look.edit(|this, _, _| this.overlays.iter().any(|o| o.id == "rename")), "it is still open");
-    look.close();
-    assert_eq!(name(&mut look, second), None);
+    let open = |look: &mut Look| look.edit(|this, _, _| this.overlays.iter().any(|o| o.id == "rename"));
+    assert!(open(&mut look), "it is still open");
+    look.keys("s enter");
+    until(&mut look, "another name", |look| !open(look) && name(look, second).as_deref() == Some("Fix logins"));
+    look.run("agent.rename", json!({ "terminal": second, "name": "" }));
+    until(&mut look, "no name", |look| name(look, second).is_none());
 
     // Apollo TUI gives a name in the document, and this window shows it. No clock moves meanwhile.
     let given = |name: &'static str| {

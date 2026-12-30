@@ -24,13 +24,31 @@ pub struct Slot {
     pub busy: bool,
     /// The last one failed: the next comes later.
     pub failed: Option<Instant>,
-    /// The labels that terminals were given last, until core lists them so.
-    pub labeled: HashMap<String, (String, String)>,
+    /// The labels that terminals get from here, until core has listed them so for a while.
+    pub labeled: HashMap<String, Asked>,
     /// Terminals that no list here has, and core does.
     pub there: HashSet<String>,
 }
 
+pub struct Asked {
+    /// The name, and the kind of agent it belongs to.
+    pub labels: (String, String),
+    pub at: Instant,
+    /// Core didn't answer yet. One write at a time, or the earlier one could be the last.
+    pub busy: bool,
+}
+
 impl Slot {
+    /// The name on the label of a terminal. What core lists can be older than what was written from
+    /// here, and must not count as the word of another client then.
+    pub fn label<'a>(&'a self, terminal: &str, listed: Option<&'a str>) -> Option<&'a str> {
+        match self.labeled.get(terminal).map(|asked| asked.labels.0.as_str()) {
+            None => listed,
+            Some("") => self.names.cleared.get(terminal).map(String::as_str),
+            name => name,
+        }
+    }
+
     /// What is in the core now. An answer that comes late says nothing new.
     pub fn take(&mut self, names: Names, version: u64) {
         if self.known && version < self.version { return; }

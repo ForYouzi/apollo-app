@@ -7,6 +7,9 @@ use apollo_agents::names::{KIND_LABEL, NAME_LABEL, valid_name};
 
 type Record = serde_json::Map<String, Value>;
 
+/// After this long what core lists has every label that was written from here.
+const SETTLED: Duration = Duration::from_secs(3);
+
 /// An agent runs in a terminal now: it reports how it is going, or it is one Apollo knows.
 fn runs(record: &Record) -> bool {
     record.get("status").is_some_and(Value::is_string) || crate::programs::runs_agent(&foreground(record))
@@ -142,12 +145,14 @@ impl AppWindow {
     /// Those of a machine that a name can belong to, the oldest first. What core doesn't know at the
     /// moment changes no name: one that is lost has its agent back in a moment.
     fn agents_on(&self, machine: &str) -> Vec<names::Agent> {
+        let slot = &self.names[machine];
         let mut all: Vec<_> = self.live.iter().filter(|(address, _)| apart(address).0 == machine).filter_map(|(address, record)| {
             let (started, record) = (record["created_ms"].as_u64(), record.as_object()?);
             record.get("foreground").filter(|f| f["argv"].is_array())?;
+            let terminal = apart(address).1;
             Some((started, names::Agent {
-                terminal: apart(address).1.to_owned(), kind: kind(record),
-                session: self.conversation(address, record).map(str::to_owned), label: label(record, NAME_LABEL).map(str::to_owned),
+                terminal: terminal.to_owned(), kind: kind(record), session: self.conversation(address, record).map(str::to_owned),
+                label: slot.label(terminal, label(record, NAME_LABEL)).map(str::to_owned),
             }))
         }).collect();
         all.sort_by(|a, b| (a.0, &a.1.terminal).cmp(&(b.0, &b.1.terminal)));
@@ -158,10 +163,12 @@ impl AppWindow {
     /// back, takes over what another client put on a label, and lets the labels follow.
     pub(super) fn tend_names(&mut self, cx: &mut Context<Self>) {
         if self.draining || !self.listed_once { return; }
+        let now = cx.background_executor().now();
         self.names.retain(|machine, _| self.documents.get(machine).is_some_and(|slot| slot.connected && !slot.unlisted));
         let machines: Vec<_> = self.documents.iter().filter(|(_, slot)| slot.connected && !slot.unlisted).map(|(machine, _)| machine.clone()).collect();
         for machine in machines {
             let slot = self.names.entry(machine.clone()).or_default();
+            slot.labeled.retain(|_, asked| asked.busy || now - asked.at < SETTLED);
             if slot.rests() { continue; }
             if !slot.known || slot.news > slot.version {
                 self.names_work(machine, cx, move |core, machine| names::read(core, machine).map(|(names, version)| (names, version, HashSet::new())));
@@ -220,25 +227,34 @@ impl AppWindow {
 
     fn label_names(&mut self, machine: &str, cx: &mut Context<Self>) {
         let on = (!machine.is_empty()).then_some(machine);
+        let now = cx.background_executor().now();
         let mut wanted = Vec::new();
         for (address, record) in self.live.iter().filter(|(address, _)| apart(address).0 == machine) {
             let slot = self.names.get_mut(machine).unwrap();
             let terminal = crate::mirror::local(address, on);
-            match slot.names.labels(terminal, &names::labels(record)) {
-                None => drop(slot.labeled.remove(terminal)),
-                Some(labels) if slot.labeled.get(terminal) != Some(&labels) => {
-                    slot.labeled.insert(terminal.to_owned(), labels.clone());
-                    wanted.push((address.clone(), labels));
-                }
-                Some(_) => {}
+            let asked = slot.labeled.get(terminal);
+            if asked.is_some_and(|asked| asked.busy) { continue; }
+            if let Some(labels) = slot.names.labels(terminal, &names::labels(record)).filter(|labels| asked.is_none_or(|asked| asked.labels != *labels)) {
+                slot.labeled.insert(terminal.to_owned(), names::Asked { labels: labels.clone(), at: now, busy: true });
+                wanted.push((address.clone(), labels));
             }
         }
         if wanted.is_empty() { return; }
         let (core, machine) = (self.core.clone(), machine.to_owned());
         cx.spawn(async move |this, cx| {
-            let failed = cx.background_executor().spawn(async move {
-                wanted.into_iter().filter(|(address, labels)| !names::label(&core, address, labels)).map(|(address, _)| address).collect::<Vec<_>>()
+            let done = cx.background_executor().spawn(async move {
+                wanted.into_iter().map(|(address, labels)| (names::label(&core, &address, &labels), address)).collect::<Vec<_>>()
             }).await;
+            let failed: Vec<_> = done.iter().filter(|(ok, _)| !ok).map(|(_, address)| address.clone()).collect();
+            let _ = this.update(cx, |this, cx| {
+                let now = cx.background_executor().now();
+                let Some(slot) = this.names.get_mut(&machine) else { return };
+                for (ok, address) in &done {
+                    if let Some(asked) = slot.labeled.get_mut(apart(address).1) { (asked.busy, asked.at) = (!ok, now); }
+                }
+                // The names may be others by now.
+                this.tend_names(cx);
+            });
             if failed.is_empty() { return; }
             // Again, but not at once.
             cx.background_executor().timer(Duration::from_secs(5)).await;
@@ -296,7 +312,7 @@ impl AppWindow {
         let record = self.live[&address].as_object();
         let agent = names::Agent {
             terminal: terminal.clone(), kind, session: record.and_then(|r| self.conversation(&address, r)).map(str::to_owned),
-            label: record.and_then(|r| label(r, NAME_LABEL)).map(str::to_owned),
+            label: record.and_then(|r| { let listed = label(r, NAME_LABEL); slot.map_or(listed, |slot| slot.label(&terminal, listed)) }).map(str::to_owned),
         };
         let (core, reply, generation) = (self.core.clone(), reply.take(), self.core_generation);
         cx.spawn_in(window, async move |this, cx| {

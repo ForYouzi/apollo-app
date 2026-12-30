@@ -11067,8 +11067,12 @@ export default class extends View {
             "status":{"state":"idle","app":"claude-code"},"foreground":{"argv":["claude"]}});
         let named = |name: &str, kind: &str| json!({"apollo.name":name,"apollo.name-kind":kind});
         let list = |cx: &mut gpui::VisualTestContext, terminals: Value| {
-            view.update_in(cx, |this, window, cx| this.terminals_listed(json!({"terminals":terminals}), window, cx));
-            cx.run_until_parked();
+            // First what was written from here is listed, then what comes.
+            cx.executor().advance_clock(std::time::Duration::from_secs(4));
+            for _ in 0..2 {
+                view.update_in(cx, |this, window, cx| this.terminals_listed(json!({"terminals":terminals}), window, cx));
+                cx.run_until_parked();
+            }
         };
         let run = |cx: &mut gpui::VisualTestContext, args: Value| {
             let (tx, rx) = std::sync::mpsc::channel();
