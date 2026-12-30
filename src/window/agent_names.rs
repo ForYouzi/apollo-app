@@ -47,19 +47,20 @@ fn problem(e: &anyhow::Error) -> String {
     format!("{e:#}{}", if unsure { ". It may have been saved all the same" } else { "" })
 }
 
-/// A terminal shown over what is there without it, and the pane when it is shown in one.
+/// The terminal that is in front, and its pane unless it is shown over the tab or in an agent block.
+/// A pane with a mod has no terminal.
 #[derive(Clone, PartialEq)]
-pub(super) struct ShownView { terminal: String, pane: Option<String> }
+pub(super) struct ShownView { terminal: Option<String>, pane: Option<String> }
 
 impl ShownView {
-    pub(super) fn is(&self, terminal: &str) -> bool { self.terminal == terminal }
+    pub(super) fn is(&self, terminal: &str) -> bool { self.terminal.as_deref() == Some(terminal) }
 }
 
 /// An agent without a pane, the agent it stands below in a list, and how many agents are above it there.
 pub(super) struct Child { pub(super) address: String, pub(super) starter: String, pub(super) depth: usize }
 
-/// When the view in front went by itself, and what is in front since then.
-pub(super) struct LeftView { at: Instant, pane: Option<String>, front: Option<String> }
+/// When what was in front went by itself, and what is in front since then.
+pub(super) struct LeftView { at: Instant, pane: Option<String>, front: Option<ShownView> }
 
 impl AppWindow {
     /// The agent a command is about: the one it names, else the one shown.
@@ -394,40 +395,41 @@ impl AppWindow {
         shown.filter(|a| self.model.pane_of(a).is_none() && self.model.status(a).is_some())
     }
 
-    /// The view of another terminal in this pane; without one, the view in front: over the tab, in an
-    /// agent block, or in the focused pane.
+    /// What this pane shows; without one, what is in front: over the tab, in an agent block or a block
+    /// of the layout, or in the focused pane.
     pub(super) fn shown_view(&self, pane: Option<&str>) -> Option<ShownView> {
         if pane.is_none() {
-            let peek = self.overlays.iter().find(|o| o.id == PEEK).and_then(|o| o.layout.as_ref());
-            let block = || self.shown_agent().filter(|a| self.shows_agent() && self.model.pane_of(a).is_none());
-            let over = peek.and_then(|l| l.terminals().first()?.terminal().map(str::to_owned)).or_else(block);
-            if let Some(terminal) = over { return Some(ShownView { terminal, pane: None }); }
+            let over = self.shown_overlays().find(|o| o.id == PEEK || o.id == shell_run::POPUP).and_then(|o| o.layout.as_ref()?.terminals().first()?.terminal().map(str::to_owned));
+            if over.is_some() { return Some(ShownView { terminal: over, pane: None }); }
+            if self.shows_agent() && let Some(agent) = self.shown_agent() { return Some(ShownView { pane: self.model.pane_of(&agent), terminal: Some(agent) }); }
+            if let Some(block) = terminal_block(self.shown_chrome(), self.focused_pane.as_deref()) { return Some(ShownView { terminal: block.terminal().map(str::to_owned), pane: Some(block.id.clone()) }); }
         }
-        let pane = pane.map(str::to_owned).or_else(|| self.model.focused_pane())?;
-        let terminal = self.swapped.get(&pane).filter(|t| self.live.contains_key(*t))?.clone();
-        Some(ShownView { terminal, pane: Some(pane) })
+        let pane = pane.map(str::to_owned).or_else(|| self.model.focused_pane()).filter(|p| self.model.tab_of(p).is_some())?;
+        Some(ShownView { terminal: self.terminal_in(&pane), pane: Some(pane) })
     }
 
-    fn front(&self) -> Option<String> {
-        self.shown_view(None).map(|v| v.terminal).or_else(|| if self.shows_agent() { self.shown_agent() } else { self.model.address_of(&self.model.focused_pane()?) })
-    }
-
-    /// Notes that the view that was in front went by itself: its terminal ended, and not because the person ended it.
+    /// Notes that what was in front went by itself: its terminal ended or its pane was closed elsewhere,
+    /// and not because the person ended it.
     pub(super) fn note_left(&mut self, was: Option<ShownView>, cx: &App) {
-        let Some(was) = was.filter(|v| !self.person_ended.contains(&v.terminal) && self.shown_view(None).is_none_or(|now| now.terminal != v.terminal)) else { return };
-        self.left_view = Some(LeftView { at: cx.background_executor().now(), pane: was.pane, front: self.front() });
+        let front = self.shown_view(None);
+        let Some(was) = was.filter(|v| match &v.terminal {
+            Some(terminal) => !self.person_ended.contains(terminal) && !front.as_ref().is_some_and(|now| now.is(terminal)),
+            None => front.as_ref() != Some(v),
+        }) else { return };
+        self.left_view = Some(LeftView { at: cx.background_executor().now(), pane: was.pane, front });
     }
 
     /// The menu bar opens: its commands are about what is in front now.
     pub(super) fn menu_bar_opened(&mut self) { self.bar_view = self.shown_view(None); }
 
-    /// Whether what a close was for is gone, so that it must not close what is there instead: the view
-    /// that was in front went by itself less than a second ago, or since the menu with this command opened.
+    /// Whether what a close was for is gone, so that it must not close what is there instead: what
+    /// was in front went by itself less than a second ago, or since the menu with this command opened.
     /// `pane`: the one a click names.
     pub(super) fn close_is_late(&self, pane: Option<&str>, person: bool, cx: &App) -> bool {
         let about = |of: &Option<String>| pane.is_none() || of.is_none() || of.as_deref() == pane;
-        self.menu_view.as_ref().or(self.bar_view.as_ref()).is_some_and(|v| person && about(&v.pane) && self.shown_view(v.pane.as_deref()).as_ref() != Some(v))
-            || self.left_view.as_ref().is_some_and(|v| about(&v.pane) && cx.background_executor().now() - v.at < Duration::from_secs(1) && self.front() == v.front)
+        self.menu_view.as_ref().or(self.bar_view.as_ref()).is_some_and(|v| person && about(&v.pane) && self.shown_view(pane.and(v.pane.as_deref())).as_ref() != Some(v))
+            || self.left_view.as_ref().is_some_and(|v| (about(&v.pane) || about(&v.front.as_ref().and_then(|f| f.pane.clone())))
+                && cx.background_executor().now() - v.at < Duration::from_secs(1) && self.shown_view(None) == v.front)
     }
 
     /// Closes the view of another terminal in a pane or an agent block, and ends nothing: what is

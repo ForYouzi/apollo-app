@@ -476,6 +476,21 @@ const ENDS: &[(&str, &str, &str, &str, &str)] = &[
     ("child over the tab, stream over, then the person went to t1", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t2"),
     ("agent in a block, tab u chosen", "palette pane, key pane, do pane", "t1", "", "t9"),
     ("agent in a block, tab u chosen", "palette tab, key tab, do tab", "t1 t2", "", "t9"),
+    ("agent in a block, stream over", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "", "", "t9"),
+    ("popup over the tab", "palette pane, key pane, do pane, palette tab, key tab, do tab", "t5", "", "t1"),
+    ("popup over the tab, stream over", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "", "", "t1"),
+    ("popup over the tab, stream over", "do pane p", "t1", "", "t2"),
+    ("popup over the tab, stream over 1 s later", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t2"),
+    ("agent, stream over", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "", "", "t2"),
+    ("agent, stream over", "tab x, do tab t", "t2", "", "t9"),
+    ("agent, stream over 1 s later", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "t2", "", "t9"),
+    ("agent, stream over, but the person ended it", "palette pane, key pane, do pane, pane menu, header x", "t2", "", "t9"),
+    ("agent, stream over, then the person went to t2", "palette pane, key pane, do pane, pane menu, header x", "t2", "", "t9"),
+    ("agent, core knows of its end", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "", "", "t2"),
+    ("agent, core knows of its end 1 s later", "palette pane, key pane, do pane, pane menu, header x", "t2", "", "t9"),
+    ("shell, stream over", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "", "", "t1"),
+    ("shell, stream over 1 s later", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t9"),
+    ("shell in the last tab, stream over", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "", "t8"),
 ];
 
 #[test]
@@ -499,6 +514,8 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
         Some(Ok(match request["method"].as_str().unwrap() {
             "terminal.attach" => { let mut all = attached.lock().unwrap(); all.push(terminal); json!({"channel":all.len()}) }
             "terminal.kill" => { let _ = send.send(format!("kill {terminal}")); json!({}) }
+            // Asked for one that is no longer listed.
+            "terminal.get" => json!({"state":"finished","reason":"exited","exit_code":0}),
             _ => json!({}),
         }))
     }, move |channel| { let _ = send_close.send(format!("close {}", streams.lock().unwrap()[channel as usize - 1])); });
@@ -524,6 +541,12 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
             "status":if argv == "zsh" { json!(null) } else { json!({"state":"working","app":"claude-code"}) },"foreground":{"argv":[argv]}});
         let mut live = vec![record("t1", None, "claude"), record("t2", None, "zsh"), record("t3", Some("t1"), "claude"), record("t4", Some("t3"), "claude"), record("t9", None, "claude")];
         let last = front.contains("last tab");
+        // Who is in front.
+        let who = id(if front.starts_with("child") { "t3" } else if front.starts_with("popup") { "t5" } else if front.starts_with("shell") { "t2" } else { "t1" });
+        if front.starts_with("popup") {
+            live.push(record("t5", None, "zsh"));
+            live[5]["labels"] = json!({"apollo.popup":"1"});
+        }
         view.update_in(cx, |this, window, cx| {
             for o in this.overlays.iter().map(|o| o.id.clone()).collect::<Vec<_>>() { this.close_overlay(&o, window, cx); }
             for s in this.model.spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>() { this.model.remove_space(&s); }
@@ -536,7 +559,14 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
                 this.model.split(&id("p"), crate::layout::Axis::Row, &id("p2"), &id("t2"));
                 this.model.add_tab_unselected(&id("s"), crate::model::Tab::new(&id("u"), "", &id("p9"), &id("t9")));
             }
-            this.model.focus_pane(&id(if front == "shell" { "p2" } else { "p" }));
+            else if front.starts_with("shell") {
+                // In a space of its own, and another one beside it.
+                this.model.add_space(&id("s8"), "beside", "", crate::model::Tab::new(&id("v"), "", &id("p8"), &id("t8")));
+                this.model.remove_space(&id("s"));
+                this.model.add_space(&id("s"), "local", "", crate::model::Tab::new(&id("t"), "", &id("p2"), &id("t2")));
+                live.push(record("t8", None, "zsh"));
+            }
+            this.model.focus_pane(&id(if front.starts_with("shell") { "p2" } else { "p" }));
             this.terminals_listed(json!({"terminals":live}), window, cx);
         });
         settle(cx);
@@ -544,6 +574,10 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
             let child = json!({"terminal":id("t3")});
             if front.starts_with("child over the tab") || front.starts_with("child in a block") { this.run("agent.focus", child, window, cx); }
             else if front.starts_with("child in its starter's pane") { this.run("terminal.show", json!({"terminal":id("t3"),"pane":id("p")}), window, cx); }
+            else if front.starts_with("popup") {
+                this.popup = super::shell_run::Popup::Shows(id("t5"));
+                this.open_overlay(super::shell_run::POPUP.into(), super::peek_spec(&id("t5")), window, cx);
+            }
             else if front == "agent in a block, tab u chosen" { this.run("agent.focus", json!({"terminal":id("t1")}), window, cx); this.run("tab.select", json!({"id":id("u")}), window, cx); }
         });
         settle(cx);
@@ -557,16 +591,17 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
         // The child is stopped with Ctrl+Z; its end is known; only its stream has ended yet.
         if front.ends_with("stopped") { (live[2]["suspended"], live[2]["foreground"]["argv"]) = (true.into(), json!(["zsh"])); }
         let later = front.ends_with(" 1 s later");
-        if front.contains("core knows of its end") { live.drain(2..4); }
+        if front.contains("core knows of its end") { if front.starts_with("child") { live.drain(2..4); } else { live.retain(|r| r["address"] != who.as_str()); } }
         if front.ends_with("the person ended it") {
-            view.update_in(cx, |this, window, cx| this.run("terminal.kill", json!({"terminal":id("t3")}), window, cx));
+            view.update_in(cx, |this, window, cx| this.run("terminal.kill", json!({"terminal":who}), window, cx));
             settle(cx);
         }
         view.update_in(cx, |this, window, cx| {
             this.terminals_listed(json!({"terminals":live}), window, cx);
             this.sync(window, cx);
             if front.contains("stream over") {
-                let slot = this.terms.iter().find(|(_, t)| t.address == id("t3")).unwrap().0.clone();
+                let slot = this.terms.iter().find(|(_, t)| t.address == who).unwrap().0.clone();
+                this.terms[&slot].view.update(cx, |v, _| v.ended = Some("exited".into()));
                 this.terminal_ended(&slot, window, cx);
                 this.sync(window, cx);
             }
@@ -577,7 +612,7 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
         arrived(cx);
         all_told.try_iter().count();
 
-        let pane = id(if front == "shell" || front.ends_with("went to t2") { "p2" } else { "p" });
+        let pane = id(if front == "shell" || front.starts_with("agent, ") || front.ends_with("went to t2") { "p2" } else { "p" });
         let answer = view.update_in(cx, |this, window, cx| {
             // A click, the palette and a menu ask as the person; `do` doesn't.
             let mut person = |name: &str, args: Value| { this.handle(super::Request::Run { name: name.into(), args }, window, cx); Value::Null };
@@ -724,5 +759,82 @@ fn menu_keeps_child(cx: &mut gpui::TestAppContext) {
             Some(props) => { open(cx, props); choose(cx); }
         }
         assert_eq!(killed(cx).len(), 1);
+    }
+}
+
+#[test]
+fn a_menu_closes_the_pane_or_popup_it_was_opened_over_or_nothing() {
+    in_own_process("menu_keeps_pane");
+}
+
+#[gpui::test]
+fn menu_keeps_pane(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    use gpui::{Modifiers, point, px};
+    if !running_alone("menu_keeps_pane") { return; }
+    let menu = r#"import { View, div } from "gpui-kit"; import { closeOverlay, props, run } from "apollo";
+        export default class extends View { render() { return div().id("all").size(400).on_click(() => { closeOverlay(props().overlay); run(props().command, {}); }); } }"#;
+    let (view, cx, requests) = with_a_child(cx, "menu", menu, json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let settle = |cx: &mut gpui::VisualTestContext, ms: u64| { cx.run_until_parked(); cx.executor().advance_clock(std::time::Duration::from_millis(ms)); cx.run_until_parked(); };
+    let killed = |cx: &mut gpui::VisualTestContext| { cx.run_until_parked(); requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, params)| params["terminal"].as_str().unwrap().to_owned()).collect::<Vec<_>>() };
+    let ends = |cx: &mut gpui::VisualTestContext, terminal: &str| view.update_in(cx, |this, window, cx| {
+        let slot = this.terms.iter().find(|(_, t)| t.address == terminal).unwrap().0.clone();
+        this.terms[&slot].view.update(cx, |v, _| v.ended = Some("exited".into()));
+        this.terminal_ended(&slot, window, cx);
+    });
+    let go = |cx: &mut gpui::VisualTestContext, pane: &str| view.update_in(cx, |this, window, cx| { this.run_as("pane.focus", json!({"pane":pane}), false, window, cx); });
+    let popup = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| {
+        this.live.insert("t7".into(), json!({"address":"t7","state":"live","labels":{"apollo.popup":"1"}}));
+        this.popup = super::shell_run::Popup::Shows("t7".into());
+        this.open_overlay(super::shell_run::POPUP.into(), super::peek_spec("t7"), window, cx);
+    });
+    // The menu opens over `front`, then something happens, long before the choice.
+    let chosen = |cx: &mut gpui::VisualTestContext, command: &str, front: &dyn Fn(&mut gpui::VisualTestContext), then: &dyn Fn(&mut gpui::VisualTestContext)| {
+        front(cx);
+        settle(cx, 100);
+        view.update_in(cx, |this, window, cx| this.open_overlay("palette".into(), json!({"mod":"menu","kind":"popup","at":{"x":10,"y":10},"width":400,"height":400,"props":{"command":command}}), window, cx));
+        settle(cx, 100);
+        then(cx);
+        settle(cx, 60_000);
+        killed(cx);
+        cx.simulate_click(point(px(100.), px(100.)), Modifiers::default());
+        settle(cx, 100);
+        (killed(cx), view.update_in(cx, |this, _, _| (this.overlays.len(), this.model.focused_pane())))
+    };
+    let on = |pane: &str| (0, Some(pane.to_owned()));
+    for command in ["pane.close", "tab.close"] {
+        // A script goes to the other pane, or to another tab.
+        assert_eq!(chosen(cx, command, &|cx| go(cx, "p"), &|cx| go(cx, "p2")), (vec![], on("p2")), "{command}");
+        assert_eq!(chosen(cx, command, &|cx| go(cx, "p"), &|cx| go(cx, "p9")), (vec![], on("p9")), "{command}");
+        // The line in the popup is done.
+        assert_eq!(chosen(cx, command, &|cx| { go(cx, "p"); popup(cx) }, &|cx| ends(cx, "t7")), (vec![], on("p")), "{command}");
+    }
+    // Its program ends.
+    assert_eq!(chosen(cx, "pane.close", &|cx| go(cx, "p"), &|cx| ends(cx, "t1")), (vec![], on("p2")));
+    // What is there still closes.
+    assert_eq!(chosen(cx, "pane.close", &|cx| go(cx, "p2"), &|_| {}), (vec!["t2".into()], on("p9")));
+}
+
+#[test]
+fn what_opens_over_the_view_of_a_child_is_told_that_the_child_is_in_front() {
+    in_own_process("front_when_opened");
+}
+
+#[gpui::test]
+fn front_when_opened(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("front_when_opened") { return; }
+    // As the palette does it, when it opens.
+    let list = r#"import { View, div } from "gpui-kit"; import { focused, setShared } from "apollo";
+        export default class extends View { init() { const { pane, terminal, shown } = focused(); setShared("probe", { pane, terminal, shown }); } render() { return div(); } }"#;
+    let (view, cx, _requests) = with_a_child(cx, "list", list, json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    for (name, args, told) in [("agent.focus", json!({"terminal":"t3"}), json!({"pane":null,"terminal":"t3","shown":null})), ("terminal.show", json!({"terminal":"t3","pane":"p"}), json!({"pane":"p","terminal":"t1","shown":"t3"}))] {
+        view.update_in(cx, |this, window, cx| this.run(name, args, window, cx));
+        cx.run_until_parked();
+        view.update_in(cx, |this, window, cx| this.open_overlay("palette".into(), json!({"mod":"list","kind":"dialog"}), window, cx));
+        cx.run_until_parked();
+        assert_eq!(crate::mods::shared("probe"), Some(told), "{name}");
+        view.update_in(cx, |this, window, cx| { for id in ["palette", super::PEEK] { this.close_overlay(id, window, cx); } });
+        cx.run_until_parked();
     }
 }

@@ -2668,6 +2668,7 @@ impl AppWindow {
             d.iter().map(|(m, s)| (m.clone(), s.connected, s.available, s.blocked, s.error.clone(), s.layout())).collect::<Vec<_>>()
         };
         let (listing, was) = (results.is_empty(), shown(&self.documents));
+        let front = self.shown_view(None);
         // A core that is gone says nothing of its machines any more.
         let told = if self.core.gone() { mods::publish_machine_records(Value::Null) }
             else { machines.as_ref().is_some_and(|m| mods::publish_machine_records(m["machines"].clone())) };
@@ -2802,6 +2803,7 @@ impl AppWindow {
             cx.notify();
         }
         if told { self.refresh_snapshot_mods(cx); }
+        if changed { self.note_left(front, cx); }
         changed
     }
 
@@ -3337,12 +3339,14 @@ impl AppWindow {
             let address = t.address.clone();
             if closed && self.chrome.find(block).and_then(Node::terminal) == Some(address.as_str()) {
                 self.slot_closed(block, address, why != "killed");
-                return self.sync(window, cx);
+                self.sync(window, cx);
+                return self.note_left(was, cx);
             }
             if closed && self.model.address_of(block).as_ref() == Some(&address) {
                 let code = self.terms.get(block).and_then(|t| t.view.read(cx).exit_code);
                 self.pane_closed(block, why != "killed", code);
-                return self.sync(window, cx);
+                self.sync(window, cx);
+                return self.note_left(was, cx);
             }
         }
         // Otherwise the next listing checks closure; core owns lost terminals.
@@ -3744,6 +3748,7 @@ impl AppWindow {
     fn checked_closed(&mut self, generation: u64, checked: Vec<(String, String, anyhow::Result<Value>)>, window: &mut Window, cx: &mut Context<Self>) {
         self.checking_closed = false;
         if generation != self.core_generation { return; }
+        let was = self.shown_view(None);
         let mut changed = false;
         for (pane, addr, result) in checked {
             if self.chrome.find(&pane).and_then(Node::terminal) == Some(addr.as_str()) {
@@ -3767,7 +3772,10 @@ impl AppWindow {
                 }
             }
         }
-        if changed { self.sync(window, cx); }
+        if changed {
+            self.sync(window, cx);
+            self.note_left(was, cx);
+        }
     }
 
     fn just_born(&self, addr: &str) -> bool {
