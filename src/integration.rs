@@ -132,7 +132,9 @@ impl There {
 
     /// Its exit code, and what it wrote and said was wrong.
     fn exec(&self, argv: Vec<String>) -> Result<(Option<i64>, String, String)> {
-        let answer = self.core.call_timeout("machine.exec", json!({"argv": argv, "on": self.on, "timeout": 30}), Duration::from_secs(70))?;
+        // `cmd` looks for a program in the folder it runs in first, unless this says no.
+        let env = if self.machine.os == Os::Windows { json!({"NoDefaultCurrentDirectoryInExePath": "1"}) } else { json!({}) };
+        let answer = self.core.call_timeout("machine.exec", json!({"argv": argv, "on": self.on, "env": env, "timeout": 30}), Duration::from_secs(70))?;
         let text = |name: &str| STANDARD.decode(answer[name].as_str().unwrap_or_default()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
         Ok((answer["code"].as_i64(), text("stdout"), text("stderr")))
     }
@@ -363,6 +365,7 @@ mod tests {
                 }
                 "machine.exec" => {
                     let argv: Vec<String> = serde_json::from_value(params["argv"].clone()).unwrap();
+                    assert_eq!(params["env"]["NoDefaultCurrentDirectoryInExePath"] == "1", cfg!(windows));
                     let done = std::process::Command::new(&argv[0]).args(&argv[1..]).env("SHELL", "/bin/sh").env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME").env_remove("XDG_CONFIG_HOME").output().unwrap();
                     json!({"code": done.status.code(), "stdout": STANDARD.encode(done.stdout), "stderr": STANDARD.encode(done.stderr)})
                 }

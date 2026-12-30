@@ -172,7 +172,8 @@ fn resolve_executable(command: &str, path: Option<&OsStr>) -> Result<PathBuf, St
     let path = path.ok_or_else(|| {
         format!("running `{command}` failed: the host PATH environment variable is not set")
     })?;
-    for directory in std::env::split_paths(path) {
+    // An empty or relative one means the folder that this runs in: anybody can put a program there.
+    for directory in std::env::split_paths(path).filter(|directory| directory.is_absolute()) {
         let candidate = directory.join(command);
         if executable_file(&candidate) {
             return Ok(candidate);
@@ -460,6 +461,14 @@ mod tests {
             executable
         );
         assert!(resolve_executable("missing", Some(OsStr::new("/not/here"))).is_err());
+        // Not in a folder that depends on where this runs.
+        let here = std::env::current_dir().expect("a working directory");
+        let up = "../".repeat(here.components().count() - 1);
+        let relative = format!("{up}{}", directory.canonicalize().expect("test directory").display().to_string().trim_start_matches('/'));
+        assert!(std::path::Path::new(&relative).join("outside-default-path").is_file());
+        for path in [relative.as_str(), ".", ""] {
+            assert!(resolve_executable("outside-default-path", Some(OsStr::new(path))).is_err(), "{path}");
+        }
 
         let _ = std::fs::remove_dir_all(directory);
     }

@@ -26,7 +26,8 @@ export async function installed(platform, on) {
   let first;
   if (platform === "windows" && !on) {
     await Promise.all(EDITORS.filter((e) => !e.only).map(async (e) => {
-      const r = await exec("where", [e.bin]).catch(() => null), path = r?.code === 0 ? r.stdout.split(/\r?\n/).find((l) => /\.(exe|cmd|bat)$/i.test(l)) : null;
+      // Only in PATH: by itself it looks in the folder it runs in first.
+      const r = await exec("where", [`$PATH:${e.bin}`]).catch(() => null), path = r?.code === 0 ? r.stdout.split(/\r?\n/).find((l) => /\.(exe|cmd|bat)$/i.test(l)) : null;
       if (path) found.set(e.name, path);
     }));
     const r = await exec("cmd", ["/d", "/c", "echo %VISUAL%& echo %EDITOR%"]).catch(() => null);
