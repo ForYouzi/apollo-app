@@ -160,7 +160,7 @@ fn line(at: jiff::Timestamp, level: Level, text: &str) -> String {
 }
 
 /// With everything escaped that could make it two.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let mut line = String::with_capacity(text.len());
     for c in text.chars() {
         // Line breaks, and what turns the rest of a line around.
@@ -460,7 +460,7 @@ mod tests {
     #[test]
     fn nothing_writes_a_log_but_this_file() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let answers = ["src/main.rs", "src/control.rs", "src/import.rs", "src/macos_check.rs", "crates/apollo-shell/src/host.rs"];
+        let answers = ["src/main.rs", "src/control.rs", "src/import.rs", "src/github_mods.rs", "src/macos_check.rs", "crates/apollo-shell/src/host.rs"];
         let around = regex::Regex::new(r"\b(tracing|log|env_logger)::|\be?print(ln)?!|\bdbg!|\bstd(err|out)\(\)|OutputDebugString|NSLog").unwrap();
         let mut folders = vec![root.join("src"), root.join("crates/apollo-shell/src")];
         let (mut wrong, mut files) = (Vec::new(), 0);

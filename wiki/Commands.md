@@ -227,6 +227,15 @@ Take a terminal's pane away and disable core keep; it keeps running (a sub-agent
 |---|---|
 | `terminal` | yes |
 
+## `terminal.start_again`
+
+Start a terminal that waits because its folder is gone, with its conversation: in this folder (asks the person when no folder). Default: the focused one. It starts by itself when its folder is back.
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+| `folder` | no |
+
 ## `terminal.right_click`
 
 Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: "program" or "menu" (Apollo's, the default). Shift+right-click is always the menu.

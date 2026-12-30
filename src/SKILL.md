@@ -291,6 +291,9 @@ apollo-app status
 apollo-app shot /tmp/mod.png   # then look at the picture
 ```
 
+`apollo-app mod install <owner/repo[/folder][@tag]>` brings a mod from GitHub, `mod update`, `mod remove`
+and `mod list` look after those. Without `--yes` it only shows what the mod is; ask the person before you add it.
+
 `check` loads and renders the mod's view if it has one. It validates link rules.
 For mods with link rules and standalone link mods, it checks the `handleLink`
 export in `link.js` without running the module.

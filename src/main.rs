@@ -11,6 +11,7 @@ mod completion;
 mod control;
 mod core_bin;
 mod files;
+mod github_mods;
 mod apc;
 mod import;
 mod install_folder;
@@ -70,6 +71,8 @@ Usage:
   apollo-app check <mod folder>     load a mod once and report what's wrong
   apollo-app check-settings         say what is wrong in settings, keys, programs, themes and layouts
   apollo-app report                 versions, system and counts for a report about a bug, nothing private
+  apollo-app mod install <owner/repo[@tag]>   a mod from GitHub: says what it is, asks, checks it
+  apollo-app mod update|remove|list     the mods that came from GitHub (--yes: don't ask)
   apollo-app import <folder>       bring settings, keys, layouts, themes and mods from another home, once
   apollo-app completion <shell>     a script that completes these in zsh, bash, fish or powershell
   apollo-app --skill                Agent Skill: driving the window, and where apc fits
@@ -109,6 +112,10 @@ fn link_check_path(args: &[String]) -> Option<&std::path::Path> {
 
 /// A check runs real mod operations: with the window's core, never another program called `apc`.
 fn prepare_check() -> Result<(), String> {
+    if std::env::var_os(mods::HELD).is_some() {
+        core_bin::use_none();
+        return Ok(());
+    }
     let choices = settings::load_connection_choices().unwrap_or_default();
     wsl::init(choices.wsl);
     match (core_bin::find(choices.core.as_deref())?, wsl::active()) {
@@ -165,6 +172,9 @@ fn main() {
     }
     if args.get(1).is_some_and(|a| a == "completion") {
         std::process::exit(completion::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "mod") {
+        std::process::exit(github_mods::run(&args[2..]));
     }
     // Anything else from a shell answers in the shell; only a bare launch opens the window.
     match args.get(1).map(String::as_str) {

@@ -367,7 +367,7 @@ impl EventLines {
         let mut set = |keys: &[&str]| keys.iter().for_each(|k| t[*k] = data[*k].clone());
         match kind {
             "finished" | "lost" => {
-                set(&["reason", "exit_code", "signal", "finished_ms", "waiting"]);
+                set(&["reason", "exit_code", "signal", "finished_ms", "waiting", "missing_folder"]);
                 t["state"] = if kind == "lost" { "live" } else { "finished" }.into();
                 t["progress"] = Value::Null;
                 if kind == "lost" {
@@ -388,7 +388,8 @@ impl EventLines {
             "title" => set(&["title"]),
             "labels" => set(&["labels"]),
             "keep" => set(&["keep", "recovery", "waiting", "die_with_parent"]),
-            "waiting" => set(&["waiting"]),
+            // Until its folder is there again, if that is what it waits for.
+            "waiting" => set(&["waiting", "missing_folder"]),
             "suspended" => set(&["suspended"]),
             // Not shown, and up to five a second: kept true, but no news.
             "progress" => {
@@ -443,10 +444,10 @@ fn patience(method: &str, params: &Value) -> Duration {
     let afar = params["on"].is_string() || params["terminal"].as_str().is_some_and(|t| t.contains('/'));
     Duration::from_secs(match method {
         // The core dials for 30 s, gives the other one 30 s, and 60 s more to a start.
-        "terminal.run" if afar => 125,
+        "terminal.run" | "terminal.recover" if afar => 125,
         "terminal.attach" | "terminal.keep" | "terminal.kill" if afar => 65,
         // 10 s for the program to start or end, and 10 s to save that.
-        "terminal.run" | "terminal.kill" => 25,
+        "terminal.run" | "terminal.recover" | "terminal.kill" => 25,
         _ => 10,
     })
 }
@@ -1153,8 +1154,10 @@ mod tests {
         assert!(tell(&mut lines, "lost", json!({"reason": "signaled", "exit_code": null, "signal": 9, "finished_ms": null, "waiting": true})));
         let lost = &lines.live()["terminals"][0];
         assert_eq!((&lost["waiting"], &lost["pid"], lost.get("foreground")), (&json!(true), &Value::Null, None));
+        assert!(tell(&mut lines, "waiting", json!({"waiting": true, "missing_folder": "/gone"})));
+        assert_eq!(lines.live()["terminals"][0]["missing_folder"], "/gone");
         assert!(tell(&mut lines, "waiting", json!({"waiting": false})));
-        assert_eq!(lines.terminals[0]["waiting"], false);
+        assert_eq!((&lines.terminals[0]["waiting"], &lines.terminals[0]["missing_folder"]), (&json!(false), &Value::Null));
         assert!(!lines.push(b"{\"method\":\"heartbeat\",\"params\":{\"seq\":99}}\n").terminals);
         assert!(tell(&mut lines, "title", json!({"title": "on"})), "a heartbeat is no event");
     }

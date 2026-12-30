@@ -658,6 +658,8 @@ pub struct AppWindow {
     core_generation: u64,
     /// What the core knows about bringing agents back. None while a pass runs.
     agents_told: Option<crate::resume::Told>,
+    /// Terminals whose folder is gone, that the person was told of.
+    folderless: HashSet<String>,
     agents_told_at: Option<Instant>,
     /// Launch labels keep a terminal list event from placing a pane before its run reply.
     /// By pane: the space it goes to, and its number there.
@@ -803,6 +805,7 @@ impl AppWindow {
             born: RefCell::new(HashMap::new()),
             core_generation: 0,
             agents_told: Some(Default::default()),
+            folderless: HashSet::new(),
             agents_told_at: None,
             launch_view: LaunchView::default(),
             navigation_revision: 0,
@@ -2932,6 +2935,7 @@ impl AppWindow {
                 self.alert(&addr, alert, looking, window, cx);
             }
         }
+        self.tell_missing_folders(window, cx);
         self.track_folders(window, cx);
         for t in self.terms.values() {
             if self.live.get(&t.address).is_some_and(|r| r["pid"].as_u64().is_some()) {
@@ -2963,19 +2967,8 @@ impl AppWindow {
         if looking || self.person.notifications == settings::NotificationDelivery::Off {
             return;
         }
-        let rec = self.live.get(addr);
-        let app = self.model.agents.get(addr).and_then(|a| a.app.clone());
-        let called = self.model.pane_of(addr).and_then(|p| self.model.tab_of(&p)?.root.find(&p)?.title.clone());
-        let name = self.agent_name(addr).map(str::to_owned).or(called)
-            .or_else(|| rec.and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned))
-            .or_else(|| app.as_deref().map(crate::programs::name))
-            .unwrap_or_else(|| "An agent".into());
-        // A sub-agent lives where its top agent does.
-        let home = self.root_agent(addr);
-        let place = self.model.pane_of(&home).and_then(|pane| {
-            let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
-            Some(format!("{} / {}", self.model.space_name(p, &self::home()), Model::tab_name(p, c)))
-        });
+        let name = self.called(addr).unwrap_or_else(|| "An agent".into());
+        let place = self.place_of(addr);
         let (title, level) = match alert {
             model::Alert::Blocked => (format!("{name} needs you"), "error"),
             model::Alert::Done => (format!("{name} finished"), "info"),
@@ -2985,6 +2978,66 @@ impl AppWindow {
             "action": { "name": "agent.focus", "args": { "terminal": addr } },
         });
         self.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
+    }
+
+    /// What a terminal is called: its agent, its pane, itself, or the program it runs.
+    fn called(&self, addr: &str) -> Option<String> {
+        let title = || self.model.pane_of(addr).and_then(|p| self.model.tab_of(&p)?.root.find(&p)?.title.clone());
+        self.agent_name(addr).map(str::to_owned).or_else(title)
+            .or_else(|| self.live.get(addr).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned))
+            .or_else(|| self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name))
+    }
+
+    /// Its space and tab. A sub-agent lives where its top agent does.
+    fn place_of(&self, addr: &str) -> Option<String> {
+        let pane = self.model.pane_of(&self.root_agent(addr))?;
+        let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
+        Some(format!("{} / {}", self.model.space_name(p, &self::home()), Model::tab_name(p, c)))
+    }
+
+    /// Says once that a pane's folder was gone when the core wanted to start it again. It waits
+    /// with its conversation, and the core starts it as soon as the folder is back.
+    fn tell_missing_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let missing: BTreeMap<String, String> = self.live.iter().filter(|(addr, _)| self.model.pane_of(addr).is_some())
+            .filter_map(|(addr, r)| Some((addr.clone(), r["missing_folder"].as_str()?.to_owned()))).collect();
+        self.folderless.retain(|addr| missing.contains_key(addr));
+        for (addr, folder) in missing {
+            if !self.folderless.insert(addr.clone()) { continue; }
+            let name = self.called(&addr).unwrap_or_else(|| "A terminal".into());
+            let place = self.place_of(&addr).map(|place| format!("{place}: ")).unwrap_or_default();
+            let notification = json!({
+                "title": format!("{name} waits for its folder"), "level": "error", "timeout": 12000,
+                "body": format!("{place}{folder} is gone. It goes on when the folder is back. Click to start it in another one."),
+                "action": { "name": "terminal.start_again", "args": { "terminal": addr } },
+            });
+            self.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
+        }
+    }
+
+    /// Starts a terminal that waits, with its conversation if it has one: in this folder, which a
+    /// person is asked for, or where it was.
+    fn start_again(&mut self, args: &Value, person: bool, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
+        let Some(terminal) = self.agent_arg(args, window, cx) else { return json!({ "error": "no terminal to start again" }) };
+        let Some(record) = self.live.get(&terminal) else { return json!({ "error": format!("no terminal {terminal:?}") }) };
+        if record["waiting"] != true { return json!({ "error": format!("{terminal} does not wait: its program runs") }); }
+        let folder = Self::arg(args, "folder").map(str::trim).filter(|f| !f.is_empty());
+        if person && folder.is_none() {
+            let was = record["missing_folder"].as_str().or(record["cwd"].as_str()).unwrap_or_default();
+            let props = json!({ "title": "start in another folder", "label": "Folder", "save": "Start", "arg": "folder", "value": was,
+                "command": { "name": "terminal.start_again", "args": { "terminal": terminal } } });
+            self.open_overlay("rename".into(), json!({ "mod": "prompt", "kind": "dialog", "width": 380, "props": props }), window, cx);
+            return json!({ "asked": "folder" });
+        }
+        let mut params = json!({ "terminal": terminal });
+        if let Some(folder) = folder {
+            let here = !terminal.contains('/');
+            params["cwd"] = match folder.strip_prefix('~').filter(|rest| here && (rest.is_empty() || rest.starts_with('/'))) {
+                Some(rest) => format!("{}{rest}", home()),
+                None => folder.to_owned(),
+            }.into();
+        }
+        self.start_waiting(terminal, params, reply, window, cx);
+        json!({ "ok": true })
     }
 
     /// Keeps the model true to core, on every listing: drops panes whose terminal
@@ -3955,6 +4008,9 @@ impl AppWindow {
         }
         if name == "agent.rename" {
             return self.rename_agent(&args, reply, window, cx);
+        }
+        if name == "terminal.start_again" {
+            return self.start_again(&args, person, reply, window, cx);
         }
         if person {
             // A page has the terminals' place: that is what closes, not a terminal nobody sees.
@@ -10506,6 +10562,76 @@ export default class extends View {
             cx.run_until_parked();
             assert_eq!(requests.try_iter().collect::<Vec<_>>(), [sent]);
         }
+    }
+
+    #[test]
+    fn a_pane_whose_folder_is_gone_says_it_once_and_can_start_elsewhere() {
+        in_own_process("missing_folder");
+    }
+
+    /// What the core says while the folder of a resume command is gone (`missing_folder`).
+    #[gpui::test]
+    fn missing_folder(cx: &mut gpui::TestAppContext) {
+        use serde_json::{Value, json};
+        if !running_alone("missing_folder") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| {
+            if request["method"] != "terminal.recover" { return Some(Ok(json!({}))); }
+            let params = request["params"].clone();
+            send.send(params.clone()).unwrap();
+            Some(if params["cwd"] == "/nowhere" { Err(json!({"message":"no folder \"/nowhere\"","data":{"kind":"spawn_failed","cause":"no_folder"}})) } else { Ok(json!({"address":params["terminal"],"pid":9})) })
+        });
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.model.add_space("s1", "shop", "", crate::model::Tab::new("a", "main", "pa", "t1"));
+            this.model.split("pa", crate::layout::Axis::Row, "pb", "t2");
+            this.run_as("space.select", json!({"id":"s1"}), false, window, cx);
+        });
+        let waits = |folder: Option<&str>| json!({"address":"t1","state":"live","keep":true,"pid":null,"waiting":folder.is_some(),"missing_folder":folder,"cwd":"/code","labels":{},"agent_name":"Fix login"});
+        let list = |cx: &mut gpui::VisualTestContext, first: Value| view.update_in(cx, |this, window, cx| {
+            this.terminals_listed(json!({"terminals": [first, {"address":"t2","state":"live","keep":true,"pid":8,"labels":{}}, {"address":"t3","state":"live","waiting":true,"missing_folder":"/helper","labels":{}}]}), window, cx);
+        });
+        let toasts = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast)
+            .map(|o| o.instance.as_ref().unwrap().props.clone()).collect::<Vec<_>>());
+        for _ in 0..3 { list(cx, waits(Some("/code/api"))); }
+        let told = toasts(cx);
+        assert_eq!(told.len(), 1, "once, and not for a terminal without a pane: {told:?}");
+        assert!(told[0]["title"].as_str().unwrap().contains("waits for its folder"));
+        assert!(told[0]["body"].as_str().unwrap().contains("shop / main: /code/api is gone"), "{told:?}");
+        assert_eq!(told[0]["action"], json!({"name":"terminal.start_again","args":{"terminal":"t1"}}));
+        view.update_in(cx, |this, _, _| assert_eq!(this.model.all_addresses(), ["t1", "t2"], "its pane stays"));
+
+        let run = |cx: &mut gpui::VisualTestContext, args: Value, person: bool| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let answer = view.update_in(cx, |this, window, cx| this.run_command("terminal.start_again", args, person, &mut Some(tx), window, cx));
+            cx.run_until_parked();
+            rx.try_recv().unwrap_or(answer)
+        };
+        // A person is asked for the folder, with the old one to change.
+        assert_eq!(run(cx, json!({"terminal":"t1"}), true), json!({"asked":"folder"}));
+        view.update_in(cx, |this, window, cx| {
+            let props = this.overlays.last().unwrap().instance.as_ref().unwrap().props.clone();
+            assert_eq!((&props["value"], &props["arg"], &props["command"]["args"]), (&json!("/code/api"), &json!("folder"), &json!({"terminal":"t1"})));
+            this.close_overlay("rename", window, cx);
+        });
+        assert_eq!(requests.try_iter().count(), 0);
+        assert!(run(cx, json!({"terminal":"t1","folder":"/nowhere"}), false)["error"].as_str().unwrap().contains("/nowhere"));
+        assert_eq!(run(cx, json!({"terminal":"t1","folder":"~/api"}), false)["pid"], 9);
+        run(cx, json!({"terminal":"t1"}), false);
+        assert_eq!(requests.try_iter().collect::<Vec<_>>(), [
+            json!({"terminal":"t1","cwd":"/nowhere"}), json!({"terminal":"t1","cwd":format!("{}/api", super::home())}), json!({"terminal":"t1"}),
+        ]);
+        assert!(run(cx, json!({"terminal":"t2","folder":"/code"}), false)["error"].as_str().unwrap().contains("does not wait"));
+
+        view.update_in(cx, |this, _, _| assert_eq!(this.model.all_addresses(), ["t1", "t2"]));
+
+        // It runs again, and loses its folder another time: that is news.
+        list(cx, waits(None));
+        let before = toasts(cx);
+        list(cx, waits(Some("/code/api")));
+        let after = toasts(cx);
+        assert_eq!(after.len(), before.len() + 1, "{before:?} {after:?}");
     }
 
     #[test]

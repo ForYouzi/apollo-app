@@ -94,7 +94,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Apollo on every start: don't edit, it won't stick |
 | `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Apollo |
 | `app.log`, `app.log.1` | what the app did and what failed, 1 MB each | written by Apollo |
-| `shared.json`, `data/`, `seen.json`, `installed.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
+| `shared.json`, `data/`, `seen.json`, `installed.json`, `github-mods.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
 
 Shared state is saved atomically in the background, with the latest change winning.
 If `shared.json` is invalid, Apollo logs an error and keeps it as
@@ -164,6 +164,10 @@ the highlighted line shows where it will land.
   and takes back what this window told core. Apollo doesn't do this for the terminals of
   Apollo TUI (a label that starts with `tui.`) and what they started.
   An exited or killed terminal is closed, not restarted.
+  When the folder of an agent that would come back is gone, its pane waits with its
+  conversation, and a notification says so once. Core starts it when the folder is back;
+  `terminal.start_again {terminal?, folder?}` starts it in another folder now. Its record in
+  `terminals()` has `waiting: true` and `missing_folder` meanwhile.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
 - Every terminal is a core terminal. Apollo labels the ones in a pane with
   `apollo.pane=<id>`; never set that yourself. **A terminal you start with
@@ -746,6 +750,28 @@ Asked to add one from a folder, such as one on GitHub (a layout is
    The person's own layout stays as it was; `ctrl-shift-l` switches back,
    and deleting the files removes it.
 
+A mod that is on GitHub by itself has a command:
+
+```sh
+apollo-app mod install owner/repo            # its default branch; owner/repo@v1.2 for a tag, branch or commit
+apollo-app mod install owner/repo/mods/clock # one of several
+apollo-app mod update                        # all of them, or: update clock
+apollo-app mod list
+apollo-app mod remove clock
+```
+
+- It shows the commit, the files and what the code names (programs, network, files), and asks.
+  Without a terminal it only shows that and ends with 2: tell the person what it says, and add
+  `--yes` when they agree. Still read the code first: the list is no proof.
+- The mod is a folder with a `main.js` (or `link.js`): the repository itself, its only `mods/<name>/`, or the
+  folder you name. It goes to `mods/<name>/`, named after its folder or the repository.
+- It runs `apollo-app check` once before the mod counts, with no programs, network or writes. Nothing else of it runs.
+- `update` shows what changed since the commit you have. A tag or commit you named stays the one you named:
+  `install` it again with another one to move.
+- A mod with any change of the person's is never updated or removed. Links, files over 4 MB, a mod
+  over 16 MB and hidden files don't come along: hidden ones are left out, the others stop the install.
+- `github-mods.json` says what came from where. Don't edit it.
+
 ## Keys: `keys.json`
 
 On upgrade, an untouched keys file from an earlier release gets the current
@@ -942,6 +968,8 @@ The main ones:
   `terminal.send_key {keys, terminal?}` (one key in keys.json syntax, defaulting to
   the focused terminal; requires an attached view and uses the terminal's current
   keyboard mode and typing connection; while apollo-core restarts it is kept as typing is),
+  `terminal.start_again {terminal?, folder?}` (a terminal that waits for its folder starts
+  in this one, with its conversation; a person without `folder` is asked for it),
   `terminal.right_click {to: "program" | "menu", terminal?}` (where right-clicks go
   when the program takes the mouse; kept as its label `apollo.right-click=program`;
   Shift+right-click is always Apollo's menu),

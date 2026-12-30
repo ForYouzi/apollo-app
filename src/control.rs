@@ -25,6 +25,8 @@ fn reply_timeout(cmd: &Value) -> Duration {
         }
         // Longer than the core has to save a name on another machine.
         if action == "agent.rename" { return Duration::from_secs(15); }
+        // A start by the core, also on another machine.
+        if action == "terminal.start_again" { return Duration::from_secs(135); }
         if action == "agent.interrupt" { return Duration::from_secs(75); }
         if action == "machine.update" { return Duration::from_secs(605); }
         // Git may write a whole checkout, and the space's terminal starts after it.

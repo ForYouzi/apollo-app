@@ -95,5 +95,6 @@
   "Name a machine, upper case and spaces too (asks the person when no name). Commands and addresses use the name in small letters, with - for a space.": "为机器命名，可以使用大写字母和空格（没有名称时询问用户）。命令和地址使用小写的名称，并用 - 代替空格。",
   "Copy this computer's apollo-core to a machine. Its terminals keep running.": "把这台电脑的 apollo-core 复制到一台机器。它的终端会继续运行。",
   "Forget a machine (asks first unless confirmed). Its terminals keep running there.": "忘记一台机器（除非已确认，否则先询问）。它的终端在那里继续运行。",
-  "Order the agent lists: by \"space\", or by \"priority\" (those that need you first).": "设置智能体列表的顺序：按空间（\"space\"），或按优先级（\"priority\"，需要你的排在前面）。"
+  "Order the agent lists: by \"space\", or by \"priority\" (those that need you first).": "设置智能体列表的顺序：按空间（\"space\"），或按优先级（\"priority\"，需要你的排在前面）。",
+  "Start a terminal that waits because its folder is gone, with its conversation: in this folder (asks the person when no folder). Default: the focused one. It starts by itself when its folder is back.": "启动一个因文件夹不存在而等待的终端，并带回它的对话：在这个文件夹中启动（不给出文件夹时询问用户）。默认是当前聚焦的终端。它的文件夹重新出现后，它会自动启动。"
 }

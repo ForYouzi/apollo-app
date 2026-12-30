@@ -309,6 +309,12 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   app.terminals[1].agent_name = "Second Look";
   expect(entries().map((e: any) => e.title)).toContain("End helper: Second Look");
   app.terminals[1].agent_name = null;
+  // One that waits for its folder can start elsewhere.
+  expect(titles).not.toContain("Start in another folder…");
+  app.terminals[0].waiting = true;
+  const elsewhere: any = entries().find((e: any) => e.title === "Start in another folder…");
+  expect([elsewhere.name, elsewhere.args]).toEqual(["terminal.start_again", { terminal: "t1" }]);
+  app.terminals[0].waiting = false;
   // Two helpers of one name say which is which.
   app.terminals.push({ address: "devbox/t9", parent: "t1", state: "live", name: "tests" });
   const same = entries().map((e: any) => e.title).filter((title: string) => title.startsWith("End helper"));

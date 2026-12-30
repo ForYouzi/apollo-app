@@ -392,6 +392,37 @@ fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
     }
 }
 
+/// Its conversation starts in the folder that a person names, and it waits on when that isn't there.
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn a_waiting_terminal_starts_in_another_folder_on_a_real_core() {
+    let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
+    assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+    crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+    mods::write_workspace().unwrap();
+    let (gone, new) = (mods::home().join("gone"), mods::home().join("new"));
+    for folder in [&gone, &new] { std::fs::create_dir(folder).unwrap(); }
+    let mut look = open("core", out, Default::default(), |_| Core::connect().unwrap());
+    let core = look.edit(|this, _, _| this.core.clone());
+    let ask = |method: &str, params: Value| core.call(method, params).unwrap();
+    look.wait();
+    look.run("space.new", json!({ "name": "first", "folder": gone, "argv": ["/bin/sh", "-c", "sleep 600"] }));
+    look.wait();
+    let terminal = ask("terminal.list", json!({}))["terminals"][0]["address"].as_str().unwrap().to_owned();
+    ask("terminal.keep", json!({ "terminal": terminal, "recovery": "manual" }));
+    ask("terminal.resume", json!({ "terminal": terminal, "argv": ["/bin/sh", "-c", "echo talk goes on in $(pwd); sleep 600"], "cwd": gone, "how": "direct" }));
+    ask("terminal.park", json!({ "terminals": [terminal] }));
+    std::fs::remove_dir(&gone).unwrap();
+    until(&mut look, "it waits", |look| look.edit(|this, _, _| this.live[&terminal]["waiting"] == true));
+
+    look.run("terminal.start_again", json!({ "terminal": terminal, "folder": gone }));
+    look.wait();
+    assert_eq!(ask("terminal.get", json!({ "terminal": terminal }))["waiting"], true);
+    look.run("terminal.start_again", json!({ "terminal": terminal, "folder": new }));
+    until(&mut look, "it goes on in the new folder", |_| ask("terminal.read", json!({ "terminal": terminal }))["text"].as_str().is_some_and(|text| text.contains("talk goes on in") && text.contains("/new")));
+    until(&mut look, "its pane shows it", |look| look.edit(|this, _, cx| this.terms.values().any(|t| t.address == terminal && t.view.read(cx).is_attached())));
+}
+
 #[cfg(unix)]
 #[::std::prelude::v1::test]
 fn a_name_and_a_child_agent_live_on_a_real_core() {

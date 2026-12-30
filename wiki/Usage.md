@@ -15,6 +15,8 @@ After a reboot or core crash, kept panes return in their last folders. Programs 
 
 Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo does it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. A conversation that is open in two terminals comes back in the one where you opened it last; the other gets a shell. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
 
+If the folder of an agent is gone when it should come back, its pane waits and keeps the conversation. A notification says which folder is missing. The agent starts by itself when the folder is there again. To start it in another folder, click the notification, or choose **Start in another folder…** in the command palette. An agent may find a conversation only in the folder it belongs to.
+
 On Windows, neither comes back while apollo-core runs as administrator, and Claude Code does not with `CLAUDE_CONFIG_DIR` set. In WSL, Claude Code does not come back.
 
 Programs go on while apollo-core restarts, or while the line to another machine is away. What you type or paste meanwhile goes to the same program when it is back, all of it and in order. After 10 seconds, with more than 64 KB, or when another program runs there, all of it is dropped, so that half a line never runs. `app.log` says so. With an apollo-core older than 0.1.0 on another machine, nothing you type meanwhile is kept.

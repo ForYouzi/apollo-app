@@ -24,6 +24,28 @@ apollo-app status
 
 The check loads a mod and renders it once. It does not replace looking at the result in the window.
 
+## Mods from GitHub
+
+```sh
+apollo-app mod install owner/repo
+apollo-app mod install owner/repo/mods/clock@v1.2
+apollo-app mod list
+apollo-app mod update
+apollo-app mod remove clock
+```
+
+A mod is a folder with a `main.js`. It can be the whole repository, the only folder in its `mods/`, or the folder you name.
+After `@` comes a tag, a branch or a commit. Without it you get the default branch. This needs `git`.
+
+- Apollo shows the commit, the files and what the code names, such as programs or the network. Then it asks. `--yes` answers for scripts.
+- Your answer is about one commit. `update` shows what changed since then, and asks again.
+- `apollo-app check` loads the mod once before it counts. In this check it can't start programs, use the network or write files. Nothing else runs.
+- A mod you changed is never updated or removed. To take a new version, rename your folder and install the mod again.
+- A tag or commit stays the one you named. To move to another one, install the mod again with it.
+
+Apollo refuses links, paths that leave the folder, files over 4 MB and mods over 16 MB. It leaves hidden files out.
+It does not add the keys in a mod's `keys.json` to yours, and it does not install layouts.
+
 Mods can run programs, read files and use the network. Only install code you trust.
 See [security and privacy](Security-and-Privacy).
 
