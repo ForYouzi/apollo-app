@@ -344,7 +344,7 @@ test("picker reaches every agent, also those in another split, of one name, or n
   const claude = { key: "claude", name: "Claude Code", agent: true }, codex = { key: "codex", name: "Codex", agent: true };
   testSpaces = [{ id: "s", name: "Studio", status: "working", active: true, tabs: [{ id: "a", name: "Release", named: true, active: true }, { id: "b", name: "Docs", named: true }] }];
   testPanes = [
-    { pane: "p1", terminal: "t1", tab: "a", title: "One", program: claude, focused: true },
+    { pane: "p1", terminal: "t1", tab: "a", title: "One", program: claude, agent_terminal: "t1", focused: true },
     { pane: "p2", terminal: "t2", tab: "a", title: "Two", program: codex, agent_name: "Fix login", default_name: "Studio #2", agent_terminal: "t2", focused: false },
     { pane: "p3", terminal: "t3", tab: "a", title: "zsh", name: "server", agent_terminal: null, focused: false },
     { pane: "p9", terminal: "t9", tab: "b", title: "Nine", program: claude, agent_name: "Writer", agent_terminal: "t9", focused: false },
@@ -400,4 +400,79 @@ test("picker reaches every agent, also those in another split, of one name, or n
   // Nothing typed: as it was, a row for each tab.
   search(view, "");
   expect(view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => [r.ctx.id, r.hint, r.agent])).toEqual([["a", "", null], ["b", "", null]]);
+});
+
+test("picker goes to the agent a pane is of, also while it shows a child for now", () => {
+  const view = picker(0);
+  const claude = { key: "claude", name: "Claude Code", agent: true };
+  testSpaces = [{ id: "s", name: "Studio", status: "working", active: true, tabs: [{ id: "a", name: "1", active: true, agent_name: "Reviewer" }] }];
+  testAgents = [{ tab: "a", pane: "p1", address: "t1", agent_name: "Lead", program: claude }, { tab: "", pane: "", address: "t2", agent_name: "Reviewer", program: claude }];
+  testTerms = [{ address: "t1", state: "live", agent_name: "Lead", program: claude }, { address: "t2", state: "live", parent: "t1", agent_name: "Reviewer", program: claude }];
+  const go = (query: string, shown: string, at = 0) => {
+    testPanes = [{ pane: "p1", terminal: "t1", tab: "a", title: "One", program: claude, agent_terminal: shown, agent_name: shown === "t1" ? "Lead" : "Reviewer", focused: true }];
+    search(view, query);
+    commands.length = 0;
+    view.at = at;
+    view.input.handlers.submit({}, cx);
+    return commands;
+  };
+  // Its child is there: the tab alone would leave it there.
+  expect(go("lead", "t2")).toEqual([["tab.select", { id: "a" }], ["agent.focus", { terminal: "t1" }]]);
+  expect(go("lead", "t1")).toEqual([["tab.select", { id: "a" }]]);
+  // Ctrl+D closes a tab from the tab's row, never from the row of an agent in it.
+  for (const [query, closes] of [["studio", [["tab.close", { id: "a" }]]], ["lead", []]] as const) {
+    go(query, "t2");
+    commands.length = 0;
+    view.at = 0;
+    view.render().calls.on_key_down[0]({ key: "d", modifiers: { control: true } }, cx);
+    expect(commands).toEqual(closes as any);
+  }
+});
+
+test("picker looks at each name once per key press, however many agents there are", () => {
+  const view = picker(0);
+  const count = 400;
+  testSpaces = [{ id: "s", name: "Studio", status: "working", tabs: [{ id: "a", name: "1" }] }];
+  testPanes = [{ pane: "p1", terminal: "t0", tab: "a", agent_terminal: "t0", focused: true }];
+  testTerms = Array.from({ length: count }, (_, i) => ({ address: `t${i}`, state: "live", parent: i ? "t0" : null, name: `Helper ${i % 7}` }));
+  testAgents = testTerms.map((t, i) => ({ address: t.address, tab: i ? "" : "a", pane: i ? "" : "p1" }));
+  let looks = 0;
+  const kept: Record<string, any> = {};
+  for (const name of ["filter", "find", "some", "map"] as const) {
+    const real = kept[name] = Array.prototype[name] as any;
+    (Array.prototype as any)[name] = function (this: any[], fn: any, self: any) { return real.call(this, (...args: any[]) => { looks++; return fn(...args); }, self); };
+  }
+  try {
+    view.filter = "helper";
+    expect(view.rows().filter((r: any) => r.kind === "ctx").length).toBeGreaterThan(count - 2);
+  } finally {
+    Object.assign(Array.prototype, kept);
+  }
+  expect(looks).toBeLessThan(40 * count);
+});
+
+test("picker shows the address of agents that share a name, also on the row of the tab itself", () => {
+  const claude = { key: "claude", name: "Claude Code", agent: true };
+  // As in `new_things` of the pictures: t1 has a pane, t5 is its child without one; t9 is alone in another tab.
+  const rows = (names: { t1?: string; t5?: string; t9?: string }, query: string, tab = {}) => {
+    const view = picker(0);
+    const term = (address: string, parent: string | null) => ({ address, parent, state: "live", agent_name: (names as any)[address] ?? null, title: "", program: claude });
+    testTerms = [term("t1", null), term("t5", "t1"), term("t9", null)];
+    testPanes = [["t1", "a", true], ["t9", "b", false]].map(([t, tab, focused]: any) => ({ pane: `p-${t}`, terminal: t, tab, title: "", program: claude, agent_terminal: t, agent_name: (names as any)[t] ?? null, focused }));
+    testAgents = [["t1", "a"], ["t5", ""], ["t9", "b"]].map(([address, tab]) => ({ address, tab, pane: tab && `p-${address}`, agent_name: (names as any)[address] ?? null, program: claude }));
+    testSpaces = [{ id: "s", name: "storefront", status: "working", active: true, tabs: [
+      { id: "a", name: "1", named: false, active: true, agent_name: names.t1 ?? null, ...tab }, { id: "b", name: "2", named: false, agent_name: names.t9 ?? null },
+    ] }];
+    search(view, query);
+    return view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => r.hint ? `${r.name} | ${r.hint}` : r.name);
+  };
+  expect(rows({ t1: "Cart fix", t5: "Cart fix" }, "cart")).toEqual(["Cart fix (t1)", "Cart fix | Cart fix (t5)"]);
+  // In two tabs, too, and where a person named the tab.
+  expect(rows({ t1: "Cart fix", t9: "Cart fix" }, "cart")).toEqual(["Cart fix (t1)", "Cart fix (t9)"]);
+  expect(rows({ t1: "Cart fix", t5: "Cart fix" }, "cart", { name: "Release", named: true, agent_name: null })).toEqual(["Release | Cart fix (t1)", "Release | Cart fix (t5)"]);
+  // Other names, only one that matches, no name given, or nothing typed: as before.
+  expect(rows({ t1: "Cart fix", t5: "Cart tests" }, "cart")).toEqual(["Cart fix", "Cart fix | Cart tests"]);
+  expect(rows({ t1: "Cart fix", t5: "Cart fix" }, "")).toEqual(["Cart fix", "Claude Code"]);
+  expect(rows({ t5: "Cart fix" }, "cart")).toEqual(["Claude Code | Cart fix"]);
+  expect(rows({}, "claude")).toEqual(["Claude Code", "Claude Code", "Claude Code | Claude Code"]);
 });

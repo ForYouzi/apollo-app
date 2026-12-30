@@ -48,13 +48,13 @@ function label(tab, lead) {
   const prog = lead?.program?.name;
   if (tab.agent_name) return tab.agent_name; // The agent in its focused pane; null when the person named the tab.
   const base = tab.named ? tab.name : prog ?? "Terminal";
-  if (lead?.name && (tab.name === prog || !tab.named)) return lead.name;
+  if (lead?.name && (!tab.named || (tab.automatic && tab.name === prog))) return lead.name;
   if (!lead?.program?.agent) return base;
   const live = clean(lead.title);
   // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (tab.name === prog || !tab.named) && telling ? live : base;
+  return (!tab.named || (tab.automatic && tab.name === prog)) && telling ? live : base;
 }
 
 // What an agent's card calls it.
@@ -70,17 +70,20 @@ function by(items, key) {
   return groups;
 }
 
-// `names`: [name, the agent that has it, when its tab isn't enough to get there].
-function matches(words, visible, names) {
+// `groups`: the names of each agent its tab isn't enough to get to, by its address; those of the rest under null.
+function matches(words, visible, groups) {
   const text = visible.toLowerCase();
   const hints = new Set();
   let agent = null;
   for (const word of words) {
     if (text.includes(word)) continue;
-    const match = names.find(([s]) => s?.toLowerCase().includes(word));
+    let match;
+    for (const [of, names] of groups) {
+      match = names.find((s) => s?.toLowerCase().includes(word));
+      if (match) { agent ??= of; break; }
+    }
     if (!match) return null;
-    hints.add(match[0]);
-    agent ??= match[1];
+    hints.add(match);
   }
   return { hint: [...hints].join(" · "), agent };
 }
@@ -148,10 +151,11 @@ export default class Picker extends View {
         const who = mine.map((a) => a.program?.name ?? "agent").join(" · ");
         let found = [{ hint: "", agent: null }];
         if (words.length) {
-          const names = [[ctx.name]], add = (of, ...more) => names.push(...more.map((name) => [name, of]));
+          const names = new Map([[null, [ctx.name]]]), add = (of, ...more) => names.get(of)?.push(...more) ?? names.set(of, more);
+          const leads = new Set(mine.map((a) => a.address));
           for (const p of own) {
-            // An agent beside the focused pane; the tab alone leads to the others.
-            const to = own.length > 1 && !p.focused && mine.some((a) => a.address === p.terminal) ? p.terminal : null;
+            // An agent beside the focused pane, or one whose pane shows a child for now; the tab alone leads to the others.
+            const to = leads.has(p.terminal) && (p.agent_terminal !== p.terminal || (own.length > 1 && !p.focused)) ? p.terminal : null;
             const term = terms.get(p.terminal);
             // A named pane hides its program. A child shown there for now has its own name below.
             add(to, p.agent_terminal && p.agent_terminal !== p.terminal ? null : p.agent_name, p.title, p.name, p.program?.name, p.default_name);
@@ -160,26 +164,37 @@ export default class Picker extends View {
             // One without a name goes by what its card says.
             for (const child of descendants(term.address, true)) add(paneless.has(child.address) ? child.address : null, child.agent_name, child.title, child.name, called(child));
           }
-          const text = [w.name, name, who].join(" "), of = (agent) => names.filter(([, a]) => (a ?? null) === agent);
+          const text = [w.name, name, who].join(" ");
           // A pane's default name starts with its space's, which says nothing about its agent.
           const plain = new Set(own.map((p) => p.default_name)), tells = (s, word) => s?.toLowerCase().includes(word) && !(plain.has(s) && w.name.toLowerCase().includes(word));
           // The tab, and each agent there that it doesn't lead to; else what they say together.
-          const rows = [matches(words, text, of(null))];
-          for (const agent of new Set(names.map(([, a]) => a).filter(Boolean))) {
-            const its = of(agent), row = matches(words, text, its);
-            if (row && its.some(([s]) => words.some((word) => tells(s, word)))) rows.push({ hint: row.hint || called(terms.get(agent) ?? { address: agent }), agent });
+          const rows = [matches(words, text, [[null, names.get(null)]])];
+          for (const [agent, its] of names) {
+            const row = agent && matches(words, text, [[agent, its]]);
+            if (row && its.some((s) => words.some((word) => tells(s, word)))) rows.push({ hint: row.hint || called(terms.get(agent) ?? { address: agent }), agent });
           }
           found = rows.filter(Boolean);
           if (!found.length) found = [matches(words, text, names)].filter(Boolean);
-          // Two of one name: their addresses tell them apart, as in the palette.
-          found = found.map((f) => f.agent && found.some((o) => o !== f && o.hint === f.hint) ? { ...f, hint: `${f.hint} (${f.agent})` } : f);
+          // Who each row is, for two of one name: its agent, or the one whose name says why the tab is there.
+          for (const f of found) {
+            if (f.agent) { f.is = { address: f.agent, name: called(terms.get(f.agent) ?? { address: f.agent }) }; continue; }
+            const p = own.find((p) => p.agent_name && (ctx.agent_name === p.agent_name || f.hint.includes(p.agent_name)));
+            if (p) f.is = { address: p.agent_terminal ?? p.terminal, name: p.agent_name, tab: Boolean(ctx.agent_name) };
+          }
         }
         let team = 0;
         for (const a of mine) team += descendants(a.address, false).length;
-        found.forEach(({ hint, agent }, i) => ctxs.push({ id: i ? `${ctx.id}-${agent}` : ctx.id, w, ctx, name, who, hint, agent: agent ?? null, team }));
+        found.forEach(({ hint, agent, is }, i) => ctxs.push({ id: i ? `${ctx.id}-${agent}` : ctx.id, w, ctx, name, who, hint, agent, is, team }));
       }
       return { w, ctxs };
     });
+    // Two of one name, or two rows that say the same: their addresses tell them apart, as in the palette.
+    const rows = groups.flatMap((g) => g.ctxs).filter((c) => c.is), same = new Map();
+    const keys = (c) => [`name ${c.is.name}`, ...(c.agent ? [`row ${c.ctx.id} ${c.hint}`] : [])];
+    for (const c of rows) for (const key of keys(c)) same.set(key, (same.get(key) ?? new Set()).add(c.is.address));
+    for (const [c, twice] of rows.map((c) => [c, keys(c).some((key) => same.get(key).size > 1)])) {
+      if (twice) c[c.is.tab ? "name" : "hint"] += ` (${c.is.address})`;
+    }
     const busy = groups.filter((p) => p.w.status && p.ctxs.length);
     const quiet = groups.filter((p) => !p.w.status && p.ctxs.length);
     busy.sort((a, b) => (b.w.status === "blocked") - (a.w.status === "blocked"));
@@ -341,7 +356,8 @@ export default class Picker extends View {
         if (k === "down") this.at = (this.at + 1) % pickable.length;
         else if (k === "up") this.at = (this.at + pickable.length - 1) % pickable.length;
         else if (k === "d" && e.modifiers.control) {
-          if (sel?.kind === "ctx") {
+          // Not from an agent's row: it would end the others in that tab, too.
+          if (sel?.kind === "ctx" && !sel.agent) {
             this.close();
             run("tab.close", { id: sel.ctx.id });
           }
