@@ -174,6 +174,16 @@ try {
         $user.DeleteSubKeyTree($keys, $false)
     }
 
+    # A file somebody put into the new folder before a step failed stays; ours go.
+    $mixed = Join-Path $tmp 'mixed\apollo-app'
+    New-Item -ItemType Directory -Path (Split-Path $mixed) | Out-Null
+    $failed = $null
+    try { Install-ApolloAppFiles $binary $icon $mixed { Set-Content -LiteralPath "$mixed\theirs.txt" -Value "keep"; throw "injected" } } catch { $failed = "$_" }
+    Assert ($failed -eq 'injected') "A failed step in a mixed folder: $failed"
+    $left = @(Get-ChildItem -LiteralPath (Split-Path $mixed) -Recurse -Force | Where-Object { -not $_.PSIsContainer } | ForEach-Object { $_.FullName })
+    Assert ($left.Count -eq 1 -and (Get-Content -LiteralPath $left[0]) -eq 'keep') "A failed step left $left"
+    Assert (-not (Test-Path -LiteralPath $mixed)) "A failed step left the new folder"
+
     # Fail the promotion, then the rollback too, using real moves otherwise.
     function Rename-Item {
         param($LiteralPath, $NewName)

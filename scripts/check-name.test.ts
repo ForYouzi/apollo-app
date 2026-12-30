@@ -8,7 +8,8 @@ const root = new URL("..", import.meta.url).pathname;
 const old = "her" + "dr", command = "h" + "c";
 
 // Runs the check on a repository with its real exceptions, and a line added to one file.
-async function check(file?: string, line = "") {
+// `broken` is a git command that fails.
+async function check(file?: string, line = "", broken = "") {
   const dir = await mkdtemp(join(tmpdir(), "check-name-"));
   try {
     for (const path of ["scripts/check-name", "scripts/look", "scripts/install-windows.ps1", "README.md", "NOTICE", "src/import.rs", "wiki/Install.md", "wiki/Install-zh-CN.md"]) {
@@ -20,7 +21,9 @@ async function check(file?: string, line = "") {
       await writeFile(join(dir, file), `${line}\n${await readFile(join(dir, file), "utf8").catch(() => "")}`);
     }
     for (const args of [["init", "-q"], ["add", "-A"]]) Bun.spawnSync(["git", "-C", dir, ...args]);
-    const p = Bun.spawnSync(["bash", join(dir, "scripts/check-name")], { stdout: "pipe", stderr: "pipe" });
+    await mkdir(join(dir, "bin"));
+    await writeFile(join(dir, "bin/git"), `#!/bin/bash\n[[ $1 != "${broken}" ]] || exit 128\nexec "${Bun.which("git")}" "$@"\n`, { mode: 0o755 });
+    const p = Bun.spawnSync(["bash", join(dir, "scripts/check-name")], { env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe" });
     return { code: p.exitCode, out: p.stdout.toString() };
   } finally {
     await rm(dir, { recursive: true });
@@ -42,4 +45,8 @@ test("anywhere else it is found, also in vendored code, lock files and beside wh
   }
   expect((await check(`src/${old}.rs`)).code).toBe(1);
   expect((await check(`defaults/${command}.js`)).code).toBe(1);
+}, 60_000); // 26 repositories: more than the usual 5 seconds on a busy machine.
+
+test("a check that can't look is no pass", async () => {
+  for (const broken of ["grep", "ls-files"]) expect([broken, (await check(undefined, "", broken)).code]).toEqual([broken, 1]);
 });

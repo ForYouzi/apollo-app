@@ -44,7 +44,12 @@ function Install-ApolloAppFiles($Binary, $Icon, $Destination, $Then) {
         $installed = $true
     } finally {
         if (Test-Path -LiteralPath $stage) {
-            Remove-Item -LiteralPath $stage -Recurse -Force
+            # Only what is ours: it was the app's folder for a moment, and somebody may have put a file there.
+            try {
+                foreach ($name in $apolloFiles) { [IO.File]::Delete((Join-Path $stage $name)) }
+                [IO.Directory]::Delete($stage)
+            }
+            catch { Write-Warning "Files of this try remain at $stage. Look at them and remove the folder." }
         }
         if ($installed -and (Test-Path -LiteralPath $backup)) {
             try {

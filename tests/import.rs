@@ -103,6 +103,34 @@ fn an_edited_copy_takes_a_name_nobody_has() {
 }
 
 #[test]
+fn an_edited_copy_keeps_away_from_a_name_in_other_letters() {
+    let root = fresh("letters");
+    let (old, new) = (root.join("old"), root.join("new"));
+    write(&old.join("mods/menu/main.js"), "// edited");
+    write(&old.join("mods/menu-Edited/main.js"), "// own");
+    write(&old.join("layouts/main.json"), r#"{"id":"edited"}"#);
+    write(&old.join("layouts/main-Edited.json"), r#"{"id":"own"}"#);
+    let out = app(&root, &["import", old.to_str().unwrap()]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(entries(&new.join("mods")), ["menu-Edited", "menu-edited-2"]);
+    assert_eq!(entries(&new.join("layouts")), ["main-Edited.json", "main-edited-2.json"]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn options_that_have_no_room_stop_the_import() {
+    let root = fresh("options");
+    let old = root.join("old");
+    write(&old.join("settings.json"), &json!({ "layouts": { "main": { "text": "x".repeat(700 * 1024) } } }).to_string());
+    write(&old.join("layouts/main.json"), r#"{"id":"edited"}"#);
+    let out = app(&root, &["import", old.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("settings.json"), "{out:?}");
+    assert_eq!(entries(&root), ["old"]);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn of_two_imports_at_once_one_wins_whole() {
     let root = fresh("race");
     for who in ["a", "b"] { for n in 0..60 { write(&root.join(who).join(format!("mods/{who}{n}/main.js")), who); } }
@@ -139,6 +167,10 @@ mod links {
         assert!(String::from_utf8_lossy(&out.stderr).contains("that is this home"), "{out:?}");
         assert_eq!(entries(&root), ["link", "old"]);
         assert_eq!(entries(&old), ["mods", "settings.json"]);
+        // By a folder that isn't there, so that nobody can say where it leads.
+        let out = command(&root, &root.join("missing/../old/new"), &["import", old.to_str().unwrap()]).output().unwrap();
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("missing"), "{out:?}");
+        assert_eq!((entries(&root), entries(&old)), (vec!["link".into(), "old".into()], vec!["mods".into(), "settings.json".into()]));
         // The folder of the new home, by a link deep in a mod.
         std::fs::create_dir(root.join("config")).unwrap();
         symlink(root.join("config"), old.join("mods/own/all")).unwrap();

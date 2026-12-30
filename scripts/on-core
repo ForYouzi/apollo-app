@@ -23,7 +23,10 @@ stop() {
   root=''
 }
 trap stop EXIT
-[[ $# -gt 0 ]] || set -- $("$bin" --list | sed -n 's/^\(.*on_a_real_core\): test$/\1/p')
+if [[ $# -eq 0 ]]; then
+  list=$("$bin" --list) || { echo "on-core: $bin could not list its tests" >&2; exit 1; }
+  set -- $(sed -n 's/^\(.*on_a_real_core\): test$/\1/p' <<<"$list")
+fi
 [[ $# -gt 0 ]] || { echo "on-core: $bin has no test that needs a core" >&2; exit 1; }
 for test in "$@"; do
   # Each with a home and a core of its own: no test sees the terminals of another.
