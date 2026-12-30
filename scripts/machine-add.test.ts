@@ -270,6 +270,81 @@ test("dismissing waits for a slow invite to be created and cancels it before clo
   expect(screen.closed).toEqual(["add"]);
 });
 
+test("an invite that could not be cancelled stays on screen and says so, once", async () => {
+  for (const close of ["herd-invite-cancel", "escape"]) {
+    let fails = true;
+    const screen = herdSetup(args => args.length === 1 ? fullInvite : fails ? { error: { message: "no answer" } } : { cancelled: 1 });
+    screen.view.tab = "herd";
+    await screen.settled();
+    const leave = () => {
+      screen.herd.inviteSheet(herdTheme);
+      if (close === "escape") screen.view.key({ key: "escape" }, screen.cx); else screen.buttons.get(close)!();
+    };
+    leave();
+    await screen.settled();
+    expect(screen.closed).toEqual([]);
+    expect(screen.herd.error).toBe("The invite was not cancelled and still works: no answer");
+    expect([screen.herd.ticket.id, screen.view.dismissing]).toEqual(["full", false]);
+    if (close === "escape") fails = false; // The person can always leave, and it is tried again.
+    leave();
+    await screen.settled();
+    expect(screen.calls.filter(args => args[1] === "--cancel")).toHaveLength(2);
+    expect(screen.closed).toEqual(["add"]);
+  }
+});
+
+test("every invite that could not be cancelled is told of once", async () => {
+  let made = 0, cancels = true;
+  const screen = herdSetup(args => args.length === 1 ? { ...fullInvite, id: "i" + ++made } : args[1] === "--cancel" ? cancels ? { cancelled: 1 } : { error: { message: "no answer" } } : {});
+  screen.view.tab = "herd";
+  await screen.settled();
+  const leave = async () => { screen.view.key({ key: "escape" }, screen.cx); await screen.settled(); };
+  cancels = false;
+  await leave();
+  expect(screen.closed).toEqual([]);
+  cancels = true;
+  screen.herd.invite(screen.cx);
+  await screen.settled();
+  expect([screen.herd.ticket.id, screen.herd.error]).toEqual(["i2", null]);
+  cancels = false;
+  await leave();
+  expect([screen.closed, screen.herd.error]).toEqual([[], "The invite was not cancelled and still works: no answer"]);
+  await leave();
+  expect(screen.closed).toEqual(["add"]);
+});
+
+test("nothing follows an invite that was closed while it was renewed", async () => {
+  const first = Promise.withResolvers<unknown>();
+  let cancels = 0;
+  const screen = herdSetup(args => args.length === 1 || args[1] === "--no-admin" ? fullInvite : args[1] === "--cancel" ? ++cancels === 1 ? first.promise : { error: { message: "no answer" } } : {});
+  screen.view.tab = "herd";
+  await screen.settled();
+  screen.herd.invite(screen.cx, true);
+  screen.view.key({ key: "escape" }, screen.cx);
+  while (screen.view.dismissing) await new Promise(done => setTimeout(done));
+  first.resolve({ cancelled: 1 });
+  await screen.settled();
+  expect(screen.calls.filter(args => args[0] === "invite" && args[1] !== "--cancel")).toHaveLength(1);
+  expect([screen.herd.ticket, screen.herd.error, screen.herd.busy]).toEqual([null, null, false]);
+});
+
+test("an invite made while the dialog closes is shown when it could not be cancelled", async () => {
+  const creation = Promise.withResolvers<typeof fullInvite>(), started = Promise.withResolvers<void>();
+  const screen = herdSetup(args => {
+    if (args.length > 1) return { error: { message: "no answer" } };
+    started.resolve();
+    return creation.promise;
+  });
+  screen.view.tab = "ssh";
+  screen.view.input = { blur() {} };
+  screen.view.handle = { focus() {} };
+  await started.promise;
+  screen.view.key({ key: "escape" }, screen.cx);
+  creation.resolve({ ...fullInvite, qr_svg: '<svg viewBox="0 0 48 48"><path fill="black" d="M4 5h1v1h-1z"/></svg>' } as any);
+  await screen.settled();
+  expect([screen.closed, screen.view.tab, screen.herd.ticket.qr?.side]).toEqual([[], "herd", 192]);
+});
+
 test("dismissing waits for the temporary SSH add and removes it without joining", async () => {
   const adding = Promise.withResolvers<{ name: string }>();
   const started = Promise.withResolvers<void>();

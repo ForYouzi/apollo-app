@@ -318,9 +318,14 @@ export default class MachineAdd extends View {
     };
     this.dismissing = true;
     if (!this.herd) { finish(); return; }
-    cx.spawn(async () => {
-      await this.herd.close();
-      finish();
+    cx.spawn(async (cx) => {
+      // Said once for every invite: the person can leave all the same.
+      if (await this.herd.close() || this.warned === this.herd.ticket) return finish();
+      this.warned = this.herd.ticket;
+      this.dismissing = false;
+      if (this.box) this.leave(cx);
+      this.selectTab("herd", cx);
+      cx.notify();
     });
     cx.notify();
   }

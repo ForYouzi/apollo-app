@@ -126,16 +126,27 @@ export class HerdAdd {
     return this.status?.joined === false ? "Set up your herd" : "Add a machine";
   }
 
+  // Whether nothing is left behind. False: the invite is still there, and `error` says so.
   close() {
     if (this.closing) return this.closing;
     this.closed = true;
-    const calls = [];
+    this.inviting = null; // What was going on with it does not go on, also when it can't be cancelled.
+    const calls = [this.dropInvite()];
     if (this.loginPending) calls.push(cancelLogin());
-    if (this.ticket) calls.push(cancelInvite(this.ticket.id));
-    else if (this.creating) calls.push(this.creating.then(ticket => cancelInvite(ticket.id)));
     if (this.tempSsh) calls.push(this.removeTempSsh());
-    this.closing = Promise.allSettled(calls);
+    this.closing = Promise.allSettled(calls).then(([{ reason }]) => {
+      if (!reason) return true;
+      this.error = "The invite was not cancelled and still works: " + reason.message;
+      this.closed = false;
+      this.closing = null;
+      return false;
+    });
     return this.closing;
+  }
+
+  async dropInvite() {
+    const ticket = this.ticket ?? await this.creating?.catch(() => null);
+    if (ticket) await cancelInvite(ticket.id);
   }
 
   login(cx) {
@@ -219,6 +230,7 @@ export class HerdAdd {
 
   invite(cx, limited = false, ssh = null) {
     if (this.closed || this.busy || !this.status?.admin) return;
+    const inviting = this.inviting = {}, current = () => this.inviting === inviting;
     this.inSheet = true;
     this.busy = true;
     this.joined = null;
@@ -230,7 +242,7 @@ export class HerdAdd {
       try {
         if (this.ticket) {
           await cancelInvite(this.ticket.id);
-          this.ticket = null;
+          this.ticket = this.error = null;
         }
         let args = ["invite"];
         if (limited) {
@@ -239,14 +251,14 @@ export class HerdAdd {
             : "off");
           if (this.expiry !== "No end") args.push("--ttl", this.expiry);
         }
-        if (this.closed) return;
+        if (!current()) return;
         this.creating = core(args);
         this.ticket = await this.creating;
-        if (this.closed) return;
         this.ticket.qr = qrGeometry(this.ticket.qr_svg);
+        if (!current()) return;
         if (ssh) {
           cx.notify();
-          await this.inviteOverSsh(ssh);
+          await this.inviteOverSsh(ssh, current);
         }
       } catch (error) { this.error = error.message; }
       finally { this.creating = null; this.busy = false; cx.notify(); }
@@ -270,7 +282,7 @@ export class HerdAdd {
     return temp.cleanup;
   }
 
-  async inviteOverSsh(ssh) {
+  async inviteOverSsh(ssh, current) {
     this.sshRunning = true;
     try {
       const machine = ssh.existing ? ssh.name : "herd-setup-" + this.ticket.id.slice(0, 10);
@@ -279,7 +291,7 @@ export class HerdAdd {
         this.tempSsh = { name: machine, added };
         await added;
       }
-      if (this.closed) return;
+      if (!current()) return;
       const result = await exec("apc", ["--json", "join", this.ticket.token, "--name", ssh.name], { on: machine, timeout: 30000 });
       if (result.code !== 0) {
         let parsed;
@@ -288,6 +300,7 @@ export class HerdAdd {
         this.sshFallback = ssh.name;
       }
     } catch (error) {
+      if (!current()) return;
       this.sshError = error?.message || null;
       this.sshFallback = ssh.name;
     } finally {
