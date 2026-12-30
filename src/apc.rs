@@ -494,6 +494,12 @@ pub fn error_kind(error: &anyhow::Error) -> Option<&str> {
     error.downcast_ref::<RpcError>().and_then(RpcError::kind)
 }
 
+/// Whether core may have done all the same what this call asked: look before it is asked again.
+pub fn is_unsure(error: &anyhow::Error) -> bool {
+    let Some(no) = error.downcast_ref::<RpcError>() else { return true };
+    matches!(no.kind(), None | Some("unavailable")) || error_data(error, "started") == Some("unknown")
+}
+
 /// The machine an error says to update apollo-core on.
 pub fn outdated(error: &str) -> Option<&str> {
     let (_, name) = error.split_once("apc machine update ")?;
@@ -862,14 +868,19 @@ impl Core {
         if let Some(mb) = crate::vt::history_mb() {
             params["history_mb"] = mb.into();
         }
+        let op = params["labels"]["apollo.op"].clone();
         for (name, value) in more["env"].as_object().into_iter().flatten() { params["env"][name] = value.clone(); }
         if let Some(keep) = more.get("keep") { params["keep"] = keep.clone(); }
         let r = match self.call("terminal.run", params) {
             // The program may be running: use its terminal rather than start a second one.
-            Err(e) if error_data(&e, "started") == Some("unknown") => {
-                let Some(address) = error_data(&e, "terminal").map(str::to_owned) else { return Err(e) };
-                self.call("terminal.get", json!({"terminal": address}))?
-            }
+            Err(e) if is_unsure(&e) => match error_data(&e, "terminal") {
+                Some(address) => self.call("terminal.get", json!({"terminal": address}))?,
+                None if op.is_string() => {
+                    let of_it = self.call("terminal.list", json!({"labels": {"apollo.op": op}, "on": on})).unwrap_or_default();
+                    match of_it["terminals"].get(0) { Some(terminal) => terminal.clone(), None => return Err(e) }
+                }
+                None => return Err(e),
+            },
             r => r?,
         };
         r.get("address")
@@ -1449,6 +1460,26 @@ mod tests {
             assert_eq!(core.run(vec![], None, json!({}), Some("box"), None, json!({})).ok().as_deref(), there.then_some("box/t1"));
             assert_eq!(rx.try_iter().filter(|m| m == "terminal.run").count(), 1, "never started twice");
         }
+        // No answer at all: the label of its start finds it.
+        for there in [true, false] {
+            let (tx, rx) = mpsc::channel();
+            let core = with_test_rpc(move |request| {
+                tx.send(request["method"].clone()).unwrap();
+                Some(match request["method"].as_str().unwrap() {
+                    "terminal.run" => Err(json!({"message": "lost box", "data": {"kind": "unavailable"}})),
+                    "terminal.list" => {
+                        assert_eq!(request["params"], json!({"labels": {"apollo.op": "op7"}, "on": "box"}));
+                        Ok(json!({"terminals": if there { json!([{"address": "box/t3"}]) } else { json!([]) }}))
+                    }
+                    other => panic!("{other}"),
+                })
+            });
+            let ran = core.run(vec![], None, json!({"apollo.op": "op7"}), Some("box"), None, json!({}));
+            assert!(ran.as_ref().map_or_else(is_unsure, |address| address == "box/t3") && ran.is_ok() == there);
+            assert_eq!(rx.try_iter().filter(|m| m == "terminal.run").count(), 1);
+        }
+        let no = |data: Value| anyhow::Error::new(RpcError(json!({"message": "", "data": data}))).context("terminal.run");
+        assert!(!is_unsure(&no(json!({"kind": "spawn_failed", "cause": "no_folder"}))) && is_unsure(&no(json!({"kind": "spawn_failed", "started": "unknown"}))));
     }
 
     #[test]

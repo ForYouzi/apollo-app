@@ -3458,53 +3458,32 @@ impl AppWindow {
             self.navigation_revision += 1;
         }
         let revision = self.navigation_revision;
-        let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
         // The place of the pane is written before a program starts: whatever happens to this window
-        // then, the program gets it.
+        // then, the program gets it. It starts once, after that.
         let op = self.model.fresh_id("op");
         let (told, written) = async_channel::bounded(1);
         let begun = self.begin_launch(&launch, &op, told);
         self.flush_documents(false, window, cx);
-        let start = move |launch: &TerminalLaunch, labels: Value| {
-            let (core, display, launch) = (core.clone(), display.clone(), launch.clone());
-            move || run_launch(&core, &launch, labels, display)
-        };
-        // A plain shell starts meanwhile, which saves a trip to its machine. It has done nothing yet, so
-        // it can go again when its place was taken.
-        let plain = launch.argv.as_ref().is_none_or(Vec::is_empty) && launch.line.is_none();
-        let early = begun.as_ref().ok().filter(|_| plain).map(|labels| {
-            let run = start(&launch, labels.clone());
-            cx.background_executor().spawn(async move { run() })
-        });
-        let kills = self.core.clone();
         let job = cx.spawn(async move |this, cx| {
             let result = async {
-                let labels = begun?;
-                let written = written.recv().await.unwrap_or_else(|_| Err("the window closed during launch".into()));
+                begun?;
+                let closed = || "the window closed during launch".to_owned();
+                written.recv().await.unwrap_or_else(|_| Err(closed())).map_err(|e| format!("cannot start a terminal: {e}"))?;
                 // What it is called now: somebody else may have taken the first name of its pane.
-                let now = this.update(cx, |this, _| this.launch_labels(launch.machine.as_deref(), &op)).ok().filter(|_| written.is_ok());
-                if let Some(early) = early {
-                    let ran = early.await;
-                    if now.as_ref() == Some(&labels) { return ran; }
-                    if let Ok((address, _)) = ran {
-                        cx.background_executor().spawn(async move {
-                            if let Err(e) = kills.call("terminal.kill", json!({ "terminal": address })) { logs::error!("cannot end {}, whose place was taken: {}", logs::terminal(&address), logs::why(e.as_ref())); }
-                        }).await;
-                    }
-                }
-                written.map_err(|e| format!("cannot start a terminal: {e}"))?;
-                let run = start(&launch, now.unwrap_or(labels));
-                cx.background_executor().spawn(async move { run() }).await
+                let (core, labels) = this.update(cx, |this, _| (this.core.clone(), this.launch_labels(launch.machine.as_deref(), &op))).map_err(|_| closed())?;
+                let launch = launch.clone();
+                cx.background_executor().spawn(async move { run_launch(&core, &launch, labels, display) }).await
             }.await;
             (launch, op, result)
         });
         cx.spawn_in(window, async move |this, cx| {
             let (launch, op, result) = job.await;
             let result = this.update_in(cx, |this, window, cx| {
-                if result.is_err() { this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() }); }
-                let result = result.and_then(|(address, cwd)| {
+                // One that may run all the same keeps its place: a repair gives it that, or finds nothing.
+                if result.as_ref().is_err_and(|e| !e.may_run) { this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() }); }
+                let result = result.map_err(|e| e.why).and_then(|(address, cwd)| {
                     let size = launch.size;
                     this.track_launch_view();
                     match this.commit_launch(launch, op, &address, cwd, revision == this.navigation_revision) {
@@ -3539,8 +3518,8 @@ impl AppWindow {
         }).detach();
     }
 
-    /// Notes in the layout what is about to start, and where it goes. The labels its program gets.
-    fn begin_launch(&mut self, launch: &TerminalLaunch, op: &str, told: async_channel::Sender<Result<(), String>>) -> Result<Value, String> {
+    /// Notes in the layout what is about to start, and where it goes.
+    fn begin_launch(&mut self, launch: &TerminalLaunch, op: &str, told: async_channel::Sender<Result<(), String>>) -> Result<(), String> {
         let machine = launch.machine.as_deref();
         let mut content = apollo_layout::Pane::new(String::new());
         content.terminal = None;
@@ -3553,8 +3532,7 @@ impl AppWindow {
             LaunchTarget::Split { target, axis, ratio } => Self::beside(target, *axis, *ratio),
         };
         let by = self.writer();
-        self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms: model::now_ms() }, Some(told))?;
-        Ok(self.launch_labels(machine, op))
+        self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms: model::now_ms() }, Some(told)).map(drop)
     }
 
     /// What a program that is about to start is called, as the layout says it now.
@@ -6991,7 +6969,14 @@ fn reconnect_wait(distro: Option<&str>, failures: u32) -> (Duration, Option<Stri
 }
 
 /// Starts the program of a launch. Its address and its folder. It waits for the machine.
-fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Value) -> Result<(String, String), String> {
+/// Why a launch has no terminal, and whether its program may run all the same.
+struct NotStarted { why: String, may_run: bool }
+
+impl From<String> for NotStarted {
+    fn from(why: String) -> Self { Self { why, may_run: false } }
+}
+
+fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Value) -> Result<(String, String), NotStarted> {
     let on = launch.machine.as_deref();
     let argv = launch.argv.as_deref().unwrap_or_default();
     run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
@@ -7010,7 +6995,7 @@ fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Valu
         }
     }).map_err(|e| {
         logs::error!("cannot start a terminal on {}: {}", logs::machine(on.unwrap_or_default()), logs::why(e.as_ref()));
-        format!("cannot start a terminal: {e:#}")
+        NotStarted { why: format!("cannot start a terminal: {e:#}"), may_run: crate::apc::is_unsure(&e) }
     })
 }
 
@@ -10644,8 +10629,8 @@ export default class extends View {
             match request.pointer("/params/argv/0").and_then(serde_json::Value::as_str) {
                 Some("split") => Some(Ok(json!({"address":"t-split"}))),
                 Some("stale") => Some(Ok(json!({"address":"t-stale"}))),
-                Some("timeout") => Some(Err(json!({"kind":"unavailable","message":"no reply from core"}))),
-                _ => Some(Err(json!({"kind":"spawn_failed","message":"program refused to start"}))),
+                Some("timeout") => Some(Err(json!({"message":"no reply from core","data":{"kind":"unavailable"}}))),
+                _ => Some(Err(json!({"message":"program refused to start","data":{"kind":"spawn_failed"}}))),
             }
         });
         let launch = |this: &mut super::AppWindow, name: &str, args, window: &mut gpui::Window, cx: &mut gpui::Context<super::AppWindow>| {
@@ -10698,7 +10683,7 @@ export default class extends View {
             let reply = reply.try_recv().unwrap();
             assert!(reply["error"].as_str().unwrap().contains(error), "{reply}");
             view.update_in(cx, |this, _, _| {
-                assert!(this.documents[""].shared.layout().pending.is_empty());
+                assert_eq!(this.documents[""].shared.layout().pending.len(), usize::from(program == "timeout"), "that one may run: a repair looks for it");
                 assert_eq!(this.model.spaces.len(), 2);
                 assert_eq!(this.model.all_addresses(), ["t-split", "t-stale", "tb"]);
             });

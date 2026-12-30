@@ -289,21 +289,22 @@ fn start_options(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
-fn a_shell_starts_with_the_first_write_and_again_when_its_place_was_taken() {
-    in_own_process("shell_with_first_write");
+fn a_program_starts_once_after_its_place_is_written() {
+    in_own_process("one_start");
 }
 
 /// `taken`: another client got the pane id first, so the write is refused once.
 #[gpui::test]
-fn shell_with_first_write(cx: &mut gpui::TestAppContext) {
+fn one_start(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
-    if !running_alone("shell_with_first_write") { return; }
+    if !running_alone("one_start") { return; }
     let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
     let (send, calls) = std::sync::mpsc::channel();
     let taken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (take, mut started) = (taken.clone(), 0);
     let core = crate::apc::with_test_rpc(move |request| {
         let (method, params) = (request["method"].as_str().unwrap().to_owned(), &request["params"]);
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT { send.send("write".to_owned()).unwrap(); }
         if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && take.swap(false, std::sync::atomic::Ordering::SeqCst) {
             let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
             let (version, value) = documents.get_mut(&(String::new(), apollo_layout::DOCUMENT.to_owned())).unwrap();
@@ -339,18 +340,18 @@ fn shell_with_first_write(cx: &mut gpui::TestAppContext) {
         cx.run_until_parked();
         calls.try_iter().collect::<Vec<_>>()
     };
-    assert_eq!(split(cx, json!({"direction":"right"})), ["run w1:p2"]);
-    taken.store(true, std::sync::atomic::Ordering::SeqCst);
-    let told = split(cx, json!({"direction":"down"}));
-    assert_eq!(told, ["run w1:p3", "kill t2", "run w1:p4"], "one shell is left, and it knows its pane");
-    // A program of the person's own never runs twice: it waits for the write.
-    taken.store(true, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(split(cx, json!({"direction":"down","argv":["make"]})), ["run w1:p6"]);
+    assert_eq!(split(cx, json!({"direction":"right"})), ["write", "run w1:p2", "write"]);
+    for argv in [json!([]), json!(["make"])] {
+        taken.store(true, std::sync::atomic::Ordering::SeqCst);
+        let told = split(cx, json!({"direction":"down","argv":argv}));
+        let pane = if argv == json!([]) { "run w1:p4" } else { "run w1:p6" };
+        assert_eq!(told, ["write", "write", pane, "write"], "it knows the pane that it got");
+    }
     view.update_in(cx, |this, _, _| {
         let mut all = this.model.all_addresses();
         all.retain(|t| !t.starts_with("theirs"));
         all.sort();
-        assert_eq!(all, ["t0", "t1", "t3", "t4"]);
+        assert_eq!(all, ["t0", "t1", "t2", "t3"]);
         assert!(this.documents[""].shared.layout().pending.is_empty());
     });
 }
