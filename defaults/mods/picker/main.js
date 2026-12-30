@@ -246,6 +246,8 @@ export default class Picker extends View {
   render() {
     const t = theme();
     const rows = this.rows();
+    // Those that another agent started and that have no pane.
+    const starters = new Set(agents().filter((a) => a.starter).map((a) => a.address));
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are.
     if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.w.active && r.ctx.active));
@@ -339,6 +341,7 @@ export default class Picker extends View {
         .on_click(() => this.go(r))
         .child(this.glyph(t, r.ctx.status))
         .child(div().flex_1().truncate().text_color(t.foreground).when(here, (d) => d.font_semibold()).child(r.name))
+        .when(starters.has(r.agent), (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).mr(-4).flex_none().text_color(t.dim)))
         .when(r.hint, (el) => el.child(div().flex_1().truncate().text_size("small").text_color(t.dim).child(r.hint)))
         .when(r.ctx.status === "blocked", (el) => el.child(div().text_size("small").text_color(t.blocked).child("needs you")))
         .when(r.ctx.status === "done", (el) => el.child(div().text_size("small").text_color(t.done).child("finished")))

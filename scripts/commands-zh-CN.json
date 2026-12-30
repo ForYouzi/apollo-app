@@ -10,7 +10,7 @@
   "Split a pane (default: the focused one) \"right\" or \"down\" with a new terminal, or with a mod (`mod`, its `props`) beside it.": "拆分一个窗格（默认：当前聚焦的窗格），在 \"right\"（右侧）或 \"down\"（下方）放一个新终端，或在旁边放一个 mod（`mod` 及其 `props`）。",
   "Close a pane and end its terminal. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.": "关闭一个窗格并结束其中的终端。不指定窗格时，如果前面是一个子智能体的视图，则只关闭该视图，不结束任何终端。",
   "Start a terminal: as a new tab (place \"tab\", default), or \"right\"/\"down\" of the focused pane.": "启动一个终端：作为新标签页（place 为 \"tab\"，默认），或放在当前聚焦窗格的 \"right\"（右侧）/\"down\"（下方）。",
-  "Give a running terminal without a pane (a sub-agent) a pane: a new tab, or \"right\"/\"down\".": "给一个正在运行但没有窗格的终端（子智能体）一个窗格：新标签页，或 \"right\"（右侧）/\"down\"（下方）。",
+  "Give a running terminal without a pane (a sub-agent) a pane: a new tab in the space of the agent that started it, or \"right\"/\"down\".": "给一个正在运行但没有窗格的终端（子智能体）一个窗格：在启动它的智能体所在的空间里新建标签页，或 \"right\"（右侧）/\"down\"（下方）。",
   "Take a terminal's pane away and disable core keep; it keeps running (a sub-agent shows under its parent again).": "收起一个终端的窗格，并关闭 core 的保留；它继续运行（子智能体会重新显示在它的父级下）。",
   "Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: \"program\" or \"menu\" (Apollo's, the default). Shift+right-click is always the menu.": "当终端（默认：当前聚焦的终端）中的程序接管鼠标时，右键点击交给谁：\"program\"（程序）或 \"menu\"（Apollo 的菜单，默认）。Shift+右键始终打开菜单。",
   "Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every client shows them, and end with it.": "把一个智能体置顶到智能体列表顶部（pinned 为 true），或取消置顶（false）。置顶状态随终端保存，因此每个客户端都会显示，并随终端一起结束。",

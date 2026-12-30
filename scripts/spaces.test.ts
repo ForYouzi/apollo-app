@@ -679,7 +679,7 @@ test("the sidebar always says a space's folder and branch, main and matching nam
 
 test("the agents list says how tall it is, without what is folded", async () => {
   const source = await readFile(new URL("../defaults/mods/sheet-side/agents.js", import.meta.url), "utf8");
-  const body = source.slice(source.indexOf("const FOLDED"), source.indexOf("export class AgentList"));
+  const body = source.slice(source.indexOf("function families"), source.indexOf("// Whose box")) + source.slice(source.indexOf("const FOLDED"), source.indexOf("export class AgentList"));
   let list: any[] = [], hidden: string[] = [], grouped = false;
   const tall = new Function("agents", "shared", "groupedBySpace", "CARD", "GAP", `${body.replace("export ", "")}; return agentsTall;`)(() => list, () => hidden, () => grouped, 42, 4);
   list = Array.from({ length: 8 }, (_, i) => ({ address: `t${i}`, space: "a" }));
@@ -690,6 +690,11 @@ test("the agents list says how tall it is, without what is folded", async () => 
   expect(tall(false)).toBe(70); // One heading.
   hidden = []; grouped = false; list = [{ address: "t0", space: "a" }, { address: "t1", space: "a", pane: "" }];
   expect(tall(false)).toBe(40 + 2 * 46); // One that another started is a card too.
+  // It is in the group of the one that started it, and folded with it, whatever it says itself.
+  list = [{ address: "t0", space: "a", pinned: true }, { address: "t1", space: "a", starter: "t0" }, { address: "t2", space: "a" }, { address: "t3", space: "a", starter: "t2", pinned: true }];
+  expect(tall(false)).toBe(40 + 4 * 46 + 30);
+  hidden = ["pinned"];
+  expect(tall(false)).toBe(40 + 2 * 46 + 30);
 });
 
 test("the spaces list is as tall as its spaces where the agents leave room, and shares the height where they don't", async () => {

@@ -241,13 +241,17 @@ export interface AgentInfo {
   /** Pinned with `terminal.pin`, on any apollo-core client. */
   pinned: boolean;
   focused: boolean;
+  /** The agent it stands below in a list: that one started it, and it has no pane of its own. Null for one with a pane. */
+  starter: string | null;
+  /** How many agents are above it there: 0 without a starter. */
+  depth: number;
 }
 
 /** Agents, in space, tab, pane order: terminals whose program reports a status,
  *  and terminals running a known agent (programs.json entries with `run`)
  *  that hasn't reported, as `idle` (the core resets a status whenever the terminal's
  *  own shell is in front, even for a moment). Agents that one of them started and that have no pane
- *  come after it, on any machine; other programs it started are only in `terminals()`. Live. */
+ *  come right after it, on any machine, with `starter` and `depth`; other programs it started are only in `terminals()`. Live. */
 export function agents(): AgentInfo[];
 
 /** History scroll as Ghostty reports it, read fresh by panes().

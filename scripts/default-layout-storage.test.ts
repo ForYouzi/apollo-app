@@ -539,47 +539,71 @@ test("an entry that takes a name away shows no key: the key asks for a name", as
   expect([shortcut("pane.rename", { pane: "p1", name: "" }), shortcut("tab.rename", { id: "b1", name: "" })]).toEqual(["", ""]);
 });
 
-test("four agents are four cards: one, two it started and one that one of them started", async () => {
-  let handlers: Record<string, any> = {}, texts: string[] = [], tips: string[] = [];
+test("those an agent started stand below it, set in, and move with it in every order", async () => {
+  // What is drawn: texts, tips and how far each card is set in.
+  let handlers: Record<string, any> = {}, texts: string[] = [], tips: string[] = [], icons: string[] = [], sets: [string, number][] = [];
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => {
     if (key === "on_mouse_down" || key === "on_click") handlers[key] = [...(handlers[key] ?? []), args.at(-1)];
     if (key === "child" && typeof args[0] === "string") texts.push(args[0]);
     if (key === "tooltip") tips.push(args[0]);
+    if (key === "id" && /^agent-(?!icon|section)/.test(args[0])) sets.push([args[0].slice(6), 0]);
+    if (key === "ml") sets.at(-1)![1] = args[0];
     return el;
   } });
-  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "working", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it", pane_name: null, agent_name: null, pinned: false };
-  const child = (address: string, more = {}) => ({ ...agent, address, pane: "", tab: "", title: "", ...more });
-  let list: any[] = [agent, child("t2"), child("t3", { agent_name: "Second Look", status: "blocked" }), child("devbox/t4")];
+  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "working", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it", pane_name: null, agent_name: null, pinned: false, starter: null, depth: 0 };
+  const child = (address: string, starter: string, depth: number, more = {}) => ({ ...agent, address, pane: "", tab: "", title: "", starter, depth, ...more });
+  // As agents() lists them. t6 was kept: it has a pane, and t7, which it started, stands below it.
+  const other = { ...agent, address: "t5", pane: "p5", tab: "b5", title: "Other work", space: "s2", space_name: "Docs", seq: 9 };
+  let list: any[] = [{ ...agent, status: "idle" }, child("t2", "t1", 1), child("devbox/t4", "t2", 2), child("t8", "devbox/t4", 3), child("t3", "t1", 1, { agent_name: "Second Look" }), other,
+    { ...agent, address: "t6", pane: "p6", tab: "b6", title: "Kept", seq: 5 }, child("t7", "t6", 1)];
+  const names: Record<string, any> = { t2: { name: "tests" }, "devbox/t4": { template: "review" }, t3: { name: "x", agent_name: "Second Look" }, t8: { name: "deep" }, t7: { name: "seven" } };
   const opened: any[] = [], orders: string[][] = [];
   let grouped = false;
   const h = await harness({
-    agents: () => list, terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", name: "tests" }, { address: "t3", parent: "t1", state: "live", name: "x", agent_name: "Second Look" },
-      { address: "devbox/t4", parent: "t2", state: "live", template: "review" }, { address: "t9", parent: "t1", state: "live", name: "server" }],
+    agents: () => list, terminals: () => [...list.map(a => ({ address: a.address, state: "live", ...names[a.address] })), { address: "t9", parent: "t1", state: "live", name: "server" }],
     panes: () => [], spaces: () => [{ id: "s1", tabs: [] }], shared: (key: string) => key === "agents.sort" && grouped ? "grouped" : null, setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name,
-    openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+    openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: (path: string) => { icons.push(path); return el; }, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();
-  const rows = (folded: boolean, boxes: any = null) => { handlers = {}; texts = []; tips = []; opened.length = h.actions.length = 0; return view.rows(theme, folded, boxes); };
+  const rows = (folded = false, boxes: any = null) => { handlers = {}; texts = []; tips = []; icons = []; sets = []; opened.length = h.actions.length = 0; return view.rows(theme, folded, boxes); };
+  const family = ["t1", "t2", "devbox/t4", "t8", "t3"], order = () => orders.at(-1)!;
+
+  // By priority. t1 is idle and what it started works: they don't lift it.
+  rows();
+  expect(order()).toEqual(["t5", "t6", "t7", ...family]);
+  expect(sets).toEqual([["t5", 0], ["t6", 0], ["t7", 16], ["t1", 0], ["t2", 16], ["devbox/t4", 32], ["t8", 32], ["t3", 16]]); // Two steps at most.
+  expect(icons.filter(icon => icon.includes("corner-down-right"))).toHaveLength(5);
+  expect(tips.filter(tip => tip.includes("from "))).toEqual(["Shop · seven · from Kept", "Shop · tests · from Fix it", "Shop · review · from tests · devbox", "Shop · deep · from review", "Shop · Second Look · from Fix it"].map(tip => expect.stringContaining(tip)));
+  expect(texts.join()).not.toContain("server"); // No agent.
+  // The one that waits lifts them all, and stays where it is among them. The next and the previous agent go by that, too.
+  list = list.map(a => a.address === "t3" ? { ...a, status: "blocked" } : a);
   for (const folded of [false, true]) {
-    expect(rows(folded).length).toBe(4);
-    // The one that waits is first: it counts for itself, not for the one that started it.
-    expect(orders.at(-1)).toEqual(["t3", "t1", "t2", "devbox/t4"]);
+    rows(folded);
+    expect(order()).toEqual([...family, "t5", "t6", "t7"]);
+    expect(sets.map(([address]) => address)).toEqual(order());
     for (const open of handlers.on_mouse_down) open();
-    expect(opened.map((o) => [o.mod, o.props.tab, o.props.target.terminal])).toEqual([["menu", "helper", "t3"], ["menu", "agent", "t1"], ["menu", "helper", "t2"], ["menu", "helper", "devbox/t4"]]);
+    expect(opened.map((o) => [o.props.tab, o.props.target.terminal])).toEqual(order().map(address => [["t1", "t5", "t6"].includes(address) ? "agent" : "helper", address]));
     for (const click of handlers.on_click) click(null, { stop_propagation() {} });
-    expect(h.actions).toEqual([["terminal.peek", { terminal: "t3" }], ["pane.focus", { pane: "p1" }], ["terminal.peek", { terminal: "t2" }], ["terminal.peek", { terminal: "devbox/t4" }]]);
-    for (const name of ["tests", "Second Look", "review"]) expect(folded ? tips.join() : texts.join()).toContain(name);
-    expect(texts.join()).not.toContain("server"); // No agent.
-    if (folded) expect([tips[0], tips[1]].map((tip) => tip.includes("Needs you"))).toEqual([true, false]);
+    expect(h.actions.slice(0, 2)).toEqual([["pane.focus", { pane: "p1" }], ["terminal.peek", { terminal: "t2" }]]);
+    if (folded) expect([tips[0], tips[4]]).toEqual(["Fix it · Shop · Idle", "Second Look · from Fix it · Shop · Needs you"]);
   }
-  // Each in the box of its own machine; one ends; pinned goes first; by space they stay together.
-  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([3, 1]);
-  list = list.filter(a => a.address !== "t3");
-  expect(rows(false).length).toBe(3);
-  list = list.map(a => a.address === "devbox/t4" ? { ...a, pinned: true } : a);
-  expect(rows(false).length).toBe(4); // With the heading of the pinned ones.
-  expect(orders.at(-1)).toEqual(["devbox/t4", "t1", "t2"]);
+  view.narrow = true;
+  rows();
+  expect(sets.slice(0, 3)).toEqual([["t1", 0], ["t2", 8], ["devbox/t4", 16]]);
+  view.narrow = false;
+
+  // In the box of the machine its starter runs on, with its own machine's name.
+  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([8, 0]);
+  expect(texts).toContain("Shop · devbox · <1m");
+  // Only one with a pane of its own is pinned; what it started goes with it.
+  list = list.map(a => ["t6", "t2"].includes(a.address) ? { ...a, pinned: true } : a);
+  expect(rows().length).toBe(9); // With the heading of the pinned ones.
+  expect(order()).toEqual(["t6", "t7", ...family, "t5"]);
   grouped = true;
-  expect(rows(false).length).toBe(5);
-  expect(orders.at(-1)).toEqual(["devbox/t4", "t1", "t2"]);
+  expect(rows().length).toBe(11);
+  expect(order()).toEqual(["t6", "t7", ...family, "t5"]);
+  // Kept as a tab, it is an agent like the others.
+  list = list.map(a => a.address === "t3" ? { ...a, pane: "p3", tab: "b3", starter: null, depth: 0 } : a);
+  rows();
+  expect(sets.find(([address]) => address === "t3")).toEqual(["t3", 0]);
 });

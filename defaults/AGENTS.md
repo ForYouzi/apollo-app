@@ -184,13 +184,15 @@ the highlighted line shows where it will land.
   records the starter as `parent` (see `terminals()`). Parent addresses use
   the app's machine names, or a bare ID for this computer, when they can be
   mapped; otherwise they stay as the core reported them. They have no pane. `agents()`
-  lists those that are agents after the one that started them, with `pane` "", and the
-  sidebar shows each as a card of its own. A server or a test an agent started is no agent:
+  lists those that are agents right after the one that started them, with `pane` "", `starter`
+  (its address) and `depth` (how many agents are above it). The sidebar shows each as a card set in
+  below its starter, two steps at most, with a small ↳ before its icon. They move together: in both
+  orders, pinned with their starter, in the box of its machine, and one that needs the person lifts
+  them all. One with a pane has `starter` null and stands for itself. A server or a test an agent started is no agent:
   it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one over the tab with
-  the keyboard in it, closing that leaves it running, and `terminal.keep` gives one a pane.
-  When the shown space is on another machine, the peek's Keep button uses the
-  nearest ancestor's space on the terminal's machine, or the first space there
-  if no ancestor has a pane there. Keep is hidden if that machine has no space.
+  the keyboard in it, closing that leaves it running, and `terminal.keep` gives one a pane:
+  a tab in the space of the nearest ancestor with a pane on the terminal's machine, else in the
+  shown space or the first one there. The peek's Keep button is hidden if that machine has no space.
   Ctrl-click (Cmd-click on macOS) a live terminal address in terminal text to
   peek at it. Bare addresses refer to the machine of the terminal showing them;
   use `machine/address` for another machine. Names and non-live addresses aren't links.
@@ -933,7 +935,8 @@ The main ones:
   `agent.sort {by: "space" | "priority"}` orders the agent lists.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
   kept on the terminal as `apollo.pinned`, so every Apollo client shows it, and
-  gone when the terminal ends; read it as `agents()` `pinned`). Copy, paste, paste-image and implicit
+  gone when the terminal ends; read it as `agents()` `pinned`; the lists show a sub-agent
+  without a pane with its starter, pinned or not). Copy, paste, paste-image and implicit
   right-click targeting follow keyboard focus, including peek and floating terminals;
   with no terminal holding keyboard focus, they use the focused pane or block.
   Dragging a text selection past the terminal's top or bottom scrolls while held;
@@ -1522,7 +1525,7 @@ All of it is in `apollo.d.ts`. In short:
   machine, branch), `machines()` (name, null for this computer; layout:
   `loading`, `ready`, or `unavailable` on this connection; loading ends on
   the first read even if it fails, and offline machines are unavailable),
-  `agents()` (status, app, space, tab, pinned, focused and `since`, which is
+  `agents()` (status, app, space, tab, starter, depth, pinned, focused and `since`, which is
   null when the initial time is unknown and stays the same when looking at a
   "done" agent on any Apollo client turns it "idle"), `terminals()` (every core
   terminal), `focused()`, `layout()`, `theme()` (every color by
