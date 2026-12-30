@@ -7,7 +7,7 @@ const script = new URL("on-core", import.meta.url).pathname;
 
 // Runs the script with a stand-in for the core and one for the test program, which has the tests
 // `one_on_a_real_core` and `two_on_a_real_core` and says where each of them ran.
-async function run(tests: string[], { has = ["one", "two"], result = "ok. 1 passed; 0 failed; 0 ignored" } = {}) {
+async function run(tests: string[], { has = ["one", "two"], result = "ok. 1 passed; 0 failed; 0 ignored", list = 0 } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "on-core-"));
   let left: string[] = [];
   try {
@@ -17,7 +17,7 @@ async function run(tests: string[], { has = ["one", "two"], result = "ok. 1 pass
     await writeFile(join(bin, "apc"), `#!/bin/bash\necho "$APC_SESSION $*" >> "${dir}/stopped"\n`);
     await writeFile(program, `#!/bin/bash
 names=(${has.map((name) => `${name}_on_a_real_core`).join(" ")})
-if [[ $1 == --list ]]; then for name in "\${names[@]}"; do echo "$name: test"; done; exit; fi
+if [[ $1 == --list ]]; then for name in "\${names[@]}"; do echo "$name: test"; done; exit ${list}; fi
 for name in "\${names[@]}"; do
   [[ $name == "$2" ]] || continue
   echo "ran $name in $HOME with $APC_SESSION, home there: $([[ -e $APOLLO_APP_HOME ]] && echo yes || echo no)"
@@ -57,6 +57,7 @@ test("a test that isn't there, is ignored or fails is a failure", async () => {
   expect(await run(["one_on_a_real_core", "gone_on_a_real_core"])).toMatchObject({ code: 1, err: expect.stringContaining("gone_on_a_real_core") });
   expect((await run(["one_on_a_real_core"], { result: "ok. 0 passed; 0 failed; 1 ignored" })).code).toBe(1);
   expect((await run(["one_on_a_real_core"], { result: "FAILED. 0 passed; 1 failed; 0 ignored" })).code).toBe(1);
-  // A program without such tests.
+  // A program without such tests, and one that ends in the middle of its list.
+  expect(await run([], { list: 101 })).toMatchObject({ code: 1, ran: [] });
   expect((await run([], { has: [] })).code).toBe(1);
 });
