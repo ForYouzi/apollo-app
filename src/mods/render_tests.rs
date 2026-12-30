@@ -413,7 +413,6 @@ fn mod_copies_share_code_without_sharing_props_state_or_lifetime(cx: &mut TestAp
 import { View, div } from 'gpui-kit';
 import { props, mark, next } from 'copy';
 const evaluation = mark();
-const row = globalThis.__template(value => div().child(value));
 export default class Panel extends View {
   init(_, cx) {
     if (props() === 'bad') throw Error('bad props');
@@ -422,7 +421,7 @@ export default class Panel extends View {
     this.async = 'waiting';
     cx.spawn(async cx => { await next(); this.async = props(); cx.notify(); });
   }
-  render() { return row(props() + ':' + this.count + ':' + evaluation + ':' + this.async); }
+  render() { return div().child(props() + ':' + this.count + ':' + evaluation + ':' + this.async); }
 }
 "#).unwrap();
     let marks = Rc::new(Cell::new(0));

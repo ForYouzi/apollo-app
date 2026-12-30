@@ -1,5 +1,5 @@
-// Nothing in the shipped mods is unused: no file, export, import, name or method without a user. What
-// `apollo` and `gpui-kit` offer people's own mods, and the layouts, themes and keys to pick, are not looked at.
+// Nothing in the shipped mods and the runtime's own script is unused: no file, export, import, name or
+// method without a user. What `apollo` and `gpui-kit` offer people's own mods, and the layouts, themes and keys to pick, are not looked at.
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -72,4 +72,14 @@ test("every other file of the shipped mods is named", () => {
     return text.includes(path) || layouts.includes(path) || [...stem].some((_, at) => joined(at));
   };
   expect(files.filter((file) => !file.endsWith(".js") && basename(file) !== "mod.json" && !named(file)).map(short)).toEqual([]);
+});
+
+// rustc can't see these: Rust gives them to the runtime's own script, and only that can call them.
+test("the runtime's script uses every function and global there is for it", () => {
+  const runtime = under("crates/apollo-shell/src").filter((file) => file.endsWith(".rs") && !short(file).includes("/tests/")).map((file) => read(file).split("\nmod tests {")[0]).join("\n").replace(/^\s*\/\/.*/gm, "");
+  const given = /(?:\bset\(\s*"|\bglobalThis\.)(__\w+)(?:",|\s*=[^=])/g, used = runtime.replaceAll(given, "");
+  // `__bench…` is behind cfg(test).
+  const names = [...new Set([...runtime.matchAll(given)].map(([, name]) => name))].filter((name) => !name.startsWith("__bench"));
+  expect(names.length).toBeGreaterThan(100);
+  expect(names.filter((name) => !new RegExp(`\\b${name}\\b`).test(used))).toEqual([]);
 });

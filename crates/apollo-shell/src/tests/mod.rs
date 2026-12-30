@@ -17,4 +17,3 @@ mod reload_tasks;
 mod render;
 mod snapshot;
 mod standard_runtime;
-mod template;
