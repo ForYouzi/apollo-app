@@ -27,7 +27,7 @@ Mod 还可以在已连接的机器上运行程序。
 `XDG_CONFIG_HOME` 更改配置根目录。`APOLLO_APP_HOME` 直接指定应用目录，并且优先。
 
 该文件夹存放你的设置、按键、布局、mod、生成的智能体指南和 API 类型。
-它还存放 mod 数据、共享状态、窗口位置、本屏幕的焦点和缩放、上次运行的版本，以及启用时的遥测数据。
+它还存放 mod 数据、共享状态、窗口位置、本屏幕的焦点和缩放，以及上次运行的版本。
 Mod 可能在这里存放敏感数据。Apollo 不会加密该文件夹。
 [已安装指南的文件一览](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#the-files)说明了各个文件。
 
@@ -60,28 +60,8 @@ apollo-core 单独更新。发布版本会在 `https://releases.herdr.dev` 检�
 [发布说明](https://github.com/ForYouzi/apollo-app/releases)会写明 macOS 构建是临时（ad-hoc）签名、用 Developer ID 签名，还是另外经过公证。Windows 构建没有签名。
 不要假定下载的文件经过公证或证书签名。
 
-## 遥测
+## 使用数据
 
-Apollo 不收集也不发送使用数据：没有任何构建设置 `APOLLO_APP_RELEASE`，因此应用没有上报端点；没有端点，它就完全不保存使用报告。
-Apollo 与 Apollo 共用目录，但从不写入、读取或删除其中的 `telemetry` 文件夹；Apollo 自己的报告仍归 Apollo。
-无论该设置是什么，**Settings → Privacy** 都显示 "Off: Apollo collects no usage data."。
-只有当你把 `APOLLO_TELEMETRY_URL` 指向某个服务器时，应用才会收集如下所述的一份小型每日使用报告，并发送到那里。
-报告包括应用和 core 的版本、操作系统和架构、分档的使用时间和计数、已知智能体的名称、内置布局的名称、mod 数量、应用命令的名称，以及固定的事件计数器。
-自定义布局的名称会变成 `custom`；自定义 mod 的名称不会发送。
-不包括终端文字、提示词、文件内容、文件夹路径和自由填写的名称。
-
-设置了 `APOLLO_TELEMETRY_URL` 时，可以在 **Settings → Privacy** 中关闭它，或在现有的 `settings.json` 中设置此字段：
-
-```json
-{
-  "telemetry": false
-}
-```
-
-关闭后会删除本地安装 ID 和尚未发送的报告。
-只对一次运行生效时，设置 `DO_NOT_TRACK=1` 或 `APOLLO_TELEMETRY=0`。CI 环境也会关闭收集。
-
-关闭遥测不会停止更新检查、mod 的网络请求，或你选择发送的反馈。
-反馈会先拟成草稿，由你查看并发送，不会悄悄发送。
+Apollo 不收集也不发送使用数据。
 
 [首页](Home-zh-CN) · [English](Security-and-Privacy)

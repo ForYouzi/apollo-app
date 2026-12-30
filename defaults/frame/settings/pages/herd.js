@@ -327,7 +327,6 @@ export const herdPage = {
     let title = "Reading herd status…";
     let subtitle = "";
     let color = t.dim;
-    let cloud = false;
     let paused = false;
     if (status?.error) {
       const unsupported = ["usage", "unknown_method", "method_not_found"].includes(status.error.kind);
@@ -346,7 +345,6 @@ export const herdPage = {
         paused = true;
         title = "Relay access paused";
         color = t.working;
-        cloud = true;
         subtitle = "Check your account to restore relay access.";
       } else if (status.sync_state === "kx_mismatch") {
         title = "Update needed";
@@ -355,9 +353,8 @@ export const herdPage = {
       } else if (status.sync_state === "connected") {
         title = "Connected";
         color = t.ansi2;
-        cloud = status.mode === "hosted";
         const relay = status.relays?.[0]?.replace(/^https?:\/\//, "").replace(/\/$/, "");
-        subtitle = cloud ? "Apollo Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
+        subtitle = status.mode === "hosted" ? "Apollo Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
       } else {
         title = "Offline";
         subtitle = "Reconnecting to herd…";
@@ -368,12 +365,7 @@ export const herdPage = {
     }
 
     const subRow = h_flex().gap(6).items_center().flex_wrap()
-      .when(Boolean(subtitle), el => el.child(div().text_size("small").text_color(t.muted).child(subtitle)))
-      .when(cloud, el => el
-        .when(Boolean(subtitle), r => r.child(div().text_size("small").text_color(t.dim).child("·")))
-        .child(div().id("st-herd-cloud").text_size("small").text_color(t.accent).cursor_pointer()
-          .hover(s => s.opacity(0.8)).on_click((_e, cx) => cx.open_url("https://cloud.herdr.dev"))
-          .child("cloud.herdr.dev ↗")));
+      .when(Boolean(subtitle), el => el.child(div().text_size("small").text_color(t.muted).child(subtitle)));
     return v_flex().gap(5).rounded(11).border_1().border_color(paused ? t.working + "60" : t.subtleBorder)
       .bg(t.card)
       .child(h_flex().w_full().px(16).py(14).gap(12).items_center().justify_between()

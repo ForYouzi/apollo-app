@@ -27,7 +27,7 @@ The default app home is `~/.config/apollo-app`, including on macOS and Windows (
 `XDG_CONFIG_HOME` changes the config root. `APOLLO_APP_HOME` selects an app home directly and takes precedence.
 
 This folder holds your settings, keys, layouts, mods, generated agent guide and API types.
-It also holds mod data, shared state, window positions, this screen's focus and zoom, the last version that ran, and telemetry while enabled.
+It also holds mod data, shared state, window positions, this screen's focus and zoom, and the last version that ran.
 Mods may store sensitive data here. Apollo does not encrypt this folder.
 The [installed guide's file map](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#the-files) explains the files.
 
@@ -60,28 +60,8 @@ apollo-core updates separately. Release builds check `https://releases.herdr.dev
 The [release notes](https://github.com/ForYouzi/apollo-app/releases) say whether the macOS builds are ad-hoc signed, signed with a Developer ID, or also notarized. Windows builds are not signed.
 Do not assume a download is notarized or certificate-signed.
 
-## Telemetry
+## Usage data
 
-Apollo does not collect or send usage data: no build sets `APOLLO_APP_RELEASE`, so the app has no report endpoint, and without one it keeps no usage report at all.
-Apollo shares its home with Apollo, and it never writes, reads or deletes the `telemetry` folder there; Apollo's own reports stay Apollo's.
-**Settings → Privacy** says "Off: Apollo collects no usage data." whatever the setting says.
-Only if you point `APOLLO_TELEMETRY_URL` at a server does the app collect a small daily usage report, as below, and send it there.
-Reports include app and core versions, OS and architecture, bucketed usage time and counts, known agent names, built-in layout names, mod counts, app command names, and fixed event counters.
-Custom layout names become `custom`; custom mod names are not sent.
-Terminal text, prompts, file contents, folder paths and free-text names are not included.
-
-With `APOLLO_TELEMETRY_URL` set, turn it off in **Settings → Privacy**, or set this field in your existing `settings.json`:
-
-```json
-{
-  "telemetry": false
-}
-```
-
-Turning it off deletes the local install ID and unsent reports.
-For one run, set `DO_NOT_TRACK=1` or `APOLLO_TELEMETRY=0`. CI environments disable collection too.
-
-Telemetry being off does not stop update checks, mod network requests or feedback you choose to send.
-Feedback is drafted for you to review and send, not sent silently.
+Apollo does not collect or send usage data.
 
 [Home](Home) · [简体中文](Security-and-Privacy-zh-CN)

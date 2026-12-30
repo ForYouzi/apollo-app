@@ -449,7 +449,7 @@ fn windows(look: &mut Look) {
     // An idle one: a working one's sign turns by a timer of its own.
     look.opens("peek", "terminal.peek", json!({ "terminal": "t6" }));
     look.opens("help", "app.help", json!({}));
-    for section in ["look", "machines", "agents", "alerts", "updates", "privacy", "keyboard"] {
+    for section in ["look", "machines", "agents", "alerts", "updates", "keyboard"] {
         look.run("app.settings", json!({ "section": section }));
         look.wait();
         let name = format!("settings-{section}");

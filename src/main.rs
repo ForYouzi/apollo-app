@@ -38,8 +38,6 @@ mod setup;
 mod sound;
 mod spawn;
 mod sprites;
-mod telemetry;
-mod feedback;
 mod terminal;
 mod update;
 mod update_notes;
@@ -57,7 +55,6 @@ Usage:
   apollo-app                        open the window
   apollo-app ls                     spaces, their tabs and terminals, in the open window
   apollo-app do <command> [args]    run a command: --name api --argv '[\"pi\"]', or one JSON object
-  apollo-app feedback <text>        draft feedback for the person to review and send
   apollo-app commands               every command, its arguments, what it does
   apollo-app status                 what the window shows, and any errors
   apollo-app shot [file.png]        save the current window frame (default: apollo-shot.png)
@@ -147,7 +144,7 @@ fn main() {
         apollo_shell::host::main_with_components(apollo_shell::FrozenComponentRegistry::default());
         return;
     }
-    if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "feedback" | "shot")) {
+    if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "shot")) {
         std::process::exit(control::client(&args[1..]));
     }
     if args.get(1).is_some_and(|a| a == "import") {
@@ -183,7 +180,6 @@ fn main() {
     let person = settings::load_person();
     update::set_mode(settings::updates_setting(&person).unwrap_or_default());
 
-    telemetry::clock();
     // The core people installed; without one, the setup screen installs it.
     let choices = settings::load_connection_choices().unwrap_or_default();
     wsl::init(choices.wsl);
@@ -205,7 +201,6 @@ fn main() {
     #[cfg(target_os = "macos")]
     core_bin::install_cli_link();
     update::start();
-    telemetry::start(settings::telemetry_setting(&person));
     bench::start();
     if let Err(e) = mods::write_workspace() {
         eprintln!("apollo-app: cannot write {}: {e}", mods::app_dir().display());
@@ -241,7 +236,6 @@ fn main() {
                     }
                 }
                 mods::finish_shared();
-                telemetry::quit();
                 async {}
             })
             .detach();

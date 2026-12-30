@@ -615,15 +615,6 @@ Ctrl+V：当前聚焦的终端在另一台机器上时，把剪贴板中的图�
 
 没有参数。
 
-## `app.feedback`
-
-拟写反馈，由用户查看并发送（from：person 或 agent）。
-
-| 参数 | 必填 |
-|---|---|
-| `message` | 否 |
-| `from` | 否 |
-
 ## `app.palette`
 
 打开或关闭命令面板：按名称列出每个命令及其按键；再次调用会关闭它。
@@ -632,7 +623,7 @@ Ctrl+V：当前聚焦的终端在另一台机器上时，把剪贴板中的图�
 
 ## `app.settings`
 
-打开 Settings。可用的分区有 look、machines、agents、alerts、updates、privacy 和 keyboard（仅 macOS）。
+打开 Settings。可用的分区有 look、machines、agents、alerts、updates 和 keyboard（仅 macOS）。
 
 | 参数 | 必填 |
 |---|---|

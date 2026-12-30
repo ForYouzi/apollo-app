@@ -11,7 +11,7 @@ Apollo is a desktop app for terminals and coding agents.
 - [Usage](Usage) — spaces, tabs and panes, agents, files and changes, links, other machines
 - [Customize](Customize) — settings, layouts, themes and keys
 - [Layouts and Mods](Layouts-and-Mods) — change the whole window with layouts and JavaScript mods
-- [Security and Privacy](Security-and-Privacy) — what mods can do, what stays on disk, updates and telemetry
+- [Security and Privacy](Security-and-Privacy) — what mods can do, what stays on disk, and updates
 
 ### Reference
 
