@@ -322,7 +322,7 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock, resting: &HashSet<Strin
         let record = |terminal: &str| listed.iter().find(|(address, _)| local(address) == terminal).map_or(&Value::Null, |(_, record)| record);
         let mut failed = Vec::new();
         for terminal in waiting(&done.layout, listed.iter().map(|(a, t)| (a.as_str(), t))).into_iter().filter(|terminal| !resting.contains(terminal)) {
-            match start_again(core, &at(&terminal), record(&terminal)["cwd"].as_str().map(str::to_owned)) {
+            match start_again(core, &at(&terminal)) {
                 Err(why) => failed.push((terminal, why)),
                 Ok(()) if record(&terminal)["labels"][IMPORTED].is_string() => label(core, machine, vec![(terminal, [(IMPORTED, None)].into())]),
                 Ok(()) => {}
@@ -343,11 +343,11 @@ fn keep(core: &Core, address: &str, record: &Value) {
     if let Err(e) = noted { crate::logs::error!("cannot keep {} over a restart: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref())); }
 }
 
-/// Core starts it with its resume command, else its shell, in the folder where it was and in no
-/// other: elsewhere an agent doesn't find its conversation. When somebody else did meanwhile, that is
-/// as good.
-fn start_again(core: &Core, address: &str, folder: Option<String>) -> Result<(), Failed> {
-    let Err(e) = core.call("terminal.recover", json!({"terminal":address, "cwd":folder.filter(|f| !f.is_empty())})) else { return Ok(()) };
+/// Core starts it with its resume command, else its shell, in the folder that it knows: that of the
+/// agent, which can be another one than its shell had. A folder from here would be the wish of a
+/// person and come before that. When somebody else did meanwhile, that is as good.
+fn start_again(core: &Core, address: &str) -> Result<(), Failed> {
+    let Err(e) = core.call("terminal.recover", json!({"terminal":address})) else { return Ok(()) };
     if apc::error_kind(&e) == Some("refused") { return Ok(()); }
     crate::logs::error!("cannot start {} again: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
     let never = apc::error_kind(&e) == Some("invalid_params") || matches!(apc::error_data(&e, "cause"), Some("no_program" | "no_folder" | "denied"));
@@ -680,6 +680,8 @@ mod tests {
                     "terminal.list" => json!({ "terminals": listed }),
                     _ => {
                         hears.lock().unwrap().push(format!("{method} {}", params["terminal"].as_str().unwrap()));
+                        // Core takes a folder for the wish of a person, over the one in which its agent was.
+                        assert!(method != "terminal.recover" || *params == json!({ "terminal": params["terminal"] }), "{params}");
                         json!({})
                     }
                 }))

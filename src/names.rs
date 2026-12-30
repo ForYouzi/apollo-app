@@ -49,6 +49,14 @@ impl Slot {
         }
     }
 
+    /// The same for what runs there now. The name of another kind of agent is not its own; only one
+    /// that was taken away still counts, until its label is gone.
+    pub fn label_of<'a>(&'a self, terminal: &str, (listed, of): (Option<&'a str>, Option<&str>), kind: Option<&str>) -> Option<&'a str> {
+        let of = self.labeled.get(terminal).map(|asked| asked.labels.1.as_str()).filter(|of| !of.is_empty()).or(of);
+        let anothers = of.zip(kind).is_some_and(|(of, kind)| !crate::programs::same_agent(of, kind));
+        self.label(terminal, listed).filter(|name| !anothers || self.names.cleared.get(terminal).map(String::as_str) == Some(name))
+    }
+
     /// What is in the core now. An answer that comes late says nothing new.
     pub fn take(&mut self, names: Names, version: u64) {
         if self.known && version < self.version { return; }
@@ -212,6 +220,26 @@ mod tests {
         let mut names = Names::default();
         tidy(&mut names, &[agent("t1", Some("api")), agent("t2", Some("api"))], 1);
         assert_eq!(of(&names), [("api", "t1"), ("api 2", "t2")]);
+    }
+
+    /// Claude had it, and Codex runs there before the label is another one.
+    #[test]
+    fn a_label_of_another_kind_of_agent_says_nothing() {
+        let mut slot = Slot::default();
+        let label = |slot: &Slot, of: Option<&str>, kind: Option<&str>| slot.label_of("t1", (Some("api"), of), kind).map(str::to_owned);
+        for (of, kind, counts) in [
+            (Some("claude"), Some("codex"), false), (Some("claude"), Some("claude"), true), (Some("agy"), Some("antigravity"), true),
+            (Some("claude"), None, true), (None, Some("codex"), true),
+        ] {
+            assert_eq!(label(&slot, of, kind).is_some(), counts, "{of:?} {kind:?}");
+        }
+        // One that was taken away is known until its label is gone, or it would be back with the next Claude.
+        slot.names.clear("t1", Some("api"));
+        assert_eq!(label(&slot, Some("claude"), Some("codex")).as_deref(), Some("api"));
+        // Written from here, and core doesn't list it yet.
+        let mut slot = Slot::default();
+        slot.labeled.insert("t1".into(), Asked { labels: ("web".into(), "claude".into()), at: Instant::now(), busy: false });
+        assert_eq!((label(&slot, None, Some("codex")), label(&slot, None, Some("claude"))), (None, Some("web".into())));
     }
 
     #[test]

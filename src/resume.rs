@@ -19,7 +19,7 @@ mod windows;
 use windows::environment;
 
 use crate::apc::{Core, error_kind};
-use apollo_agents::{Agent, Conversation, Os, hooks, is_shell, processes::{Owner, Processes, Sight}, resume::{self, CONVERSATION_LABEL, FOLDER_LABEL, PID_LABEL, RESUME_LABEL}};
+use apollo_agents::{Agent, Conversation, Os, hooks, is_shell, processes::{Owner, Processes, Sight}, resume::{self, CONVERSATION_LABEL, FOLDER_LABEL, NEW_LABEL, PID_LABEL, RESUME_LABEL}};
 use serde_json::{Value, json};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -49,8 +49,7 @@ pub trait System {
     fn is_here(&self, terminal: &str) -> bool;
     /// A variable of a process here, empty without one. None: it can't be read.
     fn variable(&self, pid: u32, name: &str) -> Option<String>;
-    /// Writes how the agent in front starts again.
-    fn label(&self, terminal: &str, text: &str) -> anyhow::Result<()>;
+    fn label(&self, terminal: &str, labels: &[(&str, &str)]) -> anyhow::Result<()>;
     /// What a lost terminal starts again, as long as `pid` runs. None: only a shell.
     fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()>;
 }
@@ -73,12 +72,16 @@ struct Running {
     folder: String,
     /// What its hook said.
     conversation: Option<Conversation>,
+    /// The hook's labels, for the command: Claude can't open a conversation without a message yet.
+    labels: BTreeMap<String, String>,
+    /// The processes of the terminal, each with its start.
+    beside: Vec<(u32, u64)>,
 }
 
 #[derive(Default)]
 struct Seen {
     /// What was in front and on the labels when the processes were looked at.
-    looked: Option<(Front, [Option<String>; 3])>,
+    looked: Option<(Front, [Option<String>; 4])>,
     /// It may change without core listing anything else.
     unsure: bool,
     /// Also while another program is in front.
@@ -123,8 +126,8 @@ pub fn pane(record: &Value, live: &HashMap<String, Value>) -> Option<Pane> {
 }
 
 /// The labels that a hook writes.
-fn told_by_hook(labels: &BTreeMap<String, String>) -> [Option<String>; 3] {
-    [CONVERSATION_LABEL, PID_LABEL, FOLDER_LABEL].map(|name| labels.get(name).cloned())
+fn told_by_hook(labels: &BTreeMap<String, String>) -> [Option<String>; 4] {
+    [CONVERSATION_LABEL, PID_LABEL, FOLDER_LABEL, NEW_LABEL].map(|name| labels.get(name).cloned())
 }
 
 /// Another number when an agent may have come or opened another conversation.
@@ -140,31 +143,6 @@ pub fn news(panes: &[Pane]) -> u64 {
 fn number(value: &Value) -> Option<u32> { u32::try_from(value.as_u64()?).ok() }
 
 fn listed(answer: &Value) -> impl Iterator<Item = &Value> { answer["processes"].as_array().into_iter().flatten() }
-
-/// The program at the start of `argv`, without its folder.
-fn program(argv: &Value) -> Option<String> {
-    let path = argv.get(0)?.as_str()?;
-    let name = path.rsplit(['/', '\\']).next()?.to_lowercase();
-    Some(name.strip_suffix(".exe").map_or(name.clone(), str::to_owned))
-}
-
-/// Windows has no process groups: core lists only one program in front, which can be the one that
-/// started the agent. That is core's own helper, which started it again, and npm's `claude.cmd`.
-fn past_what_started_it(answer: &mut Value) {
-    let starts_another = |p: &Value| match program(&p["argv"]).as_deref() {
-        Some("cmd") => true,
-        Some("apc" | "apollo-core") => p["argv"][1] == "__resume",
-        _ => false,
-    };
-    for _ in 0..4 {
-        let Some(front) = listed(answer).find(|p| p["foreground"] == true && starts_another(p)).map(|p| p["pid"].clone()) else { return };
-        let children: Vec<_> = listed(answer).filter(|p| p["parent"] == front).map(|p| p["pid"].clone()).collect();
-        let [child] = &children[..] else { return };
-        for process in answer["processes"].as_array_mut().into_iter().flatten() {
-            process["foreground"] = (process["pid"] == *child).into();
-        }
-    }
-}
 
 /// Whether `pid` is `of`, or was started by it or by what it started.
 fn belongs(answer: &Value, pid: u32, of: u32) -> bool {
@@ -188,11 +166,28 @@ impl apollo_agents::System for Lookup<'_> {
     }
 }
 
+/// The agent that was started again with the conversation on the labels and has not said so yet: they
+/// still name the process before it.
+fn goes_on(pane: &Pane, agent: Agent, owner: Owner, answer: &Value) -> Option<(Conversation, u32)> {
+    let before = pane.labels.get(PID_LABEL)?.parse::<u32>().ok()?;
+    if listed(answer).any(|p| number(&p["pid"]) == Some(before)) { return None; }
+    let conversation = Conversation::parse(pane.labels.get(CONVERSATION_LABEL)?).filter(|c| c.agent() == agent)?;
+    let names = |word: &String| word.strip_suffix(conversation.id()).is_some_and(|start| start.is_empty() || start.ends_with('='));
+    let opened: Vec<u32> = listed(answer).filter_map(|p| {
+        let (pid, argv): (u32, Vec<String>) = (number(&p["pid"])?, serde_json::from_value(p["argv"].clone()).ok()?);
+        (belongs(answer, pid, owner.pid) && resume::runs(agent, &argv) && argv.iter().skip(1).any(names)).then_some(pid)
+    }).collect();
+    // npm's launcher has the same words. The hook takes one below the process on the label for an agent
+    // inside of it, so the label must name the last.
+    let mut last = opened.iter().filter(|pid| !opened.iter().any(|other| other != *pid && belongs(answer, *other, **pid)));
+    let pid = *last.next().filter(|_| last.next().is_none())?;
+    Some((conversation, pid))
+}
+
 /// Looks at the processes of a terminal, and what its agent needs to come back. Nothing changes while
 /// it can't tell: a guess could bring the wrong one back.
 fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen) {
-    let Some(mut answer) = system.processes(&pane.address) else { return };
-    if os == Os::Windows { past_what_started_it(&mut answer); }
+    let Some(answer) = system.processes(&pane.address) else { return };
     let is_here = system.is_here(&pane.address);
     let processes = Processes::read(&answer);
     let sight = processes.look_for(seen.agent, &Lookup(system, is_here));
@@ -212,12 +207,21 @@ fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen
     // the agent: from then on the one that the hook knows counts.
     let told = pane.labels.get(PID_LABEL).and_then(|pid| pid.parse().ok()).filter(|pid| belongs(&answer, *pid, owner.pid));
     let conversation = Conversation::of_terminal(&pane.labels, &processes).filter(|c| told.is_some() && c.agent() == agent);
-    let who = told.filter(|pid| argv_of(*pid).is_some_and(|argv| resume::runs(agent, &argv)))
+    let goes_on = goes_on(pane, agent, owner, &answer);
+    let who = told.filter(|pid| argv_of(*pid).is_some_and(|argv| resume::runs(agent, &argv))).or(goes_on.as_ref().map(|(_, pid)| *pid))
         .and_then(|pid| Some(Owner { pid, started_ms: listed(&answer).find(|p| number(&p["pid"]) == Some(pid))?["started_ms"].as_u64()?, group: None })).unwrap_or(owner);
+    // One that starts or ends just then can't be read, and the list isn't whole: the process that the
+    // hook named, or how the agent was started, may only be missing.
+    let argv = argv_of(who.pid);
+    if argv.is_none() || told.is_none() && answer["complete"] == false && pane.labels.contains_key(PID_LABEL) {
+        (seen.running, seen.unsure) = (None, true);
+        return;
+    }
     let folder = match resume::folder_variable(agent) {
         None => Some(String::new()),
         Some(variable) => told.and_then(|pid| resume::told_folder(&pane.labels, pid)).map(str::to_owned)
-            .or_else(|| system.variable(who.pid, variable).filter(|_| is_here)),
+            .or_else(|| system.variable(who.pid, variable).filter(|_| is_here))
+            .or_else(|| goes_on.as_ref().and(pane.labels.get(FOLDER_LABEL).cloned().or_else(|| Some(String::new())))),
     };
     let Some(folder) = folder else {
         // Its hook says it with the conversation. Here it is the system that doesn't let the app look now.
@@ -225,8 +229,19 @@ fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen
         if is_here { seen.looked = None; } else { (seen.running, seen.told) = (None, None); }
         return;
     };
-    let start = resume::start_again(agent, os, &argv_of(who.pid).unwrap_or_default(), &folder);
-    seen.running = Some(Running { agent, who, start, folder, conversation });
+    // It can be lost once more before its hook says the same.
+    if let Some((conversation, pid)) = &goes_on {
+        let (conversation, pid) = (conversation.to_string(), pid.to_string());
+        if system.label(&pane.address, &[(CONVERSATION_LABEL, &conversation), (PID_LABEL, &pid), (FOLDER_LABEL, &folder), (NEW_LABEL, "")]).is_err() {
+            (seen.looked, seen.running) = (None, None);
+            return;
+        }
+    }
+    let start = resume::start_again(agent, os, &argv.unwrap_or_default(), &folder);
+    let mut labels = pane.labels.clone();
+    if goes_on.is_some() { labels.remove(NEW_LABEL); }
+    let beside = listed(&answer).filter_map(|p| Some((number(&p["pid"])?, p["started_ms"].as_u64()?))).collect();
+    seen.running = Some(Running { agent, who, start, folder, conversation: conversation.or(goes_on.map(|(conversation, _)| conversation)), labels, beside });
 }
 
 /// A label up to its command, which names the process, and whether it has one.
@@ -240,7 +255,7 @@ fn write_label(pane: &Pane, text: String, system: &dyn System, seen: &mut Seen) 
     let there = pane.labels.get(RESUME_LABEL).and_then(|label| parts(label));
     if there == parts(&text) { return true; }
     if seen.wrote.as_ref() == Some(&text) { return true; }
-    let done = system.label(&pane.address, &text);
+    let done = system.label(&pane.address, &[(RESUME_LABEL, &text)]);
     if done.is_ok() { seen.wrote = Some(text); }
     done.is_ok()
 }
@@ -250,7 +265,11 @@ fn write_label(pane: &Pane, text: String, system: &dyn System, seen: &mut Seen) 
 fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Option<Command>> {
     let Some(start) = running.start.as_ref().filter(|_| parts(label).is_some_and(|(_, has)| has)) else { return Some(None) };
     let with = |conversation: &Conversation, cwd: Option<String>| resume::from_label(label, &running.who, conversation).map(|argv| Command { argv, cwd, key: Some(conversation.key()) });
-    if let Some(conversation) = &running.conversation { return Some(with(conversation, None)); }
+    if let Some(conversation) = &running.conversation {
+        let mut labels = running.labels.clone();
+        labels.insert(RESUME_LABEL.into(), label.into());
+        return Some(resume::from_labels(&labels, &running.who, conversation).map(|argv| Command { argv, cwd: None, key: Some(conversation.key()) }));
+    }
     if running.agent != Agent::Claude || !is_here { return None; }
     let dir = if running.folder.is_empty() { home.join(".claude") } else { PathBuf::from(&running.folder) };
     let session = session(&dir, &running.who)?;
@@ -260,22 +279,39 @@ fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Op
     Some(with(&session.conversation, Some(cwd)))
 }
 
+/// Whether core has a command to take back. What a program reported stays, so only one that a client or
+/// a hook set counts. An agent that `can` come back and hasn't said its conversation takes none from the
+/// process that it goes on for, only from another one that still runs there.
+fn has_one_of_ours(pane: &Pane, told: Option<&((u32, u64), Option<Command>)>, running: &Running, can: bool) -> bool {
+    let counts = |process: (u32, u64)| !can || process != (running.who.pid, running.who.started_ms) && running.beside.contains(&process);
+    let labeled = || {
+        let label: Value = serde_json::from_str(pane.labels.get(RESUME_LABEL)?).ok()?;
+        // Of Claude the app knows a conversation without its hook, of others nobody does.
+        let known = pane.labels.contains_key(CONVERSATION_LABEL) || label["agent"] == "claude";
+        Some(known && label["argv"].as_array().is_some_and(|argv| !argv.is_empty()) && counts((number(&label["pid"])?, label["started_ms"].as_u64()?)))
+    };
+    told.is_some_and(|(process, command)| command.is_some() && counts(*process)) || labeled() == Some(true)
+}
+
 /// Tells core how to bring back the agent in front in each pane; with `on` false (`restore_agents`),
-/// that none comes back. Off the UI thread. `generation` counts the cores the app was connected to.
+/// that none comes back but those that Apollo TUI started, which has a setting of its own. Off the UI
+/// thread. `generation` counts the cores the app was connected to.
 pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn System, told: &mut Told) {
     if told.generation != generation {
         told.generation = generation;
-        for seen in told.seen.values_mut() { (seen.looked, seen.wrote, seen.told) = (None, None, None); }
+        // Of a process from before, core would only forget the command.
+        for seen in told.seen.values_mut() { (seen.looked, seen.running, seen.wrote, seen.told) = (None, None, None, None); }
     }
     let here: HashSet<&str> = panes.iter().map(|p| p.address.as_str()).collect();
     told.seen.retain(|address, _| here.contains(address.as_str()));
-    let mut wishes: Vec<(&Pane, Owner, Option<Command>)> = Vec::new();
+    let mut wishes: Vec<(&Pane, Owner, Command)> = Vec::new();
     for pane in panes {
         let Some(front) = &pane.front else { continue };
         let Some(os) = system.os(&pane.address) else { continue };
         let seen = told.seen.entry(pane.address.clone()).or_default();
         // Written before, by any client, for an agent that may not be in front now.
-        if !on && let Some((process, true)) = pane.labels.get(RESUME_LABEL).and_then(|label| parts(label)) {
+        let theirs = pane.labels.get("apollo.by").is_some_and(|by| by == "tui");
+        if !on && !theirs && let Some((process, true)) = pane.labels.get(RESUME_LABEL).and_then(|label| parts(label)) {
             let text = format!("{process}\"argv\":[]}}");
             if seen.wrote.as_ref() != Some(&text) && system.resume(&pane.address, 0, None).is_ok() { write_label(pane, text, system, seen); }
             seen.told = None;
@@ -289,9 +325,9 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
         }
         let Some(running) = &seen.running else { continue };
         let start = running.start.as_deref().filter(|_| on);
-        let itself = matches!(running.agent, Agent::GithubCopilot | Agent::Pi) && start.is_none() && on;
+        let itself = matches!(running.agent, Agent::GithubCopilot | Agent::Pi) && on;
         // The others never come back, and nobody says a conversation of theirs.
-        if itself || !hooks::AGENTS.contains(&running.agent) {
+        if itself && start.is_none() || !on && theirs || !hooks::AGENTS.contains(&running.agent) {
             seen.told = None;
             continue;
         }
@@ -300,27 +336,53 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
             crate::logs::debug!("{} gets a shell after a restart, not its agent: {why}", crate::logs::terminal(&pane.address));
         }
         let (who, wish) = (running.who, wish(running, &text, system.is_here(&pane.address), home));
+        let word = match wish {
+            Some(Some(command)) => Some(command),
+            // Its report is the last word, or comes yet.
+            None if itself => {
+                seen.told = None;
+                None
+            }
+            None if seen.told.as_ref().is_some_and(|(told, _)| *told == (who.pid, who.started_ms)) => None,
+            // Of another process in this terminal nothing may come back in its place. Before the label:
+            // that says whether there is something.
+            nothing => {
+                let done = seen.told.as_ref() == Some(&((who.pid, who.started_ms), None));
+                if !done && (!on || has_one_of_ours(pane, seen.told.as_ref(), running, nothing.is_none())) && !tell(&pane.address, who.pid, None, system) { continue; }
+                seen.told = Some(((who.pid, who.started_ms), None));
+                None
+            }
+        };
         // Without its label the hook would take the command back.
         if !write_label(pane, text, system, seen) { continue; }
-        // Of another process in this terminal nothing may come back in its place.
-        let word = wish.or_else(|| seen.told.as_ref().is_none_or(|(told, _)| *told != (who.pid, who.started_ms)).then_some(None));
-        if let Some(wish) = word { wishes.push((pane, who, wish)); }
+        if let Some(command) = word { wishes.push((pane, who, command)); }
     }
-    // A conversation that two terminals have open comes back in the newest: core takes it from the
-    // other one when it is told.
-    let machine = |pane: &Pane| pane.address.rsplit_once('/').map(|(machine, _)| machine.to_owned());
-    let held: Vec<_> = wishes.iter().filter_map(|(pane, who, wish)| Some(((machine(pane), wish.as_ref()?.key.clone()?), pane.address.as_str(), who.started_ms))).collect();
-    let lost: HashSet<&str> = held.iter().filter(|(key, address, _)| {
-        resume::who_keeps(held.iter().filter(|(other, ..)| other == key).map(|(_, address, since)| (*address, *since))) != Some(address)
-    }).map(|(_, address, _)| *address).collect();
-    for (pane, who, wish) in wishes {
-        let Some(seen) = told.seen.get_mut(&pane.address) else { continue };
-        if lost.contains(pane.address.as_str()) {
-            seen.told = None;
-            continue;
-        }
-        let word = ((who.pid, who.started_ms), wish);
-        if seen.told.as_ref() != Some(&word) && tell(&pane.address, who.pid, word.1.as_ref(), system) { seen.told = Some(word); }
+    // A conversation that two terminals have open comes back in the newest.
+    let key = |pane: &Pane, command: &Command| Some((pane.address.rsplit_once('/').map(|(machine, _)| machine.to_owned()), command.key.clone()?));
+    let held: Vec<_> = wishes.iter().filter_map(|(pane, who, command)| Some((key(pane, command)?, pane.address.as_str(), who.started_ms))).collect();
+    let (keep, lost): (Vec<_>, Vec<_>) = wishes.into_iter().partition(|(pane, _, command)| key(pane, command).is_none_or(|key| {
+        resume::who_keeps(held.iter().filter(|(other, ..)| *other == key).map(|(_, address, since)| (*address, *since))) == Some(&pane.address)
+    }));
+    let has = |told: &Told, pane: &Pane, who: &Owner, command: Option<&Command>| {
+        told.seen[&pane.address].told.as_ref().is_some_and(|(process, last)| *process == (who.pid, who.started_ms) && last.as_ref() == command)
+    };
+    // The hook of an older one, which went to it just now, took it from the newest: that is told again.
+    let moved: HashSet<_> = lost.iter().filter(|(pane, who, _)| !has(told, pane, who, None)).filter_map(|(pane, _, command)| key(pane, command)).collect();
+    let mut unsaved = HashSet::new();
+    for (pane, who, command) in keep {
+        let key = key(pane, &command);
+        if has(told, pane, &who, Some(&command)) && !key.as_ref().is_some_and(|key| moved.contains(key)) { continue; }
+        if tell(&pane.address, who.pid, Some(&command), system) {
+            told.seen.get_mut(&pane.address).unwrap().told = Some(((who.pid, who.started_ms), Some(command)));
+        } else { unsaved.extend(key); }
+    }
+    // Then the older one gives up what it had before, or it would come back in that.
+    for (pane, who, command) in lost {
+        if has(told, pane, &who, None) || key(pane, &command).is_some_and(|key| unsaved.contains(&key)) { continue; }
+        let seen = told.seen.get_mut(&pane.address).unwrap();
+        // Core took it from here itself when the newest was told.
+        let taken = matches!(&seen.told, Some((_, Some(last))) if last.key == command.key);
+        if taken || tell(&pane.address, who.pid, None, system) { seen.told = Some(((who.pid, who.started_ms), None)); }
     }
 }
 
@@ -447,8 +509,8 @@ impl System for Cores {
     fn variable(&self, pid: u32, name: &str) -> Option<String> {
         Some(environment(pid)?.remove(name).unwrap_or_default())
     }
-    fn label(&self, terminal: &str, text: &str) -> anyhow::Result<()> {
-        self.core.call("terminal.label", json!({"terminal": terminal, "labels": {RESUME_LABEL: text}})).map(drop)
+    fn label(&self, terminal: &str, labels: &[(&str, &str)]) -> anyhow::Result<()> {
+        self.core.call("terminal.label", json!({"terminal": terminal, "labels": labels.iter().copied().collect::<BTreeMap<_, _>>()})).map(drop)
     }
     fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
         let params = match command {
@@ -522,8 +584,12 @@ mod tests {
         hidden: Vec<u32>,
         /// The core lists no processes now.
         blind: bool,
+        /// One of the processes can't be read now.
+        partial: bool,
         /// The core takes no command now.
         busy: bool,
+        /// The terminal of which it takes none.
+        deaf: Option<&'static str>,
         /// A word that the core takes in no command.
         refused: Option<&'static str>,
         asked: Cell<usize>,
@@ -534,7 +600,7 @@ mod tests {
     impl System for Fake {
         fn processes(&self, terminal: &str) -> Option<Value> {
             self.asked.set(self.asked.get() + 1);
-            (!self.blind).then(|| json!({"processes": self.processes[terminal].iter().map(|(p, _)| p).collect::<Vec<_>>(), "complete": true}))
+            (!self.blind).then(|| json!({"processes": self.processes[terminal].iter().map(|(p, _)| p).collect::<Vec<_>>(), "complete": !self.partial}))
         }
         fn os(&self, _: &str) -> Option<Os> { Some(self.os) }
         fn is_here(&self, terminal: &str) -> bool { !terminal.contains('/') }
@@ -542,13 +608,13 @@ mod tests {
             if self.hidden.contains(&pid) { return None; }
             Some(self.processes.values().flatten().find(|(p, _)| p["pid"] == pid)?.1.get(name).cloned().unwrap_or_default())
         }
-        fn label(&self, terminal: &str, text: &str) -> anyhow::Result<()> {
-            self.hook(terminal, &[(RESUME_LABEL, text)]);
+        fn label(&self, terminal: &str, labels: &[(&str, &str)]) -> anyhow::Result<()> {
+            self.hook(terminal, labels);
             Ok(())
         }
         fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
             let fail = |kind: &str| Err(RpcError(json!({"message": "no", "data": {"kind": kind}})).into());
-            if self.busy { return fail("unavailable"); }
+            if self.busy || self.deaf == Some(terminal) { return fail("unavailable"); }
             let runs = self.processes[terminal].iter().any(|(p, _)| p["pid"] == pid);
             if command.is_some_and(|c| !runs || c.argv.iter().any(|a| Some(a.as_str()) == self.refused)) { return fail("invalid_params"); }
             self.said.borrow_mut().push((terminal.into(), pid, command.cloned()));
@@ -558,7 +624,7 @@ mod tests {
 
     /// The shell is 10, and what a test starts 20 and more. Each started later than the one before it.
     fn running(argv: &[&str]) -> Fake {
-        let fake = Fake { processes: BTreeMap::new(), labels: Default::default(), os: Os::HERE, hidden: vec![], blind: false, busy: false, refused: None, asked: Cell::new(0), said: Default::default() };
+        let fake = Fake { processes: BTreeMap::new(), labels: Default::default(), os: Os::HERE, hidden: vec![], blind: false, partial: false, busy: false, deaf: None, refused: None, asked: Cell::new(0), said: Default::default() };
         fake.with("t1", 10, 1, &["-zsh"]).with("t1", 20, 10, argv)
     }
 
@@ -688,6 +754,21 @@ mod tests {
                 assert_eq!(system.told(), told_before + usize::from(!conversation.starts_with("pi/")));
             }
         }
+    }
+
+    /// Claude can't open a conversation without a message, and its hook says so on any machine.
+    #[test]
+    fn a_conversation_without_a_message_begins_again_with_the_options() {
+        let home = home("empty");
+        let (mut system, mut told) = (running(&["claude", "--model", "opus"]), Told::default());
+        system.opened("t1", 20, "claude/x1");
+        // One of another process says nothing.
+        for (new, expected) in [("20", &["claude", "--model", "opus"][..]), ("", &["claude", "--model", "opus", "--resume", "x1"]), ("19", &["claude", "--model", "opus", "--resume", "x1"])] {
+            system.hook("t1", &[(NEW_LABEL, new)]);
+            for _ in 0..2 { system.pass(&home, true, 20, &mut told); }
+            assert_eq!(system.back(), Some(Command { argv: words(expected), cwd: None, key: Some("claude/x1".into()) }), "{new:?}");
+        }
+        assert_eq!(system.told(), 2);
     }
 
     #[test]
@@ -825,6 +906,8 @@ mod tests {
         for argv in [&["claude", "--new-option"][..], &["claude", "--model"], &["claude", "--append-system-prompt", "two\nlines"], &["opencode", "--auto"]] {
             let mut system = running(argv);
             system.opened("t1", 20, &format!("{}/{ID}", argv[0]));
+            // Another client had it come back.
+            system.hook("t1", &[(RESUME_LABEL, &format!("{{\"agent\":\"{}\",\"pid\":20,\"started_ms\":{},\"argv\":[\"x\"]}}", argv[0], started(20)))]);
             assert_eq!(system.once(&home), None, "{argv:?}");
             assert_eq!(system.told(), 1, "what the core may have is taken back");
             assert!(system.label_of("t1").ends_with("\"argv\":[]}"), "and by the hook too");
@@ -987,6 +1070,8 @@ mod tests {
             (helper(&["claude.exe"], 40).with("t1", 30, 40, &["claude.exe"]), false),
             (helper(&["claude.exe"], 10), false),
         ] {
+            // It has no process groups.
+            for (process, _) in system.processes.get_mut("t1").unwrap() { process["group"] = Value::Null; }
             system.opened("t1", 20, "claude/x");
             system.pass(&home, true, 40, &mut Told::default());
             assert_eq!(system.back().map(|c| c.argv), expected.then(|| words(&["claude", "--resume", "x"])));
@@ -1024,6 +1109,140 @@ mod tests {
         system.end(30);
         system.tend(&home, true, &shell, &mut told);
         assert_eq!(both(&system), (resume_of(ID), None));
+    }
+
+    /// An older terminal that goes to the conversation of a newer one gets a shell, not the one it left.
+    #[test]
+    fn a_terminal_that_goes_to_the_conversation_of_a_newer_one_loses_its_own() {
+        let home = two("moves");
+        let mut system = running(&["claude"]).with("t2", 11, 1, &["-zsh"]).with("t2", 30, 11, &["claude"]);
+        let (mut told, panes) = (Told::default(), [("t1", 20), ("t2", 30)]);
+        let both = |system: &Fake| (system.back_in("t1"), system.back_in("t2"));
+        system.tend(&home, true, &panes, &mut told);
+        assert_eq!(both(&system), (resume_of(ID), resume_of(OTHER)));
+        write_session(&home.join(".claude"), 20, OTHER, true);
+        // Its hook was first, and took it from the newer one.
+        system.said.borrow_mut().push(("t1".into(), 20, resume_of(OTHER)));
+        // Until the newer one has it, nothing is taken from the older one.
+        system.deaf = Some("t2");
+        system.tend(&home, true, &panes, &mut told);
+        assert_eq!((both(&system), system.told()), ((resume_of(OTHER), None), 3));
+        system.deaf = None;
+        for _ in 0..3 { system.tend(&home, true, &panes, &mut told); }
+        assert_eq!((both(&system), system.told()), ((None, resume_of(OTHER)), 5), "in this order, and once: {:?}", system.said);
+        // Without a hook, and in a new window: core still has the one that it left.
+        let mut system = Fake { said: Default::default(), ..system };
+        system.said.borrow_mut().push(("t1".into(), 20, resume_of(ID)));
+        system.tend(&home, true, &panes, &mut Told::default());
+        assert_eq!(both(&system), (None, resume_of(OTHER)));
+        // The newer one ended.
+        system.end(30);
+        system.tend(&home, true, &[("t1", 20), ("t2", 11)], &mut told);
+        assert_eq!(both(&system), (resume_of(OTHER), None));
+    }
+
+    /// Core started it again, and its hook said nothing yet: it can be lost once more before that.
+    #[test]
+    fn an_agent_that_was_started_again_keeps_its_conversation_before_its_hook_says_it() {
+        let home = home("again-and-again");
+        for terminal in ["t1", "box/t1"] {
+            for (argv, conversation, folder, expected) in [
+                (&["claude", "--verbose", "--resume", "x1"][..], "claude/x1", "", &["claude", "--verbose", "--resume", "x1"][..]),
+                (&["codex", "resume", "x2", "--yolo"], "codex/x2", "/moved", &["env", "CODEX_HOME=/moved", "codex", "resume", "x2", "--yolo"]),
+                (&["copilot", "--resume=x3"], "copilot/x3", "", &["copilot", "--resume=x3"]),
+            ] {
+                let agent = conversation.split_once('/').unwrap().0;
+                let mut system = Fake { processes: BTreeMap::new(), os: Os::Linux, ..running(argv) }.with(terminal, 10, 1, &["-zsh"]).with(terminal, 40, 10, argv);
+                if !folder.is_empty() { system.change(40).1.insert("CODEX_HOME".into(), folder.into()); }
+                let resume = format!("{{\"agent\":\"{agent}\",\"pid\":20,\"started_ms\":{},\"argv\":[\"{agent}\",\"{{conversation}}\"]}}", started(20));
+                let before = [(CONVERSATION_LABEL, conversation), (PID_LABEL, "20"), (FOLDER_LABEL, folder), (NEW_LABEL, "20"), (RESUME_LABEL, &resume)];
+                system.hook(terminal, &before);
+                let mut told = Told::default();
+                // Core can't list one that starts just then: the app looks again.
+                system.partial = true;
+                system.tend(&home, true, &[(terminal, 40)], &mut told);
+                assert_eq!((system.told(), &system.labels.borrow()[terminal][RESUME_LABEL]), (0, &resume), "nothing half done");
+                system.partial = false;
+                for _ in 0..3 { system.tend(&home, true, &[(terminal, 40)], &mut told); }
+                let labels = system.labels.borrow()[terminal].clone();
+                assert_eq!((labels[CONVERSATION_LABEL].as_str(), labels[PID_LABEL].as_str(), labels[FOLDER_LABEL].as_str()), (conversation, "40", folder), "{terminal}");
+                assert!(labels[RESUME_LABEL].contains("\"pid\":40,") && labels[NEW_LABEL].is_empty());
+                assert_eq!(system.said.borrow()[..], [(terminal.to_owned(), 40, Some(Command { argv: words(expected), cwd: None, key: Some(conversation.into()) }))]);
+                assert_eq!(told.conversations()[terminal].0, 40);
+
+                // Another conversation, or none: what core has stays until the agent says which.
+                system.hook(terminal, &before);
+                system.hook(terminal, &[(CONVERSATION_LABEL, &format!("{agent}/other"))]);
+                system.said.borrow_mut().clear();
+                let mut told = Told::default();
+                for _ in 0..3 { system.tend(&home, true, &[(terminal, 40)], &mut told); }
+                assert_eq!((system.told(), system.labels.borrow()[terminal][PID_LABEL].as_str()), (0, "20"), "{argv:?}");
+            }
+        }
+        // npm's launcher has the same words. The hook looks for the program, and takes one below the
+        // process on the label for an agent inside of it.
+        let line = ["/opt/bin/codex", "resume", "x"];
+        let mut system = running(&["node", "/opt/node_modules/@openai/codex/bin/codex.js", "resume", "x"]).with("t1", 21, 20, &line);
+        system.change(21).0["group"] = 20.into();
+        system.opened("t1", 9, "codex/x");
+        system.pass(&home, true, 20, &mut Told::default());
+        assert_eq!((system.labels.borrow()["t1"][PID_LABEL].as_str(), system.said.borrow().last().unwrap().1), ("21", 21));
+    }
+
+    /// What the app knew is of the process before.
+    #[test]
+    fn a_core_that_started_again_keeps_its_commands_until_the_agent_is_seen() {
+        let (home, mut told) = (two("restart"), Told::default());
+        let mut system = running(&["claude"]);
+        system.pass(&home, true, 20, &mut told);
+        assert_eq!(system.told(), 1);
+        system.end(20);
+        let mut system = system.with("t1", 40, 10, &["claude", "--resume", ID]);
+        system.blind = true;
+        for _ in 0..2 {
+            let pane = system.front("t1", 40);
+            tend(&[pane], true, &home, 2, &system, &mut told);
+        }
+        assert_eq!(system.told(), 1, "{:?}", system.said);
+    }
+
+    /// Copilot and Pi report how they come back, and no other program is asked what it reported.
+    #[test]
+    fn a_command_that_no_client_set_is_never_taken_back() {
+        let home = home("theirs");
+        for argv in [&["copilot"][..], &["pi"], &["codex"], &["claude"], &["claude", "--new-option"], &["opencode", "--auto"]] {
+            let (mut system, mut told) = (running(argv), Told::default());
+            for _ in 0..2 { system.pass(&home, true, 20, &mut told); }
+            // A new window, which finds the label of the one before.
+            for _ in 0..2 { system.pass(&home, true, 20, &mut Told::default()); }
+            assert_eq!(system.told(), 0, "{argv:?}");
+            assert!(!system.label_of("t1").is_empty(), "its hook needs it: {argv:?}");
+        }
+        // After an agent that a client spoke for, their own report is the last word. Of others core has that one's.
+        for (argv, told_then) in [(&["copilot"][..], 1), (&["pi"], 1), (&["codex"], 2)] {
+            write_session(&home.join(".claude"), 20, ID, true);
+            for reopened in [false, true] {
+                let (mut system, mut told) = (running(&["claude"]).with("t1", 30, 10, argv), Told::default());
+                system.pass(&home, true, 20, &mut told);
+                if reopened { told = Told::default(); }
+                for _ in 0..2 { system.pass(&home, true, 30, &mut told); }
+                assert_eq!(system.told(), told_then, "{argv:?}, reopened: {reopened}");
+            }
+        }
+    }
+
+    /// `restore_agents` is this app's: what Apollo TUI started comes back as its own setting says.
+    #[test]
+    fn turned_off_what_apollo_tui_started_is_left_alone() {
+        let home = two("tui");
+        for (by, stays) in [("tui", true), ("app", false)] {
+            let mut system = running(&["claude"]);
+            system.hook("t1", &[("apollo.by", by)]);
+            system.pass(&home, true, 20, &mut Told::default());
+            let (before, label, mut told) = (system.told(), system.label_of("t1"), Told::default());
+            for front in [20, 10, 20] { system.pass(&home, false, front, &mut told); }
+            assert_eq!((system.back().is_some(), system.told() == before, system.label_of("t1") == label), (stays, stays, stays), "{by}");
+        }
     }
 
     #[test]
@@ -1127,7 +1346,7 @@ mod tests {
         assert_eq!(["t1", "box/t1", "new/t1", "gone/t1"].map(|t| cores.os(t)), [Some(Os::Linux), Some(Os::Windows), None, None]);
         assert!(cores.is_here("t1") && !cores.is_here("box/t1"));
         cores.processes("box/t1").unwrap();
-        cores.label("t1", "text").unwrap();
+        cores.label("t1", &[(RESUME_LABEL, "text")]).unwrap();
         cores.resume("box/t1", 20, resume_of(ID).as_ref()).unwrap();
         cores.resume("t1", 20, None).unwrap();
         assert_eq!(*calls.lock().unwrap(), [
@@ -1182,13 +1401,15 @@ mod tests {
         std::fs::write(bin.join(format!("agent-{kind}")), r#"
 id=$(cat "$HOME/next"); all=$*
 while [ $# -gt 0 ]; do case $1 in --resume | resume) id=$2;; esac; shift; done
-if [ KIND = claude ]; then
+# Then it is slow, and says nothing yet.
+quiet=; [ ! -e "$HOME/quiet" ] || quiet=1
+if [ KIND = claude ] && [ -z "$quiet" ]; then
   mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/p"
   echo '{"type":"user"}' >>"$HOME/.claude/projects/p/$id.jsonl"
   echo "{\"pid\":$$,\"sessionId\":\"$id\",\"cwd\":\"$PWD\",\"kind\":\"interactive\"}" >"$HOME/.claude/sessions/$$.json"
 fi
 for hook in "$HOME/.KIND/apollo-agent-state.sh" "$HOME/.KIND/hooks/apollo-agent-state.sh"; do
-  [ ! -e "$hook" ] || printf '{"hook_event_name":"SessionStart","session_id":"%s","transcript_path":"/x"}' "$id" | bash "$hook" session
+  [ ! -e "$hook" ] || [ -n "$quiet" ] || printf '{"hook_event_name":"SessionStart","session_id":"%s","transcript_path":"/x"}' "$id" | bash "$hook" session
 done
 echo "$APC_TERMINAL_ID $all" >>"$HOME/started"
 while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done

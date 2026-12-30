@@ -263,7 +263,7 @@ fn peek_field(cx: &mut gpui::TestAppContext) {
     assert_eq!(text(cx), "one\n\n\ntwo");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo"})], ""));
+    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo","if_front":null})], ""));
     // Nothing to send.
     cx.simulate_keystrokes("space enter");
     cx.run_until_parked();
@@ -324,8 +324,8 @@ fn peek_message_waits(cx: &mut gpui::TestAppContext) {
     let front = Arc::new(AtomicU64::new(10));
     let now = front.clone();
     let core = crate::apc::with_test_rpc(move |request| Some(Ok(match request["method"].as_str().unwrap() {
-        "terminal.get" => json!({"address":"t3","state":"live","foreground":{"pid":now.load(SeqCst)}}),
         "terminal.send" => {
+            if request["params"]["if_front"] != now.load(SeqCst) { return Some(Err(json!({"message":"another program is in front","data":{"kind":"refused"}}))); }
             let text = request["params"]["text"].as_str().unwrap().to_owned();
             // It ends once it has this one, and its shell is in front.
             if text == "bye" { now.store(11, SeqCst); }

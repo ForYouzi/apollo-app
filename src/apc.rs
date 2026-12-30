@@ -467,7 +467,7 @@ pub const USES: &[&str] = &[
     "terminal.run", "terminal.list", "terminal.get", "terminal.read", "terminal.send", "terminal.interrupt", "terminal.label", "terminal.keep",
     "terminal.kill", "terminal.attach", "terminal.clear", "terminal.processes", "terminal.resume", "terminal.recover",
     "machine.list", "machine.add", "machine.connect", "machine.disconnect", "machine.update", "machine.rename", "machine.rm", "machine.exec",
-    "file.stat", "file.list", "file.read", "file.write", "file.edit",
+    "file.stat", "file.list", "file.read", "file.write",
     // Through its command.
     "terminal.put", "terminal.rm",
 ];

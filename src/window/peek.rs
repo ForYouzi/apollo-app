@@ -91,13 +91,8 @@ impl AppWindow {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(Some((core, (text, front)))) = this.update(cx, |this, _| Some((this.core.clone(), this.peek_fields.get(&agent)?.sending.front()?.clone()))) {
                 let to = agent.clone();
-                let sent = cx.background_executor().spawn(async move {
-                    // While it waited for the one before it, that agent may have ended and another program begun.
-                    if front.is_some() && core.call("terminal.get", json!({ "terminal": to }))?["foreground"]["pid"].as_u64() != front {
-                        return Err(crate::apc::RpcError(json!({ "message": format!("another program runs in {to} now"), "data": { "kind": "refused" } })).into());
-                    }
-                    core.call("terminal.send", json!({ "terminal": to, "text": text }))
-                }).await;
+                // While it waited for the one before it, that agent may have ended and another program begun.
+                let sent = cx.background_executor().spawn(async move { core.call("terminal.send", json!({ "terminal": to, "text": text, "if_front": front })) }).await;
                 let _ = this.update_in(cx, |this, window, cx| match sent {
                     Ok(_) => { if let Some(field) = this.peek_fields.get_mut(&agent) { field.sending.pop_front(); } }
                     Err(error) => this.not_sent(&agent, &error, window, cx),
