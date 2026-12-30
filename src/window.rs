@@ -11197,6 +11197,19 @@ export default class extends View {
                 assert_eq!(this.terminal_called(said), Ok(Some(address.into())), "{said}");
             }
             assert_eq!(this.terminal_called("box/Docs"), Ok(None));
+            // What looks like an address is one, also when nothing is there and an agent is called so.
+            for (address, name) in [("t9", "t5"), ("box/t3", "t2b"), ("t7", "old/t4")] { this.live.get_mut(address).unwrap()["agent_name"] = json!(name); }
+            for said in ["t5", "box/t2b", "t2b", "box/t5", "old/t4"] {
+                assert_eq!(this.terminal_called(said), Ok(None), "{said}");
+                assert_eq!(this.run_as("terminal.kill", json!({"terminal":said}), false, window, cx)["error"], format!("no running terminal {said:?}"));
+                assert_eq!(this.run_as("agent.interrupt", json!({"terminal":said}), false, window, cx)["error"], "no agent to interrupt");
+                assert_eq!(this.run_as("terminal.clear", json!({"terminal":said}), false, window, cx)["error"], "no terminal to empty");
+            }
+            // Every other name is a name.
+            for name in ["t", "t0", "t05", "T7", "t7 api", "test", "t1a", "t7.", "api/t7/x", "fix t7", "7"] {
+                this.live.get_mut("t9").unwrap()["agent_name"] = json!(name);
+                assert_eq!(this.terminal_called(name), Ok(Some("t9".into())), "{name}");
+            }
             let error = this.run_as("terminal.kill", json!({"terminal":"Tests"}), false, window, cx);
             assert!(error["error"].as_str().is_some_and(|e| e.contains("box/t1, t8")), "{error}");
             this.documents.remove("box");
@@ -11220,6 +11233,7 @@ export default class extends View {
         refused(run(cx, json!({"terminal":"t1","name":"a\nb"})), "single line");
         refused(run(cx, json!({"terminal":"t1","name":"é".repeat(513)})), "exceeds 1024");
         refused(run(cx, json!({"terminal":"t1","name":"w1:p2"})), "pane ID");
+        for name in ["t7", "t2b", "box/t7", " t7 "] { refused(run(cx, json!({"terminal":"t1","name":name})), "already in use"); }
         refused(run(cx, json!({"terminal":"t2","name":"x"})), "no agent runs");
         refused(run(cx, json!({"terminal":"t9","name":"x"})), "no agent to rename");
         refused(run(cx, json!({"terminal":"t1","kind":"codex","name":"x"})), "another agent");

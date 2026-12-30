@@ -38,6 +38,12 @@ fn labeled(record: &Record) -> Option<&str> {
     same_agent(label(record, KIND_LABEL)?, &kind(record)?).then_some(name)
 }
 
+/// Whether a text looks like the address of a terminal (`t7`, `t2b`, `box/t7`), as core writes them.
+fn is_address(said: &str) -> bool {
+    let id = said.split_once('/').map_or(said, |(_, id)| id);
+    id.strip_prefix('t').is_some_and(|n| n.starts_with(|c| matches!(c, '1'..='9')) && n.bytes().all(|b| b"0123456789bcdfghjkmnpqrstvwxyz".contains(&b)))
+}
+
 /// The machine of an address, empty for this one, and the terminal as its core calls it.
 fn apart(address: &str) -> (&str, &str) { address.split_once('/').unwrap_or(("", address)) }
 
@@ -265,8 +271,9 @@ impl AppWindow {
 
     /// The terminal that a command names: by its address, else by the name of its agent. With a machine
     /// before the slash it is one there and no other; what two agents fit is refused, as it may end one.
+    /// The address of a terminal that is gone is nobody's name.
     pub(super) fn terminal_called(&self, said: &str) -> Result<Option<String>, String> {
-        if self.live.contains_key(said) { return Ok(None); }
+        if self.live.contains_key(said) || is_address(said) { return Ok(None); }
         let (machine, name) = said.split_once('/').filter(|(machine, _)| self.documents.contains_key(*machine)).map_or((None, said), |(machine, name)| (Some(machine), name));
         let mut found: Vec<_> = self.live.iter().filter(|(address, record)| {
             record["agent_name"] == name && machine.is_none_or(|machine| machine == apart(address).0)
@@ -285,6 +292,8 @@ impl AppWindow {
         let Some(address) = self.agent_arg(args, window, cx).filter(|t| self.live.contains_key(t)) else { return error("no agent to rename") };
         let Some(name) = Self::arg(args, "name").map(|name| name.trim().to_owned()) else { return error("agent.rename needs name (empty: its own title)") };
         if !name.is_empty() && let Err(why) = valid_name(&name) { return error(why); }
+        // No command would find the agent by it.
+        if is_address(&name) { return error(names::TAKEN); }
         let (machine, terminal) = apart(&address);
         let (machine, terminal) = (machine.to_owned(), terminal.to_owned());
         let slot = self.names.get(&machine).filter(|slot| slot.known);
