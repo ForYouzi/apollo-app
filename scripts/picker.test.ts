@@ -260,8 +260,9 @@ test("picker explains only the words missing from the row, across panes and live
     { address: "t5", state: "finished", parent: "t1", title: "gone" },
     { address: "t6", state: "live", parent: "t5", title: "orphan" },
   ];
-  for (const name of ["Cobalt", "Falcon builds", "Rivet", "Quartz", "Sparrow", "Juniper reports"]) {
-    const row = find(search(view, name), "pk-a");
+  // The row of an agent beside the pane in front has that agent's id.
+  for (const [name, id] of [["Cobalt", "pk-a-t1"], ["Falcon builds", "pk-a"], ["Rivet", "pk-a-t1"], ["Quartz", "pk-a-t1"], ["Sparrow", "pk-a"], ["Juniper reports", "pk-a"]]) {
+    const row = find(search(view, name), id);
     expect(row.nodes[2].nodes).toEqual([name]);
   }
   const visible = find(search(view, "CODEX   release studio"), "pk-a");
@@ -278,7 +279,7 @@ test("picker explains only the words missing from the row, across panes and live
   testAgents.push({ tab: "", pane: "", address: "t4" });
   testTerms[3].agent_name = "Second Look";
   commands.length = 0;
-  expect(find(search(view, "second"), "pk-a").nodes[2].nodes).toEqual(["Second Look"]);
+  expect(find(search(view, "second"), "pk-a-t4").nodes[2].nodes).toEqual(["Second Look"]);
   view.input.handlers.submit({}, cx);
   expect(commands).toEqual([["tab.select", { id: "a" }], ["agent.focus", { terminal: "t4" }]]);
   // What the row says already is the tab.
@@ -388,9 +389,9 @@ test("picker reaches every agent, also those in another split, of one name, or n
   // Each row is its own, and nobody's name still finds the tab only.
   search(view, "reviewer");
   const drawn = view.render();
-  expect([find(drawn, "pk-a").nodes[2].nodes, find(drawn, "pk-a-t5").nodes[2].nodes]).toEqual([["Reviewer (t4)"], ["Reviewer (t5)"]]);
+  expect([find(drawn, "pk-a-t4").nodes[2].nodes, find(drawn, "pk-a-t5").nodes[2].nodes]).toEqual([["Reviewer (t4)"], ["Reviewer (t5)"]]);
   // With the sign of one that another agent started, unless it has a pane.
-  const parts = () => ["pk-a", "pk-a-t5"].map((id) => find(view.render(), id).nodes.length), before = parts();
+  const parts = () => ["pk-a-t4", "pk-a-t5"].map((id) => find(view.render(), id).nodes.length), before = parts();
   testAgents.find((a: any) => a.address === "t5").starter = "t1";
   expect(parts()).toEqual([before[0], before[1] + 1]);
   expect(rows("server")).toEqual([["a", "server", null]]);
@@ -564,6 +565,42 @@ test("picker lists a tab once for the agent its row already leads to", () => {
   view.at = view.rows().filter((r: any) => r.kind !== "head").findIndex((r: any) => r.ctx?.id === "work");
   view.input.handlers.submit({}, cx);
   expect(commands).toEqual([["tab.select", { id: "work" }]]);
+});
+
+test("a row of the picker is one agent or one tab, and never becomes another", () => {
+  const claude = { key: "claude", name: "Claude Code", agent: true };
+  const setUp = () => {
+    const view = picker(0);
+    const term = (address: string, parent: string | null, title = "") => ({ address, parent, state: "live", agent_name: null, title, program: claude });
+    testSpaces = [{ id: "s", name: "storefront", status: "working", active: true, tabs: [{ id: "a", name: "1", named: true, active: true, agent_name: null }] }];
+    testPanes = [{ pane: "p1", terminal: "t1", tab: "a", title: "", name: null, program: claude, agent_terminal: "t1", agent_name: null, focused: true }];
+    testTerms = [term("t1", null), term("t5", "t1", "Cart fix"), term("t6", "t1", "Cart tests")];
+    testAgents = [["t1", "a"], ["t5", ""], ["t6", ""]].map(([address, tab]) => ({ address, tab, pane: tab && "p1", agent_name: null, program: claude }));
+    search(view, "cart");
+    return view;
+  };
+  const enter = (view: any) => { commands.length = 0; view.input.handlers.submit({}, cx); return [...commands]; };
+  const ctrlD = (view: any) => { commands.length = 0; view.render().calls.on_key_down[0]({ key: "d", modifiers: { control: true } }, cx); return [...commands]; };
+  const ids = (view: any) => view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => find(view.render(), `pk-${r.id}`)?.calls.id[0]);
+  // It is on the first child, which is the one it goes to.
+  let view = setUp();
+  view.render();
+  expect(new Set(ids(view)).size).toBe(2);
+  expect(enter(view)).toEqual([["tab.select", { id: "a" }], ["agent.focus", { terminal: "t5" }]]);
+  // That one ends: the other child has a row of its own, and nothing is chosen.
+  view = setUp();
+  view.render();
+  const [first] = ids(view);
+  testTerms.splice(1, 1);
+  view.render();
+  expect(ids(view)).not.toContain(first);
+  expect(enter(view)).toEqual([]);
+  // The tab matches by now too: the choice is still the child, and Ctrl+D closes no tab.
+  view = setUp();
+  view.render();
+  testSpaces[0].tabs[0].name = "Cart";
+  expect(ctrlD(view)).toEqual([]);
+  expect(enter(view)).toEqual([["tab.select", { id: "a" }], ["agent.focus", { terminal: "t5" }]]);
 });
 
 test("asked where a pane goes, it lists the other tabs of its machine, a new tab in each space and a new space", () => {
