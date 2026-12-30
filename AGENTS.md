@@ -174,6 +174,8 @@ Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 
 Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.
+Settings shows the version, so draw the pictures of `README.md` again after the bump:
+`scripts/look readme <test program> assets/screenshots` (it opens no window).
 For a manual release on Unix, run `just pre-release` before tagging; it fails if `api/released/`
 is behind `api/` or the API changes are uncommitted. Then push the tag
 `v<version>` on a `main` commit whose ci passed. Only that tag push runs

@@ -1,10 +1,12 @@
 //! Pictures of the window as a person sees it: the real window and the shipped mods, drawn by the
 //! real renderer into an image, on a stand-in core. Nothing opens on a screen.
 //!
-//! `scripts/look` runs it for two versions and compares what they draw.
+//! `scripts/look` runs it for two versions and compares what they draw. The pictures in README.md
+//! are drawn the same way (readme.rs).
 #[cfg(unix)]
 mod day;
 mod on_core;
+mod readme;
 mod scenes;
 
 use super::*;
@@ -26,6 +28,8 @@ struct World {
     events: Option<u32>,
     /// Calls that fail, and with what.
     refused: HashMap<&'static str, Value>,
+    /// The files another machine has.
+    files: Vec<String>,
 }
 
 /// What labels of this version start with.
@@ -74,6 +78,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             }
             "terminal.get" => w.terminals.iter().find(|t| t["address"] == params["terminal"]).cloned().unwrap_or(Value::Null),
             "server.status" => json!({ "version": "9.9.9", "installed_by": null }),
+            "file.stat" => json!({ "path": params["path"], "kind": "file", "exists": w.files.iter().any(|file| params["path"] == **file) }),
             _ => json!({}),
         })
     })
@@ -265,7 +270,7 @@ fn open(kind: &str, out: PathBuf, world: Arc<Mutex<World>>, connect: impl FnOnce
     if ["dark", "light"].contains(&kind) { setup(&mut cx, &out, kind); }
     mods::set_shared("frame.welcomed".into(), json!("test"));
     let mut view = None;
-    let extent = if kind == "small" { size(px(420.), px(300.)) } else { size(px(1200.), px(760.)) };
+    let extent = match kind { "small" => size(px(420.), px(300.)), "readme" => readme::WINDOW, _ => size(px(1200.), px(760.)) };
     let core = connect(&world);
     let window = cx.open_window(extent, |window, cx| {
         let v = cx.new(|cx| AppWindow::with_file_events(core, requests, Some(crate::files::FileEvents::for_test(mods::app_dir())), window, cx));
