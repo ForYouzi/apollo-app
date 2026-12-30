@@ -288,13 +288,34 @@ fn layouts(from: &Path, home: &Path, installed: &Installed, mut options: Option<
                 if let Some(all) = &mut options && let Some(own @ Value::Object(_)) = all.get(name).cloned() { all.insert(to.clone(), own); }
                 to
             } else { name.to_owned() };
-            write(&dir.join(format!("{to}.json")), text.as_bytes())?;
+            write(&dir.join(format!("{to}.json")), foldable(text).as_bytes())?;
             report.copied(format!("layouts/{to}.json"));
             to
         };
         if let Some(bytes) = report.read(&clicks)? { write(&dir.join(".state").join(format!("{to}.json")), &folded(bytes))?; }
     }
     Ok(())
+}
+
+/// Older copies of the default layout don't say how narrow their sidebar folds, and some let a drag
+/// fold it. Only for the app's own sidebar.
+fn foldable(text: String) -> String {
+    fn find<'a>(node: &'a mut Value, fits: &impl Fn(&Value) -> bool) -> Option<&'a mut Map<String, Value>> {
+        if fits(node) { return node.as_object_mut(); }
+        match node {
+            Value::Object(object) => object.values_mut().find_map(|part| find(part, fits)),
+            Value::Array(parts) => parts.iter_mut().find_map(|part| find(part, fits)),
+            _ => None,
+        }
+    }
+    let Ok(mut layout) = serde_json::from_str::<Value>(&text) else { return text };
+    let Some(sidebar) = find(&mut layout, &|node| node["id"] == "sidebar") else { return text };
+    let own = find(&mut Value::Object(sidebar.clone()), &|node| node["mod"] == "sheet-side").is_some();
+    if !own || sidebar.get("fold").is_some_and(|fold| !fold.is_null()) { return text; }
+    let min = sidebar.get("min").and_then(Value::as_f64).unwrap_or(0.0).max(120.0);
+    sidebar.insert("fold".into(), 56.0.into());
+    sidebar.insert("min".into(), min.into());
+    format!("{layout:#}\n")
 }
 
 /// The clicks in a layout. The other app folds its sidebar to 44 pixels, 76 on a Mac; this one to 56,
@@ -483,6 +504,22 @@ mod tests {
             assert_eq!(text.replace("apollo", "herdr"), old);
             assert_eq!(unsure.iter().map(|(n, _)| *n).collect::<Vec<_>>(), lines, "{old}");
         }
+    }
+
+    #[test]
+    fn a_copy_of_the_default_layout_can_fold_its_sidebar() {
+        let shipped = include_str!("../defaults/layouts/main.json");
+        assert_eq!(foldable(shipped.to_owned()), shipped);
+        assert_eq!(foldable("no layout".to_owned()), "no layout");
+        let mut older = serde_json::from_str::<Value>(shipped).unwrap();
+        older["children"][0].as_object_mut().unwrap().remove("fold");
+        for (min, now) in [(44.0, 120.0), (120.0, 120.0), (200.0, 200.0)] {
+            older["children"][0]["min"] = min.into();
+            let sidebar = serde_json::from_str::<crate::layout::Node>(&foldable(older.to_string())).unwrap().find("sidebar").unwrap().clone();
+            assert_eq!((sidebar.fold, sidebar.min), (Some(56.0), Some(now)));
+        }
+        let own = older.to_string().replace("\"sheet-side\"", "\"my-side\"");
+        assert_eq!(foldable(own.clone()), own, "a sidebar of its own keeps its limit");
     }
 
     #[test]

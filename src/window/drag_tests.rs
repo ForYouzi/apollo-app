@@ -345,17 +345,6 @@ fn fold_by_command_only(cx: &mut gpui::TestAppContext) {
         view.update_in(cx, |this, window, cx| { this.dispatch("layout.resize", &json!({"id":"side","px":44}), false, window, cx); cx.notify(); });
         assert_eq!(drawn(cx), (Some(super::Span::Px { px: 44.0 }), 56.0));
     }
-    // An older layout put back whole gets the limits too, here and in its file.
-    let old = json!({"id":"root","type":"row","children":[
-        {"id":"sidebar","type":"block","size":{"px":268},"min":44,"content":{"mod":"sheet-side"}},
-        {"id":"main","type":"block","content":{"mod":"fold-probe"}}
-    ]});
-    view.update_in(cx, |this, window, cx| this.dispatch("layout.set", &json!({"layout":old}), false, window, cx));
-    view.read_with(cx, |this, _| {
-        let limits = |n: &super::Node| { let side = n.find("sidebar").unwrap(); (side.min, side.fold) };
-        assert_eq!(limits(&this.chrome), (Some(120.0), Some(56.0)));
-        assert_eq!(limits(&serde_json::from_str(&this.written_layout).unwrap()), (Some(120.0), Some(56.0)));
-    });
 }
 
 #[test]

@@ -1388,21 +1388,6 @@ impl AppWindow {
 
     /// Makes `name` the shown layout (its file, or its default if missing or
     /// broken), with the person's clicks on it.
-    /// Copies of the default layout made before 0.2.2 don't say how narrow their sidebar folds, and those
-    /// from 0.2.0 let a drag fold it. Only for Apollo's own sidebar.
-    fn let_sidebar_fold(n: &mut Node) {
-        fn shipped(n: &Node) -> bool {
-            matches!(&n.kind, Kind::Block { content: Content::Mod { name, .. }, .. } if name == "sheet-side") || n.children().iter().any(shipped)
-        }
-        if let Some(sidebar) = n.find_mut("sidebar")
-            && sidebar.fold.is_none()
-            && shipped(sidebar)
-        {
-            sidebar.fold = Some(56.0);
-            sidebar.min = Some(sidebar.min.unwrap_or(0.0).max(120.0));
-        }
-    }
-
     fn load_layout(&mut self, name: &str) {
         self.reset_divider_interaction();
         self.layout_name = name.to_owned();
@@ -1414,8 +1399,7 @@ impl AppWindow {
         self.layout_file_ok = true;
         let mut chrome = match std::fs::read_to_string(layout_path(name)) {
             Ok(text) => match serde_json::from_str::<Node>(&text) {
-                Ok(mut n) => {
-                    Self::let_sidebar_fold(&mut n);
+                Ok(n) => {
                     self.written_layout = text;
                     from_file = true;
                     self.report_skipped_layout_options(&n);
@@ -1522,7 +1506,6 @@ impl AppWindow {
         self.failed_link_enrollments.clear();
         match serde_json::from_str::<Node>(&text) {
             Ok(mut n) => {
-                Self::let_sidebar_fold(&mut n);
                 self.written_layout = text;
                 let was_broken = !self.layout_file_ok;
                 self.layout_file_ok = true;
@@ -4814,7 +4797,6 @@ impl AppWindow {
             // A deliberate edit: the file becomes this tree, clicks start over.
             "layout.set" => match serde_json::from_value::<Node>(a.get("layout").cloned().unwrap_or_default()) {
                 Ok(mut n) => {
-                    Self::let_sidebar_fold(&mut n);
                     fill_ids(&mut n, &mut self.model);
                     let text = layout_sync::text_of(&n);
                     if !write_atomic(&layout_path(&self.layout_name), &text) {
@@ -8109,27 +8091,6 @@ mod tests {
         record["reason"] = "killed".into();
         assert!(super::launch_failure(&record, "").is_none());
         assert!(super::launch_failure(&serde_json::Value::Null, "").is_none());
-    }
-
-    #[test]
-    fn a_copy_of_the_default_layout_can_fold_its_sidebar() {
-        let shipped = include_str!("../defaults/layouts/main.json");
-        // A copy of a copy is from this version, and a layout with a sidebar of its own keeps its limit.
-        for (text, version, min, now) in [
-            (shipped.to_owned(), "0.2.0", 44.0, (Some(56.0), 120.0)),
-            (shipped.to_owned(), "0.2.1", 120.0, (Some(56.0), 120.0)),
-            (shipped.to_owned(), env!("CARGO_PKG_VERSION"), 120.0, (Some(56.0), 120.0)),
-            (shipped.to_owned(), "0.2.1", 200.0, (Some(56.0), 200.0)),
-            (shipped.replace("\"sheet-side\"", "\"my-side\""), "0.2.1", 44.0, (None, 44.0)),
-        ] {
-            let mut copy = serde_json::from_str::<serde_json::Value>(&text).unwrap();
-            copy["cloned_from"] = serde_json::json!({ "name": "main", "version": version });
-            copy["children"][0]["min"] = serde_json::json!(min);
-            copy["children"][0].as_object_mut().unwrap().remove("fold");
-            let mut copy: crate::layout::Node = serde_json::from_value(copy).unwrap();
-            super::AppWindow::let_sidebar_fold(&mut copy);
-            assert_eq!((copy.children()[0].fold, copy.children()[0].min.unwrap()), now, "{version} {min}");
-        }
     }
 
     /// At every zoom the window buttons are inside the row, in line with its tabs.
