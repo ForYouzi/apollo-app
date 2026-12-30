@@ -75,6 +75,9 @@ export function playSound(sound: string): null;
  * "" gives the space or tab Apollo's automatic name again. The main ones:
  * Spaces: space.new {name?, folder?, tab?, argv?, task?, machine?, focus?}, space.close {id?}, space.rename {id?, name},
  *   space.color {id?, color}, space.move {id, index}, space.select {index | id}, space.next, space.prev.
+ * Git worktrees: worktree.list {space?, folder?, machine?}, worktree.new {branch?, from?, path?, name?, space?, folder?, machine?, tab?, argv?, task?, focus?},
+ *   worktree.open {branch | path, space?, folder?, machine?, focus?}, worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?}.
+ *   new and open without a branch or path, and remove without confirmed, open their dialog; ask() gives what the others found or made.
  * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
  *   tab.close {id?}, tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
@@ -115,6 +118,11 @@ export function playSound(sound: string): null;
  * Mods: "<mod>.<command>" delivers <command> to that mod's nextCommand().
  */
 export function run(name: string, args?: Record<string, unknown>): null;
+
+/** Runs a command as `run` does, and gives what it answers in the end: what `apollo-app do` prints.
+ *  A command that fails answers with `error` (the reason) and shows no notice; the mod says it.
+ *  A command that asks the person, or has nothing to say, answers before it is done. */
+export function ask(name: string, args?: Record<string, unknown>): Promise<Record<string, unknown> & { error?: string }>;
 
 export type Status = "working" | "blocked" | "done" | "idle";
 

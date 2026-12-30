@@ -72,7 +72,8 @@ const HIDDEN = new Set([
   "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
   "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
   "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
-  // One entry for each machine instead (`hereEntries`).
+  // One entry for each machine, or for the shown space, instead (`hereEntries`).
+  "worktree.list", "worktree.new", "worktree.open", "worktree.remove",
   "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove",
   "app.palette", "app.hide", "app.hide_others", "app.show_all", "app.theme", "app.settings",
 ]);

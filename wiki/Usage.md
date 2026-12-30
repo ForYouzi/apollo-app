@@ -60,6 +60,25 @@ Click an agent to see it, or go through the list from top to bottom with the key
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
 
+## Git worktrees
+
+A Git worktree is one more checkout of a repository, with a branch of its own. In Apollo it has its own space, on this computer or on another machine. Right-click a space for **New worktree**, **Open worktree** and **Remove worktree**; the command palette has them too.
+
+New worktrees go to `~/.apollo/worktrees/<repository>/<branch>`. `"worktrees": { "directory": "..." }` in settings.json picks another folder.
+
+Agents and scripts have the same as commands. In a shell, they are about the repository you are in:
+
+```sh
+apollo-app do worktree.new --from main
+apollo-app do worktree.list
+apollo-app do worktree.open --branch fix-login
+apollo-app do worktree.remove --branch fix-login --confirmed true
+```
+
+`worktree.new` starts a new branch at the current commit, or at `--from`. Without `--branch` it picks a name such as `worktree/calm-river-3f2a`. `--path` picks the folder and `--name` the space's name.
+
+Removing a worktree closes its space and keeps its branch. Files that Git ignores go with it. When uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost, the dialog says so first. The command refuses then, until you pass `--force true`.
+
 ## Files and changes
 
 **Files** shows the space's folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both open from the tab bar, or from the command palette with **Show files** and **Show Git changes**, which also puts the keyboard there.

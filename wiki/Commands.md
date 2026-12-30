@@ -67,6 +67,62 @@ Move a space to a position (1 = first).
 | `id` | yes |
 | `index` | yes |
 
+## `worktree.list`
+
+List the git worktrees of a repository: the one that a space (default: the shown one) or a folder is in; `apollo-app do` in a shell takes the folder it runs in. Answers repo (null outside git), main and folder (the main checkout and this one), linked (this one is a worktree), directory (where new ones go) and worktrees: each with path, branch, main, committed (seconds), locked (why) and the space that shows it.
+
+| Argument | Required |
+|---|---|
+| `space` | no |
+| `folder` | no |
+| `machine` | no |
+
+## `worktree.new`
+
+Make a git worktree and a space in it, of the repository a space or folder is in (as worktree.list). A branch that exists is checked out; a new one starts at from (a branch, tag or commit; default: the current commit). Without branch a key asks, and a script gets a suggested name, such as worktree/calm-river-3f2a. path is its folder (default: worktrees.directory in settings.json, then repository and branch). name, tab, argv, task and focus are as in space.new. Answers path and branch too.
+
+| Argument | Required |
+|---|---|
+| `branch` | no |
+| `from` | no |
+| `path` | no |
+| `name` | no |
+| `space` | no |
+| `folder` | no |
+| `machine` | no |
+| `tab` | no |
+| `argv` | no |
+| `task` | no |
+| `focus` | no |
+
+## `worktree.open`
+
+Show the space of a git worktree, by its branch or path, or make a space in it when no space shows it (a key without both asks). focus false keeps the shown space.
+
+| Argument | Required |
+|---|---|
+| `branch` | no |
+| `path` | no |
+| `space` | no |
+| `folder` | no |
+| `machine` | no |
+| `focus` | no |
+
+## `worktree.remove`
+
+Remove a git worktree, by its space, path or branch, and close its space. Its branch stays; files that git ignores go with it. A key asks first. For a script it refuses, and says why, when the worktree is locked, when a space would close and its terminals end without confirmed true, and when uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost without force true. check true removes nothing and says what would be lost.
+
+| Argument | Required |
+|---|---|
+| `space` | no |
+| `path` | no |
+| `branch` | no |
+| `folder` | no |
+| `machine` | no |
+| `confirmed` | no |
+| `force` | no |
+| `check` | no |
+
 ## `tab.new`
 
 Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new).

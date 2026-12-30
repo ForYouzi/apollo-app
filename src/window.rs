@@ -17,6 +17,7 @@ pub(crate) mod machines;
 mod projects;
 mod shared;
 mod titlebar;
+mod worktrees;
 
 use crate::layout::{Axis, Background as Paint, Content, Divider, Fit, HeaderContent, Kind, Line, Node, PaneFrame, Size as Span};
 use crate::model::{self, Tab, Model};
@@ -3884,6 +3885,9 @@ impl AppWindow {
         if name.starts_with("machine.") {
             return self.machine_command(name, &args, person, reply, window, cx);
         }
+        if name.starts_with("worktree.") {
+            return self.worktree_command(name, args, person, reply, window, cx);
+        }
         if person && name.ends_with(".rename") && args.get("name").is_none_or(Value::is_null) {
             if name == "agent.rename" && let Err(error) = self.agent_runs(self.agent_arg(&args, window, cx).as_deref()) { return json!({ "error": error }); }
             self.ask_name(name, args, window, cx);
@@ -3950,6 +3954,21 @@ impl AppWindow {
         self.dispatch(name, &args, person, window, cx);
         self.flush_documents(false, window, cx);
         self.reply.take().unwrap_or_else(|| json!({ "ok": true }))
+    }
+
+    /// Runs a command, for what it answers in the end.
+    fn ask(&mut self, name: &str, args: Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Task<Value> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut later = Some(tx);
+        let now = self.run_command(name, args, person, &mut later, window, cx);
+        if later.is_some() { return Task::ready(now); }
+        cx.spawn(async move |_, cx| loop {
+            match rx.try_recv() {
+                Ok(answer) => return answer,
+                Err(std::sync::mpsc::TryRecvError::Empty) => cx.background_executor().timer(Duration::from_millis(20)).await,
+                Err(_) => return json!({ "error": "the window closed" }),
+            }
+        })
     }
 
     fn split_axis(args: &Value) -> Result<Axis, String> {
@@ -5162,6 +5181,10 @@ impl AppWindow {
                 self.projects.opener = None;
             }
             Request::Run { name, args } => self.run(&name, args, window, cx),
+            Request::Ask { name, args, reply } => {
+                let answer = self.ask(&name, args, true, window, cx);
+                cx.spawn(async move |_, _| { let _ = reply.send(answer.await).await; }).detach();
+            }
             Request::PasteText { terminal, text, reply } => {
                 let pasted = self.shown_terminal_view(&terminal, window, cx).and_then(|view| view.update(cx, |view, _| view.paste_text(&text)));
                 let _ = reply.try_send(pasted);
@@ -10841,6 +10864,7 @@ export default class extends View {
     }
 
     include!("window/agent_tests.rs");
+    include!("window/worktree_tests.rs");
 
     #[test]
     fn a_person_goes_through_every_agent_also_those_that_agents_started() {
