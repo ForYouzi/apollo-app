@@ -205,10 +205,13 @@ impl List {
 
     /// Leaves only the spaces that were asked for. `own`: the terminal this runs in.
     fn keep(&self, world: &mut Value, own: Option<&str>) -> Result<(), String> {
-        /// A helper without a pane is in the space of the agent that started it.
+        /// A helper without a pane is in the space of the agent that started it (`started`); one with a
+        /// pane is where that is, whoever started it (`sub_agents`).
         fn holds(terminals: &Value, own: &str) -> bool {
-            terminals.as_array().into_iter().flatten().any(|t| t["terminal"] == own || t["sub_agents"].as_array().is_some_and(|s| s.iter().any(|s| s == own)) || holds(&t["started"], own))
+            terminals.as_array().into_iter().flatten().any(|t| t["terminal"] == own || holds(&t["started"], own))
         }
+        // What is in the background is in no space.
+        if self.space.is_some() || self.mine { world["background"] = json!([]); }
         let Some(spaces) = world["spaces"].as_array_mut() else { return Ok(()) };
         if let Some(asked) = &self.space {
             let by = if spaces.iter().any(|s| s["id"] == asked.as_str()) { "id" } else { "name" };
@@ -224,7 +227,7 @@ impl List {
     }
 }
 
-/// `ls --table`: a line for each terminal, and for each tab without one.
+/// `ls --table`: a line for each terminal, and for each tab without one. What is in the background has no space.
 fn table(world: &Value) -> String {
     use unicode_width::UnicodeWidthStr;
     // A title can hold what would move the cursor or turn the text around.
@@ -247,6 +250,7 @@ fn table(world: &Value) -> String {
             if rows.len() == before { rows.push([space, tab_name, "-".into(), "-".into(), "-".into(), "-".into()]); }
         }
     }
+    add(&mut rows, "-", "-", &world["background"], &cell);
     if rows.len() == 1 { return "No terminals.\n".into(); }
     let widths: [usize; 5] = std::array::from_fn(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0));
     rows.iter().map(|row| {
@@ -349,30 +353,35 @@ mod tests {
     #[test]
     fn a_list_is_of_one_space_or_ones_own_and_a_table_lines_up() {
         let terminal = |address: &str, name: &str, started: Value| json!({ "terminal": address, "pane": format!("p-{address}"), "status": "idle", "app": "claude", "name": null, "agent_name": name, "sub_agents": [], "started": started });
-        let world = json!({ "recent": [], "spaces": [
+        let mut world = json!({ "recent": [], "spaces": [
             { "id": "w1", "name": "api", "tabs": [{ "name": "1", "terminals": [terminal("t1", "修复\u{1b}[2J", json!([{ "terminal": "t9", "pane": null, "status": null, "app": null, "name": "build", "agent_name": null, "sub_agents": [], "started": [] }]))] }] },
             { "id": "w2", "name": "api", "tabs": [{ "name": "board", "terminals": [] }] },
             { "id": "api", "name": "web", "tabs": [{ "name": "ship it", "terminals": [terminal("t2", "", json!([]))] }] },
-        ] });
+        ], "background": [{ "terminal": "t5", "pane": null, "status": "working", "app": "claude", "name": null, "agent_name": null, "sub_agents": [], "started": [] }] });
+        // t1 started t2, which has a pane of its own, in another space.
+        world["spaces"][0]["tabs"][0]["terminals"][0]["sub_agents"] = json!(["t2", "t9"]);
         let list = |args: &[&str]| List::parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
         let ids = |args: &[&str], own: Option<&str>| {
             let mut world = world.clone();
             list(args)?.keep(&mut world, own)?;
+            assert_eq!(world["background"].as_array().unwrap().is_empty(), !args.is_empty(), "{args:?}");
             Ok::<_, String>(world["spaces"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>())
         };
         assert_eq!(ids(&[], None).unwrap(), ["w1", "w2", "api"]);
         assert_eq!(ids(&["--space", "api"], None).unwrap(), ["api"], "an id comes before a name");
         assert_eq!(ids(&["--space", "web"], None).unwrap(), ["api"]);
         assert_eq!(ids(&["--mine", "--table"], Some("t9")).unwrap(), ["w1"], "a helper is where its agent is");
+        assert_eq!(ids(&["--mine"], Some("t2")).unwrap(), ["api"], "with a pane it is there");
         for (args, own) in [(vec!["--space", "nope"], None), (vec!["--mine"], None), (vec!["--mine"], Some("t77")), (vec!["--space"], None), (vec!["--all"], None), (vec!["--mine", "--space", "w1"], Some("t1"))] {
             assert!(ids(&args, own).is_err(), "{args:?}");
         }
         assert_eq!(table(&world), "\
-SPACE  TAB      PANE  TERMINAL  STATUS  NAME
-api    1        p-t1  t1        idle    修复 [2J
-api    1        -     t9        -       build
-api    board    -     -         -       -
-web    ship it  p-t2  t2        idle    claude
+SPACE  TAB      PANE  TERMINAL  STATUS   NAME
+api    1        p-t1  t1        idle     修复 [2J
+api    1        -     t9        -        build
+api    board    -     -         -        -
+web    ship it  p-t2  t2        idle     claude
+-      -        -     t5        working  claude
 ");
         assert_eq!(table(&json!({ "spaces": [] })), "No terminals.\n");
     }
