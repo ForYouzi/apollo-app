@@ -2637,6 +2637,7 @@ impl AppWindow {
         }).collect();
         if let Some(slot) = slot { slot.shared.show(&mut self.model, Some(new)); }
         view.apply(&mut self.model);
+        for layout in self.overlays.iter_mut().filter_map(|o| o.layout.as_mut()) { rename_shown(layout, old, new); }
         self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, new));
         self.before_end = self.before_end.as_ref().map(|before| Box::new(before.renamed(old, new)));
     }
@@ -2782,6 +2783,7 @@ impl AppWindow {
                 self.initial_view = Some(view);
             }
             self.documents.retain(|m, _| m.is_empty() || states.contains_key(m.as_str()));
+            if self.popup_is_gone() { self.close_overlay(shell_run::POPUP, window, cx); }
             changed |= !off.keys().eq(self.machines_off.keys());
             self.machines_off = off;
             let before = self.model.spaces.len();
@@ -3939,8 +3941,7 @@ impl AppWindow {
         // Off the UI thread: a kill waits for the program to go, and for slow machines.
         let core = self.core.clone();
         let addresses: Vec<_> = addresses.into_iter().map(|address| {
-            let at = address.split_once('/').map(|(machine, id)| format!("{}/{id}", self.sure(machine)));
-            (at.unwrap_or_else(|| address.clone()), address)
+            (self.sure_address(&address), address)
         }).collect();
         cx.spawn(async move |this, cx| {
             for (addr, address) in addresses {
@@ -6834,6 +6835,17 @@ fn overlay_layout(mut n: Node, overlay: &str) -> Node {
     }
     walk(&mut n, overlay, &mut 0);
     n
+}
+
+/// What an overlay shows of the machine `old`, which is called `new` now.
+fn rename_shown(n: &mut Node, old: &str, new: &str) {
+    let map = |address: &str| address.split_once('/').filter(|(machine, _)| *machine == old).map(|(_, rest)| format!("{new}/{rest}"));
+    match &mut n.kind {
+        Kind::Block { content: Content::Terminal { terminal } } => if let Some(now) = map(terminal) { *terminal = now; },
+        Kind::Block { content: Content::Mod { props, .. } } => if let Some(now) = props["terminal"].as_str().and_then(map) { props["terminal"] = now.into(); },
+        _ => {}
+    }
+    for c in n.children_mut().into_iter().flatten() { rename_shown(c, old, new); }
 }
 
 /// What a terminal's folder last said about its repo, and what ran there then.

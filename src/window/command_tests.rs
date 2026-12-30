@@ -21,7 +21,7 @@ fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::App
             return Some(Err(json!({"message":answer,"data":{"kind": if answer == "lost" { "unavailable" } else { answer }}})));
         }
         Some(Ok(match method.as_str() {
-            "terminal.run" => { started += 1; json!({"address":format!("t{started}")}) }
+            "terminal.run" => { started += 1; json!({"address":crate::mirror::qualify(&format!("t{started}"), params["on"].as_str())}) }
             "terminal.clear" => json!({"cleared": params["terminal"] != "t2"}),
             _ => json!({}),
         }))
@@ -540,4 +540,67 @@ fn closes_before_its_popup(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, window, cx| this.drain_documents(window, cx));
     let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].clone()).collect();
     assert_eq!(ended, [json!("t20")]);
+}
+
+#[test]
+fn a_command_over_the_tab_belongs_to_its_machine_whatever_that_is_called() {
+    in_own_process("popup_on_a_renamed_machine");
+}
+
+#[gpui::test]
+fn popup_on_a_renamed_machine(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("popup_on_a_renamed_machine") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let list = |cx: &mut gpui::VisualTestContext, all: &[(&str, &str)]| {
+        view.update_in(cx, |this, window, cx| {
+            this.documents_updated(Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})), Vec::new(), window, cx);
+            for (_, name) in all { this.documents.get_mut(*name).unwrap().available = true; }
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+    };
+    let over = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.overlays.iter().find(|o| o.id == "shell-popup").map(|o| {
+        let layout = o.layout.as_ref().unwrap();
+        (layout.terminals()[0].terminal().unwrap().to_owned(), json!(layout).to_string().matches("/t2").count())
+    }));
+    let open = |cx: &mut gpui::VisualTestContext, space: &str| {
+        view.update_in(cx, |this, window, cx| {
+            this.run("space.select", json!({"id":space}), window, cx);
+            assert_eq!(this.run_as("shell.run", json!({"line":"top"}), false, window, cx), json!({"ok":true}));
+        });
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            if let Some(shown) = over(cx) { return shown.0; }
+            assert!(std::time::Instant::now() < end, "it never came");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let asked = |method: &str, key: &str| requests.try_iter().filter(|(m, _)| m == method).map(|(_, p)| p[key].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    list(cx, &[("m1", "box")]);
+    assert_eq!(open(cx, "box/w1"), "box/t20");
+    assert_eq!(asked("terminal.run", "on"), ["m1"]);
+    // It is called den now, and another machine box.
+    list(cx, &[("m1", "den"), ("m2", "box")]);
+    assert_eq!(over(cx), Some(("den/t20".into(), 2)), "what is typed there goes to the same program");
+    view.update_in(cx, |this, window, cx| this.close_overlay("shell-popup", window, cx));
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.kill", "terminal"), ["m1/t20"]);
+    // Kept, it is a tab there, and goes on.
+    assert_eq!(open(cx, "den/w1"), "den/t21");
+    list(cx, &[("m1", "hut"), ("m2", "den")]);
+    view.update_in(cx, |this, window, cx| {
+        this.live.insert("hut/t21".into(), json!({"address":"hut/t21","state":"live","labels":{}}));
+        this.run("terminal.keep", json!({"terminal":"hut/t21"}), window, cx);
+        this.close_overlay("shell-popup", window, cx);
+        assert!(this.model.pane_of("hut/t21").is_some());
+    });
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.kill", "terminal"), [""; 0]);
+    // The window closes after the next change of names, and before it had a look at them.
+    open(cx, "hut/w1");
+    list(cx, &[("m1", "cabin"), ("m2", "hut")]);
+    view.update_in(cx, |this, window, cx| this.drain_documents(window, cx));
+    assert_eq!(asked("terminal.kill", "terminal"), ["m1/t22"]);
 }

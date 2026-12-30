@@ -41,6 +41,17 @@ impl AppWindow {
         self.machine_names.get(sure).cloned().or_else(|| self.documents.contains_key(sure).then(|| sure.to_owned()))
     }
 
+    /// An address in calls that wait: with the id of its machine.
+    pub(super) fn sure_address(&self, address: &str) -> String {
+        on(address).map_or_else(|| address.to_owned(), |machine| qualify(local(address, Some(machine)), Some(&self.sure(machine))))
+    }
+
+    /// What such an address is called now. None: its machine is gone.
+    pub(super) fn named_address(&self, sure: &str) -> Option<String> {
+        let Some(machine) = on(sure) else { return Some(sure.to_owned()) };
+        Some(qualify(local(sure, Some(machine)), Some(&self.named(machine)?)))
+    }
+
     pub(super) fn share(&mut self, machine: Option<&str>, intent: Intent) -> Result<Made, String> {
         self.share_and_tell(machine, intent, None)
     }

@@ -25,6 +25,7 @@ pub(super) enum Popup {
     None,
     /// Its terminal and folder come from here.
     Starting(async_channel::Receiver<Result<(String, String), String>>),
+    /// Its address, with the id of its machine (`sure_address`): another one can get the name.
     Shows(String),
 }
 
@@ -139,6 +140,7 @@ impl AppWindow {
         let labels = json!({ "apollo.by": "app", "apollo.op": self.model.fresh_id("op"), (crate::mirror_sync::POPUP): json!(self.writer()).to_string() });
         let (tx, rx) = async_channel::bounded(1);
         self.popup = Popup::Starting(rx.clone());
+        let (called, machine) = (machine.clone().unwrap_or_default(), machine.map(|machine| self.sure(&machine)));
         // A thread of its own: a window that closes waits for it.
         std::thread::spawn(move || {
             let on = machine.as_deref();
@@ -149,7 +151,7 @@ impl AppWindow {
                     Err(e) if on.is_some() && crate::apc::error_data(&e, "cause") == Some("no_program") => run(powershell("powershell.exe".into(), &line.text), cwd),
                     result => result,
                 }
-            }).map_err(|e| {
+            }).map(|(address, cwd)| (crate::mirror::qualify(address.rsplit('/').next().unwrap_or_default(), on), cwd)).map_err(|e| {
                 logs::error!("cannot start a person's command on {}: {}", logs::machine(on.unwrap_or_default()), logs::why(e.as_ref()));
                 format!("{e:#}")
             }));
@@ -157,35 +159,43 @@ impl AppWindow {
         cx.spawn_in(window, async move |this, cx| {
             // None: the window closed meanwhile, and ended it.
             let Ok(result) = rx.recv().await else { return };
-            let answer = match &result {
-                Ok((address, _)) => json!({ "terminal": address }),
-                Err(e) => json!({ "error": e }),
-            };
-            let _ = this.update_in(cx, |this, window, cx| match result {
+            let answer = this.update_in(cx, |this, window, cx| match result {
                 Ok((address, cwd)) => {
-                    this.popup = Popup::Shows(address.clone());
+                    let shown = this.named_address(&address);
+                    this.popup = Popup::Shows(address);
+                    let Some(address) = shown else {
+                        this.popup_closed(cx);
+                        return json!({ "error": no_machine(&called) });
+                    };
                     this.born.borrow_mut().insert(address.clone(), Instant::now());
                     if !cwd.is_empty() { this.cwds.insert(address.clone(), cwd); }
                     let mut spec = peek_spec(&address);
                     // A click beside it must not end what was typed there.
                     (spec["width"], spec["height"], spec["modal"]) = (width.into(), height.into(), true.into());
                     this.open_overlay(POPUP.into(), spec, window, cx);
+                    json!({ "terminal": address })
                 }
                 Err(e) => {
                     this.popup = Popup::None;
                     if reply.is_none() && !this.draining { this.command_error("shell.run", &e, window, cx); }
+                    json!({ "error": e })
                 }
             });
-            if let Some(reply) = reply { let _ = reply.send(answer); }
+            if let (Some(reply), Ok(answer)) = (reply, answer) { let _ = reply.send(answer); }
         }).detach();
     }
+
+    /// Whether the machine of its program is no longer one of the app's.
+    pub(super) fn popup_is_gone(&self) -> bool { matches!(&self.popup, Popup::Shows(address) if self.named_address(address).is_none()) }
+
+    fn has_place(&self, sure: &str) -> bool { self.named_address(sure).is_some_and(|address| self.model.pane_of(&address).is_some()) }
 
     /// Its overlay is gone: the program ends too, unless it has a pane now.
     pub(super) fn popup_closed(&mut self, cx: &mut Context<Self>) {
         if let Popup::Shows(address) = std::mem::take(&mut self.popup)
-            && self.model.pane_of(&address).is_none()
+            && !self.has_place(&address)
         {
-            self.kill(vec![address], cx);
+            self.kill(vec![self.named_address(&address).unwrap_or(address)], cx);
         }
     }
 
@@ -206,7 +216,7 @@ impl AppWindow {
             }
         };
         if let Some(address) = address
-            && self.model.pane_of(&address).is_none()
+            && !self.has_place(&address)
             && let Err(e) = self.core.call_timeout("terminal.kill", json!({ "terminal": address }), Duration::from_secs(2))
         {
             logs::debug!("cannot tell whether {} ended: {}", logs::terminal(&address), logs::why(e.as_ref()));
