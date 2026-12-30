@@ -91,9 +91,11 @@ env = {**os.environ, "CARGO_MANIFEST_DIR": str(root), "CARGO_PKG_VERSION": app["
        "OUT_DIR": out_dirs["apollo-app"]}
 rustc = ["rustc", "src/main.rs", "--crate-name", "apollo_app", "--edition", app["edition"], "--emit", "metadata", "--out-dir", ".",
          "--target", target, "--cfg", 'feature="quickjs"', "-A", "warnings", "-D", "dead_code", "-D", "unused_imports"]
-# The macros of a build for another system lie in a folder of their own.
-for folder in {str(pathlib.Path(m["filenames"][0]).parent) for m in built if m["reason"] == "compiler-artifact" and "proc-macro" in m["target"]["kind"]} | {str(path.parent) for path in externs.values()}:
+# Each built library has a folder of its own.
+for folder in sorted({str(pathlib.Path(m["filenames"][0]).parent) for m in built if m["reason"] == "compiler-artifact"}):
     rustc += ["-L", f"dependency={folder}"]
 for name, path in externs.items():
     rustc += ["--extern", f"{name}={path}"]
-sys.exit(subprocess.run(rustc, cwd=work, env=env).returncode or bool(unnamed))
+# More than a command line on Windows may have.
+(work / "arguments").write_text("\n".join(rustc[1:]), encoding="utf-8")
+sys.exit(subprocess.run(["rustc", "@arguments"], cwd=work, env=env).returncode or bool(unnamed))

@@ -109,7 +109,7 @@ fn over_real_ssh() {
     look.wait();
     look.close();
     let first = look.edit(|this, _, _| known(this)).unwrap();
-    core.call("machine.rename", json!({ "machine": first, "name": NAME })).unwrap();
+    core.call("machine.rename", json!({ "machine": first, "new_name": NAME })).unwrap();
     until(&mut look, "its new name", |look| look.edit(|this, _, _| known(this).as_deref() == Some(NAME)));
     let own = |look: &mut Look| look.edit(|this, _, _| this.model.all_addresses().into_iter().filter(|a| on(a) == Some(NAME)).collect::<BTreeSet<_>>());
     let before = own(&mut look);
