@@ -142,7 +142,8 @@ export class Setup {
   async open(command, installing = false) {
     this.until = null;
     this.to({ at: installing ? "installing" : "signing" });
-    const run = (program) => apc(["run", "--json", "--bg", "--no-parent", "--label", `${LABEL}=${this.target}`, "--", program, "machine", ...command], LAUNCH);
+    const run = (program) => apc(["run", "--json", "--bg", "--no-parent", "--literal", "--label", `${LABEL}=${this.target}`, "--", program, "machine", ...command], LAUNCH);
+    // A program, also when the person has a template of that name.
     // `apc` is a link that a Windows zip and some packages leave out, or the only name they give.
     const entry = { at: Date.now(), address: null }, key = plain(this.target);
     if (installing) installs.set(key, entry);

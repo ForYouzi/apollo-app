@@ -70,7 +70,7 @@ test("a machine without apollo-core is not touched before the person agrees, the
   expect(calls.some(([, args]) => args.includes("--install") || args[0] === "run")).toBe(false);
   await setup.install();
   expect(setup.step.at).toBe("installing");
-  expect(calls.at(-1)![1]).toEqual(["run", "--json", "--bg", "--no-parent", "--label", "apollo.machine=devbox", "--", "apollo-core", "machine", "add", "--install", "--json", "--", "devbox"]);
+  expect(calls.at(-1)![1]).toEqual(["run", "--json", "--bg", "--no-parent", "--literal", "--label", "apollo.machine=devbox", "--", "apollo-core", "machine", "add", "--install", "--json", "--", "devbox"]);
   [screen, exit] = ['devbox now has apollo-core 0.1.0\n{"host":"hawk","name":"dev"}', 0];
   await setup.tick();
   expect(setup.step).toEqual({ at: "ready", installed: true, name: "dev" });
