@@ -9,7 +9,7 @@ use crate::{
     HostModule, HostValue, ScriptView, ShellRuntime, capability::Capabilities, policy::Policy,
 };
 use gpui::{
-    AppContext as _, IntoElement as _, Modifiers, ParentElement as _, TestAppContext,
+    AppContext as _, Modifiers, ParentElement as _, TestAppContext,
     VisualTestContext, point, px,
 };
 use std::{
@@ -9428,7 +9428,7 @@ export default class Rows extends View {
 #[gpui::test]
 fn a_list_goes_where_its_script_asks_and_stays_there_when_rows_change(cx: &mut TestAppContext) {
     let (_runtime, _window, view, mut context) = mount_list_source(cx, moved_list_source());
-    let mut expect = |context: &mut VisualTestContext, press: Option<f32>, at: &str| {
+    let expect = |context: &mut VisualTestContext, press: Option<f32>, at: &str| {
         if let Some(y) = press {
             context.simulate_click(point(px(150.), px(y)), Modifiers::default());
             context.update(|window, cx| window.draw(cx).clear(cx));

@@ -305,7 +305,6 @@ impl Policy {
 mod tests {
     use super::*;
     use crate::capability::Capabilities;
-    use gpui::IntoElement as _;
 
     fn reading(root: &str) -> Policy {
         Policy::new().with_capabilities(Capabilities::new().read_roots([PathBuf::from(root)]))

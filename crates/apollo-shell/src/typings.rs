@@ -3955,8 +3955,6 @@ const SCHEDULING: &str = r#"
 
 #[cfg(test)]
 mod tests {
-    use gpui::IntoElement as _;
-
     use super::*;
 
     /// The element methods that are not style methods, so a test can subtract
