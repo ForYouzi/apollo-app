@@ -25,7 +25,7 @@ fn hooks_of_a_mod_run_with_and_without_a_window_on_a_real_core() {
         let mut look = look;
         while lines() != said {
             if let Some(look) = look.as_mut() { look.wait(); }
-            assert!(Instant::now() < end, "{:?}, not {said:?}: {}", lines(), std::fs::read_to_string(heard.with_extension("json")).unwrap_or_default());
+            assert!(Instant::now() < end, "{:?}, not {said:?}: {}{}", lines(), std::fs::read_to_string(heard.with_extension("json")).unwrap_or_default(), crate::on_core::screens());
             std::thread::sleep(Duration::from_millis(50));
         }
         // And no second time.

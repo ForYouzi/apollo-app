@@ -9,7 +9,6 @@ mod commands;
 #[cfg(unix)]
 mod day;
 mod early_keys;
-#[cfg(unix)]
 mod hooks;
 #[cfg(unix)]
 mod joint;
