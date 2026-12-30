@@ -476,3 +476,47 @@ test("picker shows the address of agents that share a name, also on the row of t
   expect(rows({ t5: "Cart fix" }, "cart")).toEqual(["Claude Code | Cart fix"]);
   expect(rows({}, "claude")).toEqual(["Claude Code", "Claude Code", "Claude Code | Claude Code"]);
 });
+
+test("picker lists a tab once for the agent its row already leads to", () => {
+  // As in the pictures: another tab is in front, and t1 is alone with a plain pane in tab 1. Every pane has a name.
+  const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
+  const said = "Fix the cart total";
+  const setUp = (tab = {}) => {
+    const view = picker(0);
+    testSpaces = [{ id: "shop", name: "storefront", status: "working", active: true, tabs: [
+      { id: "work", name: "1", named: false, automatic: false, agent_name: null, ...tab }, { id: "notes", name: "notes", named: true, active: true, agent_name: null },
+    ] }];
+    testPanes = [
+      { pane: "p1", terminal: "t1", tab: "work", title: said, name: said, default_name: "storefront #1", program: claude, agent_terminal: "t1", agent_name: null, focused: false },
+      { pane: "p2", terminal: "t2", tab: "work", title: "zsh", name: "tests", default_name: "storefront #2", program: zsh, agent_terminal: null, agent_name: null, focused: false },
+      { pane: "p3", terminal: "t3", tab: "notes", title: "Write the release notes", name: "notes", default_name: "storefront #3", program: claude, agent_terminal: "t3", agent_name: null, focused: true },
+    ];
+    testTerms = testPanes.map((p) => ({ address: p.terminal, state: "live", title: p.title, program: p.program, parent: null, agent_name: null }));
+    testAgents = [testPanes[0], testPanes[2]].map((p) => ({ address: p.terminal, pane: p.pane, tab: p.tab, title: p.title, pane_name: p.name, agent_name: null, program: p.program }));
+    return view;
+  };
+  const rows = (view: any, query: string) => {
+    search(view, query);
+    return view.rows().filter((r: any) => r.kind === "ctx" && r.ctx.id === "work").map((r: any) => [r.name, r.hint]);
+  };
+  for (const query of ["cart", "claude", "fix total", "storefront cart"]) expect([query, rows(setUp(), query)]).toEqual([query, [[said, ""]]]);
+  // Also in a tab a person named, and found by what only the pane says.
+  expect(rows(setUp({ name: "Release", named: true }), "claude")).toEqual([["Release", ""]]);
+  expect(rows(setUp({ name: "Release", named: true }), "cart")).toEqual([["Release", said]]);
+  // The one row leads to the agent it names, whichever pane that tab was left on, and still closes the tab.
+  const view = setUp();
+  search(view, "cart");
+  commands.length = 0;
+  view.at = 0;
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([["tab.select", { id: "work" }], ["agent.focus", { terminal: "t1" }]]);
+  commands.length = 0;
+  view.render().calls.on_key_down[0]({ key: "d", modifiers: { control: true } }, cx);
+  expect(commands).toEqual([["tab.close", { id: "work" }]]);
+  // By its space's name it is the tab that is meant.
+  search(view, "storefront");
+  commands.length = 0;
+  view.at = view.rows().filter((r: any) => r.kind !== "head").findIndex((r: any) => r.ctx?.id === "work");
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([["tab.select", { id: "work" }]]);
+});
