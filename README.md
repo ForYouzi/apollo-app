@@ -63,7 +63,7 @@
 
 Download the [latest release](https://github.com/ForYouzi/apollo-app/releases/latest) for your platform and open it. It installs apollo-core, which runs your terminals, when you say so. See [Install](wiki/Install.md) for first-launch steps and for bringing settings from an older version.
 
-After a reboot or core crash, kept panes return in their last folders. Claude Code and Copilot come back in the same conversation; [Usage](wiki/Usage.md#spaces-tabs-and-panes) says when they can't. Other programs that tell the terminal how to resume them ([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume)) start again too, and the other panes get a fresh shell.
+After a reboot or core crash, kept panes return in their last folders. Agents come back in the same conversation, most of them once you have installed their hook; [Usage](wiki/Usage.md#back-in-the-conversation) says how, and when they can't. Other programs that tell the terminal how to resume them ([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume)) start again too, and the other panes get a fresh shell.
 
 Apollo never updates itself. See [Updates](wiki/Install.md#updates) for release notifications and separate apollo-core updates.
 
