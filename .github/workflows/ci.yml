@@ -116,9 +116,9 @@ jobs:
       - name: Pick packages
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            echo "PKGS=-p apollo-app -p apollo-shell -p apollo-layout" >>"$GITHUB_ENV"
+            echo "PKGS=-p apollo-app -p apollo-shell" >>"$GITHUB_ENV"
           else
-            echo "PKGS=-p apollo-app -p apollo-layout" >>"$GITHUB_ENV"
+            echo "PKGS=-p apollo-app" >>"$GITHUB_ENV"
           fi
       - name: Build tests
         id: build

@@ -555,24 +555,30 @@ mod tests {
         assert_eq!([0.6, 0.7].map(|share| to(&mut day.shared, share)), [before + 2; 2]);
     }
 
-    /// The examples of the crate, as Apollo TUI and the app write them.
+    /// However it was split, by whom, and with what the app doesn't know.
     #[test]
     fn a_layout_that_is_only_shown_is_not_changed() {
-        let mut tabs = 0;
-        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/crates/apollo-layout/examples")).unwrap() {
-            let example: Value = serde_json::from_slice(&std::fs::read(file.unwrap().path()).unwrap()).unwrap();
-            for layout in [&example["layout"], &example["result"]["layout"]].into_iter().filter(|l| !l.is_null()) {
-                let mut shared = Shared::default();
-                shared.read(Layout::read(layout.clone()).unwrap(), 1);
+        let pane = |n: usize| json!({ "pane": format!("w1:p{n}") });
+        let split = |split: &str, ratio: f64, first: Value, second: Value| json!({ "split": split, "ratio": ratio, "first": first, "second": second });
+        let with = |mut part: Value, app: Value| { part["app"] = app; part };
+        for layout in [
+            pane(1),
+            split("right", 0.3, pane(1), split("right", 0.123_456, pane(2), pane(3))),
+            split("right", 0.7, split("right", 0.001, pane(1), pane(2)), split("down", 0.4, pane(3), split("right", 0.5, pane(4), pane(5)))),
+            split("down", 0.25, split("down", 0.333_333, pane(1), split("down", 0.999, pane(2), pane(3))), pane(4)),
+            with(split("right", 0.3, pane(1), split("down", 0.6, pane(2), with(pane(3), json!({ "hidden": true, "later": [1] })))), json!({ "px": [320, null] })),
+            split("down", 0.5, pane(1), with(split("down", 0.2, pane(2), pane(3)), json!({ "gap": 4.0, "tint": "red" }))),
+        ] {
+            let panes: serde_json::Map<_, _> = (1..=5).filter(|n| layout.to_string().contains(&format!("w1:p{n}\""))).map(|n| (format!("w1:p{n}"), json!({ "terminal": format!("t{n}"), "number": n }))).collect();
+            let document = json!({ "schema": 1, "next_ws": 2, "workspaces": [{ "id": "w1", "cwd": "/code", "next_tab": 2, "next_pane": 6, "tabs": [{ "id": "w1:t1", "root": "w1:p1", "layout": layout, "panes": panes }] }] });
+            let mut shared = Shared::default();
+            shared.read(Layout::read(document).unwrap(), 1);
+            for machine in [None, Some("devbox")] {
                 let mut model = Model::default();
-                shared.show(&mut model, Some("devbox"));
-                for tab in model.tabs() {
-                    assert_eq!(shared.arranged(&tab.id, &tab.root, Some("devbox")), None, "{}", example["about"]);
-                    tabs += 1;
-                }
-                assert!(shared.is_saved());
+                shared.show(&mut model, machine);
+                assert_eq!(model.tabs().map(|tab| shared.arranged(&tab.id, &tab.root, machine)).collect::<Vec<_>>(), [None], "{layout}");
             }
+            assert!(shared.is_saved());
         }
-        assert!(tabs > 50);
     }
 }

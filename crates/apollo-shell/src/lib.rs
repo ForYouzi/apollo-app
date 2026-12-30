@@ -309,3 +309,7 @@ pub(crate) fn export_module(module: HostModule) -> Result<(), HostError> {
 pub(crate) fn clear_exported_modules() {
     host_modules::clear_modules();
 }
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

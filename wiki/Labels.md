@@ -78,7 +78,7 @@ In the desktop app, mods name with `agent.rename {terminal, name}` and read
 What the pane that shows the terminal is called without its agent's name, such as
 `server` or `storefront #1`, and what its space is called. The core names the
 terminal by them in its log. Both clients write them, with the other labels of the
-shared [layout](Layout): `apollo.pane`, `apollo.op`, `apollo.by`, `apollo.detached`
+shared [layout](https://github.com/ForYouzi/apollo-core/wiki/Layout): `apollo.pane`, `apollo.op`, `apollo.by`, `apollo.detached`
 and `where`.
 
 ## `apollo.space=<id or name>`, `apollo.tab=<id or name>`: a place for a program
