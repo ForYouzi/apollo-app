@@ -33,6 +33,7 @@
     "crates/ghostty-sys/build.rs",
     "crates/ghostty-sys/ghostty-fixes.patch",
     "crates/ghostty-sys/kitty-upload.patch",
+    "crates/ghostty-sys/msvc-2026.patch",
     "vendor/ghostty/build.zig.zon",
     "vendor/ghostty/src/build/GhosttyZig.zig",
     "vendor/ghostty/src/build/GhosttyLibVt.zig",
