@@ -146,7 +146,19 @@ fails when one is missing.
 
 ## Contributing
 
-Work on a branch and open a pull request into `main`; CI must pass.
+Always milestone, then issue, then pull request:
+
+1. Every change has an issue, and every issue a milestone. A milestone is called `vX.Y.Z` and
+   nothing else. Search first; open what is missing before the work.
+2. Work on a branch and open a pull request into `main`. It links its issues, each with
+   `Fixes #n` at the top of its text; one pull request can resolve several. One without an issue
+   is not opened and not merged. Look at the links again right before the merge
+   (`gh pr view <n> --json closingIssuesReferences`), and after it that the issues are closed.
+3. Merge when every check passes on the exact commit. Never go around a failing check. One
+   exception, while GitHub has too few Macs: when macOS is the only check missing, the whole
+   suite on the maintainer's Mac on that same commit counts for it, and the pull request says
+   so with the commit and the numbers. A macOS job that ran and failed is looked at first.
+
 Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 `build:`, `chore:`, `docs:`).
 
