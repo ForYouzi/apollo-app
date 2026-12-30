@@ -7,9 +7,9 @@ A **space** holds work on one machine, usually in one repo. Each space has **tab
 An unnamed space follows its first terminal's folder. Name a space or tab when you want a label that stays.
 New tabs start in the focused terminal's folder.
 
-The window arranges terminals; [apollo-core](https://github.com/ForYouzi/apollo-core) runs them.
+The window arranges terminals; [apollo-core](https://github.com/apollo-dev-tools/apollo-core) runs them.
 Closing the window leaves them running; closing a pane or tab ends its terminals.
-[Apollo TUI](https://github.com/ForYouzi/apollo-tui) on the same core has the same spaces, tabs and panes: close one, open the other, and go on. The page [Layout](https://github.com/ForYouzi/apollo-core/wiki/Layout) says what they share.
+[Apollo TUI](https://github.com/apollo-dev-tools/apollo-tui) on the same core has the same spaces, tabs and panes: close one, open the other, and go on. The page [Layout](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout) says what they share.
 A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 
@@ -66,7 +66,7 @@ The number is the smallest one free in the space when the pane is made. It stays
 
 Click an agent to see it, or go through the list from top to bottom with the keys for the next and the previous agent: Alt+↓ and Alt+↑, on macOS Cmd+] and Cmd+[. An agent without a pane opens in **peek**, over your tab. Write to it in the field at the bottom: Enter sends, and Shift+Enter, Alt+Enter or Ctrl+J starts a new line. Tab gives the keys to its program, for a question with choices, and Tab goes back to the field. An agent that asks something gets no text: answer it with keys. Esc in the field closes the peek, and what you did not send is there the next time. Closing the peek leaves it running, also with the keys, the menu or the palette's **Close pane**. Going to a tab or a space closes it, too. When it ends, you are back at the agent that started it. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
 
-![An agent in peek over the tab of the agent that started it: on top its name, that it works and who started it, then its work, and at the bottom the field with a message to it](https://raw.githubusercontent.com/ForYouzi/apollo-app/main/assets/screenshots/child.png)
+![An agent in peek over the tab of the agent that started it: on top its name, that it works and who started it, then its work, and at the bottom the field with a message to it](https://raw.githubusercontent.com/apollo-dev-tools/apollo-app/main/assets/screenshots/child.png)
 
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
@@ -104,7 +104,7 @@ These agents are in the group **Background** at the end of the list, with those 
 
 Click one to see it in **peek**. Right-click it for more: **Keep as a tab** brings it back to the space it came from, or to the shown space when that one is gone. **End** stops it.
 
-![The sidebar with two agents set in below the one that started them, the group Background with one agent, and the menu of another agent with Keep in the background](https://raw.githubusercontent.com/ForYouzi/apollo-app/main/assets/screenshots/background.png)
+![The sidebar with two agents set in below the one that started them, the group Background with one agent, and the menu of another agent with Keep in the background](https://raw.githubusercontent.com/apollo-dev-tools/apollo-app/main/assets/screenshots/background.png)
 
 They are still there after you close the window, and after apollo-core or the computer restarts.
 
@@ -310,7 +310,7 @@ Apollo writes `app.log` in its home, `~/.config/apollo-app`. Each entry is one l
 ```
 
 A terminal has its address and, in parentheses, the names of its agent, pane and space, as far as there are any.
-apollo-core writes its own [logs](https://github.com/ForYouzi/apollo-core/wiki/Usage#logs) in the same form.
+apollo-core writes its own [logs](https://github.com/apollo-dev-tools/apollo-core/wiki/Usage#logs) in the same form.
 
 Choose how much is logged in `settings.json`:
 

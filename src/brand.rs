@@ -10,15 +10,15 @@ macro_rules! name {
 }
 pub(crate) use name;
 /// Shared by system notifications and scripts/brand-plist for the macOS Info.plist.
-pub const BUNDLE_ID: &str = "com.foryouzi.apollo";
+pub const BUNDLE_ID: &str = "apollo.dev.tools.apollo";
 pub const APP_ID: &str = "apollo-app";
 #[cfg(any(target_os = "macos", test))]
 pub const BUNDLE: &str = "Apollo.app";
 #[cfg(any(target_os = "macos", test))]
 pub const EXECUTABLE: &str = "Apollo";
 /// Where Apollo's releases are: the update check asks GitHub for its latest one.
-pub const GITHUB_REPO: &str = "ForYouzi/apollo-app";
-pub const RELEASES_PAGE: &str = "https://github.com/ForYouzi/apollo-app/releases";
+pub const GITHUB_REPO: &str = "apollo-dev-tools/apollo-app";
+pub const RELEASES_PAGE: &str = "https://github.com/apollo-dev-tools/apollo-app/releases";
 
 #[cfg(test)]
 mod tests {
@@ -26,7 +26,7 @@ mod tests {
 
     #[test]
     fn brand_names() {
-        assert_eq!((NAME, BUNDLE_ID, APP_ID, BUNDLE, EXECUTABLE), ("Apollo", "com.foryouzi.apollo", "apollo-app", "Apollo.app", "Apollo"));
+        assert_eq!((NAME, BUNDLE_ID, APP_ID, BUNDLE, EXECUTABLE), ("Apollo", "apollo.dev.tools.apollo", "apollo-app", "Apollo.app", "Apollo"));
         assert_eq!(name!(), NAME);
         assert!(include_str!("main.rs").contains("cx.set_app_identity(brand::BUNDLE_ID, brand::NAME)"));
         assert_eq!(RELEASES_PAGE, format!("https://github.com/{GITHUB_REPO}/releases"));

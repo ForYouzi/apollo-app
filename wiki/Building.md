@@ -1,12 +1,12 @@
 # Building
 
-For bugs, mod API requests and code contributions, see [Contributing](https://github.com/ForYouzi/apollo-app/blob/main/CONTRIBUTING.md).
+For bugs, mod API requests and code contributions, see [Contributing](https://github.com/apollo-dev-tools/apollo-app/blob/main/CONTRIBUTING.md).
 
-Clone the repo with its submodules. Use Rust 1.101.0 and Zig 0.16.0, the versions used in [CI](https://github.com/ForYouzi/apollo-app/blob/main/.github/workflows/ci.yml).
+Clone the repo with its submodules. Use Rust 1.101.0 and Zig 0.16.0, the versions used in [CI](https://github.com/apollo-dev-tools/apollo-app/blob/main/.github/workflows/ci.yml).
 Linux needs the development packages listed in that workflow.
 
 ```sh
-git clone --recurse-submodules https://github.com/ForYouzi/apollo-app.git
+git clone --recurse-submodules https://github.com/apollo-dev-tools/apollo-app.git
 cd apollo-app
 just build
 just test
@@ -20,7 +20,7 @@ Quit and reopen Apollo to use the new build.
 
 ## Documentation
 
-The `wiki/` folder is the documentation. A push to `main` publishes it to the [GitHub wiki](https://github.com/ForYouzi/apollo-app/wiki).
+The `wiki/` folder is the documentation. A push to `main` publishes it to the [GitHub wiki](https://github.com/apollo-dev-tools/apollo-app/wiki).
 Pages link to each other by bare page name, such as `[Usage](Usage)`.
 Every page has an English version (`Usage.md`) and a Simplified Chinese one (`Usage-zh-CN.md`). Change both together, and list each once in the sidebar.
 
@@ -48,6 +48,6 @@ Draws are window render calls. Render-to-paint elapsed time stops before scene f
 
 ## Releases
 
-See "Releases" in [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases): bump the version, bless the mod API, and push the `v<version>` tag on a `main` commit whose CI passed.
+See "Releases" in [AGENTS.md](https://github.com/apollo-dev-tools/apollo-app/blob/main/AGENTS.md#releases): bump the version, bless the mod API, and push the `v<version>` tag on a `main` commit whose CI passed.
 
 [Home](Home) · [简体中文](Building-zh-CN)

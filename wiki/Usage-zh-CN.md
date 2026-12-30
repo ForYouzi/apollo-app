@@ -7,9 +7,9 @@
 未命名的空间跟随它第一个终端所在的文件夹。想要固定的名称时，给空间或标签页命名。
 新标签页从当前聚焦终端的文件夹开始。
 
-窗口负责排列终端；[apollo-core](https://github.com/ForYouzi/apollo-core) 负责运行终端。
+窗口负责排列终端；[apollo-core](https://github.com/apollo-dev-tools/apollo-core) 负责运行终端。
 关闭窗口后终端继续运行；关闭窗格或标签页会结束其中的终端。
-同一个 core 上的 [Apollo TUI](https://github.com/ForYouzi/apollo-tui) 有相同的空间、标签页和窗格：关闭一个，打开另一个，然后继续工作。[布局文档](https://github.com/ForYouzi/apollo-core/wiki/Layout-zh-CN)说明两者共享什么。
+同一个 core 上的 [Apollo TUI](https://github.com/apollo-dev-tools/apollo-tui) 有相同的空间、标签页和窗格：关闭一个，打开另一个，然后继续工作。[布局文档](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout-zh-CN)说明两者共享什么。
 智能体启动的助手会随该智能体一起结束。给助手一个自己的标签页或窗格，它就会继续运行；**Send back** 会让它重新跟随该智能体。
 重启电脑或 core 崩溃后，保留的窗格会回到各自最后所在的文件夹。通过 [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) 报告了如何恢复的程序会在那里重新启动；其他窗格得到一个新的 shell。
 
@@ -66,7 +66,7 @@ apollo-core 重启时，或与其他机器的连接中断时，程序会继续�
 
 点击一个智能体即可查看它，也可以用切换到下一个和上一个智能体的按键从上到下浏览列表：Alt+↓ 和 Alt+↑，macOS 上是 Cmd+] 和 Cmd+[。没有窗格的智能体会以**速览**（peek）方式打开，浮在你的标签页上方。在底部的输入框里给它写消息：Enter 发送，Shift+Enter、Alt+Enter 或 Ctrl+J 换行。Tab 把按键交给它的程序，用来回答带选项的提问；再按 Tab 回到输入框。正在提问的智能体收不到文字：请用按键回答。在输入框里按 Esc 会关闭速览，没有发送的内容下次打开时还在。关闭速览后它继续运行，用按键、菜单或命令面板的 **Close pane** 关闭也一样。前往某个标签页或空间也会关闭速览。它结束后，你会回到启动它的智能体。想让它和其他工作并排时，把它保留为标签页。右键点击它可以直接保留，也可以结束它。
 
-![以速览方式打开的智能体，浮在启动它的智能体的标签页上方：顶部是它的名称、它正在工作以及由谁启动，中间是它的工作，底部是写有一条消息的输入框](https://raw.githubusercontent.com/ForYouzi/apollo-app/main/assets/screenshots/child.png)
+![以速览方式打开的智能体，浮在启动它的智能体的标签页上方：顶部是它的名称、它正在工作以及由谁启动，中间是它的工作，底部是写有一条消息的输入框](https://raw.githubusercontent.com/apollo-dev-tools/apollo-app/main/assets/screenshots/child.png)
 
 在终端文字中按住 Ctrl 点击一个活动终端的地址即可速览；macOS 上用 Cmd 点击。
 像 `t7` 这样的地址，指与显示它的终端在同一台机器上的终端。`vps/t7` 指另一台机器上的终端。
@@ -104,7 +104,7 @@ apollo-app integration uninstall claude
 
 点击一个即可在**速览**中查看它。右键点击它有更多选项：**Keep as a tab** 把它带回原来的空间，如果该空间已不在，则带到当前显示的空间。**End** 结束它。
 
-![侧边栏：两个智能体缩进排在启动它们的智能体下方，Background 分组中有一个智能体，另一个智能体的菜单中有 Keep in the background](https://raw.githubusercontent.com/ForYouzi/apollo-app/main/assets/screenshots/background.png)
+![侧边栏：两个智能体缩进排在启动它们的智能体下方，Background 分组中有一个智能体，另一个智能体的菜单中有 Keep in the background](https://raw.githubusercontent.com/apollo-dev-tools/apollo-app/main/assets/screenshots/background.png)
 
 关闭窗口后，以及 apollo-core 或电脑重启后，它们仍然在那里。
 
@@ -310,7 +310,7 @@ Apollo 在自己的主目录 `~/.config/apollo-app` 中写入 `app.log`。每条
 ```
 
 终端用它的地址指明，并在括号中写出它的智能体、窗格和空间的名称，没有的则省略。
-apollo-core 用同样的格式写入它自己的[日志](https://github.com/ForYouzi/apollo-core/wiki/Usage-zh-CN#日志)。
+apollo-core 用同样的格式写入它自己的[日志](https://github.com/apollo-dev-tools/apollo-core/wiki/Usage-zh-CN#日志)。
 
 在 `settings.json` 中选择记录多少内容：
 

@@ -6,9 +6,9 @@
 
 **A desktop home for your terminals and coding agents.**
 
-[![Version](https://img.shields.io/github/v/release/ForYouzi/apollo-app?label=version&color=f5b82e)](https://github.com/ForYouzi/apollo-app/releases/latest) [![CI](https://github.com/ForYouzi/apollo-app/actions/workflows/ci.yml/badge.svg)](https://github.com/ForYouzi/apollo-app/actions/workflows/ci.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-5ab8ff.svg)](LICENSE)
+[![Version](https://img.shields.io/github/v/release/apollo-dev-tools/apollo-app?label=version&color=f5b82e)](https://github.com/apollo-dev-tools/apollo-app/releases/latest) [![CI](https://github.com/apollo-dev-tools/apollo-app/actions/workflows/ci.yml/badge.svg)](https://github.com/apollo-dev-tools/apollo-app/actions/workflows/ci.yml) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-5ab8ff.svg)](LICENSE)
 
-**[Download](https://github.com/ForYouzi/apollo-app/releases/latest)** · **[Documentation](wiki/Home.md)**
+**[Download](https://github.com/apollo-dev-tools/apollo-app/releases/latest)** · **[Documentation](wiki/Home.md)**
 
 <sub>macOS on Apple silicon · Windows x64</sub>
 
@@ -26,7 +26,7 @@
 
 - **Spaces, tabs and panes.** Keep each project in its own space, and split terminals side by side.
 - **See which agent needs you.** Agents show as working, blocked or done, across every space.
-- **Terminals outlive the window.** [apollo-core](https://github.com/ForYouzi/apollo-core) runs them; close the window and come back later, even over SSH.
+- **Terminals outlive the window.** [apollo-core](https://github.com/apollo-dev-tools/apollo-core) runs them; close the window and come back later, even over SSH.
 - **Clickable everything.** Hold Ctrl (Cmd on macOS) over a link to see where it goes; click to open the URL or go to the file's folder, even when a program wraps the link.
 - **Make it yours.** Layouts, themes and JavaScript mods change the whole window, not just its colors.
 
@@ -61,7 +61,7 @@
 
 ## Get started
 
-Download the [latest release](https://github.com/ForYouzi/apollo-app/releases/latest) for your platform and open it. It installs apollo-core, which runs your terminals, when you say so. See [Install](wiki/Install.md) for first-launch steps and for bringing settings from an older version.
+Download the [latest release](https://github.com/apollo-dev-tools/apollo-app/releases/latest) for your platform and open it. It installs apollo-core, which runs your terminals, when you say so. See [Install](wiki/Install.md) for first-launch steps and for bringing settings from an older version.
 
 After a reboot or core crash, kept panes return in their last folders. Agents come back in the same conversation, most of them once you have installed their hook; [Usage](wiki/Usage.md#back-in-the-conversation) says how, and when they can't. Other programs that tell the terminal how to resume them ([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume)) start again too, and the other panes get a fresh shell.
 

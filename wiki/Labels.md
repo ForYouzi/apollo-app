@@ -65,7 +65,7 @@ read `pinned` from `agents()`.
 What a person calls the agent, exactly as typed: one line of any text, at most
 1024 bytes. The names are in the document `apollo.names` of the machine's core, where
 one name means one agent; the labels follow it. The page
-[Agents](https://github.com/ForYouzi/apollo-core/wiki/Agents) has its rules. A name that a program writes only
+[Agents](https://github.com/apollo-dev-tools/apollo-core/wiki/Agents) has its rules. A name that a program writes only
 as a label is taken over, with a number when another agent has it.
 
 `apollo.name-kind` is the kind of agent it was given to: its word on that page
@@ -81,14 +81,14 @@ In the desktop app, mods name with `agent.rename {terminal, name}` and read
 The hook of an agent writes `apollo.conversation`, `apollo.conversation-pid` and
 `apollo.conversation-folder`; the first client that sees the agent writes `apollo.resume`. They count
 only for the process that they name. The page
-[Agents](https://github.com/ForYouzi/apollo-core/wiki/Agents) describes them. Other programs don't write them.
+[Agents](https://github.com/apollo-dev-tools/apollo-core/wiki/Agents) describes them. Other programs don't write them.
 
 ## `apollo.pane-name`, `apollo.space-name`: where a terminal is
 
 What the pane that shows the terminal is called without its agent's name, such as
 `server` or `storefront #1`, and what its space is called. The core names the
 terminal by them in its log. Both clients write them, with the other labels of the
-shared [layout](https://github.com/ForYouzi/apollo-core/wiki/Layout): `apollo.pane`, `apollo.op`, `apollo.by`, `apollo.detached`
+shared [layout](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout): `apollo.pane`, `apollo.op`, `apollo.by`, `apollo.detached`
 and `where`.
 
 ## `apollo.space=<id or name>`, `apollo.tab=<id or name>`: a place for a program
@@ -110,7 +110,7 @@ label it was started to go on by itself, and stays that way.
 
 A person's own command that a window of the desktop app shows over its tabs. It is in no
 layout. The value says which window it is, as JSON: `{computer, pid, started_ms}`, the writer of the
-shared [layout](https://github.com/ForYouzi/apollo-core/wiki/Layout). When that window is
+shared [layout](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout). When that window is
 gone, the next one on that computer ends the command. When the command gets a pane, the label is removed.
 
 ## Terminals of Apollo TUI

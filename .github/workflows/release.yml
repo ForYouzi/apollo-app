@@ -59,7 +59,7 @@ jobs:
           NOTARIZED: ${{ secrets.APPLE_CERTIFICATE_P12 != '' && secrets.APPLE_API_KEY != '' }}
         run: |
           x=$(mktemp -d); ditto -x -k dist/apollo-app-*-macos-*.zip "$x"; a="$x/Apollo.app"
-          test "$(plutil -extract CFBundleIdentifier raw "$a/Contents/Info.plist")" = com.foryouzi.apollo
+          test "$(plutil -extract CFBundleIdentifier raw "$a/Contents/Info.plist")" = apollo.dev.tools.apollo
           test "$(plutil -extract CFBundleIconName raw "$a/Contents/Info.plist")" = Apollo
           cmp assets/icons/Assets.car "$a/Contents/Resources/Assets.car"
           test "$(lipo -archs "$a/Contents/MacOS/Apollo")" = "${{ matrix.arch }}"
@@ -119,6 +119,6 @@ jobs:
         run: |
           kind=--latest; [[ "$GITHUB_REF_NAME" == *-* ]] && kind=--prerelease
           if [[ $NOTARIZED == true ]]; then mac="macOS builds are signed with a Developer ID and notarized."
-          elif [[ $SIGNED == true ]]; then mac="macOS builds are signed with a Developer ID but not notarized; see https://github.com/ForYouzi/apollo-app/wiki/Install for first launch."
-          else mac="macOS builds are ad-hoc signed; see https://github.com/ForYouzi/apollo-app/wiki/Install for first launch."; fi
+          elif [[ $SIGNED == true ]]; then mac="macOS builds are signed with a Developer ID but not notarized; see https://github.com/apollo-dev-tools/apollo-app/wiki/Install for first launch."
+          else mac="macOS builds are ad-hoc signed; see https://github.com/apollo-dev-tools/apollo-app/wiki/Install for first launch."; fi
           gh release create "$GITHUB_REF_NAME" dist/apollo-app-*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag "$kind" --title "Apollo ${GITHUB_REF_NAME#v}" --generate-notes --notes "Apollo ${GITHUB_REF_NAME#v}. $mac There is no build for Intel Macs: Apollo 0.2.5 is the last one for them."

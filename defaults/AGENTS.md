@@ -1446,7 +1446,7 @@ command = ["sh", "-c", "echo $APOLLO_PANE_ID >> $APOLLO_PLUGIN_STATE_DIR/log"]
 ```
 
 - It is the format of plugins of Apollo TUI, and all of it is on the page
-  [Hooks](https://github.com/ForYouzi/apollo-core/wiki/Hooks): the events, the variables and when each runs. `startup` runs
+  [Hooks](https://github.com/apollo-dev-tools/apollo-core/wiki/Hooks): the events, the variables and when each runs. `startup` runs
   once when a session of the core begins, not with every window. A folder with nothing but this file is fine.
 - A command starts in the folder of the mod, without a shell. `APOLLO_PLUGIN_EVENT_JSON` has the event, and
   `APOLLO_WORKSPACE_ID`, `APOLLO_TAB_ID` and `APOLLO_PANE_ID` say where. `APOLLO_PLUGIN_CONFIG_DIR` is

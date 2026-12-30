@@ -35,12 +35,12 @@ Mod 还可以在已连接的机器上运行程序。
 该文件夹存放你的设置、按键、布局、mod、生成的智能体指南和 API 类型。
 它还存放 mod 数据、共享状态、窗口位置、本屏幕的焦点和缩放，以及上次运行的版本。
 Mod 可能在这里存放敏感数据。Apollo 不会加密该文件夹。
-[已安装指南的文件一览](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#the-files)说明了各个文件。
+[已安装指南的文件一览](https://github.com/apollo-dev-tools/apollo-app/blob/main/defaults/AGENTS.md#the-files)说明了各个文件。
 
 应用的[日志](Usage-zh-CN#日志)也在这里。它从不包含你输入的内容、程序的输出或服务器给出的信息。
 
 空间、标签页和拆分保存在每台机器的 core 文档中，不在应用目录里。
-终端及其输出属于 [apollo-core](https://github.com/ForYouzi/apollo-core)。
+终端及其输出属于 [apollo-core](https://github.com/apollo-dev-tools/apollo-core)。
 删除应用目录不会停止 core，也不会清除它的数据。
 
 应用在其目录中提供一个本地控制套接字，供智能体查看和操作窗口。
@@ -58,14 +58,14 @@ SSH 会在登录最后一次使用后保持 10 分钟。把密钥放进 SSH agen
 
 ## 更新与签名
 
-无论是发布版本还是源码构建，Apollo 都从不更新自己。请从 [Apollo 的发布页](https://github.com/ForYouzi/apollo-app/releases)下载新版本；每个版本都在 `SHA256SUMS` 中列出 SHA-256 校验和。
+无论是发布版本还是源码构建，Apollo 都从不更新自己。请从 [Apollo 的发布页](https://github.com/apollo-dev-tools/apollo-app/releases)下载新版本；每个版本都在 `SHA256SUMS` 中列出 SHA-256 校验和。
 与下载文件一起发布的校验和能发现文件损坏，但它不是独立的签名。
 
 发布版本会检查 GitHub 上有没有更新的 Apollo 版本。共用的 `updates` 模式 `"auto"` 和 `"notify"` 都会每小时检查一次，并且只通知你。`"off"` 仍可手动检查。`APOLLO_APP_NO_UPDATE=1` 会关闭应用内的检查和更新，包括 apollo-core 的更新。在 macOS 上，从 Finder 和 Dock 启动的应用不会继承 shell 的环境变量；请在 `settings.json` 中使用 `"updates": "off"` 关闭后台检查。
 
-apollo-core 单独更新。发布版本会读取[其最新发布](https://github.com/ForYouzi/apollo-core/releases/latest)的清单，检查有没有同一代的更新版本，由 Settings → Updates 使用 core 自己的更新程序（`apc update`）安装。由包管理器管理的 core 交给该包管理器更新。
+apollo-core 单独更新。发布版本会读取[其最新发布](https://github.com/apollo-dev-tools/apollo-core/releases/latest)的清单，检查有没有同一代的更新版本，由 Settings → Updates 使用 core 自己的更新程序（`apc update`）安装。由包管理器管理的 core 交给该包管理器更新。
 
-[发布说明](https://github.com/ForYouzi/apollo-app/releases)会写明 macOS 构建是临时（ad-hoc）签名、用 Developer ID 签名，还是另外经过公证。Windows 构建没有签名。
+[发布说明](https://github.com/apollo-dev-tools/apollo-app/releases)会写明 macOS 构建是临时（ad-hoc）签名、用 Developer ID 签名，还是另外经过公证。Windows 构建没有签名。
 不要假定下载的文件经过公证或证书签名。
 
 ## 使用数据

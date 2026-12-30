@@ -1,13 +1,13 @@
 # 安装
 
-从 [Apollo 的发布页](https://github.com/ForYouzi/apollo-app/releases/latest)下载 zip：
+从 [Apollo 的发布页](https://github.com/apollo-dev-tools/apollo-app/releases/latest)下载 zip：
 
 | Zip | 适用于 |
 |---|---|
 | `apollo-app-<version>-macos-aarch64.zip` | Apple 芯片的 macOS |
 | `apollo-app-<version>-windows-x86_64.zip` | x64 的 Windows |
 
-没有适用于 Intel Mac 的构建。[Apollo 0.2.5](https://github.com/ForYouzi/apollo-app/releases/tag/v0.2.5) 是最后一个能在 Intel Mac 上运行的版本。
+没有适用于 Intel Mac 的构建。[Apollo 0.2.5](https://github.com/apollo-dev-tools/apollo-app/releases/tag/v0.2.5) 是最后一个能在 Intel Mac 上运行的版本。
 
 每个版本还附有 `SHA256SUMS`，用来核对下载的文件。
 
@@ -44,7 +44,7 @@ xattr -dr com.apple.quarantine /Applications/Apollo.app
 
 ## apollo-core
 
-Apollo 只在 [apollo-core](https://github.com/ForYouzi/apollo-core) 中运行你的终端，不使用其他 core。它的命令是 `apollo-core`，简写为 `apc`。
+Apollo 只在 [apollo-core](https://github.com/apollo-dev-tools/apollo-core) 中运行你的终端，不使用其他 core。它的命令是 `apollo-core`，简写为 `apc`。
 
 - **还没有安装。** 点击 **Install it for me**。Apollo 会运行 apollo-core 自己的安装程序（来自 GitHub），并先显示这条命令。它安装到 `~/.local/bin`，在 Windows 上安装到 `%LOCALAPPDATA%\Programs\apollo-core`。使用 WSL 时，安装到你所用的发行版中。
 - **安装在别处。** 点击 **I have it somewhere…**，然后选择该文件。
@@ -83,7 +83,7 @@ apollo-app import ~/.config/herdr-app
 
 Apollo 从不自行下载或安装自己。在发布版本中，**Settings → Updates** 控制如何检查 GitHub 上的 Apollo 新版本和 apollo-core：
 
-- `"auto"`（默认）和 `"notify"` 都会每小时检查一次并通知你。点击 Download 会打开 [Apollo 的发布页](https://github.com/ForYouzi/apollo-app/releases)。
+- `"auto"`（默认）和 `"notify"` 都会每小时检查一次并通知你。点击 Download 会打开 [Apollo 的发布页](https://github.com/apollo-dev-tools/apollo-app/releases)。
 - `"off"` 只在你选择 **Check now** 时检查。在 `settings.json` 中设置 `"updates": "off"` 即可使用此模式。
 
 `APOLLO_APP_NO_UPDATE=1` 会关闭应用内的检查和更新。在 macOS 上，从 Finder 和 Dock 启动的应用不会继承 shell 的环境变量。

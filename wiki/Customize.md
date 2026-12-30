@@ -54,7 +54,7 @@ A broken edit keeps the last good version and reports the error.
 
 ## Keys
 
-Change any key in `keys.json`; see [the keys section](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#keys-keysjson) of the mod guide for the format, including JSON objects for named, typed command arguments.
+Change any key in `keys.json`; see [the keys section](https://github.com/apollo-dev-tools/apollo-app/blob/main/defaults/AGENTS.md#keys-keysjson) of the mod guide for the format, including JSON objects for named, typed command arguments.
 The [command reference](Commands) lists every command you can bind.
 
 ### Your own commands

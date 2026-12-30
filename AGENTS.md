@@ -1,7 +1,7 @@
 # Apollo
 
 Apollo is a native GPUI desktop app for terminals and coding agents. It runs
-its terminals in [apollo-core](https://github.com/ForYouzi/apollo-core). It
+its terminals in [apollo-core](https://github.com/apollo-dev-tools/apollo-core). It
 began as a fork (see `NOTICE`), and the two projects are separate now: a fix
 from there is ported by hand, never merged.
 
@@ -15,7 +15,7 @@ variables are `APOLLO_*`, mods import from `"apollo"`, and labels are
 `apollo.*`. The core is `apollo-core`, `apc` for short. Labels are shared with Apollo TUI, so
 their meaning and spelling change in both or not at all.
 `scripts/check-name` fails when an old name shows up anywhere but in the places
-it lists.
+it lists, or the GitHub account from before `apollo-dev-tools` anywhere.
 
 The brand (name, bundle id, icon, executable) lives in `src/brand.rs`;
 `scripts/brand-plist` renders the macOS Info.plist from

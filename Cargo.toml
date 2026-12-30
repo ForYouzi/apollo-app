@@ -20,9 +20,9 @@ ghostty-sys = { path = "crates/ghostty-sys" }
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["render-to-image"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 apollo-shell = { path = "crates/apollo-shell" }
-apollo-layout = { git = "https://github.com/ForYouzi/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21" }
-apollo-agents = { git = "https://github.com/ForYouzi/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21", default-features = false }
-apollo-hooks = { git = "https://github.com/ForYouzi/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21" }
+apollo-layout = { git = "https://github.com/apollo-dev-tools/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21" }
+apollo-agents = { git = "https://github.com/apollo-dev-tools/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21", default-features = false }
+apollo-hooks = { git = "https://github.com/apollo-dev-tools/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21" }
 gpui-base = { path = "vendor/gpui-kit/crates/base" }
 anyhow = "1"
 async-channel = "2"

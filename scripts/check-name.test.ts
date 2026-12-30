@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 // This file must pass the check too.
-const old = "her" + "dr", command = "h" + "c";
+const old = "her" + "dr", command = "h" + "c", owner = "ForYou" + "zi";
 
 // Runs the check on a repository with its real exceptions, and a line added to one file.
 // `broken` is a git command that fails.
@@ -46,6 +46,15 @@ test("anywhere else it is found, also in vendored code, lock files and beside wh
   expect((await check(`src/${old}.rs`)).code).toBe(1);
   expect((await check(`defaults/${command}.js`)).code).toBe(1);
 }, 60_000); // 26 repositories: more than the usual 5 seconds on a busy machine.
+
+test("the address the project had before is nowhere, also where the old name is allowed", async () => {
+  for (const file of ["src/a.rs", "NOTICE", "wiki/Install.md", "README.md"]) {
+    for (const line of [`https://github.com/${owner}/apollo-app`, `com.${owner.toLowerCase()}.apollo`]) {
+      const { code, out } = await check(file, line);
+      expect([file, code, out.includes(line)]).toEqual([file, 1, true]);
+    }
+  }
+}, 60_000);
 
 test("a check that can't look is no pass", async () => {
   for (const broken of ["grep", "ls-files"]) expect([broken, (await check(undefined, "", broken)).code]).toEqual([broken, 1]);

@@ -13,7 +13,7 @@ function Register-ApolloUninstall($Destination, $Version, $RegistryPath = $apoll
         }
         $key.SetValue('DisplayName', 'Apollo')
         $key.SetValue('DisplayVersion', $Version)
-        $key.SetValue('Publisher', 'ForYouzi')
+        $key.SetValue('Publisher', 'apollo-dev-tools')
         $key.SetValue('InstallLocation', $Destination)
         $key.SetValue('DisplayIcon', '"' + (Join-Path $Destination 'apollo-app.exe') + '",0')
         $key.SetValue('UninstallString', $uninstall)

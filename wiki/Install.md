@@ -1,13 +1,13 @@
 # Install
 
-Download a zip from [Apollo's releases](https://github.com/ForYouzi/apollo-app/releases/latest):
+Download a zip from [Apollo's releases](https://github.com/apollo-dev-tools/apollo-app/releases/latest):
 
 | Zip | For |
 |---|---|
 | `apollo-app-<version>-macos-aarch64.zip` | macOS on Apple silicon |
 | `apollo-app-<version>-windows-x86_64.zip` | Windows on x64 |
 
-There is no build for Intel Macs. [Apollo 0.2.5](https://github.com/ForYouzi/apollo-app/releases/tag/v0.2.5) is the last one that runs there.
+There is no build for Intel Macs. [Apollo 0.2.5](https://github.com/apollo-dev-tools/apollo-app/releases/tag/v0.2.5) is the last one that runs there.
 
 Each release also has `SHA256SUMS` to check the download.
 
@@ -44,7 +44,7 @@ Set `GPUI_SOFTWARE_RENDER` to `force` to draw that way on a GPU too, or `off` to
 
 ## apollo-core
 
-Apollo runs your terminals in [apollo-core](https://github.com/ForYouzi/apollo-core), and in no other core. Its command is `apollo-core`, or `apc` for short.
+Apollo runs your terminals in [apollo-core](https://github.com/apollo-dev-tools/apollo-core), and in no other core. Its command is `apollo-core`, or `apc` for short.
 
 - **It is missing.** Click **Install it for me**. Apollo runs apollo-core's own installer from GitHub, and shows that command first. It goes into `~/.local/bin`, or `%LOCALAPPDATA%\Programs\apollo-core` on Windows. With WSL, it goes into the distribution you use.
 - **It is somewhere else.** Click **I have it somewhere…** and pick the file.
@@ -83,7 +83,7 @@ apollo-app import ~/.config/herdr-app
 
 Apollo never downloads or installs itself. In release builds, **Settings → Updates** controls checks for new Apollo releases on GitHub and for apollo-core:
 
-- `"auto"` (default) and `"notify"` both check hourly and notify you. Download opens [Apollo's releases](https://github.com/ForYouzi/apollo-app/releases).
+- `"auto"` (default) and `"notify"` both check hourly and notify you. Download opens [Apollo's releases](https://github.com/apollo-dev-tools/apollo-app/releases).
 - `"off"` checks only when you choose **Check now**. Set `"updates": "off"` in `settings.json` to use this mode.
 
 `APOLLO_APP_NO_UPDATE=1` disables in-app checks and updates. On macOS, Finder and Dock launches don't inherit shell environment variables.
