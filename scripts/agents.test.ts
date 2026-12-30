@@ -274,6 +274,18 @@ test("one that another agent started moves with it, and lifts it when it needs y
   expect(texts.get("sec-1")).toContain("Idle");
 });
 
+for (const sort of ["priority", "grouped"]) test(`${sort}: agents in the background are a group at the end, with their number`, () => {
+  const back = [{ address: "t2", background: true, title: "Fix the flaky test" }, { address: "t7", background: true, name: "tests", starter: "t2", depth: 1 }, { address: "t4", background: true, tab_name: "Release" }];
+  const { order, texts, clicks, writes, sets } = childRender(sort, { children: back, statuses: { t2: "blocked" } });
+  expect(order!.slice(0, 3).sort()).toEqual(["t1", "t3", "t5"]);
+  expect(order!.slice(3)).toEqual(["t2", "t7", "t4"]); // One that it started stays below it.
+  expect(["t2", "t7", "t4"].map((a) => sets.get(`ag-${a}`))).toEqual([0, 16, 0]);
+  expect(texts.get("background")!.trim().split(/\s+/)).toEqual(["Background", "3"]);
+  expect([texts.get("ag-t2"), texts.get("ag-t4")].map((text) => text!.replace(/\s+/g, " "))).toEqual([expect.stringContaining("Project \u00b7 Fix the flaky test"), expect.stringContaining("Project \u00b7 Release")]);
+  clicks.get("ag-t2")!();
+  expect(writes).toEqual([["terminal.peek", { terminal: "t2" }]]);
+});
+
 for (const width of [268, 44]) test(`the focused agent's row is marked as selected ${width < 160 ? "in the rail" : "in the wide list"}`, () => {
   const program = { name: "Claude", key: "claude", agent: true };
   const list = ["t1", "t2"].map((address, i) => ({

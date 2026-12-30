@@ -65,6 +65,7 @@ function items(p, git) {
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
         ["Close", "tab.close", { id: tg.id }],
+        ...(agents().some((a) => a.tab === tg.id) ? [["Close, keep agents", "tab.close", { id: tg.id, keep_agents: true }]] : []),
       ];
     case "space":
       return [
@@ -90,7 +91,7 @@ function items(p, git) {
         ...(agent.status === "working" ? [["Interrupt", "agent.interrupt", { terminal }]] : []),
         ["Split right", "pane.split", { direction: "right", pane }],
         ["Split down", "pane.split", { direction: "down", pane }],
-        ...(parent ? [[`Send back to ${nameOf(parent)}`, "terminal.park", { terminal }]] : []),
+        parent ? [`Send back to ${nameOf(parent)}`, "terminal.park", { terminal }] : ["Keep in the background", "agent.background", { terminal }],
         ["Close", "pane.close", { pane }],
       ];
     }
@@ -133,7 +134,7 @@ function items(p, git) {
 }
 
 function menuIcon(command, args) {
-  const own = { "terminal.pin": args?.pinned === false ? "pin-off" : "pin", "agent.interrupt": "square", "terminal.keep": "plus", "terminal.kill": "x", "terminal.peek": "search",
+  const own = { "terminal.pin": args?.pinned === false ? "pin-off" : "pin", "agent.interrupt": "square", "agent.background": "minus", "terminal.keep": "plus", "terminal.kill": "x", "terminal.peek": "search",
     "machine.add": "plus", "machine.connect": "server", "machine.update": "archive", "machine.disconnect": "minus", "machine.remove": "x" }[command];
   const name = own ? own : command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
@@ -190,6 +191,7 @@ function formatShortcut(keys, mac) {
 function shortcut(name, args) {
   // The key of a rename asks for a name; this one takes it away.
   if (args?.name === "") return "";
+  if (args?.keep_agents) return ""; // The key of tab.close ends them.
   // `pane.split:right` binds pane.split with { direction: "right" }.
   const value = args && Object.values(args)[0];
   return formatShortcut(directKey(name, `${name}:${value}`), window()?.platform === "macos");
@@ -241,7 +243,7 @@ export default class Menu extends View {
       .children(
         list.map((it, i) =>
           v_flex()
-            .when(i > 0 && (it[1].endsWith(".close") || ["machine.remove", "terminal.kill"].includes(it[1]) || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+            .when(i > 0 && (it[1].endsWith(".close") && !it[2]?.keep_agents || ["machine.remove", "terminal.kill"].includes(it[1]) || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
             .id(`mi-${i}`)
             .h(31)

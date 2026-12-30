@@ -95,7 +95,7 @@ const PAGES = [["look", "look"], ["keyboard", "Option key"], ["agents", "agents"
 // Every action a person can do is in this list: scripts/actions.test.ts compares it with the commands,
 // the menus and the keys. These get their entries further down, when there is something they can act on.
 const BY_STATE = new Set([
-  "tab.move", "tab.unsettle", "space.move", "space.color", "agent.focus", "agent.sort", "terminal.pin", "terminal.right_click",
+  "tab.move", "tab.unsettle", "space.move", "space.color", "agent.focus", "agent.background", "agent.sort", "terminal.pin", "terminal.right_click",
   "terminal.peek", "terminal.keep", "terminal.kill", "terminal.park", "terminal.start_again", "worktree.new", "worktree.open", "worktree.remove", "layout.toggle", "layout.show", "layout.hide", "layout.resize", "layout.select",
   "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove", "app.theme",
 ]);
@@ -264,10 +264,25 @@ function hereEntries() {
   for (const a of everyone) if (a !== agent) add("Agent", `Go to agent: ${title(a)}`, "agent.focus", { terminal: a.address }, `switch ${a.space_name ?? ""} ${a.program?.name ?? ""} ${a.status ?? ""}`);
   const parent = own?.parent && live.find((k) => k.address === own.parent);
   if (parent) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  else if (agent?.pane) add("Agent", "Keep agent in the background", "agent.background", { terminal }, "detach hide run on without a tab");
+  if (tab && everyone.some((a) => a.tab === tab.id)) add("Tab", "Close tab, keep agents", "tab.close", { id: tab.id, keep_agents: true }, "background detach run on");
   const shown = new Set(panes().map((p) => p.terminal));
-  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = apart(helpers, helperName);
+  // Those in the background that no agent there started.
+  const loose = new Set(everyone.filter((a) => a.background && !a.starter).map((a) => a.address));
+  const helpers = live.filter(k => (k.parent || loose.has(k.address)) && k.state === "live" && !shown.has(k.address));
+  const named = apart(helpers, (k) => loose.has(k.address) && agentName(everyone.find((a) => a.address === k.address)) || helperName(k));
   for (const k of helpers) {
     const name = named(k);
+    if (loose.has(k.address)) {
+      const of = { terminal: k.address };
+      add("Agent", `Peek at agent in the background: ${name}`, "terminal.peek", of, "show go");
+      add("Agent", `Rename agent in the background: ${name}`, "agent.rename", of, "name title");
+      if (k.agent_name) add("Agent", `Use own title for agent in the background: ${name}`, "agent.rename", { terminal: k.address, name: "" }, "automatic name");
+      add("Agent", `Bring agent back from the background: ${name}`, "terminal.keep", of, "keep as a tab reattach");
+      add("Agent", `Interrupt agent in the background: ${name}`, "agent.interrupt", of, "stop");
+      add("Agent", `End agent in the background: ${name}`, "terminal.kill", of, "stop kill close");
+      continue;
+    }
     // An agent has the sign its card has; what else an agent started has none.
     const child = everyone.some((a) => a.address === k.address && a.starter), of = { terminal: k.address };
     add("Agent", `Peek at helper: ${name}`, "terminal.peek", of, "sub-agent", undefined, child);
@@ -319,8 +334,10 @@ function ownLines(command) {
 
 // What a person knows an agent by: its name, its pane's, else what it says it does.
 const helperName = (k) => k.agent_name || k.name || k.template || k.program?.name || k.address;
+// One in the background goes by what its pane and its tab were called, or by its title, as on its card.
+const backgroundName = (a) => a.agent_name || a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || (a.title !== a.address && a.title);
 function agentName(a) {
-  if (!a.pane) return helperName(terminals().find((k) => k.address === a.address) ?? a);
+  if (!a.pane) return a.background && !a.starter && backgroundName(a) || helperName(terminals().find((k) => k.address === a.address) ?? a);
   const says = (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}~/]+/u, "").trim();
   return a.agent_name || a.pane_name || (says && !/^[~/]|^[A-Za-z]:\\|@/.test(says) ? says : a.program?.name || a.address);
 }

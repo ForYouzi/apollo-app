@@ -80,7 +80,7 @@ export function playSound(sound: string): null;
  *   new and open without a branch or path, and remove without confirmed, open their dialog; ask() gives what the others found or made.
  * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?, env?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
- *   tab.close {id?}, tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
+ *   tab.close {id?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
  *   tab.next, tab.prev.
  * New spaces and tabs take focus by default. Boolean focus: false keeps the shown
  * space, selected tab and keyboard focus; background tabs are appended in creation order.
@@ -94,7 +94,7 @@ export function playSound(sound: string): null;
  * Terminals: terminal.open {argv?, folder?, place?: "tab" | "right" | "down", ratio?, focus?, env?}, terminal.kill {terminal},
  *   terminal.clear {terminal?} (screen and history), terminal.history {terminal?} (all of it, in the person's editor on that machine),
  *   shell.run {line, place?: "popup" | "tab" | "right" | "down" | "background", folder?, name?, width?, height?} (a shell line of the person's own),
- *   terminal.keep {terminal, place?} (a running one without a pane, e.g. a sub-agent, gets one),
+ *   terminal.keep {terminal, place?} (a running one without a pane, e.g. a sub-agent, gets one; one in the background goes back to its space),
  *   terminal.park {terminal} (its pane goes, it keeps running; the menu's "Send back"),
  *   terminal.peek {terminal} (peek over the tab, with keep-as-tab and close),
  *   terminal.show {terminal?, pane?} (shown in the pane for now, in place of its own), terminal.copy, terminal.paste,
@@ -108,7 +108,8 @@ export function playSound(sound: string): null;
  *   terminal.right_click {to: "program" | "menu", terminal?} (right-clicks to a program that takes the mouse; Shift: the menu).
  *   terminal.scroll {lines | pages | to: "top" | "bottom", terminal?} (Apollo's view of the history: negative goes up; pages may be fractional).
  * Machines: machine.add {target?}, machine.connect | disconnect | update {machine?}, machine.rename {machine?, name}, machine.remove {machine?}.
- * Agents: agent.rename {terminal?, name, kind?}, agent.interrupt {terminal?}, agent.next, agent.prev, agent.select {index} (1 = first), agent.focus {terminal} (sub-agents too), agent.alert (the newest that waits).
+ * Agents: agent.rename {terminal?, name, kind?}, agent.interrupt {terminal?}, agent.next, agent.prev, agent.select {index} (1 = first), agent.focus {terminal} (sub-agents too), agent.alert (the newest that waits),
+ *   agent.background {terminal?} (its pane goes, it runs on in the background).
  * Layout (the shown layout's nodes by id): layout.toggle|show|hide {id}, layout.resize {id, px | weight},
  *   layout.select {stack, child}, layout.set {layout} (personal trees; shipped layouts: click/look fields only), layout.switch {name?} (no name: the next one).
  *   layout.clone {name, as?} duplicates and switches; mod.clone {name, as?} duplicates a mod.
@@ -223,9 +224,13 @@ export interface Program {
 
 export interface AgentInfo {
   address: string;
-  /** "" for one another agent started that has no pane: `agent.focus` opens it. Its tab is "" too,
-   *  tab_index 0, and its space is its starter's. It is never "done": it reports to its starter. */
+  /** "" for one without a pane: `agent.focus` opens it. Its tab is "" too, and tab_index 0. One that
+   *  another agent started has the space of that one, and is never "done": it reports to its starter. */
   pane: string;
+  /** It runs without a pane and no agent started it, or it was started by such a one. `space` is the
+   *  one it came from ("" when that is gone; `space_name` is then its folder's name), and pane_name
+   *  and tab_name are what its pane and its tab were called. */
+  background: boolean;
   space: string;
   space_name: string;
   tab: string;
@@ -263,7 +268,8 @@ export interface AgentInfo {
  *  and terminals running a known agent (programs.json entries with `run`)
  *  that hasn't reported, as `idle` (the core resets a status whenever the terminal's
  *  own shell is in front, even for a moment). Agents that one of them started and that have no pane
- *  come right after it, on any machine, with `starter` and `depth`; other programs it started are only in `terminals()`. Live. */
+ *  come right after it, on any machine, with `starter` and `depth`; other programs it started are only in `terminals()`.
+ *  Those in the background are at the end. Live. */
 export function agents(): AgentInfo[];
 
 /** History scroll as Ghostty reports it, read fresh by panes().

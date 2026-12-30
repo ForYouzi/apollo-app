@@ -30,7 +30,7 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         ("shell.run", "width" | "height") => json!({ "type": "number", "exclusiveMinimum": 0 }),
         (_, "argv") => json!({ "type": "array", "items": { "type": "string" } }),
         ("worktree.remove", "force") => json!({ "anyOf": [yes(), { "type": "object", "description": "What may be lost, as `loses` of an earlier answer says it." }] }),
-        (_, "focus" | "confirmed" | "pinned" | "check") => json!({ "type": "boolean" }),
+        (_, "focus" | "confirmed" | "pinned" | "check" | "keep_agents") => json!({ "type": "boolean" }),
         (_, "index") => json!({ "type": "integer", "minimum": 1 }),
         (_, "lines") => json!({ "type": "integer" }),
         (_, "px" | "weight" | "pages") => json!({ "type": "number" }),
@@ -128,7 +128,7 @@ fn status() -> Value {
 fn world() -> Value {
     let tab = object(&[("id", text()), ("name", text()), ("active", yes()), ("settled", yes()), ("terminals", list(json!({ "$ref": "#/$defs/terminal" })))]);
     let space = object(&[("id", text()), ("name", text()), ("folder", text()), ("machine~", text()), ("active", yes()), ("tabs", list(tab))]);
-    object(&[("spaces", list(space)), ("recent", list(object(&[("name", text()), ("folder", text())])))])
+    object(&[("spaces", list(space)), ("background", list(json!({ "$ref": "#/$defs/terminal" }))), ("recent", list(object(&[("name", text()), ("folder", text())])))])
 }
 
 pub fn document() -> Value {

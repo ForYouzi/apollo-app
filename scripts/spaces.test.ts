@@ -693,6 +693,12 @@ test("the agents list says how tall it is, without what is folded", async () => 
   // It is in the group of the one that started it, and folded with it, whatever it says itself.
   list = [{ address: "t0", space: "a", pinned: true }, { address: "t1", space: "a", starter: "t0" }, { address: "t2", space: "a" }, { address: "t3", space: "a", starter: "t2", pinned: true }];
   expect(tall(false)).toBe(40 + 4 * 46 + 30);
+  // Those in the background have a heading, and those they started are with them.
+  list.push({ address: "t4", space: "a", background: true }, { address: "t5", space: "a", starter: "t4", background: true });
+  expect(tall(false)).toBe(40 + 6 * 46 + 60);
+  hidden = ["background"];
+  expect(tall(false)).toBe(40 + 4 * 46 + 60);
+  list.splice(-2);
   hidden = ["pinned"];
   expect(tall(false)).toBe(40 + 2 * 46 + 30);
 });

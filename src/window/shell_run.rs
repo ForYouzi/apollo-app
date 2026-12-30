@@ -135,10 +135,10 @@ impl AppWindow {
         let (core, display) = (self.core.clone(), crate::terminal::initial_display(window));
         let job = cx.background_executor().spawn(async move {
             let on = machine.as_deref();
-            // Nobody brings back what was only over the tab.
+            // Nobody brings back what was only over the tab, and no other window lists it: its label says so.
             let more = json!({ "env": line.env, "keep": false });
             run_following_folder(folder, follow, on, |cwd| {
-                let run = |argv, cwd| core.run_with(argv, cwd, json!({ "apollo.by": "app" }), on, Some(grid), display.clone(), more.clone());
+                let run = |argv, cwd| core.run_with(argv, cwd, json!({ "apollo.by": "app", "apollo.popup": "1" }), on, Some(grid), display.clone(), more.clone());
                 match run(argv(&line.text, on, false), cwd.clone()) {
                     Err(e) if on.is_some() && crate::apc::error_data(&e, "cause") == Some("no_program") => run(powershell("powershell.exe".into(), &line.text), cwd),
                     result => result,

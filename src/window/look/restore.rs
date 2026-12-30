@@ -8,12 +8,12 @@ use std::process::Command;
 const CONVERSATION: &str = "11111111-2222-3333-4444-555555555555";
 const ZSH: &str = "/bin/zsh";
 /// Ends with an error on a hangup, as zsh does. Any other shell dies of it, and the core knows then.
-const SHELL: [&str; 3] = ["/bin/sh", "-c", "trap 'exit 1' HUP; while :; do sleep 0.1; done"];
+pub(super) const SHELL: [&str; 3] = ["/bin/sh", "-c", "trap 'exit 1' HUP; while :; do sleep 0.1; done"];
 
-struct Before { look: Look, core: Arc<Core>, shown: Value }
+pub(super) struct Before { pub(super) look: Look, pub(super) core: Arc<Core>, pub(super) shown: Value }
 
 /// What a person sees: spaces, tabs, splits with their sizes, names, folders, pages and agents.
-fn shown(look: &mut Look) -> Value {
+pub(super) fn shown(look: &mut Look) -> Value {
     look.edit(|this, _, _| {
         let layout = json!(this.documents[""].shared.layout().workspaces);
         let home = super::super::home();
@@ -31,7 +31,7 @@ fn shown(look: &mut Look) -> Value {
     })
 }
 
-fn set_up() -> Option<Before> {
+pub(super) fn set_up() -> Option<Before> {
     std::env::var_os("APOLLO_ON_CORE")?;
     let home = mods::home();
     let bin = claude_stand_in(&home);
@@ -86,7 +86,7 @@ fn set_up() -> Option<Before> {
 }
 
 /// What a window that is opened now shows, in a process of its own.
-fn next_window() -> Value {
+pub(super) fn next_window() -> Value {
     let file = mods::home().join("next-window.json");
     let _ = std::fs::remove_file(&file);
     let ran = Command::new(std::env::current_exe().unwrap()).args(["--exact", "window::look::restore::the_next_window", "--nocapture", "--test-threads=1"]).env("APOLLO_NEXT_WINDOW", &file).output().unwrap();
@@ -110,7 +110,7 @@ fn the_next_window() {
 }
 
 /// The same, but for the agents that ended with their programs.
-fn same(now: &Value, before: &Value, children: bool, when: &str) {
+pub(super) fn same(now: &Value, before: &Value, children: bool, when: &str) {
     let mut before = before.clone();
     if !children { before["agents"].as_array_mut().unwrap().retain(|a| a[1] != "Second Look"); }
     for part in ["layout", "panes", "front", "pages", "agents"] {
@@ -123,7 +123,7 @@ fn started() -> Vec<String> {
     std::fs::read_to_string(mods::home().join("started")).unwrap().lines().map(|l| l.split_once(' ').unwrap().1.to_owned()).collect()
 }
 
-fn in_its_conversation() {
+pub(super) fn in_its_conversation() {
     let end = Instant::now() + Duration::from_secs(30);
     while started().len() < 2 && Instant::now() < end { std::thread::sleep(Duration::from_millis(100)); }
     assert_eq!(started(), ["".to_owned(), format!("--resume {CONVERSATION}")]);
@@ -139,7 +139,7 @@ fn gone(pid: u64) {
     }
 }
 
-fn restarted(look: &mut Look) {
+pub(super) fn restarted(look: &mut Look) {
     until(look, "the window is connected again", |look| look.edit(|this, _, _| this.core.call_timeout("terminal.list", json!({}), Duration::from_secs(1)).is_ok()));
     for _ in 0..3 { look.wait(); }
 }

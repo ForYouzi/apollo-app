@@ -11,7 +11,7 @@ type Act = { name: string; args: Record<string, any> };
 const commands: Command[] = [...(await read("src/commands.rs")).split("pub fn find")[0].matchAll(/^    cmd\("([\w.]+)", &\[(.*?)\],\s*(?:concat!\()?"((?:[^"\\]|\\.)*)/gms)]
   .map(([, name, args, about]) => ({ name, about, args: [...args.matchAll(/(req|opt)\("(\w+)"\)/g)].map(([, kind, name]) => ({ name, required: kind === "req" })) }));
 
-// What is shown now: an agent with a name that t3 started and that started t2, in a named tab of the middle one of three spaces.
+// What is shown now: an agent with a name that t3 started and that started t2, in a named tab of the middle one of three spaces; and t5 in the background.
 const world = {
   dark: true, platform: "linux", sort: "priority",
   spaces: [
@@ -23,8 +23,9 @@ const world = {
   agents: [
     { address: "t1", pane: "p1", tab: "b1", space: "b", agent_name: "Fix login", status: "working", pinned: false },
     { address: "t3", pane: "p3", tab: "b2", space: "b", title: "✳ Review", status: "idle" }, { address: "t2", pane: "", tab: "", space: "b", status: "idle" },
+    { address: "t5", pane: "", tab: "", space: "b", background: true, agent_name: "Night run", status: "working" },
   ],
-  terminals: [{ address: "t1", state: "live", parent: "t3", labels: {} }, { address: "t3", state: "live" }, { address: "t2", parent: "t1", state: "live", agent_name: "Second look" }],
+  terminals: [{ address: "t1", state: "live", parent: "t3", labels: {} }, { address: "t3", state: "live" }, { address: "t2", parent: "t1", state: "live", agent_name: "Second look" }, { address: "t5", state: "live", agent_name: "Night run" }],
   machines: [{ name: null, connected: true }, { name: "devbox", connected: true }, { name: "lab", off: true }],
   known: [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true }, { key: "codex", name: "Codex", run: ["codex"], installed: false }],
   layout: { children: [{ id: "sidebar", size: { px: 268 }, fold: 56, min: 120, max: 480 }, { id: "center", type: "stack", active: "main", children: [{ id: "main", content: { tab: {} } }, { id: "changes", content: { mod: "changes" } }] },
@@ -76,9 +77,10 @@ function action(text: string): Act {
 const panel = world.layout.children[2] as any;
 const noPlace = (all: Command[]) => {
   // Some have a place only now and then: a panel that is there can be hidden, and a terminal whose folder is gone waits for a start.
+  // An agent that no other one started goes to the background, not back to that one.
   const terminal = world.terminals[0] as any;
-  const everything = [true, false].flatMap((usual) => { panel.hidden = usual; terminal.waiting = !usual; return list(); });
-  panel.hidden = true; delete terminal.waiting;
+  const everything = [true, false].flatMap((usual) => { panel.hidden = usual; terminal.waiting = !usual; terminal.parent = usual ? "t3" : null; return list(); });
+  panel.hidden = true; delete terminal.waiting; terminal.parent = "t3";
   const names = new Set(everything.flatMap((e) => [e.name, ...(e.steps ?? []).map(([name]: any) => name)]));
   return all.map((c) => c.name).filter((name) => !names.has(name) && !(name in LEFT_OUT));
 };
@@ -111,6 +113,7 @@ const menus: Record<string, () => void> = {
   "a space": () => { fromMenu("space", { id: here().space.id }, "linked"); fromSidebar("space"); },
   "an agent": () => fromMenu("agent", { terminal: "t1" }),
   "a helper": () => fromMenu("helper", { terminal: "t2" }),
+  "one in the background": () => fromMenu("agent", { terminal: "t5" }),
   "a machine": () => { for (const machine of [null, "devbox", "lab"]) fromMenu("machine", { machine }); fromSidebar("machines"); },
   "nothing": () => fromMenu("global", {}),
   "the + button": () => {
@@ -129,6 +132,9 @@ const fromSidebar = (menu: string) => {
 test("what the menus do is in the palette", () => {
   const all = (where: string) => { for (const [of, open] of Object.entries(menus)) { asked = []; open(); expect(asked.length).toBeGreaterThan(1); expect([where, of, missing(asked)]).toEqual([where, of, []]); } };
   all("here");
+  (world.terminals[0] as any).parent = null;
+  all("with an agent that no other one started");
+  (world.terminals[0] as any).parent = "t3";
   const [space] = world.spaces.splice(1, 1, { id: "devbox/b", name: "there", machine: "devbox", active: true, tabs: [{ id: "devbox/b1", active: true, name: "1" }] });
   all("on another machine");
   world.spaces.splice(1, 1, space);

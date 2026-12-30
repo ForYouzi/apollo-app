@@ -76,6 +76,9 @@ pane 70% of the room. `--env '{"PORT":"3000"}'` starts the program with variable
 In `keys.json`, `agent.select:3` selects the third agent in that order.
 Agents that other agents started are in it too, right after the one that started them; one without a pane opens over the tab.
 
+`tab.close --id c2 --keep_agents true` closes a tab, and its agents run on in the background; `agent.background --terminal t7`
+does that for one. `ls` has them in `background`. `terminal.keep --terminal t7` brings one back, and `terminal.kill` ends it.
+
 `agent.rename --terminal t7 --name "Fix login"` names an agent; an empty name takes it away.
 apollo-core keeps it for that kind of agent, so it is there after a restart and in every window.
 `ls` and `status` (in `terminals`) print it as `agent_name` for each terminal, `null` without one; `status` also has the
@@ -209,8 +212,8 @@ an update. Terminals keep running. Leave the restart to the person.
 A terminal started with apc opts into the window with `apollo.space=<id>`.
 `apollo.tab=<id>` chooses its tab; without it, Apollo creates a tab in that space.
 Both labels go once it has its pane. Apollo TUI shares spaces, tabs and panes.
-Workers without a label or a pane stay hidden. Do not add labels just to run a
-background worker. Use app commands when the user wants to see a new tab or
+Workers without a label or a pane stay hidden, but an agent that no agent started is listed under
+**Background**. Do not add labels just to run a background worker. Use app commands when the user wants to see a new tab or
 split, apc for orchestration that need not change the screen.
 
 Closing a pane, tab or space ends the terminals in it. Core ends their dependent
