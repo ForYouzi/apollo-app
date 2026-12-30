@@ -368,8 +368,8 @@ fn agent(pane: &Pane, listed: &(u32, Vec<String>), system: &dyn System) -> Optio
 }
 
 /// Tells the core how to bring back the Claude in front in each pane; with `on` false
-/// (`restore_agents`), that none comes back there, nor in the terminals it was told about: an
-/// earlier run of the app may have told it. Off the UI thread. `generation` counts the cores the app was connected to.
+/// (`restore_agents`), that none comes back, once for each terminal: an earlier run of the app may
+/// have told it. Off the UI thread. `generation` counts the cores the app was connected to.
 pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn System, told: &mut Told) {
     if told.generation != generation {
         told.generation = generation;
@@ -387,6 +387,16 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
             told.words.remove(&pane.address);
             continue;
         }
+        if !on {
+            // The core has a command only while its Claude runs, in front or put aside.
+            if told.words.get(&pane.address).is_none_or(|word| word.old) && let Some(here) = system.processes(&pane.address) {
+                match here.iter().find(|p| claude(&p.argv).is_some()) {
+                    Some(p) => backs.push((pane.address.clone(), (p.pid, p.started_ms), None)),
+                    None => drop(told.words.insert(pane.address.clone(), Word { who: (0, 0), back: None, old: false })),
+                }
+            }
+            continue;
+        }
         // One behind another program may change without the core listing it.
         if !told.agents.get(&pane.address).is_some_and(|a| a.listed == *listed && claude(&listed.1).is_some()) {
             // What isn't certain waits for the next pass: a guess could bring the wrong one back.
@@ -400,10 +410,6 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
         }
         let agent = &told.agents[&pane.address];
         let who = (agent.process.pid, agent.process.started_ms);
-        if !on {
-            backs.push((pane.address.clone(), who, None));
-            continue;
-        }
         // Its files can't be read just now: it still has what it had.
         let back = back(agent, home).unwrap_or_else(|| told.words.get(&pane.address).filter(|w| w.who == who).and_then(|w| w.back.clone()));
         backs.push((pane.address.clone(), who, back));
@@ -1013,6 +1019,18 @@ mod tests {
         let mut told = Told::default();
         for _ in 0..3 { system.pass(&home, false, 20, &mut told); }
         assert_eq!((system.back(), system.told(), system.asked.get()), (None, 2, 2));
+        // The same with it put aside, for the shell or an editor. A terminal without one is asked about once.
+        for front in [10, 30] {
+            let mut system = running(&["claude"]).with(process(30, 10, &["vim"])).with(process(40, 1, &["-zsh"]));
+            system.second = vec![40];
+            system.pass(&home, true, 20, &mut Told::default());
+            let mut told = Told::default();
+            for _ in 0..3 { system.tend(&home, false, &[system.pane("t1", front), system.pane("t2", 40)], &mut told); }
+            assert_eq!((system.back(), system.told(), system.asked.get()), (None, 2, 3), "{front} in front");
+            // Turned on again.
+            system.pass(&home, true, 20, &mut told);
+            assert_eq!(system.back(), resume(ID));
+        }
         system.said.borrow_mut().clear();
         system.pass(&home, true, 20, &mut told);
         std::fs::remove_file(home.join(".claude/sessions/20.json")).unwrap();
@@ -1176,6 +1194,12 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
             told.words.values().next().filter(|w| w.back.is_some() == on).map(drop)
         });
         says(true);
+        // It is put aside by then.
+        core.call("terminal.keys", json!({"terminal": off, "keys": ["ctrl+z"]})).unwrap();
+        until("the shell in front", || {
+            let record = core.call("terminal.get", json!({"terminal": off})).unwrap();
+            pane(&record, &HashMap::new())?.front.filter(|(_, argv)| claude(argv).is_none()).map(drop)
+        });
         says(false);
         let mut told = Told::default();
         let mut pass = || {

@@ -61,9 +61,9 @@ pub fn use_core(bin: PathBuf) {
     *BIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bin);
 }
 
-/// There is no core here: a mod's `apc()` fails, and runs no other program of that name.
+/// There is no core here: a mod's `apc()` fails. A name would run whatever has it on PATH, also one that was refused.
 pub fn use_none() {
-    *BIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some("apollo-core".into());
+    *BIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(PathBuf::new());
 }
 
 /// PATH where `apc` finds `bin`, or None if it already does. The folder goes
@@ -438,7 +438,7 @@ pub(crate) mod tests {
     #[test]
     fn a_check_runs_the_core_and_no_other_program_called_apc() {
         let root = std::env::temp_dir().join(format!("apollo-core-check-{}", std::process::id()));
-        let path = std::env::join_paths([fixtures().join("other"), "/usr/bin".into(), "/bin".into()]).unwrap();
+        let path = std::env::join_paths([fixtures().join("other"), fixtures().join("old"), "/usr/bin".into(), "/bin".into()]).unwrap();
         if std::env::var_os("APOLLO_TEST_ALONE").is_none() { std::fs::create_dir_all(&root).unwrap(); }
         if !alone("core_bin::tests::a_check_runs_the_core_and_no_other_program_called_apc", &[("PATH", &path), ("HOME", root.as_os_str()), ("APOLLO_APP_HOME", root.as_os_str())]) {
             std::fs::remove_dir_all(root).unwrap();
@@ -446,7 +446,7 @@ pub(crate) mod tests {
         }
         let apc = || crate::mods::run_blocking("apc", &["ls".into()], None, Duration::from_secs(20));
         // SAFETY: this process runs this test only.
-        unsafe { std::env::set_var("APOLLO_CORE_DIRS", fixtures().join("other")) };
+        unsafe { std::env::set_var("APOLLO_CORE_DIRS", std::env::join_paths([fixtures().join("other"), fixtures().join("old")]).unwrap()) };
         crate::prepare_check().unwrap();
         assert!(apc().is_err(), "no core: nothing answers");
         std::fs::write(crate::settings::path(), serde_json::json!({ "core": fixtures().join("apollo-core") }).to_string()).unwrap();
