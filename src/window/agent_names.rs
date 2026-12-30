@@ -108,9 +108,9 @@ impl AppWindow {
         let kind = self.agent_kind(&terminal);
         if let Some(asked) = Self::arg(args, "kind") {
             if kind.as_ref().is_some_and(|kind| kind != asked) { return error("another agent runs there now"); }
-            // None runs: the name that is left can be of one that came after the one that was asked about.
-            let left = self.live[&terminal].pointer("/labels/apollo.name-kind").and_then(Value::as_str).filter(|kind| !kind.is_empty());
-            if name.is_empty() && kind.is_none() && left.is_some_and(|kind| kind != asked) { return error("the name there is another agent's now"); }
+            // Whoever runs: the name that is kept there can be of one that came in between.
+            let kept = self.live[&terminal].pointer("/labels/apollo.name-kind").and_then(Value::as_str).filter(|kind| !kind.is_empty());
+            if name.is_empty() && kept.is_some_and(|kind| kind != asked) { return error("the name there is another agent's now"); }
         }
         // Taking a name away works at any time, also while it isn't shown.
         let kind = if name.is_empty() { String::new() } else {
@@ -179,9 +179,10 @@ impl AppWindow {
     /// Closes the view of another terminal in a pane or an agent block, and ends nothing: what is
     /// there without it is back. False: there is none in this pane (default: the focused one).
     pub(super) fn close_shown_view(&mut self, pane: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if pane.is_none() && self.shows_agent() && let Some(child) = self.shown_child() {
-            let starter = self.live.get(&child).and_then(|r| r["parent"].as_str());
-            self.agent = starter.filter(|a| self.model.status(a).is_some()).map(str::to_owned);
+        // What is shown counts, not whether an agent runs there now: one stopped with Ctrl+Z is still in front.
+        let here = |a: &str| self.live.contains_key(a) && (self.model.pane_of(a).is_some() || self.model.status(a).is_some());
+        if pane.is_none() && self.shows_agent() && let Some(child) = self.shown_agent().filter(|a| self.model.pane_of(a).is_none()) {
+            self.agent = self.live.get(&child).and_then(|r| r["parent"].as_str()).filter(|a| here(a)).map(str::to_owned);
         } else if !pane.map(str::to_owned).or_else(|| self.model.focused_pane()).is_some_and(|p| self.swapped.remove(&p).is_some()) {
             return false;
         }
@@ -192,7 +193,7 @@ impl AppWindow {
 
     /// What the pane and the space of a new terminal are called, for the first thing the core logs
     /// about it. `write_where` goes on from there.
-    pub(super) fn launch_names(&self, launch: &TerminalLaunch) -> (String, String) {
+    pub(super) fn launch_names(&self, launch: &TerminalLaunch) -> (u32, String, String) {
         let home = home();
         let space = self.model.space(&launch.space);
         let name = match &launch.target {
@@ -200,9 +201,11 @@ impl AppWindow {
             LaunchTarget::Space { name, .. } => name.clone(),
             _ => space.map(|s| self.model.space_name(s, &home)).unwrap_or_default(),
         };
-        let taken: HashSet<_> = space.iter().flat_map(|s| &s.tabs).flat_map(|t| t.root.panes()).filter_map(|p| p.number).collect();
+        // Also the numbers of those that are on their way.
+        let coming = self.pending_launches.values().filter(|(space, _)| *space == launch.space).map(|(_, number)| *number);
+        let taken: HashSet<_> = space.iter().flat_map(|s| &s.tabs).flat_map(|t| t.root.panes()).filter_map(|p| p.number).chain(coming).collect();
         let number = (1..).find(|n| !taken.contains(n)).unwrap_or_default();
-        (format!("{name} #{number}"), name)
+        (number, format!("{name} #{number}"), name)
     }
 
     /// Every terminal with the name of its agent, null without one, for `apollo-app status`.

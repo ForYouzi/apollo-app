@@ -270,7 +270,7 @@ pub fn agent_kind(app: Option<&str>, argv: &[String]) -> Option<String> {
 /// that decides how a row looks, too.
 const RUNNERS: &[&str] = &[
     "ash", "mksh", "rbash", "busybox", "nodejs", "tsx", "ts-node", "npm", "pythonw", "pypy", "ipython", "py", "pipx", "poetry", "perl", "raku", "php",
-    "lua", "luajit", "tclsh", "wish", "expect", "awk", "gawk", "osascript", "julia", "R", "Rscript", "java", "dotnet", "escript", "elixir", "groovy", "scala", "runghc",
+    "lua", "luajit", "tclsh", "wish", "expect", "awk", "gawk", "osascript", "julia", "R", "Rscript", "java", "dotnet", "erl", "escript", "iex", "elixir", "ghci", "runghc", "ocaml", "groovy", "scala", "kotlin",
     "nohup", "doas", "setsid", "stdbuf", "caffeinate", "xargs",
 ];
 
@@ -283,10 +283,14 @@ fn only_runs(t: &Table, name: &str) -> bool {
 
 fn agent_kind_in(t: &Table, app: Option<&str>, argv: &[String]) -> Option<String> {
     let known = |entry: Option<(&str, &Entry)>| entry.map(|(key, _)| key.to_owned()).filter(|key| !matches!(key.as_str(), "agent" | "program" | "shell"));
-    let agent = |name: &&str| !name.is_empty() && !only_runs(t, name);
-    if let Some(app) = app.filter(agent) { return Some(known(find(t, app)).unwrap_or_else(|| app.to_owned())); }
-    let name = argv.first().map(|a| base(a)).filter(agent)?;
-    Some(known(find_program(t, name)).unwrap_or_else(|| name.to_owned()))
+    let kind = |name: &str, entry| {
+        if name.is_empty() || only_runs(t, name) { return None; }
+        // `irb` is known as `ruby`, which is no agent either.
+        let key = known(entry).unwrap_or_else(|| name.to_owned());
+        (!only_runs(t, &key)).then_some(key)
+    };
+    let program = || argv.first().map(|a| base(a)).and_then(|name| kind(name, find_program(t, name)));
+    app.and_then(|app| kind(app, find(t, app))).or_else(program)
 }
 
 fn runs_agent_in(t: &Table, argv: &[String]) -> bool {
@@ -689,7 +693,9 @@ mod tests {
             assert_eq!(kind(None, unclear), None, "{unclear:?}");
         }
         // Whatever runs scripts, in any version: two scripts are not one agent.
-        for unclear in ["perl", "perl5.34", "/usr/bin/python3.12", "python3.13t", "Python3.exe", "node18", "zsh-5.9", "ruby3.3", "lua5.4", "php8.4", "tsx", "ts-node", "java", "osascript", "nohup"] {
+        for unclear in ["perl", "perl5.34", "/usr/bin/python3.12", "python3.13t", "Python3.exe", "node18", "zsh-5.9", "ruby3.3", "lua5.4", "php8.4", "tsx", "ts-node", "java", "osascript", "nohup",
+            // Known by the name of what they are a part of.
+            "jshell", "irb", "iex", "mix", "rails", "pip3", "erl", "ghci"] {
             assert_eq!((kind(None, &[unclear, "watch.x"]), kind(Some(base(unclear)), &[])), (None, None), "{unclear}");
         }
         // A number in an agent's own name is part of it.

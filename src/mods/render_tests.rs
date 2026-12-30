@@ -798,9 +798,11 @@ fn a_named_pane_keeps_its_name_over_the_agent_title(cx: &mut TestAppContext) {
     const LIVE: &str = "Claude Code: session title";
     // `name`: the pane's name, or none; `tab`: the tab's name and whether someone gave it.
     let values = |name: Option<&str>, tab: (&str, bool)| {
+        // As the app calls one after its program (`tab.automatic`).
         let mut v = fixture(true, props(), updates("current", "current"));
         v.get_mut("spaces").unwrap()[0]["tabs"][0]["name"] = json!(tab.0);
         v.get_mut("spaces").unwrap()[0]["tabs"][0]["named"] = json!(tab.1);
+        v.get_mut("spaces").unwrap()[0]["tabs"][0]["automatic"] = json!(tab.0 == "Pi");
         for item in v.get_mut("panes").unwrap().as_array_mut().unwrap() {
             item["title"] = json!(LIVE);
             item["name"] = Value::Null;
@@ -844,6 +846,10 @@ fn a_named_pane_keeps_its_name_over_the_agent_title(cx: &mut TestAppContext) {
         // A tab named after its program (an automatic name) follows the pane's name.
         let program = render(entry, values(Some("Kept name"), ("Pi", true)));
         assert!(program.contains("Kept name"), "{entry}: {program}");
+        // Unless it was a person who called it that.
+        let mut own = values(None, ("Pi", true));
+        own.get_mut("spaces").unwrap()[0]["tabs"][0]["automatic"] = json!(false);
+        assert!(!render(entry, own).contains("session title"), "{entry}");
     }
     // Two agents in one tab: each row reads its own pane's name (agents()[i].pane_name).
     let mut many = values(None, ("1", false));

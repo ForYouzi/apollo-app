@@ -32,13 +32,13 @@ function label(tab, lead) {
   if (tab.agent_name) return tab.agent_name; // The agent in its focused pane; null when the person named the tab.
   const base = tab.named ? tab.name : prog ?? "Terminal";
   // A pane's name (pane.rename) stands for it until the person names the tab.
-  if (lead?.name && (tab.name === prog || !tab.named)) return lead.name;
+  if (lead?.name && (!tab.named || (tab.automatic && tab.name === prog))) return lead.name;
   if (!lead?.program?.agent) return base;
   const live = clean(lead.title);
   // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (tab.name === prog || !tab.named) && telling ? live : base;
+  return (!tab.named || (tab.automatic && tab.name === prog)) && telling ? live : base;
 }
 
 export default class Tabs extends View {

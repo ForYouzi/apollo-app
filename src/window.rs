@@ -611,7 +611,8 @@ pub struct AppWindow {
     agents_told: Option<crate::resume::Told>,
     agents_told_at: Option<Instant>,
     /// Launch labels keep a terminal list event from placing a pane before its run reply.
-    pending_launches: HashSet<String>,
+    /// By pane: the space it goes to, and its number there.
+    pending_launches: HashMap<String, (String, u32)>,
     launch_view: LaunchView,
     navigation_revision: u64,
     checking_closed: bool,
@@ -749,7 +750,7 @@ impl AppWindow {
             core_generation: 0,
             agents_told: Some(Default::default()),
             agents_told_at: None,
-            pending_launches: HashSet::new(),
+            pending_launches: HashMap::new(),
             launch_view: LaunchView::default(),
             navigation_revision: 0,
             checking_closed: false,
@@ -1786,6 +1787,8 @@ impl AppWindow {
     fn focus_agent(&mut self, addr: &str) {
         if let Some(p) = self.model.pane_of(addr) {
             self.model.focus_pane(&p);
+            // It, not the child its pane shows for now.
+            self.swapped.remove(&p);
         }
         self.focused_pane = None;
         self.agent = Some(addr.to_owned());
@@ -3195,7 +3198,7 @@ impl AppWindow {
 
     fn launch_pending(&self, record: &Value) -> bool {
         record.pointer("/labels/apollo.launch").and_then(Value::as_str)
-            .is_some_and(|id| self.pending_launches.contains(id))
+            .is_some_and(|id| self.pending_launches.contains_key(id))
     }
 
     fn start_launch(&mut self, launch: TerminalLaunch, name: &str, reply: Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) {
@@ -3208,8 +3211,8 @@ impl AppWindow {
         let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
-        self.pending_launches.insert(launch.pane.clone());
-        let (pane_name, space_name) = self.launch_names(&launch);
+        let (number, pane_name, space_name) = self.launch_names(&launch);
+        self.pending_launches.insert(launch.pane.clone(), (launch.space.clone(), number));
         let job = cx.background_executor().spawn(async move {
             let on = launch.machine.as_deref();
             let argv = launch.argv.as_deref().unwrap_or_default();
@@ -10198,7 +10201,7 @@ export default class extends View {
             this.model.add_space("s2", "two", "", crate::model::Tab::new("b", "", "pb", "tb"));
             this.run_as("space.select", json!({"id":"s1"}), false, window, cx);
             let result = launch(this, "pane.split", json!({"direction":"right","argv":["split"]}), window, cx);
-            let pending = this.pending_launches.iter().next().unwrap();
+            let pending = this.pending_launches.keys().next().unwrap();
             this.live.insert("t-split".into(), json!({
                 "state":"live", "labels":{"apollo.space":"s1","apollo.tab":"a","apollo.launch":pending}
             }));
@@ -10627,6 +10630,10 @@ export default class extends View {
                 assert_eq!(requests.try_iter().count(), 1);
             }
         }
+        // Claude is back, and Codex's name is kept there: that one isn't Claude's to give up.
+        list(cx, json!([claude("t1", named("Port", "codex")), shell]));
+        refused(run(cx, json!({"terminal":"t1","kind":"claude","name":""})), "another agent");
+        assert_eq!(requests.try_iter().count(), 0);
         list(cx, json!([ended, shell]));
         assert_eq!(run(cx, json!({"terminal":"t1","kind":"claude","name":""})), json!({"ok":true}), "its own, also when it has ended");
         requests.try_iter().count();
