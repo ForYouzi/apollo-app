@@ -26,6 +26,8 @@ mod shared;
 mod ssh;
 #[cfg(unix)]
 mod worktrees;
+#[cfg(windows)]
+mod wsl;
 
 use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext};
@@ -391,7 +393,6 @@ fn stand_in(kind: &str) -> [String; 2] {
 }
 
 /// Until it is so, on a real core and a clock of its own.
-#[cfg(unix)]
 fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
     let end = Instant::now() + Duration::from_secs(60);
     while !so(look) {
