@@ -6,8 +6,9 @@ use gpui_base::input::{Enter, IndentInline, InputEvent, Textarea, TextareaState}
 /// What is written to an agent. It stays while the peek is closed.
 pub(super) struct PeekField {
     input: Entity<TextareaState>,
-    /// On their way, one after the other: core waits until the program can take the next one.
-    sending: VecDeque<String>,
+    /// On their way, one after the other: core waits until the program can take the next one. Each with
+    /// the process that was in front when it was written.
+    sending: VecDeque<(String, Option<u64>)>,
     _typed: Subscription,
 }
 
@@ -79,17 +80,24 @@ impl AppWindow {
     /// Enter in the field. A question is answered with keys, so an agent that asks one gets nothing.
     pub(super) fn send_from_peek(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.status(agent) == Some("blocked") { return; }
+        let front = self.live.get(agent).and_then(|r| r["foreground"]["pid"].as_u64());
         let Some(field) = self.peek_fields.get_mut(agent) else { return };
         let text = field.input.read(cx).value().trim_end().to_owned();
         if text.is_empty() { return; }
         field.input.update(cx, |input, cx| input.set_value("", window, cx));
-        field.sending.push_back(text);
+        field.sending.push_back((text, front));
         if field.sending.len() > 1 { return; }
         let agent = agent.to_owned();
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok(Some((core, text))) = this.update(cx, |this, _| Some((this.core.clone(), this.peek_fields.get(&agent)?.sending.front()?.clone()))) {
+            while let Ok(Some((core, (text, front)))) = this.update(cx, |this, _| Some((this.core.clone(), this.peek_fields.get(&agent)?.sending.front()?.clone()))) {
                 let to = agent.clone();
-                let sent = cx.background_executor().spawn(async move { core.call("terminal.send", json!({ "terminal": to, "text": text })) }).await;
+                let sent = cx.background_executor().spawn(async move {
+                    // While it waited for the one before it, that agent may have ended and another program begun.
+                    if front.is_some() && core.call("terminal.get", json!({ "terminal": to }))?["foreground"]["pid"].as_u64() != front {
+                        return Err(crate::apc::RpcError(json!({ "message": format!("another program runs in {to} now"), "data": { "kind": "refused" } })).into());
+                    }
+                    core.call("terminal.send", json!({ "terminal": to, "text": text }))
+                }).await;
                 let _ = this.update_in(cx, |this, window, cx| match sent {
                     Ok(_) => { if let Some(field) = this.peek_fields.get_mut(&agent) { field.sending.pop_front(); } }
                     Err(error) => this.not_sent(&agent, &error, window, cx),
@@ -103,7 +111,7 @@ impl AppWindow {
         logs::error!("cannot send what was written to {}: {}", logs::terminal(agent), logs::why(error.as_ref()));
         let Some(field) = self.peek_fields.get_mut(agent) else { return };
         let since = field.input.read(cx).value().to_string();
-        let text = field.sending.drain(..).chain(Some(since).filter(|text| !text.is_empty())).collect::<Vec<_>>().join("\n");
+        let text = field.sending.drain(..).map(|(text, _)| text).chain(Some(since).filter(|text| !text.is_empty())).collect::<Vec<_>>().join("\n");
         field.input.update(cx, |input, cx| input.set_value(text, window, cx));
         // It began to ask something meanwhile: the peek says that.
         if crate::apc::error_kind(error) != Some("blocked") {

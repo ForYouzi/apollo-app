@@ -45,13 +45,16 @@ fn a_home_comes_along_once_and_only_what_the_person_made() {
     let root = fresh("once");
     let (old, new) = (root.join("old"), root.join("new"));
     write(&old.join("settings.json"), r#"{ "zoom": 1.2, "core": "/opt/old/core", "theme": "mine" }"#);
-    write(&old.join("keys.json"), r#"{ "global": { "f9": "space.next" } }"#);
-    write(&old.join("shared.json"), r#"{ "agents.sort": "space", "[]": 1, "machines.names": {"a":"A"}, "space.colors": {"sp1":"ansi1"}, "[\"sidebar.width\",\"main\"]": 300, "frame.welcomed": "finished" }"#);
+    write(&old.join("keys.json"), r#"{ "global": { "f9": "project.select:2", "f8": {"command": "context.new"}, "f7": "mod.open:start", "f6": "project.build", "f5": "pane.zoom" } }"#);
+    write(&old.join("shared.json"), r#"{ "agents.sort": "space", "[]": 1, "machines.names": {"a":"A"}, "space.colors": {"sp1":"ansi1"}, "[\"sidebar.width\",\"main\"]": 300, "[\"sidebar.folded\",\"main\"]": true, "frame.welcomed": "finished" }"#);
     write(&old.join("view.json"), "{}");
     write(&old.join("themes/mine.json"), "{}");
     let layout = r#"{"id":"root","type":"row","children":[]}"#;
     write(&old.join("layouts/mine.json"), layout);
     write(&old.join("layouts/main.json"), layout);
+    // Folded there, on a Mac, and one that is open.
+    write(&old.join("layouts/.state/mine.json"), r#"{"nodes":{"sidebar":{"size":{"px":76.0}},"panel":{"hidden":true}}}"#);
+    write(&old.join("layouts/.state/main.json"), r#"{"nodes":{"sidebar":{"size":{"px":240}}}}"#);
     // As shipped, edited since, and the person's own.
     for (name, text) in [("help", "// shipped"), ("menu", "// edited"), ("own", "// own")] { write(&old.join("mods").join(name).join("main.js"), text); }
     write(&old.join("installed.json"), &json!({ "help": { "main.js": fingerprint(b"// shipped") }, "menu": { "main.js": fingerprint(b"// was") } }).to_string());
@@ -61,6 +64,9 @@ fn a_home_comes_along_once_and_only_what_the_person_made() {
     assert!(out.status.success(), "{said}{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(read(&new.join("settings.json")), json!({ "zoom": 1.2, "theme": "mine" }));
     assert_eq!(read(&new.join("shared.json")), json!({ "agents.sort": "space", "[\"sidebar.width\",\"main\"]": 300, "frame.welcomed": "finished" }));
+    assert_eq!(read(&new.join("keys.json")), json!({ "global": { "f9": "space.select:2", "f8": {"command": "tab.new"}, "f7": "tab.new", "f6": "project.build", "f5": "pane.zoom" } }));
+    assert_eq!(read(&new.join("layouts/.state/mine.json")), json!({ "nodes": { "sidebar": { "size": { "px": 56 } }, "panel": { "hidden": true } } }));
+    assert_eq!(read(&new.join("layouts/.state/main-edited.json"))["nodes"]["sidebar"]["size"]["px"], 240);
     assert_eq!(entries(&new.join("mods")), ["menu-edited", "own"]);
     for there in ["keys.json", "themes/mine.json", "layouts/mine.json", "layouts/main-edited.json"] { assert!(new.join(there).is_file(), "{there}"); }
     assert!(!new.join("view.json").exists() && !new.join("layouts/main.json").exists());

@@ -131,14 +131,15 @@ fn fill(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
         layouts(from, home, &installed, None, report)?;
     }
     for name in ["keys.json", "programs.json", "AGENTS.local.md"] {
-        if let Some(bytes) = report.read(&from.join(name))? {
+        if let Some(mut bytes) = report.read(&from.join(name))? {
+            if name == "keys.json" && let Ok(text) = std::str::from_utf8(&bytes) { bytes = current(text).into_bytes(); }
             write(&home.join(name), &bytes)?;
             report.copied(name);
         }
     }
     if let Some(shared) = report.read_object(&from.join("shared.json"))? {
         // Each layout keeps its sidebar under a key of its own: ["sidebar.width","main"].
-        let per_layout = |key: &str| serde_json::from_str::<Vec<String>>(key).is_ok_and(|k| k.first().is_some_and(|k| k.starts_with("sidebar.")));
+        let per_layout = |key: &str| serde_json::from_str::<Vec<String>>(key).is_ok_and(|k| k.first().is_some_and(|k| k == "sidebar.width"));
         let kept: Map<String, Value> = shared.into_iter().filter(|(key, _)| SHARED.contains(&key.as_str()) || per_layout(key)).collect();
         if !kept.is_empty() { write(&home.join("shared.json"), pretty(kept).as_bytes())?; }
     }
@@ -291,9 +292,20 @@ fn layouts(from: &Path, home: &Path, installed: &Installed, mut options: Option<
             report.copied(format!("layouts/{to}.json"));
             to
         };
-        if let Some(bytes) = report.read(&clicks)? { write(&dir.join(".state").join(format!("{to}.json")), &bytes)?; }
+        if let Some(bytes) = report.read(&clicks)? { write(&dir.join(".state").join(format!("{to}.json")), &folded(bytes))?; }
     }
     Ok(())
+}
+
+/// The clicks in a layout. The other app folds its sidebar to 44 pixels, 76 on a Mac; this one to 56,
+/// and what is wider is open.
+fn folded(clicks: Vec<u8>) -> Vec<u8> {
+    let Ok(mut state) = serde_json::from_slice::<Value>(&clicks) else { return clicks };
+    match state.pointer_mut("/nodes/sidebar/size/px") {
+        Some(px) if [Some(44.0), Some(76.0)].contains(&px.as_f64()) => *px = 56.into(),
+        _ => return clicks,
+    }
+    state.to_string().into_bytes()
 }
 
 fn themes(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
@@ -328,6 +340,18 @@ fn own_mods(from: &Path, home: &Path, installed: &Installed, report: &mut Report
         report.unsure.extend(unsure);
     }
     Ok(())
+}
+
+/// The other app still knows the commands by what they were called in its 0.1.0, in keys and in mods:
+/// projects became spaces, contexts tabs, the start popup the new tab.
+fn current(text: &str) -> String {
+    let word = regex::Regex::new(r#"(["'`])(project\.|context\.|mod\.open:start)(\w*)(["'`:])"#).unwrap();
+    word.replace_all(text, |c: &regex::Captures| {
+        let new = match &c[2] { "project." => "space.", "context." => "tab.", _ => "tab.new" };
+        let new = format!("{new}{}", &c[3]);
+        // Only a command that was renamed: a mod named `project` keeps its own.
+        if crate::commands::find(&new).is_some() { format!("{}{new}{}", &c[1], &c[4]) } else { c[0].to_owned() }
+    }).into_owned()
 }
 
 const COMMENT: &str = r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*";
@@ -382,7 +406,7 @@ fn convert(source: &str) -> (String, Vec<(usize, String)>) {
         text = re(&format!(r#"(\bexec\(\s*)(["'`]){old}["'`]"#)).replace_all(&text, format!("$1${{2}}{new}${{2}}")).into_owned();
     }
     text = re(r#"(["'`])herdr\.(space|tab|seen|pinned|launch|right-click)\b"#).replace_all(&text, "${1}apollo.$2").into_owned();
-    text = text.replace("frame/welcome/herdr.png", "frame/welcome/apollo.png");
+    text = current(&text.replace("frame/welcome/herdr.png", "frame/welcome/apollo.png"));
 
     // Also a member `hc`, and one taken out of an object: this may be the module by a way not seen above.
     let left = re(r#"(?i)herdr|["'`]hc["' `]|\bHC_[A-Z]|\.\s*hc\b|\{(?:[^{}]*,)?\s*hc\s*[,:=}]"#);
@@ -437,6 +461,7 @@ mod tests {
             (r#"exec("hc", ["ls"]); exec('herdr-core', []); exec("git", ["hc"]);"#, r#"exec("apc", ["ls"]); exec('apollo-core', []); exec("git", ["hc"]);"#),
             (r#"t.labels?.["herdr.space"]; hc(["label", a, `herdr.pinned=1`]);"#, r#"t.labels?.["apollo.space"]; hc(["label", a, `apollo.pinned=1`]);"#),
             (r#"image("frame/welcome/herdr.png")"#, r#"image("frame/welcome/apollo.png")"#),
+            (r#"run("project.select", { index: 2 }); run('context.new'); run(`mod.open:start`); run("project.mine");"#, r#"run("space.select", { index: 2 }); run('tab.new'); run(`tab.new`); run("project.mine");"#),
         ] {
             assert_eq!(convert(old).0, new);
         }

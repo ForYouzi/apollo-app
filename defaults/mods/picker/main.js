@@ -88,6 +88,8 @@ function matches(words, visible, groups) {
   return { hint: [...hints].join(" · "), agent };
 }
 
+const keyOf = (r) => r.id ?? `${r.kind} ${r.machine ?? r.w?.id ?? ""}`;
+
 export default class Picker extends View {
   init(_props, cx) {
     this.filter = "";
@@ -96,9 +98,13 @@ export default class Picker extends View {
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value().trim();
       this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => ["ctx", "agent"].includes(r.kind))) : 0;
+      this.on = null;
       cx.notify();
     });
-    this.input.on("submit", (_e, cx) => this.go(this.rows().filter(r => r.kind !== "head")[this.at], cx));
+    this.input.on("submit", (_e, cx) => {
+      const rows = this.rows().filter(r => r.kind !== "head");
+      if (this.follow(rows)) this.go(rows[this.at], cx);
+    });
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
     this.at = null;
@@ -242,6 +248,19 @@ export default class Picker extends View {
     return out;
   }
 
+  // The list can change while it is open: the chosen entry stays chosen, and `at` is only the row it is
+  // in now. False once it is gone: then nothing is chosen, until the person moves.
+  follow(list) {
+    if (this.on && this.on.at === this.at) {
+      const i = list.findIndex(it => keyOf(it) === this.on.key);
+      this.at = this.on.at = i < 0 ? Math.max(0, Math.min(this.at, list.length - 1)) : i;
+      return i >= 0;
+    }
+    this.at = Math.max(0, Math.min(this.at, list.length - 1));
+    this.on = list[this.at] && { at: this.at, key: keyOf(list[this.at]) };
+    return Boolean(this.on);
+  }
+
   go(r, cx) {
     if (!r) return;
     if (r.kind === "earlier") {
@@ -276,8 +295,7 @@ export default class Picker extends View {
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are.
     if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.w.active && r.ctx.active));
-    this.at = Math.min(this.at, pickable.length - 1);
-    const sel = pickable[this.at];
+    const sel = this.follow(pickable) ? pickable[this.at] : undefined;
     // One continuous strip: each row (and the group title before it) at a fixed
     // y. Scrolling moves the strip only as far as it takes to keep the selected
     // row in view, so the arrows can't run the selection off the list.
@@ -385,8 +403,10 @@ export default class Picker extends View {
       .on_key_down((e, cx) => {
         const k = e.key;
         if (k === "escape") return this.close();
-        if (k === "down") this.at = (this.at + 1) % pickable.length;
-        else if (k === "up") this.at = (this.at + pickable.length - 1) % pickable.length;
+        if (k === "down" || k === "up") {
+          this.at = (this.at + (k === "down" ? 1 : pickable.length - 1)) % pickable.length;
+          this.on = null;
+        }
         else if (k === "d" && e.modifiers.control && !this.move) {
           // Not from an agent's row: it would end the others in that tab, too.
           if (sel?.kind === "ctx" && (sel.own || !sel.agent)) {

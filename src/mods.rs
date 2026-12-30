@@ -617,27 +617,22 @@ pub fn set_shared(key: String, value: Value) {
     }
 }
 
-/// What the shipped sidebar keeps for each layout, as `["sidebar.folded","main"]`.
-/// Only these: another mod may use such a key for something else.
-const LAYOUT_SHARED: [&str; 2] = ["sidebar.folded", "sidebar.width"];
-
-fn layout_shared_key(what: &str, layout: &str) -> String {
-    json!([what, layout]).to_string()
+/// What the shipped sidebar keeps for each layout, as `["sidebar.width","main"]`.
+/// Only this: another mod may use such a key for something else.
+fn layout_shared_key(layout: &str) -> String {
+    json!(["sidebar.width", layout]).to_string()
 }
 
 /// `layout` starts over: what mods kept for it goes too.
 pub fn reset_layout_shared(layout: &str) {
-    for key in LAYOUT_SHARED.map(|what| layout_shared_key(what, layout)) {
-        if shared(&key).is_some_and(|v| !v.is_null()) { set_shared(key, Value::Null); }
-    }
+    let key = layout_shared_key(layout);
+    if shared(&key).is_some_and(|v| !v.is_null()) { set_shared(key, Value::Null); }
 }
 
 /// A copied layout looks as the original does, whatever had its name before.
 pub fn copy_layout_shared(from: &str, to: &str) {
     reset_layout_shared(to);
-    for what in LAYOUT_SHARED {
-        if let Some(value) = shared(&layout_shared_key(what, from)).filter(|v| !v.is_null()) { set_shared(layout_shared_key(what, to), value); }
-    }
+    if let Some(value) = shared(&layout_shared_key(from)).filter(|v| !v.is_null()) { set_shared(layout_shared_key(to), value); }
 }
 
 fn shared_key(key: &str) -> String {

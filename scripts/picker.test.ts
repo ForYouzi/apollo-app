@@ -453,6 +453,27 @@ test("picker goes to the agent a pane is of, also while it shows a child for now
   }
 });
 
+test("Ctrl+D closes the tab that was chosen, wherever its row is by now, and nothing once that is gone", () => {
+  const view = picker(0);
+  const space = (id: string, status: string) => ({ id, name: id, status, tabs: [{ id: `${id}1`, name: "1" }] });
+  testSpaces = [space("a", "working"), space("b", "working"), space("c", "working")];
+  const press = (key: string) => view.render().calls.on_key_down[0]({ key, modifiers: { control: key === "d" } }, cx);
+  const closes = () => { commands.length = 0; press("d"); return [...commands]; };
+  press("down");
+  view.render();
+  // Another space needs the person, and goes to the top.
+  testSpaces = [space("a", "working"), space("b", "working"), space("c", "blocked")];
+  expect(closes()).toEqual([["tab.close", { id: "b1" }]]);
+  testSpaces.splice(1, 1);
+  expect(closes()).toEqual([]);
+  commands.length = 0;
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([]);
+  press("up");
+  view.render();
+  expect(closes()).toEqual([["tab.close", { id: "a1" }]]);
+});
+
 test("picker looks at each name once per key press, however many agents there are", () => {
   const view = picker(0);
   const count = 400;

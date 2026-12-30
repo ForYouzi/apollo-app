@@ -28,15 +28,6 @@ export const showSidebar = () => { run("layout.show", SIDEBAR); run("layout.hide
 export const snapped = width => width > FOLDED_WIDTH && width < NARROWEST ? NARROWEST : null;
 export const resizeSidebar = resize;
 
-// Earlier versions folded to 44 or 76 pixels, or kept the width and only remembered the fold.
-export function adoptOldFold(sidebar) {
-  const old = JSON.stringify(["sidebar.folded", shared("layout")]);
-  if (shared(old) === true) {
-    setShared(old, null);
-    if (!isFolded()) fold();
-  } else if ([44, 76].includes(sidebar?.size?.px)) resize(FOLDED_WIDTH);
-}
-
 export function findNode(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {

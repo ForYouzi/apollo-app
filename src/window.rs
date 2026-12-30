@@ -1223,11 +1223,9 @@ impl AppWindow {
 
     /// Changes settings.json from inside the app (the zoom keys). If the file
     /// is broken mid-edit, the change applies for now without touching it.
-    fn write_person(&mut self, change: impl FnOnce(&mut settings::Person), window: &mut Window, cx: &mut Context<Self>) {
-        let broken = settings::load_person().is_err();
-        change(&mut self.person);
-        if !broken {
-            let result = settings::write_person(&self.person);
+    fn write_person(&mut self, change: impl Fn(&mut settings::Person), window: &mut Window, cx: &mut Context<Self>) {
+        if settings::load_person().is_ok() {
+            let result = settings::change_person(&change);
             logs::written(&settings::path(), &result);
             if result.is_ok() {
                 self.watched.settings = None;
@@ -1235,6 +1233,7 @@ impl AppWindow {
                 return;
             }
         }
+        change(&mut self.person);
         self.apply_look(window, cx);
     }
 
@@ -2668,6 +2667,7 @@ impl AppWindow {
             d.iter().map(|(m, s)| (m.clone(), s.connected, s.available, s.blocked, s.error.clone(), s.layout())).collect::<Vec<_>>()
         };
         let (listing, was) = (results.is_empty(), shown(&self.documents));
+        let front = self.shown_view(None);
         // A core that is gone says nothing of its machines any more.
         let told = if self.core.gone() { mods::publish_machine_records(Value::Null) }
             else { machines.as_ref().is_some_and(|m| mods::publish_machine_records(m["machines"].clone())) };
@@ -2802,6 +2802,7 @@ impl AppWindow {
             cx.notify();
         }
         if told { self.refresh_snapshot_mods(cx); }
+        if changed { self.note_left(front, cx); }
         changed
     }
 
@@ -3337,12 +3338,14 @@ impl AppWindow {
             let address = t.address.clone();
             if closed && self.chrome.find(block).and_then(Node::terminal) == Some(address.as_str()) {
                 self.slot_closed(block, address, why != "killed");
-                return self.sync(window, cx);
+                self.sync(window, cx);
+                return self.note_left(was, cx);
             }
             if closed && self.model.address_of(block).as_ref() == Some(&address) {
                 let code = self.terms.get(block).and_then(|t| t.view.read(cx).exit_code);
                 self.pane_closed(block, why != "killed", code);
-                return self.sync(window, cx);
+                self.sync(window, cx);
+                return self.note_left(was, cx);
             }
         }
         // Otherwise the next listing checks closure; core owns lost terminals.
@@ -3744,6 +3747,7 @@ impl AppWindow {
     fn checked_closed(&mut self, generation: u64, checked: Vec<(String, String, anyhow::Result<Value>)>, window: &mut Window, cx: &mut Context<Self>) {
         self.checking_closed = false;
         if generation != self.core_generation { return; }
+        let was = self.shown_view(None);
         let mut changed = false;
         for (pane, addr, result) in checked {
             if self.chrome.find(&pane).and_then(Node::terminal) == Some(addr.as_str()) {
@@ -3767,7 +3771,10 @@ impl AppWindow {
                 }
             }
         }
-        if changed { self.sync(window, cx); }
+        if changed {
+            self.sync(window, cx);
+            self.note_left(was, cx);
+        }
     }
 
     fn just_born(&self, addr: &str) -> bool {
@@ -3979,7 +3986,7 @@ impl AppWindow {
 
     fn run_key(&mut self, name: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
         // Close the dialog holding the keyboard, not the terminal behind it.
-        if closes_shown(&crate::keys::current(name), &args) && self.shown_overlays().any(|o| o.kind.modal_keys())
+        if closes_shown(name, &args) && self.shown_overlays().any(|o| o.kind.modal_keys())
         {
             self.run("overlay.close", json!({}), window, cx);
         } else {
@@ -4035,9 +4042,6 @@ impl AppWindow {
     fn run_command(&mut self, name: &str, mut args: Value, person: bool, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
         #[cfg(test)]
         self.seed_layouts();
-        // A mod someone edited under 0.1.0 still says project.* / context.*.
-        let current = crate::keys::current(name);
-        let name = current.as_str();
         // `name:value`, as in keys.json.
         if let Some((n, v)) = name.split_once(':')
             && let Some(c) = crate::commands::find(n)
@@ -4071,6 +4075,10 @@ impl AppWindow {
             Some(Ok(Some(address))) => args["terminal"] = address.into(),
             Some(Err(error)) => return json!({ "error": error }),
             _ => {}
+        }
+        // A container of panes has an id too, and a tab's is that of its outermost one.
+        if let Some(id) = Self::arg(&args, "pane").filter(|id| self.model.tab_of(id).and_then(|t| t.root.find(id)).is_some_and(|n| !n.is_pane())) {
+            return json!({ "error": format!("no pane {id:?}") });
         }
         // The pane a click on its header or menu names. A script that names one means that one.
         let named = Self::arg(&args, "pane").filter(|_| person && name == "pane.close").map(str::to_owned);
@@ -4364,7 +4372,8 @@ impl AppWindow {
             }
             "tab.close" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to close") };
-                let Some(p) = self.model.space_of(&id) else { return self.fail(format!("no tab {id:?}")) };
+                // By the tabs alone: `space_of` finds the space of a pane or container, too.
+                let Some(p) = self.model.spaces.iter().find(|p| p.tab(&id).is_some()) else { return self.fail(format!("no tab {id:?}")) };
                 if a["keep_agents"] == true {
                     let ends = p.tab(&id).map_or(0, |t| t.root.panes().len()) - self.agent_panes(&id).len();
                     if p.tabs.len() == 1 && ends > 0 && a.get("confirmed").and_then(Value::as_bool) != Some(true) {
@@ -8963,10 +8972,10 @@ export default class Probe extends View {
         seed(cx, "test", true, "6", true);
         std::fs::write(crate::settings::path(), r#"{"layouts":{"test":{"gap":"6","meter":true}}}"#).unwrap();
         // What a mod keeps for one layout goes along with a copy, and goes with a reset.
-        let kept = |layout: &str| crate::mods::shared(&json!(["sidebar.folded", layout]).to_string()).filter(|v| !v.is_null());
-        for layout in ["test", "main"] { crate::mods::set_shared(json!(["sidebar.folded", layout]).to_string(), json!(true)); }
+        let kept = |layout: &str| crate::mods::shared(&json!(["sidebar.width", layout]).to_string()).filter(|v| !v.is_null());
+        for layout in ["test", "main"] { crate::mods::set_shared(json!(["sidebar.width", layout]).to_string(), json!(300)); }
         view.update_in(cx, |this, window, cx| this.run("layout.clone", json!({"name":"test","as":"copy"}), window, cx));
-        assert_eq!((kept("test"), kept("copy")), (Some(json!(true)), Some(json!(true))));
+        assert_eq!((kept("test"), kept("copy")), (Some(json!(300)), Some(json!(300))));
         let (file, clicks) = persisted("copy");
         assert_eq!(file["children"], source["children"]);
         assert_eq!(clicks["nodes"]["meter"]["hidden"], false);
@@ -8983,7 +8992,7 @@ export default class Probe extends View {
         assert_eq!(crate::mods::shared(&theirs), Some(json!("a mod's own")));
         assert_eq!(std::fs::read_to_string(super::layout_path("main")).unwrap(), include_str!("../defaults/layouts/main.json"));
         assert!(!super::state_path("main").exists());
-        assert_eq!((kept("main"), kept("test")), (None, Some(json!(true))));
+        assert_eq!((kept("main"), kept("test")), (None, Some(json!(300))));
     }
 
     #[test]
@@ -9140,7 +9149,8 @@ export default class TestSettings extends Settings {
         assert!(settings_order(cx));
         assert!(!selection(cx));
         let path = crate::settings::path();
-        let text = r#"{"layouts":{"test":{"compact":true,"unused":"preserved"}}}"#;
+        // Saved a moment ago: the window hasn't read it yet.
+        let text = r#"{"font_size":15.0,"layouts":{"test":{"compact":true,"unused":"preserved"}}}"#;
         std::fs::write(&path, text).unwrap();
         cx.update(|window, cx| view.update(cx, |this, cx| {
             this.run("app.zoom_in", serde_json::json!({}), window, cx);
@@ -9154,6 +9164,8 @@ export default class TestSettings extends Settings {
         let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(saved["layouts"]["test"], serde_json::json!({"compact":true,"unused":"preserved"}));
         assert!((saved["zoom"].as_f64().unwrap() - 1.1).abs() < 1e-5);
+        assert_eq!(saved["font_size"], 15.0);
+        view.update(cx, |this, _| assert_eq!(this.person.font_size, Some(15.0)));
 
         let round_trip = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
