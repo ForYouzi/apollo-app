@@ -213,13 +213,8 @@ fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen
             return;
         }
     };
-    let argv_of = |pid: u32| -> Option<Vec<String>> { serde_json::from_value(listed(&answer).find(|p| number(&p["pid"]) == Some(pid))?["argv"].clone()).ok() };
-    // `cmd` with npm's `claude.cmd` starts the agent in a moment, and nothing else says when.
-    if os == Os::Windows && argv_of(owner.pid).is_some_and(|argv| argv.first().is_some_and(|name| is_shell(name))) {
-        (seen.running, seen.unsure) = (None, true);
-        return;
-    }
     seen.agent = Some((agent, owner));
+    let argv_of = |pid: u32| -> Option<Vec<String>> { serde_json::from_value(listed(&answer).find(|p| number(&p["pid"]) == Some(pid))?["argv"].clone()).ok() };
     // Its hook names the nearest process above it. npm's launcher and the program it starts are both
     // the agent: from then on the one that the hook knows counts.
     let told = pane.labels.get(PID_LABEL).and_then(|pid| pid.parse().ok()).filter(|pid| belongs(&answer, *pid, owner.pid));
