@@ -163,9 +163,15 @@ fn two_windows_writing_the_layout_at_once_agree_on_a_real_core() {
 #[::std::prelude::v1::test]
 fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
-    let run = |labels: Value, parent: Option<&str>| core.call("terminal.run", json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "keep": true, "labels": labels, "parent": parent })).unwrap()["address"].as_str().unwrap().to_owned();
+    let start = |more: Value| {
+        let mut params = json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "keep": true });
+        params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        core.call("terminal.run", params).unwrap()["address"].as_str().unwrap().to_owned()
+    };
+    let run = |labels: Value, parent: Option<&str>| start(json!({ "labels": labels, "parent": parent }));
     let ours = look.script("ours", "sleep 600");
-    let theirs = run(json!({ "tui.pane": "1", "apollo.space": "x" }), None);
+    let theirs = start(json!({ "labels": { "tui.pane": "1", "apollo.space": "x" }, "name": "reviewer" }));
+    let free = start(json!({ "parent": theirs, "outlive_parent": true }));
     let helper = run(json!({}), Some(&theirs));
     let hidden = run(json!({}), Some(&ours));
     look.wait();
@@ -179,10 +185,37 @@ fn a_terminal_of_apollo_tui_survives_the_window_on_a_real_core() {
     let left = live(&core);
     assert!(left.contains_key(&theirs) && left.contains_key(&helper), "{left:?}");
     assert!(!left.contains_key(&ours) && !left.contains_key(&hidden), "its own go, with their helpers");
+    // By its name it is the same one.
+    look.run("terminal.park", json!({ "terminal": "reviewer" }));
+    look.wait();
+    let left = live(&core);
+    assert_eq!((&left[&theirs]["labels"], &left[&helper]["labels"]), (&json!({ "tui.pane": "1", "apollo.space": "x" }), &json!({})));
+    // Apollo TUI closes that pane and has core forget it: what outlives it stays its own.
+    look.run("space.new", json!({ "name": "again", "argv": ["/bin/sleep", "600"] }));
+    look.wait();
+    look.run("terminal.keep", json!({ "terminal": free, "place": "right" }));
+    look.wait();
+    let pane = look.edit(|this, _, _| this.model.pane_of(&free)).unwrap();
+    for method in ["terminal.kill", "terminal.rm"] { core.call(method, json!({ "terminal": theirs })).unwrap(); }
+    look.wait();
+    look.run("pane.close", json!({ "pane": pane }));
+    look.wait();
     drop(look);
     let left = live(&core);
-    assert_eq!(left[&theirs]["labels"], json!({ "tui.pane": "1", "apollo.space": "x" }));
-    assert_eq!(left[&helper]["labels"], json!({}));
+    assert!(!left.contains_key(&theirs) && !left.contains_key(&helper));
+    assert_eq!(left[&free]["labels"], json!({}));
+}
+
+#[::std::prelude::v1::test]
+fn a_long_history_comes_whole_on_a_real_core() {
+    let Some((_look, core)) = start() else { return };
+    let run = json!({ "argv": ["/bin/sh", "-c", "seq 12000; echo end; sleep 600"], "size": { "cols": 30, "rows": 20 } });
+    let address = core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned();
+    until("all of it", || core.call("terminal.read", json!({ "terminal": address })).unwrap()["text"].as_str().unwrap().contains("end").then_some(()));
+    let mut viewer = Viewer::new(&core, &address, 30, 20);
+    let rows = until("the snapshot", || { viewer.read(&core); Some(viewer.vt.text_rows(0, 1)).filter(|rows| rows.total > 20) });
+    assert!(rows.total > 12_000, "{}", rows.total);
+    assert_eq!(rows.rows[0].cells.iter().map(|c| c.text.as_str()).collect::<String>().trim_end(), "1");
 }
 
 #[::std::prelude::v1::test]

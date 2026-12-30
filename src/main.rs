@@ -94,14 +94,14 @@ fn link_check_path(args: &[String]) -> Option<&std::path::Path> {
     (!path.starts_with('-') && paths.next().is_none()).then(|| std::path::Path::new(path))
 }
 
-fn prepare_wsl_check() -> Result<(), String> {
-    if !cfg!(windows) || !settings::path().try_exists().map_err(|e| e.to_string())? { return Ok(()); }
-    let Ok(choices) = settings::load_connection_choices() else { return Ok(()) };
+/// A check runs real mod operations: with the window's core, never another program called `apc`.
+fn prepare_check() -> Result<(), String> {
+    let choices = settings::load_connection_choices().unwrap_or_default();
     wsl::init(choices.wsl);
-    if let Some(distro) = wsl::active() {
-        // A check runs real mod operations. Never fall back to an unvalidated `apc`.
-        let bin = core_bin::find(choices.core.as_deref())?.ok_or_else(|| format!("No guest apollo-core found in WSL ({distro}); install it in Setup before checking mods."))?;
-        core_bin::use_core(bin);
+    match (core_bin::find(choices.core.as_deref())?, wsl::active()) {
+        (Some(bin), _) => core_bin::use_core(bin),
+        (None, Some(distro)) => return Err(format!("No guest apollo-core found in WSL ({distro}); install it in Setup before checking mods.")),
+        (None, None) => core_bin::use_none(),
     }
     Ok(())
 }
@@ -116,7 +116,7 @@ fn main() {
     }
     // `apollo-app check <mod>` / `apollo-app types <mod>`: gpui-shell's own checker, with Apollo's module installed.
     if matches!(args.get(1).map(String::as_str), Some("check" | "types")) {
-        if args[1] == "check" && let Err(error) = prepare_wsl_check() {
+        if args[1] == "check" && let Err(error) = prepare_check() {
             eprintln!("apollo-app check: {error}");
             std::process::exit(1);
         }
