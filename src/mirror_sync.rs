@@ -91,8 +91,9 @@ impl Slot {
         self.available && self.known && self.shared.version == version
     }
 
-    /// The programs that are not to be started again now.
-    pub fn resting(&self) -> HashSet<String> {
+    /// The programs that are not to be started again now. What was wrong with one that `runs` is over.
+    pub fn resting(&mut self, runs: impl Fn(&str) -> bool) -> HashSet<String> {
+        self.tried.retain(|terminal, _| !runs(terminal));
         self.tried.iter().filter(|(_, tried)| tried.again.is_none_or(|at| Instant::now() < at)).map(|(terminal, _)| terminal.clone()).collect()
     }
 
@@ -374,7 +375,8 @@ fn start_again(core: &Core, address: &str) -> Result<(), Failed> {
     let Err(e) = core.call("terminal.recover", json!({"terminal":address})) else { return Ok(()) };
     if apc::error_kind(&e) == Some("refused") { return Ok(()); }
     crate::logs::error!("cannot start {} again: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
-    let never = apc::error_kind(&e) == Some("invalid_params") || matches!(apc::error_data(&e, "cause"), Some("no_program" | "no_folder" | "denied"));
+    // A folder can come back. Where core itself waits for that, it is no longer one of `waiting`.
+    let never = apc::error_kind(&e) == Some("invalid_params") || matches!(apc::error_data(&e, "cause"), Some("no_program" | "denied"));
     Err(if never { Failed::ForGood } else { Failed::ForNow })
 }
 
@@ -550,7 +552,7 @@ mod tests {
                 "terminal.recover" => { count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); if answer.is_null() { Ok(json!({})) } else { Err(json!({ "message": "no", "data": answer })) } }
                 _ => Ok(json!({})),
             }));
-            let resting = slot.resting();
+            let resting = slot.resting(|_| false);
             assert_eq!(fits(&layout(), &core, "", &Clock::default(), &live, &resting), resting.contains("t1"));
             let failed = repair(&core, "", &Clock::default(), &resting).unwrap();
             slot.failed(&resting, failed);
@@ -566,9 +568,16 @@ mod tests {
         }
         assert_eq!(pauses, [10, 20, 40, 80, 160, 300, 300]);
         assert_eq!((mend(&mut slot, Value::Null), slot.tried.len()), (1, 0), "it runs");
-        // Without its folder it never works.
-        assert_eq!((mend(&mut slot, json!({ "kind": "spawn_failed", "cause": "no_folder" })), mend(&mut slot, Value::Null)), (1, 0));
+        // Its folder can come back: core waits for it only where it says so.
+        assert_eq!(mend(&mut slot, json!({ "kind": "spawn_failed", "cause": "no_folder" })), 1);
+        assert!(slot.tried["t1"].again.is_some());
+        let folder = json!({ "address": "t1", "created_ms": 1, "keep": true, "waiting": true, "missing_folder": "/code" });
+        assert_eq!(waiting(&layout(), [("t1", &folder)].into_iter()), [""; 0]);
+        // Without its program it never works, until somebody else started it.
+        slot.tried.clear();
+        assert_eq!((mend(&mut slot, json!({ "kind": "spawn_failed", "cause": "no_program" })), mend(&mut slot, Value::Null)), (1, 0));
         assert!(slot.tried["t1"].again.is_none());
+        assert_eq!((slot.resting(|t| t == "t2").len(), slot.resting(|t| t == "t1").len(), slot.resting(|_| false).len()), (1, 0, 0));
     }
 
     fn layout() -> Layout {

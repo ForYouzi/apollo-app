@@ -243,7 +243,9 @@ impl AppWindow {
             if !slot.available || slot.mending || slot.mended.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || !slot.shared.is_saved() { continue; }
             // What this window itself is about to say of its programs is not missing yet.
             let soon = slot.wrote.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || self.changing_terminals.iter().any(|address| on(address).unwrap_or("") == machine);
-            let (layout, resting) = (slot.shared.layout(), slot.resting());
+            let on = (!machine.is_empty()).then_some(machine.as_str());
+            let resting = slot.resting(|terminal| self.live.get(&qualify(terminal, on)).is_some_and(|record| record["pid"].is_u64()));
+            let layout = slot.shared.layout();
             if mirror_sync::fits(layout, &core, machine, &slot.clock, &self.live, &resting) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
             slot.mending = true;
             // As `sure`, which can't be asked here.
