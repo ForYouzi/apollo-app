@@ -17,7 +17,7 @@ Apollo 是一款用于终端和编程智能体的桌面应用。
 
 - [命令](Commands-zh-CN) — 每个应用命令及其参数
 - [给智能体](For-Agents-zh-CN) — 智能体如何查看和操作窗口
-- [标签（Label）](Labels-zh-CN) — Apollo 各客户端共享的已读与置顶状态
+- [标签（Label）](Labels-zh-CN) — Apollo 各客户端共享的智能体信息：已读、置顶和名称
 
 ### 构建与贡献
 

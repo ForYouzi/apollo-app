@@ -43,9 +43,15 @@ xattr -dr com.apple.quarantine /Applications/Apollo.app
 
 ## apollo-core
 
-Apollo 在 [apollo-core](https://github.com/ForYouzi/apollo-core) 中运行你的终端。缺少 apollo-core 时 Apollo 会安装它，也可以更新无法使用的 apollo-core。
+Apollo 只在 [apollo-core](https://github.com/ForYouzi/apollo-core) 中运行你的终端，不使用其他 core。它的命令是 `apollo-core`，简写为 `apc`。
 
-Apollo 的设置保存在 `~/.config/apollo-app`，它不使用其他 core。
+- **还没有安装。** 点击 **Install it for me**。Apollo 会运行 apollo-core 自己的安装程序（来自 GitHub），并先显示这条命令。它安装到 `~/.local/bin`，在 Windows 上安装到 `%LOCALAPPDATA%\Programs\apollo-core`。使用 WSL 时，安装到你所用的发行版中。
+- **安装在别处。** 点击 **I have it somewhere…**，然后选择该文件。
+- **版本太旧。** 点击 **Update apollo-core**。你的终端会继续运行。
+
+其他名为 `apc` 的程序不会被使用，也不会被替换。
+
+Apollo 的设置保存在 `~/.config/apollo-app`。
 
 ## 从 0.2 版本或 herdr 迁移
 
@@ -70,7 +76,7 @@ apollo-app import ~/.config/herdr-app
 
 **你写的 mod** 现在从 `"apollo"` 导入，`hc()` 改名为 `apc()`。
 
-**在 Windows 上用 `just install` 安装的版本**会自动从 `Programs\herdr-app` 移到 `Programs\apollo-app`，PATH 条目和快捷方式也一起移动。
+**在 Windows 上用 `just install` 安装的版本**会在你再次运行 `just install` 时从 `Programs\herdr-app` 移到 `Programs\apollo-app`，PATH 条目、快捷方式和“安装的应用”中的条目也一起移动。如果该文件夹中还有其他文件，则不会改动它。
 
 ## 更新
 
