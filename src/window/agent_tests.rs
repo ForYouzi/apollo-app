@@ -264,6 +264,7 @@ fn automatic_tab_names(cx: &mut gpui::TestAppContext) {
 
 /// Who is in front, how it is closed, and what ends. `t` is a tab with the agent t1 (pane p) and the
 /// shell t2 (p2), `u` one with the agent t9. t1 started t3, which has no pane, and t3 started t4.
+/// A front that changed by itself (the child that was shown ended) is not closed for a second.
 /// The menu bar runs what the keys run, and "End helper" in the palette what "End" of the child's card does.
 const ENDS: &[(&str, &str, &str, &str, &str)] = &[
     // in front, closed by, terminal.kill, only CLOSE, in front after
@@ -324,12 +325,31 @@ const ENDS: &[(&str, &str, &str, &str, &str)] = &[
     ("child in a block, stopped", "picker, do tab t", "t1 t2", "", "t9"),
     ("child in a block, stopped", "do kill t3", "t3 t4", "", "t1"),
     ("child in a block, stopped", "do space s confirmed", "t1 t2 t9", "", "nothing"),
-    ("child over the tab, ended", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
-    ("child over the tab, stream over", "palette pane, key pane, do pane", "t1", "", "t2"),
-    ("child in its starter's pane, ended", "palette pane, key pane, do pane, header x", "t1", "", "t2"),
-    ("child in its starter's pane, stream over", "palette pane, key pane, do pane, header x", "t1", "", "t2"),
-    ("child in a block, ended", "palette pane, key pane, do pane", "t1", "", "t9"),
-    ("child in a block, stream over", "palette pane, key pane, do pane", "", "t3", "t1"),
+    ("child over the tab, core knows of its end", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
+    ("child over the tab, core knows of its end 1 s later", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
+    ("child over the tab, stream over", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "", "", "t1"),
+    ("child over the tab, stream over", "tab x, do tab t", "t1 t2", "", "t9"),
+    ("child over the tab, stream over", "do pane p", "t1", "", "t2"),
+    ("child over the tab, stream over 1 s later", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t2"),
+    ("child over the tab, stream over 1 s later", "palette tab, key tab, do tab", "t1 t2", "", "t9"),
+    ("child in its starter's pane, core knows of its end", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "", "", "t1"),
+    ("child in its starter's pane, core knows of its end", "tab x, do tab t", "t1 t2", "", "t9"),
+    ("child in its starter's pane, core knows of its end", "do pane p", "t1", "", "t2"),
+    ("child in its starter's pane, core knows of its end 1 s later", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t2"),
+    ("child in its starter's pane, core knows of its end 1 s later", "palette tab, key tab, do tab", "t1 t2", "", "t9"),
+    ("child in its starter's pane, stream over", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x", "", "", "t1"),
+    ("child in its starter's pane, stream over", "tab x, do tab t", "t1 t2", "", "t9"),
+    ("child in its starter's pane, stream over", "do pane p", "t1", "", "t2"),
+    ("child in its starter's pane, stream over 1 s later", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t2"),
+    ("child in its starter's pane, stream over 1 s later", "palette tab, key tab, do tab", "t1 t2", "", "t9"),
+    ("child in a block, core knows of its end", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "", "t1"),
+    ("child in a block, core knows of its end 1 s later", "palette pane, key pane, do pane", "t1", "", "t9"),
+    ("child in a block, stream over", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
+    ("child over the tab, stream over, but the person ended it", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t2"),
+    ("child in its starter's pane, stream over, but the person ended it", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t2"),
+    ("child over the tab, stream over, then the person went to t2", "palette pane, key pane, do pane, pane menu, header x", "t2", "", "t1"),
+    ("child in its starter's pane, stream over, then the person went to t2", "palette pane, key pane, do pane, pane menu, header x", "t2", "", "t1"),
+    ("child over the tab, stream over, then the person went to t1", "palette pane, key pane, do pane, pane menu, header x", "t1", "", "t2"),
     ("agent in a block, tab u chosen", "palette pane, key pane, do pane", "t1", "", "t9"),
     ("agent in a block, tab u chosen", "palette tab, key tab, do tab", "t1 t2", "", "t9"),
 ];
@@ -403,20 +423,27 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
         settle(cx);
         // The child is stopped with Ctrl+Z; its end is known; only its stream has ended yet.
         if front.ends_with("stopped") { (live[2]["suspended"], live[2]["foreground"]["argv"]) = (true.into(), json!(["zsh"])); }
-        if front.ends_with("ended") { live.drain(2..4); }
+        let later = front.ends_with(" 1 s later");
+        if front.contains("core knows of its end") { live.drain(2..4); }
+        if front.ends_with("the person ended it") {
+            view.update_in(cx, |this, window, cx| this.run("terminal.kill", json!({"terminal":id("t3")}), window, cx));
+            settle(cx);
+        }
         view.update_in(cx, |this, window, cx| {
             this.terminals_listed(json!({"terminals":live}), window, cx);
             this.sync(window, cx);
-            if front.ends_with("stream over") {
+            if front.contains("stream over") {
                 let slot = this.terms.iter().find(|(_, t)| t.address == id("t3")).unwrap().0.clone();
                 this.terminal_ended(&slot, window, cx);
                 this.sync(window, cx);
             }
+            if let Some((_, to)) = front.split_once("then the person went to ") { this.run("pane.focus", json!({"pane":id(if to == "t1" { "p" } else { "p2" })}), window, cx); }
         });
         settle(cx);
+        if later { cx.executor().advance_clock(std::time::Duration::from_secs(1)); }
         told.try_iter().count();
 
-        let pane = id(if front == "shell" { "p2" } else { "p" });
+        let pane = id(if front == "shell" || front.ends_with("went to t2") { "p2" } else { "p" });
         let answer = view.update_in(cx, |this, window, cx| {
             // A click, the palette and a menu ask as the person; `do` doesn't.
             let mut person = |name: &str, args: Value| { this.handle(super::Request::Run { name: name.into(), args }, window, cx); Value::Null };
@@ -468,4 +495,67 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
         if got != (kills.to_owned(), closes.to_owned(), after.to_owned()) { wrong.push(format!("{front} | {way} | kill {:?} | close {:?} | after {:?}, not {:?}", got.0, got.1, got.2, (kills, closes, after))); }
     } }
     assert!(wrong.is_empty(), "{} of {row}\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_menu_closes_the_child_it_was_opened_over_or_nothing() {
+    in_own_process("menu_keeps_child");
+}
+
+#[gpui::test]
+fn menu_keeps_child(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    use gpui::{Modifiers, point, px};
+    if !running_alone("menu_keeps_child") { return; }
+    // As the palette and the shipped menus do it: closed first, then the command.
+    let menu = r#"import { View, div } from "gpui-kit"; import { closeOverlay, props, run } from "apollo";
+        export default class extends View { render() { return div().id("all").size(400).on_click(() => { closeOverlay(props().overlay); if (props().command) run(props().command, props().args); }); } }"#;
+    let (view, cx, requests) = with_a_child(cx, "menu", menu, json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let settle = |cx: &mut gpui::VisualTestContext| { cx.run_until_parked(); cx.executor().advance_clock(std::time::Duration::from_millis(100)); cx.run_until_parked(); };
+    let killed = |cx: &mut gpui::VisualTestContext| { cx.run_until_parked(); requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, params)| params["terminal"].as_str().unwrap().to_owned()).collect::<Vec<_>>() };
+    let open = |cx: &mut gpui::VisualTestContext, props: Value| {
+        view.update_in(cx, |this, window, cx| this.open_overlay("palette".into(), json!({"mod":"menu","kind":"popup","at":{"x":10,"y":10},"width":400,"height":400,"props":props}), window, cx));
+        settle(cx);
+    };
+    let choose = |cx: &mut gpui::VisualTestContext| { cx.simulate_click(point(px(100.), px(100.)), Modifiers::default()); settle(cx); };
+    let ends = |cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |this, window, cx| {
+            let slot = this.terms.iter().find(|(_, t)| t.address == "t3").unwrap().0.clone();
+            this.terminal_ended(&slot, window, cx);
+        });
+        // Long after the second in which no close counts.
+        cx.executor().advance_clock(std::time::Duration::from_secs(60));
+        cx.run_until_parked();
+    };
+    let front = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| (this.overlays.len(), this.terminal_in(&this.model.focused_pane().unwrap())));
+    let show = [("agent.focus", json!({"terminal":"t3"})), ("terminal.show", json!({"terminal":"t3","pane":"p"}))];
+    for (name, args) in &show { for (command, target) in [("pane.close", json!({})), ("tab.close", json!({})), ("pane.close", json!({"pane":"p"}))] {
+        if *name == "agent.focus" && target["pane"].is_string() { continue; } // No menu of a pane opens under the view.
+        let what = format!("{name}, {command} {target}");
+        let shown = |cx: &mut gpui::VisualTestContext| { view.update_in(cx, |this, window, cx| this.run(name, args.clone(), window, cx)); settle(cx); };
+        // It is still there: it closes.
+        shown(cx);
+        open(cx, json!({"command":command,"args":target}));
+        choose(cx);
+        assert_eq!((killed(cx), front(cx)), (vec![], (0, Some("t1".into()))), "{what}");
+        // It ended meanwhile: nothing does.
+        shown(cx);
+        open(cx, json!({"command":command,"args":target}));
+        ends(cx);
+        choose(cx);
+        assert_eq!((killed(cx), front(cx)), (vec![], (0, Some("t1".into()))), "{what}, ended");
+    } }
+    // A menu that was closed without a choice says nothing about the next close, and one opened now is about what is in front now.
+    for menu in [None, Some(json!({"command":"pane.close","args":{}}))] {
+        view.update_in(cx, |this, window, cx| { this.run("agent.focus", json!({"terminal":"t3"}), window, cx); });
+        settle(cx);
+        open(cx, json!({}));
+        ends(cx);
+        choose(cx);
+        match menu {
+            None => view.update_in(cx, |this, window, cx| this.run("pane.close", json!({"pane":"p2"}), window, cx)),
+            Some(props) => { open(cx, props); choose(cx); }
+        }
+        assert_eq!(killed(cx).len(), 1);
+    }
 }

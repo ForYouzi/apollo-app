@@ -436,6 +436,8 @@ struct Overlay {
     /// The app's own screen (a `frame-` mod: What's new, the welcome): only
     /// its own close ends it, never a layout switch.
     frame: bool,
+    /// The view of a terminal that was in front when it opened.
+    view: Option<agent_names::ShownView>,
 }
 
 enum DividerResize {
@@ -532,6 +534,11 @@ pub struct AppWindow {
     /// Panes showing another terminal for now (pane → address), e.g. a sub-agent
     /// looked at in place of its parent. Not saved; the pane keeps its own.
     swapped: HashMap<String, String>,
+    left_view: Option<agent_names::LeftView>,
+    /// What was in front when the menu that is about to run a command opened.
+    menu_view: Option<agent_names::ShownView>,
+    /// What went with the last thing the person closed or ended.
+    person_ended: HashSet<String>,
     float_drag: Option<floats::FloatDrag>,
     float_select: Option<floats::FloatSelection>,
     pane_drag: Option<pane_drag::PaneDrag>,
@@ -697,6 +704,9 @@ impl AppWindow {
             agent: None,
             agent_focused: None,
             swapped: HashMap::new(),
+            left_view: None,
+            menu_view: None,
+            person_ended: HashSet::new(),
             float_drag: None,
             float_select: None,
             pane_drag: None,
@@ -889,7 +899,9 @@ impl AppWindow {
                     }
                     other => other,
                 };
-                if this.update_in(cx, |this, window, cx| this.handle(req, window, cx)).is_err() {
+                // A menu closes and runs its command in one go: what it was about counts for that only.
+                let last = requests.is_empty();
+                if this.update_in(cx, |this, window, cx| { this.handle(req, window, cx); if last { this.menu_view = None; } }).is_err() {
                     break;
                 }
             }
@@ -2782,11 +2794,13 @@ impl AppWindow {
             obj.remove(crate::apc::AGENT_SINCE);
             obj.remove(crate::apc::OF_APOLLO_TUI);
         }
+        let was = self.shown_view(None).filter(|v| !live.keys().any(|a| v.is(a)));
         self.live = live;
         self.closing_terminals.retain(|addr, completed| !*completed || self.live.contains_key(addr));
         // A new sub-agent changes only this list; mods that show teams need to redraw.
         let terminals_changed = mods::publish_terminals(list);
         self.tend_terminals(true, window, cx);
+        self.note_left(was, cx);
         if terminals_changed {
             self.refresh_snapshot_mods(cx);
         }
@@ -3096,10 +3110,12 @@ impl AppWindow {
     }
 
     fn terminal_ended(&mut self, block: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let was = self.shown_view(None).filter(|v| self.terms.get(block).is_some_and(|t| v.is(&t.address)));
         if let Some(pane) = block.strip_suffix(SWAP) {
             self.swapped.remove(pane);
             self.focused_pane = None;
-            return self.sync(window, cx);
+            self.sync(window, cx);
+            return self.note_left(was, cx);
         }
         if let Some(address) = self.model.address_of(block) {
             self.notify_launch_failure(&address, window, cx);
@@ -3113,7 +3129,7 @@ impl AppWindow {
                 self.switch_to_agent(&starter, window, cx);
                 self.sync(window, cx);
             }
-            return;
+            return self.note_left(was, cx);
         }
         // How its stream ended, for `reconcile` (`apc run --rm` leaves no record).
         if let Some(t) = self.terms.get(block)
@@ -3665,12 +3681,14 @@ impl AppWindow {
     }
 
     /// An explicit terminal.kill follows sub-agents until it reaches one placed in the window.
-    fn kill_tree(&mut self, address: &str, cx: &mut Context<Self>) {
+    fn kill_tree(&mut self, address: &str, person: bool, cx: &mut Context<Self>) {
         let doomed = kill_targets(vec![address.to_owned()], &self.model, &self.live);
+        if person { self.person_ended = doomed.iter().cloned().collect(); }
         self.kill(doomed, cx);
     }
 
-    fn close_terminals(&mut self, addresses: Vec<String>, cx: &mut Context<Self>) {
+    fn close_terminals(&mut self, addresses: Vec<String>, person: bool, cx: &mut Context<Self>) {
+        if person { self.person_ended = kill_targets(addresses.clone(), &self.model, &self.live).into_iter().collect(); }
         // The core ends the helpers that go with them.
         self.kill(addresses, cx);
     }
@@ -3804,6 +3822,11 @@ impl AppWindow {
         if let Err(error) = crate::commands::validate_args(command, &args) {
             return json!({ "error": error });
         }
+        // The pane a click on its header or menu names. A script that names one means that one.
+        let named = Self::arg(&args, "pane").filter(|_| person && name == "pane.close").map(str::to_owned);
+        if (named.is_some() || closes_shown(name, &args)) && self.close_is_late(named.as_deref(), person, cx) {
+            return json!({ "ok": true });
+        }
         // What is in front is a terminal's view over the tab: that closes, and nothing ends.
         if closes_shown(name, &args) && self.shown_overlays().any(|o| o.id == PEEK) {
             self.close_overlay(PEEK, window, cx);
@@ -3842,15 +3865,15 @@ impl AppWindow {
             }
             // At once: the command itself may fail, and what is shown must stay what is there.
             if goes_to_pane(name, &args) {
+                self.left_view = None; // What is in front now, the person chose.
                 // Also from under a terminal's view over the tab, which would go on taking the keys.
                 // To an agent, `switch_to_agent` does that.
                 if !name.starts_with("agent.") { self.close_overlay(PEEK, window, cx); }
                 if self.uncover_tab() { self.sync(window, cx); }
             }
         }
-        // The view of a child in its starter's pane closes first, too. A script that names the pane means the pane.
-        let named = Self::arg(&args, "pane").filter(|_| person && name == "pane.close");
-        if (named.is_some() || closes_shown(name, &args)) && self.close_shown_view(named, window, cx) {
+        // The view of a child in its starter's pane closes first, too.
+        if (named.is_some() || closes_shown(name, &args)) && self.close_shown_view(named.as_deref(), window, cx) {
             return json!({ "ok": true });
         }
         if name == "space.new" {
@@ -4003,7 +4026,7 @@ impl AppWindow {
                     return;
                 }
                 let addrs = self.model.remove_space(&id);
-                self.close_terminals(addrs, cx);
+                self.close_terminals(addrs, person, cx);
             }
             "space.rename" => {
                 let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to rename") };
@@ -4059,7 +4082,7 @@ impl AppWindow {
                     return self.dispatch("space.close", &args, person, window, cx);
                 }
                 let (addrs, _) = self.model.remove_tab(&id);
-                self.close_terminals(addrs, cx);
+                self.close_terminals(addrs, person, cx);
             }
             "tab.rename" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to rename") };
@@ -4137,7 +4160,7 @@ impl AppWindow {
                 }
                 let addr = self.model.address_of(&pane);
                 self.model.remove_pane(&pane);
-                self.close_terminals(addr.into_iter().collect(), cx);
+                self.close_terminals(addr.into_iter().collect(), person, cx);
             }
             "pane.zoom" => {
                 if let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) {
@@ -4268,7 +4291,7 @@ impl AppWindow {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
                 if crate::apc::of_apollo_tui(t, &self.live) { return self.fail(OF_APOLLO_TUI); }
-                self.kill_tree(t, cx);
+                self.kill_tree(t, person, cx);
             }
             "terminal.peek" => {
                 let t = Self::arg(a, "terminal").unwrap_or_default();
@@ -4927,7 +4950,9 @@ impl AppWindow {
         let instance = layout.is_none().then_some(Instance { name, props });
         let first_term = layout.as_ref().and_then(|l| l.visible_blocks().into_iter().find(|n| matches!(n.content(), Some(Content::Terminal { .. }))).map(|n| n.id.clone()));
         let has_layout = layout.is_some();
+        let view = self.shown_view(spec.pointer("/props/target/pane").and_then(Value::as_str)).filter(|_| kind.modal_keys());
         self.overlays.push(Overlay {
+            view,
             project: project.clone(),
             instance: instance.clone(),
             id,
@@ -5096,7 +5121,10 @@ impl AppWindow {
                 }).detach();
             }
             Request::OpenOverlay { id, spec } => self.open_overlay(id, spec, window, cx),
-            Request::CloseOverlay { id } => self.close_overlay(&id, window, cx),
+            Request::CloseOverlay { id } => {
+                self.menu_view = self.overlays.iter().find(|o| o.id == id).and_then(|o| o.view.clone());
+                self.close_overlay(&id, window, cx);
+            }
             Request::SetWindowTitle(title) => window.set_window_title(title.as_deref().unwrap_or(crate::brand::NAME)),
             Request::SetBadge(text) => crate::badge::set(text.as_deref()),
             Request::SystemNotify(notification) => cx.show_system_notification(notification),
