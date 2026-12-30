@@ -7,8 +7,9 @@ use crate::{
     mirror::{View, local, qualify},
     model::{Model, Space, Tab},
 };
-use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Tree, label_changes};
+use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Spot, Tree, What, label_changes};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// The field of the app on a pane, a tab or a part of its tree: what only the app knows of it.
 const APP: &str = "app";
@@ -30,6 +31,8 @@ pub struct Shared {
 struct Act {
     number: u64,
     intent: Intent,
+    /// What each id in it had (`named`): on a newer layout that id can be somebody else's.
+    about: Vec<Option<HashSet<String>>>,
     /// The terminals that end when it is written.
     ends: Vec<String>,
     /// Who waits until it is written.
@@ -51,6 +54,7 @@ impl Shared {
     /// Does it here at once. It is written with the next `write`; `told` hears then, or that it can't be.
     pub fn act_and_tell(&mut self, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, Refused> {
         let done = self.now.apply(&intent)?;
+        let about = about(&intent, &self.saved, &self.now);
         let changed = done.layout != self.now || !done.kill.is_empty();
         self.now = done.layout;
         if !changed && told.is_none() { return Ok(done.made); }
@@ -61,7 +65,7 @@ impl Shared {
             self.waiting.pop();
         }
         self.last += 1;
-        self.waiting.push(Act { number: self.last, intent, ends: done.kill, told });
+        self.waiting.push(Act { number: self.last, intent, about, ends: done.kill, told });
         Ok(done.made)
     }
 
@@ -88,15 +92,15 @@ impl Shared {
     /// No answer, or a no: it is written again later.
     pub fn not_written(&mut self) { self.sent = None; }
 
-    /// Another layout is in the core. What was done here is done again on it. Whether it shows
-    /// something else now.
+    /// Another layout is in the core. What was done here is done again on it, to the same programs
+    /// wherever they are now. Whether it shows something else now.
     pub fn read(&mut self, layout: Layout, version: u64) -> bool {
         let before = std::mem::replace(&mut self.now, layout.clone());
         (self.saved, self.version, self.sent) = (layout, version, None);
-        self.waiting.retain_mut(|act| match self.now.apply(&act.intent) {
-            Ok(done) => {
+        self.waiting.retain_mut(|act| match again(&act.intent, &act.about, &self.now).and_then(|intent| Ok((self.now.apply(&intent)?, intent))) {
+            Ok((done, intent)) => {
                 self.now = done.layout;
-                act.ends = done.kill;
+                (act.intent, act.ends) = (intent, done.kill);
                 true
             }
             Err(why) => {
@@ -153,6 +157,79 @@ impl Shared {
         let mut left = tab.clone();
         left.retain(|id| id != pane).then(|| tree(&root, &left.layout, None))?
     }
+}
+
+#[derive(Clone, Copy)]
+enum Thing { Space, Tab, Pane }
+
+/// The ids in an intent, and whether it ends or moves what they name.
+fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
+    fn place(to: &mut Spot) -> Option<(bool, Thing, &mut String)> {
+        match to {
+            Spot::NewWorkspace { .. } => None,
+            Spot::NewTab { workspace, .. } => Some((false, Thing::Space, workspace)),
+            Spot::Beside { pane, .. } | Spot::Again { pane } => Some((false, Thing::Pane, pane)),
+        }
+    }
+    fn thing(ends: bool, what: &mut What) -> Vec<(bool, Thing, &mut String)> {
+        match what {
+            What::Workspace(id) => vec![(ends, Thing::Space, id)],
+            What::Tab(id) => vec![(ends, Thing::Tab, id)],
+            What::Pane(id) => vec![(ends, Thing::Pane, id)],
+            What::Detached(_) => Vec::new(),
+        }
+    }
+    match intent {
+        Intent::Close { what, .. } => thing(true, what),
+        Intent::Rename { what, .. } => thing(false, what),
+        Intent::Detach { pane, .. } | Intent::Release { pane } => vec![(true, Thing::Pane, pane)],
+        Intent::MovePane { pane, to } => std::iter::once((true, Thing::Pane, pane)).chain(place(to)).collect(),
+        Intent::MoveTab { tab, .. } => vec![(true, Thing::Tab, tab)],
+        Intent::MoveWorkspace { workspace, .. } => vec![(true, Thing::Space, workspace)],
+        Intent::Swap { one, other } => vec![(true, Thing::Pane, one), (true, Thing::Pane, other)],
+        Intent::Resize { first, second, .. } => vec![(false, Thing::Pane, first), (false, Thing::Pane, second)],
+        Intent::SetPane { pane, .. } => vec![(false, Thing::Pane, pane)],
+        Intent::SetTab { tab, .. } | Intent::Arrange { tab, .. } => vec![(false, Thing::Tab, tab)],
+        Intent::SetWorkspace { workspace, .. } => vec![(false, Thing::Space, workspace)],
+        Intent::Begin { to, .. } | Intent::Show { to, .. } | Intent::Attach { to, .. } | Intent::Adopt { to, .. } => place(to).into_iter().collect(),
+        Intent::Started { .. } | Intent::Abort { .. } | Intent::Ended { .. } | Intent::Gone { .. } => Vec::new(),
+    }
+}
+
+/// The spaces, tabs or panes with their terminals.
+fn things(layout: &Layout, kind: Thing) -> Vec<(&str, HashSet<&str>)> {
+    fn of(tab: &apollo_layout::Tab) -> impl Iterator<Item = &str> { tab.panes.values().filter_map(|p| p.terminal.as_deref()) }
+    let spaces = layout.workspaces.iter();
+    match kind {
+        Thing::Space => spaces.map(|s| (s.id.as_str(), s.tabs.iter().flat_map(of).collect())).collect(),
+        Thing::Tab => spaces.flat_map(|s| &s.tabs).map(|t| (t.id.as_str(), of(t).collect())).collect(),
+        Thing::Pane => layout.panes().map(|(_, _, id, pane)| (id, pane.terminal.as_deref().into_iter().collect())).collect(),
+    }
+}
+
+/// The terminals of what an intent names. None where the id is enough: it only names that, and the
+/// core has the id already, which nobody else gets then.
+fn about(intent: &Intent, saved: &Layout, now: &Layout) -> Vec<Option<HashSet<String>>> {
+    named(&mut intent.clone()).into_iter().map(|(ends, kind, id)| {
+        if !ends && things(saved, kind).iter().any(|(known, _)| known == id) { return None; }
+        let id = now.resolve(id);
+        things(now, kind).into_iter().find(|(known, _)| *known == id).map(|(_, has)| has.into_iter().map(str::to_owned).collect())
+    }).collect()
+}
+
+/// The intent for a newer layout: about where the same terminals are now. What ends or moves something
+/// counts only when nobody else's are there too.
+fn again(intent: &Intent, about: &[Option<HashSet<String>>], now: &Layout) -> Result<Intent, Refused> {
+    let mut intent = intent.clone();
+    for ((ends, kind, id), had) in named(&mut intent).into_iter().zip(about) {
+        let Some(had) = had else { continue };
+        let is_it = |has: &HashSet<&str>| if had.is_empty() { has.is_empty() } else { has.iter().any(|t| had.contains(*t)) && (!ends || has.iter().all(|t| had.contains(*t))) };
+        let there: Vec<_> = things(now, kind).into_iter().filter(|(_, has)| is_it(has)).map(|(id, _)| id).collect();
+        if there.contains(&now.resolve(id)) { continue; }
+        let Some(at) = there.first().filter(|_| !had.is_empty()) else { return Err(Refused::NotFound(id.clone())) };
+        *id = (*at).to_owned();
+    }
+    Ok(intent)
 }
 
 /// Tests that put a model together by hand get the layout that shows it.
@@ -404,7 +481,7 @@ fn leaf_extra<'a>(tree: &'a Tree, id: &str) -> Option<&'a Extra> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apollo_layout::{Spot, What, Writer};
+    use apollo_layout::Writer;
 
     impl Shared {
         fn act(&mut self, intent: Intent) -> Result<Made, Refused> { self.act_and_tell(intent, None) }
@@ -532,6 +609,50 @@ mod tests {
         day.shared.act_and_tell(Intent::Rename { what: What::Pane(b), name: Some("logs".into()) }, Some(told)).unwrap();
         assert!(day.shared.read(Layout::default(), version + 2));
         assert!(matches!(hears.try_recv(), Ok(Err(_))) && day.shared.is_saved());
+    }
+
+    /// Between two writes this window gives ids that another one gives, too: it may have written first.
+    #[test]
+    fn what_was_done_is_done_again_to_the_same_programs() {
+        let close = |what: What| Intent::Close { what, layout: None, by: me(), now_ms: 2 };
+        let tab = |space: &str| Spot::NewTab { workspace: space.into(), name: None, automatic: false, asked_for: None, at: None };
+        let detach = |pane: &str| Intent::Detach { pane: pane.into(), now_ms: 2 };
+        let ids = |shared: &Shared| shared.layout().workspaces[0].tabs.iter().map(|t| t.panes.values().map(|p| p.terminal.clone().unwrap()).collect::<Vec<_>>().join("+")).collect::<Vec<_>>();
+        // `t1` is written, and `t2` in a tab of its own is not. Another window made one with the same ids.
+        let start = |acts: &[Intent], theirs: &[Intent]| {
+            let mut day = Day::new();
+            day.start(space("storefront"));
+            let (saved, version) = day.shared.write().unwrap();
+            day.shared.written(saved.clone(), version + 1);
+            assert_eq!(day.start(tab("w1")), "w1:p2");
+            for act in acts { day.shared.act(act.clone()).unwrap(); }
+            let newer = theirs.iter().fold(saved, |layout, act| layout.apply(act).unwrap().layout);
+            day.shared.read(newer, version + 2);
+            day.shared
+        };
+        let adopt = |terminal: &str, to: Spot| Intent::Adopt { terminal: terminal.into(), content: Box::new(Pane::new(terminal.into())), to };
+        let theirs = [adopt("theirs", tab("w1"))];
+        for what in [What::Tab("w1:t2".into()), What::Pane("w1:p2".into())] {
+            let shared = start(&[close(what)], &theirs);
+            assert_eq!((ids(&shared), shared.layout().closing.keys().map(String::as_str).collect::<Vec<_>>()), (vec!["t1".to_owned(), "theirs".into()], vec!["t2"]));
+            assert_eq!(shared.waiting.last().unwrap().ends, ["t2"]);
+        }
+        let shared = start(&[detach("w1:p2")], &theirs);
+        assert_eq!((ids(&shared), &*shared.layout().detached[0].terminal), (vec!["t1".to_owned(), "theirs".into()], "t2"));
+        assert_eq!(ids(&start(&[Intent::MoveTab { tab: "w1:t2".into(), at: 0 }], &theirs)), ["t2", "t1", "theirs"]);
+        // A name and a place go with them, too.
+        let shared = start(&[Intent::Rename { what: What::Tab("w1:t2".into()), name: Some("mine".into()) }, adopt("t3", Spot::Beside { pane: "w1:p2".into(), split: Split::Right, ratio: 0.5, before: false })], &theirs);
+        assert_eq!(shared.layout().workspaces[0].tabs.iter().map(|t| t.name.as_deref()).collect::<Vec<_>>(), [None, None, Some("mine")]);
+        assert_eq!(ids(&shared), ["t1", "theirs", "t2+t3"]);
+        // Somebody else's program is there now, too: that one does not end.
+        let beside = adopt("theirs", Spot::Beside { pane: "w1:p1".into(), split: Split::Right, ratio: 0.5, before: false });
+        for what in [What::Tab("w1:t1".into()), What::Workspace("w1".into())] {
+            let shared = start(&[close(what)], std::slice::from_ref(&beside));
+            assert_eq!((ids(&shared), shared.layout().closing.len()), (vec!["t1+theirs".to_owned(), "t2".into()], 0));
+        }
+        // One of two is gone: the other is still closed.
+        let shared = start(&[adopt("t3", Spot::Beside { pane: "w1:p1".into(), split: Split::Right, ratio: 0.5, before: false }), close(What::Tab("w1:t1".into()))], &[close(What::Pane("w1:p1".into())), adopt("theirs", Spot::NewWorkspace { cwd: "/".into(), name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None })]);
+        assert!(!shared.layout().closing.contains_key("theirs") && shared.layout().terminals().contains("theirs"), "{:?}", shared.layout());
     }
 
     #[test]

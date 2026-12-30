@@ -2715,6 +2715,9 @@ impl AppWindow {
             if slot.connected { slot.error = None; slot.notified_error = None; }
             let Some((layout, version)) = show else { continue };
             slot.shared.read(layout, version);
+            // One that was closed here is there all the same: somebody else has something in it, too.
+            let there = slot.shared.layout().terminals();
+            self.closing_terminals.retain(|a, _| shared::on(a) != on || !there.contains(crate::mirror::local(a, on)));
             let first = !std::mem::replace(&mut slot.known, true);
             let front = self.model.active.clone();
             let gone = self.before_end.as_ref().map_or(0, |b| b.missing(&self.model));

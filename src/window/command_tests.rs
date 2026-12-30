@@ -1,3 +1,6 @@
+/// The next layout that `with_spaces` is to write is refused: another window was faster.
+static CONFLICT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Two spaces here and one on `box`: `w1` has a tab with two panes and a tab with one. What core is
 /// asked goes to the receiver.
 fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::AppWindow>, &'a mut gpui::VisualTestContext, std::sync::mpsc::Receiver<(String, serde_json::Value)>) {
@@ -9,6 +12,7 @@ fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::App
     let core = crate::apc::with_test_rpc(move |request| {
         let (method, params) = (request["method"].as_str().unwrap().to_owned(), request["params"].clone());
         let _ = send.send((method.clone(), params.clone()));
+        if method == "doc.set" && CONFLICT.swap(false, std::sync::atomic::Ordering::SeqCst) { return Some(Err(json!({"message":"somebody else wrote it","data":{"kind":"conflict"}}))); }
         Some(Ok(match method.as_str() {
             "terminal.run" => { started += 1; json!({"address":format!("t{started}")}) }
             "terminal.clear" => json!({"cleared": params["terminal"] != "t2"}),
@@ -353,5 +357,40 @@ fn one_start(cx: &mut gpui::TestAppContext) {
         all.sort();
         assert_eq!(all, ["t0", "t1", "t2", "t3"]);
         assert!(this.documents[""].shared.layout().pending.is_empty());
+    });
+}
+
+#[test]
+fn a_tab_that_somebody_else_uses_by_now_does_not_close() {
+    in_own_process("close_meets_another");
+}
+
+#[gpui::test]
+fn close_meets_another(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_meets_another") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    // Another window starts something in both tabs, and this one doesn't know it yet.
+    let key = (String::new(), apollo_layout::DOCUMENT.to_owned());
+    let (version, value) = crate::apc::TEST_DOCUMENTS.lock().unwrap()[&key].clone();
+    let mut theirs = apollo_layout::Layout::read(value).unwrap();
+    let to = apollo_layout::Spot::Beside { pane: "w1:p3".into(), split: apollo_layout::Split::Right, ratio: 0.5, before: false };
+    theirs = theirs.apply(&apollo_layout::Intent::Adopt { terminal: "theirs".into(), content: Box::new(apollo_layout::Pane::new("theirs".into())), to }).unwrap().layout;
+    crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(key, (version + 1, json!(theirs)));
+    requests.try_iter().count();
+    CONFLICT.store(true, std::sync::atomic::Ordering::SeqCst);
+    run(cx, "tab.close", json!({"id":"w1:t2"}));
+    run(cx, "tab.close", json!({"id":"w1:t1"}));
+    let mut ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
+    ended.sort();
+    assert_eq!(ended, ["t1", "t2"], "not what somebody else works beside");
+    view.update_in(cx, |this, _, _| {
+        assert_eq!(this.model.all_addresses(), ["t3", "theirs", "t4", "box/t1"]);
+        assert!(!this.closing_terminals.contains_key("t3"));
     });
 }
