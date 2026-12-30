@@ -30,7 +30,11 @@ fn patched_source(src: &Path, out: &Path) -> PathBuf {
         copy(&path, &dst.join(name));
     }
 
-    for (patch, text) in [("kitty-upload.patch", include_str!("kitty-upload.patch")), ("ghostty-fixes.patch", include_str!("ghostty-fixes.patch"))] {
+    for (patch, text) in [
+        ("kitty-upload.patch", include_str!("kitty-upload.patch")),
+        ("ghostty-fixes.patch", include_str!("ghostty-fixes.patch")),
+        ("msvc-2026.patch", include_str!("msvc-2026.patch")),
+    ] {
         println!("cargo:rerun-if-changed={patch}");
         fs::write(out.join(patch), text.replace("\r\n", "\n")).unwrap();
         // Git silently skips paths outside the current subdirectory of a checkout.

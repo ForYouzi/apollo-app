@@ -1,0 +1,33 @@
+Visual Studio 2026 has a C++ library that refuses the Clang in Zig 0.16 for its version alone.
+Ghostty takes little of it, and it compiles.
+
+--- a/pkg/simdutf/build.zig
++++ b/pkg/simdutf/build.zig
+@@ -69,6 +69,7 @@
+         // On MSVC we skip linkLibCpp (see above), so the C++ standard is
+         // not set implicitly. simdutf requires C++17, so set it explicitly.
+         try flags.append(b.allocator, "-std=c++17");
++        try flags.append(b.allocator, "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
+     }
+ 
+     if (target.result.os.tag == .freebsd or
+--- a/pkg/highway/build.zig
++++ b/pkg/highway/build.zig
+@@ -101,6 +101,7 @@
+         });
+     } else if (target.result.abi == .msvc) {
+         try flags.appendSlice(b.allocator, &.{
++            "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH",
+             // -fno-autolink also drops UCRT's /alternatename fallback.
+             "-D_Avx2WmemEnabledWeakValue=_Avx2WmemEnabled",
+             "-fno-autolink",
+--- a/src/build/SharedDeps.zig
++++ b/src/build/SharedDeps.zig
+@@ -982,6 +982,7 @@
+             "-fno-sanitize-trap=undefined",
+         });
+         if (target.result.abi == .msvc) try flags.appendSlice(b.allocator, &.{
++            "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH",
+             // -fno-autolink also drops UCRT's /alternatename fallback.
+             "-D_Avx2WmemEnabledWeakValue=_Avx2WmemEnabled",
+             "-fno-autolink",
