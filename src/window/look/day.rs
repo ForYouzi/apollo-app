@@ -1,6 +1,7 @@
 //! What a day with the window leaves in app.log: a few lines, and nothing a person typed, a program
 //! printed or a server said. Every such text here has SECRET in it.
 use super::*;
+use ::std::prelude::v1::test; // gpui has a `test` of its own
 
 const NAME: &str = "window::look::day::a_day";
 /// It fails a hundred times while it is made, and prints.
@@ -31,7 +32,7 @@ fn lines(level: &str) -> Vec<String> {
     log.lines().map(|line| form.captures(line).unwrap_or_else(|| panic!("{line}"))[1].to_owned()).collect()
 }
 
-#[::std::prelude::v1::test]
+#[test]
 fn a_day_is_a_few_lines_without_what_others_say() {
     assert_eq!(lines("info"), [
         "connected to apollo-core 9.9.9",
@@ -154,7 +155,7 @@ fn a_day(cx: &mut gpui::TestAppContext) {
 }
 
 /// `"log"` in settings.json counts as soon as the file is saved.
-#[::std::prelude::v1::test]
+#[test]
 fn the_level_changes_while_the_window_runs() {
     let person = |text: &str| crate::settings::log_setting(&serde_json::from_str(text).map_err(|e: serde_json::Error| e.to_string()));
     assert_eq!([person("{}"), person(r#"{"log":"debug"}"#), person(r#"{"log":"error"}"#), person(r#"{"log":"warn"}"#)], [crate::logs::Level::Info, crate::logs::Level::Debug, crate::logs::Level::Error, crate::logs::Level::Info]);

@@ -11,6 +11,7 @@ Your terminal address is `$APC_TERMINAL_ID`; it is not a pane ID.
 ```sh
 apollo-app ls          # spaces > tabs > terminals, including pane IDs
 apollo-app status      # current layout, focus, overlays, zoom and file/mod errors
+                       # app.log in the app's home: what failed before, one line each
 apollo-app commands    # available commands, arguments and descriptions
 ```
 

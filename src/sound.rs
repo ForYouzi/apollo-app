@@ -39,7 +39,10 @@ pub fn play(sound: &str) {
     std::thread::spawn(move || {
         if let Some(path) = chosen {
             match play_file(&path) {
-                Ok(()) => return,
+                Ok(()) => {
+                    logs::ended("own sound");
+                    return;
+                }
                 Err(_) => logs::failing("own sound", logs::Level::Info, format_args!("cannot play a sound file from settings.json or a mod")),
             }
         }

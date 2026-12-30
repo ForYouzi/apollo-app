@@ -193,4 +193,40 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 每台机器把自己的空间、标签页和拆分保存在它的 core 中。连接到它的各个屏幕共享这一结构和活动终端，但各自保留焦点和缩放。
 只要远程机器和 core 保持运行，关闭本地窗口或让笔记本睡眠都不会中断远程工作。
 
+## 日志
+
+Apollo 在自己的主目录 `~/.config/apollo-app` 中写入 `app.log`。每条记录占一行：UTC 时间、级别、应用及其进程 ID，以及发生的事情。
+
+```text
+2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.0
+2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.0
+2026-12-29T17:31:40.007Z info  app[4242]: machine "devbox": unreachable
+2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "storefront #1", space "storefront"): core says unavailable
+```
+
+终端用它的地址指明，并在括号中写出它的智能体、窗格和空间的名称，没有的则省略。
+apollo-core 用同样的格式写入它自己的[日志](https://github.com/ForYouzi/apollo-core/wiki/Usage-zh-CN#日志)。
+
+在 `settings.json` 中选择记录多少内容：
+
+```json
+{ "log": "info" }
+```
+
+| 级别 | 增加的内容 |
+| --- | --- |
+| `error` | 某件事没有成功，你失去了某些内容，或可能需要处理 |
+| `info` | 应用的运行过程：启动和结束、apollo-core 和机器的连接与断开、更新，以及失败的 mod。这是默认级别 |
+| `debug` | 有助于查找故障的内容，例如每次重新尝试连接，以及终端的启动和结束 |
+
+保存文件后，修改立即生效。`APOLLO_APP_LOG=debug` 只为一次启动设置级别，优先于设置。
+
+反复失败的事情只在开始失败时记录一行，之后的每次尝试都是 `debug`。恢复正常时，可能会再记录一行。
+日志达到 1 MB 时会移到 `app.log.1`，替换更旧的那份。最多只有这两个文件。
+
+日志绝不包含你输入的内容、程序的输出、提示词和消息、程序的参数、剪贴板、文档和设置的内容，以及密钥。
+ssh、服务器、智能体或 mod 给出的信息可能引用这些内容。因此日志用 Apollo 自己的话说明什么失败了，并附上错误代码。
+日志会包含终端地址，智能体、窗格、空间、机器和 mod 的名称，以及 Apollo 主目录中的路径。
+从 shell 启动的窗口只在那里输出它无法启动的原因。
+
 [首页](Home-zh-CN) · [English](Usage)

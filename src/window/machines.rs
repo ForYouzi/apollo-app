@@ -47,7 +47,7 @@ pub(super) fn tell<'a>(machines: impl Iterator<Item = &'a Value>) {
         if logs::began(&now) {
             logs::ended(&format!("machine {name}"));
             logs::began(&now);
-            logs::info!("{} is {}", logs::machine(name), logs::word(state));
+            logs::info!("{}: {}", logs::machine(name), logs::word(state));
         }
     }
 }

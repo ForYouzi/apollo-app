@@ -235,7 +235,7 @@ fn main() {
                     }
                 }
                 mods::finish_shared();
-                logs::info!("ended");
+                logs::info!("ended: it was quit");
                 async {}
             })
             .detach();
