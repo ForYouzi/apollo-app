@@ -1002,8 +1002,8 @@ impl AppWindow {
             let mut event_lines = crate::apc::EventLines::default();
             let (mut tick, mut relist) = (0u64, false);
             loop {
-                let Ok((core, generation)) = this.update(cx, |this, _| {
-                    (this.core.clone(), this.core_generation)
+                let Ok((core, generation, clock)) = this.update(cx, |this, _| {
+                    (this.core.clone(), this.core_generation, this.documents.entry(String::new()).or_default().clock.clone())
                 }) else { break };
                 if generation != subscribed_generation {
                     drop(subscription.take());
@@ -1012,7 +1012,7 @@ impl AppWindow {
                     let (sub, result) = cx.background_executor().spawn(async move {
                         let sub = local_core.subscribe().ok();
                         let result = crate::mirror_sync::round(&local_core, crate::mirror_sync::Work {
-                            machine: String::new(), write: None,
+                            machine: String::new(), write: None, clock,
                         });
                         (sub, result)
                     }).await;
@@ -2565,7 +2565,7 @@ impl AppWindow {
             let request = slot.request;
             // What was written meanwhile by others is read after it.
             if write.is_none() { slot.dirty = false; } else { slot.wrote = Some(Instant::now()); }
-            let work = crate::mirror_sync::Work { machine: sure, write };
+            let work = crate::mirror_sync::Work { machine: sure, write, clock: slot.clock.clone() };
             let core = self.core.clone();
             // Quit can block the foreground before the continuation gets a turn.
             let job = cx.background_executor().spawn(async move {
@@ -2630,7 +2630,7 @@ impl AppWindow {
                     logs::error!("the layout of {} is not saved: it could not be reached before the end", logs::machine(&machine));
                     break;
                 }
-                let work = crate::mirror_sync::Work { machine: sure.clone(), write: slot.shared.write() };
+                let work = crate::mirror_sync::Work { machine: sure.clone(), write: slot.shared.write(), clock: slot.clock.clone() };
                 let (_, result) = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
                 self.documents_updated(None, vec![(machine.clone(), result)], window, cx);
             }
@@ -3371,8 +3371,8 @@ impl AppWindow {
         let slot = self.documents.get(machine.as_deref().unwrap_or(""));
         let layout = slot.and_then(|slot| slot.shared.without(crate::mirror::local(pane, machine.as_deref())));
         self.model.remove_pane(pane);
-        let by = self.writer();
-        self.shared_too(machine.as_deref(), apollo_layout::Intent::Ended { terminal, kept: itself && code != Some(0), layout, by, now_ms: model::now_ms() });
+        let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
+        self.shared_too(machine.as_deref(), apollo_layout::Intent::Ended { terminal, kept: itself && code != Some(0), layout, by, now_ms });
         if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.went(&self.model, pane, model::now_ms()); }
     }
 
@@ -3550,8 +3550,8 @@ impl AppWindow {
             LaunchTarget::Tab { name, automatic } => self.new_tab_spot(&launch.space, name, *automatic, launch.focus),
             LaunchTarget::Split { target, axis, ratio } => Self::beside(target, *axis, *ratio),
         };
-        let by = self.writer();
-        self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms: model::now_ms() }, Some(told)).map(drop)
+        let (by, now_ms) = (self.writer(), self.time(machine));
+        self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms }, Some(told)).map(drop)
     }
 
     /// What the machine of a launch (`sure`: its id) is called now.
@@ -3572,7 +3572,8 @@ impl AppWindow {
         let TerminalLaunch { target, machine, focus, .. } = launch;
         let machine = machine.as_deref();
         let focus = focus && same_view;
-        let made = self.share(machine, apollo_layout::Intent::Started { op, terminal: crate::mirror::local(address, machine).to_owned(), now_ms: model::now_ms() })?;
+        let now_ms = self.time(machine);
+        let made = self.share(machine, apollo_layout::Intent::Started { op, terminal: crate::mirror::local(address, machine).to_owned(), now_ms })?;
         if self.model.pane_of(address).is_none() {
             return Err(match target { LaunchTarget::Split { .. } => "the target pane changed during launch", _ => "the target space changed during launch" }.into());
         }

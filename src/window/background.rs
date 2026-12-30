@@ -120,7 +120,8 @@ impl AppWindow {
 
     fn detach(&mut self, pane: &str) {
         let machine = on(pane).map(str::to_owned);
-        self.shared_too(machine.as_deref(), Intent::Detach { pane: local(pane, machine.as_deref()).to_owned(), now_ms: model::now_ms() });
+        let now_ms = self.time(machine.as_deref());
+        self.shared_too(machine.as_deref(), Intent::Detach { pane: local(pane, machine.as_deref()).to_owned(), now_ms });
     }
 
     /// The panes of a tab whose agents a person keeps, also one that is stopped behind its shell. One

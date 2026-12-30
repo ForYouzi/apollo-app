@@ -9,9 +9,22 @@ use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, gone, label_chan
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, sync::mpsc, time::Duration};
 
+/// The clock of the core that has a layout, by its last answer: every time in the layout is by that.
+#[derive(Clone, Default)]
+pub struct Clock(std::sync::Arc<std::sync::atomic::AtomicI64>);
+
+impl Clock {
+    fn heard(&self, answer: &Value) {
+        if let Some(there) = answer["now_ms"].as_u64() { self.0.store(there as i64 - now_ms() as i64, std::sync::atomic::Ordering::Relaxed); }
+    }
+
+    pub fn now_ms(&self) -> u64 { now_ms().saturating_add_signed(self.0.load(std::sync::atomic::Ordering::Relaxed)) }
+}
+
 #[derive(Default)]
 pub struct Slot {
     pub shared: Shared,
+    pub clock: Clock,
     /// It was read once, so what the window shows of the machine is its own.
     pub known: bool,
     /// A test put it together (`seed_layouts`).
@@ -100,6 +113,7 @@ pub struct Work {
     pub machine: String,
     /// With the version it was made from.
     pub write: Option<(Layout, u64)>,
+    pub clock: Clock,
 }
 
 pub enum Outcome {
@@ -126,8 +140,9 @@ fn rpc_error(error: anyhow::Error) -> Outcome {
     }
 }
 
-fn read(core: &Core, machine: &str, timeout: Duration) -> Result<(Layout, u64), Outcome> {
+fn read(core: &Core, machine: &str, clock: &Clock, timeout: Duration) -> Result<(Layout, u64), Outcome> {
     let result = core.call_timeout("doc.get", json!({"name":apollo_layout::DOCUMENT, "on":on(machine)}), timeout).map_err(rpc_error)?;
+    clock.heard(&result);
     let layout = Layout::read(result["value"].clone()).map_err(|e| Outcome::Undecodable(format!("Cannot use this machine's layout: {e}")))?;
     let version = result["version"].as_u64().ok_or_else(|| Outcome::Undecodable("Layout document has no version".into()))?;
     Ok((layout, version))
@@ -142,16 +157,16 @@ pub fn round(core: &Core, work: Work) -> (String, Outcome) {
 pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Outcome) {
     let deadline = std::time::Instant::now() + timeout;
     let result = match work.write {
-        Some((layout, version)) => match set(core, &work.machine, &layout, version, timeout) {
+        Some((layout, version)) => match set(core, &work.machine, &work.clock, &layout, version, timeout) {
             Ok(version) => Outcome::Written(layout, version),
             Err(e) if apc::error_kind(&e) == Some("invalid_params") => Outcome::Refused(format!("{e:#}")),
-            Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, deadline.saturating_duration_since(std::time::Instant::now())) {
+            Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, &work.clock, deadline.saturating_duration_since(std::time::Instant::now())) {
                 Ok((d, v)) => Outcome::Conflict(d, v),
                 Err(e) => e,
             },
             Err(e) => rpc_error(e),
         },
-        None => match read(core, &work.machine, timeout) {
+        None => match read(core, &work.machine, &work.clock, timeout) {
             Ok((d, v)) => Outcome::Read(d, v),
             Err(e) => e,
         },
@@ -159,8 +174,9 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
     (work.machine, result)
 }
 
-fn set(core: &Core, machine: &str, layout: &Layout, version: u64, timeout: Duration) -> anyhow::Result<u64> {
+fn set(core: &Core, machine: &str, clock: &Clock, layout: &Layout, version: u64, timeout: Duration) -> anyhow::Result<u64> {
     let answer = core.call_timeout("doc.set", json!({"name":apollo_layout::DOCUMENT, "on":on(machine), "version":version, "value":layout}), timeout)?;
+    clock.heard(&answer);
     answer["version"].as_u64().ok_or_else(|| anyhow::anyhow!("Layout write returned no version"))
 }
 
@@ -181,8 +197,8 @@ fn computer(core: &Core) -> &str { core.hello["core"]["id"].as_str().unwrap_or_d
 /// This process, in what it starts and ends: when it is gone, another one finishes that.
 pub fn writer(core: &Core) -> Writer { Writer::here(computer(core)) }
 
-fn seen(layout: &Layout, core: &Core, live: Vec<LiveTerminal>) -> Seen {
-    Seen { live, now_ms: now_ms(), gone: gone(layout, computer(core)) }
+fn seen(layout: &Layout, core: &Core, clock: &Clock, live: Vec<LiveTerminal>) -> Seen {
+    Seen { live, now_ms: clock.now_ms(), gone: gone(layout, computer(core)) }
 }
 
 fn living(address: &str, record: &Value) -> LiveTerminal {
@@ -207,10 +223,10 @@ fn local(address: &str) -> &str { crate::mirror::local(address, address.split_on
 
 /// Whether the layout and the terminals that run fit together, by what the window knows. `tried` can't
 /// be started again.
-pub fn fits(layout: &Layout, core: &Core, machine: &str, live: &HashMap<String, Value>, tried: &HashSet<String>) -> bool {
+pub fn fits(layout: &Layout, core: &Core, machine: &str, clock: &Clock, live: &HashMap<String, Value>, tried: &HashSet<String>) -> bool {
     let here = || live.iter().filter(|(address, _)| of(address) == machine).map(|(a, r)| (a.as_str(), r));
     waiting(layout, here()).iter().all(|terminal| tried.contains(terminal))
-        && apollo_layout::fits(layout, &seen(layout, core, here().map(|(a, r)| living(a, r)).collect()))
+        && apollo_layout::fits(layout, &seen(layout, core, clock, here().map(|(a, r)| living(a, r)).collect()))
 }
 
 /// The machine that an address is on.
@@ -235,10 +251,10 @@ pub fn kept(layout: &Layout, machine: &str, live: &HashMap<String, Value>) -> bo
 /// window and Apollo TUI do that when a core comes back: the first one writes, the others read that
 /// and find nothing to do. Programs that wait start again. Those that did not. `machine` is its id: its
 /// name can pass on to another one meanwhile.
-pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
+pub fn repair(core: &Core, machine: &str, clock: &Clock) -> anyhow::Result<Vec<String>> {
     let timeout = Duration::from_secs(10);
     for _ in 0..3 {
-        let (layout, version) = read(core, machine, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
+        let (layout, version) = read(core, machine, clock, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
         // After the layout, so that nothing that started in between looks gone.
         let list = core.call("terminal.list", json!({"on":on(machine)}))?;
         // Without a list, nothing says that a program is gone.
@@ -247,9 +263,9 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         let here = |address: &str| of(address).is_empty() == machine.is_empty();
         let listed: HashMap<String, Value> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?.to_owned(), t.clone()))).filter(|(address, _)| here(address)).collect();
         let live: Vec<_> = listed.iter().map(|(address, t)| living(address, t)).collect();
-        let done = apollo_layout::repair(&layout, &seen(&layout, core, live.clone()));
+        let done = apollo_layout::repair(&layout, &seen(&layout, core, clock, live.clone()));
         if done.layout != layout {
-            match set(core, machine, &done.layout, version, timeout) {
+            match set(core, machine, clock, &done.layout, version, timeout) {
                 Err(e) if apc::error_kind(&e) == Some("conflict") => continue,
                 written => { written?; }
             }
@@ -263,7 +279,7 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         let at = |terminal: &str| crate::mirror::qualify(terminal, on(machine));
         for (terminal, record) in loose(&done.layout, name, &listed) { keep(core, &at(terminal), record["die_with_parent"] == true); }
         let ended = end(core, machine, done.kill);
-        if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
+        if !ended.is_empty() { forget(core, machine, clock, ended, timeout)?; }
         let folder = |terminal: &str| listed.iter().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
         return Ok(waiting(&done.layout, listed.iter().map(|(a, t)| (a.as_str(), t))).into_iter().filter(|terminal| !starts_again(core, &at(terminal), folder(terminal))).collect());
     }
@@ -300,11 +316,11 @@ pub fn end(core: &Core, machine: &str, terminals: Vec<String>) -> Vec<String> {
 }
 
 /// They ended: nobody has to look after them any more.
-fn forget(core: &Core, machine: &str, terminals: Vec<String>, timeout: Duration) -> anyhow::Result<()> {
+fn forget(core: &Core, machine: &str, clock: &Clock, terminals: Vec<String>, timeout: Duration) -> anyhow::Result<()> {
     for _ in 0..3 {
-        let (layout, version) = read(core, machine, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
+        let (layout, version) = read(core, machine, clock, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
         let Ok(done) = layout.apply(&apollo_layout::Intent::Gone { terminals: terminals.clone() }) else { return Ok(()) };
-        match set(core, machine, &done.layout, version, timeout) {
+        match set(core, machine, clock, &done.layout, version, timeout) {
             Err(e) if apc::error_kind(&e) == Some("conflict") => continue,
             written => return written.map(drop),
         }
@@ -408,7 +424,7 @@ mod tests {
                 "doc.set" => Err(json!({ "message": "no", "data": { "kind": kind } })),
                 _ => Ok(json!({ "version": 4, "value": layout() })),
             }));
-            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)) }).1 {
+            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), clock: Clock::default() }).1 {
                 Outcome::Conflict(there, 4) if there == layout() => "there",
                 Outcome::Refused(_) => "never",
                 Outcome::Unavailable(_) => "later",
@@ -425,6 +441,33 @@ mod tests {
             layout = layout.apply(&Intent::Adopt { terminal: terminal.into(), content: Box::new(Pane::new(terminal.into())), to }).unwrap().layout;
         }
         layout
+    }
+
+    /// The clock there is ten minutes behind: by the one here, a start of this moment is long over, and
+    /// what an old one left would wait for ten minutes more.
+    #[test]
+    fn times_are_those_of_the_core_that_has_the_layout() {
+        let there = now_ms() - 600_000;
+        for (since, waits) in [(there, true), (there - 61_000, false)] {
+            let mut layout = layout();
+            let content = Box::new(Pane { terminal: None, ..Pane::default() });
+            layout = layout.apply(&Intent::Begin { op: "o".into(), content, to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None }, by: Writer { computer: "far".into(), pid: 1, started_ms: 1 }, now_ms: since }).unwrap().layout;
+            let document = std::sync::Arc::new(std::sync::Mutex::new((1, json!(layout))));
+            let (kept, terminals) = (document.clone(), json!(["t1", "t2"].map(|t| json!({ "address": t, "created_ms": 1, "keep": true }))));
+            let core = apc::with_test_rpc(move |request| {
+                let mut kept = kept.lock().unwrap();
+                Some(Ok(match request["method"].as_str().unwrap() {
+                    "doc.get" => json!({ "version": kept.0, "value": kept.1, "now_ms": there }),
+                    "doc.set" => { *kept = (kept.0 + 1, request["params"]["value"].clone()); json!({ "version": kept.0, "now_ms": there }) }
+                    "terminal.list" => json!({ "terminals": terminals }),
+                    _ => json!({}),
+                }))
+            });
+            let clock = Clock::default();
+            repair(&core, "", &clock).unwrap();
+            assert_eq!(!document.lock().unwrap().1["pending"].as_object().unwrap().is_empty(), waits);
+            assert!(clock.now_ms().abs_diff(there) < 10_000);
+        }
     }
 
     /// The window that gave t1 its place died before it said so to core.
@@ -456,9 +499,9 @@ mod tests {
                     "terminal.list" => json!({ "terminals": listed }),
                     method => { hears.lock().unwrap().push((method.to_owned(), request["params"]["terminal"].clone())); json!({}) }
                 })));
-                assert!(fits(&layout(), &core, machine, &live, &HashSet::new()), "its place is right");
+                assert!(fits(&layout(), &core, machine, &Clock::default(), &live, &HashSet::new()), "its place is right");
                 assert_eq!(kept(&layout(), machine, &live), asked.is_empty(), "{more}");
-                repair(&core, machine).unwrap();
+                repair(&core, machine, &Clock::default()).unwrap();
                 assert_eq!(*calls.lock().unwrap(), asked.iter().map(|method| ((*method).to_owned(), json!(at("t1")))).collect::<Vec<_>>(), "{more}");
             }
         }
@@ -505,10 +548,10 @@ mod tests {
             });
             std::sync::Arc::get_mut(&mut core).unwrap().hello = json!({ "core": { "id": "here" } });
             let live = records.as_array().unwrap().iter().map(|r| (r["address"].as_str().unwrap().to_owned(), r.clone())).collect();
-            assert!(!fits(&layout, &core, machine, &live, &HashSet::new()));
-            assert_eq!(repair(&core, machine).unwrap(), [""; 0]);
+            assert!(!fits(&layout, &core, machine, &Clock::default(), &live, &HashSet::new()));
+            assert_eq!(repair(&core, machine, &Clock::default()).unwrap(), [""; 0]);
             assert_eq!(*asked.lock().unwrap(), [format!("terminal.label {}", at("t1")), format!("terminal.kill {}", at("t2")), format!("terminal.recover {}", at("t1"))], "{machine}");
-            let Ok((now, _)) = read(&core, machine, Duration::from_secs(5)) else { panic!("no layout") };
+            let Ok((now, _)) = read(&core, machine, &Clock::default(), Duration::from_secs(5)) else { panic!("no layout") };
             assert_eq!((now.workspaces.len(), now.workspaces[0].name.as_deref(), now.closing.len()), (1, Some("shop"), 0));
         }
     }

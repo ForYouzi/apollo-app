@@ -60,6 +60,11 @@ impl AppWindow {
         if let Err(e) = self.share(machine, intent) { logs::debug!("a change of the layout did not count: {}", logs::why(&std::io::Error::other(e))); }
     }
 
+    /// The time for the layout of a machine: by the clock of its core.
+    pub(super) fn time(&self, machine: Option<&str>) -> u64 {
+        self.documents.get(machine.unwrap_or("")).map_or_else(model::now_ms, |slot| slot.clock.now_ms())
+    }
+
     pub(super) fn writer(&self) -> apollo_layout::Writer { mirror_sync::writer(&self.core) }
 
     /// The tree of a tab was changed here.
@@ -103,8 +108,8 @@ impl AppWindow {
             What::Pane(pane) => self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(pane)),
             _ => None,
         };
-        let by = self.writer();
-        self.shared_too(machine.as_deref(), Intent::Close { what, layout, by, now_ms: model::now_ms() });
+        let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
+        self.shared_too(machine.as_deref(), Intent::Close { what, layout, by, now_ms });
     }
 
     fn private_panes(&self, machine: Option<&str>, what: &What) -> Vec<String> {
@@ -216,14 +221,14 @@ impl AppWindow {
             // What this window itself is about to say of its programs is not missing yet.
             let soon = slot.wrote.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || self.changing_terminals.iter().any(|address| on(address).unwrap_or("") == machine);
             let layout = slot.shared.layout();
-            if mirror_sync::fits(layout, &core, machine, &self.live, &slot.tried) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
+            if mirror_sync::fits(layout, &core, machine, &slot.clock, &self.live, &slot.tried) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
             slot.mending = true;
             // As `sure`, which can't be asked here.
             let machine = self.machine_names.iter().find(|(_, name)| *name == machine).map_or(machine, |(id, _)| id).clone();
-            let core = core.clone();
+            let (core, clock) = (core.clone(), slot.clock.clone());
             cx.spawn(async move |this, cx| {
                 let at = machine.clone();
-                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at) }).await;
+                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at, &clock) }).await;
                 if let Err(e) = &done { logs::error!("cannot bring the layout of {} and its terminals together: {}", logs::machine(&machine), logs::why(e.as_ref())); }
                 let _ = this.update(cx, |this, _| {
                     let Some(slot) = this.named(&machine).and_then(|name| this.documents.get_mut(&name)) else { return };
