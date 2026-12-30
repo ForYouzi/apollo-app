@@ -455,7 +455,7 @@ fn patience(method: &str, params: &Value) -> Duration {
 }
 
 /// The supported core API generation; a generation change requires a matching app update.
-pub const GENERATION: u64 = 1;
+pub const GENERATION: u64 = 2;
 /// What the app calls on the core: a core without one of them can't run it.
 pub const USES: &[&str] = &[
     "events.subscribe", "server.status", "doc.get", "doc.set",
@@ -1583,13 +1583,13 @@ mod tests {
 
     #[test]
     fn a_core_serves_the_app_by_generation_version_and_methods() {
-        assert_eq!(check(&hello(1, "9.9.9", USES)), Ok(()));
-        assert_eq!(check(&hello(1, "0.0.1", USES)), Err(Mismatch::TooOld { have: "0.0.1".into(), need: core_min().into() }));
-        assert_eq!(check(&hello(2, "9.9.9", USES)), Err(Mismatch::Newer { generation: 2 }));
-        assert_eq!(check(&hello(1, "9.9.9", &["terminal.run"])), Err(Mismatch::Missing(USES.iter().filter(|m| **m != "terminal.run").map(|m| m.to_string()).collect())));
+        assert_eq!(check(&hello(2, "9.9.9", USES)), Ok(()));
+        assert_eq!(check(&hello(2, "0.0.1", USES)), Err(Mismatch::TooOld { have: "0.0.1".into(), need: core_min().into() }));
+        assert_eq!(check(&hello(3, "9.9.9", USES)), Err(Mismatch::Newer { generation: 3 }));
+        assert_eq!(check(&hello(2, "9.9.9", &["terminal.run"])), Err(Mismatch::Missing(USES.iter().filter(|m| **m != "terminal.run").map(|m| m.to_string()).collect())));
         // The screen for it says to update core, and how.
         let older: Vec<&str> = USES.iter().copied().filter(|m| *m != "terminal.resume").collect();
-        let why = check(&hello(1, "9.9.9", &older)).unwrap_err();
+        let why = check(&hello(2, "9.9.9", &older)).unwrap_err();
         let (title, body, foot) = crate::setup::mismatch(&why);
         assert_eq!(title, "Apollo needs a newer apollo-core");
         assert!(body.contains("(terminal.resume)") && foot.ends_with("apc update"), "{body} {foot}");

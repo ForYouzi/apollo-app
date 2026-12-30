@@ -3108,8 +3108,9 @@ impl AppWindow {
                     let record = core.call("terminal.get", json!({"terminal":addr}))?;
                     let machine = addr.split_once('/').map(|(m, _)| m);
                     if !adoptable(&record, &space, tab.as_deref(), machine) { return Ok(false); }
-                    if record["keep"].as_bool() != Some(true) {
-                        core.call("terminal.keep", json!({"terminal":addr,"keep":true}))?;
+                    // Its pane is its own, so it goes on when the agent that started it ends.
+                    if record["keep"] != true || record["die_with_parent"] == true {
+                        core.call("terminal.keep", json!({"terminal":addr,"keep":true,"outlive_parent":true}))?;
                     }
                     anyhow::Ok(true)
                 })();
@@ -3441,6 +3442,8 @@ impl AppWindow {
                     match this.commit_launch(launch, op, &address, cwd, revision == this.navigation_revision) {
                         Ok(value) => {
                             logs::debug!("{name} started {address}");
+                            // Others see it as soon as they can: before this window attaches to it.
+                            this.flush_documents(false, window, cx);
                             let fresh = this.model.pane_of(&address).map(|pane| FreshLaunch { pane, address: &address, size });
                             this.sync_with_launch(fresh, window, cx);
                             Ok(value)

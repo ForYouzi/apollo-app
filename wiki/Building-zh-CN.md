@@ -2,7 +2,7 @@
 
 错误报告、mod API 请求和代码贡献，见[贡献指南](https://github.com/ForYouzi/apollo-app/blob/main/CONTRIBUTING.md)。
 
-克隆仓库时要包含子模块。使用 Rust 1.95.0 和 Zig 0.16.0，即 [CI](https://github.com/ForYouzi/apollo-app/blob/main/.github/workflows/ci.yml) 使用的版本。
+克隆仓库时要包含子模块。使用 Rust 1.101.0 和 Zig 0.16.0，即 [CI](https://github.com/ForYouzi/apollo-app/blob/main/.github/workflows/ci.yml) 使用的版本。
 Linux 需要该工作流中列出的开发包。
 
 ```sh

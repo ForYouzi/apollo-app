@@ -693,7 +693,7 @@ mod tests {
         let file = crate::mods::home().join("core/latest.json");
         set_core(Some("0.1.1".into()), None);
         assert!(check_core(&manifest, &CORE).is_err(), "no list there");
-        for (version, generation, offered) in [("0.1.2", 1, true), ("0.1.1", 1, false), ("0.1.0", 1, false), ("0.2.0", 2, false), ("0.1.2", 1, true)] {
+        for (version, generation, offered) in [("0.1.2", 2, true), ("0.1.1", 2, false), ("0.1.0", 2, false), ("0.2.0", 3, false), ("0.1.2", 2, true)] {
             std::fs::write(&file, format!(r#"{{"version":"{version}","generation":{generation},"notes":"v{version}","targets":{{}}}}"#)).unwrap();
             check_core(&manifest, &CORE).unwrap();
             assert_eq!(core().ready.as_deref(), offered.then_some(version), "{version}, generation {generation}");

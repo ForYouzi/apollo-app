@@ -96,8 +96,8 @@ platform and keep the other platforms' behavior unchanged (and tested).
 
 ## Building and testing
 
-Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
-`.github/workflows/ci.yml`; set `ZIG` if `zig` is not on PATH).
+Clone with submodules. Use Rust 1.101.0 and Zig 0.16.0 (the versions in
+`rust-toolchain.toml` and `.github/workflows/ci.yml`; set `ZIG` if `zig` is not on PATH).
 
 - `just build`, `just test`, `just check`. The full test recipes (including
   `just pre-release`) are for humans, not agent sessions.
