@@ -291,6 +291,21 @@ impl Model {
         (p.tabs.iter().position(|x| x.id == c.id).unwrap_or(0) + 1).to_string()
     }
 
+    /// What a pane is called while no agent there has a name: what someone called it, else its
+    /// space and its number there (`storefront #1`).
+    pub fn pane_name(&self, p: &Space, pane: &Node, home: &str) -> String {
+        pane.title.clone().unwrap_or_else(|| self.default_pane_name(p, pane, home))
+    }
+
+    pub fn default_pane_name(&self, p: &Space, pane: &Node, home: &str) -> String {
+        format!("{} #{}", self.space_name(p, home), pane.number.unwrap_or_default())
+    }
+
+    /// Numbers the panes that came to a space.
+    pub fn number_panes(&mut self, space: &str) {
+        if let Some(p) = self.space_mut(space) { crate::layout::number_panes(p.tabs.iter_mut().map(|c| &mut c.root)); }
+    }
+
     pub fn add_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab) {
         self.insert_space(id, name, folder, ctx, true);
     }
@@ -304,6 +319,7 @@ impl Model {
         let show = show || self.active_index().is_none();
         let active = Some(ctx.id.clone());
         self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, tabs: vec![ctx], active, rest: Default::default() });
+        self.number_panes(id);
         self.recent.retain(|r| r.name != name);
         if show {
             self.active = Some(id.to_owned());
@@ -324,11 +340,12 @@ impl Model {
         let Some(p) = self.space_mut(space) else { return false };
         if !select {
             p.tabs.push(ctx);
-            return true;
+        } else {
+            let at = p.active.as_deref().and_then(|a| p.tabs.iter().position(|c| c.id == a)).map_or(p.tabs.len(), |i| i + 1);
+            p.active = Some(ctx.id.clone());
+            p.tabs.insert(at, ctx);
         }
-        let at = p.active.as_deref().and_then(|a| p.tabs.iter().position(|c| c.id == a)).map_or(p.tabs.len(), |i| i + 1);
-        p.active = Some(ctx.id.clone());
-        p.tabs.insert(at, ctx);
+        self.number_panes(space);
         true
     }
 
@@ -347,7 +364,7 @@ impl Model {
     }
 
     fn insert_split(&mut self, target: &str, axis: Axis, block: Node, focus: bool) -> bool {
-        let machine = self.space_of(target).and_then(|s| s.machine.clone());
+        let (space, machine) = self.space_of(target).map(|s| (s.id.clone(), s.machine.clone())).unwrap_or_default();
         let container = self.fresh_id_on("s", machine.as_deref());
         let new_pane = block.id.clone();
         let Some(c) = self.tab_of_mut(target) else { return false };
@@ -358,6 +375,7 @@ impl Model {
             c.zoomed = None;
             c.focus(&new_pane);
         }
+        self.number_panes(&space);
         true
     }
 
@@ -786,6 +804,34 @@ mod tests {
         assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), ["1", "review", "3"]);
         m.space_mut("p1").unwrap().name = "api".into();
         assert_eq!(m.space_name(m.space("p1").unwrap(), "/home/me"), "api");
+    }
+
+    #[test]
+    fn a_pane_keeps_its_number_until_it_closes_and_a_new_one_gets_the_smallest_free() {
+        let mut m = model_with_one();
+        m.split("x1", Axis::Row, "x2", "t2");
+        m.add_tab("p1", Tab::new("c2", "", "x3", "t3"));
+        m.add_space("p2", "web", "/w", Tab::new("c3", "", "y1", "t9"));
+        let names = |m: &Model| ["x1", "x2", "x3", "x4", "x5", "y1"].map(|id| {
+            let pane = m.tab_of(id)?.root.find(id)?;
+            Some(m.pane_name(m.space_of(id)?, pane, "/home"))
+        }).into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(names(&m), ["api #1", "api #2", "api #3", "web #1"]);
+        // Moved, swapped and with its tab elsewhere: still the same.
+        assert!(m.move_pane("x1", "x2", Some(crate::layout::Edge::Bottom)));
+        assert_eq!(m.swap_panes("x1", "x2"), Ok(()));
+        assert!(m.move_tab("c2", 1));
+        assert_eq!(names(&m), ["api #1", "api #2", "api #3", "web #1"]);
+        // #1 closes: the others keep theirs, the next one is #1, whatever it is.
+        m.remove_pane("x1");
+        assert_eq!(names(&m), ["api #2", "api #3", "web #1"]);
+        m.split_with("x2", Axis::Row, Node::block("x4", Content::Mod { name: "markdown".into(), props: Value::Null }));
+        m.add_tab_unselected("p1", Tab::new("c4", "", "x5", "t5"));
+        assert_eq!(names(&m), ["api #2", "api #3", "api #1", "api #4", "web #1"]);
+        // A renamed space changes the text; what a person called the pane comes first.
+        m.space_mut("p1").unwrap().name = "店面".into();
+        m.tab_of_mut("x3").unwrap().root.find_mut("x3").unwrap().title = Some("server".into());
+        assert_eq!(names(&m), ["店面 #2", "server", "店面 #1", "店面 #4", "web #1"]);
     }
 
     #[test]

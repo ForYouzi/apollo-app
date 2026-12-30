@@ -93,6 +93,12 @@ fn map_node(node: &mut Node, map: &impl Fn(&str) -> String) {
 }
 
 impl Document {
+    /// Numbers for panes from before they had any. Done as it is read, so that every window has the
+    /// same ones and none has to write them.
+    pub fn number_panes(&mut self) {
+        for space in &mut self.spaces { crate::layout::number_panes(space.tabs.iter_mut().map(|t| &mut t.root)); }
+    }
+
     pub fn capture(model: &Model, machine: Option<&str>) -> Self {
         let map = |s: &str| local(s, machine).to_owned();
         Self {
@@ -290,6 +296,27 @@ mod tests {
         m.tab_mut("t").unwrap().root.find_mut("p").unwrap().title = None;
         Document::capture(&m, None).replace(&mut other, None);
         assert_eq!(other.tab("t").unwrap().root.find("p").unwrap().title, None);
+    }
+    #[test]
+    fn a_document_from_before_pane_numbers_gets_the_same_ones_everywhere_and_is_not_written_for_them() {
+        let pane = |id: &str| serde_json::json!({"id":id,"type":"block","content":{"terminal":id}});
+        let tab = |id: &str, panes: Vec<serde_json::Value>| serde_json::json!({"id":id,"name":"","root":{"id":id,"type":"row","children":panes}});
+        let mut numbered = pane("c");
+        numbered["number"] = 1.into();
+        let mut twice = numbered.clone();
+        twice["id"] = "d".into();
+        let old = serde_json::json!({"spaces":[{"id":"s","name":"work","folder":"/w","tabs":[tab("t", vec![pane("a"), pane("b")]), tab("u", vec![numbered, twice])]}]});
+        let read = || { let mut d: Document = serde_json::from_value(old.clone()).unwrap(); d.number_panes(); d };
+        let mut m = Model::default();
+        read().replace(&mut m, Some("mac"));
+        assert_eq!(m.tabs().flat_map(|t| t.root.panes()).map(|p| (p.id.as_str(), p.number.unwrap())).collect::<Vec<_>>(), [("mac/a", 2), ("mac/b", 3), ("mac/c", 1), ("mac/d", 4)]);
+        // What a window has is what it read: nothing to write, and nothing to fight about.
+        assert_eq!(Document::capture(&m, Some("mac")), read());
+        // The next real change takes them along.
+        m.remove_pane("mac/b");
+        let written = serde_json::to_value(Document::capture(&m, Some("mac"))).unwrap();
+        assert_eq!(written["spaces"][0]["tabs"][0]["root"]["children"][0]["number"], 2);
+        assert_eq!(written["spaces"][0]["tabs"][1]["root"]["children"][1]["number"], 4);
     }
     #[test]
     fn a_single_pane_does_not_restore_zoom() {
