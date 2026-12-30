@@ -316,6 +316,14 @@ fn peek_field(cx: &mut gpui::TestAppContext) {
         this.peek_terminal("t9", window, cx);
         assert!(this.peek_term().is_none());
     });
+    // What is written stays with its agent when the machine is called something else.
+    view.update_in(cx, |this, window, cx| {
+        this.live.insert("box/t7".into(), json!({"address":"box/t7","state":"live"}));
+        this.open_peek_field("box/t7", window, cx);
+        this.set_peek_text("box/t7", "a draft", window, cx);
+        this.rename_machine("box", "den", None);
+        assert_eq!((this.peek_text("den/t7", cx).as_str(), this.peek_fields.contains_key("box/t7")), ("a draft", false));
+    });
 }
 
 #[test]
@@ -922,8 +930,29 @@ fn last_view_in_front(cx: &mut gpui::TestAppContext) {
         this.terminal_ended(&slot, window, cx);
     });
     settle(cx);
+    view.update_in(cx, |this, _, _| {
+        this.menu_view = this.overlays.last().unwrap().view.clone();
+        assert!(this.menu_is_late(), "nor is what the clipboard has");
+        this.menu_view = None;
+    });
     choose(cx);
     assert_eq!(left(cx), (vec!["popup"], vec![]));
+    // A close key that comes right after it ended is not for the popup either.
+    child(cx);
+    view.update_in(cx, |this, window, cx| {
+        this.run("agent.interrupt", json!({}), window, cx);
+        let slot = this.terms.iter().find(|(_, t)| t.address == "t3").unwrap().0.clone();
+        this.terminal_ended(&slot, window, cx);
+        this.run_key("pane.close", serde_json::Value::Null, window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(view.update_in(cx, |this, _, _| this.overlays.len()), 1);
+    let stop = requests.try_iter().find(|(method, _)| method == "terminal.interrupt").unwrap().1;
+    assert_eq!((&stop["terminal"], &stop["key"]), (&json!("t3"), &json!("esc")));
+    settle(cx);
+    view.update_in(cx, |this, window, cx| this.run_key("pane.close", serde_json::Value::Null, window, cx));
+    settle(cx);
+    assert_eq!(left(cx), (vec![], vec!["t7".into()]));
 }
 
 #[test]

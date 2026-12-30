@@ -2592,7 +2592,8 @@ impl AppWindow {
             let timeout = Duration::from_secs(if address.contains('/') { 2 } else { 10 });
             let result = pending.reply.recv_timeout(timeout).unwrap_or_else(|e| {
                 logs::error!("{} may not have its new place: no answer before the end ({e})", logs::terminal(&address));
-                Err(format!("terminal change did not finish before quit: {e}"))
+                // Its place is there, and a repair finishes what goes with it.
+                if pending.change == TerminalChange::Keep { Ok(Value::Null) } else { Err(format!("terminal change did not finish before quit: {e}")) }
             });
             self.apply_terminal_change(address, &pending, result, window, cx);
         }
@@ -2649,6 +2650,10 @@ impl AppWindow {
         if let Some(slot) = slot { slot.shared.show(&mut self.model, Some(new)); }
         view.apply(&mut self.model);
         for layout in self.overlays.iter_mut().filter_map(|o| o.layout.as_mut()) { rename_shown(layout, old, new); }
+        self.peek_fields = std::mem::take(&mut self.peek_fields).into_iter().map(|(address, field)| match address.split_once('/') {
+            Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), field),
+            _ => (address, field),
+        }).collect();
         self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, new));
         self.before_end = self.before_end.as_ref().map(|before| Box::new(before.renamed(old, new)));
     }
@@ -3328,7 +3333,7 @@ impl AppWindow {
         if let Some(o) = self.overlays.iter().find(|o| o.layout.as_ref().is_some_and(|l| l.find(block).is_some())) {
             let id = o.id.clone();
             if id == shell_run::POPUP && let Some(address) = self.terms.get(block).map(|t| t.address.clone()) { self.notify_launch_failure(&address, window, cx); }
-            let starter = self.peek_starter.take().filter(|_| id == PEEK);
+            let starter = if id == PEEK { self.peek_starter.take() } else { None };
             self.close_overlay(&id, window, cx);
             // The agent that was shown over the tab is gone: its starter is there again.
             if let Some(starter) = starter.filter(|a| self.live.contains_key(a) && self.model.status(a).is_some()) {
@@ -3883,7 +3888,14 @@ impl AppWindow {
             let result = placed.and_then(|()| (|| {
                 // A pane only shows one of Apollo TUI's: nothing about it changes in the core.
                 if crate::apc::of_apollo_tui(&known, &live) { return anyhow::Ok(Value::Null); }
-                let record = core.call("terminal.get", json!({"terminal":addr}))?;
+                // Without a clear no core may have done it all the same. The place is written, so a repair does
+                // what is missing: without the place nobody would find the program.
+                let settle = |error: anyhow::Error| {
+                    if !keep || !crate::apc::is_unsure(&error) { return Err(error); }
+                    logs::error!("{} may not be kept yet: {}", logs::terminal(&known), logs::why(error.as_ref()));
+                    Ok(Value::Null)
+                };
+                let record = match core.call("terminal.get", json!({"terminal":addr})) { Ok(record) => record, Err(e) => return settle(e) };
                 // What is known of it can be older than its label.
                 live.entry(known.clone()).or_insert_with(|| record.clone())["labels"] = record["labels"].clone();
                 if crate::apc::of_apollo_tui(&known, &live) { return Ok(record["labels"].clone()); }
@@ -3899,11 +3911,10 @@ impl AppWindow {
                 // It is no longer only over the tab.
                 if keep && record["labels"][crate::mirror_sync::POPUP].is_string() { labels[crate::mirror_sync::POPUP] = "".into(); }
                 if params["outlive_parent"].is_boolean() { before["outlive_parent"] = (record["die_with_parent"] != true).into(); }
-                core.call("terminal.keep", params)?;
+                if let Err(e) = core.call("terminal.keep", params) { return settle(e); }
                 if labels == json!({}) { return Ok(Value::Null); }
                 let Err(error) = core.call("terminal.label", json!({"terminal":addr,"labels":labels})) else { return Ok(Value::Null) };
-                // Without a clear no it may have its label all the same.
-                if keep && matches!(crate::apc::error_kind(&error), None | Some("unavailable")) { return Err(error); }
+                if keep && crate::apc::is_unsure(&error) { return settle(error); }
                 Err(match core.call("terminal.keep", before) {
                     Ok(_) => error,
                     Err(e) => anyhow::anyhow!("{error:#}. What ends it could not be put back: {e:#}"),
@@ -4015,8 +4026,10 @@ impl AppWindow {
 
     fn run_key(&mut self, name: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
         // Close the dialog holding the keyboard, not the terminal behind it.
-        if closes_shown(name, &args) && self.shown_overlays().any(|o| o.kind.modal_keys())
-        {
+        let front = if closes_shown(name, &args) { self.shown_overlays().rev().find(|o| o.kind.modal_keys()).map(|o| o.id.clone()) } else { None };
+        if let Some(front) = front {
+            // The view in front ended by itself just now: the key was for that one.
+            if self.over_tab().is_some_and(|(id, _)| id == front) && self.close_is_late(None, true, cx) { return; }
             self.run("overlay.close", json!({}), window, cx);
         } else {
             self.run(name, args, window, cx);
@@ -4112,6 +4125,10 @@ impl AppWindow {
         // The pane a click on its header or menu names. A script that names one means that one.
         let named = Self::arg(&args, "pane").filter(|_| person && name == "pane.close").map(str::to_owned);
         if (named.is_some() || closes_shown(name, &args)) && self.close_is_late(named.as_deref(), person, cx) {
+            return json!({ "ok": true });
+        }
+        // What the clipboard has goes to nobody that the menu was not opened over.
+        if person && matches!(name, "terminal.paste" | "terminal.paste_image") && self.menu_is_late() {
             return json!({ "ok": true });
         }
         // What is in front is a terminal's view over the tab: that closes, and nothing ends.
@@ -10906,14 +10923,15 @@ export default class extends View {
             ("terminal.park", "t2", vec![kept("t2", false, false), kept("t2", true, true)], "no such label"),
             ("terminal.keep", "t3", vec![kept("t3", true, true), kept("t3", false, false)], "no such label"),
             ("terminal.keep", "t4", vec![kept("t4", true, true), kept("t4", false, false)], "could not be put back"),
-            // The labels may be there: tied again it would end in a pane of its own.
-            ("terminal.keep", "t5", vec![kept("t5", true, true)], "no answer from there"),
+            // The labels may be there: it stays in its pane, and a repair does what is missing.
+            ("terminal.keep", "t5", vec![kept("t5", true, true)], ""),
         ] {
             assert_eq!(view.update_in(cx, |this, window, cx| this.run_as(name, json!({"terminal":terminal}), false, window, cx))["pending"], true);
             cx.run_until_parked();
             assert_eq!(requests.try_iter().collect::<Vec<_>>(), sent, "{terminal}");
             view.update_in(cx, |this, _, _| {
-                assert_eq!(this.model.all_addresses(), ["t1"], "{terminal}");
+                assert_eq!(this.model.all_addresses(), if says.is_empty() { vec!["t1", terminal] } else { vec!["t1"] }, "{terminal}");
+                if says.is_empty() { return; }
                 let told = this.overlays.last().unwrap().instance.as_ref().unwrap().props["body"].as_str().unwrap().to_owned();
                 assert!(told.contains(says), "{told}");
             });

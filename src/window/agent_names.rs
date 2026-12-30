@@ -444,6 +444,9 @@ impl AppWindow {
                 && cx.background_executor().now() - v.at < Duration::from_secs(1) && self.shown_view(None) == v.front)
     }
 
+    /// Whether another terminal is in front than when the menu or the palette opened that a command comes from.
+    pub(super) fn menu_is_late(&self) -> bool { self.menu_view.as_ref().is_some_and(|v| self.shown_view(v.pane.as_deref()).as_ref() != Some(v)) }
+
     /// Closes the view of another terminal in a pane or an agent block, and ends nothing: what is
     /// there without it is back. False: there is none in this pane (default: the focused one).
     pub(super) fn close_shown_view(&mut self, pane: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {

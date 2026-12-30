@@ -187,7 +187,7 @@ impl There {
     /// gone needs no removing.
     fn is_as_before(&self, step: &Step) -> Result<()> {
         let (path, is) = match step {
-            Step::Change { path, before, .. } => (path, self.read(path).map(|now| now == *before)),
+            Step::Put { path, before, .. } | Step::Change { path, before, .. } => (path, self.read(path).map(|now| now == *before)),
             Step::Remove { path, before } => (path, self.read(path).map(|now| now.is_none_or(|now| now == *before))),
             _ => return Ok(()),
         };
@@ -210,18 +210,19 @@ impl There {
     /// Does what the plan says. Nothing is written when a file of the person has something else by then.
     fn carry_out(&self, plan: hooks::Plan) -> Result<Vec<String>> {
         for step in &plan.steps { self.is_as_before(step)?; }
+        // Core compares and writes in one go: a change that the person makes meanwhile is never lost.
+        let only = |before: &Option<Vec<u8>>| match before {
+            Some(old) => json!({"replaces": STANDARD.encode(old)}),
+            None => json!({"create": true}),
+        };
         for step in &plan.steps {
             match step {
-                Step::Put { path, bytes, program } => {
-                    self.write(path, bytes, json!({}))?;
+                Step::Put { path, before, bytes, program } => {
+                    self.write(path, bytes, only(before))?;
                     // Agents start it with its interpreter, so it works without.
                     if *program && self.machine.os != Os::Windows { let _ = self.exec(vec!["chmod".into(), "755".into(), path.clone()]); }
                 }
-                // Core compares and writes in one go: a change that the person makes meanwhile is never lost.
-                Step::Change { path, before, after } => self.write(path, after, match before {
-                    Some(old) => json!({"replaces": STANDARD.encode(old)}),
-                    None => json!({"create": true}),
-                })?,
+                Step::Change { path, before, after } => self.write(path, after, only(before))?,
                 Step::Remove { path, .. } => {
                     self.is_as_before(step)?;
                     self.remove(path)?;

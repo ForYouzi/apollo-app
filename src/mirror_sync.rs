@@ -266,7 +266,12 @@ fn imported(core: &Core, address: &str, listed: &HashMap<String, Value>, at: imp
     for (other, record) in listed.iter().filter(|(other, _)| *other != address) {
         let Some(its) = held(record).filter(|its| its.key == key) else { continue };
         // One of an import that runs by now has said nothing yet.
-        let keeps = if record["pid"].is_u64() { its.pid == 0 || Processes::read(&core.call("terminal.processes", json!({"terminal":at(local(other))}))?).lives(its.pid) }
+        let keeps = if record["pid"].is_u64() && its.pid != 0 {
+                let answer = core.call("terminal.processes", json!({"terminal":at(local(other))}))?;
+                let lives = Processes::read(&answer).lives(its.pid);
+                if !lives && answer["complete"] == false { anyhow::bail!("core can't list all processes of {} now", crate::logs::terminal(other)); }
+                lives
+            } else if record["pid"].is_u64() { true }
             else { its.argv.is_some() && (its.started_ms, other.len(), other.as_str()) > (0, address.len(), address) };
         if keeps { return Ok(None); }
     }
@@ -375,8 +380,14 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock, resting: &HashSet<Strin
         for terminal in waiting(&done.layout, listed.iter().map(|(a, t)| (a.as_str(), t))).into_iter().filter(|terminal| !resting.contains(terminal)) {
             let Some((address, record)) = listed.iter().find(|(address, _)| local(address) == terminal) else { continue };
             let is_new = record["labels"][IMPORTED].is_string();
-            let started = if is_new && agents { imported(core, address, &listed, at).map_err(|e| not_started(&at(&terminal), &e)) } else { Ok(None) }
-                .and_then(|conversation| start_again(core, &at(&terminal), conversation));
+            let conversation = if is_new && agents { imported(core, address, &listed, at).map_err(|e| not_started(&at(&terminal), &e)) } else { Ok(None) };
+            // It gets a shell, and must not look like the one that has the conversation when this ends halfway.
+            if is_new && agents && matches!(conversation, Ok(None)) && held(record).is_some_and(|held| held.pid == 0) {
+                label(core, machine, vec![(terminal.clone(), [(CONVERSATION_LABEL, None), (RESUME_LABEL, None)].into())]);
+            }
+            // Its terminal was made where there is surely a folder. Only the layout knows its own.
+            let folder = if is_new { done.layout.panes().find(|(.., pane)| pane.terminal.as_ref() == Some(&terminal)).and_then(|(space, _, _, pane)| pane.cwd.clone().or_else(|| Some(space.cwd.clone()))) } else { None };
+            let started = conversation.and_then(|conversation| start_again(core, &at(&terminal), conversation, folder.filter(|folder| !folder.is_empty())));
             match started {
                 Err(why) => failed.push((terminal, why)),
                 Ok(()) if is_new => label(core, machine, vec![(terminal, [(IMPORTED, None)].into())]),
@@ -409,11 +420,11 @@ fn tie(core: &Core, address: &str) {
 /// Core starts it with its resume command, else its shell, in the folder that it knows: that of the
 /// agent, which can be another one than its shell had. A folder from here would be the wish of a
 /// person and come before that. When somebody else did meanwhile, that is as good. A `conversation` that
-/// core doesn't know yet is told first, with its key: core gives it to one terminal at most.
-fn start_again(core: &Core, address: &str, conversation: Option<(String, Vec<String>)>) -> Result<(), Failed> {
+/// core doesn't know yet is told first, with its key and its `folder`: core gives it to one terminal at most.
+fn start_again(core: &Core, address: &str, conversation: Option<(String, Vec<String>)>, folder: Option<String>) -> Result<(), Failed> {
     let mut params = json!({"terminal":address});
     if let Some((key, argv)) = conversation {
-        match core.call("terminal.resume", json!({"terminal":address, "argv":argv, "how":"shell", "key":key})) {
+        match core.call("terminal.resume", json!({"terminal":address, "argv":argv, "cwd":folder, "how":"shell", "key":key})) {
             // The screen above it would be that of the import.
             Ok(_) => params["screen"] = false.into(),
             // Core can't keep that command: a shell.
@@ -599,7 +610,7 @@ mod tests {
         let claude = |pid: u32, started_ms: u64, argv: &[&str]| json!({ "apollo.conversation": "claude/one", "apollo.conversation-pid": pid.to_string(), "apollo.resume": label(pid, started_ms, argv), "tui.import.run": "x" });
         let imported = || claude(0, 0, &["claude", "--permission-mode", "plan"]);
         let own = json!({ "tui.import.run": "x", "apollo.resume": json!({ "agent": "prime", "pid": 0, "started_ms": 0, "argv": ["prime", "--continue"] }).to_string() });
-        let command = |argv: &[&str], key: &str| ("terminal.resume".to_owned(), json!({ "terminal": "box/t2", "argv": argv, "how": "shell", "key": key }));
+        let command = |argv: &[&str], key: &str| ("terminal.resume".to_owned(), json!({ "terminal": "box/t2", "argv": argv, "cwd": "/code", "how": "shell", "key": key }));
         let (again, shell) = (("terminal.recover".to_owned(), json!({ "terminal": "box/t2", "screen": false })), ("terminal.recover".to_owned(), json!({ "terminal": "box/t2" })));
         let over = ("terminal.label".to_owned(), json!({ "terminal": "box/t2", "labels": { "tui.import.run": "" } }));
         let plan = command(&["claude", "--permission-mode", "plan", "--resume", "one"], "claude/one");
@@ -611,6 +622,7 @@ mod tests {
             ("its own command", own, json!({}), true, "", vec![command(&["prime", "--continue"], &format!("prime/{}", crate::update::sha256(b"/code\0prime\0--continue"))), again.clone(), over.clone()]),
             ("open in another", imported(), json!({ "pid": 9, "labels": claude(20, 5, &kept) }), true, "", vec![shell.clone(), over.clone()]),
             ("it began in another", imported(), json!({ "pid": 9, "labels": imported() }), true, "", vec![shell.clone(), over.clone()]),
+            ("nobody knows", imported(), json!({ "pid": 9, "labels": claude(22, 5, &kept) }), true, "", vec![]),
             ("ended in another", imported(), json!({ "pid": 9, "labels": claude(21, 5, &kept) }), true, "", went_on.clone()),
             ("another waits with it", imported(), json!({ "waiting": true, "reason": "parked", "labels": claude(20, 5, &kept) }), true, "", vec![shell.clone(), over.clone()]),
             ("an older pane has it, too", imported(), json!({ "waiting": true, "reason": "parked", "labels": imported() }), true, "", went_on.clone()),
@@ -624,19 +636,24 @@ mod tests {
             let second = json!({ "address": "box/t2", "created_ms": 1, "cwd": "/code", "keep": true, "waiting": true, "reason": "parked", "labels": labels });
             let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let hears = calls.clone();
+            let gave_up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let gives_up = gave_up.clone();
             let core = apc::with_test_rpc(move |request| Some(match request["method"].as_str().unwrap() {
                 "doc.get" => Ok(json!({ "version": 1, "value": layout() })),
                 "terminal.list" => Ok(json!({ "terminals": [first, second] })),
-                "terminal.processes" => Ok(json!({ "complete": true, "processes": [{ "pid": 9, "name": "sh", "argv": ["sh"] }, { "pid": 20, "name": "claude", "argv": ["claude"] }] })),
+                "terminal.processes" => Ok(json!({ "complete": !first["labels"]["apollo.conversation-pid"].as_str().is_some_and(|pid| pid == "22"), "processes": [{ "pid": 9, "name": "sh", "argv": ["sh"] }, { "pid": 20, "name": "claude", "argv": ["claude"] }] })),
                 method => {
                     let params = &request["params"];
+                    if params["labels"]["apollo.conversation"] == "" { gives_up.store(true, std::sync::atomic::Ordering::SeqCst); }
                     if method != "terminal.label" || params["labels"]["tui.import.run"].is_string() { hears.lock().unwrap().push((method.to_owned(), params.clone())); }
                     if method == "terminal.resume" && !resumed.is_empty() { Err(json!({ "message": "no", "data": { "kind": resumed } })) } else { Ok(json!({})) }
                 }
             }));
             let failed = repair(&core, "box", &Clock::default(), &resting, agents).unwrap();
             assert_eq!(*calls.lock().unwrap(), wanted, "{what}");
-            assert_eq!(failed, if resumed == "unavailable" { vec![("t2".to_owned(), Failed::ForNow)] } else { vec![] }, "{what}");
+            // One that gets a shell doesn't look as if it had the conversation.
+            assert_eq!(gave_up.load(std::sync::atomic::Ordering::SeqCst), agents && wanted.first() == Some(&shell), "{what}");
+            assert_eq!(failed, if resumed == "unavailable" || what == "nobody knows" { vec![("t2".to_owned(), Failed::ForNow)] } else { vec![] }, "{what}");
         }
     }
 

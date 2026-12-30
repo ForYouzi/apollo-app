@@ -198,7 +198,9 @@ impl AppWindow {
     /// Presses an agent's stop key, and says whether the core could.
     pub(super) fn agent_interrupt(&mut self, args: &Value, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
         let Some(terminal) = self.agent_arg(args, window, cx).filter(|t| self.live.contains_key(t)) else { return json!({ "error": "no agent to interrupt" }) };
-        self.machine_job("agent.interrupt", terminal.clone(), reply, move |core| call(core, "terminal.interrupt", json!({ "terminal": terminal, "timeout": 1 })), |_, _, _, _| None, window, cx);
+        // Core only guesses the key where nobody says it.
+        let key = self.agent_kind(&terminal).map(|_| "esc");
+        self.machine_job("agent.interrupt", terminal.clone(), reply, move |core| call(core, "terminal.interrupt", json!({ "terminal": terminal, "key": key, "timeout": 1 })), |_, _, _, _| None, window, cx);
         json!({ "ok": true })
     }
 

@@ -88,15 +88,22 @@ impl AppWindow {
         field.input.update(cx, |input, cx| input.set_value("", window, cx));
         field.sending.push_back((text, front));
         if field.sending.len() > 1 { return; }
-        let agent = agent.to_owned();
+        // Its machine can be called something else by then.
+        let input = field.input.clone();
+        let called = move |this: &Self| this.peek_fields.iter().find(|(_, field)| field.input == input).map(|(agent, _)| agent.clone());
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok(Some((core, (text, front)))) = this.update(cx, |this, _| Some((this.core.clone(), this.peek_fields.get(&agent)?.sending.front()?.clone()))) {
-                let to = agent.clone();
+            while let Ok(Some((core, to, (text, front)))) = this.update(cx, |this, _| {
+                let agent = called(this)?;
+                Some((this.core.clone(), this.sure_address(&agent), this.peek_fields[&agent].sending.front()?.clone()))
+            }) {
                 // While it waited for the one before it, that agent may have ended and another program begun.
                 let sent = cx.background_executor().spawn(async move { core.call("terminal.send", json!({ "terminal": to, "text": text, "if_front": front })) }).await;
-                let _ = this.update_in(cx, |this, window, cx| match sent {
-                    Ok(_) => { if let Some(field) = this.peek_fields.get_mut(&agent) { field.sending.pop_front(); } }
-                    Err(error) => this.not_sent(&agent, &error, window, cx),
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let Some(agent) = called(this) else { return };
+                    match sent {
+                        Ok(_) => { this.peek_fields.get_mut(&agent).unwrap().sending.pop_front(); }
+                        Err(error) => this.not_sent(&agent, &error, window, cx),
+                    }
                 });
             }
         }).detach();

@@ -258,8 +258,9 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
 /// Before what is no terminal in `things`.
 const NO_TERMINAL: &str = "no terminal: ";
 
-/// Done twice, a swap is undone and a pane of a mod is there twice. Anything else changes nothing then.
-fn harms_twice(intent: &Intent) -> bool { matches!(intent, Intent::Swap { .. } | Intent::Show { .. }) }
+/// Done twice, a swap is undone, a pane of a mod is there twice, and a moved pane goes once more, away from
+/// what came to it. Anything else changes nothing then.
+fn harms_twice(intent: &Intent) -> bool { matches!(intent, Intent::Swap { .. } | Intent::Show { .. } | Intent::MovePane { .. }) }
 
 /// Whether what such an intent changed between `old` and `sent` is in the layout that the core has `now`.
 fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool {
@@ -271,6 +272,10 @@ fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool 
                 Some(at(one)? < at(other)?)
             };
             one_first(old).zip(one_first(sent)).is_some_and(|(old, sent)| old != sent) && one_first(now) == one_first(sent)
+        }
+        Intent::MovePane { pane, .. } => {
+            let tab = |layout: &Layout| layout.panes().find(|(_, _, id, _)| *id == layout.resolve(pane)).map(|(_, tab, ..)| tab.id.clone());
+            tab(sent).is_some_and(|there| tab(old).is_some_and(|before| before != there) && tab(now) == Some(there))
         }
         Intent::Show { content, .. } => {
             let shows = |layout: &Layout, id: &str| layout.panes().any(|(_, _, pane, has)| pane == id && has.terminal.is_none() && has.app == content.app);
@@ -980,6 +985,27 @@ mod tests {
         day.shared.act(close(What::Tab("w1:t2".into()))).unwrap();
         day.shared.read(saved.apply(&files("theirs", tab())).unwrap().layout, version + 2);
         assert!(day.shared.layout().panes().any(|(.., pane)| pane.app.as_ref().is_some_and(|app| app["props"]["root"] == "theirs")), "{:?}", day.shared.layout());
+    }
+
+    /// What came to a pane after it moved stays beside it.
+    #[test]
+    fn a_pane_that_moved_does_not_move_again() {
+        for arrived in [true, false] {
+            let mut day = Day::new();
+            let a = day.start(space("storefront"));
+            let b = day.beside(&a, Axis::Row);
+            let (before, version) = day.shared.write().unwrap();
+            day.shared.written(before.clone(), version + 1);
+            let to = Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None };
+            day.shared.act(Intent::MovePane { pane: b.clone(), to }).unwrap();
+            let (sent, _) = day.shared.write().unwrap();
+            day.shared.not_written();
+            let to = Spot::Beside { pane: b.clone(), split: Split::Right, ratio: 0.5, before: false };
+            let theirs = if arrived { &sent } else { &before }.apply(&Intent::Adopt { terminal: "theirs".into(), content: Box::new(Pane::new("theirs".into())), to }).unwrap().layout;
+            day.shared.read(theirs, version + 2);
+            let tabs: Vec<_> = day.shared.layout().workspaces[0].tabs.iter().map(|t| t.panes.len()).collect();
+            assert_eq!(tabs, if arrived { [1, 2] } else { [2, 1] });
+        }
     }
 
     /// The answer to a write is lost, and somebody else writes before this window looks.

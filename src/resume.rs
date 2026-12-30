@@ -274,6 +274,13 @@ fn claude_folder(running: &Running, home: &Path) -> PathBuf {
     if running.folder.is_empty() { home.join(".claude") } else { PathBuf::from(&running.folder) }
 }
 
+/// Whether the hook missed the first message of this Claude: its label says that there is none, and its
+/// file has one.
+fn missed_a_message(running: &Running, is_here: bool, home: &Path) -> bool {
+    running.agent == Agent::Claude && is_here && running.labels.get(NEW_LABEL).is_some_and(|new| !new.is_empty())
+        && session(&claude_folder(running, home), &running.who).is_some_and(|session| session.started && Some(&session.conversation) == running.conversation.as_ref())
+}
+
 /// What core is to start again, if there is something to say. None: nothing is known, so it keeps
 /// what it has.
 fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Option<Command>> {
@@ -282,9 +289,6 @@ fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Op
     if let Some(conversation) = &running.conversation {
         let mut labels = running.labels.clone();
         labels.insert(RESUME_LABEL.into(), label.into());
-        // The hook may have missed its first message.
-        if running.agent == Agent::Claude && is_here && labels.get(NEW_LABEL).is_some_and(|new| !new.is_empty())
-            && session(&claude_folder(running, home), &running.who).is_some_and(|session| session.started && session.conversation == *conversation) { labels.remove(NEW_LABEL); }
         return Some(resume::from_labels(&labels, &running.who, conversation).map(|argv| Command { argv, cwd: None, key: Some(conversation.key()) }));
     }
     if running.agent != Agent::Claude || !is_here { return None; }
@@ -339,6 +343,9 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
             if shell && seen.agent.is_none() { continue; }
             look(pane, front, os, system, seen);
         }
+        // For every client, and for when the file can't be read: once there is a message, there is one.
+        if seen.running.as_ref().is_some_and(|running| missed_a_message(running, system.is_here(&pane.address), home))
+            && system.label(&pane.address, &[(NEW_LABEL, "")]).is_ok() && let Some(running) = &mut seen.running { running.labels.remove(NEW_LABEL); }
         let Some(running) = &seen.running else { continue };
         let start = running.start.as_deref().filter(|_| on);
         let itself = matches!(running.agent, Agent::GithubCopilot | Agent::Pi) && on;
@@ -1231,6 +1238,12 @@ mod tests {
             write_session(&home.join(".claude"), 20, ID, message);
             system.pass(&home, true, 20, &mut told);
             assert_eq!(system.back().unwrap().argv.contains(&ID.to_owned()), comes_back, "{:?}", system.said);
+        }
+        // Its file can't be read any more, and another window looks: it stays so.
+        std::fs::remove_file(home.join(".claude/sessions/20.json")).unwrap();
+        for told in [&mut told, &mut Told::default()] {
+            system.pass(&home, true, 20, told);
+            assert!(system.back().unwrap().argv.contains(&ID.to_owned()), "{:?}", system.said);
         }
     }
 
