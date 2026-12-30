@@ -1234,6 +1234,22 @@ mod tests {
         }
     }
 
+    /// npm's Claude Code as Windows lists it: no groups, and one program in front.
+    #[test]
+    fn npms_claude_comes_back_on_windows() {
+        let home = home("windows");
+        write_session(&home.join(".claude"), 20, ID, true);
+        let node = [r"C:\Program Files\nodejs/node.exe", r"C:\npm\prefix/node_modules/@anthropic-ai/claude-code/cli.js", "--model", "opus", "--permission-mode", "plan", "the first message"];
+        for (shell, parent) in [(&["pwsh.exe"][..], 10), (&["cmd.exe"], 15)] {
+            let mut system = Fake { os: Os::Windows, processes: BTreeMap::new(), ..running(&["x"]) }.with("t1", 10, 1, shell).with("t1", 15, 10, &["cmd.exe", "/c", "claude.cmd"]).with("t1", 20, parent, &node);
+            let mut told = Told::default();
+            let pane = system.front("t1", 20);
+            for list in system.processes.values_mut() { for (process, _) in list { process["group"] = Value::Null; } }
+            tend(&[pane], true, &home, 1, &system, &mut told);
+            assert!(system.back().is_some_and(|command| command.argv.ends_with(&words(&["--model", "opus", "--permission-mode", "plan", "--resume", ID]))), "{:?}", system.said);
+        }
+    }
+
     /// Core started it again, and its hook said nothing yet: it can be lost once more before that.
     #[test]
     fn an_agent_that_was_started_again_keeps_its_conversation_before_its_hook_says_it() {
@@ -1599,6 +1615,11 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         assert_eq!(back, expected);
     }
 
+    /// What core said last, for a test that gives up.
+    #[derive(Default)]
+    struct Last(RefCell<String>);
+    impl Drop for Last { fn drop(&mut self) { if std::thread::panicking() { eprintln!("{}", self.0.borrow()); } } }
+
     /// The whole way round, twice: Claude Code, or npm's package of a stand-in for it, on a core
     /// of its own. `scripts/test-resume` runs it. `RESUME_LIVE` is the line that starts it.
     #[test]
@@ -1617,9 +1638,10 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         let mut before: Option<((u32, u64), Command)> = None;
         // Twice: what is brought back must be able to come back too.
         for round in ["set", "back in the same conversation", "back again"] {
-            let mut told = Told::default();
+            let (mut told, last) = (Told::default(), Last::default());
             before = until(round, || {
                 let record = core.call("terminal.get", json!({"terminal": t})).ok()?;
+                *last.0.borrow_mut() = format!("{record:#}\n{:#}", core.call("terminal.processes", json!({"terminal": t})).unwrap_or_default());
                 tend(&[pane(&record, &HashMap::new())?], true, &home, 1, &Cores::new(&core), &mut told);
                 let (who, command) = word(&told, t)?;
                 let same = before.as_ref().is_none_or(|(last, before)| who != *last && before.argv == command.argv);
