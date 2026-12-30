@@ -98,7 +98,6 @@ const THEMES: &[(&str, &str)] = &[
     ("apollo", include_str!("../defaults/themes/apollo.json")),
     ("atom-one-dark", include_str!("../defaults/themes/atom-one-dark.json")),
 ];
-pub const SHIPPED_THEMES: &[&str] = &["apollo", "atom-one-dark"];
 
 /// `themes/<name>.json`: a palette, plus `colors` overrides like settings.json's.
 #[derive(Deserialize)]
@@ -300,7 +299,6 @@ fn shipped_theme_files() {
         found.insert(name.to_owned());
     }
     assert_eq!(found, THEMES.iter().map(|(n, _)| n.to_string()).collect());
-    assert_eq!(found, SHIPPED_THEMES.iter().map(|n| n.to_string()).collect());
 }
 
 /// Whether `name` is a theme that can be shown.
