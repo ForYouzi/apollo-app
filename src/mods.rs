@@ -1640,7 +1640,7 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
             Ok(to_host(&Value::Array(list)))
         })
         .function("directKey", |a| {
-            let actions: Vec<String> = (0..).map_while(|i| a.get(i)).map(|v| from_host(v).as_str().unwrap_or_default().to_owned()).collect();
+            let actions: Vec<String> = (0..).map_while(|i| a.get(i)).filter_map(|v| v.as_str().map(str::to_owned)).collect();
             Ok(crate::keys::direct(&actions).map_or(HostValue::Null, HostValue::from))
         })
         .function("openOverlay", move |a| {

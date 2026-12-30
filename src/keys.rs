@@ -116,7 +116,7 @@ pub fn listing() -> Vec<(String, String, String)> {
 /// the lists of keys.
 pub fn direct(actions: &[String]) -> Option<String> { direct_in(listing(), actions) }
 
-fn direct_in(listing: Vec<(String, String, String)>, actions: &[String]) -> Option<String> {
+pub(crate) fn direct_in(listing: Vec<(String, String, String)>, actions: &[String]) -> Option<String> {
     listing.into_iter().find(|(section, keys, action)| section == "global" && actions.contains(action) && keys.split_whitespace().count() == 1).map(|(_, keys, _)| keys)
 }
 
