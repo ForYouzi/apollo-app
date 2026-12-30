@@ -183,8 +183,15 @@ impl There {
         Ok(lines)
     }
 
-    fn is_as_before(&self, path: &str, before: &Option<Vec<u8>>) -> Result<()> {
-        if self.read(path).map_err(anyhow::Error::msg)? != *before { return Err(Changed(path.to_owned()).into()); }
+    /// The file of a step that takes something away still has what the plan was made from. One that is
+    /// gone needs no removing.
+    fn is_as_before(&self, step: &Step) -> Result<()> {
+        let (path, is) = match step {
+            Step::Change { path, before, .. } => (path, self.read(path).map(|now| now == *before)),
+            Step::Remove { path, before } => (path, self.read(path).map(|now| now.is_none_or(|now| now == *before))),
+            _ => return Ok(()),
+        };
+        if !is.map_err(anyhow::Error::msg)? { return Err(Changed(path.to_owned()).into()); }
         Ok(())
     }
 
@@ -202,9 +209,7 @@ impl There {
 
     /// Does what the plan says. Nothing is written when a file of the person has something else by then.
     fn carry_out(&self, plan: hooks::Plan) -> Result<Vec<String>> {
-        for step in &plan.steps {
-            if let Step::Change { path, before, .. } = step { self.is_as_before(path, before)?; }
-        }
+        for step in &plan.steps { self.is_as_before(step)?; }
         for step in &plan.steps {
             match step {
                 Step::Put { path, bytes, program } => {
@@ -217,7 +222,10 @@ impl There {
                     Some(old) => json!({"replaces": STANDARD.encode(old)}),
                     None => json!({"create": true}),
                 })?,
-                Step::Remove { path } => self.remove(path)?,
+                Step::Remove { path, .. } => {
+                    self.is_as_before(step)?;
+                    self.remove(path)?;
+                }
                 // Somebody may have put something there: then it stays.
                 Step::RemoveFolder { path } => drop(self.exec(match self.machine.os {
                     Os::Windows => vec!["cmd".into(), "/c".into(), "rmdir".into(), path.clone()],
@@ -390,6 +398,12 @@ mod tests {
             assert!(now.contains("light") && now.contains("apollo-agent-state") == (verb == Verb::Install(Agent::Claude)), "{verb:?}: {now}");
             std::fs::write(&settings, now.replace("light", "dark")).unwrap();
         }
+        // A person has a file of the hook's name by the time that it goes.
+        there.does(&Verb::Install(Agent::Claude)).unwrap();
+        let hook = home.join(".claude/hooks/apollo-agent-state.sh");
+        std::fs::write(hook.with_extension("next"), "echo mine").unwrap();
+        there.does(&Verb::Uninstall(Agent::Claude)).unwrap();
+        assert_eq!(std::fs::read_to_string(&hook).unwrap(), "echo mine");
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -425,9 +439,8 @@ mod tests {
         assert!(state("claude").contains("claude: current (v") && tree(&home)[&home.join(".claude/settings.json")].contains("apollo-agent-state"));
         for agent in [Agent::Claude, Agent::Qwen] { there.does(&Verb::Uninstall(agent)).unwrap(); }
         let after = tree(&home);
-        assert_eq!(after.keys().collect::<Vec<_>>(), before.keys().collect::<Vec<_>>());
-        assert_eq!(after[&home.join(".claude/settings.json")], before[&home.join(".claude/settings.json")]);
-        assert!(after[&home.join(".qwen/settings.json")].starts_with("{ \"model\": 1") && !after[&home.join(".qwen/settings.json")].contains("apollo"));
+        assert_eq!(after, before);
+        assert!(!home.join(".claude/hooks").exists(), "no folder is left");
 
         // What somebody wrote since the plan was made stays.
         let plan = hooks::install(Agent::Claude, &there.machine, &there).unwrap();

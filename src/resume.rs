@@ -19,7 +19,7 @@ mod windows;
 use windows::environment;
 
 use crate::apc::{Core, error_kind};
-use apollo_agents::{Agent, Conversation, Os, hooks, is_shell, processes::{Owner, Processes, Sight}, resume::{self, CONVERSATION_LABEL, FOLDER_LABEL, PID_LABEL, RESUME_LABEL}};
+use apollo_agents::{Agent, Conversation, Os, hooks, is_shell, processes::{Owner, Processes, Sight}, resume::{self, CONVERSATION_LABEL, FOLDER_LABEL, NEW_LABEL, PID_LABEL, RESUME_LABEL}};
 use serde_json::{Value, json};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -72,6 +72,8 @@ struct Running {
     folder: String,
     /// What its hook said.
     conversation: Option<Conversation>,
+    /// The hook's labels, for the command: Claude can't open a conversation without a message yet.
+    labels: BTreeMap<String, String>,
     /// The processes of the terminal, each with its start.
     beside: Vec<(u32, u64)>,
 }
@@ -79,7 +81,7 @@ struct Running {
 #[derive(Default)]
 struct Seen {
     /// What was in front and on the labels when the processes were looked at.
-    looked: Option<(Front, [Option<String>; 3])>,
+    looked: Option<(Front, [Option<String>; 4])>,
     /// It may change without core listing anything else.
     unsure: bool,
     /// Also while another program is in front.
@@ -124,8 +126,8 @@ pub fn pane(record: &Value, live: &HashMap<String, Value>) -> Option<Pane> {
 }
 
 /// The labels that a hook writes.
-fn told_by_hook(labels: &BTreeMap<String, String>) -> [Option<String>; 3] {
-    [CONVERSATION_LABEL, PID_LABEL, FOLDER_LABEL].map(|name| labels.get(name).cloned())
+fn told_by_hook(labels: &BTreeMap<String, String>) -> [Option<String>; 4] {
+    [CONVERSATION_LABEL, PID_LABEL, FOLDER_LABEL, NEW_LABEL].map(|name| labels.get(name).cloned())
 }
 
 /// Another number when an agent may have come or opened another conversation.
@@ -141,31 +143,6 @@ pub fn news(panes: &[Pane]) -> u64 {
 fn number(value: &Value) -> Option<u32> { u32::try_from(value.as_u64()?).ok() }
 
 fn listed(answer: &Value) -> impl Iterator<Item = &Value> { answer["processes"].as_array().into_iter().flatten() }
-
-/// The program at the start of `argv`, without its folder.
-fn program(argv: &Value) -> Option<String> {
-    let path = argv.get(0)?.as_str()?;
-    let name = path.rsplit(['/', '\\']).next()?.to_lowercase();
-    Some(name.strip_suffix(".exe").map_or(name.clone(), str::to_owned))
-}
-
-/// Windows has no process groups: core lists only one program in front, which can be the one that
-/// started the agent. That is core's own helper, which started it again, and npm's `claude.cmd`.
-fn past_what_started_it(answer: &mut Value) {
-    let starts_another = |p: &Value| match program(&p["argv"]).as_deref() {
-        Some("cmd") => true,
-        Some("apc" | "apollo-core") => p["argv"][1] == "__resume",
-        _ => false,
-    };
-    for _ in 0..4 {
-        let Some(front) = listed(answer).find(|p| p["foreground"] == true && starts_another(p)).map(|p| p["pid"].clone()) else { return };
-        let children: Vec<_> = listed(answer).filter(|p| p["parent"] == front).map(|p| p["pid"].clone()).collect();
-        let [child] = &children[..] else { return };
-        for process in answer["processes"].as_array_mut().into_iter().flatten() {
-            process["foreground"] = (process["pid"] == *child).into();
-        }
-    }
-}
 
 /// Whether `pid` is `of`, or was started by it or by what it started.
 fn belongs(answer: &Value, pid: u32, of: u32) -> bool {
@@ -210,8 +187,7 @@ fn goes_on(pane: &Pane, agent: Agent, owner: Owner, answer: &Value) -> Option<(C
 /// Looks at the processes of a terminal, and what its agent needs to come back. Nothing changes while
 /// it can't tell: a guess could bring the wrong one back.
 fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen) {
-    let Some(mut answer) = system.processes(&pane.address) else { return };
-    if os == Os::Windows { past_what_started_it(&mut answer); }
+    let Some(answer) = system.processes(&pane.address) else { return };
     let is_here = system.is_here(&pane.address);
     let processes = Processes::read(&answer);
     let sight = processes.look_for(seen.agent, &Lookup(system, is_here));
@@ -249,14 +225,16 @@ fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen
     // It can be lost once more before its hook says the same.
     if let Some((conversation, pid)) = &goes_on {
         let (conversation, pid) = (conversation.to_string(), pid.to_string());
-        if system.label(&pane.address, &[(CONVERSATION_LABEL, &conversation), (PID_LABEL, &pid), (FOLDER_LABEL, &folder)]).is_err() {
+        if system.label(&pane.address, &[(CONVERSATION_LABEL, &conversation), (PID_LABEL, &pid), (FOLDER_LABEL, &folder), (NEW_LABEL, "")]).is_err() {
             (seen.looked, seen.running) = (None, None);
             return;
         }
     }
     let start = resume::start_again(agent, os, &argv_of(who.pid).unwrap_or_default(), &folder);
+    let mut labels = pane.labels.clone();
+    if goes_on.is_some() { labels.remove(NEW_LABEL); }
     let beside = listed(&answer).filter_map(|p| Some((number(&p["pid"])?, p["started_ms"].as_u64()?))).collect();
-    seen.running = Some(Running { agent, who, start, folder, conversation: conversation.or(goes_on.map(|(conversation, _)| conversation)), beside });
+    seen.running = Some(Running { agent, who, start, folder, conversation: conversation.or(goes_on.map(|(conversation, _)| conversation)), labels, beside });
 }
 
 /// A label up to its command, which names the process, and whether it has one.
@@ -280,7 +258,11 @@ fn write_label(pane: &Pane, text: String, system: &dyn System, seen: &mut Seen) 
 fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Option<Command>> {
     let Some(start) = running.start.as_ref().filter(|_| parts(label).is_some_and(|(_, has)| has)) else { return Some(None) };
     let with = |conversation: &Conversation, cwd: Option<String>| resume::from_label(label, &running.who, conversation).map(|argv| Command { argv, cwd, key: Some(conversation.key()) });
-    if let Some(conversation) = &running.conversation { return Some(with(conversation, None)); }
+    if let Some(conversation) = &running.conversation {
+        let mut labels = running.labels.clone();
+        labels.insert(RESUME_LABEL.into(), label.into());
+        return Some(resume::from_labels(&labels, &running.who, conversation).map(|argv| Command { argv, cwd: None, key: Some(conversation.key()) }));
+    }
     if running.agent != Agent::Claude || !is_here { return None; }
     let dir = if running.folder.is_empty() { home.join(".claude") } else { PathBuf::from(&running.folder) };
     let session = session(&dir, &running.who)?;
@@ -764,6 +746,21 @@ mod tests {
         }
     }
 
+    /// Claude can't open a conversation without a message, and its hook says so on any machine.
+    #[test]
+    fn a_conversation_without_a_message_begins_again_with_the_options() {
+        let home = home("empty");
+        let (mut system, mut told) = (running(&["claude", "--model", "opus"]), Told::default());
+        system.opened("t1", 20, "claude/x1");
+        // One of another process says nothing.
+        for (new, expected) in [("20", &["claude", "--model", "opus"][..]), ("", &["claude", "--model", "opus", "--resume", "x1"]), ("19", &["claude", "--model", "opus", "--resume", "x1"])] {
+            system.hook("t1", &[(NEW_LABEL, new)]);
+            for _ in 0..2 { system.pass(&home, true, 20, &mut told); }
+            assert_eq!(system.back(), Some(Command { argv: words(expected), cwd: None, key: Some("claude/x1".into()) }), "{new:?}");
+        }
+        assert_eq!(system.told(), 2);
+    }
+
     #[test]
     fn an_agent_whose_folder_nobody_said_waits_for_its_hook() {
         let home = home("folder");
@@ -1063,6 +1060,8 @@ mod tests {
             (helper(&["claude.exe"], 40).with("t1", 30, 40, &["claude.exe"]), false),
             (helper(&["claude.exe"], 10), false),
         ] {
+            // It has no process groups.
+            for (process, _) in system.processes.get_mut("t1").unwrap() { process["group"] = Value::Null; }
             system.opened("t1", 20, "claude/x");
             system.pass(&home, true, 40, &mut Told::default());
             assert_eq!(system.back().map(|c| c.argv), expected.then(|| words(&["claude", "--resume", "x"])));
@@ -1146,13 +1145,13 @@ mod tests {
                 let mut system = Fake { processes: BTreeMap::new(), os: Os::Linux, ..running(argv) }.with(terminal, 10, 1, &["-zsh"]).with(terminal, 40, 10, argv);
                 if !folder.is_empty() { system.change(40).1.insert("CODEX_HOME".into(), folder.into()); }
                 let resume = format!("{{\"agent\":\"{agent}\",\"pid\":20,\"started_ms\":{},\"argv\":[\"{agent}\",\"{{conversation}}\"]}}", started(20));
-                let before = [(CONVERSATION_LABEL, conversation), (PID_LABEL, "20"), (FOLDER_LABEL, folder), (RESUME_LABEL, &resume)];
+                let before = [(CONVERSATION_LABEL, conversation), (PID_LABEL, "20"), (FOLDER_LABEL, folder), (NEW_LABEL, "20"), (RESUME_LABEL, &resume)];
                 system.hook(terminal, &before);
                 let mut told = Told::default();
                 for _ in 0..3 { system.tend(&home, true, &[(terminal, 40)], &mut told); }
                 let labels = system.labels.borrow()[terminal].clone();
                 assert_eq!((labels[CONVERSATION_LABEL].as_str(), labels[PID_LABEL].as_str(), labels[FOLDER_LABEL].as_str()), (conversation, "40", folder), "{terminal}");
-                assert!(labels[RESUME_LABEL].contains("\"pid\":40,"));
+                assert!(labels[RESUME_LABEL].contains("\"pid\":40,") && labels[NEW_LABEL].is_empty());
                 assert_eq!(system.said.borrow()[..], [(terminal.to_owned(), 40, Some(Command { argv: words(expected), cwd: None, key: Some(conversation.into()) }))]);
                 assert_eq!(told.conversations()[terminal].0, 40);
 
