@@ -25,7 +25,8 @@ usage: apollo-app mod install <owner/repo[/folder][@tag, branch or commit]> [--y
 const MAX_FILE: u64 = 4 << 20;
 const MAX_ALL: u64 = 16 << 20;
 const MAX_FILES: usize = 1024;
-const CHECK_LIMIT: Duration = Duration::from_secs(60);
+/// On a busy Mac the check alone needs up to 30 seconds to start (macos_check.rs).
+const CHECK_LIMIT: Duration = Duration::from_secs(120);
 
 /// Where a mod comes from.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

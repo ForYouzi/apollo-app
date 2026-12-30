@@ -10438,7 +10438,6 @@ export default class extends View {
         });
         view.update_in(cx, |this, window, cx| {
             this.core = core;
-            this.documents.entry(String::new()).or_default().available = true;
             this.model.add_space("s1", "shop", "", crate::model::Tab::new("a", "main", "pa", "t1"));
             this.model.split("pa", crate::layout::Axis::Row, "pb", "t2");
             this.run_as("space.select", json!({"id":"s1"}), false, window, cx);
@@ -10478,6 +10477,8 @@ export default class extends View {
             json!({"terminal":"t1","cwd":"/nowhere"}), json!({"terminal":"t1","cwd":format!("{}/api", super::home())}), json!({"terminal":"t1"}),
         ]);
         assert!(run(cx, json!({"terminal":"t2","folder":"/code"}), false)["error"].as_str().unwrap().contains("does not wait"));
+
+        view.update_in(cx, |this, _, _| assert_eq!(this.model.all_addresses(), ["t1", "t2"]));
 
         // It runs again, and loses its folder another time: that is news.
         list(cx, waits(None));
