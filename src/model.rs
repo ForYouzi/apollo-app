@@ -728,6 +728,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
                 "index": i + 1,
                 "name": Model::tab_name(p, c),
                 "named": !c.name.is_empty(),
+                "automatic": c.automatic,
                 "active": Some(&c.id) == active.as_ref(),
                 "status": m.rollup(&addresses(&c.root)),
                 "panes": c.root.panes().len(),

@@ -129,6 +129,8 @@ export interface TabInfo {
   name: string;
   /** Someone named it (tab.rename, tab.new {name}). */
   named: boolean;
+  /** The app gave it that name, after what was started there (terminal.open, terminal.keep): nobody named it. */
+  automatic: boolean;
   /** What to call it instead of an automatic name: the name of the agent in its focused pane.
    *  Null when someone named the tab, or that agent has no name. */
   agent_name: string | null;

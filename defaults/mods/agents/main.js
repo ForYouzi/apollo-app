@@ -46,12 +46,12 @@ function title(tab, l) {
   const prog = l?.program?.name;
   // A pane's name (pane.rename, a pane or an agent row) stands for it, as a tab's name does.
   const fixed = l?.name ?? l?.pane_name;
-  if (fixed && (tab.name === prog || !tab.named)) return fixed;
+  if (fixed && (!tab.named || (tab.automatic && tab.name === prog))) return fixed;
   const live = clean(l?.title);
   // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
   const path = /^[~/]|^[A-Za-z]:\\/.test((l?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== (l?.terminal ?? l?.address) && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
-  return (tab.name === prog || !tab.named) && telling ? live : tab.name;
+  return (!tab.named || (tab.automatic && tab.name === prog)) && telling ? live : tab.name;
 }
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 const SORTS = [

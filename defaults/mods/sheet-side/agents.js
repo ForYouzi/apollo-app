@@ -57,7 +57,7 @@ function labelsFor(list) {
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
     const fixed = many ? a.pane_name : lead?.name;
-    const custom = tab?.named && tab.name !== program && !many;
+    const custom = tab?.named && !(tab.automatic && tab.name === program) && !many;
     // As its pane is called: the agent's name, then the pane's.
     const given = a.agent_name || a.pane_name;
     const label = given || (custom ? tab.name : fixed || (telling ? live : tab?.name ?? a.title ?? program ?? ""));

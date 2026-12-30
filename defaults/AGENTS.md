@@ -126,7 +126,8 @@ the highlighted line shows where it will land.
   ...); `tab.rename` names it ("fix login"). A space
   has one or more; closing the last one closes the space (it stays in
   `recent`).
-  The + menu opens agents in unnamed tabs. The tab bar follows the
+  A name the app gave after the program (`terminal.open`, `terminal.keep`) has `automatic: true`; what a
+  person called the tab stays, also the program's own name. The + menu opens agents in unnamed tabs. The tab bar follows the
   agent and shows the shell again after exit. Double-click a tab to set its name.
 - A tab can be **settled** (`tab.settle`): put away on this screen, still running;
   `settled` on each tab. The shipped layouts don't use it (they list every
@@ -1264,6 +1265,7 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
 
 Go to (`picker`) finds tabs by space, tab, program, pane, terminal and sub-agent names or titles. Words can match in any order.
 Found by an agent the tab doesn't open on (another split, a sub-agent), it goes on to that one; a tab is listed again for each of them.
+Agents of one name are listed with their address. Ctrl+D closes a tab from the tab's own row.
 
 ### Terminal link handlers
 
