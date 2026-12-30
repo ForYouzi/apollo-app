@@ -910,6 +910,8 @@ pub fn publish_machines(v: Value) -> bool {
 }
 #[cfg(test)]
 pub fn published_machines() -> Value { SNAPSHOT.with_borrow(|s| s.machines.clone()) }
+#[cfg(test)]
+pub fn published_terminals() -> Value { SNAPSHOT.with_borrow(|s| s.terminals.clone()) }
 pub fn publish_spaces(v: Value) -> bool {
     publish("spaces", |s| (std::mem::replace(&mut s.spaces, v.clone()), v))
 }

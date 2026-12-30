@@ -78,11 +78,9 @@ test("only a high integrity level counts as administrator, in any language", asy
 
 async function harness(more: Record<string, unknown> = {}) {
   const data = new Map<string, string>();
-  const tasks: Promise<void>[] = [];
   const labels: string[][] = [];
   const actions: unknown[] = [];
   const after = new Map<number, ((context: unknown) => void)[]>();
-  const delay = Promise.withResolvers<void>();
   const globals = {
     View: class {}, checking: () => false, props: () => null, ScrollHandle: { new: () => ({}) }, window: () => null,
     localStorage: {
@@ -90,12 +88,12 @@ async function harness(more: Record<string, unknown> = {}) {
       setItem: (key: string, value: string) => data.set(key, value),
     },
     run: (...args: unknown[]) => actions.push(args),
-    apc: async (args: string[]) => { labels.push(args); await delay.promise; return { code: 0 }; },
+    apc: async (args: string[]) => { labels.push(args); return { code: 0 }; },
     ...more,
   };
   const cx = {
     notify() {},
-    spawn(fn: (context: unknown) => Promise<void>) { tasks.push(fn(cx)); },
+    spawn(fn: (context: unknown) => Promise<void>) { fn(cx); },
     timer: {
       every() {},
       after(ms: number, fn: (context: unknown) => void) {
@@ -107,11 +105,10 @@ async function harness(more: Record<string, unknown> = {}) {
   const AgentList = await load("sheet-side", "agents.js", "AgentList", globals);
   const Tabs = await load("sheet-tabs", "main.js", "Tabs", globals);
   return {
-    data, labels, actions, cx, release: delay.resolve,
+    data, labels, actions, cx,
     agents: () => new AgentList(cx, true),
     tabs() { const view = new Tabs(); view.init(null, { ...cx, spawn() {} }); return view; },
     expire(ms: number) { const callbacks = after.get(ms) ?? []; after.delete(ms); for (const call of callbacks) call(cx); },
-    async settled() { await Promise.all(tasks.splice(0)); },
   };
 }
 
@@ -178,29 +175,18 @@ test("closing a panel that is unavailable in this layout preserves its saved cho
   expect(JSON.parse(h.data.get("panels")!)).toEqual({ s1: "files", s2: "prs" });
 });
 
-test("expiring optimistic feedback cannot drop an unpin queued behind a slow pin", async () => {
+test("the pin button pins with the command, and a second click undoes it", async () => {
   const h = await harness();
   const list = h.agents();
   const agent = { address: "cloud/t1", pinned: false };
   list.togglePin(agent, h.cx);
   list.togglePin(agent, h.cx);
-  h.expire(4000);
-  expect(h.labels).toEqual([["label", "cloud/t1", "apollo.pinned=1"]]);
-  h.release();
-  await h.settled();
-  expect(h.labels).toEqual([["label", "cloud/t1", "apollo.pinned=1"], ["label", "cloud/t1", "apollo.pinned="]]);
-});
-
-test("a click after feedback expires follows the pin state shown by the row", async () => {
-  const h = await harness();
-  const list = h.agents();
-  const agent = { address: "cloud/t1", pinned: true };
-  list.togglePin(agent, h.cx);
+  const pin = (pinned: boolean) => ["terminal.pin", { terminal: "cloud/t1", pinned }];
+  expect(h.actions).toEqual([pin(true), pin(false)]);
   h.expire(4000);
   list.togglePin(agent, h.cx);
-  h.release();
-  await h.settled();
-  expect(h.labels).toEqual([["label", "cloud/t1", "apollo.pinned="], ["label", "cloud/t1", "apollo.pinned="]]);
+  expect(h.actions.at(-1)).toEqual(pin(true)); // The state the row shows again counts.
+  expect(h.labels).toEqual([]); // The command refuses what isn't the app's: nothing goes around it.
 });
 
 test("the sidebar folds to icons, comes back to its width, and takes over an older fold", async () => {

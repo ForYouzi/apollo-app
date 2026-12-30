@@ -64,12 +64,19 @@ pub fn of_apollo_tui(address: &str, live: &HashMap<String, Value>) -> bool {
     // A chain is short; one that goes in a circle ends too.
     for _ in 0..32 {
         let Some(record) = live.get(at) else { return false };
-        if record["labels"].as_object().is_some_and(|labels| labels.keys().any(|key| key.starts_with("tui."))) { return true; }
+        if record[OF_APOLLO_TUI] == true || has_tui_label(record) { return true; }
         let Some(parent) = record["parent"].as_str() else { return false };
         at = parent;
     }
     false
 }
+
+fn has_tui_label(record: &Value) -> bool {
+    record["labels"].as_object().is_some_and(|labels| labels.keys().any(|key| key.starts_with("tui.")))
+}
+
+/// In a live record: Apollo TUI's, by what started it and isn't live any more.
+pub const OF_APOLLO_TUI: &str = "of_apollo_tui";
 
 // Keep inferred times separate from the core's raw status_ms exposed by terminals().
 pub const AGENT_SINCE: &str = "agent_since";
@@ -126,6 +133,10 @@ impl EventLines {
         self.machines.as_ref().map(|machines| json!({ "machines": machines }))
     }
 
+    pub fn has_copied(&self) -> bool {
+        !self.copied.is_empty()
+    }
+
     pub fn take_copied(&mut self) -> Vec<(String, String)> {
         std::mem::take(&mut self.copied)
     }
@@ -151,14 +162,11 @@ impl EventLines {
     /// consumers need the same addresses as the terminal records themselves.
     pub fn live_for(&self, hello: &Value, machines: &Value) -> Value {
         let mut live = self.live();
-        for terminal in live["terminals"].as_array_mut().into_iter().flatten() {
-            let Some(parent) = terminal["parent"].as_str() else { continue };
-            let Some((prefix, id)) = parent.split_once('/') else { continue };
+        let parent_of = |terminal: &Value| {
+            let parent = terminal["parent"].as_str()?;
+            let Some((prefix, id)) = parent.split_once('/') else { return Some(parent.to_owned()) };
             let local = [hello["core"]["id"].as_str(), hello["core"]["name"].as_str()].contains(&Some(prefix));
-            if local {
-                terminal["parent"] = id.into();
-                continue;
-            }
+            if local { return Some(id.to_owned()); }
             let known = machines["machines"].as_array().into_iter().flatten();
             // Preserve normalized names before considering a core's host name.
             let machine = known.clone().find(|m| m["name"] == prefix || m["id"] == prefix)
@@ -169,8 +177,22 @@ impl EventLines {
                         _ => None,
                     }
                 });
-            let Some(name) = machine.and_then(|m| m["name"].as_str()) else { continue };
-            terminal["parent"] = format!("{name}/{id}").into();
+            Some(machine.and_then(|m| m["name"].as_str()).map_or_else(|| parent.to_owned(), |name| format!("{name}/{id}")))
+        };
+        // What Apollo TUI started is its own also when the one that started it has ended.
+        let all: HashMap<&str, &Value> = self.terminals.iter().filter_map(|t| Some((t["address"].as_str()?, t))).collect();
+        let by_tui = |terminal: &Value| {
+            let mut parent = parent_of(terminal);
+            for _ in 0..32 {
+                let Some(record) = parent.as_deref().and_then(|p| all.get(p)) else { return false };
+                if has_tui_label(record) { return true; }
+                parent = parent_of(record);
+            }
+            false
+        };
+        for terminal in live["terminals"].as_array_mut().into_iter().flatten() {
+            if by_tui(terminal) { terminal[OF_APOLLO_TUI] = true.into(); }
+            if let Some(parent) = parent_of(terminal) { terminal["parent"] = parent.into(); }
         }
         live
     }
@@ -322,6 +344,44 @@ struct Routes {
     early: HashMap<u32, Vec<Stream>>,
 }
 
+impl Routes {
+    /// A reply came. A stream that nobody waits for any more is closed: its core would hold it open.
+    fn answered(&mut self, writer: &mpsc::Sender<Vec<u8>>, id: u64, result: Result<Value, Value>) {
+        let Some(tx) = self.replies.remove(&id) else { return };
+        if let Err(mpsc::SendError(Ok(late))) = tx.send(result)
+            && let Some(channel) = late["channel"].as_u64()
+        {
+            self.discard(writer, channel as u32);
+        }
+    }
+
+    fn discard(&mut self, writer: &mpsc::Sender<Vec<u8>>, channel: u32) {
+        if let Some(stream) = self.streams.get(&channel) {
+            stream.close();
+        } else if !self.closed && !self.early.remove(&channel).is_some_and(|items| items.iter().any(|item| matches!(item, Stream::Closed(_)))) {
+            // Discard frames already on the wire until CLOSE acknowledges the detach.
+            let (discard, _) = async_channel::bounded(1);
+            self.streams.insert(channel, discard);
+        }
+        self.automatic_input.remove(&channel);
+        let _ = writer.send(encode(channel, CLOSE, &[]));
+    }
+}
+
+/// How long to wait for a call: longer than the core itself gives it, so that what became of a
+/// start is always heard. When the core goes away the call ends at once.
+fn patience(method: &str, params: &Value) -> Duration {
+    let afar = params["on"].is_string() || params["terminal"].as_str().is_some_and(|t| t.contains('/'));
+    Duration::from_secs(match method {
+        // The core dials for 30 s, gives the other one 30 s, and 60 s more to a start.
+        "terminal.run" if afar => 125,
+        "terminal.attach" | "terminal.keep" | "terminal.kill" if afar => 65,
+        // 10 s for the program to start or end, and 10 s to save that.
+        "terminal.run" | "terminal.kill" => 25,
+        _ => 10,
+    })
+}
+
 /// The supported core API generation; a generation change requires a matching app update.
 pub const GENERATION: u64 = 1;
 /// What the app calls on the core: a core without one of them can't run it.
@@ -331,6 +391,8 @@ pub const USES: &[&str] = &[
     "terminal.kill", "terminal.attach", "terminal.clear", "terminal.processes", "terminal.resume", "terminal.recover",
     "machine.list", "machine.add", "machine.connect", "machine.disconnect", "machine.update", "machine.rename", "machine.rm", "machine.exec",
     "file.stat", "file.list",
+    // Through its command.
+    "terminal.put", "terminal.rm",
 ];
 
 #[derive(Debug)]
@@ -423,6 +485,24 @@ pub struct Attached {
     pub terminal: Value,
     /// It is painted with snapshots, which have all there is; else with escape sequences.
     pub snapshots: bool,
+    pub unclaimed: Unclaimed,
+}
+
+/// A stream nobody took yet. It is closed with this: its view can go while the core still answers.
+#[derive(Default)]
+pub struct Unclaimed(Option<(Arc<Mutex<Routes>>, mpsc::Sender<Vec<u8>>, u32)>);
+
+impl Unclaimed {
+    /// From now on `detach` closes it.
+    pub fn claim(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unclaimed {
+    fn drop(&mut self) {
+        if let Some((routes, writer, channel)) = self.0.take() { routes.lock().unwrap().discard(&writer, channel); }
+    }
 }
 
 fn encode(channel: u32, kind: u8, payload: &[u8]) -> Vec<u8> {
@@ -538,6 +618,7 @@ impl Core {
         })?;
 
         let routes = Arc::new(Mutex::new(Routes::default()));
+        let answers = writer.clone();
         let (lost_tx, lost) = async_channel::bounded::<()>(1);
         let core = Arc::new(Core {
             hello: hello.get("result").cloned().unwrap_or(Value::Null),
@@ -554,12 +635,10 @@ impl Core {
                 if channel == 0 {
                     let Ok(msg) = serde_json::from_slice::<Value>(&payload) else { continue };
                     let Some(id) = msg.get("id").and_then(Value::as_u64) else { continue };
-                    if let Some(tx) = r.replies.remove(&id) {
-                        let _ = tx.send(match msg.get("error") {
-                            Some(e) => Err(e.clone()),
-                            None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
-                        });
-                    }
+                    r.answered(&answers, id, match msg.get("error") {
+                        Some(e) => Err(e.clone()),
+                        None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
+                    });
                     continue;
                 }
                 let item = match kind {
@@ -610,7 +689,8 @@ impl Core {
     }
 
     pub fn call(&self, method: &str, params: Value) -> Result<Value> {
-        self.call_timeout(method, params, Duration::from_secs(10))
+        let patience = patience(method, &params);
+        self.call_timeout(method, params, patience)
     }
 
     pub fn call_timeout(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
@@ -623,13 +703,17 @@ impl Core {
         }
         let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         self.send(0, DATA, req.to_string().as_bytes());
-        match rx.recv_timeout(timeout) {
+        let reply = rx.recv_timeout(timeout).or_else(|_| {
+            // Replies are sent under this lock: from here on there is one now, or it finds nobody.
+            let _routes = self.routes.lock().unwrap();
+            let reply = rx.try_recv();
+            drop(rx);
+            reply
+        });
+        match reply {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(anyhow::Error::new(RpcError(e)).context(method.to_owned())),
-            Err(_) => {
-                self.routes.lock().unwrap().replies.remove(&id);
-                Err(anyhow!("{method}: no reply from core"))
-            },
+            Err(_) => Err(anyhow!("{method}: no reply from core")),
         }
     }
 
@@ -739,7 +823,8 @@ impl Core {
         if !closed && self.hello["features"].as_array().is_some_and(|features| features.iter().any(|f| f == "automatic_input")) && result["automatic_input"] == true {
             r.automatic_input.insert(channel);
         }
-        Ok(Attached { channel, stream: rx, terminal: result["terminal"].clone(), size_control: params["size_control"] == true && result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
+        let unclaimed = Unclaimed(Some((self.routes.clone(), self.writer.clone(), channel)));
+        Ok(Attached { unclaimed, channel, stream: rx, terminal: result["terminal"].clone(), size_control: params["size_control"] == true && result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
     }
 
     pub fn input(&self, channel: u32, bytes: &[u8]) {
@@ -777,17 +862,7 @@ impl Core {
     }
 
     pub fn detach(&self, channel: u32) {
-        let mut routes = self.routes.lock().unwrap();
-        if let Some(stream) = routes.streams.get(&channel) {
-            stream.close();
-        } else if !routes.closed && !routes.early.remove(&channel).is_some_and(|items| items.iter().any(|item| matches!(item, Stream::Closed(_)))) {
-            // Discard frames already on the wire until CLOSE acknowledges the detach.
-            let (discard, _) = async_channel::bounded(1);
-            routes.streams.insert(channel, discard);
-        }
-        routes.automatic_input.remove(&channel);
-        drop(routes);
-        self.send(channel, CLOSE, &[]);
+        self.routes.lock().unwrap().discard(&self.writer, channel);
     }
 }
 
@@ -827,17 +902,13 @@ pub(crate) fn test_core(closed: bool) -> (Arc<Core>, mpsc::Receiver<Vec<u8>>) {
 #[cfg(test)]
 pub fn with_test_rpc(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static) -> Arc<Core> {
     let (core, frames) = test_core(false);
-    let routes = core.routes.clone();
+    let (routes, writer) = (core.routes.clone(), mpsc::channel().0);
     std::thread::spawn(move || {
         for frame in frames {
             if frame[..5] != [0, 0, 0, 0, DATA] { continue; }
             let request: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
             let id = request["id"].as_u64().unwrap();
-            if let Some(result) = rpc(request)
-                && let Some(reply) = routes.lock().unwrap().replies.remove(&id)
-            {
-                let _ = reply.send(result);
-            }
+            if let Some(result) = rpc(request) { routes.lock().unwrap().answered(&writer, id, result); }
         }
     });
     core
@@ -849,7 +920,7 @@ pub fn with_test_rpc(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Va
 pub(crate) fn stand_in(hello: Value, mut answer: impl FnMut(&str, &Value, &mut dyn FnMut(u32, Vec<u8>)) -> std::result::Result<Value, Value> + Send + 'static) -> Arc<Core> {
     let (mut core, frames) = test_core(false);
     Arc::get_mut(&mut core).unwrap().hello = hello;
-    let routes = core.routes.clone();
+    let (routes, writer) = (core.routes.clone(), mpsc::channel().0);
     std::thread::spawn(move || {
         for frame in frames {
             if frame[..5] != [0, 0, 0, 0, DATA] { continue; }
@@ -861,7 +932,7 @@ pub(crate) fn stand_in(hello: Value, mut answer: impl FnMut(&str, &Value, &mut d
                     None => routes.early.entry(channel).or_default().push(Stream::Data(bytes)),
                 }
             });
-            if let Some(reply) = routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()) { let _ = reply.send(result); }
+            routes.lock().unwrap().answered(&writer, request["id"].as_u64().unwrap(), result);
         }
     });
     core
@@ -997,6 +1068,22 @@ mod tests {
         ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
         let its: Vec<_> = ["t1", "t2", "box/t3", "t4", "t5", "t6", "t9"].into_iter().filter(|a| of_apollo_tui(a, &live)).collect();
         assert_eq!(its, ["t1", "t2", "box/t3"]);
+    }
+
+    #[test]
+    fn what_apollo_tui_started_stays_its_own_after_the_one_that_started_it() {
+        let record = |address: &str, state: &str, parent: &str, labels: Value| json!({"address": address, "state": state, "parent": parent, "labels": labels});
+        let lines = EventLines::new(&json!({"terminals": [
+            record("t1", "finished", "", json!({"tui.pane": "3"})),
+            record("t2", "live", "t1", json!({})),
+            record("t3", "finished", "here/t2", json!({})),
+            record("t4", "live", "t3", json!({})),
+            record("t5", "finished", "", json!({"apollo.space": "s"})),
+            record("t6", "live", "t5", json!({})),
+        ]}));
+        let listed = lines.live_for(&json!({"core": {"name": "here"}}), &Value::Null);
+        let live: HashMap<_, _> = listed["terminals"].as_array().unwrap().iter().map(|t| (t["address"].as_str().unwrap().to_owned(), t.clone())).collect();
+        assert_eq!(["t2", "t4", "t6"].map(|t| of_apollo_tui(t, &live)), [true, true, false]);
     }
 
     #[test]
@@ -1191,6 +1278,50 @@ mod tests {
     }
 
     #[test]
+    fn a_call_waits_longer_than_the_core_takes_for_it() {
+        let secs = |method: &str, params: Value| patience(method, &params).as_secs();
+        assert_eq!(secs("doc.get", json!({"name": "x", "on": null})), 10);
+        // 10 s until a program runs, 10 s to save it.
+        assert!(secs("terminal.run", json!({"on": null})) > 20 && secs("terminal.kill", json!({"terminal": "t1"})) > 20);
+        // 30 s to dial, `machine_timeout` for the answer, and what a template may take to be ready.
+        assert!(secs("terminal.run", json!({"on": "box"})) > 120);
+        for method in ["terminal.attach", "terminal.keep", "terminal.kill"] { assert!(secs(method, json!({"terminal": "box/t1"})) > 60, "{method}"); }
+    }
+
+    /// The channels a core was told to close.
+    fn closed(frames: &mpsc::Receiver<Vec<u8>>) -> Vec<u32> {
+        frames.try_iter().filter(|f| f[4] == CLOSE).map(|f| u32::from_le_bytes(f[..4].try_into().unwrap())).collect()
+    }
+
+    #[test]
+    fn a_stream_that_comes_too_late_is_closed() {
+        let (core, frames) = test_core(false);
+        assert!(core.call_timeout("terminal.attach", json!({}), Duration::from_millis(1)).unwrap_err().to_string().contains("no reply"));
+        core.routes.lock().unwrap().early.insert(3, vec![Stream::Data(b"paint".to_vec())]);
+        core.routes.lock().unwrap().answered(&core.writer, 1, Ok(json!({"channel": 3})));
+        assert_eq!(closed(&frames), [3]);
+        assert!(core.routes.lock().unwrap().early.is_empty(), "what it sends until then is let go");
+    }
+
+    #[test]
+    fn a_stream_whose_view_is_gone_is_closed() {
+        for claimed in [true, false] {
+            let (core, frames) = test_core(false);
+            let peer = std::thread::spawn({
+                let (routes, writer) = (core.routes.clone(), core.writer.clone());
+                move || {
+                    frames.recv().unwrap();
+                    routes.lock().unwrap().answered(&writer, 1, Ok(json!({"channel": 3})));
+                    frames
+                }
+            });
+            let attached = core.attach("t1", 80, 24, json!({}), true, false).unwrap();
+            if claimed { attached.unclaimed.claim(); } else { drop(attached); }
+            assert_eq!(closed(&peer.join().unwrap()), if claimed { vec![] } else { vec![3] });
+        }
+    }
+
+    #[test]
     fn an_older_relay_path_gets_an_active_attach_before_its_paint_is_drawn() {
         let (writer, frames) = mpsc::channel();
         let (_lost_tx, lost) = async_channel::bounded(1);
@@ -1342,21 +1473,40 @@ mod tests {
     /// A call left out of the list would fail in the middle of something, on a core that lacks it.
     #[test]
     fn every_call_is_in_the_list() {
-        let mut folders = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
-        let mut seen = 0;
+        let mut folders = ["src", "defaults"].map(|folder| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)).to_vec();
+        let (mut calls, mut commands) = (0, std::collections::BTreeSet::new());
         while let Some(folder) = folders.pop() {
             for path in std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()) {
                 if path.is_dir() { folders.push(path); continue; }
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
+                // Tests may run anything.
+                let text = text.split("#[cfg(test)]\nmod tests").next().unwrap();
                 for start in ["call(\"", "call(core, \"", "call(&core, \"", "call_timeout(\""] {
                     for method in text.split(start).skip(1).filter_map(|rest| rest.split('"').next()).filter(|m| m.contains('.')) {
                         assert!(USES.contains(&method), "{}: {method}", path.display());
-                        seen += 1;
+                        calls += 1;
+                    }
+                }
+                for start in ["apc([", "core_bin::command().args([", "core_bin::command().arg("] {
+                    for rest in text.split(start).skip(1) {
+                        let words = rest.split([']', ')']).next().unwrap().split('"').skip(1).step_by(2).filter(|w| !w.starts_with('-'));
+                        let words: Vec<_> = words.take(2).collect();
+                        let method = match words[..] {
+                            // Of the program itself, of a network, which few have, or for a person to answer.
+                            ["connect" | "update" | "network" | "invite" | "join", ..] | ["machine"] | ["machine", "login"] | [] => continue,
+                            ["exec", ..] => "machine.exec".to_owned(),
+                            ["machine", "ls"] => "machine.list".to_owned(),
+                            ["machine", what] => format!("machine.{what}"),
+                            ["file", "ls"] => "file.list".to_owned(),
+                            [what, ..] => format!("terminal.{what}"),
+                        };
+                        assert!(USES.contains(&method.as_str()), "{}: {method}", path.display());
+                        commands.insert(method);
                     }
                 }
             }
         }
-        assert!(seen > 20, "{seen}");
+        assert!(calls > 20 && ["terminal.put", "terminal.rm", "machine.list"].iter().all(|m| commands.contains(*m)), "{calls} {commands:?}");
     }
 
     #[test]
