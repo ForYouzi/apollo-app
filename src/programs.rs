@@ -261,9 +261,22 @@ pub fn runs_agent(argv: &[String]) -> bool {
 /// The agent that `apollo-agents` finds in this command, as both clients do. Not behind a shell: one
 /// that was started for an agent stays when that has ended (PowerShell's `-NoExit`).
 fn agent_in(argv: &[String]) -> Option<Agent> {
+    let of_cmd = run_by_cmd(argv);
+    let argv = of_cmd.as_ref().map_or(argv, std::slice::from_ref);
     let name = argv.first()?.rsplit(['/', '\\']).next().filter(|name| !is_shell(name))?.to_owned();
     let process = ForegroundProcess { pid: 1, name, argv0: argv.first().cloned(), argv: Some(argv.to_vec()), cmdline: None };
     identify_agent_in_job(&ForegroundJob { process_group_id: 1, processes: vec![process] }, &Elsewhere).map(|(agent, _)| agent)
+}
+
+/// What a `cmd` of Windows was started for, such as npm's `claude.cmd`: it ends with that. A path with
+/// spaces comes in several words.
+fn run_by_cmd(argv: &[String]) -> Option<String> {
+    argv.first().filter(|program| base(program).eq_ignore_ascii_case("cmd"))?;
+    let at = argv.iter().position(|word| ["/c", "/k"].iter().any(|flag| word.eq_ignore_ascii_case(flag))).filter(|at| argv[*at].eq_ignore_ascii_case("/c"))?;
+    let line = argv[at + 1..].join(" ");
+    let small = line.to_ascii_lowercase();
+    let end = [".cmd", ".bat", ".exe"].iter().filter_map(|end| Some(small.find(end)? + end.len())).min().or_else(|| line.find(' ')).unwrap_or(line.len());
+    Some(line[..end].to_owned())
 }
 
 /// Whether two words mean one kind of agent: the table's keys are not everywhere the words of
@@ -311,7 +324,7 @@ fn agent_kind_in(t: &Table, app: Option<&str>, argv: &[String]) -> Option<String
 fn runs_agent_in(t: &Table, argv: &[String]) -> bool {
     let Some(name) = argv.first().map(|a| base(a)) else { return false };
     let any = |list: &[String]| list.iter().any(|l| l.eq_ignore_ascii_case(name));
-    if any(&t.shells) { return false; }
+    if any(&t.shells) { return agent_in(argv).is_some(); }
     if any(&t.interpreters) { return agent_in(argv).is_some(); }
     match find(t, name) {
         // The entry the display shows: a person's own one without `run` isn't an agent.
@@ -665,6 +678,29 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(posix.unwrap(), ["sh", "issue240-rc-agent"]);
         assert_eq!(nu.unwrap(), ["sh"]);
+    }
+
+    /// npm's agents are `.cmd` files on Windows. Core lists the `cmd` that runs one, with the words that
+    /// Windows makes of its line: PowerShell writes `cmd /c ""C:\...\claude.cmd" --model opus"`.
+    #[test]
+    fn an_agent_that_npm_installed_on_windows_is_one() {
+        const CMD: &str = r"C:\Windows\System32\cmd.exe";
+        for (argv, agent) in [
+            (&[CMD, "/c", r"C:\Users\me\AppData\Roaming\npm\claude.cmd --model opus"][..], "claude"),
+            (&[CMD, "/c", r"C:\Users\Jane", r"Doe\AppData\Roaming\npm\claude.cmd"], "claude"),
+            (&["cmd.exe", "/d", "/s", "/C", r"C:\npm\prefix\codex.CMD", "fix it"], "codex"),
+            (&["cmd.exe", "/c", "claude"], "claude"),
+        ] {
+            let words: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+            assert!(runs_agent_in(&t(), &words), "{argv:?}");
+            assert_eq!((agent_kind_in(&t(), None, &words).as_deref(), key(None, argv).as_str()), (Some(agent), agent), "{argv:?}");
+        }
+        // It stays when what it started has ended, or starts something else.
+        for argv in [&[CMD][..], &["cmd.exe", "/k", "claude.cmd"], &["cmd.exe", "/c", r"C:\npm\prefix\vite.cmd claude"], &["cmd.exe", "/c", "echo", "claude"]] {
+            let words: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+            assert!(!runs_agent_in(&t(), &words), "{argv:?}");
+            assert_eq!(key(None, argv), "shell", "{argv:?}");
+        }
     }
 
     #[test]
