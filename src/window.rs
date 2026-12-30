@@ -7600,7 +7600,7 @@ mod tests {
             ("box/t4", json!({"parent": "box/t1"})),
             ("box/t5", json!({"parent": "box/t4"})),
             ("box/t6", json!({"parent": "box/t1", "labels": {"apollo.space": "other"}})),
-            ("box/t7", json!({"parent": "box/t1", "labels": {"tui.pane": "1"}})),
+            ("box/t7", json!({"parent": "box/t1", "labels": {"tui.popup": "1"}})),
             ("box/t8", json!({"parent": "box/t7"})),
         ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
         let mut doomed = kill_targets(vec!["box/t1".into()], &live, |a| model.pane_of(a).is_some());
@@ -10467,13 +10467,13 @@ export default class extends View {
             // A name counts for core as the address does.
             let address = if terminal == "reviewer" { "t5" } else { terminal.as_str() };
             // The window's own record of t9 is from before Apollo TUI labeled it.
-            let labels = match address { "t5" => json!({"tui.pane": "1", "apollo.space": "s"}), "t9" => json!({"tui.pane": "2"}), _ => json!({"apollo.space": "s"}) };
+            let labels = match address { "t5" => json!({"tui.popup": "1", "apollo.space": "s"}), "t9" => json!({"tui.popup": "2"}), _ => json!({"apollo.space": "s"}) };
             Some(Ok(json!({"address": address, "state": "live", "keep": true, "labels": labels})))
         });
         let agent = |address: &str, parent: Option<&str>, labels| json!({"address": address, "state": "live", "pid": 1, "turn": 2, "keep": true, "parent": parent, "labels": labels, "status": {"state": "idle", "app": "claude-code"}});
         let list = json!({"terminals": [
             agent("t1", None, json!({"apollo.space": "s"})), agent("t2", Some("t1"), json!({})),
-            agent("t5", None, json!({"tui.pane": "1", "apollo.space": "s"})), agent("t6", Some("t5"), json!({"apollo.space": "s"})), agent("t9", None, json!({})),
+            agent("t5", None, json!({"tui.popup": "1", "apollo.space": "s"})), agent("t6", Some("t5"), json!({"apollo.space": "s"})), agent("t9", None, json!({})),
         ]});
         view.update_in(cx, |this, window, cx| {
             this.core = core;
@@ -10563,7 +10563,7 @@ export default class extends View {
         view.update_in(cx, |this, window, cx| {
             this.core = core;
             this.model.add_space("s", "work", "", crate::model::Tab::new("a", "", "p1", "t1"));
-            this.live.insert("t5".into(), json!({"labels": {"tui.pane": "1"}}));
+            this.live.insert("t5".into(), json!({"labels": {"tui.popup": "1"}}));
             this.sync(window, cx);
         });
         cx.executor().allow_parking();

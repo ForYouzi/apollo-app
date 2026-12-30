@@ -233,13 +233,19 @@ fn living(address: &str, record: &Value) -> LiveTerminal {
     }
 }
 
+/// The label of a pane that Apollo TUI's import made: that is parked until the first window that shows it
+/// gives it its program, once, and takes the label away.
+const IMPORTED: &str = "tui.import.run";
+
 /// The terminals of the layout whose programs ended with their core or its holder, and that nobody
-/// starts again but who shows them: those that Apollo TUI started.
+/// starts again but who shows them: those that Apollo TUI started. One that is parked was put aside,
+/// unless it is a new pane of an import.
 fn waiting<'a>(layout: &Layout, records: impl Iterator<Item = (&'a str, &'a Value)>) -> Vec<String> {
-    let known: HashSet<_> = layout.terminals().into_iter().collect();
+    let (known, panes) = (layout.terminals(), layout.panes().filter_map(|(.., pane)| pane.terminal.as_deref()).collect::<HashSet<_>>());
+    let put_aside = |address: &str, record: &Value| record["reason"] == "parked" && !(record["labels"][IMPORTED].is_string() && panes.contains(local(address)));
     // Core itself starts one whose folder is gone, once that is back.
-    let waits = |record: &Value| record["waiting"] == true && record["reason"] != "parked" && !record["missing_folder"].is_string();
-    records.filter(|(address, record)| waits(record) && known.contains(local(address))).map(|(address, _)| local(address).to_owned()).collect()
+    let waits = |address: &str, record: &Value| record["waiting"] == true && !put_aside(address, record) && !record["missing_folder"].is_string();
+    records.filter(|(address, record)| waits(address, record) && known.contains(local(address))).map(|(address, _)| local(address).to_owned()).collect()
 }
 
 fn local(address: &str) -> &str { crate::mirror::local(address, address.split_once('/').map(|(m, _)| m)) }
@@ -313,9 +319,16 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock, resting: &HashSet<Strin
         end(core, machine, unseen(&done.layout, core, listed.iter().map(|(a, t)| (a.as_str(), t))));
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, clock, ended, timeout)?; }
-        let folder = |terminal: &str| listed.iter().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
-        return Ok(waiting(&done.layout, listed.iter().map(|(a, t)| (a.as_str(), t))).into_iter().filter(|terminal| !resting.contains(terminal))
-            .filter_map(|terminal| { let failed = start_again(core, &at(&terminal), folder(&terminal)).err()?; Some((terminal, failed)) }).collect());
+        let record = |terminal: &str| listed.iter().find(|(address, _)| local(address) == terminal).map_or(&Value::Null, |(_, record)| record);
+        let mut failed = Vec::new();
+        for terminal in waiting(&done.layout, listed.iter().map(|(a, t)| (a.as_str(), t))).into_iter().filter(|terminal| !resting.contains(terminal)) {
+            match start_again(core, &at(&terminal), record(&terminal)["cwd"].as_str().map(str::to_owned)) {
+                Err(why) => failed.push((terminal, why)),
+                Ok(()) if record(&terminal)["labels"][IMPORTED].is_string() => label(core, machine, vec![(terminal, [(IMPORTED, None)].into())]),
+                Ok(()) => {}
+            }
+        }
+        return Ok(failed);
     }
     Ok(Vec::new())
 }
@@ -473,6 +486,30 @@ mod tests {
                 _ => "else",
             };
             assert_eq!(told, what, "{kind}");
+        }
+    }
+
+    /// Apollo TUI's import parks what it makes. A person who parks one later wants it to wait.
+    #[test]
+    fn a_pane_of_an_import_gets_its_program_once() {
+        let detached = layout().apply(&Intent::Detach { pane: "w1:p1".into(), now_ms: 1 }).unwrap().layout;
+        for (layout, labels, starts) in [(layout(), json!({ "tui.import": "work/w1", "tui.import.run": "x" }), true), (layout(), json!({ "tui.import": "work/w1" }), false), (layout(), json!({}), false), (detached, json!({ "tui.import.run": "x" }), false)] {
+            let live = json!([{ "address": "t1", "created_ms": 1, "keep": true, "waiting": true, "reason": "parked", "labels": labels }, { "address": "t2", "created_ms": 1, "keep": true }]);
+            let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (hears, listed, document) = (calls.clone(), live.clone(), json!(layout));
+            let core = apc::with_test_rpc(move |request| Some(Ok(match request["method"].as_str().unwrap() {
+                "doc.get" => json!({ "version": 1, "value": document }),
+                "terminal.list" => json!({ "terminals": listed }),
+                method => {
+                    if method == "terminal.recover" || !request["params"]["labels"]["tui.import.run"].is_null() { hears.lock().unwrap().push((method.to_owned(), request["params"]["labels"].clone())); }
+                    json!({})
+                }
+            })));
+            let live = live.as_array().unwrap().iter().map(|t| (t["address"].as_str().unwrap().to_owned(), t.clone())).collect();
+            assert_eq!(fits(&layout, &core, "", &Clock::default(), &live, &HashSet::new()), !starts, "{labels}");
+            assert_eq!(repair(&core, "", &Clock::default(), &HashSet::new()).unwrap(), []);
+            let once = [("terminal.recover".to_owned(), Value::Null), ("terminal.label".into(), json!({ "tui.import.run": "" }))];
+            assert_eq!(*calls.lock().unwrap(), if starts { &once[..] } else { &[] }, "{labels}");
         }
     }
 

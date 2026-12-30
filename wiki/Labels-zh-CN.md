@@ -104,13 +104,24 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 `terminal.keep {outlive_parent: false}`，并移除此标签。没有此标签，
 说明它启动时就会独立运行，并保持这样。
 
+## `apollo.popup=<writer>`：标签页上方的命令
+
+用户自己的命令，由桌面应用的一个窗口显示在标签页上方。它不在任何布局中。
+它的值用 JSON 说明是哪个窗口：`{computer, pid, started_ms}`，即共享
+[布局](https://github.com/ForYouzi/apollo-core/wiki/Layout-zh-CN)中的 writer。该窗口不在后，
+那台计算机上的下一个窗口会结束该命令。命令得到窗格后，此标签会被移除。
+
 ## Apollo TUI 的终端
 
 Apollo TUI 的窗格在共享布局中，所以桌面应用像显示自己的窗格一样显示它们。
-带有以 `tui.` 开头的标签的终端（例如弹出窗口），以及由它启动的一切，
+带有 `tui.popup` 或 `tui.helper` 标签的终端，以及由它启动的一切，
 都属于 Apollo TUI 的某个窗口。桌面应用可以在窗格中显示它，但不会把它放进空间、
 恢复其中的智能体或结束它。用户在那里能给它加上的标签只有
 智能体的名称。
+
+其他以 `tui.` 开头的标签都只是备注。Apollo TUI 导入的窗格带有
+`tui.import.run`，并在没有程序的情况下等待。第一个显示它的窗口会启动程序，
+并移除此标签。
 
 ## 添加更多
 

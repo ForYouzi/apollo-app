@@ -884,7 +884,7 @@ mod tests {
             ("t2".to_owned(), json!({"address": "t2", "labels": {}, "parent": "t3"})),
             ("t3".to_owned(), json!({"address": "t3", "labels": labels, "parent": "t2"})),
         ]);
-        assert_eq!(pane(&helper, &live(json!({"tui.space": "x"}))), None);
+        assert_eq!(pane(&helper, &live(json!({"tui.helper": "x"}))), None);
         assert!(pane(&helper, &live(json!({"tuition": "x"}))).is_some());
     }
 
