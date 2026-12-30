@@ -133,9 +133,15 @@ impl Shared {
     /// wherever they are now. Whether it shows something else now.
     pub fn read(&mut self, layout: Layout, version: u64) -> bool {
         let before = std::mem::replace(&mut self.now, layout.clone());
-        (self.saved, self.version, self.writes) = (layout, version, false);
+        let old = std::mem::replace(&mut self.saved, layout);
+        (self.version, self.writes) = (version, false);
+        // A write whose answer was lost, and after which somebody else wrote.
+        let arrived = self.sent.iter().filter(|sent| self.waiting.iter().any(|act| act.number <= sent.number && is_there(&act.intent, &old, &sent.layout, &self.now))).map(|sent| sent.number).max();
         // One that was made from this version can still arrive.
         self.sent.retain(|sent| sent.version >= version);
+        for act in self.waiting.extract_if(.., |act| arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
+            if let Some(told) = act.told { let _ = told.try_send(Ok(())); }
+        }
         self.waiting.retain_mut(|act| match again(&act.intent, &act.about, &self.now).and_then(|intent| Ok((self.now.apply(&intent)?, intent))) {
             Ok((done, intent)) => {
                 self.now = done.layout;
@@ -251,6 +257,28 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
 
 /// Before what is no terminal in `things`.
 const NO_TERMINAL: &str = "no terminal: ";
+
+/// Done twice, a swap is undone and a pane of a mod is there twice. Anything else changes nothing then.
+fn harms_twice(intent: &Intent) -> bool { matches!(intent, Intent::Swap { .. } | Intent::Show { .. }) }
+
+/// Whether what such an intent changed between `old` and `sent` is in the layout that the core has `now`.
+fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool {
+    match intent {
+        Intent::Swap { one, other } => {
+            let one_first = |layout: &Layout| {
+                let order: Vec<_> = layout.workspaces.iter().flat_map(|s| &s.tabs).flat_map(|t| t.layout.panes()).collect();
+                let at = |id: &str| order.iter().position(|pane| *pane == layout.resolve(id));
+                Some(at(one)? < at(other)?)
+            };
+            one_first(old).zip(one_first(sent)).is_some_and(|(old, sent)| old != sent) && one_first(now) == one_first(sent)
+        }
+        Intent::Show { content, .. } => {
+            let shows = |layout: &Layout, id: &str| layout.panes().any(|(_, _, pane, has)| pane == id && has.terminal.is_none() && has.app == content.app);
+            sent.panes().any(|(_, _, id, _)| shows(sent, id) && !shows(old, id) && shows(now, id))
+        }
+        _ => false,
+    }
+}
 
 /// The spaces, tabs or panes with what is in each: its terminals, the programs that are about to start
 /// there and would end with it, and what a pane without a program shows.
@@ -952,5 +980,33 @@ mod tests {
         day.shared.act(close(What::Tab("w1:t2".into()))).unwrap();
         day.shared.read(saved.apply(&files("theirs", tab())).unwrap().layout, version + 2);
         assert!(day.shared.layout().panes().any(|(.., pane)| pane.app.as_ref().is_some_and(|app| app["props"]["root"] == "theirs")), "{:?}", day.shared.layout());
+    }
+
+    /// The answer to a write is lost, and somebody else writes before this window looks.
+    #[test]
+    fn what_arrived_without_an_answer_is_not_done_twice_when_others_wrote_after_it() {
+        let name = |name: &str| Intent::Rename { what: What::Workspace("w1".into()), name: Some(name.into()) };
+        let files = Intent::Show { content: Box::new(mod_pane("files", Value::Null)), to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None } };
+        for arrived in [true, false] {
+            let mut day = Day::new();
+            let a = day.start(space("storefront"));
+            let b = day.beside(&a, Axis::Row);
+            let (before, version) = day.shared.write().unwrap();
+            day.shared.written(before.clone(), version + 1);
+            let (told, hears) = async_channel::bounded(1);
+            day.shared.act(Intent::Swap { one: a.clone(), other: b.clone() }).unwrap();
+            day.shared.act_and_tell(files.clone(), Some(told)).unwrap();
+            let (sent, _) = day.shared.write().unwrap();
+            day.shared.not_written();
+            // Not sent yet.
+            day.shared.act(Intent::Rename { what: What::Pane(a.clone()), name: Some("logs".into()) }).unwrap();
+            let theirs = if arrived { &sent } else { &before }.apply(&name("shop")).unwrap().layout;
+            assert!(day.shared.found(&theirs, version + 2).is_none());
+            day.shared.read(theirs, version + 2);
+            let shown = &day.shared.layout().workspaces[0];
+            assert_eq!(shown.tabs.iter().map(|t| t.layout.panes().join(" ")).collect::<Vec<_>>(), [format!("{b} {a}"), "w1:p3".into()], "{arrived}");
+            assert_eq!((shown.name.as_deref(), shown.tabs[0].panes[&a].label.as_deref(), day.shared.waiting.len()), (Some("shop"), Some("logs"), if arrived { 1 } else { 3 }));
+            assert_eq!(hears.try_recv().is_ok_and(|told| told.is_ok()), arrived);
+        }
     }
 }
