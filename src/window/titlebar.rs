@@ -208,6 +208,10 @@ impl AppWindow {
 
     pub(super) fn window_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         match name {
+            // As the red button: the app goes on, and without its window nothing could bring that back.
+            #[cfg(target_os = "macos")]
+            "window.close" => cx.hide(),
+            #[cfg(not(target_os = "macos"))]
             "window.close" => {
                 self.drain_documents(window, cx);
                 self.close_mods_now(std::time::Instant::now() + Duration::from_millis(250), window, cx);

@@ -177,6 +177,39 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --bins
+      # The core for Linux that the app installs there. TODO: goes with scripts/ci-core.
+      - name: Restore apollo-core for WSL
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        id: core-wsl
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core-wsl
+          key: core-wsl-${{ hashFiles('scripts/ci-core') }}
+      - name: The app on a real WSL
+        id: wsl
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        timeout-minutes: 25
+        run: |
+          program=$(cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1 | tr -d '\r')
+          APC_BIN="$PWD/target/core" scripts/on-wsl "$(cygpath -u "$program")" target/debug/apollo-app.exe target/core-wsl target/wsl
+      - name: Keep the picture
+        if: ${{ !cancelled() && steps.wsl.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wsl
+          path: target/wsl
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Save apollo-core for WSL
+        if: ${{ !cancelled() && steps.core-wsl.outputs.cache-hit != 'true' && hashFiles('target/core-wsl/core.tar') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core-wsl
+          key: ${{ steps.core-wsl.outputs.cache-primary-key }}
       - name: Test Windows installer and uninstaller
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         shell: powershell

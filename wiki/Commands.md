@@ -889,7 +889,7 @@ No arguments.
 
 ## `window.close`
 
-Close the window (on Linux, quits).
+Close the window: quits, and on macOS hides the app (as the red button).
 
 No arguments.
 

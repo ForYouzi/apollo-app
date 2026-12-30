@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # TODO: apollo-core v0.1.0 is not released yet; once it is, remove this file and its steps in ci.yml, and test-resume downloads it.
 #
-#   scripts/ci-core <folder>    apollo-core and apc, built from a pinned commit
+#   scripts/ci-core <folder>          apollo-core and apc, built from a pinned commit
+#   scripts/ci-core <folder> <url>    the same on Linux, also as a release that installers get from <url> (APC_RELEASES_URL)
 set -euo pipefail
 commit=ab45ecbd1dabb2005dceffa7131f3154ad4c3820
 mkdir -p "$1"
@@ -25,3 +26,10 @@ else
   ln -sf apollo-core "$out/apc"
 fi
 "$out/apc" --version
+if [[ -n ${2:-} ]]; then
+  version=$("$out/apc" --version | cut -d' ' -f2)
+  mkdir -p "$out/core/$version"
+  sh scripts/package target/release/apollo-core "$out/core/$version/apollo-core-linux-x86_64.tar.gz"
+  RELEASES_URL=$2 python3 scripts/manifest "$out/core/$version" >"$out/core/latest.json"
+  cp distribution/install.sh "$out/core/"
+fi
