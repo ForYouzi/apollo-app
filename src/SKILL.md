@@ -64,7 +64,7 @@ apollo-app do agent.select --index 3
 
 `agent.select` uses the same navigation order as `agent.next` (1 = first).
 In `keys.json`, `agent.select:3` selects the third agent in that order.
-Agents that other agents started are in it too; one without a pane opens over the tab.
+Agents that other agents started are in it too, right after the one that started them; one without a pane opens over the tab.
 
 `agent.rename --terminal t7 --name "Fix login"` names an agent; an empty name takes it away.
 apollo-core keeps it for that kind of agent, so it is there after a restart and in every window.

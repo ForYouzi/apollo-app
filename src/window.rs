@@ -1815,7 +1815,7 @@ impl AppWindow {
         let m = &self.model;
         mods::agent_order(m.all_addresses().into_iter().filter(|a| m.status(a).is_some()).flat_map(|a| {
             let children = self.child_agents(&a);
-            std::iter::once(a).chain(children)
+            std::iter::once(a).chain(children.into_iter().map(|child| child.address))
         }).collect())
     }
 
@@ -2415,9 +2415,10 @@ impl AppWindow {
                         agent[key] = value;
                     }
                     agents.push(agent);
-                    for address in self.child_agents(addr) {
+                    for agent_names::Child { address, starter, depth } in self.child_agents(addr) {
                         let mut agent = self.agent_json(&address, pr, &home);
                         agent["focused"] = json!(child.as_ref() == Some(&address));
+                        (agent["starter"], agent["depth"]) = (json!(starter), json!(depth));
                         agents.push(agent);
                     }
                 }
@@ -3691,8 +3692,8 @@ impl AppWindow {
         born.get(addr).is_some_and(|t| t.elapsed() < Duration::from_secs(5))
     }
 
-    /// Gives a running terminal without a pane (a sub-agent, say) one in the
-    /// shown space and focuses it; already in a pane: focuses that.
+    /// Gives a running terminal without a pane (a sub-agent, say) one and focuses it: a tab in the
+    /// space of what started it, or a split where the person is; already in a pane: focuses that.
     fn keep_terminal(&mut self, addr: &str, place: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
         if let Some(p) = self.model.pane_of(addr) {
             self.model.focus_pane(&p);
@@ -3702,8 +3703,9 @@ impl AppWindow {
         if self.changing_terminals.contains(addr) { return Err("This terminal already has a pane change in progress.".into()); }
         let mut space = self.model.active_space().map(|p| p.id.clone()).ok_or("no space to keep it in")?;
         let its = addr.split_once('/').map(|(m, _)| m);
-        // A tab goes to the terminal's own machine: beside the nearest one that started it, else in the first space.
-        if place == "tab" && self.machine_of(&space).as_deref() != its {
+        // A tab goes to the space of the nearest one that started it, on the terminal's own machine; else
+        // it stays in the shown space, or goes to the first one there.
+        if place == "tab" {
             let (mut up, mut seen) = (Some(addr.to_owned()), HashSet::new());
             let mut beside = None;
             while let Some(at) = up.filter(|at| seen.insert(at.clone())) {
@@ -3711,7 +3713,7 @@ impl AppWindow {
                 if beside.is_some() { break; }
                 up = self.live.get(&at).and_then(|r| r["parent"].as_str()).map(str::to_owned);
             }
-            space = beside.or_else(|| self.model.spaces.iter().find(|s| s.machine.as_deref() == its).map(|s| s.id.clone())).ok_or("That machine has no space to keep it in.")?;
+            space = beside.or_else(|| Some(space).filter(|s| self.machine_of(s).as_deref() == its)).or_else(|| self.model.spaces.iter().find(|s| s.machine.as_deref() == its).map(|s| s.id.clone())).ok_or("That machine has no space to keep it in.")?;
         }
         let machine = self.machine_of(&space);
         if addr.split_once('/').map(|(m, _)| m) != machine.as_deref() {
@@ -11160,11 +11162,14 @@ export default class extends View {
         };
         list(cx, &live);
 
-        // Flat: each after the one that started it, without programs that are no agents, in its starter's space.
+        // Each after the one that started it, without programs that are no agents, in its starter's space.
         view.update_in(cx, |_, _, _| {
             let agents = crate::mods::published("agents");
             let rows: Vec<_> = agents.as_array().unwrap().iter().map(|a| (a["address"].as_str().unwrap(), a["pane"].as_str().unwrap(), a["status"].as_str().unwrap())).collect();
             assert_eq!(rows, [("t1", "p", "working"), ("t3", "", "working"), ("t4", "", "blocked"), ("devbox/t6", "", "idle"), ("t8", "", "idle"), ("t9", "p9", "idle"), ("t10", "", "idle")]);
+            // Whom each stands below: t8 the agent whose program started it, t9 nobody, as it has a pane.
+            let below: Vec<_> = agents.as_array().unwrap().iter().map(|a| (a["starter"].as_str().unwrap_or("-"), a["depth"].as_u64().unwrap())).collect();
+            assert_eq!(below, [("-", 0), ("t1", 1), ("t3", 2), ("t4", 3), ("t1", 1), ("-", 0), ("t9", 1)]);
             assert!(agents.as_array().unwrap().iter().all(|a| a["space"] == "s" && a["space_name"] == "local"));
         });
         // Next and previous walk over all of them and round; one without a pane is over the tab and has the keyboard.

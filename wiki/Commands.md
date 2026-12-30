@@ -212,7 +212,7 @@ Run a line in the person's shell, on the shown space's machine and in its folder
 
 ## `terminal.keep`
 
-Give a running terminal without a pane (a sub-agent) a pane: a new tab, or "right"/"down".
+Give a running terminal without a pane (a sub-agent) a pane: a new tab in the space of the agent that started it, or "right"/"down".
 
 | Argument | Required |
 |---|---|

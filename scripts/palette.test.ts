@@ -315,6 +315,15 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   const elsewhere: any = entries().find((e: any) => e.title === "Start in another folder…");
   expect([elsewhere.name, elsewhere.args]).toEqual(["terminal.start_again", { terminal: "t1" }]);
   app.terminals[0].waiting = false;
+  // An agent another one started has its sign; a program an agent started is no agent.
+  const signs = () => entries().filter((e: any) => e.title.includes("helper")).map((e: any) => e.child);
+  expect(signs()).toEqual([false, false, false, false]);
+  app.agents.push({ address: "t2", pane: "", starter: "t1" });
+  expect(signs()).toEqual([true, true, true, true]);
+  icons.length = 0;
+  Object.assign(view, { query: "end helper" }).render();
+  expect(icons.filter((path: string) => path.includes("corner-down-right"))).toHaveLength(1);
+  app.agents.pop();
   // Two helpers of one name say which is which.
   app.terminals.push({ address: "devbox/t9", parent: "t1", state: "live", name: "tests" });
   const same = entries().map((e: any) => e.title).filter((title: string) => title.startsWith("End helper"));

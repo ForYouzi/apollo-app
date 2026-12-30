@@ -31,7 +31,7 @@ On Windows, choose a WSL distribution in **Settings → Machines** and restart A
 
 ## Agents
 
-The agents sidebar brings agents from your spaces into one list. An agent that another agent started is a card like every other, in the space of the one that started it. A server or a test an agent started is no agent, so it is not in the list. The button beside **Agents** sorts the list: those that need you first, or grouped by space.
+The agents sidebar brings agents from your spaces into one list. An agent that another agent started stands below that one, set in, with a small ↳ before its icon. It moves with it in the list, and one that needs you brings both up. **Keep as a tab** gives it a tab in the same space, and from then on it is a card like every other. A server or a test an agent started is no agent, so it is not in the list. The button beside **Agents** sorts the list: those that need you first, or grouped by space.
 Agents that report status show as:
 
 | Status | Means |
@@ -47,7 +47,7 @@ The **+** button beside the tabs starts an agent. Choose which agents it lists i
 
 Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery. To see none about agents and keep the sounds, see [Settings only in the file](Customize#settings-only-in-the-file).
 
-Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
+Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top with those it started, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
 apollo-core keeps the name exactly as you typed it. It is still there after Apollo, apollo-core or the computer restarts, and every window shows it. The name belongs to that kind of agent: when it ends, or another kind of agent runs in the terminal, the usual name shows. Yours is back when that kind runs there again.
 

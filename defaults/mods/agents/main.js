@@ -1,4 +1,4 @@
-// Agents in grouped or priority views, those that other agents started too.
+// Agents in grouped or priority views, those that other agents started set in below them.
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -74,6 +74,13 @@ function duration(ms) {
 function icon(p, size, color) {
   if (!p?.icon) return null;
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
+}
+
+// An agent, and right after it those it started that have no pane, as agents() lists them: they stay together.
+function families(list) {
+  const found = [];
+  for (const a of list) a.starter && found.length ? found.at(-1).push(a) : found.push([a]);
+  return found;
 }
 
 // One that another agent started, without a pane of its own; it opens over the tab.
@@ -164,16 +171,21 @@ export default class Agents extends View {
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
-    const all = terminals();
+    const live = terminals();
     const now = Date.now();
     this.track(list, now);
     const tabCounts = new Map();
     for (const a of list) if (!paneless(a)) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
-    if (byPriority) list = [...list].sort((x, y) => this.rank(y) - this.rank(x) || this.since(y) - this.since(x) || y.seq - x.seq);
-    const pinned = list.filter((a) => a.pinned);
-    const rest = list.filter((a) => !a.pinned);
-    list = [...pinned, ...rest];
+    // An agent moves with those it started. One of them that needs the person lifts them all.
+    const all = families(list), lead = (family) => family.find((a) => a.status === "blocked") ?? family[0];
+    if (byPriority) all.sort((f, g) => {
+      const x = lead(f), y = lead(g);
+      return this.rank(y) - this.rank(x) || this.since(y) - this.since(x) || y.seq - x.seq;
+    });
+    const pinned = all.filter(([a]) => a.pinned).flat();
+    const rest = all.filter(([a]) => !a.pinned);
+    list = [...pinned, ...rest.flat()];
     setAgentOrder(list.map((a) => a.address));
 
     // A row reads "space \u00b7 detail": the detail is a tab someone named or the
@@ -181,7 +193,7 @@ export default class Agents extends View {
     // otherwise read the same.
     // Read the pane snapshot once: every host read copies the whole list into JS.
     const leads = leadPanes(panes());
-    const terms = new Map(all.map((k) => [k.address, k]));
+    const terms = new Map(live.map((k) => [k.address, k]));
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     // A number is the tab's automatic name, unless it is a pane's own name.
     const fixed = new Set();
@@ -221,6 +233,7 @@ export default class Agents extends View {
           .gap(4)
           .when(a.focused, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
+          .when(Boolean(a.starter), (el) => el.tooltip(`from ${label({ address: a.starter })}`))
           .on_click(() => goTo(a))
           .on_mouse_down("right", () => this.menu(a))
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1)))
@@ -254,10 +267,13 @@ export default class Agents extends View {
         .id(`ag-${a.address}`)
         .px(8)
         .h(30)
+        .ml(Math.min(a.depth ?? 0, 2) * 16)
         .flex_none()
         .rounded(8)
         .items_center()
         .gap(9)
+        .when(Boolean(a.starter), (el) => el.tooltip(`from ${label({ address: a.starter })}`)
+          .child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).mr(-4).flex_none().text_color(t.dim)))
         .when(a.focused, (el) => el.bg(t.selected))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
@@ -273,19 +289,19 @@ export default class Agents extends View {
           .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
         .when(Boolean(machine), el => el.child(div().text_size("small").text_color(t.dim).child(machineLabel(machine))))
-        .when(this.hovered === a.address, el => el.child(pin))
-        .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size("small").text_color(t.dim).child(duration(now - when))))
+        .when(this.hovered === a.address && !a.starter, el => el.child(pin))
+        .when((this.hovered !== a.address || Boolean(a.starter)) && Boolean(when), el => el.child(div().flex_none().text_size("small").text_color(t.dim).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
     };
 
     // Groups in list order: spaces (grouped) or priority sections. Agents of a
     // space are next to each other in agents(), so neighbours make a group.
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }] : [];
-    for (const a of rest) {
-      const r = this.rank(a) || RANK.idle;
+    for (const family of rest) {
+      const a = family[0], r = this.rank(lead(family)) || RANK.idle;
       const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
-      if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
-      else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
+      if (groups.at(-1)?.id === id) groups.at(-1).members.push(...family);
+      else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [...family] });
     }
 
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.

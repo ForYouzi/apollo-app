@@ -169,7 +169,7 @@ const COLORS = ["cyan", "yellow", "blue", "magenta", "green", "red"];
 // `open` opens a dialog instead of running a command.
 function hereEntries() {
   const list = [];
-  const add = (group, title, name, args, words = "", open) => list.push({ name, args, group, title, words, open });
+  const add = (group, title, name, args, words = "", open, child = false) => list.push({ name, args, group, title, words, open, child });
   // The parts of this layout that can be hidden, and the pages beside the terminals.
   const walk = (node, up = []) => [{ node, up }, ...(node?.children ?? []).flatMap((c) => walk(c, [...up, node]))];
   for (const { node, up } of walk(layout())) {
@@ -195,7 +195,7 @@ function hereEntries() {
       { mod: "worktree", kind: "dialog", ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: { space: space.id, action } });
   }
   const here = focused(), terminal = here?.terminal, live = terminals(), own = live.find((k) => k.address === terminal);
-  const agent = agents().find((a) => a.address === terminal);
+  const everyAgent = agents(), agent = everyAgent.find((a) => a.address === terminal);
   if (agent) add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
   const parent = own?.parent && live.find((k) => k.address === own.parent);
   if (parent) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
@@ -204,10 +204,12 @@ function hereEntries() {
   for (const k of helpers) {
     // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
     const name = helpers.some(other => other !== k && named(other) === named(k)) ? `${named(k)} (${k.address})` : named(k);
-    add("Agent", `Peek at helper: ${name}`, "terminal.peek", { terminal: k.address }, "sub-agent");
-    add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", { terminal: k.address }, "sub-agent");
-    add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", { terminal: k.address }, "sub-agent stop");
-    add("Agent", `End helper: ${name}`, "terminal.kill", { terminal: k.address }, "sub-agent kill close");
+    // An agent has the sign its card has; what else an agent started has none.
+    const child = everyAgent.some((a) => a.address === k.address && a.starter), of = { terminal: k.address };
+    add("Agent", `Peek at helper: ${name}`, "terminal.peek", of, "sub-agent", undefined, child);
+    add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", of, "sub-agent", undefined, child);
+    add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", of, "sub-agent stop", undefined, child);
+    add("Agent", `End helper: ${name}`, "terminal.kill", of, "sub-agent kill close", undefined, child);
   }
   const grouped = shared("agents.sort") === "grouped";
   add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
@@ -517,6 +519,7 @@ export default class Palette extends View {
           .when(on, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .on_click(() => this.go(r.e))
+          .when(Boolean(r.e.child), (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).mr(-4).flex_none().text_color(t.dim)))
           .child(div().flex_1().min_w(0).child(this.title(t, r.e.title, r.hits, on)))
           .when(Boolean(this.query), (el) => el.child(div().text_size("small").text_color(t.dim).child(r.e.group)))
           .when(Boolean(k), (el) => el.child(div().flex_none().text_size("small").text_color(t.dim).child(formatShortcut(k, mac)))),
