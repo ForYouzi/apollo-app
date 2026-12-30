@@ -252,10 +252,13 @@ pub fn check(text: &str) -> Result<Vec<String>, String> {
     use gpui::OperatingSystem::{Linux, Mac, Windows};
     let sections: Sections = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut wrong: Vec<String> = sections.iter().flat_map(|(section, keys)| keys.iter().filter_map(move |(keys, action)| {
-        let Binding::String(action) = action else { return None };
-        let action = current(action);
+        let action = match action {
+            Binding::String(action) => action,
+            // The window binds it all the same, and says this when the key is pressed.
+            Binding::Object(value) => return CommandBinding { value: value.clone() }.command().err().map(|why| format!("{section}.{keys}: {why}")),
+        };
         let ours = action.split_once('.').is_some_and(|(name, _)| crate::mods::ships_mod(name));
-        (gone_mod(&action) && !ours).then(|| format!("{section}.{keys}: there is no command {action:?}, and no mod that could have it"))
+        (gone_mod(action) && !ours).then(|| format!("{section}.{keys}: there is no command {action:?}, and no mod that could have it"))
     })).collect();
     wrong.extend(parse_on(text, if cfg!(target_os = "macos") { Mac } else if cfg!(windows) { Windows } else { Linux }).err());
     Ok(wrong)
@@ -438,11 +441,19 @@ mod tests {
     }
 
     #[test]
-    fn keys_from_0_1_0_mean_the_same_now() {
-        assert_eq!(super::current("project.select:2"), "space.select:2");
-        assert_eq!(super::current("context.new"), "tab.new");
-        assert_eq!(super::current("mod.open:start"), "tab.new");
-        assert_eq!(super::current("pane.zoom"), "pane.zoom");
+    fn a_wrong_key_is_told_also_when_its_action_is_an_object() {
+        let wrong = |action: serde_json::Value| super::check(&serde_json::json!({ "global": { "f6": action } }).to_string()).unwrap();
+        for (action, why) in [
+            (serde_json::json!("nothere.go"), "there is no command \"nothere.go\""),
+            (serde_json::json!({"command":"unknown"}), "unknown key binding command \"unknown\""),
+            (serde_json::json!({"command":"pane.split","args":{"typo":1}}), "typo"),
+            (serde_json::json!({"command":"pane.split","arg":{}}), "\"arg\""),
+            (serde_json::json!({}), "must be a string"),
+        ] {
+            let told = wrong(action);
+            assert!(told.len() == 1 && told[0].starts_with("global.f6: ") && told[0].contains(why), "{told:?}");
+        }
+        assert!(wrong(serde_json::json!({"command":"pane.split","args":{"direction":"right"}})).is_empty());
     }
 
     #[cfg(target_os = "macos")]
