@@ -1,4 +1,4 @@
-import { test, expect, mock } from "bun:test";
+import { test, expect, mock, setSystemTime } from "bun:test";
 
 // What a click in the Settings window writes to settings.json, without a window or a core.
 // settings.json as the mod sees it through readTextFile / writeTextFile.
@@ -789,12 +789,17 @@ test("a member of the network that was disconnected keeps its name, and only an 
   record = true;
   records = [{ name: "peer", state: "disconnected", network: true, key: "k" }];
   try {
-    for (const [admin, removes] of [[true, true], [false, false]]) {
-      view.herd = { joined: true, admin, members: [{ name: "peer", key: "k", inbound: "everyone" }] };
+    for (const [admin, removes] of [[true, true], [false, false], [undefined, false]]) {
+      view.herd = admin === undefined ? null : { joined: true, admin, members: [{ name: "peer", key: "k", inbound: "everyone" }] };
       const rows = view.machines(t);
       expect(["on", "rename", "rm"].map(button => Boolean(control(rows, `st-m-${button}-peer`)))).toEqual([true, false, removes]);
     }
-  } finally { record = false; records = null; }
+    // With Your herd off it has the row it had before: this page tells no member from another machine then.
+    herdEnabled = false;
+    offMachines = [{ name: "peer", off: true }];
+    const rows = view.machines(t);
+    expect(["on", "rename", "rm"].map(button => Boolean(control(rows, `st-m-${button}-peer`)))).toEqual([true, true, true]);
+  } finally { record = false; records = null; herdEnabled = true; offMachines = []; }
 });
 
 test("Settings asks for the machines once and follows what apollo-core tells of them", async () => {
@@ -832,10 +837,11 @@ test("an update that takes longer than a command may is followed to its end", as
     const view = new Settings(), steps = ["copying", "restarting", null];
     Object.assign(view, { machineBusy: {}, machineResults: {}, handle: { focus() {} }, loadMachines: async () => {} });
     wslList = new Error("apc took longer than 600 s and was stopped");
-    slowUpdate = () => { records = [{ name: "lab", state: "connected", version: "0.0.1", updating: "copying" }]; };
+    records = [{ id: "a", name: "lab", state: "connected", version: "0.0.1" }];
+    slowUpdate = () => { records = [{ id: "a", name: "lab", state: "connected", version: "0.0.1", updating: "copying" }]; };
     const cx: any = { notify() {}, async sleep() {
       const updating = steps.shift();
-      records = [{ name: "lab", state: "connected", version: updating ? "0.0.1" : version, updating }];
+      records = [{ id: "a", name: "lab", state: "connected", version: updating ? "0.0.1" : version, updating }];
       expect(view.machineResults).toEqual({});
     } };
     try {
@@ -847,6 +853,49 @@ test("an update that takes longer than a command may is followed to its end", as
       expect(view.machineResults.lab.message).toContain("took longer than 600 s");
     } finally { records = null; slowUpdate = undefined; }
   }
+});
+
+test("an update is followed under another name, and ends when apollo-core is gone or its hour is over", async () => {
+  const update = async (sleep: (n: number) => void) => {
+    const view = new Settings();
+    let n = 0;
+    Object.assign(view, { machineBusy: {}, machineResults: {}, handle: { focus() {} }, loadMachines: async () => {} });
+    wslList = new Error("apc took longer than 600 s and was stopped");
+    records = [{ id: "a", name: "lab", state: "connected", version: "0.0.1", updating: "copying" }];
+    const cx: any = { notify() {}, async sleep() { if (n > 9) throw new Error("for ever"); sleep(n++); } };
+    await new Promise<void>(done => view.machineAction("lab", "update", { ...cx, spawn: (run: any) => { run(cx).then(done); } }));
+    return [view.machineResults, view.machineBusy];
+  };
+  const failed = { message: "Error: It didn't work.", ok: false };
+  try {
+    expect(await update(n => { records = [{ id: "b", name: "lab", state: "connected", version: "0.0.1" }, { id: "a", name: "den", state: "connected", version: n ? "0.1.22" : "0.0.1", updating: n ? null : "restarting" }]; }))
+      .toEqual([{ den: { message: "Updated den to apc 0.1.22; its terminals kept running.", ok: true } }, {}]);
+    expect(await update(() => { records = null; })).toEqual([{ lab: failed }, {}]);
+    expect(await update(() => setSystemTime(new Date(Date.now() + 3600001)))).toEqual([{ lab: failed }, {}]);
+  } finally { records = null; setSystemTime(); }
+});
+
+test("what is asked for before an event does not hide it, and no update goes on without apollo-core", async () => {
+  const view = new Settings(), t = { muted: "#ccc", foreground: "#fff", accent: "#abc", border: "#333", background: "#111" };
+  Object.assign(view, { person: {}, machineBusy: {}, machineResults: {}, wslDistros: [] });
+  const old = [{ name: "lab", state: "connecting" }];
+  let answer!: (r: any) => void;
+  herdApc = () => new Promise(done => { answer = done; });
+  herdEnabled = false;
+  record = true;
+  try {
+    records = old;
+    const load = view.loadMachines();
+    records = [{ name: "lab", state: "connected", target: "sam@lab", updating: "copying" }];
+    view.machines(t);
+    answer({ code: 0, stdout: JSON.stringify({ machines: old }), stderr: "" });
+    await load;
+    expect([...renderedItems(view.machines(t))]).toContain("Updating…");
+    records = null;
+    const rows = [...renderedItems(view.machines(t))];
+    expect(rows).not.toContain("Updating…");
+    expect(rows).toContain("sam@lab · connected · apc version unknown");
+  } finally { [record, herdEnabled, herdApc, records] = [false, true, undefined, null]; }
 });
 
 test("an update shows while apollo-core is at it, whoever started it, and says the version it brought", async () => {

@@ -337,7 +337,7 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   const asked: string[] = [], local = new Map([["machines.reconnecting", old], ["machines.folded", '["lab"]']]);
   const page = async (name: string) => {
     const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
-      spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host,
+      spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host, machineRecords: () => null,
       apc: (args: string[]) => {
         // apc's list, from when devbox was still there and rebuilt.
         if (args[1] === "ls") return Promise.resolve(listed ? { code: 0, stdout: JSON.stringify({ machines: [{ name: "devbox", state: "unreachable", why: 'a different core answers there ("new")' }] }) } : { code: 1 });
@@ -406,12 +406,13 @@ test("an agent's time is one thing on both pages of the sidebar", async () => {
 });
 
 test("the spaces list asks for the machines once, and follows what apollo-core tells of them", async () => {
+  let late: (r: any) => void = () => {}, answer: () => Promise<any> = async () => ({ code: 0, stdout: '{"machines":[]}' });
   let asked = 0, records: any = null, host: any[] = [{ name: null, connected: true }];
   const timers: any[] = [], tasks: any[] = [], cx: any = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
   const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
     spaces: () => [], panes: () => [], machines: () => host, machineRecords: () => records, window: () => ({ visible: true }), checking: () => false,
     localStorage: { getItem: () => null, setItem() {} }, shared: () => null, setShared() {},
-    apc: async () => { asked++; return { code: 0, stdout: '{"machines":[]}' }; },
+    apc: () => { asked++; return answer(); },
   });
   const list = new SpaceList(cx, false);
   await Promise.all(tasks);
@@ -421,13 +422,21 @@ test("the spaces list asks for the machines once, and follows what apollo-core t
   records = [{ name: "vps", state: "needs_login" }, { name: "lab", state: "disconnected" }, { name: "box", state: "connected", temporary: true }];
   list.followMachines();
   expect([asked, list.machines]).toEqual([1, [records[0]]]);
+  // An answer that was asked for before counts less than what was told meanwhile.
+  answer = () => new Promise(done => { late = done; });
+  list.refreshMachines(cx);
+  records = [{ name: "vps", state: "connected" }];
+  list.followMachines();
+  late({ code: 0, stdout: '{"machines":[{"name":"vps","state":"needs_login"}]}' });
+  await Promise.all(tasks);
+  expect(list.machines).toEqual(records);
 });
 
 test("a spaces list that is not shown looks nothing up, and catches up when it is", async () => {
   let live = true;
   const timers: any[] = [], looked: string[][] = [], change: (() => void)[] = [];
   const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
-    spaces: () => [{ id: "s1", name: "a", folder: "/r", machine: null, tabs: [] }], panes: () => [], machines: () => [{ name: null, layout: "ready" }],
+    spaces: () => [{ id: "s1", name: "a", folder: "/r", machine: null, tabs: [] }], panes: () => [], machines: () => [{ name: null, layout: "ready" }], machineRecords: () => null,
     window: () => ({ visible: true, active: true }), checking: () => false, localStorage: { getItem: () => null, setItem() {} },
     shared: () => null, setShared() {}, apc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
     watchFolder: () => Object.assign(new Promise<void>(done => change.push(done)), { cancel() {} }),
@@ -475,8 +484,9 @@ test("every agent has its space's color, as the space's card does, and only your
 test("the right-click menus of agents, helpers and machines offer what applies", async () => {
   let agents: any[] = [], machines: any[] = [], panes: any[] = [], tabs: any[] = [];
   let terminals: any[] = [{ address: "t1" }, { address: "t2", parent: "t1" }];
+  let records: any[] | null = null;
   const items = await load("menu", "main.js", "items", {
-    View: class {}, agents: () => agents, machines: () => machines, panes: () => panes, terminals: () => terminals, spaces: () => [{ tabs }],
+    View: class {}, agents: () => agents, machines: () => machines, machineRecords: () => records, panes: () => panes, terminals: () => terminals, spaces: () => [{ tabs }],
   });
   const menu = (tab: string, target: any) => items({ tab, target }).map(([label, command]: string[]) => `${label}: ${command}`);
   const agent = { address: "t1", pane: "p1", tab: "b1", status: "idle", pinned: false, agent_name: null };
@@ -517,6 +527,8 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Update apollo-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
   machines[1] = { name: "devbox", connected: false, off: true };
   expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Remove: machine.remove"]);
+  records = [{ name: "devbox", network: true }]; // Its name comes from the network.
+  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Remove: machine.remove"]);
   expect(menu("machine", { machine: null })).toEqual(["New space: space.new", "Add a machine: machine.add"]);
 });
 

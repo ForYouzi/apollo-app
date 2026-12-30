@@ -40,7 +40,7 @@ const values = {
     { name: "machine.add", args: [{ name: "target", required: false }], about: "Add a machine." },
     { name: "machine.rename", args: [{ name: "machine", required: false }], about: "Name a machine." },
   ], layouts: () => ["main", "apollo"], shared: (key: string) => key === "agents.sort" ? app.sort : "main", ...Object.fromEntries(["agents", "machines", "panes", "spaces", "terminals"].map((k) => [k, () => app[k] ?? []])),
-  focused: () => app.focused ?? null, layout: () => app.layout ?? {}, machineLabel: (name: string) => ({ devbox: "DevBox" } as any)[name] ?? name,
+  machineRecords: () => app.records ?? null, focused: () => app.focused ?? null, layout: () => app.layout ?? {}, machineLabel: (name: string) => ({ devbox: "DevBox" } as any)[name] ?? name,
   setShared: (...args: unknown[]) => ran.push(args), run: (...args: unknown[]) => ran.push(args), openOverlay: (spec: unknown) => ran.push(spec), closeOverlay() {}, props: () => ({}),
   localStorage: { getItem: () => null, setItem() {} },
   themes: () => shipped.map(([name, light]) => ({ name, light })), settings: () => ({ dark }),
@@ -285,6 +285,10 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   expect([by("Disconnect DevBox").name, by("Disconnect DevBox").args]).toEqual(["machine.disconnect", { machine: "devbox" }]);
   const view = Object.assign(new Palette(), { recent: [] }), does = (title: string) => { ran.length = 0; view.go(by(title)); return [...ran]; };
   expect(does("Rename lab")).toEqual([["machine.rename", { machine: "lab" }]]);
+  app.records = [{ name: "lab", network: true }]; // Its name comes from the network.
+  const offered = entries().map((e: any) => e.title);
+  expect(["Rename lab", "Remove lab", "Rename DevBox"].map((title) => offered.includes(title))).toEqual([false, true, true]);
+  app.records = null;
   expect(does("Show files")).toEqual([["layout.select", { stack: "body", child: "files" }], ["layout.show", { id: "panel" }], ["files.open", {}]]);
   expect(does("Show Git changes")).toEqual([["layout.select", { stack: "center", child: "changes" }], ["changes.open", {}]]);
   // The name someone gave it comes first.
