@@ -40,6 +40,7 @@ impl AppWindow {
             self.peek_fields.insert(agent.to_owned(), PeekField { input, sending: VecDeque::new(), _typed: typed });
         }
         self.peek_keys = false;
+        if let Some(term) = self.peek_term() { term.view.read(cx).written_beside(); }
         self.focus_peek(window, cx);
     }
 

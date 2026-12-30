@@ -36,6 +36,9 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
     look.take("background");
     look.run("agent.focus", json!({ "terminal": agent }));
     look.wait();
+    // As large as the view, though its pane had another size.
+    let sizes = look.edit(|this, _, cx| this.peek_term().unwrap().view.read(cx).test_sizes());
+    assert_eq!(sizes.0, sizes.1, "the program's size, and the view's");
     look.keys("h e l l o enter");
     until(&mut look, "it got the message", |_| core.call("terminal.read", json!({ "terminal": agent })).unwrap()["text"].as_str().unwrap().contains("hello"));
     look.take("background-peek");

@@ -308,6 +308,7 @@ fn build_apollo_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("sendText", Value::Null),
         ("writeTextFile", Value::Null),
         ("knownAgents", json!([])),
+        ("ask", json!({ "ok": true })),
         ("pickFolder", Value::Null),
         ("pickFiles", Value::Null),
         ("nextCommand", json!("focus")),
