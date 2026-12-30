@@ -879,7 +879,15 @@ impl TerminalView {
     fn line_is_back(&mut self, number: u32, received: u64, cx: &mut Context<Self>) {
         let (core, address) = (self.grid.borrow().core.clone(), self.address.clone());
         self.program_check = Some(cx.spawn(async move |this, cx| {
-            let record = cx.background_executor().spawn(async move { core.call("terminal.get", json!({"terminal": address})) }).await;
+            let record = loop {
+                let (core, address) = (core.clone(), address.clone());
+                match cx.background_executor().spawn(async move { core.call("terminal.get", json!({"terminal": address})) }).await {
+                    // The line went again: that is no other program. Its next news ends this.
+                    Err(e) if crate::apc::is_unsure(&e) => cx.background_executor().timer(Duration::from_millis(250)).await,
+                    record => break record,
+                }
+                if this.update(cx, |this, _| this.grid.borrow().channel.is_none()).unwrap_or(true) { return; }
+            };
             let _ = this.update(cx, |this, _| {
                 let g = this.grid.borrow();
                 let Some(channel) = g.channel else { return };
@@ -4695,10 +4703,15 @@ mod tests {
         cx.executor().allow_parking();
         let there = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(7));
         let pid = there.clone();
+        let asked = std::sync::atomic::AtomicBool::new(false);
         let (sent, frames) = std::sync::mpsc::channel();
         let core = crate::apc::with_test_frames(move |frame| drop(sent.send(frame)), move |request| {
             let record = json!({"pid": pid.load(super::Ordering::Relaxed)});
-            if request["method"] == "terminal.get" { return Some(Ok(record)); }
+            if request["method"] == "terminal.get" {
+                // The line goes once more just then.
+                if !asked.swap(true, super::Ordering::Relaxed) { return Some(Err(json!({"message": "no line", "data": {"kind": "unavailable"}}))); }
+                return Some(Ok(record));
+            }
             assert_eq!((&request["method"], request["params"]["input_id"].as_str().unwrap().len()), (&json!("terminal.attach"), 16));
             Some(Ok(json!({"channel": 7, "terminal": record, "size_control": true, "input_received": 0})))
         });
@@ -4717,7 +4730,10 @@ mod tests {
                 terminal.ingest([Stream::Reattached { number: 9, received: 0 }, Stream::Reattached { number, received }], cx);
                 terminal.send_key("c", cx).unwrap();
             });
-            while terminal.read_with(cx, |terminal, _| terminal.typing.borrow().keeps(super::Instant::now())) { cx.run_until_parked(); }
+            while terminal.read_with(cx, |terminal, _| terminal.typing.borrow().keeps(super::Instant::now())) {
+                cx.run_until_parked();
+                cx.executor().advance_clock(std::time::Duration::from_millis(250));
+            }
             terminal.update(cx, |terminal, cx| {
                 for key in ["ctrl-c", "d"] { terminal.send_key(key, cx).unwrap(); }
                 terminal.ingest([Stream::Confirmed(4)], cx);
