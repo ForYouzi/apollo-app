@@ -220,20 +220,20 @@ impl AppWindow {
             if !slot.available || slot.mending || slot.mended.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || !slot.shared.is_saved() { continue; }
             // What this window itself is about to say of its programs is not missing yet.
             let soon = slot.wrote.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || self.changing_terminals.iter().any(|address| on(address).unwrap_or("") == machine);
-            let layout = slot.shared.layout();
-            if mirror_sync::fits(layout, &core, machine, &slot.clock, &self.live, &slot.tried) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
+            let (layout, resting) = (slot.shared.layout(), slot.resting());
+            if mirror_sync::fits(layout, &core, machine, &slot.clock, &self.live, &resting) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
             slot.mending = true;
             // As `sure`, which can't be asked here.
             let machine = self.machine_names.iter().find(|(_, name)| *name == machine).map_or(machine, |(id, _)| id).clone();
             let (core, clock) = (core.clone(), slot.clock.clone());
             cx.spawn(async move |this, cx| {
-                let at = machine.clone();
-                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at, &clock) }).await;
+                let (at, rests) = (machine.clone(), resting.clone());
+                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at, &clock, &rests) }).await;
                 if let Err(e) = &done { logs::error!("cannot bring the layout of {} and its terminals together: {}", logs::machine(&machine), logs::why(e.as_ref())); }
                 let _ = this.update(cx, |this, _| {
                     let Some(slot) = this.named(&machine).and_then(|name| this.documents.get_mut(&name)) else { return };
                     (slot.mending, slot.mended, slot.dirty) = (false, Some(Instant::now()), true);
-                    slot.tried.extend(done.into_iter().flatten());
+                    if let Ok(failed) = done { slot.failed(&resting, failed); }
                 });
             }).detach();
         }

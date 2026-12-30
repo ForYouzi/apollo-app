@@ -7,7 +7,7 @@ use crate::{
 };
 use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, gone, label_changes, missing_labels};
 use serde_json::{Value, json};
-use std::{collections::{HashMap, HashSet}, sync::mpsc, time::Duration};
+use std::{collections::{HashMap, HashSet}, sync::mpsc, time::{Duration, Instant}};
 
 /// The clock of the core that has a layout, by its last answer: every time in the layout is by that.
 #[derive(Clone, Default)]
@@ -19,6 +19,12 @@ impl Clock {
     }
 
     pub fn now_ms(&self) -> u64 { now_ms().saturating_add_signed(self.0.load(std::sync::atomic::Ordering::Relaxed)) }
+}
+
+pub struct Tried {
+    times: u32,
+    /// When it is tried again. None: core says that it can't work.
+    again: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -48,13 +54,13 @@ pub struct Slot {
     pub error: Option<String>,
     pub notified_error: Option<String>,
     /// When it was last written, and whether somebody waits to write what a drag changed since.
-    pub wrote: Option<std::time::Instant>,
+    pub wrote: Option<Instant>,
     pub waits: bool,
     /// A repair runs, and when the last one ended.
     pub mending: bool,
-    pub mended: Option<std::time::Instant>,
+    pub mended: Option<Instant>,
     /// Programs that a repair could not start again.
-    pub tried: HashSet<String>,
+    pub tried: HashMap<String, Tried>,
     /// Its machine can't be reached: what to tell the person over its terminals.
     pub away: Option<String>,
 }
@@ -83,6 +89,23 @@ impl Slot {
         #[cfg(test)]
         if self.seeded && self.shared.version == version { return true; }
         self.available && self.known && self.shared.version == version
+    }
+
+    /// The programs that are not to be started again now.
+    pub fn resting(&self) -> HashSet<String> {
+        self.tried.iter().filter(|(_, tried)| tried.again.is_none_or(|at| Instant::now() < at)).map(|(terminal, _)| terminal.clone()).collect()
+    }
+
+    /// A repair that left out `resting` could not start these. The pause before each next try is longer,
+    /// from ten seconds to five minutes.
+    pub fn failed(&mut self, resting: &HashSet<String>, failed: Vec<(String, Failed)>) {
+        let mut before = std::mem::take(&mut self.tried);
+        self.tried = failed.into_iter().map(|(terminal, failed)| {
+            let times = before.remove(&terminal).map_or(0, |tried| tried.times) + 1;
+            let pause = Duration::from_secs((5 << times.min(6)).min(300));
+            (terminal, Tried { times, again: (failed == Failed::ForNow).then(|| Instant::now() + pause) })
+        }).collect();
+        self.tried.extend(before.into_iter().filter(|(terminal, _)| resting.contains(terminal)));
     }
 
     pub fn ready(&self) -> bool {
@@ -155,12 +178,12 @@ pub fn round(core: &Core, work: Work) -> (String, Outcome) {
 }
 
 pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Outcome) {
-    let deadline = std::time::Instant::now() + timeout;
+    let deadline = Instant::now() + timeout;
     let result = match work.write {
         Some((layout, version)) => match set(core, &work.machine, &work.clock, &layout, version, timeout) {
             Ok(version) => Outcome::Written(layout, version),
             Err(e) if apc::error_kind(&e) == Some("invalid_params") => Outcome::Refused(format!("{e:#}")),
-            Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, &work.clock, deadline.saturating_duration_since(std::time::Instant::now())) {
+            Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, &work.clock, deadline.saturating_duration_since(Instant::now())) {
                 Ok((d, v)) => Outcome::Conflict(d, v),
                 Err(e) => e,
             },
@@ -221,11 +244,11 @@ fn waiting<'a>(layout: &Layout, records: impl Iterator<Item = (&'a str, &'a Valu
 
 fn local(address: &str) -> &str { crate::mirror::local(address, address.split_once('/').map(|(m, _)| m)) }
 
-/// Whether the layout and the terminals that run fit together, by what the window knows. `tried` can't
-/// be started again.
-pub fn fits(layout: &Layout, core: &Core, machine: &str, clock: &Clock, live: &HashMap<String, Value>, tried: &HashSet<String>) -> bool {
+/// Whether the layout and the terminals that run fit together, by what the window knows. Those that are
+/// `resting` are not to be started now.
+pub fn fits(layout: &Layout, core: &Core, machine: &str, clock: &Clock, live: &HashMap<String, Value>, resting: &HashSet<String>) -> bool {
     let here = || live.iter().filter(|(address, _)| of(address) == machine).map(|(a, r)| (a.as_str(), r));
-    waiting(layout, here()).iter().all(|terminal| tried.contains(terminal)) && unseen(layout, core, here()).is_empty()
+    waiting(layout, here()).iter().all(|terminal| resting.contains(terminal)) && unseen(layout, core, here()).is_empty()
         && apollo_layout::fits(layout, &seen(layout, core, clock, here().map(|(a, r)| living(a, r)).collect()))
 }
 
@@ -260,7 +283,7 @@ pub fn kept(layout: &Layout, machine: &str, live: &HashMap<String, Value>) -> bo
 /// window and Apollo TUI do that when a core comes back: the first one writes, the others read that
 /// and find nothing to do. Programs that wait start again. Those that did not. `machine` is its id: its
 /// name can pass on to another one meanwhile.
-pub fn repair(core: &Core, machine: &str, clock: &Clock) -> anyhow::Result<Vec<String>> {
+pub fn repair(core: &Core, machine: &str, clock: &Clock, resting: &HashSet<String>) -> anyhow::Result<Vec<(String, Failed)>> {
     let timeout = Duration::from_secs(10);
     for _ in 0..3 {
         let (layout, version) = read(core, machine, clock, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
@@ -291,7 +314,8 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock) -> anyhow::Result<Vec<S
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, clock, ended, timeout)?; }
         let folder = |terminal: &str| listed.iter().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
-        return Ok(waiting(&done.layout, listed.iter().map(|(a, t)| (a.as_str(), t))).into_iter().filter(|terminal| !starts_again(core, &at(terminal), folder(terminal))).collect());
+        return Ok(waiting(&done.layout, listed.iter().map(|(a, t)| (a.as_str(), t))).into_iter().filter(|terminal| !resting.contains(terminal))
+            .filter_map(|terminal| { let failed = start_again(core, &at(&terminal), folder(&terminal)).err()?; Some((terminal, failed)) }).collect());
     }
     Ok(Vec::new())
 }
@@ -309,12 +333,17 @@ fn keep(core: &Core, address: &str, record: &Value) {
 /// Core starts it with its resume command, else its shell, in the folder where it was and in no
 /// other: elsewhere an agent doesn't find its conversation. When somebody else did meanwhile, that is
 /// as good.
-fn starts_again(core: &Core, address: &str, folder: Option<String>) -> bool {
-    let Err(e) = core.call("terminal.recover", json!({"terminal":address, "cwd":folder.filter(|f| !f.is_empty())})) else { return true };
-    if apc::error_kind(&e) == Some("refused") { return true; }
+fn start_again(core: &Core, address: &str, folder: Option<String>) -> Result<(), Failed> {
+    let Err(e) = core.call("terminal.recover", json!({"terminal":address, "cwd":folder.filter(|f| !f.is_empty())})) else { return Ok(()) };
+    if apc::error_kind(&e) == Some("refused") { return Ok(()); }
     crate::logs::error!("cannot start {} again: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
-    false
+    let never = apc::error_kind(&e) == Some("invalid_params") || matches!(apc::error_data(&e, "cause"), Some("no_program" | "no_folder" | "denied"));
+    Err(if never { Failed::ForGood } else { Failed::ForNow })
 }
+
+/// Whether a program that did not start again may do so later: core was busy, or its machine slow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Failed { ForNow, ForGood }
 
 /// Ends these terminals. Those that are gone now.
 pub fn end(core: &Core, machine: &str, terminals: Vec<String>) -> Vec<String> {
@@ -447,6 +476,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_program_that_did_not_start_is_tried_again_after_a_while() {
+        let live: HashMap<String, Value> = [("t1", true), ("t2", false)].map(|(t, waiting)| (t.to_owned(), json!({ "address": t, "created_ms": 1, "keep": true, "waiting": waiting, "reason": "signaled" }))).into();
+        let mut slot = Slot::default();
+        let mut mend = |slot: &mut Slot, answer: Value| {
+            let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (count, listed) = (tries.clone(), live.values().cloned().collect::<Vec<_>>());
+            let core = apc::with_test_rpc(move |request| Some(match request["method"].as_str().unwrap() {
+                "doc.get" => Ok(json!({ "version": 1, "value": layout() })),
+                "terminal.list" => Ok(json!({ "terminals": listed })),
+                "terminal.recover" => { count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); if answer.is_null() { Ok(json!({})) } else { Err(json!({ "message": "no", "data": answer })) } }
+                _ => Ok(json!({})),
+            }));
+            let resting = slot.resting();
+            assert_eq!(fits(&layout(), &core, "", &Clock::default(), &live, &resting), resting.contains("t1"));
+            let failed = repair(&core, "", &Clock::default(), &resting).unwrap();
+            slot.failed(&resting, failed);
+            tries.load(std::sync::atomic::Ordering::SeqCst)
+        };
+        let busy = json!({ "kind": "unavailable" });
+        let mut pauses = Vec::new();
+        for _ in 0..7 {
+            assert_eq!((mend(&mut slot, busy.clone()), mend(&mut slot, busy.clone())), (1, 0), "not before its time");
+            let again = &mut slot.tried.get_mut("t1").unwrap().again;
+            pauses.push(again.unwrap().saturating_duration_since(Instant::now()).as_secs() + 1);
+            *again = Some(Instant::now());
+        }
+        assert_eq!(pauses, [10, 20, 40, 80, 160, 300, 300]);
+        assert_eq!((mend(&mut slot, Value::Null), slot.tried.len()), (1, 0), "it runs");
+        // Without its folder it never works.
+        assert_eq!((mend(&mut slot, json!({ "kind": "spawn_failed", "cause": "no_folder" })), mend(&mut slot, Value::Null)), (1, 0));
+        assert!(slot.tried["t1"].again.is_none());
+    }
+
     fn layout() -> Layout {
         let mut layout = Layout::default();
         for (terminal, name) in [("t1", "storefront"), ("t2", "docs")] {
@@ -477,7 +540,7 @@ mod tests {
                 }))
             });
             let clock = Clock::default();
-            repair(&core, "", &clock).unwrap();
+            repair(&core, "", &clock, &HashSet::new()).unwrap();
             assert_eq!(!document.lock().unwrap().1["pending"].as_object().unwrap().is_empty(), waits);
             assert!(clock.now_ms().abs_diff(there) < 10_000);
         }
@@ -503,7 +566,7 @@ mod tests {
             })));
             std::sync::Arc::get_mut(&mut core).unwrap().hello = json!({ "core": { "id": "here" } });
             assert!(!fits(&layout(), &core, machine, &Clock::default(), &live, &HashSet::new()));
-            repair(&core, machine, &Clock::default()).unwrap();
+            repair(&core, machine, &Clock::default(), &HashSet::new()).unwrap();
             assert_eq!(*ended.lock().unwrap(), [json!(at("t5"))]);
         }
     }
@@ -539,7 +602,7 @@ mod tests {
                 })));
                 assert!(fits(&layout(), &core, machine, &Clock::default(), &live, &HashSet::new()), "its place is right");
                 assert_eq!(kept(&layout(), machine, &live), asked.is_empty(), "{more}");
-                repair(&core, machine, &Clock::default()).unwrap();
+                repair(&core, machine, &Clock::default(), &HashSet::new()).unwrap();
                 assert_eq!(*calls.lock().unwrap(), asked.iter().map(|method| ((*method).to_owned(), json!(at("t1")))).collect::<Vec<_>>(), "{more}");
             }
         }
@@ -587,7 +650,7 @@ mod tests {
             std::sync::Arc::get_mut(&mut core).unwrap().hello = json!({ "core": { "id": "here" } });
             let live = records.as_array().unwrap().iter().map(|r| (r["address"].as_str().unwrap().to_owned(), r.clone())).collect();
             assert!(!fits(&layout, &core, machine, &Clock::default(), &live, &HashSet::new()));
-            assert_eq!(repair(&core, machine, &Clock::default()).unwrap(), [""; 0]);
+            assert_eq!(repair(&core, machine, &Clock::default(), &HashSet::new()).unwrap(), []);
             assert_eq!(*asked.lock().unwrap(), [format!("terminal.label {}", at("t1")), format!("terminal.kill {}", at("t2")), format!("terminal.recover {}", at("t1"))], "{machine}");
             let Ok((now, _)) = read(&core, machine, &Clock::default(), Duration::from_secs(5)) else { panic!("no layout") };
             assert_eq!((now.workspaces.len(), now.workspaces[0].name.as_deref(), now.closing.len()), (1, Some("shop"), 0));
