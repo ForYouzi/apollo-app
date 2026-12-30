@@ -827,9 +827,11 @@ impl Core {
 
     /// Starts a program in a new core terminal and returns its address (`tN`).
     /// Starts a terminal, here or on another machine (`on`: its name in `apc machine ls`).
-    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
+    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, env: &serde_json::Map<String, Value>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
+        let mut all = Self::terminal_env();
+        all.as_object_mut().unwrap().extend(env.clone());
         let mut params = json!({
-            "argv": argv, "cwd": cwd, "env": Self::terminal_env(), "labels": labels, "on": on, "keep": true, "display": display,
+            "argv": argv, "cwd": cwd, "env": all, "labels": labels, "on": on, "keep": true, "display": display,
             // The person's own program, never a template of that name.
             "literal": true,
             // Of a tmux or screen the core was started in: programs would think they run in one,
@@ -1402,7 +1404,7 @@ mod tests {
             routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()).unwrap()
                 .send(Ok(json!({"address": "t1"}))).unwrap();
         });
-        assert_eq!(core.run(vec![], None, json!({}), None, Some((80, 24)), display).unwrap(), "t1");
+        assert_eq!(core.run(vec![], None, &Default::default(), json!({}), None, Some((80, 24)), display).unwrap(), "t1");
         peer.join().unwrap();
     }
 
@@ -1413,7 +1415,7 @@ mod tests {
             tx.send(request.clone()).unwrap();
             Some(Ok(json!({"address": "box/t1"})))
         });
-        assert_eq!(core.run(vec!["reviewer".into()], None, json!({}), Some("box"), None, json!({})).unwrap(), "box/t1");
+        assert_eq!(core.run(vec!["reviewer".into()], None, &Default::default(), json!({}), Some("box"), None, json!({})).unwrap(), "box/t1");
         let sent: Vec<Value> = rx.try_iter().collect();
         assert_eq!(sent.len(), 1, "nothing is asked first");
         let params = &sent[0]["params"];
@@ -1436,7 +1438,7 @@ mod tests {
                     _ => Err(json!({"message": "no terminal", "data": {"kind": "not_found"}})),
                 })
             });
-            assert_eq!(core.run(vec![], None, json!({}), Some("box"), None, json!({})).ok().as_deref(), there.then_some("box/t1"));
+            assert_eq!(core.run(vec![], None, &Default::default(), json!({}), Some("box"), None, json!({})).ok().as_deref(), there.then_some("box/t1"));
             assert_eq!(rx.try_iter().filter(|m| m == "terminal.run").count(), 1, "never started twice");
         }
     }

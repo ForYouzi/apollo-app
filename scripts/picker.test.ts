@@ -520,3 +520,27 @@ test("picker lists a tab once for the agent its row already leads to", () => {
   view.input.handlers.submit({}, cx);
   expect(commands).toEqual([["tab.select", { id: "work" }]]);
 });
+
+test("asked where a pane goes, it lists the other tabs of its machine, a new tab in each space and a new space", () => {
+  const view = picker(1);
+  testSpaces = [
+    { id: "w1", name: "storefront", active: true, status: "idle", tabs: [{ id: "w1:t1", name: "1", active: true }, { id: "w1:t2", name: "logs", named: true }] },
+    { id: "w2", name: "docs", status: "idle", tabs: [{ id: "w2:t1", name: "guide", named: true }] },
+    { id: "box/w1", name: "there", machine: "box", status: "idle", tabs: [{ id: "box/w1:t1", name: "1" }] },
+  ];
+  testPanes = [{ pane: "w1:p1", tab: "w1:t1", terminal: "t1" }, { pane: "w1:p2", tab: "w1:t1", terminal: "t2" }, { pane: "w1:p3", tab: "w1:t2", terminal: "t3" }, { pane: "w2:p1", tab: "w2:t1", terminal: "t4" }];
+  view.move = "w1:p2";
+  const said = () => view.rows().filter((r: any) => r.kind !== "head").map((r: any) => [r.kind, r.kind === "ctx" ? r.ctx.id : r.w?.id ?? null]);
+  expect(said()).toEqual([["ctx", "w1:t2"], ["ctx", "w2:t1"], ["new", "w1"], ["new", "w2"], ["space", null]]);
+  const to = (at: number) => { commands.length = 0; view.go(view.rows().filter((r: any) => r.kind !== "head")[at], cx); return commands; };
+  expect(to(0)).toEqual([["pane.move", { pane: "w1:p2", to: "w1:t2" }]]);
+  expect(to(3)).toEqual([["pane.move", { pane: "w1:p2", to: "w2" }]]);
+  expect(to(4)).toEqual([["pane.move", { pane: "w1:p2", to: "space" }]]);
+  view.filter = "docs";
+  expect(said()).toEqual([["ctx", "w2:t1"], ["new", "w2"], ["space", null]]);
+  expect(view.render()).toBeDefined();
+  // The one on another machine stays there.
+  testPanes.push({ pane: "box/w1:p1", tab: "box/w1:t1", terminal: "box/t1" });
+  view.filter = ""; view.move = "box/w1:p1";
+  expect(said()).toEqual([["new", "box/w1"], ["space", null]]);
+});

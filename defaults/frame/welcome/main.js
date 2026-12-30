@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
-import { machineLabel, spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, apc, machineRecords, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "apollo";
+import { machineLabel, spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, apc, machineRecords, appHome, readTextFile, writeTextFile, settings, layout, directKey, window } from "apollo";
 
 const I = (name) => `frame/welcome/${name}.svg`;
 const W = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -67,8 +67,7 @@ function formatShortcut(keys, mac) {
 }
 
 function bound(action) {
-  const k = keys().find((b) => b.section === "global" && b.action === action);
-  return formatShortcut(k?.keys, window()?.platform === "macos");
+  return formatShortcut(directKey(action), window()?.platform === "macos");
 }
 
 function find(node, id) {

@@ -4,6 +4,8 @@
 //! `scripts/look` runs it for two versions and compares what they draw. The pictures in README.md
 //! are drawn the same way (readme.rs).
 #[cfg(unix)]
+mod commands;
+#[cfg(unix)]
 mod day;
 #[cfg(unix)]
 mod joint;
@@ -502,7 +504,7 @@ fn an_update_keeps_terminals_and_the_window_on_a_real_core() {
     mods::write_workspace().unwrap();
     let mut look = open("update", out, Default::default(), |_| Core::connect().unwrap());
     let core = look.edit(|this, _, _| this.core.clone());
-    let address = core.run(vec!["/bin/sh".into(), "-c".into(), "echo here; sleep 600".into()], None, json!({}), None, None, Value::Null).unwrap();
+    let address = core.run(vec!["/bin/sh".into(), "-c".into(), "echo here; sleep 600".into()], None, &Default::default(), json!({}), None, None, Value::Null).unwrap();
     let pid = |core: &Core| core.call("terminal.get", json!({ "terminal": address })).unwrap()["pid"].clone();
     let before = pid(&core);
 

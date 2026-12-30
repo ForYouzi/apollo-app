@@ -56,7 +56,17 @@ apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "Look at the
 apollo-app do pane.split --direction right --pane p12
 apollo-app do agent.focus --terminal t7
 apollo-app do agent.select --index 3
+apollo-app do pane.move --pane w1:p2 --to w2
+apollo-app do app.notify --title "Build done" --body "42 s" --level success
 ```
+
+`pane.move {pane?, to, place?, focus?}` gives a pane another place; its program runs on. `to` is `tab` (a new tab),
+`space` (a new space), or the id of a space (a new tab there), a tab or a pane (beside it, `place` right or down).
+It stays on its machine. In another space the pane gets a new id, which the answer has.
+
+A split you make for yourself must not take the person's typing: pass `--focus false`. `--ratio 0.7` leaves the split
+pane 70% of the room. `--env '{"PORT":"3000"}'` starts the program with variables; `space.new`, `tab.new` and
+`terminal.open` take it too.
 
 `agent.select` uses the same navigation order as `agent.next` (1 = first).
 In `keys.json`, `agent.select:3` selects the third agent in that order.
@@ -112,6 +122,10 @@ apollo-app do pane.swap '{"pane":"p12","target":"p14"}'
 `terminal.send_key {keys, terminal?}` sends one key such as `ctrl-b` in keys.json
 syntax. It defaults to the focused terminal, requires an attached view, and uses
 the program's current keyboard mode and the same connection as typing.
+
+`terminal.clear {terminal?}` empties a terminal, screen and history; the line being typed stays.
+`terminal.history {terminal?}` opens all it has printed in the person's editor, on that terminal's machine.
+It is for the person: read a terminal yourself with `apc read`.
 
 `terminal.select_all {terminal?}` selects a terminal's whole screen and scrollback,
 ready for `terminal.copy`. Without a target it follows keyboard focus. In vim and

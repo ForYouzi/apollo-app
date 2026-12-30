@@ -1639,6 +1639,10 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
             let list: Vec<Value> = crate::keys::listing().into_iter().map(|(s, k, a)| json!({ "section": s, "keys": k, "action": a })).collect();
             Ok(to_host(&Value::Array(list)))
         })
+        .function("directKey", |a| {
+            let actions: Vec<String> = (0..).map_while(|i| a.get(i)).map(|v| from_host(v).as_str().unwrap_or_default().to_owned()).collect();
+            Ok(crate::keys::direct(&actions).map_or(HostValue::Null, HostValue::from))
+        })
         .function("openOverlay", move |a| {
             let mut spec = from_host(a.value(0)?);
             if spec.get("mod").is_none()

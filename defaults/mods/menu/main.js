@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, machines, machineRecords, run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec } from "apollo";
+import { agents, machines, machineRecords, run, props, closeOverlay, openOverlay, theme, directKey, window, terminals, spaces, panes, exec } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -190,8 +190,7 @@ function formatShortcut(keys, mac) {
 function shortcut(name, args) {
   // `pane.split:right` binds pane.split with { direction: "right" }.
   const value = args && Object.values(args)[0];
-  const k = keys().find((b) => b.section === "global" && (b.action === name || b.action === `${name}:${value}`));
-  return formatShortcut(k?.keys, window()?.platform === "macos");
+  return formatShortcut(directKey(name, `${name}:${value}`), window()?.platform === "macos");
 }
 
 export default class Menu extends View {

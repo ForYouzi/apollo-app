@@ -11,6 +11,7 @@ mod corners;
 mod look;
 mod floats;
 mod movable;
+mod pane_commands;
 mod pane_drag;
 mod pane_size;
 pub(crate) mod machines;
@@ -500,7 +501,8 @@ enum LaunchTarget {
     Space { name: String, tab_name: String },
     /// `automatic`: the app gives it its name, after what is started.
     Tab { name: String, automatic: bool },
-    Split { target: String, axis: Axis },
+    /// `ratio`: the part that the split pane keeps.
+    Split { target: String, axis: Axis, ratio: f32 },
 }
 
 struct TerminalLaunch {
@@ -512,6 +514,8 @@ struct TerminalLaunch {
     cwd: String,
     follow: bool,
     size: Option<(u16, u16)>,
+    /// Variables of its own for its program.
+    env: serde_json::Map<String, Value>,
 }
 
 struct FreshLaunch<'a> {
@@ -611,6 +615,11 @@ pub struct AppWindow {
     pinning: HashMap<String, bool>,
     /// Who started the agent that is shown over the tab: back to it when that one ends.
     peek_starter: Option<String>,
+    /// Alerts that wait a second, by terminal, with the number of each.
+    alerts_soon: HashMap<String, (u64, model::Alert)>,
+    alerts_seen: u64,
+    /// The terminals that rang, the newest last.
+    alerted: Vec<String>,
     /// `apollo.seen` turns written but not yet back from the core.
     written_seen: HashMap<String, u64>,
     /// Agents the person is looking at, and the turn they were shared as seen at.
@@ -759,6 +768,9 @@ impl AppWindow {
             person: settings::Person::default(),
             notification_prefix: format!("apollo-app/{:x}/", SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos()),
             notification_actions: VecDeque::new(),
+            alerts_soon: HashMap::new(),
+            alerts_seen: 0,
+            alerted: Vec::new(),
             reply: None,
             written_where: HashMap::new(),
             renaming: HashSet::new(),
@@ -2881,7 +2893,7 @@ impl AppWindow {
             let prev = self.model.agents.get(addr).and_then(|a| a.word.clone());
             let child = rec.get("parent").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
             if let Some(alert) = self.model.alert_for(addr, child, prev.as_deref(), word.as_deref(), looking) {
-                alerts.push((addr.clone(), alert, looking));
+                alerts.push((addr.clone(), alert));
             }
             changed |= self.model.set_word(addr, word, app, looking);
             changed |= self.model.set_running(addr, runs_agent(rec));
@@ -2898,9 +2910,7 @@ impl AppWindow {
         changed |= self.share_seen(cx);
         // Changes already made before Apollo started aren't news.
         if self.listed_once {
-            for (addr, alert, looking) in alerts {
-                self.alert(&addr, alert, looking, window, cx);
-            }
+            for (addr, alert) in alerts { self.alert_soon(addr, alert, window, cx); }
         }
         self.track_folders(window, cx);
         for t in self.terms.values() {
@@ -2933,6 +2943,8 @@ impl AppWindow {
         if looking {
             return;
         }
+        self.alerted.retain(|a| a != addr);
+        self.alerted.push(addr.to_owned());
         let rec = self.live.get(addr);
         let app = self.model.agents.get(addr).and_then(|a| a.app.clone());
         let called = self.model.pane_of(addr).and_then(|p| self.model.tab_of(&p)?.root.find(&p)?.title.clone());
@@ -3308,7 +3320,7 @@ impl AppWindow {
             };
             if let Err(e) = written.recv().await.unwrap_or_else(|_| Err("the window closed during launch".into())) { return (launch, op, Err(format!("cannot start a terminal: {e}"))); }
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
-                let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
+                let run = |argv, cwd| core.run(argv, cwd, &launch.env, labels.clone(), on, launch.size, display.clone());
                 match run(argv.to_vec(), cwd.clone()) {
                     // A machine without sh may have PowerShell instead.
                     Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
@@ -3370,7 +3382,7 @@ impl AppWindow {
         let to = match &launch.target {
             LaunchTarget::Space { name, tab_name } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, at: None },
             LaunchTarget::Tab { name, automatic } => self.new_tab_spot(&launch.space, name, *automatic, launch.focus),
-            LaunchTarget::Split { target, axis } => Self::beside(target, *axis),
+            LaunchTarget::Split { target, axis, ratio } => Self::beside(target, *axis, *ratio),
         };
         let by = self.writer();
         self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms: model::now_ms() }, Some(told))?;
@@ -3463,7 +3475,7 @@ impl AppWindow {
                 tab_name: ctx_name.unwrap_or_default().trim().to_owned(),
             },
             argv: Self::agent_argv(argv, task, on),
-            machine, space: String::new(), focus, cwd: folder, follow, size,
+            machine, space: String::new(), focus, cwd: folder, follow, size, env: Default::default(),
         }
     }
 
@@ -3480,7 +3492,7 @@ impl AppWindow {
         Ok(TerminalLaunch {
             target: LaunchTarget::Tab { name: name.trim().to_owned(), automatic: false },
             argv: Self::agent_argv(argv, task, on.as_deref()),
-            machine: on, space, focus, cwd: folder, follow, size,
+            machine: on, space, focus, cwd: folder, follow, size, env: Default::default(),
         })
     }
 
@@ -3504,7 +3516,7 @@ impl AppWindow {
         address.and_then(|a| a.split_once('/').map(|(m, _)| m.to_owned())).or_else(|| self.machine_of(space))
     }
 
-    fn prepare_split(&mut self, pane: Option<String>, axis: Axis, argv: Option<Vec<String>>, folder: Option<String>, window: &Window) -> Result<TerminalLaunch, String> {
+    fn prepare_split(&mut self, pane: Option<String>, axis: Axis, ratio: f32, argv: Option<Vec<String>>, folder: Option<String>, focus: bool, window: &Window) -> Result<TerminalLaunch, String> {
         let target = pane.or_else(|| self.model.focused_pane()).ok_or("no pane to split")?;
         let (Some(p), Some(c)) = (self.model.space_of(&target), self.model.tab_of(&target)) else { return Err(format!("no pane {target:?}")) };
         let (space, ctx, fallback) = (p.id.clone(), c.id.clone(), p.folder.clone());
@@ -3515,16 +3527,17 @@ impl AppWindow {
         let on = self.split_machine(target_addr.as_deref(), &space);
         let mut root = self.model.tab(&ctx).expect("target tab").root.clone();
         root.split(&target, axis, Node::block("new-pane".to_owned(), Content::Terminal { terminal: String::new() }), "initial-size".into());
+        pane_commands::share_out(&mut root, &target, "new-pane", ratio);
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
             .and_then(|_| self.initial_size(&root, "new-pane", window));
         Ok(TerminalLaunch {
-            target: LaunchTarget::Split { target, axis },
-            machine: on, space, focus: true, argv, cwd, follow, size,
+            target: LaunchTarget::Split { target, axis, ratio },
+            machine: on, space, focus, argv, cwd, follow, size, env: Default::default(),
         })
     }
 
     /// A mod as a pane beside the target (a viewer next to the shell).
-    fn split_mod(&mut self, pane: Option<String>, axis: Axis, name: String, props: Value) -> Result<Value, String> {
+    fn split_mod(&mut self, pane: Option<String>, axis: Axis, ratio: f32, name: String, props: Value, focus: bool) -> Result<Value, String> {
         let target = pane.or_else(|| self.model.focused_pane()).ok_or("no pane to split")?;
         if self.model.tab_of(&target).is_none() {
             return Err(format!("no pane {target:?}"));
@@ -3533,8 +3546,8 @@ impl AppWindow {
             return Err(format!("no mod {name:?} in mods/"));
         }
         let machine = self.model.space_of(&target).and_then(|s| s.machine.clone());
-        let made = self.share_mod(machine.as_deref(), &name, props, Self::beside(&target, axis))?;
-        let (_, _, pane) = self.go_to_made(&made, machine.as_deref(), true);
+        let made = self.share_mod(machine.as_deref(), &name, props, Self::beside(&target, axis, ratio))?;
+        let (_, _, pane) = self.go_to_made(&made, machine.as_deref(), focus);
         Ok(json!({ "pane": pane }))
     }
 
@@ -3621,7 +3634,7 @@ impl AppWindow {
         let name = self.live.get(addr).filter(|r| r["agent_name"].is_null()).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned)
             .or_else(|| self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name)).unwrap_or_else(|| addr.to_owned());
         let to = match &target {
-            Some(target) => Self::beside(target, if place == "right" { Axis::Row } else { Axis::Column }),
+            Some(target) => Self::beside(target, if place == "right" { Axis::Row } else { Axis::Column }, 0.5),
             None => self.new_tab_spot(&space, &name, true, true),
         };
         let made = self.share_adopted(addr, self.cwds.get(addr).cloned(), to)?;
@@ -3898,6 +3911,12 @@ impl AppWindow {
         if name == "agent.interrupt" {
             return self.agent_interrupt(&args, reply, window, cx);
         }
+        if matches!(name, "terminal.clear" | "terminal.history") {
+            return self.terminal_job(name, &args, reply, window, cx);
+        }
+        if name == "pane.move" && args.get("to").is_none_or(Value::is_null) {
+            return if person { self.ask_where_to_move(&args, window, cx) } else { json!({ "error": "pane.move needs to: \"tab\", \"space\", or the id of a space, tab or pane" }) };
+        }
         if name == "agent.rename" {
             return self.rename_agent(&args, reply, window, cx);
         }
@@ -3926,7 +3945,7 @@ impl AppWindow {
             if !args.is_object() { args = json!({}); }
             args["machine"] = json!(machine);
         }
-        if matches!(name, "space.new" | "space.close" | "space.rename" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.move" | "pane.split" | "pane.close" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.keep" | "terminal.park") {
+        if matches!(name, "space.new" | "space.close" | "space.rename" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.move" | "pane.split" | "pane.move" | "pane.close" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.keep" | "terminal.park") {
             let node = ["id", "space", "pane"].into_iter().find_map(|k| Self::arg(&args, k));
             let target = node.and_then(|id| self.model.space(id).or_else(|| self.model.space_of(id))).or_else(|| self.model.active_space());
             let machine = if name == "space.new" { Self::arg(&args, "machine") }
@@ -3970,7 +3989,7 @@ impl AppWindow {
             Self::argv(args),
             Self::arg(args, "task"),
         );
-        let launch = match name {
+        let mut launch = match name {
             "space.new" => {
                 let (title, folder, argv, task) = tab_args();
                 let focus = Self::focus(args).ok_or("space.new focus is true or false")?;
@@ -3988,19 +4007,21 @@ impl AppWindow {
                 }
             }
             "pane.split" if Self::arg(args, "mod").is_none() => {
-                self.prepare_split(Self::owned(args, "pane"), Self::split_axis(args)?, Self::argv(args), None, window)?
+                let focus = Self::focus(args).ok_or("pane.split focus is true or false")?;
+                self.prepare_split(Self::owned(args, "pane"), Self::split_axis(args)?, pane_commands::ratio(args)?, Self::argv(args), None, focus, window)?
             }
             "terminal.open" => {
                 let folder = Self::owned(args, "folder");
                 let argv = Self::argv(args);
+                let (ratio, focus) = (pane_commands::ratio(args)?, Self::focus(args).ok_or("terminal.open focus is true or false")?);
                 match Self::arg(args, "place").unwrap_or("tab") {
-                    "right" => self.prepare_split(None, Axis::Row, argv, folder, window)?,
-                    "down" => self.prepare_split(None, Axis::Column, argv, folder, window)?,
+                    "right" => self.prepare_split(None, Axis::Row, ratio, argv, folder, focus, window)?,
+                    "down" => self.prepare_split(None, Axis::Column, ratio, argv, folder, focus, window)?,
                     _ => {
                         let given = Self::arg(args, "name");
                         let title = given.or_else(|| argv.as_ref()?.first().map(|p| p.rsplit('/').next().unwrap_or(p)))
                             .unwrap_or("shell").to_owned();
-                        let mut launch = self.prepare_tab(None, &title, folder, argv, None, true, window)?;
+                        let mut launch = self.prepare_tab(None, &title, folder, argv, None, focus, window)?;
                         if let LaunchTarget::Tab { automatic, .. } = &mut launch.target { *automatic = given.is_none(); }
                         launch
                     }
@@ -4008,6 +4029,7 @@ impl AppWindow {
             }
             _ => return Ok(None),
         };
+        launch.env = pane_commands::env(args)?;
         Ok(Some(launch))
     }
 
@@ -4119,7 +4141,7 @@ impl AppWindow {
                 let Some(focus) = Self::focus(a) else { return self.fail("tab.new focus is true or false") };
                 let name = Self::arg(a, "name").unwrap_or_default();
                 let Some(m) = Self::owned(a, "mod") else { return };
-                let r = self.new_mod_tab(Self::owned(a, "space"), name, m, a.get("props").cloned().unwrap_or(Value::Null), focus);
+                let r = pane_commands::no_env(a).and_then(|()| self.new_mod_tab(Self::owned(a, "space"), name, m, a.get("props").cloned().unwrap_or(Value::Null), focus));
                 self.answer(r);
             }
             "tab.close" => {
@@ -4201,7 +4223,9 @@ impl AppWindow {
                     Err(error) => return self.fail(error),
                 };
                 let Some(name) = Self::owned(a, "mod") else { return };
-                let r = self.split_mod(Self::owned(a, "pane"), axis, name, a.get("props").cloned().unwrap_or(Value::Null));
+                let Some(focus) = Self::focus(a) else { return self.fail("pane.split focus is true or false") };
+                let r = pane_commands::no_env(a).and_then(|()| pane_commands::ratio(a))
+                    .and_then(|ratio| self.split_mod(Self::owned(a, "pane"), axis, ratio, name, a.get("props").cloned().unwrap_or(Value::Null), focus));
                 self.answer(r);
             }
             "pane.close" => {
@@ -4255,6 +4279,15 @@ impl AppWindow {
                     return self.fail(format!("{name} direction is left, right, up or down, not {dir:?}"));
                 }
                 return self.go(dir, person, window, cx);
+            }
+            "pane.move" => {
+                let r = self.move_pane(a);
+                self.answer(r);
+            }
+            "pane.next" | "pane.prev" | "pane.last" => {
+                let to = if name == "pane.last" { self.pane_before() } else { self.pane_beside(name == "pane.next") };
+                if let Some(to) = to { self.go_to_pane(&to, person, window, cx); }
+                return;
             }
             "pane.resize" => {
                 let dir = Self::owned(a, "direction").unwrap_or_default();
@@ -4456,6 +4489,7 @@ impl AppWindow {
                 };
                 self.switch_to_agent(&addr, window, cx);
             }
+            "agent.alert" => return self.go_to_alert(person, window, cx),
             // ---- layout
             "layout.switch" => {
                 self.switch_layout(Self::arg(a, "name"), window, cx);
@@ -4662,6 +4696,10 @@ impl AppWindow {
                     return self.fail(error);
                 }
             }
+            "app.notify" => {
+                let r = self.show_message(a, window, cx);
+                return self.answer(r);
+            }
             "app.test_notification" => cx.show_system_notification(crate::alert::test_notification()),
             "app.update_core" => {
                 if crate::update::disabled_by_env() {
@@ -4717,7 +4755,14 @@ impl AppWindow {
                 cx.quit();
             }
             "window.close" | "window.minimize" | "window.maximize" => return self.window_command(name, window, cx),
-            // Hiding apps is macOS's (bound natively there).
+            // Hiding apps is macOS's. Its keys and its menu bar do it without this.
+            #[cfg(target_os = "macos")]
+            "app.hide" => return cx.hide(),
+            #[cfg(target_os = "macos")]
+            "app.hide_others" => return cx.hide_other_apps(),
+            #[cfg(target_os = "macos")]
+            "app.show_all" => return cx.unhide_other_apps(),
+            #[cfg(not(target_os = "macos"))]
             "app.hide" | "app.hide_others" | "app.show_all" => return,
             _ => return self.fail("this command does nothing"),
         }
@@ -4756,12 +4801,15 @@ impl AppWindow {
         let to = self.model.active_tab().filter(|tab| tab.zoomed.as_deref() == Some(from.as_str()))
             .and_then(|tab| self.unzoomed_neighbor(tab, &from, dir))
             .or_else(|| self.neighbor(&from, dir, true));
-        let Some(to) = to else { return };
-        if self.focusable(&to) {
-            return self.focus_block(&to, window, cx);
+        if let Some(to) = to { self.go_to_pane(&to, person, window, cx); }
+    }
+
+    fn go_to_pane(&mut self, to: &str, person: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focusable(to) {
+            return self.focus_block(to, window, cx);
         }
         self.focused_block = None;
-        self.model.focus_pane(&to);
+        self.model.focus_pane(to);
         self.focused_pane = None;
         if person {
             self.uncover_tab();
@@ -5891,10 +5939,10 @@ impl AppWindow {
                     }
                     None if self.documents.get("").is_some_and(|s| s.layout() == "loading") => div().size_full().into_any_element(),
                     None => {
-                        let hint = crate::keys::listing().into_iter().find(|(section, _, action)| section == "global" && action == "space.new")
+                        let hint = crate::keys::direct(&["space.new".into()])
                             .map_or_else(
                                 || "A space keeps a folder, its terminals, and its agents together.".into(),
-                                |(_, key, _)| format!("Press {} to create a space.", crate::keys::shortcut_label(&key)),
+                                |key| format!("Press {} to create a space.", crate::keys::shortcut_label(&key)),
                             );
                         let surface = c("surface");
                         let opacity = settings::get().terminal_opacity;
@@ -6603,9 +6651,9 @@ fn folder_info(cwd: &str, home: &str, on: Option<&str>) -> (model::FolderInfo, b
 /// Whether a person who runs this wants to see a pane: it goes to one, or makes one.
 fn goes_to_pane(name: &str, args: &Value) -> bool {
     match name {
-        "space.select" | "space.next" | "space.prev" | "tab.select" | "tab.next" | "tab.prev" | "pane.focus" | "pane.split" | "agent.focus" | "agent.next"
-        | "agent.prev" | "agent.select" | "terminal.open" | "terminal.keep" | "terminal.show" => true,
-        "space.new" | "tab.new" => AppWindow::focus(args) == Some(true),
+        "space.select" | "space.next" | "space.prev" | "tab.select" | "tab.next" | "tab.prev" | "pane.focus" | "pane.next" | "pane.prev" | "pane.last" | "agent.focus" | "agent.next"
+        | "agent.prev" | "agent.select" | "agent.alert" | "terminal.keep" | "terminal.show" => true,
+        "space.new" | "tab.new" | "pane.split" | "pane.move" | "terminal.open" => AppWindow::focus(args) == Some(true),
         _ => false,
     }
 }
@@ -6668,7 +6716,7 @@ fn swap_by(args: &Value) -> Result<SwapBy<'_>, String> {
 
 fn needs_model_pane(name: &str, args: &Value) -> bool {
     match name {
-        "pane.split" | "pane.close" | "pane.zoom" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.show" => AppWindow::arg(args, "pane").is_none(),
+        "pane.split" | "pane.move" | "pane.close" | "pane.zoom" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.show" => AppWindow::arg(args, "pane").is_none(),
         "pane.go" => true,
         "terminal.open" | "terminal.keep" => matches!(AppWindow::arg(args, "place"), Some("right" | "down")),
         _ => false,
@@ -12236,6 +12284,7 @@ export default class Probe extends View {
     }
 
     include!("window/drag_tests.rs");
+    include!("window/command_tests.rs");
 
     /// The whole path, in a real window: a layout names the toast mod, a
     /// notification opens it with its props, and it can close itself (as one

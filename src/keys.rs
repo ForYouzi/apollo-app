@@ -47,6 +47,7 @@ const SHIPPED_MACOS_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.5-keys.macos.json"),
     include_str!("keys/shipped/v0.1.15-keys.macos.json"),
     include_str!("keys/shipped/v0.1.16-keys.macos.json"),
+    include_str!("keys/shipped/v0.2.5-keys.macos.json"),
 ];
 
 #[derive(serde::Deserialize)]
@@ -108,6 +109,15 @@ pub fn listing() -> Vec<(String, String, String)> {
     }
     out.push(("global".into(), ESCAPE_HATCH.into(), "app.reset".into()));
     out
+}
+
+/// The key that a menu, a button or a hint shows for one of these actions: one press, everywhere in
+/// the window. A key that needs another one before it (`ctrl-b x`) is only in the command palette and
+/// the lists of keys.
+pub fn direct(actions: &[String]) -> Option<String> { direct_in(listing(), actions) }
+
+fn direct_in(listing: Vec<(String, String, String)>, actions: &[String]) -> Option<String> {
+    listing.into_iter().find(|(section, keys, action)| section == "global" && actions.contains(action) && keys.split_whitespace().count() == 1).map(|(_, keys, _)| keys)
 }
 
 /// Display a binding using the native platform's modifier labels.
@@ -366,6 +376,16 @@ mod tests {
         ] {
             assert_eq!(shortcut_label(keys), if cfg!(target_os = "macos") { mac } else { linux }, "{keys}");
         }
+    }
+
+    #[test]
+    fn hints_show_only_keys_that_need_no_other_before_them() {
+        let listing = || [("global", "ctrl-b x", "pane.close"), ("terminal", "ctrl-k", "terminal.clear"), ("global", "ctrl-b %", "pane.split:right"), ("global", "ctrl-shift-o", "pane.split:right")]
+            .map(|(section, keys, action)| (section.to_owned(), keys.to_owned(), action.to_owned())).into();
+        let direct = |actions: &[&str]| super::direct_in(listing(), &actions.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        assert_eq!(direct(&["pane.close"]), None, "it needs ctrl-b first");
+        assert_eq!(direct(&["pane.split", "pane.split:right"]).as_deref(), Some("ctrl-shift-o"));
+        assert_eq!(direct(&["terminal.clear"]), None, "not everywhere in the window");
     }
 
     #[test]

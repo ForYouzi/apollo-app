@@ -21,7 +21,9 @@ Programs go on while apollo-core restarts, or while the line to another machine 
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has Apollo's actions by name, so you can keep your hands on the keyboard. It also has what the right-click menus of spaces, agents and machines do. Most of these are [commands](Commands) too: run one with `apollo-app do`, or bind a key to it in `keys.json`.
+Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on. A pane stays on its machine. **Next pane** and **Previous pane** go through the panes of a tab in turn. **Go back to the last pane** goes to the one you were in before, also in another tab or space (Cmd+; on macOS).
+
+The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has every action of Apollo by name, with its key when it has one, so you can keep your hands on the keyboard. It has what the right-click menus of spaces, tabs, panes, agents and machines do, goes to an agent and starts one. A key in `keys.json` can need another one before it, such as `ctrl-b x`. The palette and the list of keys show such a key; menus and hints do not. Most of these are [commands](Commands) too: run one with `apollo-app do`, or bind a key to it in `keys.json`.
 
 In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar is one list: a box for this computer, and one for each other machine, with its spaces and agents as cards. It scrolls as a whole, and only when it does not fit. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps and space marks.
 
@@ -43,7 +45,7 @@ An agent that another agent started and that has no pane is never **Done**: it r
 
 The **+** button beside the tabs starts an agent. Choose which agents it lists in **Settings → Agents**. An agent you install later is listed until you turn it off. Turning one off does not stop it where it runs. For an agent that is not installed, **Install** runs its vendor's command in a new tab. The page shows that command first. Some agents have no **Install** button, because Apollo knows no command for them.
 
-Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
+Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery. An alert waits a second: when the agent goes on by itself in that time, there is none. **Go to the newest alert** in the command palette (Cmd+Shift+A on macOS) takes you to the agent that needs you or finished last. A script shows a message of its own with `apollo-app do app.notify --title "Build done"`.
 
 Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
@@ -100,7 +102,7 @@ The button offers agents that work in this repository. When there are several, y
 
 ### Right-click
 
-Right-click a line for: comment, ask the agent about it, open the file at that line, copy, and undo. With text selected, asking and copying use the selection. Right-click a file for: viewed, open, show in Finder (Explorer on Windows), copy its path, and undo.
+Right-click a line for: comment, ask the agent about it, open the file at that line, copy, and undo. With text selected, asking and copying use the selection. Right-click a file for: viewed, open, show in Finder (Explorer on Windows), copy its path, and undo. **Git changes: actions for this line…** in the command palette opens the same menu for the row the keys are on.
 
 **Open in …** lists the editors it finds: VS Code, Cursor, Zed, Sublime Text, Xcode, Neovim, Vim and Helix. The editor named in `$VISUAL` or `$EDITOR` comes first. Those that run in a terminal open in a new tab of that space. Without another editor, **Open with its app** uses what the system opens such files with. On another machine only the terminal ones are offered.
 
@@ -163,6 +165,12 @@ Apollo tells programs that it is `kitty`: `TERM_PROGRAM` is `kitty`, and the ter
 On macOS, Cmd+A selects the terminal's whole screen and scrollback, ready for Cmd+C.
 In vim and other alternate-screen apps, it selects only that screen.
 Linux and Windows keep Ctrl+A for the shell; bind `terminal.select_all` in `keys.json` if you want it.
+
+## Emptying a terminal and its history
+
+**Empty terminal** in the command palette (Cmd+K on macOS) takes away the screen and the history. The line you are typing stays. A full-screen program is left alone.
+
+**Open history in editor** opens all that a terminal has printed, up to the newest 8 MB. It uses `$VISUAL`, else `$EDITOR`, else the first editor that **Open in …** in Changes finds. An editor that runs in a terminal opens in a new tab, and its file is removed when you close it. An editor with its own window leaves the file in the temporary folder. The history of a terminal on another machine opens there, in an editor that runs in a terminal; that machine needs `sh`.
 
 ## Other machines
 

@@ -9,7 +9,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exists, readdir, readFile } from "fs/promises";
-import { agents, appHome, commands, focused, machineLabel, machineRecords, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "apollo";
+import { agents, appHome, commands, focused, knownAgents, machineLabel, machineRecords, machines, panes, spaces, terminals, layout, layoutOptions, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "apollo";
 
 // The list keeps one height while you move: rows and group titles have fixed
 // heights, and the window shows as many as fit in LIST_H.
@@ -29,12 +29,21 @@ const NAMED = [
   ["tab.close", {}, "Tab", "Close tab", "tab kill"],
   ["tab.next", {}, "Tab", "Next tab", "tab"],
   ["tab.prev", {}, "Tab", "Previous tab", "tab"],
+  ["tab.settle", {}, "Tab", "Put tab away", "settle hide later"],
   ["pane.split", { direction: "right" }, "Pane", "Split right", "vertical"],
   ["pane.split", { direction: "down" }, "Pane", "Split down", "horizontal"],
   ["pane.close", {}, "Pane", "Close pane", "kill"],
   ["pane.zoom", {}, "Pane", "Zoom pane", "maximize fullscreen"],
   ...["left", "right", "up", "down"].map((d) => ["pane.go", { direction: d }, "Pane", `Focus pane ${d}`, "move go"]),
+  ["pane.next", {}, "Pane", "Next pane", "focus cycle"],
+  ["pane.prev", {}, "Pane", "Previous pane", "focus cycle"],
+  ["pane.last", {}, "Pane", "Go back to the last pane", "focus before return toggle"],
   ...["left", "right", "up", "down"].map((d) => ["pane.swap", { direction: d }, "Pane", `Swap pane ${d}`, "move"]),
+  ...["left", "right", "up", "down"].map((d) => ["pane.resize", { direction: d }, "Pane", `Move pane border ${d}`, "resize size bigger smaller wider"]),
+  ["pane.move", {}, "Pane", "Move pane to…", "another tab space send"],
+  ["pane.move", { to: "tab" }, "Pane", "Move pane to a new tab", "break out"],
+  ["pane.move", { to: "space" }, "Pane", "Move pane to a new space", "workspace break out"],
+  ["pane.rename", {}, "Pane", "Rename pane", "name title"],
   ["space.new", {}, "Space", "New space", "workspace"],
   ["space.rename", {}, "Space", "Rename space", "workspace"],
   ["space.close", {}, "Space", "Close space", "workspace kill"],
@@ -47,10 +56,17 @@ const NAMED = [
   ["terminal.open", {}, "Terminal", "New terminal", "shell"],
   ["terminal.copy", {}, "Terminal", "Copy", "clipboard"],
   ["terminal.paste", {}, "Terminal", "Paste", "clipboard"],
+  ["terminal.paste_image", {}, "Terminal", "Paste image", "clipboard picture"],
+  ["terminal.search", {}, "Terminal", "Find in terminal…", "search"],
+  ["terminal.select_all", {}, "Terminal", "Select all", "selection"],
+  ["terminal.clear_selection", {}, "Terminal", "Clear selection", "deselect nothing"],
+  ["terminal.clear", {}, "Terminal", "Empty terminal", "clear screen history scrollback reset"],
+  ["terminal.history", {}, "Terminal", "Open history in editor", "scrollback log output vim code"],
   ["agent.rename", {}, "Agent", "Rename agent", "name title"],
   ["agent.interrupt", {}, "Agent", "Interrupt agent", "stop cancel"],
   ["agent.next", {}, "Agent", "Next agent", ""],
   ["agent.prev", {}, "Agent", "Previous agent", ""],
+  ["agent.alert", {}, "Agent", "Go to the newest alert", "notification needs you finished waiting"],
   ["machine.add", {}, "Machine", "Add a machine", "remote ssh server connect devbox"],
   ["window.minimize", {}, "Window", "Minimize window", ""],
   ["window.maximize", {}, "Window", "Maximize window", "restore"],
@@ -63,19 +79,43 @@ const NAMED = [
   ["app.zoom_in", {}, "App", "Zoom in", "bigger font size"],
   ["app.zoom_out", {}, "App", "Zoom out", "smaller font size"],
   ["app.zoom_reset", {}, "App", "Reset zoom", "font size"],
+  ["app.check_updates", {}, "App", "Check for updates", "new version release"],
+  ["app.update", {}, "App", "Open the download page", "update new version release"],
+  ["app.update_core", {}, "App", "Update apollo-core", "new version release"],
+  ["app.test_notification", {}, "App", "Send a test notification", "alert message permission"],
+  ["app.hide", {}, "App", "Hide Apollo", ""],
+  ["app.hide_others", {}, "App", "Hide other apps", ""],
+  ["app.show_all", {}, "App", "Show all apps", "unhide"],
+  ["app.restart", {}, "App", "Restart Apollo", "relaunch"],
   ["app.quit", {}, "App", "Quit Apollo", "exit"],
 ];
+// The pages of Settings; those of machines are with the machines.
+const PAGES = [["look", "look"], ["keyboard", "Option key"], ["agents", "agents"], ["alerts", "alerts"], ["updates", "updates"]];
 
-// Commands that act on something you point at (ids, terminals): not for a list.
-const HIDDEN = new Set([
-  "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep",
-  "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
-  "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
-  "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
-  // One entry for each machine instead (`hereEntries`).
-  "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove",
-  "app.palette", "app.hide", "app.hide_others", "app.show_all", "app.theme", "app.settings",
+// Every action a person can do is in this list: scripts/palette.test.ts compares it with the commands,
+// the menus and the keys. These get their entries further down, when there is something they can act on.
+const BY_STATE = new Set([
+  "tab.move", "tab.unsettle", "space.move", "space.color", "agent.focus", "agent.sort", "terminal.pin", "terminal.right_click",
+  "terminal.peek", "terminal.keep", "terminal.kill", "terminal.park", "layout.toggle", "layout.show", "layout.hide", "layout.resize", "layout.select",
+  "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove", "app.theme",
 ]);
+// These are left out, and why.
+const LEFT_OUT = {
+  "space.select": "Go to space or tab… lists them by name",
+  "tab.select": "Go to space or tab… lists them by name",
+  "pane.focus": "Focus pane left, Next pane and the like go to one",
+  "agent.select": "Go to agent lists them by name",
+  "terminal.scroll": "scrolling",
+  "terminal.select": "selecting by cells, for mods",
+  "terminal.adjust_selection": "moving in a selection",
+  "terminal.send_key": "typing",
+  "terminal.show": "for mods: a person peeks at a helper",
+  "layout.set": "takes a whole layout, for mods",
+  "overlay.close": "Esc closes what is open, and this list is open",
+  "app.palette": "this list",
+  "app.download_update": "the same as app.update",
+  "app.notify": "takes a text, for scripts",
+};
 
 function titleOf(name) {
   const [noun, verb] = name.split(".");
@@ -173,7 +213,16 @@ function hereEntries() {
   const walk = (node, up = []) => [{ node, up }, ...(node?.children ?? []).flatMap((c) => walk(c, [...up, node]))];
   for (const { node, up } of walk(layout())) {
     const stack = up.at(-1), page = node?.content?.mod;
-    if (node?.id === "sidebar") add("Window", node.hidden ? "Show sidebar" : "Hide sidebar", "layout.toggle", { id: "sidebar" }, "toggle");
+    if (node?.id === "sidebar") {
+      add("Window", node.hidden ? "Show sidebar" : "Hide sidebar", "layout.toggle", { id: "sidebar" }, "toggle");
+      const { size, fold, min = 120, max = 480 } = node, px = size?.px, folded = px <= fold, resize = (title, px, words) => add("Window", title, "layout.resize", { id: "sidebar", px }, words);
+      if (!node.hidden && px) {
+        if (folded) resize("Unfold sidebar", [JSON.stringify(["sidebar.width", shared("layout")]), "sidebar.width"].map((key) => shared(key)).find((width) => width >= min) ?? 268, "wide open");
+        else if (fold && layoutOptions().sidebar_button !== "hide") resize("Fold sidebar", fold, "narrow icons rail");
+        if (!folded && px < max) resize("Make sidebar wider", Math.min(max, px + 40), "resize size");
+        if (!folded && px > min) resize("Make sidebar narrower", Math.max(min, px - 40), "resize size");
+      }
+    }
     if (!stack?.id || stack.type !== "stack" || !["files", "changes"].includes(page)) continue;
     const beside = stack.children.find((c) => c.content?.tab), holder = up.at(-2);
     const on = stack.active === node.id && !holder?.hidden, name = page === "files" ? "files" : "Git changes";
@@ -181,7 +230,8 @@ function hereEntries() {
       : beside ? [["layout.select", { stack: stack.id, child: beside.id }]] : [["layout.hide", { id: holder?.id }]];
     list.push({ name: `page.${page}`, args: {}, group: "Window", title: `${on ? "Hide" : "Show"} ${name}`, words: `open close ${page === "files" ? "folder tree explorer panel" : "diff review commit panel"}`, steps });
     if (on && page === "files") add("Window", "Go to files", "files.open", {}, "focus folder tree panel");
-    if (on && page === "changes") for (const [title, command] of [["Find in Git changes…", "find"], ["Next changed file", "next"], ["Previous changed file", "previous"]]) add("Window", title, `changes.${command}`, {}, "diff review search");
+    if (on && page === "changes") for (const [title, command] of [["Find in Git changes…", "find"], ["Next changed file", "next"], ["Previous changed file", "previous"],
+      ["Git changes: actions for this line…", "menu"], ["Git changes: wrap lines on or off", "wrap"], ["Git changes: side by side on or off", "split"]]) add("Window", title, `changes.${command}`, {}, "diff review search comment ask open copy undo viewed");
   }
   const all = spaces(), at = all.findIndex((s) => s.active), space = all[at];
   if (space) {
@@ -193,17 +243,31 @@ function hereEntries() {
     for (const action of ["new", "open", "remove"]) add("Space", `${action[0].toUpperCase()}${action.slice(1)} worktree…`, `worktree.${action}`, { space: space.id }, "git branch checkout",
       { mod: "worktree", kind: "dialog", ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: { space: space.id, action } });
   }
+  const tabs = space?.tabs ?? [], tab = tabs.find((c) => c.active);
+  if (tab && tabs.filter((c) => !c.settled).length > 1) for (const [side, by] of [["left", -1], ["right", 1]]) add("Tab", `Move tab ${side}`, "tab.move", { id: tab.id, by }, "order");
+  for (const c of tabs) if (c.settled) add("Tab", `Bring back tab: ${c.name}`, "tab.unsettle", { id: c.id }, "settled away");
   const here = focused(), terminal = here?.terminal, live = terminals(), own = live.find((k) => k.address === terminal);
-  const agent = agents().find((a) => a.address === terminal);
-  if (agent) add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
+  const everyone = agents(), agent = everyone.find((a) => a.address === terminal);
+  // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
+  const apart = (list, name) => (one) => list.some((other) => other !== one && name(other) === name(one)) ? `${name(one)} (${one.address})` : name(one);
+  if (agent) {
+    add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
+    // What takes the name off that its card shows.
+    if (agent.agent_name) add("Agent", "Use the agent's own title", "agent.rename", { terminal, name: "" }, "automatic name");
+    else if (agent.pane_name) add("Agent", "Use the agent's own title", "pane.rename", { pane: agent.pane, name: "" }, "automatic name");
+  }
+  if (tab?.named) add("Tab", "Take the tab's name away", "tab.rename", { id: tab.id, name: "" }, "automatic own title number");
+  const title = apart(everyone, agentName);
+  for (const a of everyone) if (a !== agent) add("Agent", `Go to agent: ${title(a)}`, "agent.focus", { terminal: a.address }, `switch ${a.space_name ?? ""} ${a.program?.name ?? ""} ${a.status ?? ""}`);
   const parent = own?.parent && live.find((k) => k.address === own.parent);
   if (parent) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
   const shown = new Set(panes().map((p) => p.terminal));
-  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = k => k.agent_name || k.name || k.template || k.program?.name || k.address;
+  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = apart(helpers, helperName);
   for (const k of helpers) {
-    // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
-    const name = helpers.some(other => other !== k && named(other) === named(k)) ? `${named(k)} (${k.address})` : named(k);
+    const name = named(k);
     add("Agent", `Peek at helper: ${name}`, "terminal.peek", { terminal: k.address }, "sub-agent");
+    if (everyone.some((a) => a.address === k.address)) add("Agent", `Rename helper: ${name}`, "agent.rename", { terminal: k.address }, "sub-agent name title");
+    if (k.agent_name) add("Agent", `Use own title for helper: ${name}`, "agent.rename", { terminal: k.address, name: "" }, "sub-agent automatic name");
     add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", { terminal: k.address }, "sub-agent");
     add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", { terminal: k.address }, "sub-agent stop");
     add("Agent", `End helper: ${name}`, "terminal.kill", { terminal: k.address }, "sub-agent kill close");
@@ -229,11 +293,21 @@ function hereEntries() {
   return list;
 }
 
-function entries(mods = []) {
+// What a person knows an agent by: its name, its pane's, else what it says it does.
+const helperName = (k) => k.agent_name || k.name || k.template || k.program?.name || k.address;
+function agentName(a) {
+  if (!a.pane) return helperName(terminals().find((k) => k.address === a.address) ?? a);
+  const says = (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}~/]+/u, "").trim();
+  return a.agent_name || a.pane_name || (says && !/^[~/]|^[A-Za-z]:\\|@/.test(says) ? says : a.program?.name || a.address);
+}
+
+// `start`: the agents this space's machine can start.
+function entries(mods = [], start = []) {
   const known = new Map(commands().map((c) => [c.name, c]));
   const mac = win()?.platform === "macos";
   const list = NAMED.filter(([n]) => known.has(n))
-    .filter(([n]) => !(mac && n.startsWith("window.")))
+    // Closing the window of a Mac app hides it, and only a Mac hides apps.
+    .filter(([n]) => mac ? n !== "window.close" : !/^app\.(hide|show)/.test(n))
     .map(([name, args, group, title, words]) => ({ name, args, group, title, words }));
   for (const l of layouts()) {
     const t = { main: "Apollo", terminals: "Terminals" }[l] ?? l.charAt(0).toUpperCase() + l.slice(1);
@@ -247,11 +321,14 @@ function entries(mods = []) {
     if (Boolean(light) === dark) continue;
     list.push({ name: "app.theme", args: { name }, group: "App", title: `Theme: ${name.replace(/-/g, " ")}`, words: "colors look" });
   }
+  for (const [section, about] of PAGES) if (mac || section !== "keyboard") list.push({ name: "app.settings", args: { section }, group: "App", title: `Settings: ${about}`, words: "preferences options" });
+  const space = spaces().find((s) => s.active)?.id;
+  for (const a of start) list.push({ name: "tab.new", args: { space, argv: a.run }, group: "Agent", title: `Start ${a.name}`, words: `new agent tab ${a.key}` });
   list.push({ name: "app.settings", args: { section: "machines" }, group: "Machine", title: "Manage machines", words: "settings remote ssh" }, ...hereEntries());
   // Anything new in the app shows up too, until it gets a better name here.
   const named = new Set(NAMED.map(([n]) => n));
   for (const c of known.values()) {
-    if (named.has(c.name) || HIDDEN.has(c.name) || c.args.some((a) => a.required && a.name !== "name")) continue;
+    if (named.has(c.name) || BY_STATE.has(c.name) || c.name in LEFT_OUT || c.args.some((a) => a.required && a.name !== "name")) continue;
     list.push({ name: c.name, args: {}, ...titleOf(c.name), words: c.about });
   }
   const all = list.map((e) => ({ ...e, id: `${e.name}:${JSON.stringify(e.args)}` }));
@@ -267,7 +344,8 @@ function entries(mods = []) {
   return all;
 }
 
-// The global key whose action runs the same command and arguments.
+// The key whose action runs the same command and arguments, best one that needs no other before it.
+// This is the one place that shows a key like "ctrl-b x": what is on screen all the time shows short ones.
 function keyOf(e, bound) {
   const [first, ...other] = Object.keys(e.args);
   const value = e.args[first];
@@ -279,17 +357,16 @@ function keyOf(e, bound) {
       : first === e.modArgs?.[0]?.name && typeof value === "string";
     if (!e.modArgs || (!other.length && shorthand)) want = `${e.name}:${value}`;
   }
-  for (const { section, keys, action } of bound) {
-    if (section !== "global") continue;
-    if (action === want) return keys;
-    if (e.modArgs && action.startsWith("{")) {
-      try {
-        const { command, args = {} } = JSON.parse(action);
-        if (command === e.name && entryId(command, args) === e.id) return keys;
-      } catch {}
-    }
-  }
-  return null;
+  const found = bound.filter(({ section, action }) => {
+    if (section !== "global" && !(section === "terminal" && e.name.startsWith("terminal."))) return false;
+    if (action === want) return true;
+    if (!e.modArgs || !action.startsWith("{")) return false;
+    try {
+      const { command, args = {} } = JSON.parse(action);
+      return command === e.name && entryId(command, args) === e.id;
+    } catch { return false; }
+  }).map((b) => b.keys);
+  return found.find((keys) => !/\s/.test(keys.trim())) ?? found[0] ?? null;
 }
 
 function formatShortcut(keys, mac) {
@@ -372,6 +449,13 @@ export default class Palette extends View {
     this.recent = JSON.parse(localStorage.getItem("recent") ?? "[]");
     this.handle = cx.focus_handle();
     this.mods = projectEntries(props().projects ?? []);
+    // As the + menu starts them, from the list it keeps.
+    const machine = spaces().find((s) => s.active)?.machine ?? null;
+    const startable = (list) => { const hidden = settings().hidden_agents ?? []; this.start = (list ?? []).filter((a) => a.installed && !hidden.includes(a.key)); };
+    startable(shared("new-menu.agents")?.[machine ?? ""]);
+    cx.spawn(async (cx) => {
+      try { startable(await knownAgents({ on: machine })); cx.notify(); } catch {}
+    });
     cx.spawn(async (cx) => {
       const mods = await modPalettes(appHome());
       if (!mods.length) return;
@@ -403,7 +487,7 @@ export default class Palette extends View {
 
   // The rows to show: grouped when empty, ranked while typing.
   rows() {
-    const all = entries(this.mods);
+    const all = entries(this.mods, this.start);
     const q = this.query.trim().toLowerCase().replace(/\s+/g, "");
     if (!q) {
       const recent = this.recent.map((id) => all.find((e) => e.id === id)).filter(Boolean).slice(0, 5);

@@ -303,7 +303,7 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   const [, center, panel] = app.layout.children;
   center.active = "changes"; panel.hidden = false;
   const open = entries().map((e: any) => e.title);
-  for (const title of ["Hide files", "Go to files", "Hide Git changes", "Find in Git changes…", "Next changed file", "Previous changed file"]) expect(open).toContain(title);
+  for (const title of ["Hide files", "Go to files", "Hide Git changes", "Find in Git changes…", "Next changed file", "Previous changed file", "Git changes: actions for this line…"]) expect(open).toContain(title);
   center.active = "main"; panel.hidden = true;
   expect(does("Group agents by space")).toEqual([["agent.sort", { by: "space" }]]);
   expect(does("New worktree…")).toEqual([{ mod: "worktree", kind: "dialog", width: 440, height: 260, props: { space: "b", action: "new" } }]);

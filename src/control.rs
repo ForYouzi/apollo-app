@@ -25,7 +25,9 @@ fn reply_timeout(cmd: &Value) -> Duration {
         }
         // Longer than the core has to save a name on another machine.
         if action == "agent.rename" { return Duration::from_secs(15); }
-        if action == "agent.interrupt" { return Duration::from_secs(75); }
+        if matches!(action, "agent.interrupt" | "terminal.clear") { return Duration::from_secs(75); }
+        // Reads all of it, and asks the shell there which editor.
+        if action == "terminal.history" { return Duration::from_secs(135); }
         if action == "machine.update" { return Duration::from_secs(605); }
         // Dialing a machine takes as long as ssh takes to give up.
         if action.starts_with("machine.") { return Duration::from_secs(75); }
