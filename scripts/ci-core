@@ -18,8 +18,9 @@ cd "$source"
 CARGO_TARGET_DIR="$source/target" CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
   cargo build --release --locked -p apollo-core
 if [[ ${RUNNER_OS:-} == Windows ]]; then
-  cp target/release/apollo-core.exe "$out/apollo-core.exe"
-  cp target/release/apollo-core.exe "$out/apc.exe"
+  # With one time, as in the release: core takes two files of the same size and time for one program.
+  cp -p target/release/apollo-core.exe "$out/apollo-core.exe"
+  cp -p target/release/apollo-core.exe "$out/apc.exe"
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-conpty.ps1 -Dest "$(cygpath -w "$out")"
 else
   cp target/release/apollo-core "$out/apollo-core"

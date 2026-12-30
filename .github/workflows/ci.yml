@@ -385,11 +385,68 @@ jobs:
           path: target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
+  # The tests of windows on a real core, as Linux runs them above. On Windows they take 25 minutes: their
+  # own job, which builds only what they need.
+  windows-real-core:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Seed Zig packages
+        run: scripts/zig-seed
+      # What the Windows job above saved. This one saves nothing.
+      - name: Restore build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-v3-windows-x86_64-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', 'scripts/gpui-base.Cargo.lock', '.github/workflows/ci.yml') }}
+          restore-keys: ci-v3-windows-x86_64-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
+      - name: Windows build dependencies
+        run: printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - name: Keep unchanged sources fresh
+        run: scripts/ci-sources restore
+      - name: Build tests
+        run: |
+          program=$(cargo test --locked -p apollo-app -p apollo-shell \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --bins --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1 | tr -d '\r')
+          echo "PROGRAM=$(cygpath -u "$program")" >>"$GITHUB_ENV"
+      - name: Restore apollo-core
+        id: core
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core
+          key: core-windows-x86_64-${{ hashFiles('scripts/ci-core') }}
+      - name: Build apollo-core
+        if: steps.core.outputs.cache-hit != 'true'
+        run: scripts/ci-core target/core
+      - name: Windows of Apollo on a real apollo-core
+        timeout-minutes: 40
+        run: APC_BIN="$PWD/target/core" scripts/on-core "$PROGRAM"
+
   # Keep the required check name stable while requiring every platform but the Mac, and the dependency check.
   test:
-    needs: [platform-tests, windows-optimized, dependencies]
+    needs: [platform-tests, windows-optimized, windows-real-core, dependencies]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: '[ "${{ needs.platform-tests.result }}" = success ] && [ "${{ needs.windows-optimized.result }}" = success ] && [ "${{ needs.dependencies.result }}" = success ]'
+      - run: '[ "${{ needs.platform-tests.result }}" = success ] && [ "${{ needs.windows-optimized.result }}" = success ] && [ "${{ needs.windows-real-core.result }}" = success ] && [ "${{ needs.dependencies.result }}" = success ]'
