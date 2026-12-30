@@ -60,6 +60,12 @@ client's usual order.
 In the desktop app, mods pin with `terminal.pin {terminal, pinned}` and
 read `pinned` from `agents()`; they never write the label themselves.
 
+## Terminals of Apollo TUI
+
+A terminal with a label that starts with `tui.`, and everything it started,
+belongs to Apollo TUI. The desktop app can show it in a pane, but it doesn't
+write labels on it, take it into a space, bring its agent back or end it.
+
 ## Adding more
 
 Labels suit small values that change at human speed. Use the `apollo.`

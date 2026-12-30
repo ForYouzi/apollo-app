@@ -162,6 +162,8 @@ Closing a pane, tab or space ends the terminals in it. Core ends their dependent
 children and keeps children started with `--outlive-parent` running. `terminal.kill`
 always follows the sub-agent tree, and stops at children with a pane or an
 `apollo.space` label. Core still applies parent-lifetime rules to every exit.
+Terminals of Apollo TUI (a `tui.` label, and what they started) can be shown in a
+pane, but Apollo never ends or labels them.
 
 ## Customize layouts, keys, or mods
 

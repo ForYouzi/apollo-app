@@ -910,7 +910,9 @@ The main ones:
   starting directory for tabs and right/down splits, with or without `argv`),
   `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
-  `terminal.keep {terminal, place?}`, `terminal.park {terminal}`,
+  `terminal.keep {terminal, place?}`, `terminal.park {terminal}`
+  (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,
+  can be shown in a pane; the app never labels, pins or ends it),
   `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
   `terminal.show {terminal?, pane?}`, `terminal.search` (screen and scrollback;
   find bar state stays with that terminal), `terminal.select_all {terminal?}` (selects the whole
@@ -1135,7 +1137,7 @@ What's about the user, never a look:
   Box/block, Powerline and sprite glyph colors are never adjusted.
   Changes apply immediately, including text already on screen.
 - `clipboard_write`: `false` blocks terminal programs from writing the local
-  clipboard (default `true`, including remote terminals attached in this window).
+  clipboard (default `true`, including terminals without a pane and those of other machines).
   OSC 52 accepts base64 UTF-8 text up to 1 MiB: `c` writes the system clipboard,
   `p` writes Linux primary selection. `s` is ignored; cut buffers `0`–`7`
   are treated as the system clipboard.

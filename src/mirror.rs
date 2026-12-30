@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 pub struct Document {
     #[serde(default)]
     pub spaces: Vec<SharedSpace>,
+    /// Fields this build doesn't read, kept so a newer build's survive this one's write.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -116,6 +119,7 @@ impl Document {
                     rest: s.rest.clone(),
                 })
                 .collect(),
+            rest: Default::default(),
         }
     }
 
