@@ -211,8 +211,13 @@ fn look(pane: &Pane, front: &Front, os: Os, system: &dyn System, seen: &mut Seen
             return;
         }
     };
-    seen.agent = Some((agent, owner));
     let argv_of = |pid: u32| -> Option<Vec<String>> { serde_json::from_value(listed(&answer).find(|p| number(&p["pid"]) == Some(pid))?["argv"].clone()).ok() };
+    // `cmd` with npm's `claude.cmd` starts the agent in a moment, and nothing else says when.
+    if os == Os::Windows && argv_of(owner.pid).is_some_and(|argv| argv.first().is_some_and(|name| is_shell(name))) {
+        (seen.running, seen.unsure) = (None, true);
+        return;
+    }
+    seen.agent = Some((agent, owner));
     // Its hook names the nearest process above it. npm's launcher and the program it starts are both
     // the agent: from then on the one that the hook knows counts.
     let told = pane.labels.get(PID_LABEL).and_then(|pid| pid.parse().ok()).filter(|pid| belongs(&answer, *pid, owner.pid));
@@ -1224,6 +1229,25 @@ mod tests {
         system.said.borrow_mut().push(("t1".into(), 20, resume_of(THIRD)));
         for _ in 0..3 { system.tend(&home, true, &panes, &mut told); }
         assert_eq!(["t1", "t2", "t3"].map(|t| system.back_in(t)), [None, resume_of(OTHER), resume_of(THIRD)], "{:?}", system.said);
+    }
+
+    /// After a crash core's helper starts it by `cmd`, and stays in front the whole time.
+    #[test]
+    fn npms_claude_that_starts_just_now_on_windows_is_looked_for_again() {
+        let home = home("windows-starts");
+        write_session(&home.join(".claude"), 20, ID, true);
+        let mut told = Told::default();
+        let mut system = Fake { os: Os::Windows, processes: BTreeMap::new(), ..running(&["x"]) }.with("t1", 10, 1, &["pwsh.exe"]).with("t1", 15, 10, &[r"C:\core\apollo-core.exe", "__resume", "x.json"]).with("t1", 16, 15, &["cmd.exe", "/d", "/c", r"C:\npm\claude.CMD --resume x"]);
+        for starts in [true, false] {
+            if !starts { system = system.with("t1", 20, 16, &["node", r"C:\npm\\node_modules\@anthropic-ai\claude-code\cli.js", "--resume", ID]); }
+            for _ in 0..2 {
+                let pane = system.front("t1", 15);
+                for (process, _) in system.processes.get_mut("t1").unwrap() { process["group"] = Value::Null; }
+                tend(&[pane], true, &home, 1, &system, &mut told);
+            }
+            if starts { assert!(system.told() == 0 && system.labels.borrow().is_empty(), "what core has stays: {:?} {:?}", system.said, system.labels); }
+        }
+        assert_eq!((system.back().map(|command| command.argv), system.told()), (Some(words(&["claude", "--resume", ID])), 1));
     }
 
     /// Core lists what its hook said, and the hook missed the first message.

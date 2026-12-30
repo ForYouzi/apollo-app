@@ -140,7 +140,7 @@ jobs:
               name=$(basename "$t" .rs)
               [ "$name" = shot_pixels ] || only+=(--test "$name")
             done
-            only+=(--bins)
+            only+=(--bins --lib)
           fi
           threads=()
           if [ "$RUNNER_OS" = Linux ]; then
