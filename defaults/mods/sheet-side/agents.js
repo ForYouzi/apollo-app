@@ -170,7 +170,7 @@ export class AgentList {
     for (const a of list) {
       const status = a.status === "done" ? "idle" : a.status;
       const previous = this.changed[a.address];
-      if ((previous?.s ?? previous?.status) === status) continue;
+      if (previous?.s === status) continue;
       this.changed[a.address] = { s: status, at: now };
       dirty = true;
     }

@@ -230,7 +230,7 @@ fn pictures() {
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
     // t5 an hour longer than the other idle one: of two alike, the later one is first.
     let since: serde_json::Map<_, _> = [("t1", "working", 0), ("t5", "idle", 3_600_000), ("t3", "blocked", 0), ("t6", "idle", 0), ("devbox/t1", "working", 0)].into_iter()
-        .map(|(agent, status, longer)| (agent.to_owned(), json!({ "status": status, "at": model::now_ms() - AGE - longer }))).collect();
+        .map(|(agent, status, longer)| (agent.to_owned(), json!({ "s": status, "at": model::now_ms() - AGE - longer }))).collect();
     std::fs::write(store, json!({ "agents.changed": Value::Object(since).to_string() }).to_string()).unwrap();
     let world = Arc::new(Mutex::new(scenes::world(code.to_str().unwrap(), news)));
     let mut look = open(&run, out, world, |world| core(world.clone()));
