@@ -740,6 +740,8 @@ impl Core {
         let _ = self.lost.recv().await;
     }
 
+    pub fn gone(&self) -> bool { self.lost.is_closed() }
+
     #[cfg(test)]
     pub(crate) fn lose(&self) { self.lost.close(); }
 

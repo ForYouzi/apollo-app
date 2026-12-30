@@ -9,7 +9,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exists, readdir, readFile } from "fs/promises";
-import { agents, appHome, commands, focused, machineLabel, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "apollo";
+import { agents, appHome, commands, focused, machineLabel, machineRecords, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "apollo";
 
 // The list keeps one height while you move: rows and group titles have fixed
 // heights, and the window shows as many as fit in LIST_H.
@@ -221,7 +221,8 @@ function hereEntries() {
     if (connected) add("Machine", `New space on ${label}`, "space.new", { machine }, words);
     else add("Machine", `Connect ${label}`, "machine.connect", { machine }, words);
     if (!off) add("Machine", `Disconnect ${label}`, "machine.disconnect", { machine }, words);
-    add("Machine", `Rename ${label}`, "machine.rename", { machine }, `${words} name`);
+    // A member of the network has the name it has there.
+    if (!off || !machineRecords()?.find((m) => m.name === machine)?.network) add("Machine", `Rename ${label}`, "machine.rename", { machine }, `${words} name`);
     if (!off) add("Machine", `Update apollo-core on ${label}`, "machine.update", { machine }, words);
     add("Machine", `Remove ${label}`, "machine.remove", { machine }, `${words} forget delete`);
   }

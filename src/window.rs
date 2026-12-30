@@ -2563,7 +2563,9 @@ impl AppWindow {
             d.iter().map(|(m, s)| (m.clone(), s.connected, s.available, s.blocked, s.error.clone(), s.layout())).collect::<Vec<_>>()
         };
         let (listing, was) = (results.is_empty(), shown(&self.documents));
-        let told = machines.as_ref().is_some_and(|m| mods::publish_machine_records(m["machines"].clone()));
+        // A core that is gone says nothing of its machines any more.
+        let told = if self.core.gone() { mods::publish_machine_records(Value::Null) }
+            else { machines.as_ref().is_some_and(|m| mods::publish_machine_records(m["machines"].clone())) };
         for (machine, result) in results {
             let Some(slot) = self.documents.get_mut(&machine) else { continue };
             let first = slot.document.is_none();
@@ -10555,6 +10557,19 @@ export default class extends View {
             assert_eq!((crate::mods::published_machines(), crate::mods::machine_record("devbox")["percent"].as_u64()), (before, Some(40)));
             assert!(crate::mods::machine_record("gone").is_null());
         });
+        // A core that is gone says nothing of them, also when what it said last is looked at again.
+        let still_here = view.update_in(cx, |this, window, cx| {
+            let core = std::mem::replace(&mut this.core, crate::apc::offline());
+            this.core.lose();
+            this.documents_updated(listed(&["devbox", "lab"]), Vec::new(), window, cx);
+            core
+        });
+        assert!(crate::mods::machine_record("devbox").is_null());
+        view.update_in(cx, |this, window, cx| {
+            this.core = still_here;
+            this.documents_updated(listed(&["devbox", "lab"]), Vec::new(), window, cx);
+        });
+        assert_eq!(crate::mods::machine_record("devbox")["name"], "devbox");
 
         // Upper case is kept here: apollo-core only takes small letters.
         assert_eq!(run(cx, "machine.rename", json!({"machine":"devbox","name":"DevBox"})), json!({"ok":true}));

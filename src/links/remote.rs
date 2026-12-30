@@ -14,10 +14,12 @@ pub fn on_a_drive(path: &str) -> bool {
 /// The path to ask for: `~` stays, the core there knows its home. None: nothing to ask, as for a
 /// relative path without the terminal's folder, or a variable only the program knows.
 fn asked(text: &str, here: Option<&str>) -> Option<String> {
-    let below = |name: &str| text.strip_prefix(name).filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    // In a Unix folder a drive and a backslash are part of a name like any other.
+    let unix = here.is_some_and(|here| here.starts_with('/'));
+    let below = |name: &str| text.strip_prefix(name).filter(|rest| rest.is_empty() || rest.starts_with('/') || (!unix && rest.starts_with('\\')));
     if let Some(rest) = below("$HOME") { return Some(format!("~{rest}")); }
-    // `file:///D:/a` is `D:/a` there. In a Unix folder both are names like any other.
-    let drive = Some(text.strip_prefix('/').unwrap_or(text)).filter(|path| on_a_drive(path) && !here.is_some_and(|here| here.starts_with('/')));
+    // `file:///D:/a` is `D:/a` there.
+    let drive = Some(text.strip_prefix('/').unwrap_or(text)).filter(|path| !unix && on_a_drive(path));
     if let Some(path) = drive { return Some(path.to_owned()); }
     if below("~").is_some() || text.starts_with('/') { return Some(text.to_owned()); }
     let here = here.filter(|here| !here.is_empty())?;
@@ -67,7 +69,9 @@ fn spellings(candidate: &Candidate) -> Vec<String> {
     match candidate {
         // `ls --hyperlink` and others there write their own host's name.
         Candidate::Link(raw, _) if has_scheme(raw) => handler_file_uri(raw).map_or_else(Vec::new, |(_, path)| {
-            both(path, without_place(path)).iter().filter_map(|path| String::from_utf8(percent_decode(path)?).ok()).filter(|path| path.starts_with('/')).collect()
+            both(path, without_place(path)).iter().filter_map(|path| String::from_utf8(percent_decode(path)?).ok())
+                // `file:D:/a` is `file:///D:/a`.
+                .map(|path| if on_a_drive(&path) { format!("/{path}") } else { path }).filter(|path| path.starts_with('/')).collect()
         }),
         Candidate::Link(raw, _) | Candidate::Path(raw) | Candidate::Fallback(raw, _) => both(raw, without_suffix(raw)),
         Candidate::Missing(_) => Vec::new(),
@@ -212,6 +216,17 @@ mod tests {
         for here in [Some(Path::new(r"C:\My Work")), None] {
             let found = resolve(&all, here, "winvm", stat);
             assert!(all.iter().all(|c| found[c].native == there(main, false)), "{found:?}");
+        }
+        // `~` with the slash of Windows, and a file URL without any.
+        let asks = |text: Candidate, here: &str| { let asked = std::sync::Mutex::new(Vec::new()); resolve(std::slice::from_ref(&text), Some(Path::new(here)), "winvm", |path| { asked.lock().unwrap().push(path.to_owned()); None }); asked.into_inner().unwrap() };
+        for (text, windows, unix) in [
+            (Candidate::Path(r"~\Documents\notes.txt".into()), vec![r"~\Documents\notes.txt"], vec![r"/srv/~\Documents\notes.txt"]),
+            (Candidate::Path(r"$HOME\a".into()), vec![r"~\a"], vec![]),
+            (Candidate::Path("~name".into()), vec!["C:\\work/~name"], vec!["/srv/~name"]),
+            (Candidate::Link("file:D:/src/main.rs".into(), false), vec!["D:/src/main.rs"], vec!["/D:/src/main.rs"]),
+            (Candidate::Link("file:src/main.rs".into(), false), vec![], vec![]),
+        ] {
+            assert_eq!((asks(text.clone(), r"C:\work"), asks(text.clone(), "/srv")), (windows.into_iter().map(str::to_owned).collect(), unix.into_iter().map(str::to_owned).collect()), "{text:?}");
         }
         // Such a name on a Unix machine is a file in the terminal's folder.
         let name = Candidate::Path(r"D:\a".into());

@@ -246,10 +246,12 @@ export class SpaceList {
   }
 
   refreshMachines(cx) {
+    const told = JSON.stringify(machineRecords());
     cx.spawn(async cx => {
       try {
         const known = await coreMachines();
-        if (known) {
+        // What was told meanwhile is newer than this answer.
+        if (known && (!machineRecords() || JSON.stringify(machineRecords()) === told)) {
           this.machines = known;
           this.machinesLoaded = true;
           this.repaired(known.filter(m => m.state === "connected"));
