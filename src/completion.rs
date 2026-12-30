@@ -340,17 +340,20 @@ mod tests {
 
     #[test]
     fn powershell_completes() {
-        let program = if cfg!(windows) { "powershell" } else { "pwsh" };
-        let complete = |line: &str| {
-            asked(program, &["-NoProfile", "-NonInteractive", "-Command"], &format!(
-                "{}\n[System.Management.Automation.CommandCompletion]::CompleteInput('{line}', {}, $null).CompletionMatches | ForEach-Object {{ $_.CompletionText }}",
-                script("powershell").unwrap(), line.len()))
-        };
-        let Some(first) = complete("apollo-app c") else { return };
-        assert_eq!(first, ["commands", "check", "check-settings", "completion"]);
-        assert_eq!(complete("apollo-app do tab.set").unwrap(), ["tab.settle"]);
-        assert_eq!(complete("apollo-app do space.color --").unwrap(), ["--id", "--color"]);
-        assert_eq!(complete("apollo-app do space.color --id x --c").unwrap(), ["--color"]);
-        assert_eq!(complete("apollo-app completion z").unwrap(), ["zsh"]);
+        for program in ["pwsh", "powershell"] {
+            let complete = |line: &str| {
+                asked(program, &["-NoProfile", "-NonInteractive", "-Command"], &format!(
+                    "{}\n[System.Management.Automation.CommandCompletion]::CompleteInput('{line}', {}, $null).CompletionMatches | ForEach-Object {{ $_.CompletionText }}",
+                    script("powershell").unwrap(), line.len()))
+            };
+            let Some(first) = complete("apollo-app c") else { continue };
+            assert_eq!(first, ["commands", "check", "check-settings", "completion"]);
+            assert_eq!(complete("apollo-app do tab.set").unwrap(), ["tab.settle"]);
+            assert_eq!(complete("apollo-app do space.color ").unwrap(), ["--id", "--color"]);
+            // Windows PowerShell (5.1) asks no script about a word that is only dashes.
+            if program == "pwsh" { assert_eq!(complete("apollo-app do space.color --").unwrap(), ["--id", "--color"]); }
+            assert_eq!(complete("apollo-app do space.color --id x --c").unwrap(), ["--color"]);
+            assert_eq!(complete("apollo-app completion z").unwrap(), ["zsh"]);
+        }
     }
 }

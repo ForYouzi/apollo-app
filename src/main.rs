@@ -93,7 +93,9 @@ Home: ~/.config/apollo-app (APOLLO_APP_HOME picks another).
 /// The folder tests put their scratch data in: `APOLLO_TEST_TMPDIR` if set, else /var/tmp.
 #[cfg(test)]
 fn test_tmp() -> std::path::PathBuf {
-    std::env::var_os("APOLLO_TEST_TMPDIR").map_or_else(|| "/var/tmp".into(), Into::into)
+    let folder = std::env::var_os("APOLLO_TEST_TMPDIR").unwrap_or_else(|| "/var/tmp".into());
+    // With its drive on Windows: Git's own shell has another /var/tmp.
+    std::path::absolute(folder).unwrap()
 }
 
 /// A Windows window app has no console: answers to `apollo-app ls` and the
