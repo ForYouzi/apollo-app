@@ -54,7 +54,6 @@
 
 use std::{
     cell::Cell,
-    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -77,68 +76,10 @@ use super::{host, scheduler};
 pub fn install(ctx: &Ctx<'_>) -> JsResult<()> {
     install_absent_globals(ctx)?;
 
-    if !is_development_mode() {
-        ctx.eval::<(), _>(WITHHOLD_DYNAMIC_CODE)?;
-
-        // After the constructor swap above, so the replacement is the thing that
-        // gets frozen in place.
-        if STRICT_BUILTINS.load(Ordering::Relaxed) {
-            ctx.eval::<(), _>(FREEZE_BUILTINS)?;
-        }
-    }
-
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Policy switches
-// ---------------------------------------------------------------------------
-
-static STRICT_BUILTINS: AtomicBool = AtomicBool::new(true);
-static DEVELOPMENT_MODE: AtomicBool = AtomicBool::new(false);
-
-// `mod sandbox` is private to the engine, so the host-facing entry points in
-// this file — the two policy switches, the three resource limits and the exit
-// request — have no caller yet. They become reachable when `engine` re-exports
-// them for the host binary's `--dev` flag and runtime setup.
-
-/// Whether the built-in prototypes are frozen. On by default.
-///
-/// Freezing is not free of cost to applications: a library that patches
-/// `Array.prototype` — a polyfill, an older utility bundle — stops working, and
-/// it stops working at import time with a `TypeError` that points at the
-/// library rather than at this policy. That is the deliberate trade. One VM
-/// hosts several plugins (§27), so the built-in prototypes are shared mutable
-/// state; one plugin adding an enumerable property to `Object.prototype`
-/// changes `for...in` for every other plugin and for the shell's own prelude.
-/// A host that knowingly runs such a library can turn the freeze off, and keeps
-/// every other part of the sandbox.
-///
-/// Read when a context is created, so call this before [`crate::ShellRuntime`]
-/// is constructed.
-#[allow(dead_code)]
-pub fn set_strict_builtins(enabled: bool) {
-    STRICT_BUILTINS.store(enabled, Ordering::Relaxed);
-}
-
-/// Turns on the relaxations a `--dev` host flag wants: `eval` and the `Function`
-/// constructor come back, and the built-in prototypes are left writable so a
-/// DevTools REPL can patch things while debugging.
-///
-/// Capability gating is *not* relaxed. Development mode makes the language
-/// easier to poke at; it never hands out filesystem or process access that the
-/// manifest did not declare, because a grant the author never wrote down is a
-/// grant that will be missing in production.
-///
-/// §19.4 requires the host to keep a visible "development mode" marker in the
-/// interface for as long as this is on.
-#[allow(dead_code)]
-pub fn set_development_mode(enabled: bool) {
-    DEVELOPMENT_MODE.store(enabled, Ordering::Relaxed);
-}
-
-pub fn is_development_mode() -> bool {
-    DEVELOPMENT_MODE.load(Ordering::Relaxed)
+    ctx.eval::<(), _>(WITHHOLD_DYNAMIC_CODE)?;
+    // After the constructor swap above, so the replacement is the thing that
+    // gets frozen in place.
+    ctx.eval::<(), _>(FREEZE_BUILTINS)
 }
 
 // ---------------------------------------------------------------------------
@@ -167,7 +108,7 @@ pub fn is_development_mode() -> bool {
 /// module header for what that costs.
 const WITHHOLD_DYNAMIC_CODE: &str = r#"
 (() => {
-  const hint = "the shell sandbox withholds dynamic code; run the host with --dev to allow it";
+  const hint = "the shell sandbox withholds dynamic code";
   const deny = (label) => function () {
     throw new TypeError(`${label} is disabled: ${hint}`);
   };
@@ -350,7 +291,7 @@ pub(super) fn install_process(ctx: &Ctx<'_>) -> JsResult<()> {
 
     process.set(
         "exit",
-        Func::from(|ctx: Ctx<'_>, code: Opt<i32>| -> JsResult<()> {
+        Func::from(|ctx: Ctx<'_>, _code: Opt<i32>| -> JsResult<()> {
             let capabilities = host::capabilities();
             if !capabilities.may_exit() {
                 return Err(Exception::throw_type(
@@ -359,29 +300,13 @@ pub(super) fn install_process(ctx: &Ctx<'_>) -> JsResult<()> {
                 ));
             }
 
-            // A request, never `exit(2)`: one plugin must not be able to take
-            // the host process down, and the host may have unsaved state. What
-            // the request *does* is the host's to decide — and a host that
-            // granted the capability without deciding is told here, rather than
-            // handing the script a success while nothing happens.
-            let Some(handler) = crate::runtime::exit_handler() else {
-                return Err(Exception::throw_message(
-                    &ctx,
-                    "process.exit() is granted but this host installed no handler for it; \
-                     a host that grants exit has to say what exit means \
-                     (gpui_shell::on_exit_request)",
-                ));
-            };
-
-            let request =
-                crate::runtime::ExitRequest::new(code.0.unwrap_or(0), crate::scope::current_view());
-            crate::scope::with_current(|window, cx| handler(request, window, cx)).ok_or_else(|| {
-                Exception::throw_type(
-                    &ctx,
-                    "process.exit() needs a live host call; call it from init(), an event \
-                     handler or a task",
-                )
-            })
+            // Never `exit(2)`: a mod must not be able to take the window down,
+            // and the script is told so rather than handed a success while
+            // nothing happens.
+            Err(Exception::throw_message(
+                &ctx,
+                "process.exit() does nothing here: a script can't end the application it runs in",
+            ))
         }),
     )?;
 
@@ -403,7 +328,6 @@ pub(super) fn install_process(ctx: &Ctx<'_>) -> JsResult<()> {
 ///
 /// The engine owns the `Runtime`, so it has to apply this — see the module
 /// header for the exact lines.
-#[allow(dead_code)]
 pub fn memory_limit_bytes() -> usize {
     256 * 1024 * 1024
 }
@@ -413,7 +337,6 @@ pub fn memory_limit_bytes() -> usize {
 /// QuickJS's default is 256 KiB. Deep recursion in an application should surface
 /// as a `RangeError` the script can report, not as a native stack overflow,
 /// which is a process abort and takes the host with it.
-#[allow(dead_code)]
 pub fn max_stack_size_bytes() -> usize {
     1024 * 1024
 }
@@ -457,7 +380,6 @@ impl Default for Budgets {
 ///
 /// The engine owns the `Runtime`, so it has to install this — see the module
 /// header.
-#[allow(dead_code)]
 pub fn interrupt_handler() -> impl FnMut() -> bool + 'static {
     deadline(Budgets::default())
 }
@@ -549,22 +471,9 @@ fn deadline(budgets: Budgets) -> impl FnMut() -> bool + 'static {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, MutexGuard};
-
     use rquickjs::{Context as JsContext, Runtime as JsRuntime, Value};
 
     use super::*;
-
-    /// The policy switches are process-wide, so tests that flip them have to be
-    /// serialized. The guard also restores the defaults, so a test never
-    /// inherits the previous one's mode.
-    fn policy() -> MutexGuard<'static, ()> {
-        static LOCK: Mutex<()> = Mutex::new(());
-        let guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        set_development_mode(false);
-        set_strict_builtins(true);
-        guard
-    }
 
     /// A context with the sandbox installed, matching the ordering the engine
     /// uses: full intrinsics first, policy last.
@@ -595,25 +504,17 @@ mod tests {
     }
 
     #[test]
-    fn eval_is_withheld_and_returns_under_development_mode() {
-        let _policy = policy();
-
+    fn eval_is_withheld() {
         let (_runtime, context) = sandboxed();
         assert!(rejection(&context, "eval('1 + 1')").is_some());
         // The host's own evaluation path is `JS_Eval`, not the global, so
         // removing the global does not disarm the engine itself.
         let still_works: i32 = context.with(|ctx| ctx.eval("1 + 1").unwrap());
         assert_eq!(still_works, 2);
-
-        set_development_mode(true);
-        let (_runtime, dev) = sandboxed();
-        let evaluated: i32 = dev.with(|ctx| ctx.eval("eval('1 + 1')").unwrap());
-        assert_eq!(evaluated, 2);
     }
 
     #[test]
     fn every_function_constructor_is_closed_as_an_eval_path() {
-        let _policy = policy();
         let (_runtime, context) = sandboxed();
 
         for source in [
@@ -634,7 +535,6 @@ mod tests {
 
     #[test]
     fn the_function_stub_keeps_the_ordinary_uses_of_function_working() {
-        let _policy = policy();
         let (_runtime, context) = sandboxed();
 
         let intact: bool = context
@@ -650,7 +550,6 @@ mod tests {
 
     #[test]
     fn strict_builtins_defeat_prototype_pollution() {
-        let _policy = policy();
         let (_runtime, context) = sandboxed();
 
         // Application code is module code, which is strict by definition, so a
@@ -675,28 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn the_freeze_is_switchable_for_hosts_that_need_it() {
-        let _policy = policy();
-        set_strict_builtins(false);
-        let (_runtime, context) = sandboxed();
-
-        let patched: bool = context
-            .with(|ctx| {
-                ctx.eval(
-                    "Array.prototype.first = function () { return this[0]; }; \
-                                  [7].first() === 7",
-                )
-            })
-            .unwrap();
-        assert!(patched);
-
-        // Turning the freeze off must not hand back a compiler.
-        assert!(rejection(&context, "new Function('return 1')").is_some());
-    }
-
-    #[test]
     fn process_run_refuses_without_a_grant_and_names_the_manifest_key() {
-        let _policy = policy();
         let (_runtime, context) = sandboxed();
 
         let message = rejection(&context, "process.run('git', ['status'])")
@@ -710,12 +588,10 @@ mod tests {
 
     #[test]
     fn filesystem_access_does_not_grant_process_exit() {
-        let _policy = policy();
         let (_runtime, context) = sandboxed();
         crate::capability::install(
             crate::capability::Capabilities::new().read_roots([std::env::temp_dir()]),
         );
-        crate::runtime::clear_exit_handler();
 
         let message = rejection(&context, "process.exit(0)")
             .expect("filesystem access must not grant process.exit");
@@ -725,28 +601,19 @@ mod tests {
         );
     }
 
-    /// A granted exit that nobody answers used to be a success that did
-    /// nothing: the code went into a cell no production caller ever read. The
-    /// script cannot tell the difference between that and a working exit, which
-    /// is the worst shape a no-op can take.
+    /// The script could not tell a no-op from a working exit.
     #[test]
-    fn a_granted_exit_without_a_handler_says_so_rather_than_succeeding() {
-        let _policy = policy();
+    fn a_granted_exit_says_it_does_nothing_rather_than_succeeding() {
         let (_runtime, context) = sandboxed();
         crate::capability::install(crate::capability::Capabilities::new().exit(true));
-        crate::runtime::clear_exit_handler();
 
         let message = rejection(&context, "process.exit(3)")
-            .expect("a granted exit with no handler must not report success");
-        assert!(
-            message.contains("no handler"),
-            "the failure must name the host's omission, got: {message}"
-        );
+            .expect("an exit that does nothing must not report success");
+        assert!(message.contains("does nothing here"), "got: {message}");
     }
 
     #[test]
     fn withheld_globals_report_what_to_use_instead() {
-        let _policy = policy();
         let (_runtime, context) = sandboxed();
 
         let message = rejection(&context, "setTimeout(() => {}, 0)").unwrap();
@@ -770,7 +637,6 @@ mod tests {
 
     #[test]
     fn quickjs_libc_is_not_reachable() {
-        let _policy = policy();
         let (_runtime, context) = sandboxed();
 
         // `std` and `os` are quickjs-libc, and rquickjs-sys does not compile

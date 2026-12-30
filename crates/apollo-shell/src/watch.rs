@@ -301,17 +301,15 @@ pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// watching for it. The loop also ends on its own when the view, the runtime or
 /// the window goes away — the handle is for the case where none of those has
 /// happened and the host simply wants it to stop.
-#[must_use = "dropping the handle stops the watcher; use `.forget()` to keep it running"]
+#[must_use = "dropping the handle stops the watcher"]
 pub struct Watcher {
-    task: Option<Task<()>>,
+    _task: Task<()>,
 }
 
 impl Watcher {
     /// Starts reloading `view` whenever application sources change.
     ///
-    /// This method has no hidden build-mode policy. A command-line host can
-    /// call it after parsing `--watch`; an embedded host can place the call in
-    /// a `#[cfg(debug_assertions)]` block. A failed reload leaves the last good
+    /// A failed reload leaves the last good
     /// view running and reports the error through tracing and, when available,
     /// the window's [`ShellRoot`] toast stack.
     ///
@@ -394,20 +392,12 @@ impl Watcher {
             }
         });
 
-        Ok(Self { task: Some(task) })
-    }
-
-    /// Lets the watcher run for as long as the view does.
-    pub fn forget(mut self) {
-        if let Some(task) = self.task.take() {
-            task.detach();
-        }
+        Ok(Self { _task: task })
     }
 }
 
 impl ShellRuntime {
-    /// Starts watching an application previously mounted with [`Self::load`]
-    /// or [`Self::try_load`].
+    /// Starts watching an application previously mounted with [`Self::try_load`].
     ///
     /// The root retains the resolved directory, manifest entry, and typed
     /// script view, so the host does not repeat metadata or downcast content.
@@ -463,7 +453,7 @@ impl ShellRuntime {
         reload(self, &view, &application_root, &entry, window, cx)
     }
 
-    /// Rebuilds the snapshot for an application mounted by [`Self::load`] or
+    /// Rebuilds the snapshot for an application mounted by
     /// [`Self::try_load`] after host-owned state changes.
     pub fn refresh(&self, root: &Entity<ShellRoot>, cx: &mut App) -> Result<()> {
         let view = root

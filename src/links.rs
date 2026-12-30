@@ -19,11 +19,8 @@ mod url_open;
 pub(crate) mod url_scan;
 
 pub use activation::{Opener, activate, safe_folder};
-/// What a click on a link means, without carrying it out.
-#[allow(unused_imports)]
-pub use activation::{Activation, activation};
 #[cfg(test)]
-pub(crate) use activation::{Call, Recorder};
+pub(crate) use activation::{Activation, Call, Recorder, activation};
 pub use system::SystemOpener;
 pub use url_scan::PathStyle;
 use url_scan::DetectedTarget;

@@ -18,116 +18,10 @@ use std::{collections::HashSet, rc::Rc};
 use gpui::SharedString;
 use smallvec::SmallVec;
 
-use crate::HostValue;
 use crate::value::Bridged;
 
 /// Index of a node inside a [`SpecArena`].
 pub type SpecId = u32;
-
-/// A hash of a description's *shape*, with the values left out of it.
-///
-/// Two renders of one view that differ only in a price, a label or a handler's
-/// identity produce the same fingerprint. One that takes a different branch,
-/// grows a node, or calls a different style method does not. That distinction
-/// is the whole question a template cache turns on — §20.7 of
-/// `docs/gpui-shell.md` — and answering it is the reason this exists: a
-/// description that repeats its predecessor's shape is one a template could
-/// have filled instead of rebuilt.
-///
-/// It is accumulated while the description is recorded rather than walked out
-/// of the arena afterwards, because a walk that costs `arena.len()` is the cost
-/// a template cache would be trying to remove, and instrumentation that
-/// distorts the thing it measures is worth less than no instrumentation.
-///
-/// **Equality here is evidence, not proof.** Two different shapes can collide,
-/// and the hash deliberately drops payloads that a stricter definition might
-/// keep (see [`Component::shape`]). That is the right trade for a counter. It
-/// would not be for a cache that skipped work on the strength of it — §20.7's
-/// first problem is that validity has to come from the call site rather than
-/// from a comparison after the fact.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct StructureFingerprint(u64);
-
-/// One step of the fingerprint's mixer.
-///
-/// `DefaultHasher` would do the same job, but this sits on the recording path —
-/// two or three calls per recorded builder operation — and SipHash's cost would
-/// be measured against the ~90 ns floor one recorded call has (§20.6). This is
-/// SplitMix64's finalizer with the running state rotated in, which is a handful
-/// of instructions and still moves every output bit when one input bit moves.
-#[inline]
-fn mix(state: u64, value: u64) -> u64 {
-    let mut hashed = state.rotate_left(23) ^ value.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    hashed ^= hashed >> 30;
-    hashed = hashed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    hashed ^ (hashed >> 27)
-}
-
-/// A method name from the reflection table is identified by *where* it is, not
-/// by what it says: the same builder method always arrives carrying the same
-/// `&'static str`, so its pointer separates it from every other name for the
-/// price of one mix. Hashing the bytes instead would put a twenty-byte loop on
-/// the recording path to learn nothing more. The length is folded in as well so
-/// that two names sharing a prefix inside one interned blob cannot alias.
-#[inline]
-fn static_name(name: &'static str) -> u64 {
-    mix(name.as_ptr() as u64, name.len() as u64)
-}
-
-/// Reduces anything `Hash` to one `u64` through [`mix`].
-///
-/// Used only for values that are not on the hot path — an enum discriminant,
-/// and an action's script-defined name.
-fn hashed<T: std::hash::Hash>(value: &T) -> u64 {
-    #[derive(Default)]
-    struct Mixer(u64);
-
-    impl std::hash::Hasher for Mixer {
-        fn finish(&self) -> u64 {
-            self.0
-        }
-
-        fn write(&mut self, bytes: &[u8]) {
-            for byte in bytes {
-                self.0 = mix(self.0, u64::from(*byte));
-            }
-        }
-
-        // Integers are written whole rather than byte by byte, which is what
-        // keeps a discriminant to a single mix.
-        fn write_u8(&mut self, value: u8) {
-            self.0 = mix(self.0, u64::from(value));
-        }
-
-        fn write_u16(&mut self, value: u16) {
-            self.0 = mix(self.0, u64::from(value));
-        }
-
-        fn write_u32(&mut self, value: u32) {
-            self.0 = mix(self.0, u64::from(value));
-        }
-
-        fn write_u64(&mut self, value: u64) {
-            self.0 = mix(self.0, value);
-        }
-
-        fn write_usize(&mut self, value: usize) {
-            self.0 = mix(self.0, value as u64);
-        }
-
-        fn write_i64(&mut self, value: i64) {
-            self.0 = mix(self.0, value as u64);
-        }
-
-        fn write_isize(&mut self, value: isize) {
-            self.0 = mix(self.0, value as u64);
-        }
-    }
-
-    let mut mixer = Mixer::default();
-    value.hash(&mut mixer);
-    std::hash::Hasher::finish(&mixer)
-}
 
 /// Runtime-unique identifier for a script callback.
 pub type CallbackId = u64;
@@ -159,37 +53,6 @@ pub enum BackgroundKind {
         color: String,
         size: f32,
     },
-}
-
-#[derive(Clone)]
-pub(crate) struct ModuleComponentSpec {
-    pub(crate) module: SharedString,
-    pub(crate) component: SharedString,
-    pub(crate) id: SharedString,
-    pub(crate) props: HostValue,
-    pub(crate) policy: Rc<crate::policy::Policy>,
-}
-
-impl std::fmt::Debug for ModuleComponentSpec {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ModuleComponentSpec")
-            .field("module", &self.module)
-            .field("component", &self.component)
-            .field("id", &self.id)
-            .field("props", &self.props)
-            .finish_non_exhaustive()
-    }
-}
-
-impl PartialEq for ModuleComponentSpec {
-    fn eq(&self, other: &Self) -> bool {
-        self.module == other.module
-            && self.component == other.component
-            && self.id == other.id
-            && self.props == other.props
-            && Rc::ptr_eq(&self.policy, &other.policy)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -245,7 +108,6 @@ pub(crate) enum Component {
     Div,
     HFlex,
     VFlex,
-    Module(ModuleComponentSpec),
     TextView(TextViewSpec),
     SelectableText(SelectableTextSpec),
     /// A retained nested script view. The frozen description keeps the entity
@@ -253,8 +115,6 @@ pub(crate) enum Component {
     /// that was already published.
     ChildView(ChildViewSpec),
     Text(String),
-    #[allow(dead_code)] // Constructed by descriptor-driven QuickJS installation in the next layer.
-    Registered(RegisteredComponentSpec),
     Button(String),
     Link(String),
     Checkbox(String),
@@ -461,36 +321,6 @@ pub(crate) enum Component {
     List(Rc<ListSpec>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct RegisteredComponentSpec {
-    id: crate::ComponentId,
-    name: &'static str,
-    payload: crate::ComponentPayload,
-}
-
-impl RegisteredComponentSpec {
-    #[allow(dead_code)] // Constructed by descriptor-driven QuickJS installation in the next layer.
-    pub fn new(
-        id: crate::ComponentId,
-        name: &'static str,
-        payload: crate::ComponentPayload,
-    ) -> Self {
-        Self { id, name, payload }
-    }
-
-    pub fn id(&self) -> crate::ComponentId {
-        self.id
-    }
-
-    pub fn name(&self) -> &'static str {
-        self.name
-    }
-
-    pub fn payload(&self) -> &crate::ComponentPayload {
-        &self.payload
-    }
-}
-
 /// The retained entity mounted by one `child_view(handle)` description.
 ///
 /// Equality and diagnostics use the runtime-unique handle. The entity is the
@@ -662,36 +492,15 @@ impl ListSpec {
 }
 
 impl Component {
-    /// What this node contributes to a [`StructureFingerprint`]: which
-    /// constructor produced it, and nothing it carries.
-    ///
-    /// A `Text`'s string, a `Button`'s id, a `VirtualList`'s item count and a
-    /// `ChildView`'s handle are all *values* as far as a template is concerned.
-    /// The slot each would fill is decided by the constructor; what is in it
-    /// this time is the thing a template would write, so counting it as
-    /// structure would answer the wrong question.
-    ///
-    /// The discriminant is not stable across builds and does not need to be. A
-    /// fingerprint is only ever compared against another taken in the same
-    /// process, from the same view, one render apart.
-    fn shape(&self) -> u64 {
-        match self {
-            Component::Registered(component) => mix(59, u64::from(component.id().as_u32())),
-            _ => hashed(&std::mem::discriminant(self)),
-        }
-    }
-
     pub fn name(&self) -> &'static str {
         match self {
             Component::Div => "div",
             Component::HFlex => "h_flex",
             Component::VFlex => "v_flex",
-            Component::Module(_) => "module_component",
             Component::TextView(_) => "TextView",
             Component::SelectableText(_) => "SelectableText",
             Component::ChildView(_) => "child_view",
             Component::Text(_) => "text",
-            Component::Registered(component) => component.name(),
             Component::Button(_) => "Button",
             Component::Link(_) => "Link",
             Component::Checkbox(_) => "Checkbox",
@@ -774,9 +583,6 @@ pub enum SpecOp {
     ParamStyle(&'static str, SmallVec<[Bridged; 2]>),
     /// A component behavior method.
     Method(&'static str, SmallVec<[Bridged; 2]>),
-    /// A method recorded by a registered descriptor. Its erased payload is
-    /// interpreted only by the adapter that registered the component.
-    RegisteredMethod(crate::RecordedComponentMethod),
     /// An event handler pointing into the callback arena.
     Callback(&'static str, CallbackId),
     /// A handler for one named action.
@@ -800,42 +606,6 @@ pub enum SpecOp {
     /// list cannot express any of this: the component has to be able to render
     /// this element somewhere else, or not at all.
     Slot(&'static str, SpecId),
-}
-
-impl SpecOp {
-    /// What this operation contributes to a [`StructureFingerprint`]: which
-    /// call it was, and not what was passed to it.
-    ///
-    /// The two exclusions are the interesting ones. Arguments are left out
-    /// because a colour, a length or a label changing is precisely the case a
-    /// template exists to serve. And a [`CallbackId`] is left out because it is
-    /// minted per render and retired with the snapshot generation
-    /// (`snapshot.rs`), so keeping it would make every description containing a
-    /// single handler look like a new shape — which would answer the question
-    /// this measurement is asking before it was asked.
-    ///
-    /// What stays in is the identity of the call: the reflection-table index
-    /// for a no-argument style, and the method name for everything else. Two
-    /// ops that address different nodes stay distinct because the arena mixes
-    /// the tree separately, in [`SpecArena::attach`].
-    fn shape(&self) -> u64 {
-        match self {
-            // The table index *is* which style method was called.
-            SpecOp::NullaryStyle(index) => mix(1, u64::from(*index)),
-            SpecOp::ParamStyle(name, _) => mix(2, static_name(name)),
-            SpecOp::Method(name, _) => mix(3, static_name(name)),
-            SpecOp::RegisteredMethod(method) => mix(3, static_name(method.name())),
-            SpecOp::Callback(name, _) => mix(4, static_name(name)),
-            // The name is the script's own, discovered at run time, so there is
-            // no pointer to lean on. Action handlers are rare enough per
-            // description that hashing the bytes is not on any hot path.
-            SpecOp::ActionCallback(name, _) => mix(5, hashed(&name.as_bytes())),
-            // The detached node these point at is part of the shape: a hover
-            // style and the declarations inside it are one structure.
-            SpecOp::StateStyle(name, id) => mix(mix(6, static_name(name)), u64::from(*id)),
-            SpecOp::Slot(name, id) => mix(mix(7, static_name(name)), u64::from(*id)),
-        }
-    }
 }
 
 /// One described element: what constructed it, what was called on it, and what
@@ -1052,8 +822,6 @@ pub struct SpecArena {
     /// Retained view handles already described in this snapshot. GPUI cannot
     /// mount one entity at two positions in the same tree.
     mounted_views: HashSet<crate::entities::EntityHandle>,
-    /// The shape of everything recorded so far. See [`StructureFingerprint`].
-    structure: u64,
 }
 
 impl SpecArena {
@@ -1069,16 +837,6 @@ impl SpecArena {
         self.claimed.clear();
         self.mounted_views.clear();
         self.virtual_items = 0;
-        self.structure = 0;
-    }
-
-    /// The shape of what has been recorded, values excluded.
-    ///
-    /// Read from a published snapshot rather than from the scratch arena: the
-    /// scratch one is reset by the next render, and the question is what *this*
-    /// description looked like beside the one before it.
-    pub(crate) fn structure(&self) -> StructureFingerprint {
-        StructureFingerprint(self.structure)
     }
 
     pub(crate) fn claim_virtual_items(&mut self, count: usize, limit: usize) -> bool {
@@ -1096,12 +854,7 @@ impl SpecArena {
         self.nodes.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
-    }
-
     pub fn push(&mut self, component: Component) -> SpecId {
-        self.structure = mix(self.structure, component.shape());
         self.nodes.push(SpecNode {
             component: Some(component),
             ..Default::default()
@@ -1143,9 +896,6 @@ impl SpecArena {
 
     pub fn push_op(&mut self, id: SpecId, op: SpecOp) -> Result<(), SpecError> {
         self.check_live(id)?;
-        // After the check, not before: a rejected call records nothing, so it
-        // must not move the shape either.
-        self.structure = mix(self.structure, op.shape());
         self.nodes[id as usize].ops.push(op);
         Ok(())
     }
@@ -1155,7 +905,6 @@ impl SpecArena {
     /// also be added to the tree.
     pub fn claim(&mut self, id: SpecId) -> Result<(), SpecError> {
         self.ensure_claimable(id)?;
-        self.structure = mix(self.structure, mix(8, u64::from(id)));
         self.claimed[id as usize] = true;
         Ok(())
     }
@@ -1178,13 +927,6 @@ impl SpecArena {
         if parent == child {
             return Err(SpecError::SelfParent);
         }
-        // The tree is the half of the shape the nodes themselves do not carry:
-        // the same components in a different arrangement are a different
-        // structure, and a template could not fill one from the other.
-        self.structure = mix(
-            mix(self.structure, u64::from(parent)),
-            u64::from(child) ^ (1 << 32),
-        );
         self.parented[child as usize] = true;
         self.nodes[parent as usize].children.push(child);
         Ok(())
@@ -1219,7 +961,6 @@ impl SpecArena {
                     SpecOp::NullaryStyle(_)
                     | SpecOp::ParamStyle(..)
                     | SpecOp::Method(..)
-                    | SpecOp::RegisteredMethod(..)
                     | SpecOp::Callback(..)
                     | SpecOp::ActionCallback(..) => {}
                 }
@@ -1232,12 +973,6 @@ impl SpecArena {
         // The root arrives with no parent so the caller can attach it, whatever
         // it was in the template.
         self.parented[(template.root + base) as usize] = false;
-
-        // One mix for the whole graft rather than one per node: the template's
-        // own fingerprint already summarizes everything inside it, and a
-        // description that instantiates the same template twice must not look
-        // like one that instantiated two different ones.
-        self.structure = mix(self.structure, mix(9, source.structure));
 
         template.root + base
     }
@@ -1331,10 +1066,6 @@ impl SpecArena {
         out.push_str(&"  ".repeat(depth));
         out.push_str(component.name());
         match component {
-            Component::Module(spec) => out.push_str(&format!(
-                " {}.{} {:?} props={:?}",
-                spec.module, spec.component, spec.id, spec.props
-            )),
             Component::TextView(spec) => out.push_str(&format!(
                 " {} {:?} {:?}",
                 match spec.format {
@@ -1447,9 +1178,6 @@ impl SpecArena {
                     }
                 }
                 SpecOp::Method(name, args) => out.push_str(&format!(" :{name}{args:?}")),
-                SpecOp::RegisteredMethod(method) => {
-                    out.push_str(&format!(" :{}(registered)", method.name()))
-                }
                 SpecOp::Callback(name, _) => out.push_str(&format!(" :{name}(fn)")),
                 SpecOp::ActionCallback(id, _) => out.push_str(&format!(" :on_action({id}, fn)")),
                 SpecOp::StateStyle(name, node) => {

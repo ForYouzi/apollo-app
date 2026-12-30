@@ -2221,7 +2221,6 @@ fn scroll_steps(scrolled: &mut f32, phase: TouchPhase, lines: f32, rows: f32) ->
 /// wheel ticks, a slow notch as a fraction of one (often 0.1), so an event counts
 /// as at least one tick, times Ghostty's default wheel multiplier of 3, with the
 /// fraction dropped.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn macos_wheel_steps(ticks: f32) -> i32 {
     if ticks == 0.0 {
         return 0;

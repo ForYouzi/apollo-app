@@ -58,10 +58,6 @@ impl AppAssets {
         (self.follow_links && names && error.kind() == std::io::ErrorKind::PermissionDenied).then(|| self.root.join(resolved))
     }
 
-    pub fn root(&self) -> &PathBuf {
-        &self.root
-    }
-
     /// The cache identity of a local asset, using the same spelling as its
     /// resolved path. This is lexical so missing/deleted files keep their key.
     pub fn cache_key(path: &str) -> SharedString {

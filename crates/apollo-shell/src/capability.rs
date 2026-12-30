@@ -214,16 +214,19 @@ impl Capabilities {
         self.clipboard_write
     }
 
+    #[cfg(test)]
     pub fn execute_grant(&self) -> &ExecuteGrant {
         &self.execute
     }
 
     /// Whether any filesystem write is permitted at all. `os.remove` and
     /// friends need this before their path is even resolved.
+    #[cfg(test)]
     pub fn has_write_access(&self) -> bool {
         !self.write_roots.is_empty()
     }
 
+    #[cfg(test)]
     pub fn has_read_access(&self) -> bool {
         !self.read_roots.is_empty()
     }

@@ -1030,12 +1030,6 @@ impl AppWindow {
         // The first time the app opens: the frame's welcome (it sets
         // "frame.welcomed" when you start or skip).
         cx.defer_in(window, |this, window, cx| this.open_kept_windows(window, cx));
-        // 0.1.0 kept space colors under its own word.
-        if mods::shared("space.colors").is_none()
-            && let Some(c) = mods::shared("project.colors")
-        {
-            mods::set_shared("space.colors".into(), c);
-        }
         let first_install = mods::shared("frame.welcomed").is_none();
         crate::update_notes::started(first_install);
         if first_install {
@@ -11070,12 +11064,12 @@ export default class extends View {
         let running = |cx: &mut gpui::VisualTestContext| roots.iter().filter(|r| r.read_with(cx, |r, _| r.toast_clock_running())).count();
         assert_eq!(running(cx), 0, "no toasts, no clock");
         let root = roots[0].clone();
-        cx.update(|window, cx| root.update(cx, |r, cx| r.push_toast(apollo_shell::ToastRequest::new("Saved"), window, cx)));
+        cx.update(|window, cx| root.update(cx, |r, cx| r.push_toast(apollo_shell::root::ToastRequest::new("Saved"), window, cx)));
         assert_eq!(running(cx), 1, "a toast starts its root's clock, and only its");
-        cx.executor().advance_clock(apollo_shell::ToastRequest::DEFAULT_TIMEOUT / 2);
+        cx.executor().advance_clock(apollo_shell::root::ToastRequest::DEFAULT_TIMEOUT / 2);
         cx.run_until_parked();
         assert_eq!((running(cx), root.read_with(cx, |r, _| r.toast_count())), (1, 1), "still up, still ticking");
-        cx.executor().advance_clock(apollo_shell::ToastRequest::DEFAULT_TIMEOUT * 2);
+        cx.executor().advance_clock(apollo_shell::root::ToastRequest::DEFAULT_TIMEOUT * 2);
         cx.run_until_parked();
         assert_eq!(root.read_with(cx, |r, _| r.toast_count()), 0, "the toast timed out and left");
         assert_eq!(running(cx), 0, "and the clock stopped with it");

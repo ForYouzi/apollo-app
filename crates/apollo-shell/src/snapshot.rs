@@ -52,7 +52,7 @@ use std::rc::{Rc, Weak};
 
 use crate::{
     engine::ShellRuntime,
-    spec::{SpecArena, SpecId, StructureFingerprint},
+    spec::{SpecArena, SpecId},
 };
 
 /// One frozen description of a script view's interface.
@@ -73,8 +73,6 @@ struct SnapshotInner {
     /// Weak so a snapshot never keeps the VM alive; a snapshot outliving its
     /// runtime has nothing to retire, and says so by failing to upgrade.
     runtime: Weak<ShellRuntime>,
-    application: Option<Rc<crate::runtime::ApplicationGeneration>>,
-    view: Option<gpui::WeakEntity<crate::ScriptView>>,
 }
 
 impl RenderSnapshot {
@@ -83,8 +81,6 @@ impl RenderSnapshot {
         generation: u64,
         root: SpecId,
         arena: SpecArena,
-        application: Option<Rc<crate::runtime::ApplicationGeneration>>,
-        view: Option<gpui::WeakEntity<crate::ScriptView>>,
     ) -> Self {
         Self {
             inner: Rc::new(SnapshotInner {
@@ -92,19 +88,8 @@ impl RenderSnapshot {
                 root,
                 arena,
                 runtime: Rc::downgrade(runtime),
-                application,
-                view,
             }),
         }
-    }
-
-    pub(crate) fn application_owner(
-        &self,
-    ) -> Option<(
-        Rc<crate::runtime::ApplicationGeneration>,
-        gpui::WeakEntity<crate::ScriptView>,
-    )> {
-        Some((self.inner.application.clone()?, self.inner.view.clone()?))
     }
 
     pub(crate) fn root(&self) -> SpecId {
@@ -115,34 +100,16 @@ impl RenderSnapshot {
         &self.inner.arena
     }
 
-    /// The shape of this description, with its values left out.
-    ///
-    /// Compared against its predecessor's by [`crate::view::ScriptView`] to
-    /// count how often a rebuild produced the structure it replaced. See
-    /// [`StructureFingerprint`] for what that measurement is for and what it
-    /// deliberately does not prove.
-    pub(crate) fn structure(&self) -> StructureFingerprint {
-        self.inner.arena.structure()
-    }
-
     /// The description as text. Rendering never needs a GPU to be verified, and
     /// reading a published snapshot never needs the VM.
     pub fn debug_tree(&self) -> String {
         self.inner.arena.debug_tree(self.inner.root)
     }
 
-    /// How many nodes the script described. Used by benchmarks to report cost
-    /// per node rather than per view.
+    /// How many nodes the script described.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.inner.arena.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.inner.arena.is_empty()
-    }
-
-    pub(crate) fn belongs_to(&self, runtime: &Rc<ShellRuntime>) -> bool {
-        self.inner.runtime.ptr_eq(&Rc::downgrade(runtime))
     }
 }
 

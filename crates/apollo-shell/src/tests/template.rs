@@ -6,9 +6,11 @@
 //! four things a template cannot hold are refused where they were written
 //! rather than baked in.
 
-use gpui::TestAppContext;
+use std::ops::Deref as _;
 
-use super::structure::script_object;
+use gpui::{TestAppContext, VisualTestContext};
+
+use crate::ShellRuntime;
 
 fn tree(cx: &mut TestAppContext, source: &str) -> Result<String, String> {
     let (runtime, mut context, object) = script_object(cx, source);
@@ -719,4 +721,42 @@ export default class Board extends View {
             && tree.contains(r#"text "after""#),
         "everything described around the failed body must still be there: {tree}"
     );
+}
+
+struct Empty;
+
+impl gpui::Render for Empty {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        _: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        gpui::div()
+    }
+}
+
+fn script_object(
+    cx: &mut TestAppContext,
+    source: &str,
+) -> (
+    std::rc::Rc<ShellRuntime>,
+    VisualTestContext,
+    crate::engine::ViewObject,
+) {
+    cx.update(|cx| crate::init(cx));
+
+    let runtime = ShellRuntime::new_isolated().expect("runtime");
+    cx.update(|cx| runtime.set_global(cx));
+
+    let view_type = runtime.load_source("template.js", source).expect("load");
+
+    let window = cx.add_window(|_, _| Empty);
+    let mut context = VisualTestContext::from_window(*window.deref(), cx);
+    let object = context.update(|window, cx| {
+        runtime
+            .instantiate(&view_type, window, cx)
+            .expect("instantiate")
+    });
+
+    (runtime, context, object)
 }

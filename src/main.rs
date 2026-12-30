@@ -89,7 +89,7 @@ fn attach_console() {
 }
 
 fn link_check_path(args: &[String]) -> Option<&std::path::Path> {
-    let mut paths = args.iter().filter(|arg| !matches!(arg.as_str(), "--print-spec" | "--watch" | "--dev"));
+    let mut paths = args.iter().filter(|arg| !matches!(arg.as_str(), "--print-spec"));
     let path = paths.next()?;
     (!path.starts_with('-') && paths.next().is_none()).then(|| std::path::Path::new(path))
 }
@@ -135,7 +135,7 @@ fn main() {
                 }
             }
         }
-        apollo_shell::host::main_with_components(apollo_shell::FrozenComponentRegistry::default());
+        apollo_shell::host::main();
         return;
     }
     if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "shot")) {

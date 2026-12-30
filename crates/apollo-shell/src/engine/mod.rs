@@ -39,16 +39,15 @@
 //!     &mut Window, &mut App) -> Option<ItemSpecs>
 //!
 //! set_storage_path(PathBuf)
-//! set_development_mode(bool)
 //! ```
 //!
 //! # Host configuration goes through here, or above it
 //!
-//! The two module-level functions are part of the contract for a reason. They
-//! used to be called from the crate root straight into the QuickJS module, with
-//! a silent no-op for any other build — so a second engine could compile, run,
+//! The module-level function is part of the contract for a reason. It used to
+//! be called from the crate root straight into the QuickJS module, with a
+//! silent no-op for any other build — so a second engine could compile, run,
 //! and ignore host configuration without a word. There is no fallback now: an
-//! engine either provides them or does not build.
+//! engine either provides it or does not build.
 //!
 //! Capabilities went further and left this file entirely. A grant is a decision
 //! about the *application*, not about the interpreter, so it lives in
@@ -98,9 +97,8 @@
 //!   the capability model, the dock, or hot reload. A change to the engine has a
 //!   blast radius you can see from the directory listing.
 //! * **Host configuration cannot be quietly dropped.** Capabilities live above
-//!   the seam entirely, and `set_storage_path` and `set_development_mode` are
-//!   entries here with no fallback compiled in — an engine either provides them
-//!   or does not build. An earlier arrangement had silent no-ops, which meant a
+//!   the seam entirely, and `set_storage_path` is an entry here with no
+//!   fallback compiled in — an engine either provides it or does not build. An earlier arrangement had silent no-ops, which meant a
 //!   second engine could ignore the security configuration without a word.
 //! * **The render-frequency rule has one enforcement point.** `build_snapshot`
 //!   is the only entry into script `render`, and benchmark C fails if a repaint
@@ -128,7 +126,7 @@ pub(crate) mod quickjs;
 #[cfg(test)]
 pub(crate) use quickjs::ViewType;
 #[cfg(feature = "quickjs")]
-pub use quickjs::{LoadedApplication, ShellRuntime, ViewObject};
+pub use quickjs::{ShellRuntime, ViewObject};
 
 /// Points the script-visible store at its backing file.
 ///
@@ -141,8 +139,3 @@ pub fn set_storage_path(path: std::path::PathBuf) {
     quickjs::host::set_storage_path(path);
 }
 
-/// Relaxes the sandbox for a development session.
-#[cfg(feature = "quickjs")]
-pub fn set_development_mode(enabled: bool) {
-    quickjs::sandbox::set_development_mode(enabled);
-}

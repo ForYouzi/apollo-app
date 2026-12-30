@@ -10,11 +10,12 @@
 //! ```no_run
 //! use apollo_shell::{HostModule, HostValue};
 //!
-//! apollo_shell::export_module(
-//!     HostModule::new("workspace")
-//!         .function("project_name", |_| Ok(HostValue::from("gpui-component"))),
-//! )
-//! .expect("`workspace` is not one of the runtime's own module names");
+//! let policy = apollo_shell::policy::Policy::new()
+//!     .with_host_module(
+//!         HostModule::new("workspace")
+//!             .function("project_name", |_| Ok(HostValue::from("gpui-kit"))),
+//!     )
+//!     .expect("`workspace` is not one of the runtime's own module names");
 //! ```
 //!
 //! ```js
@@ -106,8 +107,6 @@
 use std::{
     cell::Cell, collections::BTreeMap, fmt, fmt::Write as _, future::Future, pin::Pin, rc::Rc,
 };
-
-use crate::component::ComponentFactory;
 
 /// A value crossing the host boundary, in either direction.
 ///
@@ -282,14 +281,6 @@ impl HostArguments {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.values.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
-    }
-
     pub fn get(&self, index: usize) -> Option<&HostValue> {
         self.values.get(index)
     }
@@ -331,6 +322,7 @@ impl HostArguments {
         Ok(number as i64)
     }
 
+    #[cfg(any(test, feature = "render-test-support"))]
     pub fn boolean(&self, index: usize) -> Result<bool, HostError> {
         let value = self.value(index)?;
         value
@@ -418,7 +410,6 @@ pub struct HostModule {
     /// Sorted alongside `functions`, and disjoint from it: one name is either
     /// synchronous or asynchronous, never both.
     async_functions: BTreeMap<String, HostAsyncFunction>,
-    components: BTreeMap<String, ComponentFactory>,
     cancellation_values: BTreeMap<String, HostValue>,
     /// The module's TypeScript face, if the host wrote one. See
     /// [`HostModule::declarations`].
@@ -430,53 +421,16 @@ impl HostModule {
     ///
     /// The name is the specifier: `HostModule::new("workspace")` is what makes
     /// `import { … } from "workspace"` resolve. A name the runtime already owns
-    /// is refused by [`Self::validate`], which [`crate::export_module`] calls —
+    /// is refused by [`Self::validate`], which [`crate::policy::Policy::with_host_module`] calls —
     /// see [`RESERVED_SPECIFIERS`].
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             functions: BTreeMap::new(),
             async_functions: BTreeMap::new(),
-            components: BTreeMap::new(),
             cancellation_values: BTreeMap::new(),
             declarations: None,
         }
-    }
-
-    /// Exports one Rust-built element constructor from this module.
-    pub fn component(
-        mut self,
-        name: impl Into<String>,
-        build: impl for<'a> Fn(
-            crate::ComponentArgs<'a>,
-            &mut gpui::Window,
-            &mut gpui::App,
-        ) -> gpui::AnyElement
-        + 'static,
-    ) -> Self {
-        let name = name.into();
-        self.functions.remove(&name);
-        self.async_functions.remove(&name);
-        self.cancellation_values.remove(&name);
-        self.components.insert(name, ComponentFactory::new(build));
-        self
-    }
-
-    pub(crate) fn component_names(&self) -> impl Iterator<Item = &str> {
-        self.components.keys().map(String::as_str)
-    }
-
-    pub(crate) fn resolve_component(&self, name: &str) -> Result<ComponentFactory, HostError> {
-        self.components.get(name).cloned().ok_or_else(|| {
-            HostError::new(format!(
-                "HostModule `{}` has no component `{name}`",
-                self.name
-            ))
-        })
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
     }
 
     /// Registers one function.
@@ -490,7 +444,6 @@ impl HostModule {
         body: impl Fn(&HostArguments) -> HostResult + 'static,
     ) -> Self {
         let name = name.into();
-        self.components.remove(&name);
         self.async_functions.remove(&name);
         self.cancellation_values.remove(&name);
         self.functions.insert(name, Rc::new(body));
@@ -557,7 +510,6 @@ impl HostModule {
         F: Future<Output = HostResult> + Send + 'static,
     {
         let name = name.into();
-        self.components.remove(&name);
         self.cancellation_values.remove(&name);
         // One name, one kind. Registering over the other table rather than
         // beside it keeps `function_names` a single list and stops a call
@@ -654,7 +606,7 @@ impl HostModule {
     }
 
     fn has_export(&self, name: &str) -> bool {
-        self.has(name) || self.components.contains_key(name)
+        self.has(name)
     }
 
     /// Whether this name answers with a promise.
@@ -669,8 +621,7 @@ impl HostModule {
     /// Refuses a name the runtime owns, and a TypeScript face that disagrees
     /// with what was registered.
     ///
-    /// Called by [`crate::export_module`] and [`crate::policy::Policy::with_host_module`],
-    /// which is where a host still has somewhere to put the sentence. Building
+    /// Called by [`crate::policy::Policy::with_host_module`], which is where a host still has somewhere to put the sentence. Building
     /// a module is infallible on purpose: a builder that returned a `Result`
     /// from every step could not be a chain.
     pub fn validate(&self) -> Result<(), HostError> {
@@ -715,7 +666,6 @@ impl HostModule {
         let missing: Vec<&str> = self
             .function_names()
             .into_iter()
-            .chain(self.component_names())
             .filter(|name| !declared.contains(name))
             .collect();
         let extra: Vec<&str> = declared
@@ -807,7 +757,7 @@ pub const RESERVED_SPECIFIERS: &[&str] = &[
 /// Every HostModule a host has granted.
 ///
 /// Crate-internal: a host builds [`HostModule`]s and hands them over one at a
-/// time, through [`crate::export_module`] or [`crate::Policy::with_host_module`].
+/// time, through [`crate::policy::Policy::with_host_module`].
 /// Registering several at once is rare enough that a second public type for it
 /// would cost more than it saved.
 ///
@@ -818,6 +768,7 @@ pub(crate) struct HostModules {
 }
 
 impl HostModules {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -858,7 +809,7 @@ impl HostModules {
             format!(
                 "HostModule `{name}` is not available: this Host registered none. \
                  HostModule access is granted by the embedding application, with \
-                 gpui_shell::export_module(...)."
+                 Policy::with_host_module(...)."
             )
         } else {
             format!(
@@ -903,6 +854,7 @@ thread_local! {
 /// the set of names is fixed at that point: an export forwards through
 /// [`dispatch`] on every call, so revoking a module takes effect on the next
 /// call rather than on the next restart.
+#[cfg(test)]
 pub(crate) fn add_module(module: HostModule) -> Result<(), HostError> {
     module.validate()?;
     crate::policy::update_default(move |policy| policy.with_module_unchecked(module));
@@ -920,6 +872,7 @@ pub(crate) fn add_module(module: HostModule) -> Result<(), HostError> {
 ///
 /// So clearing is the installer's job, in the same place it would drop anything
 /// else it owns.
+#[cfg(test)]
 pub(crate) fn clear_modules() {
     crate::policy::update_default(|policy| policy.without_host_modules());
 }
@@ -1015,7 +968,7 @@ mod tests {
             HostModule::new("workspace")
                 .function("project_name", |_| Ok(HostValue::from("gpui-component")))
                 .function("open_count", |arguments| {
-                    Ok(HostValue::from(arguments.len()))
+                    Ok(HostValue::from(arguments.values.len()))
                 })
                 .function("echo", |arguments| Ok(arguments.value(0)?.clone()))
                 .function("close", |arguments| {
@@ -1076,7 +1029,7 @@ mod tests {
             error.message()
         );
         assert!(
-            error.message().contains("export_module"),
+            error.message().contains("with_host_module"),
             "the refusal must name the entry point that fixes it: {}",
             error.message()
         );
