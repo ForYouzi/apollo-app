@@ -69,7 +69,7 @@ const NAMED = [
 // Commands that act on something you point at (ids, terminals): not for a list.
 const HIDDEN = new Set([
   "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep",
-  "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
+  "terminal.park", "terminal.start_again", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
   "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
   "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
   // One entry for each machine instead (`hereEntries`).
@@ -210,6 +210,7 @@ function hereEntries() {
   }
   const grouped = shared("agents.sort") === "grouped";
   add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
+  if (own?.waiting) add("Terminal", "Start in another folder…", "terminal.start_again", { terminal }, "again missing gone conversation");
   if (own) {
     const program = own.labels?.["apollo.right-click"] === "program";
     add("Pane", program ? "Use Apollo right-click menu" : "Send right-clicks to pane", "terminal.right_click", { terminal, to: program ? "menu" : "program" }, "mouse");

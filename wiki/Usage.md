@@ -15,6 +15,8 @@ After a reboot or core crash, kept panes return in their last folders. Programs 
 
 Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo does it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. A conversation that is open in two terminals comes back in the one where you opened it last; the other gets a shell. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
 
+If the folder of an agent is gone when it should come back, its pane waits and keeps the conversation. A notification says which folder is missing. The agent starts by itself when the folder is there again. To start it in another folder, click the notification, or choose **Start in another folder…** in the command palette. An agent may find a conversation only in the folder it belongs to.
+
 On Windows, neither comes back while apollo-core runs as administrator, and Claude Code does not with `CLAUDE_CONFIG_DIR` set. In WSL, Claude Code does not come back.
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.

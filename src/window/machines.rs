@@ -202,6 +202,10 @@ impl AppWindow {
         json!({ "ok": true })
     }
 
+    pub(super) fn start_waiting(&mut self, terminal: String, params: Value, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) {
+        self.machine_job("terminal.start_again", terminal, reply, move |core| call(core, "terminal.recover", params), |_, _, _, _| None, window, cx);
+    }
+
     /// Does `work` off the UI thread, then `then` in the window. What went wrong is the answer to a
     /// script, and a notice for the person, unless `then` takes care of it.
     #[allow(clippy::too_many_arguments)]
@@ -225,12 +229,12 @@ impl AppWindow {
                     }
                     Err(failure) => {
                         // What a new one is reached with was typed.
-                        let on = match name.as_str() { "machine.add" => "a new machine".into(), "agent.interrupt" => logs::terminal(&machine), _ => logs::machine(&machine) };
+                        let on = match name.as_str() { "machine.add" => "a new machine".into(), "agent.interrupt" | "terminal.start_again" => logs::terminal(&machine), _ => logs::machine(&machine) };
                         logs::error!("{name} failed for {on}: {}", if failure.kind.is_empty() { "no reason given" } else { logs::word(&failure.kind) });
                         if reply.is_none() && !this.draining {
                             let what = match name.as_str() {
                                 "machine.connect" => "connect to", "machine.disconnect" => "disconnect", "machine.rename" => "rename",
-                                "machine.update" => "update apollo-core on", "machine.remove" => "remove", "agent.interrupt" => "interrupt", _ => "add",
+                                "machine.update" => "update apollo-core on", "machine.remove" => "remove", "agent.interrupt" => "interrupt", "terminal.start_again" => "start", _ => "add",
                             };
                             this.error_notice(&format!("Couldn't {what} {}", label(&machine)), &failure.message, window, cx);
                         }

@@ -161,6 +161,10 @@ the highlighted line shows where it will land.
   and takes back what this window told core. Apollo doesn't do this for the terminals of
   Apollo TUI (a label that starts with `tui.`) and what they started.
   An exited or killed terminal is closed, not restarted.
+  When the folder of an agent that would come back is gone, its pane waits with its
+  conversation, and a notification says so once. Core starts it when the folder is back;
+  `terminal.start_again {terminal?, folder?}` starts it in another folder now. Its record in
+  `terminals()` has `waiting: true` and `missing_folder` meanwhile.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
 - Every terminal is a core terminal. Apollo labels the ones in a pane with
   `apollo.pane=<id>`; never set that yourself. **A terminal you start with
@@ -925,6 +929,8 @@ The main ones:
   `terminal.send_key {keys, terminal?}` (one key in keys.json syntax, defaulting to
   the focused terminal; requires an attached view and uses the terminal's current
   keyboard mode and typing connection),
+  `terminal.start_again {terminal?, folder?}` (a terminal that waits for its folder starts
+  in this one, with its conversation; a person without `folder` is asked for it),
   `terminal.right_click {to: "program" | "menu", terminal?}` (where right-clicks go
   when the program takes the mouse; kept as its label `apollo.right-click=program`;
   Shift+right-click is always Apollo's menu),
