@@ -208,3 +208,22 @@ test("why a worktree can't be removed shows on Enter", async () => {
   expect(d.text()).toContain("This worktree is locked: Réservé");
   expect(d.closed).toEqual([]);
 });
+
+test("a space that was named with the folder is the one that closes, or nothing is removed", async () => {
+  // The worktree is shown by another space now, or by none.
+  const other = { path: "/srv/trees/b", branch: "b", main: false, committed: 5 }, loses = { uncommitted: false, commits: false, submodules: [] };
+  const spaces = [{ id: "s", name: "Shop", machine: null }, { id: "b", name: "Bees", machine: null }];
+  const says = "Nothing was removed: b is in this worktree now. Ask again for that one.";
+  for (const [space, now] of [["s", "b"], ["gone", "b"], ["s", null]] as const) for (const named of [{ path: other.path }, { branch: "b" }]) {
+    const d = dialog({ space, folder: "/srv/trees/b", action: "remove", ...named }, {
+      "worktree.remove": (args: any) => args.check ? { path: other.path, branch: "b", loses } : now && args.space !== now ? { error: says } : { path: other.path },
+      "worktree.list": repo({ folder: other.path, linked: true, worktrees: [{ ...other, space: now }] }),
+    }, spaces);
+    await d.ready();
+    expect(d.text()).toContain(space === "s" ? "Remove worktree Shop?" : "Remove worktree ?");
+    await d.enter();
+    expect(d.asked[2]).toEqual(["worktree.remove", { folder: other.path, path: other.path, space, machine: "", confirmed: true, force: loses }]);
+    if (now) expect(d.text()).toContain(says);
+    expect(d.closed).toEqual(now ? [] : ["dialog"]);
+  }
+});

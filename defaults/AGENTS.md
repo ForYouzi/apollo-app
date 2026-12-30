@@ -1032,7 +1032,7 @@ The main ones:
   Selection endpoints are inclusive: start is the anchor, end is the moving end, even when reversed.
   Selection is null when absent or when no terminal view is attached.
   `agent.rename {terminal?, name, kind?}` names an agent, sub-agents too ("": its own title again).
-  A name is one line of at most 1024 bytes, and no pane id such as `w1:p2`. It means one agent on its
+  A name is one line of at most 1024 bytes, no pane id such as `w1:p2` and no address such as `t7`. It means one agent on its
   machine: a name another one has fails with `Agent name already in use`. When two get the same name
   anyway, the older terminal keeps it and the next one gets `name 2`. apollo-core keeps the names in
   the document `apollo.names`, so they are there after a restart, in every window and in Apollo TUI.
@@ -1042,7 +1042,7 @@ The main ones:
   on `agents()`, `panes()`, `terminals()` and a space's tabs. It never changes a pane's or tab's
   name, nor the address or `apc run --name` agents talk to it by.
   Every command with `terminal` takes the name of an agent too: `terminal.peek {terminal: "Fix login"}`.
-  An address wins over a name. `box/Fix login` is only the one on `box`. A name without a machine that
+  What looks like an address (`t7`, `box/t7`) is only ever one. `box/Fix login` is only the one on `box`. A name without a machine that
   agents on two machines have fails, and the error lists their addresses.
   `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
   `agent.sort {by: "space" | "priority"}` orders the agent lists.

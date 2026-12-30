@@ -401,6 +401,41 @@ test("the choice in the palette is an action, not a row: once that is gone, noth
   app = {};
 });
 
+test("what the palette reads late never chooses for the person", async () => {
+  const helper = (address: string) => ({ address, parent: "t1", state: "live", name: address });
+  let typed = "";
+  const work: Promise<void>[] = [];
+  const cx: any = { timer: { after() {} }, focus_handle: () => ({}), notify() {}, stop_propagation() {}, spawn: (task: any) => work.push(task(cx)) };
+  // It opens, `then` happens, and only then what it reads is there: an entry of a mod, the last one that ran.
+  const opens = async (recent: string[], then: (view: any) => void) => {
+    app = { terminals: [{ address: "t1", state: "live" }, helper("t2"), helper("t3")], focused: { pane: "p1", terminal: "t1" }, panes: [{ pane: "p1", terminal: "t1" }] };
+    disk = { [`${home}/mods/late/mod.json`]: JSON.stringify({ palette: [{ title: "End helper late", command: "late.toggle" }] }) };
+    const view = new Palette();
+    view.init({}, cx);
+    view.input.value = () => typed;
+    view.recent = recent;
+    view.render();
+    then(view);
+    await Promise.all(work.splice(0));
+    view.render();
+    ran.length = 0;
+    handlers.submit();
+    disk = {}; app = {};
+    return [...ran];
+  };
+  const type = (text: string) => { typed = text; (handlers.change as any)({}, cx); };
+  const kill = (terminal: string) => `terminal.kill:${JSON.stringify({ terminal })}`, end = (terminal: string) => [["terminal.kill", { terminal }]];
+  // Typed: it is on the first of them. That one ends itself.
+  expect(await opens([], (view) => { type("end helper"); view.render(); app.terminals.splice(1, 1); view.render(); })).toEqual([]);
+  // Still there, and a better one comes.
+  expect(await opens(["late.toggle:{}"], (view) => { type("end helper"); view.render(); })).toEqual(end("t2"));
+  // Moved away and back to the first row.
+  expect(await opens([kill("t2"), kill("t3")], (view) => { for (const key of ["down", "up"]) view.render().calls.on_key_down[0]({ key }, cx); view.render(); })).toEqual(end("t2"));
+  // Untouched, it is on the first row, whatever that is by then. One that is gone has no stand-in there either.
+  expect(await opens(["late.toggle:{}", kill("t2")], () => {})).toEqual([["late.toggle", {}]]);
+  expect(await opens([kill("t2"), kill("t3")], (view) => { app.terminals.splice(1, 1); view.render(); })).toEqual([]);
+});
+
 test("the palette is about what was in front when it opened", () => {
   const child = { address: "t3", pane: "", tab: "", starter: "t1", pinned: false, focused: true }, starter = { address: "t1", pane: "p", tab: "t", pinned: false, focused: false };
   const base = { panes: [{ pane: "p", tab: "t", terminal: "t1" }], terminals: [{ address: "t1", state: "live" }, { address: "t3", parent: "t1", state: "live" }], spaces: [{ id: "s", active: true, tabs: [{ id: "t", active: true }] }] };

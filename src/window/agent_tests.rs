@@ -257,13 +257,22 @@ fn peek_field(cx: &mut gpui::TestAppContext) {
 
     open(cx);
     assert_eq!(keys(cx), (true, false), "it opens with the cursor in the field");
+    // Core doesn't say yet which process is in front: what is written waits in the field.
+    cx.simulate_input("too early");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((sent.try_iter().count(), text(cx).as_str()), (0, "too early"));
+    view.update_in(cx, |this, window, cx| {
+        this.live.get_mut("t3").unwrap()["foreground"]["pid"] = json!(10);
+        this.set_peek_text("t3", "", window, cx);
+    });
     cx.simulate_input("one");
     for key in ["shift-enter", "alt-enter", "ctrl-j"] { cx.simulate_keystrokes(key); }
     cx.simulate_input("two");
     assert_eq!(text(cx), "one\n\n\ntwo");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo","if_front":null})], ""));
+    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo","if_front":10})], ""));
     // Nothing to send.
     cx.simulate_keystrokes("space enter");
     cx.run_until_parked();
@@ -856,6 +865,65 @@ fn menu_keeps_pane(cx: &mut gpui::TestAppContext) {
     assert_eq!(chosen(cx, "pane.close", &|cx| go(cx, "p"), &|cx| ends(cx, "t1")), (vec![], on("p2")));
     // What is there still closes.
     assert_eq!(chosen(cx, "pane.close", &|cx| go(cx, "p2"), &|_| {}), (vec!["t2".into()], on("p9")));
+}
+
+#[test]
+fn of_two_views_over_the_tab_the_one_that_opened_last_is_in_front() {
+    in_own_process("last_view_in_front");
+}
+
+#[gpui::test]
+fn last_view_in_front(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    use gpui::{Modifiers, point, px};
+    if !running_alone("last_view_in_front") { return; }
+    let menu = r#"import { View, div } from "gpui-kit"; import { closeOverlay, props, run } from "apollo";
+        export default class extends View { render() { return div().id("all").size(400).on_click(() => { closeOverlay(props().overlay); run("pane.close", {}); }); } }"#;
+    let (view, cx, requests) = with_a_child(cx, "menu", menu, json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let settle = |cx: &mut gpui::VisualTestContext| { cx.run_until_parked(); cx.executor().advance_clock(std::time::Duration::from_secs(2)); cx.run_until_parked(); };
+    let child = |cx: &mut gpui::VisualTestContext| { view.update_in(cx, |this, window, cx| this.run("agent.focus", json!({"terminal":"t3"}), window, cx)); settle(cx); };
+    let popup = |cx: &mut gpui::VisualTestContext| { view.update_in(cx, |this, window, cx| {
+        this.live.insert("t7".into(), json!({"address":"t7","state":"live","labels":{"apollo.popup":"1"}}));
+        this.popup = super::shell_run::Popup::Shows("t7".into());
+        this.open_overlay(super::shell_run::POPUP.into(), super::peek_spec("t7"), window, cx);
+    }); settle(cx); };
+    let palette = |cx: &mut gpui::VisualTestContext| { view.update_in(cx, |this, window, cx| this.open_overlay("palette".into(), json!({"mod":"menu","kind":"popup","at":{"x":10,"y":10},"width":400,"height":400}), window, cx)); settle(cx); };
+    let choose = |cx: &mut gpui::VisualTestContext| { cx.simulate_click(point(px(100.), px(100.)), Modifiers::default()); settle(cx); };
+    // What is left over the tab, and what ended.
+    let left = |cx: &mut gpui::VisualTestContext| (
+        view.update_in(cx, |this, _, _| this.overlays.iter().map(|o| if o.id == super::PEEK { "child" } else { "popup" }).collect::<Vec<_>>()),
+        requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, params)| params["terminal"].as_str().unwrap().to_owned()).collect::<Vec<_>>(),
+    );
+    let agent = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| this.agent_arg(&json!({}), window, cx));
+    // From the palette, and by a script.
+    for from_palette in [true, false] {
+        let close = |cx: &mut gpui::VisualTestContext| if from_palette { palette(cx); choose(cx); } else { view.update_in(cx, |this, window, cx| { this.run_as("pane.close", json!({}), false, window, cx); }); settle(cx); };
+        popup(cx);
+        child(cx);
+        assert_eq!(agent(cx).as_deref(), Some("t3"));
+        close(cx);
+        assert_eq!(left(cx), (vec!["popup"], vec![]));
+        close(cx);
+        assert_eq!(left(cx), (vec![], vec!["t7".into()]));
+        child(cx);
+        popup(cx);
+        assert_eq!(agent(cx).as_deref(), Some("t7"));
+        close(cx);
+        assert_eq!(left(cx), (vec!["child"], vec!["t7".into()]));
+        close(cx);
+        assert_eq!(left(cx), (vec![], vec![]));
+    }
+    // The child ends while the palette is open: its choice was not for the popup below.
+    popup(cx);
+    child(cx);
+    palette(cx);
+    view.update_in(cx, |this, window, cx| {
+        let slot = this.terms.iter().find(|(_, t)| t.address == "t3").unwrap().0.clone();
+        this.terminal_ended(&slot, window, cx);
+    });
+    settle(cx);
+    choose(cx);
+    assert_eq!(left(cx), (vec!["popup"], vec![]));
 }
 
 #[test]

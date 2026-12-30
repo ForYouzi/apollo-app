@@ -88,7 +88,8 @@ function matches(words, visible, groups) {
   return { hint: [...hints].join(" · "), agent };
 }
 
-const keyOf = (r) => r.id ?? `${r.kind} ${r.machine ?? r.w?.id ?? ""}`;
+// What a row is and where it goes: the tab's own row goes on to the agent it is called after.
+const keyOf = (r) => `${r.kind} ${r.id ?? r.machine ?? r.w?.id ?? ""} ${r.agent ?? ""}`;
 
 export default class Picker extends View {
   init(_props, cx) {
@@ -199,7 +200,7 @@ export default class Picker extends View {
         let team = 0;
         for (const a of mine) team += descendants(a.address, false).length;
         if (this.move) found.length = Math.min(found.length, 1); // It is about the tab, not about who is in it.
-        found.forEach(({ hint, agent, is, own }, i) => ctxs.push({ id: i ? `${ctx.id}-${agent}` : ctx.id, w, ctx, name, who, hint, agent, is, own, team }));
+        found.forEach(({ hint, agent, is, own }) => ctxs.push({ id: agent && !own ? `${ctx.id}-${agent}` : ctx.id, w, ctx, name, who, hint, agent, is, own, team }));
       }
       return { w, ctxs };
     });

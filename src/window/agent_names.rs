@@ -38,6 +38,12 @@ fn labeled(record: &Record) -> Option<&str> {
     same_agent(label(record, KIND_LABEL)?, &kind(record)?).then_some(name)
 }
 
+/// Whether a text looks like the address of a terminal (`t7`, `t2b`, `box/t7`), as core writes them.
+fn is_address(said: &str) -> bool {
+    let id = said.split_once('/').map_or(said, |(_, id)| id);
+    id.strip_prefix('t').is_some_and(|n| n.starts_with(|c| matches!(c, '1'..='9')) && n.bytes().all(|b| b"0123456789bcdfghjkmnpqrstvwxyz".contains(&b)))
+}
+
 /// The machine of an address, empty for this one, and the terminal as its core calls it.
 fn apart(address: &str) -> (&str, &str) { address.split_once('/').unwrap_or(("", address)) }
 
@@ -65,7 +71,7 @@ pub(super) struct LeftView { at: Instant, pane: Option<String>, front: Option<Sh
 impl AppWindow {
     /// The agent a command is about: the one it names, else the one shown.
     pub(super) fn agent_arg(&self, args: &Value, window: &Window, cx: &App) -> Option<String> {
-        Self::owned(args, "terminal").or_else(|| self.shown_child()).or_else(|| self.focused_terminal(window, cx).map(|t| t.address.clone()))
+        Self::owned(args, "terminal").or_else(|| self.over_tab()?.1).or_else(|| self.shown_child()).or_else(|| self.focused_terminal(window, cx).map(|t| t.address.clone()))
             .or_else(|| self.model.address_of(&self.model.focused_pane()?))
     }
 
@@ -265,8 +271,9 @@ impl AppWindow {
 
     /// The terminal that a command names: by its address, else by the name of its agent. With a machine
     /// before the slash it is one there and no other; what two agents fit is refused, as it may end one.
+    /// The address of a terminal that is gone is nobody's name.
     pub(super) fn terminal_called(&self, said: &str) -> Result<Option<String>, String> {
-        if self.live.contains_key(said) { return Ok(None); }
+        if self.live.contains_key(said) || is_address(said) { return Ok(None); }
         let (machine, name) = said.split_once('/').filter(|(machine, _)| self.documents.contains_key(*machine)).map_or((None, said), |(machine, name)| (Some(machine), name));
         let mut found: Vec<_> = self.live.iter().filter(|(address, record)| {
             record["agent_name"] == name && machine.is_none_or(|machine| machine == apart(address).0)
@@ -285,6 +292,8 @@ impl AppWindow {
         let Some(address) = self.agent_arg(args, window, cx).filter(|t| self.live.contains_key(t)) else { return error("no agent to rename") };
         let Some(name) = Self::arg(args, "name").map(|name| name.trim().to_owned()) else { return error("agent.rename needs name (empty: its own title)") };
         if !name.is_empty() && let Err(why) = valid_name(&name) { return error(why); }
+        // No command would find the agent by it.
+        if is_address(&name) { return error(names::TAKEN); }
         let (machine, terminal) = apart(&address);
         let (machine, terminal) = (machine.to_owned(), terminal.to_owned());
         let slot = self.names.get(&machine).filter(|slot| slot.known);
@@ -391,11 +400,18 @@ impl AppWindow {
         shown.filter(|a| self.model.pane_of(a).is_none() && self.model.status(a).is_some())
     }
 
+    /// The view of a terminal over the tab that is in front, by the id of its overlay, and that
+    /// terminal. Of two it is the one that opened last.
+    pub(super) fn over_tab(&self) -> Option<(&str, Option<String>)> {
+        let over = self.shown_overlays().rev().find(|o| o.id == PEEK || o.id == shell_run::POPUP)?;
+        Some((&over.id, over.layout.as_ref().and_then(|l| l.terminals().first()?.terminal().map(str::to_owned))))
+    }
+
     /// What this pane shows; without one, what is in front: over the tab, in an agent block or a block
     /// of the layout, or in the focused pane.
     pub(super) fn shown_view(&self, pane: Option<&str>) -> Option<ShownView> {
         if pane.is_none() {
-            let over = self.shown_overlays().find(|o| o.id == PEEK || o.id == shell_run::POPUP).and_then(|o| o.layout.as_ref()?.terminals().first()?.terminal().map(str::to_owned));
+            let over = self.over_tab().and_then(|(_, terminal)| terminal);
             if over.is_some() { return Some(ShownView { terminal: over, pane: None }); }
             if self.shows_agent() && let Some(agent) = self.shown_agent() { return Some(ShownView { pane: self.model.pane_of(&agent), terminal: Some(agent) }); }
             if let Some(block) = terminal_block(self.shown_chrome(), self.focused_pane.as_deref()) { return Some(ShownView { terminal: block.terminal().map(str::to_owned), pane: Some(block.id.clone()) }); }
