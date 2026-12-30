@@ -49,7 +49,9 @@ fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
     let mine = "{\n  \"theme\" : \"dark\",\n  \"hooks\": {\"Stop\": [ {\"hooks\": []} ]}\n}\n";
     std::fs::write(&settings, mine).unwrap();
     for (agent, on) in [("claude", None), ("codex", Some("box"))] { integration::does(&core, &["install", agent], on).unwrap(); }
-    assert!(std::fs::read_to_string(&settings).unwrap().contains(HOOK));
+    // On Windows its line in the settings is encoded.
+    let state = integration::does(&core, &["status"], None).unwrap();
+    assert!(state.iter().any(|line| line.starts_with("claude: current (v")), "{state:?}");
     assert!(there.join(".codex").join(HOOK).exists() && !home.join(".codex").exists());
 
     look.run("space.new", json!({ "name": "storefront", "folder": home, "argv": ["claude", "--model", "opus", "the first message"] }));
