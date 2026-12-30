@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const MOST: usize = 64 << 10;
-const LONGEST: Duration = Duration::from_secs(10);
+pub const LONGEST: Duration = Duration::from_secs(10);
 /// Somebody who goes on typing without a pause like this is still in the same line.
 const PAUSE: Duration = Duration::from_secs(1);
 

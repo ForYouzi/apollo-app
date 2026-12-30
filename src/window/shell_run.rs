@@ -140,6 +140,8 @@ impl AppWindow {
         let labels = json!({ "apollo.by": "app", "apollo.op": self.model.fresh_id("op"), (crate::mirror_sync::POPUP): json!(self.writer()).to_string() });
         let (tx, rx) = async_channel::bounded(1);
         self.popup = Popup::Starting(rx.clone());
+        let for_person = reply.is_none();
+        if for_person { self.start_begins(); }
         let (called, machine) = (machine.clone().unwrap_or_default(), machine.map(|machine| self.sure(&machine)));
         // A thread of its own: a window that closes waits for it.
         std::thread::spawn(move || {
@@ -159,7 +161,7 @@ impl AppWindow {
         cx.spawn_in(window, async move |this, cx| {
             // None: the window closed meanwhile, and ended it.
             let Ok(result) = rx.recv().await else { return };
-            let answer = this.update_in(cx, |this, window, cx| match result {
+            let answer = this.update_in(cx, |this, window, cx| { let answer = match result {
                 Ok((address, cwd)) => {
                     let shown = this.named_address(&address);
                     this.popup = Popup::Shows(address);
@@ -180,7 +182,9 @@ impl AppWindow {
                     if reply.is_none() && !this.draining { this.command_error("shell.run", &e, window, cx); }
                     json!({ "error": e })
                 }
-            });
+            };
+            if for_person { this.start_ended(answer.get("error").is_none(), window, cx); }
+            answer });
             if let (Some(reply), Ok(answer)) = (reply, answer) { let _ = reply.send(answer); }
         }).detach();
     }

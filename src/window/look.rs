@@ -12,6 +12,8 @@ mod commands;
 #[cfg(unix)]
 mod day;
 #[cfg(unix)]
+mod early_keys;
+#[cfg(unix)]
 mod joint;
 mod on_core;
 #[cfg(unix)]

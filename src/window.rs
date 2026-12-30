@@ -8,6 +8,7 @@ use crate::apc::Core;
 mod agent_names;
 mod background;
 mod corners;
+mod early_keys;
 #[cfg(test)]
 mod look;
 mod floats;
@@ -691,6 +692,7 @@ pub struct AppWindow {
     /// By pane: the space it goes to, and its number there.
     launch_view: LaunchView,
     navigation_revision: u64,
+    early: early_keys::EarlyKeys,
     checking_closed: bool,
     checking_adoptions: HashSet<String>,
     documents_watching: bool,
@@ -845,6 +847,7 @@ impl AppWindow {
             agents_told_at: None,
             launch_view: LaunchView::default(),
             navigation_revision: 0,
+            early: Default::default(),
             checking_closed: false,
             checking_adoptions: HashSet::new(),
             documents_watching: false,
@@ -894,7 +897,13 @@ impl AppWindow {
         let this_window = cx.weak_entity();
         w._keys_seen = Some(cx.intercept_keystrokes({
             let this_window = this_window.clone();
-            move |_, _, cx| { let _ = this_window.update(cx, |this, _| this.bar_view = None); }
+            move |event, window, cx| {
+                let waits = this_window.update(cx, |this, cx| {
+                    this.bar_view = None;
+                    this.key_waits(event, window, cx)
+                });
+                if waits.unwrap_or(false) { cx.stop_propagation(); }
+            }
         }));
         cx.set_global(AppMenuOpened(Rc::new(move |cx| { let _ = this_window.update(cx, |this, _| this.menu_bar_opened()); })));
         w._place = Some(cx.observe_window_bounds(window, |this, window, cx| {
@@ -2724,6 +2733,8 @@ impl AppWindow {
             slot.available = slot.connected;
             slot.blocked = false;
             if slot.connected { slot.error = None; slot.notified_error = None; }
+            if machine.is_empty() { self.type_early(window, cx); }
+            let Some(slot) = self.documents.get_mut(&machine) else { continue };
             let Some((layout, version)) = show else { continue };
             let follows = slot.shared.found(&layout, version);
             if follows.is_none() { slot.shared.read(layout, version); }
@@ -3487,6 +3498,9 @@ impl AppWindow {
             self.navigation_revision += 1;
         }
         let revision = self.navigation_revision;
+        // A script's start leaves the keys of the person alone.
+        let for_person = launch.focus && reply.is_none();
+        if for_person { self.start_begins(); }
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
         // The place of the pane is written before a program starts: whatever happens to this window
@@ -3518,10 +3532,12 @@ impl AppWindow {
                 });
                 // One that may run all the same keeps its place: a repair gives it that, or finds nothing.
                 if result.as_ref().is_err_and(|e| !e.may_run) { this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() }); }
+                let mut focused = false;
                 let result = result.map_err(|e| e.why).and_then(|(address, cwd)| {
                     let size = launch.size;
                     this.track_launch_view();
-                    match this.commit_launch(launch, op, &address, cwd, revision == this.navigation_revision) {
+                    focused = revision == this.navigation_revision;
+                    match this.commit_launch(launch, op, &address, cwd, focused) {
                         Ok(value) => {
                             logs::debug!("{name} started {address}");
                             // Others see it as soon as they can: before this window attaches to it.
@@ -3538,6 +3554,7 @@ impl AppWindow {
                     }
                 });
                 this.flush_documents(false, window, cx);
+                if for_person { this.start_ended(focused && result.is_ok(), window, cx); }
                 if let Err(error) = &result {
                     if reply.is_none() && !this.draining {
                         this.command_error(&name, error, window, cx);

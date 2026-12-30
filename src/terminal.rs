@@ -108,6 +108,8 @@ impl LinkCache {
     }
 }
 
+type Early = Box<dyn FnOnce(&mut TerminalView, &mut Context<TerminalView>)>;
+
 pub enum TerminalEvent {
     Peek(String),
     Link(links::Click),
@@ -211,6 +213,9 @@ pub struct TerminalView {
     /// The core connection dropped; waiting to reattach.
     pub lost: bool,
     typing: RefCell<Typing>,
+    /// What the person typed and pasted before the first picture: only from then on it is known how
+    /// the program takes it. None once that came.
+    early: Option<Vec<(Instant, Early)>>,
     /// By this core counts what is typed here, also when the view comes back.
     input_id: String,
     /// Asks which program is there, after the line to its machine is back.
@@ -476,7 +481,9 @@ fn track_mouse_button(buttons: &mut Vec<MouseButton>, action: GhosttyMouseAction
 impl TerminalView {
     #[cfg(test)]
     fn attach(core: Arc<Core>, address: String, size_hint: (u16, u16), cx: &mut Context<Self>) -> Self {
-        Self::attach_with_mode(core, address, size_hint, true, cx)
+        let mut view = Self::attach_with_mode(core, address, size_hint, true, cx);
+        view.early = None;
+        view
     }
 
     /// Waits for pane layout before replay, bounded so an unpainted view still attaches.
@@ -489,6 +496,7 @@ impl TerminalView {
             exit_code: None,
             lost: false,
             typing: RefCell::default(),
+            early: Some(Vec::new()),
             input_id: format!("{:016x}", std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), ())),
             program_check: None,
             selecting: false,
@@ -705,6 +713,7 @@ impl TerminalView {
                 }
                 drop(g);
                 self.send_kept(&attached.terminal, attached.received);
+                if !attached.snapshots { self.do_early(cx); }
                 if let Some(t) = attached.terminal.get("title").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
                     self.set_title(t, cx);
                 }
@@ -914,6 +923,7 @@ impl TerminalView {
         let mut open = true;
         let mut size_changed = false;
         let mut reattached = None;
+        let mut painted = false;
         let title = {
             let mut g = self.grid.borrow_mut();
             for item in batch {
@@ -939,6 +949,7 @@ impl TerminalView {
                             return false;
                         }
                         g.before = None;
+                        painted = true;
                     }
                     Stream::Data(bytes) => {
                         g.before = None;
@@ -1003,6 +1014,7 @@ impl TerminalView {
             }
             g.vt.take_title()
         };
+        if painted { self.do_early(cx); }
         if let Some((number, received)) = reattached { self.line_is_back(number, received, cx); }
         if let Some(title) = title {
             let title = if title.is_empty() { self.address.clone() } else { title };
@@ -1135,9 +1147,33 @@ impl TerminalView {
         }
     }
 
+    /// Whether what the person does waits for the first picture.
+    fn waits(&self) -> bool { self.early.is_some() && self.ended.is_none() }
+
+    fn later(&mut self, act: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        self.early.get_or_insert_default().push((Instant::now(), Box::new(act)));
+    }
+
+    /// The first picture is there.
+    fn do_early(&mut self, cx: &mut Context<Self>) {
+        let early = self.early.take().unwrap_or_default();
+        if early.first().is_some_and(|(at, _)| at.elapsed() > crate::typing::LONGEST) {
+            return crate::logs::error!("what was typed into {} before it was there is dropped: that took too long", crate::logs::terminal(&self.address));
+        }
+        for (_, act) in early { act(self, cx); }
+    }
+
     /// Whether what is typed goes to the program, now or when it is back.
     fn takes_typing(&self) -> bool {
         self.is_attached() || self.typing.borrow().keeps(Instant::now())
+    }
+
+    fn type_text(&mut self, text: &str) {
+        if self.waits() {
+            let text = text.to_owned();
+            return self.later(move |this, _| this.send(text.as_bytes()));
+        }
+        self.send(text.as_bytes());
     }
 
     fn send_pointer_input(&self, g: &Grid, bytes: &[u8], interactive: bool) {
@@ -1279,7 +1315,11 @@ impl TerminalView {
     /// Text as a paste; copied files (Finder, a clipboard manager's image) as
     /// if dropped; an image alone (a screenshot) as Ctrl+V pastes it.
     pub fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(item) = cx.read_from_clipboard() else { return };
+        if let Some(item) = cx.read_from_clipboard() { self.paste_item(item, cx); }
+    }
+
+    fn paste_item(&mut self, item: ClipboardItem, cx: &mut Context<Self>) {
+        if self.waits() { return self.later(|this, cx| this.paste_item(item, cx)); }
         if let Some(paths) = copied_files(&item) {
             self.dropped(paths, cx);
         } else if let Some(text) = item.text() {
@@ -1540,6 +1580,11 @@ impl TerminalView {
             // The input entity owns text editing and Enter navigation; never
             // leak its keystrokes into the shell running in this terminal.
             return;
+        }
+        if self.waits() && !ev.keystroke.modifiers.platform {
+            let ev = ev.clone();
+            self.later(move |this, cx| drop(this.send_key_event(&ev, false, cx)));
+            return cx.stop_propagation();
         }
         if self.send_key_event(ev, false, cx) {
             cx.stop_propagation();
@@ -3752,7 +3797,7 @@ impl EntityInputHandler for TerminalView {
         // be a way around that (see `key_down`); with the terminal focused,
         // input methods type into the program as usual.
         if !self.find_field_focused(window, cx) {
-            self.send(text.as_bytes());
+            self.type_text(text);
         }
         cx.notify();
     }
@@ -3898,7 +3943,7 @@ impl Render for TerminalView {
                 // `send:<text>` bindings from keys.json type into this terminal.
                 match a.id().strip_prefix("send:") {
                     Some(_) if this.find_field_focused(window, cx) => cx.stop_propagation(),
-                    Some(text) => this.send(text.as_bytes()),
+                    Some(text) => this.type_text(text),
                     None => cx.propagate(),
                 }
             }))
