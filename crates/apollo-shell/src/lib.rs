@@ -111,6 +111,7 @@ pub use host_modules::{
 pub use root::ShellRoot;
 pub use scope::{with_current, with_current_app};
 pub use snapshot::RenderSnapshot;
+pub use typings::EDITOR_CONFIG;
 #[cfg(any(test, feature = "render-test-support"))]
 pub use view::ScriptView;
 pub use watch::Watcher;

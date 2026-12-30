@@ -136,7 +136,7 @@ fn sync_defaults(mods: &Path, installed_path: &Path, shipped_mods: &[(&str, &[u8
     for name in dropped {
         let target = mods.join(&name);
         if installed.get(&name).is_some_and(|was| std::fs::symlink_metadata(&target).is_ok_and(|m| m.is_dir()) && as_shipped(&target, was))
-            && !has_hidden(&target) && !own_layout_names(&mods.with_file_name("layouts"), &installed, &name)
+            && !has_hidden(&target) && !own_config(&target) && !own_layout_names(&mods.with_file_name("layouts"), &installed, &name)
         {
             std::fs::remove_dir_all(&target)?;
         }
@@ -155,6 +155,12 @@ fn sync_defaults(mods: &Path, installed_path: &Path, shipped_mods: &[(&str, &[u8
                 let clone = available_name(mods, &format!("{name}-edited"), "", |_| false);
                 std::fs::rename(&target, mods.join(&clone))?;
                 edited_note(&clone);
+            } else if own_config(&target) && !target.is_symlink() {
+                for entry in std::fs::read_dir(&target)? {
+                    let entry = entry?;
+                    if entry.file_name() == CONFIG { continue; }
+                    if entry.file_type()?.is_dir() { std::fs::remove_dir_all(entry.path())? } else { std::fs::remove_file(entry.path())? }
+                }
             } else {
                 std::fs::remove_dir_all(&target)?;
             }
@@ -359,6 +365,15 @@ pub(crate) fn has_hidden(dir: &Path) -> bool {
     })
 }
 
+/// How an editor reads a mod. The app writes one where there is none, and then it is the person's.
+pub(crate) const CONFIG: &str = "jsconfig.json";
+
+/// Whether the jsconfig.json there is a person's: a link, or not what the app writes next to a mod.
+pub(crate) fn own_config(dir: &Path) -> bool {
+    let path = dir.join(CONFIG);
+    std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file() || !std::fs::read(&path).is_ok_and(|text| text == apollo_shell::EDITOR_CONFIG.as_bytes()))
+}
+
 /// Whether a layout of the person's, or one they edited, names a mod.
 fn own_layout_names(layouts: &Path, installed: &Installed, name: &str) -> bool {
     std::fs::read_dir(layouts).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).any(|path| {
@@ -410,7 +425,7 @@ pub(crate) fn as_shipped(dir: &Path, files: &Files) -> bool {
     let mut found = Vec::new();
     walk(dir, dir, &mut found);
     // gpui-shell writes these editor helpers when it loads a mod.
-    found.retain(|f| !matches!(f.as_str(), "gpui-kit.d.ts" | "jsconfig.json") || files.contains_key(f));
+    found.retain(|f| !matches!(f.as_str(), "gpui-kit.d.ts" | CONFIG) || files.contains_key(f));
     found.len() == files.len() && found.iter().all(|f| files.contains_key(f)) && untouched(dir, files)
 }
 
@@ -2721,6 +2736,38 @@ mod tests {
         sync_layouts(&root, &[("a", "a3")]).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("a.json")).unwrap(), "a3");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_persons_jsconfig_stays_in_a_shipped_mod() {
+        let root = std::env::temp_dir().join(format!("apollo-app-jsconfig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (mods, record) = (root.join("mods"), root.join("installed.json"));
+        let read = |p: &str| std::fs::read_to_string(mods.join(p)).unwrap_or_default();
+        sync_defaults(&mods, &record, &[("a/main.js", b"a1"), ("a/lib/old.js", b"x"), ("b/main.js", b"b1")]).unwrap();
+        std::fs::write(mods.join("a/jsconfig.json"), "mine").unwrap();
+        std::fs::write(mods.join("b/jsconfig.json"), apollo_shell::EDITOR_CONFIG).unwrap();
+
+        sync_defaults(&mods, &record, &[("a/main.js", b"a2"), ("b/main.js", b"b2")]).unwrap();
+        assert_eq!((read("a/main.js").as_str(), read("a/jsconfig.json").as_str()), ("a2", "mine"));
+        assert!(!mods.join("a/lib").exists() && !mods.join("a-edited").exists());
+        assert!(!mods.join("b/jsconfig.json").exists(), "the app writes its own again");
+
+        // A folder that a person linked: the link goes, and what is in the folder stays.
+        #[cfg(unix)]
+        {
+            std::fs::rename(mods.join("a"), root.join("linked")).unwrap();
+            std::os::unix::fs::symlink("../linked", mods.join("a")).unwrap();
+            sync_defaults(&mods, &record, &[("a/main.js", b"a3"), ("b/main.js", b"b2")]).unwrap();
+            assert_eq!((read("a/main.js").as_str(), read("../linked/main.js").as_str(), read("../linked/jsconfig.json").as_str()), ("a3", "a2", "mine"));
+            std::fs::write(mods.join("a/jsconfig.json"), "mine").unwrap();
+        }
+
+        // No longer shipped: with it the mod stays.
+        sync_defaults(&mods, &record, &[]).unwrap();
+        assert_eq!(read("a/jsconfig.json"), "mine");
+        assert!(!mods.join("b").exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
