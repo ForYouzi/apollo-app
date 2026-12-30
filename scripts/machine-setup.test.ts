@@ -9,9 +9,11 @@ const fails = (kind: string, message: string) => json({ error: { kind, message }
 let answers: (cmd: string, args: string[]) => Answer | Promise<Answer>;
 let typing: (text: string) => void;
 
+// The first stand-in of a run decides which names the module has, for the files after this one, too.
+const exported = (await Bun.file(`${import.meta.dir}/../defaults/apollo.d.ts`).text()).matchAll(/^export (?:declare )?(?:function|const|class) (\w+)/gm);
 mock.module("apollo", () => ({
-  // For settings.test.ts: the names of this module are those of the first stand-in.
-  appHome: () => "/home",
+  unavailableLayoutOptions: () => ({}),
+  ...Object.fromEntries([...exported].map(([, name]) => [name, () => undefined])),
   exec: async (cmd: string, args: string[]) => { calls.push([cmd, args]); return answers(cmd, args); },
   sendText: async (terminal: string, text: string) => { sent.push([terminal, text]); typing(text); return null; },
   run: (name: string, args: unknown) => { ran.push([name, args]); return null; },

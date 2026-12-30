@@ -15,7 +15,7 @@ run() {
     APC_SESSION="dev-app-$$-$n" PATH="$core:/usr/bin:/bin" SHELL=/bin/sh LANG=C.UTF-8 TMPDIR="$root" \
     APOLLO_APP_HOME="$root/home" APOLLO_APP_NO_UPDATE=1 APOLLO_APP_NO_SOUND=1 APOLLO_TEST_TMPDIR="$root" \
     APOLLO_ON_CORE="${LOOK_OUT:-$root/out}" ${APOLLO_TEST_SSH:+APOLLO_TEST_SSH="$APOLLO_TEST_SSH"} \
-    ${APC_SSH:+APC_SSH="$APC_SSH"} "$@"
+    ${APC_SSH:+APC_SSH="$APC_SSH"} ${CI:+CI="$CI"} "$@"
 }
 stop() {
   [[ -n $root ]] || return 0
