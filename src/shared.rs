@@ -133,9 +133,15 @@ impl Shared {
     /// wherever they are now. Whether it shows something else now.
     pub fn read(&mut self, layout: Layout, version: u64) -> bool {
         let before = std::mem::replace(&mut self.now, layout.clone());
-        (self.saved, self.version, self.writes) = (layout, version, false);
+        let old = std::mem::replace(&mut self.saved, layout);
+        (self.version, self.writes) = (version, false);
+        // A write whose answer was lost, and after which somebody else wrote.
+        let arrived = self.sent.iter().filter(|sent| self.waiting.iter().any(|act| act.number <= sent.number && is_there(&act.intent, &old, &sent.layout, &self.now))).map(|sent| sent.number).max();
         // One that was made from this version can still arrive.
         self.sent.retain(|sent| sent.version >= version);
+        for act in self.waiting.extract_if(.., |act| arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
+            if let Some(told) = act.told { let _ = told.try_send(Ok(())); }
+        }
         self.waiting.retain_mut(|act| match again(&act.intent, &act.about, &self.now).and_then(|intent| Ok((self.now.apply(&intent)?, intent))) {
             Ok((done, intent)) => {
                 self.now = done.layout;
@@ -249,37 +255,74 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
     }
 }
 
-/// The spaces, tabs or panes with their terminals.
-fn things(layout: &Layout, kind: Thing) -> Vec<(&str, HashSet<&str>)> {
-    fn of(tab: &apollo_layout::Tab) -> impl Iterator<Item = &str> { tab.panes.values().filter_map(|p| p.terminal.as_deref()) }
-    let spaces = layout.workspaces.iter();
-    match kind {
-        Thing::Space => spaces.map(|s| (s.id.as_str(), s.tabs.iter().flat_map(of).collect())).collect(),
-        Thing::Tab => spaces.flat_map(|s| &s.tabs).map(|t| (t.id.as_str(), of(t).collect())).collect(),
-        Thing::Pane => layout.panes().map(|(_, _, id, pane)| (id, pane.terminal.as_deref().into_iter().collect())).collect(),
+/// Before what is no terminal in `things`.
+const NO_TERMINAL: &str = "no terminal: ";
+
+/// Done twice, a swap is undone and a pane of a mod is there twice. Anything else changes nothing then.
+fn harms_twice(intent: &Intent) -> bool { matches!(intent, Intent::Swap { .. } | Intent::Show { .. }) }
+
+/// Whether what such an intent changed between `old` and `sent` is in the layout that the core has `now`.
+fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool {
+    match intent {
+        Intent::Swap { one, other } => {
+            let one_first = |layout: &Layout| {
+                let order: Vec<_> = layout.workspaces.iter().flat_map(|s| &s.tabs).flat_map(|t| t.layout.panes()).collect();
+                let at = |id: &str| order.iter().position(|pane| *pane == layout.resolve(id));
+                Some(at(one)? < at(other)?)
+            };
+            one_first(old).zip(one_first(sent)).is_some_and(|(old, sent)| old != sent) && one_first(now) == one_first(sent)
+        }
+        Intent::Show { content, .. } => {
+            let shows = |layout: &Layout, id: &str| layout.panes().any(|(_, _, pane, has)| pane == id && has.terminal.is_none() && has.app == content.app);
+            sent.panes().any(|(_, _, id, _)| shows(sent, id) && !shows(old, id) && shows(now, id))
+        }
+        _ => false,
     }
 }
 
-/// The terminals of what an intent names. None where the id is enough: it only names that, and the
+/// The spaces, tabs or panes with what is in each: its terminals, the programs that are about to start
+/// there and would end with it, and what a pane without a program shows.
+fn things(layout: &Layout, kind: Thing) -> Vec<(&str, HashSet<String>)> {
+    let shown = |pane: &Pane| pane.terminal.clone().unwrap_or_else(|| format!("{NO_TERMINAL}{}", json!(pane.app)));
+    let of = |tab: &apollo_layout::Tab| tab.panes.values().map(shown).collect::<Vec<_>>();
+    let coming = |here: &dyn Fn(&Spot) -> bool| layout.pending.iter().filter(|(_, p)| !p.closed && p.to.as_ref().is_some_and(here)).map(|(op, _)| format!("{NO_TERMINAL}{op}")).collect::<Vec<_>>();
+    let at = |to: &Spot, tab: &apollo_layout::Tab| matches!(to, Spot::Beside { pane, .. } | Spot::Again { pane } if tab.panes.contains_key(pane));
+    let spaces = layout.workspaces.iter();
+    match kind {
+        Thing::Space => spaces.map(|s| {
+            let coming = coming(&|to| matches!(to, Spot::NewTab { workspace, .. } if *workspace == s.id) || s.tabs.iter().any(|t| at(to, t)));
+            (s.id.as_str(), s.tabs.iter().flat_map(of).chain(coming).collect())
+        }).collect(),
+        Thing::Tab => spaces.flat_map(|s| &s.tabs).map(|t| (t.id.as_str(), of(t).into_iter().chain(coming(&|to| at(to, t))).collect())).collect(),
+        Thing::Pane => layout.panes().map(|(_, _, id, pane)| {
+            (id, std::iter::once(shown(pane)).chain(coming(&|to| matches!(to, Spot::Again { pane } if pane == id))).collect())
+        }).collect(),
+    }
+}
+
+/// What is in what an intent names. None where the id is enough: it only names that, and the
 /// core has the id already, which nobody else gets then.
 fn about(intent: &Intent, saved: &Layout, now: &Layout) -> Vec<Option<HashSet<String>>> {
     named(&mut intent.clone()).into_iter().map(|(ends, kind, id)| {
         if !ends && things(saved, kind).iter().any(|(known, _)| known == id) { return None; }
         let id = now.resolve(id);
-        things(now, kind).into_iter().find(|(known, _)| *known == id).map(|(_, has)| has.into_iter().map(str::to_owned).collect())
+        things(now, kind).into_iter().find(|(known, _)| *known == id).map(|(_, has)| has)
     }).collect()
 }
 
 /// The intent for a newer layout: about where the same terminals are now. What ends or moves something
-/// counts only when nobody else's are there too.
+/// counts only when nobody else's are there too, and a close when nothing at all is new there.
 fn again(intent: &Intent, about: &[Option<HashSet<String>>], now: &Layout) -> Result<Intent, Refused> {
     let mut intent = intent.clone();
+    let closes = matches!(intent, Intent::Close { .. });
+    let is_terminal = |what: &String| !what.starts_with(NO_TERMINAL);
     for ((ends, kind, id), had) in named(&mut intent).into_iter().zip(about) {
         let Some(had) = had else { continue };
-        let is_it = |has: &HashSet<&str>| if had.is_empty() { has.is_empty() } else { has.iter().any(|t| had.contains(*t)) && (!ends || has.iter().all(|t| had.contains(*t))) };
-        let there: Vec<_> = things(now, kind).into_iter().filter(|(_, has)| is_it(has)).map(|(id, _)| id).collect();
-        if there.contains(&now.resolve(id)) { continue; }
-        let Some(at) = there.first().filter(|_| !had.is_empty()) else { return Err(Refused::NotFound(id.clone())) };
+        let is_it = |has: &HashSet<String>| has.iter().any(|what| had.contains(what)) && (!ends || has.iter().all(|what| had.contains(what) || !closes && !is_terminal(what)));
+        let there: Vec<_> = things(now, kind).into_iter().filter(|(_, has)| is_it(has)).collect();
+        if there.iter().any(|(at, _)| *at == now.resolve(id)) { continue; }
+        // Only a terminal says that this is the same one under another id.
+        let Some((at, _)) = there.iter().find(|(_, has)| has.iter().any(|what| is_terminal(what) && had.contains(what))) else { return Err(Refused::NotFound(id.clone())) };
         *id = (*at).to_owned();
     }
     Ok(intent)
@@ -882,6 +925,88 @@ mod tests {
                 assert_eq!(model.tabs().map(|tab| shared.arranged(&tab.id, &tab.root, machine)).collect::<Vec<_>>(), [None], "{layout}");
             }
             assert!(shared.is_saved());
+        }
+    }
+
+    /// Somebody else wrote first: a close ends what was there when a person did it, and nothing new.
+    #[test]
+    fn a_close_done_again_is_refused_when_anything_new_is_in_it() {
+        let empty = || Box::new(Pane { terminal: None, ..Pane::default() });
+        let beside = |pane: &str| Spot::Beside { pane: pane.into(), split: Split::Right, ratio: 0.5, before: false };
+        let tab = || Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None };
+        let begin = |to: Spot| Intent::Begin { op: "theirs".into(), content: empty(), to, by: me(), now_ms: 1 };
+        let files = |root: &str, to: Spot| Intent::Show { content: Box::new(mod_pane("files", json!({ "root": root }))), to };
+        let close = |what: What| Intent::Close { what, layout: None, by: me(), now_ms: 2 };
+        let ended = |terminal: &str| Intent::Ended { terminal: terminal.into(), kept: true, layout: None, by: me(), now_ms: 2 };
+        // t1 and t2 beside each other, t3 in a tab of its own.
+        let closed = |before: &[Intent], what: What, theirs: &[Intent]| {
+            let mut day = Day::new();
+            let first = day.start(space("storefront"));
+            day.beside(&first, Axis::Row);
+            day.start(tab());
+            for act in before { day.shared.act(act.clone()).unwrap(); }
+            let (saved, version) = day.shared.write().unwrap();
+            day.shared.written(saved.clone(), version + 1);
+            let (told, hears) = async_channel::bounded(1);
+            day.shared.act_and_tell(close(what), Some(told)).unwrap();
+            day.shared.write().unwrap();
+            day.shared.read(theirs.iter().fold(saved, |layout, act| layout.apply(act).unwrap().layout), version + 2);
+            let refused = matches!(hears.try_recv(), Ok(Err(_)));
+            assert_eq!(refused, day.shared.is_saved());
+            assert_eq!(refused, day.shared.layout().closing.is_empty() && !day.shared.layout().pending.values().any(|p| p.closed), "a start is not ended either");
+            !refused
+        };
+        let (one, all, pane) = (|| What::Tab("w1:t1".into()), || What::Workspace("w1".into()), || What::Pane("w1:p1".into()));
+        for (theirs, in_tab, in_pane) in [
+            (begin(beside("w1:p1")), true, false),
+            (begin(Spot::Again { pane: "w1:p1".into() }), true, true),
+            (begin(tab()), false, false),
+            (files("src", beside("w1:p1")), true, false),
+            (files("src", tab()), false, false),
+        ] {
+            let done = [one(), all(), pane()].map(|what| closed(&[], what, std::slice::from_ref(&theirs)));
+            assert_eq!(done, [!in_tab, false, !in_pane], "{theirs:?}");
+        }
+        // It was there already, or is no more.
+        for known in [begin(beside("w1:p1")), begin(tab()), files("src", beside("w1:p1"))] { assert!(closed(std::slice::from_ref(&known), all(), &[ended("t3")]), "{known:?}"); }
+        for theirs in [vec![], vec![ended("t1")], vec![ended("t2"), ended("t3")]] { assert!(closed(&[], all(), &theirs) && closed(&[], one(), &theirs), "{theirs:?}"); }
+        assert!(!closed(&[], one(), &[ended("t1"), ended("t2")]), "nothing is left to close");
+        // Two windows opened a tab without a program, with the same id: only the own one closes.
+        let mut day = Day::new();
+        day.start(space("storefront"));
+        let (saved, version) = day.shared.write().unwrap();
+        day.shared.written(saved.clone(), version + 1);
+        day.shared.act(files("mine", tab())).unwrap();
+        day.shared.act(close(What::Tab("w1:t2".into()))).unwrap();
+        day.shared.read(saved.apply(&files("theirs", tab())).unwrap().layout, version + 2);
+        assert!(day.shared.layout().panes().any(|(.., pane)| pane.app.as_ref().is_some_and(|app| app["props"]["root"] == "theirs")), "{:?}", day.shared.layout());
+    }
+
+    /// The answer to a write is lost, and somebody else writes before this window looks.
+    #[test]
+    fn what_arrived_without_an_answer_is_not_done_twice_when_others_wrote_after_it() {
+        let name = |name: &str| Intent::Rename { what: What::Workspace("w1".into()), name: Some(name.into()) };
+        let files = Intent::Show { content: Box::new(mod_pane("files", Value::Null)), to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None } };
+        for arrived in [true, false] {
+            let mut day = Day::new();
+            let a = day.start(space("storefront"));
+            let b = day.beside(&a, Axis::Row);
+            let (before, version) = day.shared.write().unwrap();
+            day.shared.written(before.clone(), version + 1);
+            let (told, hears) = async_channel::bounded(1);
+            day.shared.act(Intent::Swap { one: a.clone(), other: b.clone() }).unwrap();
+            day.shared.act_and_tell(files.clone(), Some(told)).unwrap();
+            let (sent, _) = day.shared.write().unwrap();
+            day.shared.not_written();
+            // Not sent yet.
+            day.shared.act(Intent::Rename { what: What::Pane(a.clone()), name: Some("logs".into()) }).unwrap();
+            let theirs = if arrived { &sent } else { &before }.apply(&name("shop")).unwrap().layout;
+            assert!(day.shared.found(&theirs, version + 2).is_none());
+            day.shared.read(theirs, version + 2);
+            let shown = &day.shared.layout().workspaces[0];
+            assert_eq!(shown.tabs.iter().map(|t| t.layout.panes().join(" ")).collect::<Vec<_>>(), [format!("{b} {a}"), "w1:p3".into()], "{arrived}");
+            assert_eq!((shown.name.as_deref(), shown.tabs[0].panes[&a].label.as_deref(), day.shared.waiting.len()), (Some("shop"), Some("logs"), if arrived { 1 } else { 3 }));
+            assert_eq!(hears.try_recv().is_ok_and(|told| told.is_ok()), arrived);
         }
     }
 }

@@ -102,7 +102,8 @@ with this name finds it. Once it has its pane, both labels are removed.
 A helper that an agent started with `apc run` ends with that agent. In a pane
 of its own it goes on: the client calls `terminal.keep {outlive_parent: true}`
 and sets this label. When the helper is sent back, the client calls
-`terminal.keep {outlive_parent: false}` and removes the label. Without the
+`terminal.keep {outlive_parent: false}` and removes the label. A client that finds the
+label on a program without a pane does the same: the one that sent it back is gone. Without the
 label it was started to go on by itself, and stays that way.
 
 ## `apollo.popup=<writer>`: a command over the tabs
@@ -121,8 +122,8 @@ it in a pane, but it doesn't take it into a space, bring its agent back or end i
 The one label a person can put on it there is the agent's name.
 
 Every other label that starts with `tui.` is only a note. A pane that Apollo TUI imported has
-`tui.import.run` and waits without a program. The first window that shows it starts the program and
-removes this label.
+`tui.import.run` and waits without a program. The first window that shows it starts the program,
+an agent with its conversation and options, and removes this label.
 
 ## Adding more
 

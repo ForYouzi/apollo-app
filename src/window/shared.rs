@@ -41,6 +41,17 @@ impl AppWindow {
         self.machine_names.get(sure).cloned().or_else(|| self.documents.contains_key(sure).then(|| sure.to_owned()))
     }
 
+    /// An address in calls that wait: with the id of its machine.
+    pub(super) fn sure_address(&self, address: &str) -> String {
+        on(address).map_or_else(|| address.to_owned(), |machine| qualify(local(address, Some(machine)), Some(&self.sure(machine))))
+    }
+
+    /// What such an address is called now. None: its machine is gone.
+    pub(super) fn named_address(&self, sure: &str) -> Option<String> {
+        let Some(machine) = on(sure) else { return Some(sure.to_owned()) };
+        Some(qualify(local(sure, Some(machine)), Some(&self.named(machine)?)))
+    }
+
     pub(super) fn share(&mut self, machine: Option<&str>, intent: Intent) -> Result<Made, String> {
         self.share_and_tell(machine, intent, None)
     }
@@ -160,13 +171,13 @@ impl AppWindow {
         self.share(machine, Intent::Show { content: Box::new(mod_pane(name, props)), to })
     }
 
-    /// A program that runs already gets a pane.
-    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot) -> Result<Made, String> {
+    /// A program that runs already gets a pane. `told` hears when that is written.
+    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, String> {
         let machine = on(address).map(str::to_owned);
         let terminal = local(address, machine.as_deref()).to_owned();
         let mut content = Pane::new(terminal.clone());
         content.cwd = cwd.filter(|cwd| !cwd.is_empty());
-        self.share(machine.as_deref(), Intent::Adopt { terminal, content: Box::new(content), to })
+        self.share_and_tell(machine.as_deref(), Intent::Adopt { terminal, content: Box::new(content), to }, told)
     }
 
     /// Whether the last change of this machine may be written now. A border that is dragged waits a little.
@@ -227,12 +238,14 @@ impl AppWindow {
     /// brought together again.
     pub(super) fn mend(&mut self, cx: &mut Context<Self>) {
         if self.draining || !self.listed_once { return; }
-        let core = self.core.clone();
+        let (core, agents) = (self.core.clone(), settings::get().restore_agents);
         for (machine, slot) in &mut self.documents {
             if !slot.available || slot.mending || slot.mended.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || !slot.shared.is_saved() { continue; }
             // What this window itself is about to say of its programs is not missing yet.
             let soon = slot.wrote.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || self.changing_terminals.iter().any(|address| on(address).unwrap_or("") == machine);
-            let (layout, resting) = (slot.shared.layout(), slot.resting());
+            let on = (!machine.is_empty()).then_some(machine.as_str());
+            let resting = slot.resting(|terminal| self.live.get(&qualify(terminal, on)).is_some_and(|record| record["pid"].is_u64()));
+            let layout = slot.shared.layout();
             if mirror_sync::fits(layout, &core, machine, &slot.clock, &self.live, &resting) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
             slot.mending = true;
             // As `sure`, which can't be asked here.
@@ -240,7 +253,7 @@ impl AppWindow {
             let (core, clock) = (core.clone(), slot.clock.clone());
             cx.spawn(async move |this, cx| {
                 let (at, rests) = (machine.clone(), resting.clone());
-                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at, &clock, &rests) }).await;
+                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at, &clock, &rests, agents) }).await;
                 if let Err(e) = &done { logs::error!("cannot bring the layout of {} and its terminals together: {}", logs::machine(&machine), logs::why(e.as_ref())); }
                 let _ = this.update(cx, |this, _| {
                     let Some(slot) = this.named(&machine).and_then(|name| this.documents.get_mut(&name)) else { return };

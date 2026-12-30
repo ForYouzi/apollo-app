@@ -379,12 +379,13 @@ enum TerminalChange {
     Park,
 }
 
-/// The terminal's address, also when it was asked for by name. Labels, if core had newer ones that
-/// say it is Apollo TUI's.
-type TerminalChanged = Result<(String, Value), String>;
+/// Its labels, if core had newer ones that say it is Apollo TUI's.
+type TerminalChanged = Result<Value, String>;
 
 struct PendingTerminalChange {
     change: TerminalChange,
+    /// Its address, whatever its machine is called (`sure_address`).
+    sure: String,
     reply: std::sync::mpsc::Receiver<TerminalChanged>,
 }
 
@@ -2582,6 +2583,10 @@ impl AppWindow {
         self.end_popup();
         self.end_presence();
         QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.drain_layouts(window, cx);
+        let waits = !self.pending_terminals.is_empty();
+        // They wait for that, and no longer for what could not be written.
+        for slot in self.documents.values_mut() { slot.shared.give_up("the window closed"); }
         while let Some(address) = self.pending_terminals.keys().next().cloned() {
             let pending = self.pending_terminals.remove(&address).unwrap();
             let timeout = Duration::from_secs(if address.contains('/') { 2 } else { 10 });
@@ -2589,8 +2594,15 @@ impl AppWindow {
                 logs::error!("{} may not have its new place: no answer before the end ({e})", logs::terminal(&address));
                 Err(format!("terminal change did not finish before quit: {e}"))
             });
-            self.apply_terminal_change(address, pending.change, result, window, cx);
+            self.apply_terminal_change(address, &pending, result, window, cx);
         }
+        // One that got no place gave its pane back.
+        if waits { self.drain_layouts(window, cx); }
+        self.save_view();
+    }
+
+    /// Writes what is not written yet, as long as each machine may take for that.
+    fn drain_layouts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let machines = self.documents.keys().cloned().collect::<Vec<_>>();
         for machine in machines {
             let (timeout, sure) = (Duration::from_secs(if machine.is_empty() { 10 } else { 2 }), self.sure(&machine));
@@ -2617,7 +2629,6 @@ impl AppWindow {
                 self.documents_updated(None, vec![(machine.clone(), result)], window, cx);
             }
         }
-        self.save_view();
     }
 
     /// Lets go of a terminal's view; the terminal runs on.
@@ -2637,6 +2648,7 @@ impl AppWindow {
         }).collect();
         if let Some(slot) = slot { slot.shared.show(&mut self.model, Some(new)); }
         view.apply(&mut self.model);
+        for layout in self.overlays.iter_mut().filter_map(|o| o.layout.as_mut()) { rename_shown(layout, old, new); }
         self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, new));
         self.before_end = self.before_end.as_ref().map(|before| Box::new(before.renamed(old, new)));
     }
@@ -2782,6 +2794,7 @@ impl AppWindow {
                 self.initial_view = Some(view);
             }
             self.documents.retain(|m, _| m.is_empty() || states.contains_key(m.as_str()));
+            if self.popup_is_gone() { self.close_overlay(shell_run::POPUP, window, cx); }
             changed |= !off.keys().eq(self.machines_off.keys());
             self.machines_off = off;
             let before = self.model.spaces.len();
@@ -3214,7 +3227,7 @@ impl AppWindow {
             let Some(slot) = self.documents.get(machine.as_deref().unwrap_or("")) else { continue };
             let id = |id: &str| crate::mirror::local(id, machine.as_deref()).to_owned();
             let to = slot.shared.layout().place_for(&id(&space), tab.as_deref().map(id).as_deref(), cwd.clone());
-            if let Err(e) = self.share_adopted(&addr, cwd, to) { logs::debug!("{} gets no pane: {}", logs::terminal(&addr), logs::why(&std::io::Error::other(e))); }
+            if let Err(e) = self.share_adopted(&addr, cwd, to, None) { logs::debug!("{} gets no pane: {}", logs::terminal(&addr), logs::why(&std::io::Error::other(e))); }
         }
     }
 
@@ -3360,6 +3373,17 @@ impl AppWindow {
         let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
         self.shared_too(machine.as_deref(), apollo_layout::Intent::Ended { terminal, kept: itself && code != Some(0), layout, by, now_ms });
         if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.went(&self.model, pane, model::now_ms()); }
+    }
+
+    /// The pane of a program that core doesn't know: there is nothing to end. Its place goes to the pane
+    /// before it, as when it closes.
+    fn pane_lost(&mut self, pane: &str) {
+        let machine = shared::on(pane).map(str::to_owned);
+        let id = |id: &str| crate::mirror::local(id, machine.as_deref()).to_owned();
+        let layout = self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(&id(pane)));
+        let rest = self.model.tab_of(pane).zip(layout).map(|(tab, layout)| apollo_layout::Intent::Arrange { tab: id(&tab.id), layout });
+        self.release_pane(pane);
+        if let Some(rest) = rest { self.shared_too(machine.as_deref(), rest); }
     }
 
     /// The same for a terminal that the layout around the tabs holds itself.
@@ -3720,14 +3744,19 @@ impl AppWindow {
         self.checking_closed = true;
         let core = self.core.clone();
         let generation = self.core_generation;
+        let missing: Vec<_> = missing.into_iter().map(|(pane, addr)| (pane, self.sure_address(&addr), addr)).collect();
         cx.spawn_in(window, async move |this, cx| {
             let checked = cx.background_executor().spawn(async move {
-                missing.into_iter().map(|(pane, addr)| {
-                    let result = core.call("terminal.get", json!({"terminal":addr}));
-                    (pane, addr, result)
+                missing.into_iter().map(|(pane, sure, addr)| {
+                    let result = core.call("terminal.get", json!({"terminal":sure}));
+                    (pane, sure, addr, result)
                 }).collect::<Vec<_>>()
             }).await;
-            let _ = this.update_in(cx, |this, window, cx| this.checked_closed(generation, checked, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Another machine can be called so by now.
+                let checked = checked.into_iter().filter(|(_, sure, addr, _)| this.sure_address(addr) == *sure).map(|(pane, _, addr, result)| (pane, addr, result)).collect();
+                this.checked_closed(generation, checked, window, cx);
+            });
         }).detach();
     }
 
@@ -3747,13 +3776,10 @@ impl AppWindow {
             } else if self.model.address_of(&pane).as_deref() == Some(&addr) {
                 let itself = result.as_ref().is_ok_and(|v| v["reason"] == "exited");
                 let code = result.as_ref().ok().and_then(|v| v["exit_code"].as_i64());
-                let closed = match result {
-                    Ok(v) => matches!(v["reason"].as_str(), Some("exited" | "killed")),
-                    Err(e) => crate::apc::error_kind(&e) == Some("not_found"),
-                };
-                if closed {
+                let unknown = result.as_ref().is_err_and(|e| crate::apc::error_kind(e) == Some("not_found"));
+                if unknown || result.is_ok_and(|v| matches!(v["reason"].as_str(), Some("exited" | "killed"))) {
                     self.notify_launch_failure(&addr, window, cx);
-                    self.pane_closed(&pane, itself, code);
+                    if unknown { self.pane_lost(&pane); } else { self.pane_closed(&pane, itself, code); }
                     changed = true;
                 }
             }
@@ -3813,40 +3839,54 @@ impl AppWindow {
     fn give_pane(&mut self, addr: &str, to: apollo_layout::Spot, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
         // It was in a pane before, and is kept since then.
         let kept = self.detached(addr).is_some();
-        let made = self.share_adopted(addr, self.cwds.get(addr).cloned(), to)?;
+        let (told, written) = async_channel::bounded(1);
+        let made = self.share_adopted(addr, self.cwds.get(addr).cloned(), to, Some(told))?;
         let (_, tab, pane) = self.go_to_made(&made, shared::on(addr), true);
         if kept { return Ok(json!({"terminal":addr,"pane":pane,"tab":tab})); }
         // In a pane of its own it doesn't end with the agent that started it.
-        self.start_terminal_change(addr.to_owned(), TerminalChange::Keep, window, cx);
+        self.start_terminal_change(addr.to_owned(), TerminalChange::Keep, Some(written), window, cx);
         Ok(json!({"pending":true,"terminal":addr,"pane":pane,"tab":tab}))
     }
 
-    /// Parking changes labels/keep in the background; only a successful reply removes the pane.
+    /// Its pane goes, and core hears in the background that it isn't kept any more.
     fn park_terminal(&mut self, addr: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
-        self.require_document(addr.split_once('/').map(|(m, _)| m))?;
-        if self.changing_terminals.contains(addr) { return Err("This terminal already has a pane change in progress.".into()); }
-        self.start_terminal_change(addr.to_owned(), TerminalChange::Park, window, cx);
+        // Core takes its name, too.
+        let called = |(address, record): (&String, &Value)| record["name"].as_str().is_some_and(|name| crate::mirror::qualify(name, shared::on(address)) == addr).then(|| address.clone());
+        let addr = if self.live.contains_key(addr) { addr.to_owned() } else { self.live.iter().find_map(called).unwrap_or_else(|| addr.to_owned()) };
+        let machine = shared::on(&addr);
+        self.require_document(machine)?;
+        if self.changing_terminals.contains(&addr) { return Err("This terminal already has a pane change in progress.".into()); }
+        let written = if let Some(pane) = self.model.pane_of(&addr) {
+            let (told, written) = async_channel::bounded(1);
+            self.model.remove_pane(&pane);
+            self.share_and_tell(machine, apollo_layout::Intent::Release { pane: crate::mirror::local(&pane, machine).to_owned() }, Some(told))?;
+            Some(written)
+        } else if self.live.contains_key(&addr) { None } else { return Err(format!("no running terminal {addr:?}")) };
+        self.start_terminal_change(addr.clone(), TerminalChange::Park, written, window, cx);
         Ok(json!({"pending":true,"terminal":addr}))
     }
 
-    fn start_terminal_change(&mut self, address: String, change: TerminalChange, window: &mut Window, cx: &mut Context<Self>) {
+    /// Core hears of it when the layout is `written`: whoever dies in between leaves what a repair
+    /// finishes, a pane that is not kept yet or a helper that is still untied.
+    fn start_terminal_change(&mut self, address: String, change: TerminalChange, written: Option<async_channel::Receiver<Result<(), String>>>, window: &mut Window, cx: &mut Context<Self>) {
         let (keep, mut labels) = (change == TerminalChange::Keep, json!({}));
         let mut live = self.live.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.changing_terminals.insert(address.clone());
-        self.pending_terminals.insert(address.clone(), PendingTerminalChange { change, reply: rx });
+        let addr = self.sure_address(&address);
+        self.pending_terminals.insert(address.clone(), PendingTerminalChange { change, sure: addr.clone(), reply: rx });
         let core = self.core.clone();
-        let (addr, which) = (address.clone(), logs::terminal(&address));
+        let (known, which) = (address.clone(), logs::terminal(&address));
         // The drain must not need the foreground continuation to start this work.
         let job = cx.background_executor().spawn(async move {
-            let result = (|| {
+            let placed = match written { Some(written) => written.recv().await.unwrap_or_else(|_| Err("the layout was not written".into())), None => Ok(()) };
+            let result = placed.and_then(|()| (|| {
                 // A pane only shows one of Apollo TUI's: nothing about it changes in the core.
-                if crate::apc::of_apollo_tui(&addr, &live) { return anyhow::Ok((addr, Value::Null)); }
+                if crate::apc::of_apollo_tui(&known, &live) { return anyhow::Ok(Value::Null); }
                 let record = core.call("terminal.get", json!({"terminal":addr}))?;
-                let addr = record["address"].as_str().map_or(addr, str::to_owned);
                 // What is known of it can be older than its label.
-                live.entry(addr.clone()).or_insert_with(|| record.clone())["labels"] = record["labels"].clone();
-                if crate::apc::of_apollo_tui(&addr, &live) { return Ok((addr, record["labels"].clone())); }
+                live.entry(known.clone()).or_insert_with(|| record.clone())["labels"] = record["labels"].clone();
+                if crate::apc::of_apollo_tui(&known, &live) { return Ok(record["labels"].clone()); }
                 let mut params = json!({"terminal":addr,"keep":keep});
                 let mut before = json!({"terminal":addr,"keep":record["keep"]});
                 // In a pane of its own it doesn't end with the agent that started it. The label
@@ -3860,8 +3900,8 @@ impl AppWindow {
                 if keep && record["labels"][crate::mirror_sync::POPUP].is_string() { labels[crate::mirror_sync::POPUP] = "".into(); }
                 if params["outlive_parent"].is_boolean() { before["outlive_parent"] = (record["die_with_parent"] != true).into(); }
                 core.call("terminal.keep", params)?;
-                if labels == json!({}) { return Ok((addr, Value::Null)); }
-                let Err(error) = core.call("terminal.label", json!({"terminal":addr,"labels":labels})) else { return Ok((addr, Value::Null)) };
+                if labels == json!({}) { return Ok(Value::Null); }
+                let Err(error) = core.call("terminal.label", json!({"terminal":addr,"labels":labels})) else { return Ok(Value::Null) };
                 // Without a clear no it may have its label all the same.
                 if keep && matches!(crate::apc::error_kind(&error), None | Some("unavailable")) { return Err(error); }
                 Err(match core.call("terminal.keep", before) {
@@ -3871,7 +3911,7 @@ impl AppWindow {
             })().map_err(|e| {
                 logs::error!("cannot give {which} its new place: {}", logs::why(e.as_ref()));
                 format!("{e:#}")
-            });
+            }));
             let _ = tx.send(result);
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -3880,30 +3920,28 @@ impl AppWindow {
                 if this.draining { return; }
                 let Some(pending) = this.pending_terminals.remove(&address) else { return };
                 let result = pending.reply.try_recv().unwrap_or_else(|e| Err(format!("terminal change reply missing: {e}")));
-                this.apply_terminal_change(address, pending.change, result, window, cx);
+                this.apply_terminal_change(address, &pending, result, window, cx);
             });
         }).detach();
     }
 
-    fn apply_terminal_change(&mut self, address: String, change: TerminalChange, result: TerminalChanged, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_terminal_change(&mut self, address: String, pending: &PendingTerminalChange, result: TerminalChanged, window: &mut Window, cx: &mut Context<Self>) {
         self.changing_terminals.remove(&address);
-        let address = match result {
-            Ok((address, labels)) => {
-                if let Some(known) = self.live.get_mut(&address).filter(|_| labels.is_object()) { known["labels"] = labels; }
-                address
-            }
+        // What it is called now. Else its machine is gone, with its pane.
+        let Some(address) = self.named_address(&pending.sure) else { return };
+        match result {
+            Ok(labels) => if let Some(known) = self.live.get_mut(&address).filter(|_| labels.is_object()) { known["labels"] = labels; },
             Err(error) => {
                 let title = "Could not change terminal pane";
                 // It would end with the one that started it: no pane that promises more.
-                if change == TerminalChange::Keep && let Some(pane) = self.model.pane_of(&address) { self.release_pane(&pane); }
+                if pending.change == TerminalChange::Keep && let Some(pane) = self.model.pane_of(&address) { self.release_pane(&pane); }
                 if self.draining { return; }
                 self.sync(window, cx);
                 if crate::apc::outdated(&error).is_some() { self.error_notice(title, &error, window, cx); }
                 else { self.layout_notice(title, &error, window, cx); }
                 return;
             }
-        };
-        if change == TerminalChange::Park && let Some(pane) = self.model.pane_of(&address) { self.release_pane(&pane); }
+        }
         if !self.draining { self.sync(window, cx); }
     }
 
@@ -3939,8 +3977,7 @@ impl AppWindow {
         // Off the UI thread: a kill waits for the program to go, and for slow machines.
         let core = self.core.clone();
         let addresses: Vec<_> = addresses.into_iter().map(|address| {
-            let at = address.split_once('/').map(|(machine, id)| format!("{}/{id}", self.sure(machine)));
-            (at.unwrap_or_else(|| address.clone()), address)
+            (self.sure_address(&address), address)
         }).collect();
         cx.spawn(async move |this, cx| {
             for (addr, address) in addresses {
@@ -6834,6 +6871,17 @@ fn overlay_layout(mut n: Node, overlay: &str) -> Node {
     }
     walk(&mut n, overlay, &mut 0);
     n
+}
+
+/// What an overlay shows of the machine `old`, which is called `new` now.
+fn rename_shown(n: &mut Node, old: &str, new: &str) {
+    let map = |address: &str| address.split_once('/').filter(|(machine, _)| *machine == old).map(|(_, rest)| format!("{new}/{rest}"));
+    match &mut n.kind {
+        Kind::Block { content: Content::Terminal { terminal } } => if let Some(now) = map(terminal) { *terminal = now; },
+        Kind::Block { content: Content::Mod { props, .. } } => if let Some(now) = props["terminal"].as_str().and_then(map) { props["terminal"] = now.into(); },
+        _ => {}
+    }
+    for c in n.children_mut().into_iter().flatten() { rename_shown(c, old, new); }
 }
 
 /// What a terminal's folder last said about its repo, and what ran there then.
@@ -10437,7 +10485,7 @@ export default class extends View {
         let agent = |address: &str, parent: Option<&str>, labels| json!({"address": address, "state": "live", "pid": 1, "turn": 2, "keep": true, "parent": parent, "labels": labels, "status": {"state": "idle", "app": "claude-code"}});
         let list = json!({"terminals": [
             agent("t1", None, json!({"apollo.space": "s"})), agent("t2", Some("t1"), json!({})),
-            agent("t5", None, json!({"tui.popup": "1", "apollo.space": "s"})), agent("t6", Some("t5"), json!({"apollo.space": "s"})), agent("t9", None, json!({})),
+            ({ let mut named = agent("t5", None, json!({"tui.popup": "1", "apollo.space": "s"})); named["name"] = "reviewer".into(); named }), agent("t6", Some("t5"), json!({"apollo.space": "s"})), agent("t9", None, json!({})),
         ]});
         view.update_in(cx, |this, window, cx| {
             this.core = core;
@@ -10853,6 +10901,7 @@ export default class extends View {
             this.run_as("space.select", json!({"id":"s1"}), false, window, cx);
         });
         let kept = |t: &str, keep: bool, outlive: bool| json!({"terminal":t,"keep":keep,"outlive_parent":outlive});
+        // The pane of t2 is gone by then: that it is still untied tells a repair to finish it.
         for (name, terminal, sent, says) in [
             ("terminal.park", "t2", vec![kept("t2", false, false), kept("t2", true, true)], "no such label"),
             ("terminal.keep", "t3", vec![kept("t3", true, true), kept("t3", false, false)], "no such label"),
@@ -10864,7 +10913,7 @@ export default class extends View {
             cx.run_until_parked();
             assert_eq!(requests.try_iter().collect::<Vec<_>>(), sent, "{terminal}");
             view.update_in(cx, |this, _, _| {
-                assert_eq!(this.model.all_addresses(), ["t1", "t2"], "{terminal}");
+                assert_eq!(this.model.all_addresses(), ["t1"], "{terminal}");
                 let told = this.overlays.last().unwrap().instance.as_ref().unwrap().props["body"].as_str().unwrap().to_owned();
                 assert!(told.contains(says), "{told}");
             });

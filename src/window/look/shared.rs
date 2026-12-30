@@ -287,6 +287,46 @@ fn a_program_with_a_place_goes_on_and_an_imported_one_starts_once_on_a_real_core
     assert_eq!(get(&imported)["waiting"], true);
 }
 
+/// Apollo TUI imported agents of an older server, and the app is opened first: they go on with their
+/// conversations and options, each once.
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn an_imported_agent_goes_on_with_its_conversation_on_a_real_core() {
+    use apollo_agents::{Agent, Os, processes::Owner, resume::{self, CONVERSATION_LABEL, PID_LABEL, RESUME_LABEL}};
+    let Some((mut look, core)) = start() else { return };
+    let home = mods::home();
+    let bin = crate::resume::stand_in(&home, "claude");
+    let started = || std::fs::read_to_string(home.join("started")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let mut other = Other::new(None);
+    let (pane, _) = other.open(workspace("storefront"));
+    // As the import makes one: its agent never ran on this core.
+    let import = |conversation: &str, argv: &[&str]| {
+        let argv: Vec<_> = argv.iter().map(|word| (*word).to_owned()).collect();
+        let (label, why) = resume::resume_label(Agent::Claude, &Owner { pid: 0, started_ms: 0, group: None }, resume::start_again(Agent::Claude, Os::HERE, &argv, "").as_deref());
+        assert_eq!(why, None);
+        let labels = json!({ "tui.import": "work/w1", "tui.import.run": "x", (CONVERSATION_LABEL): format!("claude/{conversation}"), (PID_LABEL): "0", (RESUME_LABEL): label });
+        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+        let run = json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "literal": true, "keep": true, "recovery": "manual", "cwd": home, "env": { "PATH": path }, "labels": labels });
+        let terminal = core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned();
+        let method = "terminal.park";
+        core.call(method, json!({ "terminals": [terminal] })).unwrap();
+        terminal
+    };
+    const ONE: &str = "11111111-2222-3333-4444-555555555555";
+    const TWO: &str = "22222222-3333-4444-5555-666666666666";
+    let plan = import(ONE, &["claude", "--permission-mode", "plan", "the first message"]);
+    let (older, newer) = (import(TWO, &["claude"]), import(TWO, &["claude", "--verbose"]));
+    for terminal in [&plan, &older, &newer] { other.write(&Intent::Adopt { terminal: terminal.clone(), content: Box::new(Pane::new(terminal.clone())), to: beside(&pane, Split::Right, 0.5) }); }
+    let get = |terminal: &str| core.call("terminal.get", json!({ "terminal": terminal })).unwrap();
+    until(&mut look, "their programs", |_| [&plan, &older, &newer].iter().all(|t| get(t)["pid"].is_u64() && get(t)["labels"]["tui.import.run"].is_null()) && started().len() >= 2);
+    for _ in 0..3 { look.wait(); }
+    let mut agents = started();
+    agents.sort();
+    let mut wanted = [format!("{plan} --permission-mode plan --resume {ONE}"), format!("{newer} --verbose --resume {TWO}")];
+    wanted.sort();
+    assert_eq!(agents, wanted, "and a shell in the one whose conversation another has");
+}
+
 /// Core and its holder die while only this window is open: programs of the other client start again,
 /// in their places.
 #[::std::prelude::v1::test]
@@ -335,4 +375,50 @@ fn another_machine_shares_its_layout_on_a_real_core() {
     until(&mut look, "what this window shows is told there", |_| windows() == [json!([b])]);
     look.edit(|this, window, cx| this.drain_documents(window, cx));
     assert!(windows().is_empty());
+}
+
+/// An agent on another machine calls the person once: those that are clients of the core there decide it,
+/// also about a window that doesn't show it now.
+#[::std::prelude::v1::test]
+fn one_window_rings_for_an_agent_on_another_machine_on_a_real_core() {
+    let Some((mut look, core)) = start() else { return };
+    let machine = on_core::Machine::new();
+    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    look.wait();
+    let mut here = Other::new(None);
+    here.open(workspace("here"));
+    let mut other = Other::new(Some("box"));
+    let (_, agent) = other.open(workspace("there"));
+    let address = other.at(&agent);
+    // The app never asks this itself.
+    let method = "terminal.report";
+    core.call(method, json!({ "terminal": address, "app": "codex", "state": "working" })).unwrap();
+    until(&mut look, "the agent there", |look| look.edit(|this, _, _| this.model.status(&address).is_some()));
+    look.run("space.select", json!({ "id": "w1" }));
+    let there = Core::connect_on("box").unwrap();
+    let windows = |core: &Core| {
+        let list = core.call("doc.list", json!({ "prefix": "apollo.window." })).unwrap();
+        list["docs"].as_array().unwrap().iter().map(|d| core.call("doc.get", json!({ "name": d["name"] })).unwrap()["value"].clone()).filter(|w| w["rings"] == true).collect::<Vec<_>>()
+    };
+    until(&mut look, "this window there, too", |_| windows(&there).iter().map(|w| &w["shows"]).eq([&json!([])]));
+    let rings = |look: &mut Look, address: &str| {
+        let rang = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let heard = rang.clone();
+        look.edit(|this, window, cx| this.if_it_rings(address, window, cx, move |_, _, _| heard.store(true, std::sync::atomic::Ordering::SeqCst)));
+        look.wait();
+        rang.load(std::sync::atomic::Ordering::SeqCst)
+    };
+    // The same for all, one after the other: a window of Apollo TUI in front, on a core.
+    let front = |core: &Core, open: bool| {
+        let (name, now) = ("apollo.window.tui-1", model::now_ms());
+        let version = core.call("doc.get", json!({ "name": name })).unwrap()["version"].as_u64().unwrap_or_default();
+        let value = if open { json!({ "process": "p", "shows": [], "focused": true, "rings": true, "used_ms": now + 60_000, "expires_ms": now + 60_000 }) } else { Value::Null };
+        core.call("doc.set", json!({ "name": name, "ephemeral": true, "version": version, "value": value })).unwrap();
+    };
+    assert!(rings(&mut look, &address) && rings(&mut look, "t1"));
+    front(&core, true);
+    assert_eq!((rings(&mut look, &address), rings(&mut look, "t1")), (true, false), "that one hears nothing of the agent there");
+    front(&core, false);
+    front(&there, true);
+    assert_eq!((rings(&mut look, &address), rings(&mut look, "t1")), (false, true));
 }
