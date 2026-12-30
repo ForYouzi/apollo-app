@@ -166,7 +166,7 @@ pub fn start() {
         std::env::var_os("APOLLO_GITHUB_API").is_some(),
     );
     if products.is_empty() {
-        tracing::info!("a build from source: no updates");
+        crate::logs::debug!("a build from source: no updates");
         return;
     }
     {
@@ -261,18 +261,28 @@ impl Updater {
         let mut succeeded = true;
         if products.contains(&Product::App) && allowed() {
             match latest_app_from(github) {
-                Ok(found) => self.state().latest = newer_release(found, env!("CARGO_PKG_VERSION")),
+                Ok(found) => {
+                    crate::logs::ended("app release");
+                    let found = newer_release(found, env!("CARGO_PKG_VERSION"));
+                    if let Some(release) = &found && crate::logs::began(&format!("news: {}", release.version)) {
+                        crate::logs::info!("{} {} is there", crate::brand::NAME, release.version);
+                    }
+                    self.state().latest = found;
+                }
                 Err(e) => {
-                    tracing::warn!("{} release check: {e}", crate::brand::NAME);
+                    crate::logs::failing("app release", crate::logs::Level::Info, format_args!("cannot look for a new {}: {e}", crate::brand::NAME));
                     succeeded = false;
                 }
             }
         }
-        if products.contains(&Product::Core) && allowed()
-            && let Err(e) = check_core(manifest, core)
-        {
-            tracing::warn!("core update check: {e}");
-            succeeded = false;
+        if products.contains(&Product::Core) && allowed() {
+            match check_core(manifest, core) {
+                Ok(()) => drop(crate::logs::ended("core release")),
+                Err(e) => {
+                    crate::logs::failing("core release", crate::logs::Level::Info, format_args!("cannot look for a new apollo-core: {e}"));
+                    succeeded = false;
+                }
+            }
         }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let mut state = self.state();
@@ -289,11 +299,11 @@ fn checked_at(succeeded: bool, now: u64) -> Option<u64> {
     succeeded.then_some(now)
 }
 
-/// The latest published Apollo release (`Ok(None)`: none yet, or not one we can name).
+/// The latest published Apollo release (`Ok(None)`: none yet, or not one we can name). What went wrong is for the log.
 fn latest_app_from(github: &str) -> Result<Option<AppRelease>, String> {
     let url = format!("{github}/repos/{}/releases/latest", crate::brand::GITHUB_REPO);
     let text = curl_text_with(&url, &["-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28"])?;
-    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{url}: {e}"))?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| crate::logs::why(&e))?;
     Ok(parse_latest(&json))
 }
 
@@ -333,7 +343,7 @@ struct CoreRelease {
 
 fn latest_core_from(manifest: &str) -> Result<CoreRelease, String> {
     let text = curl_text(manifest)?;
-    serde_json::from_str(&text).map_err(|e| format!("{manifest}: {e}"))
+    serde_json::from_str(&text).map_err(|e| crate::logs::why(&e))
 }
 
 /// `apc update` (terminals keep running; the app reconnects when the core restarts).
@@ -355,10 +365,12 @@ pub fn update_core() {
         c.updating = false;
         match result {
             Ok(now) => {
+                crate::logs::info!("apollo-core is updated to {}", crate::logs::word(&now));
                 c.version = Some(now);
                 c.ready = None;
             }
             Err(e) => {
+                crate::logs::error!("cannot update apollo-core: `apc update` says why");
                 c.error = Some(e);
             }
         }
@@ -370,7 +382,7 @@ pub fn relaunch() -> bool {
     match relaunch_command().and_then(|mut cmd| cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()) {
         Ok(_) => true,
         Err(e) => {
-            tracing::warn!("cannot reopen the app: {e}");
+            crate::logs::error!("cannot start the app again: {}", crate::logs::why(&e));
             false
         }
     }
@@ -415,11 +427,11 @@ fn curl_text(url: &str) -> Result<String, String> {
 
 /// GitHub's API wants a User-Agent; curl sends its own.
 fn curl_text_with(url: &str, headers: &[&str]) -> Result<String, String> {
-    let out = crate::spawn::command(system("curl")).args(["-fsSL", "--max-time", "30"]).args(headers).arg(url).stdin(Stdio::null()).output().map_err(|e| format!("curl: {e}"))?;
+    let out = crate::spawn::command(system("curl")).args(["-fsSL", "--max-time", "30"]).args(headers).arg(url).stdin(Stdio::null()).output().map_err(|e| format!("no curl: {}", crate::logs::why(&e)))?;
     if !out.status.success() {
-        return Err(format!("{url}: {}", String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(out.status.code().map_or("curl was ended".into(), |code| format!("curl ended with {code}")));
     }
-    String::from_utf8(out.stdout).map_err(|e| e.to_string())
+    String::from_utf8(out.stdout).map_err(|_| "the answer is not text".into())
 }
 
 /// `a` is a later version than `b` (semver; `0.2.0-rc.1` comes before `0.2.0`).

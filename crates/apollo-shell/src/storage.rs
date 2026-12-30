@@ -256,7 +256,7 @@ impl Storage {
                 None
             }
             Err(error) => {
-                tracing::error!("{error}");
+                error!("a store could not be written"; error);
                 // Not retried: the same values would fail to encode again, and
                 // a waiter for this revision would hang for ever.
                 self.written = revision;
@@ -291,7 +291,7 @@ impl Storage {
             // The revision did not land. Its waiters are settled with the
             // failure rather than left pending, because the next write carries a
             // higher revision and would never satisfy them.
-            tracing::error!("the store could not be written: {error}");
+            error!("a store could not be written"; error);
             self.failed = Some(revision);
         } else {
             self.written = self.written.max(revision);

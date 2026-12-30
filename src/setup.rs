@@ -55,7 +55,7 @@ mod tests {
     #[test]
     fn structured_core_errors_keep_the_recovery_hint_and_retry() {
         let message = "the core pipe cannot be accessed\n\ntry again without elevation";
-        let error = anyhow::Error::new(crate::apc::ConnectError(message.into())).context("connecting");
+        let error = anyhow::Error::new(crate::apc::ConnectError { message: message.into(), kind: String::new() }).context("connecting");
         assert!(matches!(Need::connection(error), Need::Connect(text) if text == message));
     }
 }
@@ -126,7 +126,10 @@ impl Setup {
                         this.need = need;
                         this.state = warning.map_or(State::Ready, State::Failed);
                     }
-                    Err(error) => this.state = State::Failed(error),
+                    Err(error) => {
+                        crate::logs::error!("{label} It did not work: the window says why");
+                        this.state = State::Failed(error);
+                    }
                 }
                 cx.notify();
             });

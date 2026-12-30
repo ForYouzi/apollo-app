@@ -187,7 +187,7 @@ impl<'a> ChildSpecs<'a> {
             cx,
         );
         for (name, _) in slots.iter() {
-            tracing::warn!(
+            advice!(
                 "{} has no `{name}` slot, so the element given to it is not rendered at all",
                 component.name()
             );
@@ -1280,7 +1280,7 @@ fn materialize_switch(
     // state style on the switch root has nowhere to land. Saying so is
     // better than dropping it without a word.
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a Switch are ignored; style the row around it instead"
         );
     }
@@ -1673,7 +1673,7 @@ fn materialize_input(
     // would be a focus target the caret never follows.
     warn_unhonoured_a11y(&behavior, "Input", &[]);
     let Some(state) = runtime.entities().input(handle) else {
-        tracing::error!("input handle {handle} is no longer live");
+        failed!("input handle {handle} is no longer live");
         return div().into_any_element();
     };
 
@@ -1814,7 +1814,7 @@ where
 /// `active` needs a stable element identity, which only a `Stateful` element
 /// has; `div()` becomes stateful lazily and Button already is, so the two arms
 /// differ. Components that are not interactive silently ignore state styles
-/// rather than failing the render — the script gets a `tracing` warning.
+/// rather than failing the render — the script gets an `advice!`.
 fn with_hover<E: InteractiveElement>(element: E, states: &StateStyles) -> E {
     match states.hover.clone() {
         Some(hover) => element.hover(move |mut style| {
@@ -1879,7 +1879,7 @@ fn resolve_focus(
     let handle = handle?;
     let resolved = runtime.entities().focus(handle);
     if resolved.is_none() {
-        tracing::error!(
+        failed!(
             "the focus handle {handle} given to `{method}` on a {component} has been released; \
              the element keeps its own focus instead"
         );
@@ -2081,7 +2081,7 @@ where
         match gpui::KeyContext::try_from(context) {
             Ok(context) => element = element.key_context(context),
             Err(error) => {
-                tracing::error!("`key_context(\"{context}\")` is not a valid key context: {error}")
+                failed!("a key context is not valid"; format!("`key_context(\"{context}\")`: {error}"))
             }
         }
     }
@@ -2261,7 +2261,7 @@ fn warn_unhonoured_input(component: &Component, behavior: &Behavior) {
     ];
     for (method, called) in asked {
         if called {
-            tracing::warn!(
+            advice!(
                 "`{method}` is not wired on a {}: the shell installs GPUI's input listeners                  on the element it owns outright, which is a plain `div`, `h_flex` or                  `v_flex`. Wrap it and write `{method}` on the wrapper",
                 component.name()
             );
@@ -2335,7 +2335,7 @@ fn warn_unhonoured_a11y(behavior: &Behavior, component: &str, honoured: &[&str])
     ];
     for (method, called) in asked {
         if called && !honoured.contains(&method) {
-            tracing::warn!(
+            advice!(
                 "`{method}` is not wired on a {component}: base's {component} owns this part \
                  of its own focus and accessibility. Put it on an element around it"
             );
@@ -2638,7 +2638,7 @@ pub(in crate::materialize) fn resolve_slot(
         cx,
     );
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a {part} are ignored: it is rebuilt from its description as a \
              value, so there is no interactive element here for a hover or a press to land \
              on. Put them on an element around it"
@@ -2671,7 +2671,7 @@ fn take_slot(slots: &mut Slots, name: &str) -> Option<AnyElement> {
 /// disappears, which is worth more than silence.
 fn warn_unread_slots(slots: &Slots, component: &str) {
     for (name, _) in slots.iter() {
-        tracing::warn!(
+        advice!(
             "{component} has no `{name}` slot, so the element given to it is not rendered \
              at all: a slot element is not drawn as an ordinary child"
         );
@@ -2682,10 +2682,7 @@ fn warn_unread_slots(slots: &Slots, component: &str) {
 /// second one. Saying so beats dropping it without a word.
 fn warn_ignored_key(behavior: &Behavior, component: &str) {
     if let Some(key) = &behavior.key {
-        tracing::warn!(
-            "id(\"{key}\") is ignored on a {component}: it is already identified by the id \
-             passed to {component}.new(...)"
-        );
+        advice!("an id is ignored on a {component}: it is already identified by the id passed to {component}.new(...)"; key);
     }
 }
 
@@ -2809,7 +2806,7 @@ pub(in crate::materialize) fn resolve_ops(
                         // Argument coercion already ran when the op was
                         // recorded, so reaching here means a host bug rather
                         // than a script error. Keep the frame renderable.
-                        tracing::error!("style `{name}` failed during materialize: {error}");
+                        failed!("style `{name}` failed during materialize"; error);
                     }
                 }
             }
@@ -2930,7 +2927,7 @@ pub(in crate::materialize) fn resolve_ops(
                     "cell_style" => behavior.cell_style = Some(resolved),
                     "cell_active_style" => behavior.cell_active_style = Some(resolved),
                     "caret_style" => behavior.caret_style = Some(resolved),
-                    other => tracing::error!("unhandled state style `{other}`"),
+                    other => failed!("unhandled state style `{other}`"),
                 }
             }
             SpecOp::Callback(name, id) => match *name {
@@ -2993,7 +2990,7 @@ pub(in crate::materialize) fn resolve_ops(
                 "empty_group" => behavior.dock_chrome.empty_group = Some(*id),
                 "drop_indicator" => behavior.dock_chrome.drop_indicator = Some(*id),
                 "dock" => behavior.dock_chrome.dock = Some(*id),
-                other => tracing::error!("unhandled callback `{other}` reached materialize"),
+                other => failed!("unhandled callback `{other}` reached materialize"),
             },
             SpecOp::ActionCallback(id, callback) => {
                 behavior.on_action.push((id.clone(), *callback))
@@ -3425,19 +3422,19 @@ fn warn_without_surface(
     children: &Children,
 ) {
     if *refinement != StyleRefinement::default() {
-        tracing::warn!(
+        advice!(
             "styles on a {component} are ignored: it has no box of its own. Style the element \
              you gave to `trigger`, or the one you gave to `content`"
         );
     }
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a {component} are ignored; put them on the element you gave to \
              `trigger`"
         );
     }
     if !children.is_empty() {
-        tracing::warn!(
+        advice!(
             "a {component} renders its `trigger` and `content` slots and nothing else, so the \
              {} ordinary children given to it are dropped",
             children.len()
@@ -3453,7 +3450,7 @@ fn warn_without_surface(
 fn warn_unsupported(component: &str, methods: &[(&str, bool)]) {
     for (method, called) in methods {
         if *called {
-            tracing::warn!(
+            advice!(
                 "`{method}` is not a {component} method: base's {component} has no such builder, \
                  so the call is dropped"
             );
@@ -3542,9 +3539,7 @@ pub(crate) fn dock_placement(name: &str) -> Option<gpui_base::dock::DockPlacemen
         "right" => Some(DockPlacement::Right),
         "bottom" => Some(DockPlacement::Bottom),
         _ => {
-            tracing::error!(
-                "`{name}` is not a dock placement; expected \"center\", \"left\", \"right\" or \"bottom\""
-            );
+            failed!("a dock placement is \"center\", \"left\", \"right\" or \"bottom\", not"; format!("`{name}`"));
             None
         }
     }
@@ -3558,7 +3553,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
     if is_dock_command(name) {
         match dock_action(name, args) {
             Some(action) => behavior.dock_commands.push(action),
-            None => tracing::error!(
+            None => failed!(
                 "`{name}` did not name a container in a dock area; the command is dropped"
             ),
         }
@@ -3610,10 +3605,10 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
                     Ok(color) => behavior
                         .text_highlights
                         .push((*start as usize, *end as usize, color)),
-                    Err(error) => tracing::warn!("highlight_range ignored: {error}"),
+                    Err(error) => advice!("highlight_range ignored"; error),
                 }
             }
-            _ => tracing::warn!("highlight_range(start, end, color) ignored: bad offsets"),
+            _ => advice!("highlight_range(start, end, color) ignored: bad offsets"),
         },
         "scrollable" => behavior.text_scrollable = Some(flag.unwrap_or(true)),
         "raw_html" => behavior.raw_html = Some(flag.unwrap_or(true)),
@@ -3796,7 +3791,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
         }
         "open_delay" => behavior.open_delay = milliseconds(args),
         "close_delay" => behavior.close_delay = milliseconds(args),
-        _ => tracing::error!("unhandled component method `{name}` reached materialize"),
+        _ => failed!("unhandled component method `{name}` reached materialize"),
     }
 }
 

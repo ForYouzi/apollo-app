@@ -41,7 +41,7 @@ pub(in crate::materialize) fn textarea(
     // caret never follows.
     warn_unhonoured_a11y(&behavior, "Textarea", &[]);
     let Some(state) = runtime.entities().textarea(handle) else {
-        tracing::error!("textarea handle {handle} is no longer live");
+        failed!("textarea handle {handle} is no longer live");
         return div().into_any_element();
     };
 

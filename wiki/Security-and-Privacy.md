@@ -31,6 +31,8 @@ It also holds mod data, shared state, window positions, this screen's focus and 
 Mods may store sensitive data here. Apollo does not encrypt this folder.
 The [installed guide's file map](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#the-files) explains the files.
 
+The app's [log](Usage#logs) is there too. It never holds what you type, what programs print, or what a server says.
+
 Spaces, tabs and splits are stored in each machine's core document, not in the app home.
 Terminals and their output belong to [apollo-core](https://github.com/ForYouzi/apollo-core).
 Removing the app home does not stop the core or erase its data.

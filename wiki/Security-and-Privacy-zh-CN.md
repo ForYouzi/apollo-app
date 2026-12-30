@@ -31,6 +31,8 @@ Mod 还可以在已连接的机器上运行程序。
 Mod 可能在这里存放敏感数据。Apollo 不会加密该文件夹。
 [已安装指南的文件一览](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#the-files)说明了各个文件。
 
+应用的[日志](Usage-zh-CN#日志)也在这里。它从不包含你输入的内容、程序的输出或服务器给出的信息。
+
 空间、标签页和拆分保存在每台机器的 core 文档中，不在应用目录里。
 终端及其输出属于 [apollo-core](https://github.com/ForYouzi/apollo-core)。
 删除应用目录不会停止 core，也不会清除它的数据。

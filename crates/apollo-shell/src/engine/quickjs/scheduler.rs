@@ -135,7 +135,7 @@ pub fn drain_jobs(runtime: &JsRuntime) {
         return;
     }
 
-    tracing::error!(
+    failed!(
         "stopped draining promise jobs after {MAX_JOBS_PER_DRAIN}: a continuation is queueing \
          work faster than it completes. The remaining jobs run at the next entry point."
     );
@@ -150,13 +150,13 @@ pub(super) fn drain_runtime_jobs(
 ) {
     if runtime.job_queue_error().is_none() {
         if let Err(error) = runtime.flush_pending_nested_views(window, cx) {
-            tracing::error!("error applying a nested view operation: {error}");
+            failed!("error applying a nested view operation"; error);
             return;
         }
         if drain_runtime_job_batch(runtime, window, cx) {
             return;
         }
-        tracing::error!(
+        failed!(
             "stopped draining promise jobs after {MAX_JOBS_PER_DRAIN}: a continuation is queueing \
              work faster than it completes. The remaining jobs run at the next entry point."
         );
@@ -176,7 +176,7 @@ fn drain_runtime_job_batch(
         match runtime.js_runtime.execute_pending_job() {
             Ok(true) => {
                 if let Err(error) = runtime.flush_pending_nested_views(window, cx) {
-                    tracing::error!("error applying a nested view operation: {error}");
+                    failed!("error applying a nested view operation"; error);
                     if runtime.job_queue_error().is_some() {
                         return true;
                     }
@@ -192,7 +192,8 @@ fn drain_runtime_job_batch(
                     let thrown = ctx.catch();
                     describe_value(&ctx, &thrown)
                 });
-                tracing::error!("error in a promise continuation: {message}");
+                let _whose = crate::logs::Whose::unknown();
+                failed!("error in a promise continuation"; message);
             }
         }
     }
@@ -213,7 +214,8 @@ fn drain_job_batch(runtime: &JsRuntime) -> bool {
                     let thrown = ctx.catch();
                     describe_value(&ctx, &thrown)
                 });
-                tracing::error!("error in a promise continuation: {message}");
+                let _whose = crate::logs::Whose::unknown();
+                failed!("error in a promise continuation"; message);
             }
         }
     }
@@ -243,7 +245,7 @@ pub(crate) fn drain_jobs_transactionally(
                     if let Some(terminal) = runtime.job_queue_error() {
                         return Err(terminal);
                     }
-                    tracing::error!("error applying a nested view operation: {error}");
+                    failed!("error applying a nested view operation"; error);
                 }
             }
             Ok(false) => return Ok(()),
@@ -256,7 +258,8 @@ pub(crate) fn drain_jobs_transactionally(
                     let thrown = ctx.catch();
                     describe_value(&ctx, &thrown)
                 });
-                tracing::error!("error in a transactional promise continuation: {message}");
+                let _whose = crate::logs::Whose::unknown();
+                failed!("error in a transactional promise continuation"; message);
             }
         }
     }
@@ -304,7 +307,7 @@ pub fn drain_after_render(
     let task = match try_register(task) {
         Ok(task) => task,
         Err(error) => {
-            tracing::error!("deferred drain dropped: {error}");
+            failed!("deferred drain dropped"; error);
             return;
         }
     };
@@ -314,11 +317,11 @@ pub fn drain_after_render(
         .spawn(async move {
             let entered = handle.update(&mut app, |_, window, cx| {
                 let Some(runtime) = task.runtime.upgrade() else {
-                    tracing::debug!("deferred drain dropped: the shell runtime has shut down");
+                    debug!("deferred drain dropped: the shell runtime has shut down");
                     return;
                 };
                 let Readiness::Ready(Some(view)) = task.readiness() else {
-                    tracing::debug!("deferred drain dropped: its owner or policy was cancelled");
+                    debug!("deferred drain dropped: its owner or policy was cancelled");
                     return;
                 };
                 let (guard, _) = scope::enter_with_runtime(
@@ -334,7 +337,7 @@ pub fn drain_after_render(
             });
 
             if let Err(error) = entered {
-                tracing::debug!("deferred drain dropped: {error}");
+                debug!("deferred drain dropped"; error);
             }
             finish(&task);
         })
@@ -411,7 +414,7 @@ pub(crate) fn cancel_application_generation(generation: &Rc<ApplicationGeneratio
     });
     if !stranded.is_empty() {
         let summary = stranded.iter().map(|(api, n)| format!("{n} {api}")).collect::<Vec<_>>().join(", ");
-        tracing::warn!("a reload stranded script tasks that will never settle ({summary}); re-register background work from init()");
+        advice!("a reload stranded script tasks that will never settle ({summary}); re-register background work from init()");
     }
     cancel_where(|task| {
         task.application
@@ -531,7 +534,7 @@ fn js_sleep<'js>(ctx: Ctx<'js>, ms: Opt<f64>) -> JsResult<Promise<'js>> {
                     && let Some(resolve) = task.take_callback()
                     && let Err(error) = runtime.with_js(|ctx| resolve.restore(ctx)?.call::<_, ()>(()))
                 {
-                    tracing::warn!("error settling View.close sleep: {error}");
+                    failed!("error settling View.close sleep"; error);
                 }
                 finish(&task);
                 true
@@ -571,7 +574,7 @@ fn js_sleep<'js>(ctx: Ctx<'js>, ms: Opt<f64>) -> JsResult<Promise<'js>> {
 ///
 /// Adoption is the point. A rejected promise nobody handles is JavaScript's most
 /// common silent failure: the work stops, the interface keeps the state it had,
-/// and nothing is written anywhere. Here it reaches `tracing::error!` with the
+/// and nothing is written anywhere. Here it is reported with the
 /// script's own stack.
 ///
 /// The `cx` passed to `asyncFn` is valid until its first `await`, and only when
@@ -603,7 +606,7 @@ fn js_spawn<'js>(
             None => finish(&task),
         },
         Err(error) => {
-            tracing::error!("error in gpui.spawn: {}", describe(&ctx, error));
+            failed!("error in gpui.spawn"; describe(&ctx, error));
             finish(&task);
         }
     }
@@ -740,7 +743,8 @@ fn adopt<'js>(promise: &Promise<'js>, task: &Rc<TaskState>) -> JsResult<()> {
         Func::from(move || finish(&settled)),
         Func::from(move |failure: ScriptFailure| {
             if !failed.cancelled.get() {
-                tracing::error!("unhandled rejection in gpui.spawn: {}", failure.0);
+                let _whose = failed.policy.borrow().as_deref().map(crate::logs::Whose::new);
+                failed!("unhandled rejection in gpui.spawn"; failure.0);
             }
             finish(&failed);
         }),
@@ -833,7 +837,7 @@ fn resume(
     let mut app = host.app.clone();
     let entered = host.window.update(&mut app, |_, window, cx| {
         let Some(runtime) = host.runtime.upgrade() else {
-            tracing::debug!("script task dropped: the shell runtime has already shut down");
+            debug!("script task dropped: the shell runtime has already shut down");
             return;
         };
 
@@ -849,14 +853,14 @@ fn resume(
             application,
         );
         if let Err(error) = runtime.with_js(|ctx| body(ctx, generation)) {
-            tracing::error!("error in script task: {error}");
+            failed!("error in script task"; error);
         }
         drain_runtime_jobs(&runtime, window, cx);
         drop(guard);
     });
 
     if let Err(error) = entered {
-        tracing::debug!("script task dropped: {error}");
+        debug!("script task dropped"; error);
     }
 }
 
@@ -1283,7 +1287,7 @@ where
                     let reject = task.take_rejection();
                     let result = runtime.with_js(|ctx| settle_awaited(ctx, resolve, reject, outcome));
                     if let Err(error) = result {
-                        tracing::warn!("error settling View.close host call: {error}");
+                        failed!("error settling View.close host call"; error);
                     }
                 }
                 finish(&task);
@@ -1603,7 +1607,6 @@ fn cancel(id: TaskId) {
     let Some(task) = TASKS.with_borrow_mut(|tasks| tasks.remove(&id)) else {
         return;
     };
-    tracing::trace!("cancelled {} (task {id})", task.api);
     task.cancelled.set(true);
     task.done.set(true);
     task.cancel_work();

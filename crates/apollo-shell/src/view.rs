@@ -265,7 +265,7 @@ impl ScriptView {
             Err(error) => {
                 if crate::engine::quickjs::was_cut_off(&error) && self.current.is_some() && self.cut_off < CUT_OFF_QUIETLY {
                     self.cut_off += 1;
-                    tracing::debug!(tries = self.cut_off, "a view took too long to build; trying again");
+                    debug!("a view took too long to build: try {} again", self.cut_off);
                     self.retry = Some(cx.spawn(async move |view, cx| {
                         cx.background_executor().timer(CUT_OFF_PAUSE).await;
                         let _ = view.update(cx, |view: &mut Self, cx| view.refresh(cx));
@@ -317,6 +317,7 @@ impl Render for ScriptView {
 
 impl ScriptView {
     fn draw(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let _whose = crate::logs::Whose::new(&self.policy);
         match (self.error.as_deref(), self.current.as_ref()) {
             (None, Some(snapshot)) => materialize(&self.runtime, snapshot, window, cx),
             // A build that failed left the last good snapshot in place, so the

@@ -75,13 +75,10 @@ pub(in crate::materialize) fn progress_indicator(
 /// better than dropping it without a word.
 fn warn_ignored_ops(behavior: &Behavior, states: &StateStyles, component: &str) {
     if let Some(key) = &behavior.key {
-        tracing::warn!(
-            "id(\"{key}\") is ignored on a {component}: it is not interactive, so it has no \
-             state for an identity to keep"
-        );
+        advice!("an id is ignored on a {component}: it is not interactive, so it has no state for an identity to keep"; key);
     }
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a {component} are ignored; put them on the Progress around it"
         );
     }

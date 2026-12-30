@@ -348,7 +348,7 @@ impl InlineTokenCallbacks {
                         Ok(Some(element)) => element,
                         result => {
                             if let Err(error) = result {
-                                tracing::error!("inline token renderer failed: {error:#}");
+                                failed!("inline token renderer failed"; format!("{error:#}"));
                             }
                             gpui::div()
                                 .child(token.token().label().clone())
@@ -364,7 +364,7 @@ impl InlineTokenCallbacks {
                 Rc::new(move |event, window, cx| {
                     let data = inline_token_click_data(event, state.read(cx).text());
                     if let Err(error) = listener.invoke_data_with(&[data], window, cx) {
-                        tracing::error!("inline token activation failed: {error:#}");
+                        failed!("inline token activation failed"; format!("{error:#}"));
                     }
                 });
             listen
@@ -393,7 +393,7 @@ impl InlineTokenCallbacks {
                     };
                     let data = inline_token_hover_data(event, state.read(cx).text());
                     if let Err(error) = listener.invoke_data_with(&[data], window, cx) {
-                        tracing::error!("inline token hover failed: {error:#}");
+                        failed!("inline token hover failed"; format!("{error:#}"));
                     }
                 });
             listen

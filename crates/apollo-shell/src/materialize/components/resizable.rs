@@ -130,7 +130,7 @@ fn panel(parts: NodeParts) -> ResizablePanel {
     // Like `Switch`, the panel is not an interactive element — it is a sized
     // box around one — so a state style on it has nowhere to land.
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a resizable_panel are ignored; style an element inside it instead"
         );
     }
@@ -163,7 +163,7 @@ pub(in crate::materialize) fn orphan_panel(
     children: Children,
 ) -> AnyElement {
     warn_unhonoured_a11y(&behavior, "resizable_panel", &[]);
-    tracing::error!(
+    failed!(
         "a resizable_panel() outside an h_resizable()/v_resizable() cannot resize: its size and \
          its drag handle both belong to the group. Rendered as a plain element instead"
     );

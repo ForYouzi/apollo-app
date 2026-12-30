@@ -55,6 +55,8 @@ commands. They're rewritten on every start to match this version.
 - Edits apply at once. If a file is invalid, the app keeps the last good
   version and writes why to `<name>.error` (`layout.error`, `keys.error`,
   `settings.error`, `programs.error`). Check after every edit.
+- `app.log` says when the app or a mod failed, in the app's own words (`log` in `settings.json`,
+  below). What exactly a script said is in `apollo-app check`.
 - `apollo-app check <mod folder>` loads a mod once and checks its initial
   description and eager native elements, including virtual lists and motion.
   It does not lay out the mod or run deferred rows, nested renders, or later
@@ -88,10 +90,11 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `icons/` | the shipped program icons | written by Apollo (put your own elsewhere) |
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Apollo on every start: don't edit, it won't stick |
 | `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Apollo |
+| `app.log`, `app.log.1` | what the app did and what failed, 1 MB each | written by Apollo |
 | `shared.json`, `data/`, `seen.json`, `installed.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
 
 Shared state is saved atomically in the background, with the latest change winning.
-If `shared.json` is invalid, Apollo logs a warning and keeps it as
+If `shared.json` is invalid, Apollo logs an error and keeps it as
 `shared.json.corrupt-<time>` before starting empty.
 `apollo-app check` uses empty shared state in memory and leaves this file untouched.
 
@@ -390,7 +393,7 @@ Properties any node can have:
   show up in settings by themselves.
 - Root only: `"terminal_menu": "my-menu"` chooses the mod for terminal
   right-clicks (including Shift+right-click). Omit it for the shipped `menu`;
-  an unknown mod logs a warning and falls back to `menu`. Clone a shipped
+  an unknown mod is one `info` line in `app.log` and falls back to `menu`. Clone a shipped
   layout before changing this field. Other menus are unchanged.
 - Root only: `"link_handlers": ["my-browser", "my-viewer"]` chooses which mods
   handle Ctrl-clicks (Cmd-clicks on macOS) in terminals, in order. Holding the
@@ -400,7 +403,7 @@ Properties any node can have:
   shipped layout before adding link handlers.
 - Root only: `"toast": "my-toast"` chooses the mod that shows notifications
   in In-app mode, including Apollo's own alerts and every `notify()` call.
-  An unknown mod logs a warning and falls back to the shipped `toast`.
+  An unknown mod is one `info` line in `app.log` and falls back to the shipped `toast`.
   The mod gets `props()` with `{title, body, level, icon, action, timeout, overlay}`
   (`timeout` is optional).
 - Colors are theme names (`border`, `accent`, `surface`, ...) or `#rrggbb[aa]`.
@@ -1071,6 +1074,14 @@ What's about the user, never a look:
   precedence as fonts.
 - `appearance`: `"light"` or `"dark"` always; absent, the system's. A layout
   with a light and a dark theme shows the matching one.
+- `log`: what `app.log` gets. `"error"`: something failed, and the person lost something or may
+  have to act. `"info"` (default) adds rare events: the start and the end, apollo-core and
+  machines that come and go, updates, a mod that fails. `"debug"` adds what helps to find a fault.
+  It counts as soon as the file is saved. `APOLLO_APP_LOG=debug` sets it for one start.
+  What fails again and again is one line until it works again. At no level does the log have
+  what is typed or printed, prompts, arguments, the clipboard, contents of files, keys,
+  or what a server, ssh, an agent or a mod says; only the names of agents, panes, spaces,
+  machines and mods.
 - `updates`: In release builds, `"auto"` (default) and `"notify"` both check
   hourly and only notify you. `"off"` checks only on Check now or
   `app.check_updates`. Download opens Apollo's GitHub Releases page;
@@ -1616,7 +1627,8 @@ All of it is in `apollo.d.ts`. In short:
   mod: `cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); …; cx.notify(); } })`).
 
 Mods are trusted code: commands and network access (including `fetch`) are unrestricted.
-Other built-ins: `localStorage` (shared by mod and props), `console.log`, `fetch`,
+Other built-ins: `localStorage` (shared by mod and props), `console` (`apollo-app check` prints
+its `warn` and `error`; `app.log` never has their text), `fetch`,
 `import * as fs from "fs/promises"` (read in home, write under `~/.config/apollo-app`).
 
 ## apollo-core (`apc`)

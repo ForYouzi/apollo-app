@@ -39,6 +39,19 @@ pub(super) fn disconnected<'a>(machines: impl Iterator<Item = &'a Value>) -> std
     machines.filter(|m| m["state"] == "disconnected").filter_map(|m| Some((m["name"].as_str()?.to_owned(), m.clone()))).collect()
 }
 
+/// One line when a machine of a listing comes, goes or can't be used.
+pub(super) fn tell<'a>(machines: impl Iterator<Item = &'a Value>) {
+    for machine in machines {
+        let (Some(name), Some(state)) = (machine["name"].as_str(), machine["state"].as_str().filter(|s| *s != "connecting")) else { continue };
+        let now = format!("machine {name}: {state}");
+        if logs::began(&now) {
+            logs::ended(&format!("machine {name}"));
+            logs::began(&now);
+            logs::info!("{}: {}", logs::machine(name), logs::word(state));
+        }
+    }
+}
+
 /// Spaces keep their colors when their machine gets another name: `now` gives it.
 pub(super) fn recolor<'a>(now: impl Fn(&str) -> Option<&'a str>) {
     let Some(Value::Object(colors)) = mods::shared("space.colors") else { return };
@@ -206,9 +219,14 @@ impl AppWindow {
                 let handled = then(this, &result, window, cx);
                 match result {
                     _ if handled.is_some() => handled.unwrap(),
-                    Ok(value) => value,
+                    Ok(value) => {
+                        if name == "machine.update" { logs::info!("apollo-core on {} is updated", logs::machine(&machine)); }
+                        value
+                    }
                     Err(failure) => {
-                        tracing::warn!("{name} {machine}: {}", failure.message);
+                        // What a new one is reached with was typed.
+                        let on = match name.as_str() { "machine.add" => "a new machine".into(), "agent.interrupt" => logs::terminal(&machine), _ => logs::machine(&machine) };
+                        logs::error!("{name} failed for {on}: {}", if failure.kind.is_empty() { "no reason given" } else { logs::word(&failure.kind) });
                         if reply.is_none() && !this.draining {
                             let what = match name.as_str() {
                                 "machine.connect" => "connect to", "machine.disconnect" => "disconnect", "machine.rename" => "rename",

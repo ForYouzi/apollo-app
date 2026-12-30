@@ -22330,7 +22330,7 @@ interface Console {
  * `gpui.log`, which bought a name and nothing else.
  *
  * Needs no capability — a script that runs may say something — and output goes
- * to `tracing` under the `gpui_shell::script` target.
+ * to whoever checks the application. A host's log never has it.
  */
 declare const console: Console;
 declare module "console" {

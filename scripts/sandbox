@@ -85,14 +85,14 @@ start_window() {
     printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>%q\n' "$root/opened" >"$root/bin/$opener"
     chmod +x "$root/bin/$opener"
   done
-  HOME=${APOLLO_APP_SANDBOX_USER_HOME:-$HOME} PATH=$root/bin:$PATH WAYLAND_DISPLAY= setsid "$bin" >"$root/app.log" 2>&1 </dev/null &
+  HOME=${APOLLO_APP_SANDBOX_USER_HOME:-$HOME} PATH=$root/bin:$PATH WAYLAND_DISPLAY= setsid "$bin" >"$root/start.log" 2>&1 </dev/null &
   echo $! >"$root/pid"
   for _ in $(seq 100); do
-    "$bin" status >/dev/null 2>&1 && { echo "sandbox $name is up on $DISPLAY (log: $root/app.log)"; return 0; }
-    ours "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }
+    "$bin" status >/dev/null 2>&1 && { echo "sandbox $name is up on $DISPLAY (log: $APOLLO_APP_HOME/app.log)"; return 0; }
+    ours "$(cat "$root/pid")" || { cat "$root/start.log"; echo "sandbox $name died" >&2; return 1; }
     sleep 0.2
   done
-  echo "sandbox $name did not answer; see $root/app.log" >&2
+  echo "sandbox $name did not answer; see $root/start.log and $APOLLO_APP_HOME/app.log" >&2
   return 1
 }
 
@@ -115,7 +115,7 @@ case ${1:-} in
     echo "$out"
     ;;
   move | click | drag | type | key | hold | release) input "$@" ;;
-  log) cat "$root/app.log" ;;
+  log) cat "$APOLLO_APP_HOME/app.log" ;;
   opened) cat "$root/opened" 2>/dev/null || true ;;
   apc) shift; exec apc "$@" ;;
   *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;

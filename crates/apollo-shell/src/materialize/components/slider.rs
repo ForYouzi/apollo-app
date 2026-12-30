@@ -84,7 +84,7 @@ pub(in crate::materialize) fn warn_without_indicator(
     if records_bounds(arena, node, handle) {
         return;
     }
-    tracing::warn!(
+    advice!(
         "this Slider has no SliderIndicator under it, so nothing records the box pointer \
          positions are measured against: pressing or dragging it divides by a zero-sized box \
          and leaves the value stuck, with nothing on screen to say so. Nest a SliderIndicator \
@@ -110,7 +110,7 @@ pub(in crate::materialize) fn slider(
     // actions — and has no builder to override any of it.
     warn_unhonoured_a11y(&behavior, "Slider", &[]);
     let Some(state) = runtime.entities().slider(handle) else {
-        tracing::error!("slider handle {handle} is no longer live");
+        failed!("slider handle {handle} is no longer live");
         return div().into_any_element();
     };
 
@@ -138,14 +138,14 @@ pub(in crate::materialize) fn slider_track(
     warn_ignored_key(&behavior, "SliderTrack");
     warn_unhonoured_a11y(&behavior, "SliderTrack", &[]);
     let Some(state) = runtime.entities().slider(handle) else {
-        tracing::error!("slider handle {handle} is no longer live");
+        failed!("slider handle {handle} is no longer live");
         return div().into_any_element();
     };
 
     // `SliderTrack` is interactive but not stateful: hover lands on it, the
     // other two have no element identity to hang on.
     if states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "`active` and `focus` styles on a SliderTrack are ignored: it has no stable element \
              identity of its own. Put them on the SliderIndicator inside it"
         );
@@ -175,7 +175,7 @@ pub(in crate::materialize) fn slider_indicator(
     warn_ignored_key(&behavior, "SliderIndicator");
     warn_unhonoured_a11y(&behavior, "SliderIndicator", &[]);
     let Some(state) = runtime.entities().slider(handle) else {
-        tracing::error!("slider handle {handle} is no longer live");
+        failed!("slider handle {handle} is no longer live");
         return div().into_any_element();
     };
 
@@ -220,7 +220,7 @@ pub(in crate::materialize) fn slider_thumb(
 ) -> AnyElement {
     warn_unhonoured_a11y(&behavior, "SliderThumb", &[]);
     let Some(state) = runtime.entities().slider(handle) else {
-        tracing::error!("slider handle {handle} is no longer live");
+        failed!("slider handle {handle} is no longer live");
         return div().into_any_element();
     };
 
@@ -303,7 +303,7 @@ fn pin(refinement: &mut StyleRefinement, axis: Axis, along: f32) {
 /// Reports state styles on a part that cannot carry any.
 fn warn_unstateful(states: &StateStyles, component: &str, instead: &str) {
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a {component} are ignored: it is not an interactive element. Put \
              them on the {instead} inside it"
         );

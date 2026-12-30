@@ -79,7 +79,7 @@ fn menu(look: &mut Look, picture: &str, tab: &str, target: Value) {
     look.close();
 }
 
-fn terminal(address: &str, title: &str, cwd: &str, argv: &[&str], status: Option<(&str, &str)>, labels: Value) -> Value {
+pub(super) fn terminal(address: &str, title: &str, cwd: &str, argv: &[&str], status: Option<(&str, &str)>, labels: Value) -> Value {
     json!({
         "address": address, "state": "live", "argv": ["/bin/zsh", "-l"], "cwd": cwd, "title": title,
         "foreground": { "argv": argv, "cwd": cwd, "name": argv[0] },
@@ -91,7 +91,7 @@ fn terminal(address: &str, title: &str, cwd: &str, argv: &[&str], status: Option
 }
 
 /// Panes are (id, terminal, the name a person gave it).
-fn tab(id: &str, name: &str, kind: &str, panes: &[(&str, &str, &str)]) -> Value {
+pub(super) fn tab(id: &str, name: &str, kind: &str, panes: &[(&str, &str, &str)]) -> Value {
     let pane = |(id, terminal, name): &(&str, &str, &str)| {
         let mut pane = json!({ "id": id, "type": "block", "content": { "terminal": terminal } });
         if !name.is_empty() { pane["title"] = json!(name); }

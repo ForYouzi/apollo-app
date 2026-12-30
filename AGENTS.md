@@ -78,6 +78,15 @@ is installed when missing; files matching an earlier shipped original
 byte-for-byte are upgraded. Edited keys files are never replaced. Keep
 release originals in `src/keys/shipped/` when changing defaults.
 
+## Logs
+
+`src/logs.rs` is the one place that writes the app's log; a test fails when code goes
+around it. `logs::error!`, `info!` and `debug!`, no other levels. Write in our own words, with
+`logs::why` for an error: never a text that came from a person, a program, a server or a mod.
+Something that repeats goes through `logs::failing`. The mod runtime
+(`crates/apollo-shell`) reports with the macros of its `logs.rs`: what comes after the `;` is
+for `apollo-app check`, not for the log.
+
 ## Platform differences
 
 Gate per OS only where the OS really behaves differently. A one-line

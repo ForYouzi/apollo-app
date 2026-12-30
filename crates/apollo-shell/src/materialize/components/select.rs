@@ -201,7 +201,7 @@ where
     // style it was given and stops there, so there is no interactivity for a
     // hover or a pressed style to attach to.
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a {component} are ignored; put them on the element you drew as its \
              trigger"
         );
@@ -210,7 +210,7 @@ where
     let trigger = tracked_focus(runtime, &behavior, component);
     let content = content_focus(runtime, &behavior, component);
     if trigger.is_none() {
-        tracing::warn!(
+        advice!(
             "a {component} with no `track_focus` handle never takes the keyboard, so Escape, \
              Enter and the arrow keys reach nothing. Give it a FocusHandle and put the same \
              handle on the element you drew as its trigger"
@@ -284,10 +284,7 @@ pub(in crate::materialize) fn date_picker(
     );
 
     let Some(focus) = runtime.entities().focus(focus) else {
-        tracing::error!(
-            "the focus handle given to DatePicker.new(\"{id}\", handle) has been released, so \
-             there is no trigger left for the keyboard to reach and the picker is not rendered"
-        );
+        failed!("the focus handle given to a DatePicker has been released, so there is no trigger left for the keyboard to reach and the picker is not rendered"; id);
         return div().into_any_element();
     };
 

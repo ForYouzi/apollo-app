@@ -1152,7 +1152,7 @@ fn overlay_mutation_allowed(operation: &str) -> bool {
         None => true,
         Some(phase) if phase.allows_notify() => true,
         Some(phase) => {
-            tracing::warn!(
+            advice!(
                 "`{operation}` is not allowed during the `{}` phase; \
                  overlays may only be opened or closed while handling an event or a task",
                 phase.as_str()
