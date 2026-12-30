@@ -3,7 +3,7 @@
 #
 #   scripts/ci-core <folder>    apollo-core and apc, built from a pinned commit
 set -euo pipefail
-commit=521a6d7ff5440c9c86af9e14c47762e47a20400f
+commit=9bc74aca5d41ad2b462a45979829a10fce4e8a92
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 source=$(mktemp -d)
