@@ -23,6 +23,8 @@ mod scenes;
 #[cfg(unix)]
 mod shared;
 #[cfg(unix)]
+mod ssh;
+#[cfg(unix)]
 mod worktrees;
 
 use super::*;

@@ -84,6 +84,46 @@ const LOG: &str = "{api}git log --oneline -3; git status --short\r
 Ran 2 tests across 1 file. [8.00ms]\r
 {api}";
 
+/// An agent that another one started, in the middle of its work.
+const CART_TESTS: &str = "\x1b[1mWrite tests for the cart discount.\x1b[0m\r
+\r
+\x1b[38;5;174m●\x1b[0m I'll read how the total is added up, then test it with a discount.\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m(src/lib/price.ts)\r
+  \x1b[90m└ 7 lines\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mUpdate\x1b[0m(tests/cart.test.ts)\r
+  \x1b[90m└ 1 line added\x1b[0m\r
+    \x1b[90m4\x1b[0m \x1b[32m+ test(\"takes a discount off\", () => expect(total([{ price: 999, qty: 1 }], 0.1)).toBe(899));\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mRun\x1b[0m(bun test)\r
+  \x1b[90m└ 2 pass, 0 fail\x1b[0m\r
+\r
+\x1b[38;5;174m●\x1b[0m Both pass. Next are the edges: no discount, all of it, and one that leaves half a cent.\r
+\r
+\x1b[33m* Writing tests...\x1b[0m \x1b[90m4m\x1b[0m\r\n";
+
+const DISCOUNT: &str = "\x1b[1mAdd a discount to the cart, with tests.\x1b[0m\r\n\r
+\x1b[38;5;174m●\x1b[0m The total takes a discount now. One agent writes the tests, another one checks the rounding.\r\n";
+
+const INSTALL: &str = "\x1b[1mWrite the install page. Keep it short.\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m(README.md)\r
+  \x1b[90m└ 48 lines\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mWrite\x1b[0m(docs/install.md)\r
+  \x1b[90m└ 36 lines\x1b[0m\r
+\r
+\x1b[38;5;174m●\x1b[0m The page is in docs/install.md. It has three steps:\r
+\r
+  1. Download it for your system.\r
+  2. Open it.\r
+  3. Pick a folder for your first project.\r
+\r
+  A link at the end leads to the settings.\r
+\r
+\x1b[90m>\x1b[0m ";
+
 /// What core writes into the terminals of a machine whose line is lost.
 const LOST: &str = "\x18\r\x1b[0m\x1b[2K[line to devbox lost; reconnecting...]";
 
@@ -94,7 +134,15 @@ fn screens(of: &[(&str, &str)]) -> HashMap<String, String> {
 
 fn labels(space: &str, tab: &str) -> Value { json!({ "apollo.space": space, "apollo.tab": tab }) }
 
-/// A project of this computer: three spaces, with an agent of another kind or state in each.
+/// An agent that `starter` started: it has no pane, and the name it was given.
+fn child(address: &str, name: &str, cwd: &str, argv: &[&str], status: (&str, &str), starter: &str) -> Value {
+    let mut child = terminal(address, "", cwd, argv, Some(status), json!({ "apollo.name": name, "apollo.name-kind": argv[0] }));
+    child["parent"] = starter.into();
+    child
+}
+
+/// A project of this computer: three spaces, with an agent of another kind or state in each. One of
+/// them started two more, and one goes to the background (`on_this_computer`).
 fn here(home: &str) -> World {
     let at = |folder: &str| format!("{home}/{folder}");
     let (shop, docs, infra) = (at("storefront"), at("docs-site"), at("infra"));
@@ -107,14 +155,18 @@ fn here(home: &str) -> World {
             terminal("t5", "Fix the login redirect", &shop, &["codex"], Some(("codex", "blocked")), labels("w1", "w1:t4")),
             terminal("t6", "✳ Write the install page", &docs, &["claude"], Some(("claude-code", "idle")), labels("w2", "w2:t1")),
             terminal("t7", "Move CI to arm64", &infra, &["copilot"], Some(("copilot", "working")), labels("w3", "w3:t1")),
+            child("t8", "Write the cart tests", &shop, &["claude"], ("claude-code", "working"), "t4"),
+            child("t9", "Check the rounding", &shop, &["codex"], ("codex", "idle"), "t4"),
+            // Without labels: with those of a tab, the window would put it back there.
+            terminal("t11", "✳ Look for dead links", &docs, &["claude"], Some(("claude-code", "working")), json!({})),
         ],
-        screens: screens(&[("t1", DEV), ("t2", TREE), ("t3", DIFF)]),
+        screens: screens(&[("t1", DEV), ("t2", TREE), ("t3", DIFF), ("t4", DISCOUNT), ("t6", INSTALL), ("t8", CART_TESTS)]),
         documents: [(String::new(), json!({ "spaces": [
             { "id": "w1", "name": "storefront", "folder": shop, "tabs": [
                 tab("w1:t1", "dev server", "row", &[("w1:p1", "t1", ""), ("w1:p2", "t2", "")]), tab("w1:t2", "tests", "row", &[("w1:p3", "t3", "")]),
                 tab("w1:t3", "", "row", &[("w1:p4", "t4", "")]), tab("w1:t4", "", "row", &[("w1:p5", "t5", "")]),
             ] },
-            { "id": "w2", "name": "docs-site", "folder": docs, "tabs": [tab("w2:t1", "", "row", &[("w2:p6", "t6", "")])] },
+            { "id": "w2", "name": "docs-site", "folder": docs, "tabs": [tab("w2:t1", "", "row", &[("w2:p6", "t6", "")]), tab("w2:t2", "", "row", &[("w2:p8", "t11", "")])] },
             { "id": "w3", "name": "infra", "folder": infra, "tabs": [tab("w3:t1", "", "row", &[("w3:p7", "t7", "")])] },
         ] }))].into(),
         machines: json!({ "machines": [] }),
@@ -122,7 +174,7 @@ fn here(home: &str) -> World {
     }
 }
 
-/// A project here, and two on devbox.
+/// A project here, and two on devbox. An agent on each started another one.
 fn with_devbox(home: &str, lost: bool) -> World {
     let (shop, api, training) = (format!("{home}/storefront"), "/home/me/api", "/home/me/training");
     let after = if lost { LOST } else { "" };
@@ -133,6 +185,8 @@ fn with_devbox(home: &str, lost: bool) -> World {
             terminal("devbox/t2", "zsh", api, &["zsh"], None, labels("w1", "w1:t1")),
             terminal("devbox/t3", "✳ Fix the login redirect", api, &["claude"], Some(("claude-code", "blocked")), labels("w1", "w1:t2")),
             terminal("devbox/t4", "Resume from a checkpoint", training, &["copilot"], Some(("copilot", "working")), labels("w2", "w2:t1")),
+            child("t2", "Write the cart tests", &shop, &["claude"], ("claude-code", "working"), "t1"),
+            child("devbox/t5", "Test the redirect", api, &["claude"], ("claude-code", "idle"), "devbox/t3"),
         ],
         screens: screens(&[("devbox/t1", &format!("{API}{after}")), ("devbox/t2", &format!("{LOG}{after}"))]),
         documents: [
@@ -179,9 +233,9 @@ fn readme() {
     // Since when each agent does what it does.
     let start = Instant::now();
     let (mut world, since) = if run == "readme-here" {
-        (here(&home), vec![("t5", "blocked", 2), ("t7", "working", 6), ("t4", "working", 14), ("t6", "idle", 41)])
+        (here(&home), vec![("t5", "blocked", 2), ("t7", "working", 6), ("t4", "working", 14), ("t6", "idle", 41), ("t8", "working", 4), ("t9", "idle", 3), ("t11", "working", 22)])
     } else {
-        (with_devbox(&home, run == "readme-away"), vec![("t1", "working", 14), ("devbox/t3", "blocked", 2), ("devbox/t4", "working", 48)])
+        (with_devbox(&home, run == "readme-away"), vec![("t1", "working", 14), ("devbox/t3", "blocked", 2), ("devbox/t4", "working", 48), ("t2", "working", 4), ("devbox/t5", "idle", 9)])
     };
     let since: serde_json::Map<_, _> = since.into_iter().map(|(agent, status, minutes)| (agent.to_owned(), json!({ "s": status, "at": minutes_ago(minutes) }))).collect();
     let store = mods::app_dir().join("data/sheet-side/store-lists.json");
@@ -200,6 +254,8 @@ fn readme() {
 }
 
 fn on_this_computer(look: &mut Look, home: &str) {
+    look.run("agent.background", json!({ "terminal": "t11" }));
+    look.wait();
     look.run("pane.focus", json!({ "pane": "w1:p2" }));
     shoot(look, "hero");
     look.click(247., 21., 1);
@@ -216,9 +272,13 @@ fn on_this_computer(look: &mut Look, home: &str) {
     look.wait();
     let at = point(px(700.), px(420.));
     look.point(700., 420.);
-    look.cx.update_window(look.window, |_, window, cx| window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
-        position: at, delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-30_000.))), ..Default::default()
-    }), cx)).unwrap();
+    // To its end, and back until the row at the top is whole.
+    for by in [-30_000., 38.] {
+        look.cx.update_window(look.window, |_, window, cx| window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position: at, delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))), ..Default::default()
+        }), cx)).unwrap();
+        look.settle();
+    }
     // The scrollbar goes away again after a while, by a clock that is not ours.
     std::thread::sleep(Duration::from_millis(1500));
     shoot(look, "settings");
@@ -241,7 +301,29 @@ fn on_this_computer(look: &mut Look, home: &str) {
     shoot(look, "diff");
     look.run("layout.show", json!({ "id": "panel" }));
     look.wait();
+    // Opens tests, src and src/lib: that is where files changed.
+    for y in [116., 88., 116.] { look.click(990., y, 1); }
+    look.point(700., 600.);
+    look.wait();
     shoot(look, "files");
+    look.run("layout.hide", json!({ "id": "panel" }));
+
+    look.run("tab.select", json!({ "index": 3 }));
+    look.run("agent.focus", json!({ "terminal": "t8" }));
+    look.wait();
+    look.keys("shift-a l s o space t r y space a n space e m p t y space c a r t");
+    shoot(look, "child");
+    look.close();
+
+    // The menu of an agent, by the right button on its card.
+    look.run("space.select", json!({ "id": "w2" }));
+    let at = point(px(214.), px(560.));
+    look.point(214., 560.);
+    look.cx.update_window(look.window, |_, window, cx| window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Right, position: at, click_count: 1, ..Default::default()
+    }), cx)).unwrap();
+    look.wait();
+    shoot(look, "background");
 }
 
 fn show_api(look: &mut Look) {
