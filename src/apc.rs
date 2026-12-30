@@ -238,7 +238,13 @@ struct Routes {
 /// The supported core API generation; a generation change requires a matching app update.
 pub const GENERATION: u64 = 1;
 /// What the app calls on the core: a core without one of them can't run it.
-pub const USES: &[&str] = &["terminal.run", "terminal.list", "terminal.kill", "terminal.label", "terminal.attach", "terminal.keep", "doc.get", "doc.set", "events.subscribe"];
+pub const USES: &[&str] = &[
+    "events.subscribe", "server.status", "doc.get", "doc.set",
+    "terminal.run", "terminal.list", "terminal.get", "terminal.read", "terminal.send", "terminal.interrupt", "terminal.label", "terminal.keep",
+    "terminal.kill", "terminal.attach", "terminal.clear", "terminal.processes", "terminal.resume", "terminal.recover",
+    "machine.list", "machine.add", "machine.connect", "machine.disconnect", "machine.update", "machine.rename", "machine.rm", "machine.exec",
+    "file.stat", "file.list",
+];
 
 #[derive(Debug)]
 pub struct RpcError(pub Value);
@@ -248,7 +254,12 @@ impl RpcError {
 }
 impl std::fmt::Display for RpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0.get("message").and_then(Value::as_str).unwrap_or("core call failed"))?;
+        let message = self.0.get("message").and_then(Value::as_str).unwrap_or("core call failed");
+        write!(f, "{message}")?;
+        // Core's hint may only say "update apc there": always the command, which `outdated` finds again.
+        if self.kind() == Some("needs_update") && let Some((machine, _)) = message.split_once("'s apc") {
+            return write!(f, " (apc machine update {machine})");
+        }
         if let Some(hint) = self.0.pointer("/data/hint").and_then(Value::as_str) { write!(f, " ({hint})")?; }
         Ok(())
     }
@@ -257,6 +268,12 @@ impl std::error::Error for RpcError {}
 
 pub fn error_kind(error: &anyhow::Error) -> Option<&str> {
     error.downcast_ref::<RpcError>().and_then(RpcError::kind)
+}
+
+/// The machine an error says to update apollo-core on.
+pub fn outdated(error: &str) -> Option<&str> {
+    let (_, name) = error.split_once("apc machine update ")?;
+    name.split([')', ' ']).next().filter(|name| !name.is_empty())
 }
 
 /// More of what a failed call says (`cause`, `started`, `terminal`).
@@ -1113,8 +1130,45 @@ mod tests {
         assert_eq!(check(&hello(1, "9.9.9", USES)), Ok(()));
         assert_eq!(check(&hello(1, "0.0.1", USES)), Err(Mismatch::TooOld { have: "0.0.1".into(), need: core_min().into() }));
         assert_eq!(check(&hello(2, "9.9.9", USES)), Err(Mismatch::Newer { generation: 2 }));
-        assert_eq!(check(&hello(1, "9.9.9", &["terminal.run"])), Err(Mismatch::Missing(USES[1..].iter().map(|m| m.to_string()).collect())));
+        assert_eq!(check(&hello(1, "9.9.9", &["terminal.run"])), Err(Mismatch::Missing(USES.iter().filter(|m| **m != "terminal.run").map(|m| m.to_string()).collect())));
+        // The screen for it says to update core, and how.
+        let older: Vec<&str> = USES.iter().copied().filter(|m| *m != "terminal.resume").collect();
+        let why = check(&hello(1, "9.9.9", &older)).unwrap_err();
+        let (title, body, foot) = crate::setup::mismatch(&why);
+        assert_eq!(title, "Apollo needs a newer apollo-core");
+        assert!(body.contains("(terminal.resume)") && foot.ends_with("apc update"), "{body} {foot}");
         // 0.10 is newer than 0.9 (numbers, not text).
         assert!(semver("0.10.0") > semver("0.9.3"));
+    }
+
+    /// A call left out of the list would fail in the middle of something, on a core that lacks it.
+    #[test]
+    fn every_call_is_in_the_list() {
+        let mut folders = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut seen = 0;
+        while let Some(folder) = folders.pop() {
+            for path in std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()) {
+                if path.is_dir() { folders.push(path); continue; }
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for start in ["call(\"", "call(core, \"", "call(&core, \"", "call_timeout(\""] {
+                    for method in text.split(start).skip(1).filter_map(|rest| rest.split('"').next()).filter(|m| m.contains('.')) {
+                        assert!(USES.contains(&method), "{}: {method}", path.display());
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        assert!(seen > 20, "{seen}");
+    }
+
+    #[test]
+    fn an_older_machines_error_says_how_to_update_it() {
+        let error = |message: &str, hint: &str| RpcError(json!({ "message": message, "data": { "kind": "needs_update", "hint": hint } })).to_string();
+        let old = error("devbox's apc is older: it knows neither recovery by hand nor outlive_parent of a running one", "update apc there; nothing was changed");
+        assert!(old.ends_with("running one (apc machine update devbox)"), "{old}");
+        assert_eq!(outdated(&format!("terminal.keep: {old}")), Some("devbox"));
+        assert_eq!(outdated("devbox needs a core update; run apc machine update devbox"), Some("devbox"));
+        assert_eq!(outdated("devbox is unreachable: timed out (apc machine ls shows when it comes back)"), None);
+        assert_eq!(error("the running core is older than this apc", "apc server restart"), "the running core is older than this apc (apc server restart)");
     }
 }
