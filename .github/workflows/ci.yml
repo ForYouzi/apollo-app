@@ -259,6 +259,18 @@ jobs:
             curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
             echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
           fi
+      # Rust: what nothing on this system uses, with every public item of our crates counted.
+      # Mods: a file, export, import or method without a user.
+      - name: Nothing unused
+        run: |
+          python=python3
+          if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+          $python scripts/dead-code.py test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run
+          bun install --frozen-lockfile
+          bun test scripts/unused.test.ts
       # What the Changes page has git do to a person's files, with each system's own git and shell.
       - name: Test Changes on real repositories
         if: matrix.platform != 'linux-x86_64'

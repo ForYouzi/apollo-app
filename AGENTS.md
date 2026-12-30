@@ -96,6 +96,12 @@ Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
   `--test` targets. For the mod runtime in `crates/apollo-shell`, run
   `cargo test --locked -p apollo-shell --lib`. Never run `shot_pixels` (or a
   bare `cargo test`, which includes it) in an agent session: it opens windows.
+- Nothing stays that nothing uses: after a build,
+  `python3 scripts/dead-code.py test --locked -p apollo-app --bins --no-run`
+  lists unused Rust of our crates (public items too) and unused dependencies,
+  and `bun test scripts/unused.test.ts` the same for the shipped mods. What
+  only tests need is behind `#[cfg(test)]`, what one system needs behind its
+  `cfg`: CI runs both on each system.
 - `bun test scripts/docs.test.ts` and `bun scripts/docs.ts check` check the
   docs; `just docs-generate` refreshes `wiki/Commands*.md` from `src/commands.rs`.
 - When dependencies or bundled assets change, run `just notices`.
