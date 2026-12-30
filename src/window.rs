@@ -6045,7 +6045,9 @@ impl AppWindow {
                 div().absolute().inset_0().id(SharedString::from(format!("backdrop-{id}")))
                     .when(project_modal || o.kind == OverlayKind::Dialog, |d| d.occlude())
                     .when(!o.modal || o.kind == OverlayKind::Popup, |d| {
-                        if project_modal {
+                        if id == PEEK {
+                            d.on_click(cx.listener(move |this, click: &ClickEvent, w, cx| this.leave_child(click.position(), w, cx)))
+                        } else if project_modal {
                             d.on_click(cx.listener(move |this, _, w, cx| this.close_overlay(&id, w, cx)))
                         } else {
                             d.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, w, cx| this.close_overlay(&id, w, cx)))
@@ -10460,6 +10462,45 @@ export default class extends View {
             this.run_as("agent.sort", json!({"by":"space"}), false, window, cx);
             assert_eq!(crate::mods::shared("agents.sort").unwrap(), "grouped");
         });
+    }
+
+    #[test]
+    fn one_click_goes_from_a_childs_view_to_another_agent() {
+        in_own_process("click_through");
+    }
+
+    #[gpui::test]
+    fn click_through(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("click_through") { return; }
+        let list = r#"import { View, div } from "gpui-kit"; import { run } from "apollo";
+            export default class extends View { render() { return div().id("card").size_full().on_click(() => run("agent.focus", { terminal: "t9" })); } }"#;
+        let (view, cx) = open_window(cx, "agents", list, json!({"id":"test","type":"row","children":[
+            {"id":"list","type":"block","size":{"px":60},"content":{"mod":"agents"}}, {"id":"main","type":"block","content":{"tab":"active"}},
+        ]}));
+        let terminal = |address: &str, parent: serde_json::Value| json!({"address":address,"parent":parent,"state":"live","title":address,"labels":{},"created_ms":1,
+            "status":{"state":"working","app":"claude-code"},"foreground":{"argv":["claude"]}});
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "local", "", crate::model::Tab::new("t", "", "p", "t1"));
+            this.model.add_tab_unselected("s", crate::model::Tab::new("u", "", "p9", "t9"));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.terminals_listed(json!({"terminals":[terminal("t1", json!(null)), terminal("t3", json!("t1")), terminal("t9", json!(null))]}), window, cx);
+        });
+        let click = |cx: &mut gpui::VisualTestContext, x: f32| {
+            cx.simulate_click(point(px(x), px(300.)), Default::default());
+            cx.run_until_parked();
+            cx.executor().advance_clock(std::time::Duration::from_millis(60));
+            cx.run_until_parked();
+        };
+        let mut shown = |cx: &mut gpui::VisualTestContext, x: f32| {
+            view.update_in(cx, |this, window, cx| this.run("agent.focus", json!({"terminal":"t3"}), window, cx));
+            cx.run_until_parked();
+            click(cx, x);
+            view.update_in(cx, |this, _, _| (this.overlays.iter().any(|o| o.id == super::PEEK), this.model.active_tab().unwrap().id.clone()))
+        };
+        // Beside the view, over the tab: it closes, and nothing under it gets the click. On the list: on to that agent.
+        assert_eq!(shown(cx, 80.), (false, "t".into()));
+        assert_eq!(shown(cx, 30.), (false, "u".into()));
     }
 
     #[test]

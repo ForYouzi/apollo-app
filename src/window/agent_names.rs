@@ -172,6 +172,24 @@ impl AppWindow {
         shown.filter(|a| self.model.pane_of(a).is_none() && self.model.status(a).is_some())
     }
 
+    /// A click beside the view of an agent without a pane closes it. On the list of agents that click
+    /// is for the agent under it, so one click goes on to that one.
+    pub(super) fn leave_child(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlay(PEEK, window, cx);
+        let lists = |n: &&Node| matches!(&n.kind, Kind::Block { content: Content::Mod { name, .. } } if name == "sheet-side" || name == "agents");
+        let hit = |n: &Node| self.bounds.borrow().get(&n.id).is_some_and(|b| b.contains(&at));
+        if !self.shown_chrome().walk().into_iter().filter(lists).any(hit) { return; }
+        // Once the window is drawn without the view. If it isn't yet, the click gets here again.
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            let _ = cx.update(|window, cx| {
+                let (button, position) = (MouseButton::Left, at);
+                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button, position, click_count: 1, ..Default::default() }), cx);
+                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, click_count: 1, ..Default::default() }), cx);
+            });
+        }).detach();
+    }
+
     /// Goes to an agent: to its pane, or over the tab when it has none.
     pub(super) fn switch_to_agent(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.pane_of(address).is_none() && !self.shows_agent() { return self.peek_terminal(address, window, cx); }
