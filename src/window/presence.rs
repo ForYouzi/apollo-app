@@ -15,6 +15,9 @@ const LASTS_MS: u64 = 60_000;
 /// For so long an alert waits for the line over which the windows decide who rings. Then it rings anyway:
 /// better twice than never.
 const NO_LINE: Duration = Duration::from_secs(30);
+/// The windows that lost a core come back one after the other: who is there first waits so long for the
+/// documents of the others.
+const SETTLES: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(super) struct Presence {
@@ -39,6 +42,8 @@ struct Place {
     /// What was written, or is being written.
     told: Option<(Vec<String>, bool, bool, Vec<String>)>,
     at: Option<Instant>,
+    /// Since when this core has the document.
+    since: Option<Instant>,
     busy: bool,
 }
 
@@ -125,11 +130,15 @@ impl AppWindow {
         let version = place.version;
         cx.spawn(async move |this, cx| {
             let written = cx.background_executor().spawn(async move { write(&core, &id, version, &value, Duration::from_secs(5), &over) }).await;
+            let now = cx.background_executor().now();
             let _ = this.update(cx, |this, _| {
                 let Some(place) = this.presence.places.get_mut(&machine) else { return };
                 place.busy = false;
                 match written {
-                    Ok(version) => (place.version, place.failures) = (version, 0),
+                    Ok(version) => {
+                        (place.version, place.failures) = (version, 0);
+                        place.since.get_or_insert(now);
+                    }
                     // The next look writes it again, to another machine over a new line.
                     Err(e) => {
                         place.lost();
@@ -171,18 +180,19 @@ impl AppWindow {
 
     /// Does it unless another window, which can be Apollo TUI's, rings for the same alert of this agent. The
     /// clients of the core that has the agent decide that: others don't hear of it. While there is no line
-    /// to it, the alert waits, and is dropped when the agent is no longer what it was about.
+    /// to it, or a new one, the alert waits, and is dropped when the agent is no longer what it was about.
     pub(super) fn if_it_rings(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>, ring: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
         if !self.core.hello["core"]["id"].is_string() { return ring(self, window, cx); }
         let (agent, about) = (agent.to_owned(), self.model.status(agent).map(str::to_owned));
         cx.spawn_in(window, async move |this, cx| {
             let mut waited = Duration::ZERO;
             let (core, ahead_ms, kind, own) = loop {
+                let now = cx.background_executor().now();
                 let asks = this.update(cx, |this, _| {
-                    let (core, ahead_ms) = match shared::on(&agent) {
-                        None => (this.core.clone(), 0),
-                        Some(machine) => this.presence.places.get(machine).and_then(|place| Some((place.line.clone().filter(|line| !line.gone())?, place.ahead_ms)))?,
-                    };
+                    let machine = shared::on(&agent);
+                    let place = this.presence.places.get(machine.unwrap_or("")).filter(|place| place.since.is_some_and(|since| now.duration_since(since) >= SETTLES))?;
+                    let core = if machine.is_none() { this.core.clone() } else { place.line.clone().filter(|line| !line.gone())? };
+                    let ahead_ms = place.ahead_ms;
                     Some((core, ahead_ms, this.agent_kind(&agent), name(this.presence.id.as_deref()?)))
                 });
                 match asks {
@@ -204,6 +214,9 @@ impl AppWindow {
         }).detach();
     }
 
+    /// The core here is another one now, which knows no window yet.
+    pub(super) fn presence_again(&mut self) { if let Some(place) = self.presence.places.get_mut("") { place.lost(); } }
+
     /// The window closes: the others need not wait until its documents are too old.
     pub(super) fn end_presence(&mut self) {
         let Some(id) = self.presence.id.take() else { return };
@@ -218,16 +231,16 @@ impl AppWindow {
 #[cfg(test)]
 impl Presence {
     /// This window as `id`, which knows a machine, with a line to it or without.
-    pub(super) fn set_up(&mut self, id: &str, machine: &str, line: Option<Arc<Core>>) {
+    pub(super) fn set_up(&mut self, id: &str, machine: &str, line: Option<Arc<Core>>, since: Instant) {
         self.id = Some(id.into());
-        self.places.insert(machine.into(), Place { line, at: Some(Instant::now()), again: Some(Instant::now() + Duration::from_secs(60)), ..Place::default() });
+        self.places.insert(machine.into(), Place { since: line.is_some().then_some(since), line, at: Some(Instant::now()), again: Some(Instant::now() + Duration::from_secs(60)), ..Place::default() });
     }
 }
 
 impl Place {
     /// It hears nothing: the next look tells it again. Its line may be dead without a word.
     fn lost(&mut self) {
-        self.told = None;
+        (self.told, self.since) = (None, None);
         if self.line.take().is_some() { self.pause(); }
     }
 

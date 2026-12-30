@@ -1202,6 +1202,7 @@ impl AppWindow {
         }
         Self::note_core(&core);
         self.core = core.clone();
+        self.presence_again();
         self.publish(cx);
         for t in self.terms.values() {
             t.view.update(cx, |v, cx| v.reattach(core.clone(), cx));

@@ -281,7 +281,7 @@ fn alert_without_a_line(cx: &mut gpui::TestAppContext) {
         view.update_in(cx, |this, window, cx| {
             this.core = crate::apc::stand_in(json!({ "core": { "id": "c" } }), |_, _, _| Ok(json!({})));
             this.presence = Default::default();
-            this.presence.set_up("a", "box", None);
+            this.presence.set_up("a", "box", None, cx.background_executor().now());
             this.model.agents.insert("box/t1".into(), crate::model::Agent { word: Some("blocked".into()), running: true, ..Default::default() });
             let heard = rings.clone();
             this.if_it_rings("box/t1", window, cx, move |_, _, _| heard.set(heard.get() + 1));
@@ -289,10 +289,12 @@ fn alert_without_a_line(cx: &mut gpui::TestAppContext) {
         let wait = |cx: &mut gpui::VisualTestContext, secs: u64| for _ in 0..secs * 4 { cx.run_until_parked(); cx.executor().advance_clock(Duration::from_millis(250)); cx.run_until_parked(); };
         wait(cx, 5);
         assert_eq!(rings.get(), 0, "{what}: not without a line");
-        view.update_in(cx, |this, _, _| {
-            if comes { this.presence.set_up("a", "box", Some(there(others))); }
+        view.update_in(cx, |this, _, cx| {
+            if comes { this.presence.set_up("a", "box", Some(there(others)), cx.background_executor().now()); }
             this.model.agents.get_mut("box/t1").unwrap().word = Some(state.into());
         });
+        wait(cx, 1);
+        assert_eq!(rings.get(), 0, "{what}: another one may still come back");
         wait(cx, 26);
         assert_eq!(rings.get(), rang, "{what}");
     }

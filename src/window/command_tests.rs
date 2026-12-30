@@ -533,6 +533,8 @@ fn closes_before_its_popup(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
     if !running_alone("closes_before_its_popup") { return; }
     let (view, cx, requests) = with_spaces(cx);
+    // A command over the tabs starts on a thread of its own.
+    cx.executor().allow_parking();
     view.update_in(cx, |this, window, cx| assert_eq!(this.run_as("shell.run", json!({"line":"top"}), false, window, cx), json!({"ok":true})));
     let labels = requests.recv_timeout(std::time::Duration::from_secs(10)).unwrap().1["labels"].clone();
     let by: apollo_layout::Writer = serde_json::from_str(labels["apollo.popup"].as_str().unwrap()).unwrap();
@@ -552,6 +554,8 @@ fn popup_on_a_renamed_machine(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
     if !running_alone("popup_on_a_renamed_machine") { return; }
     let (view, cx, requests) = with_spaces(cx);
+    // A command over the tabs starts on a thread of its own.
+    cx.executor().allow_parking();
     let list = |cx: &mut gpui::VisualTestContext, all: &[(&str, &str)]| {
         view.update_in(cx, |this, window, cx| {
             this.documents_updated(Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})), Vec::new(), window, cx);
