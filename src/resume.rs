@@ -91,6 +91,10 @@ struct Seen {
     wrote: Option<String>,
     /// What core was told last, and for which process.
     told: Option<((u32, u64), Option<Command>)>,
+    /// The command that core didn't take for this process.
+    refused: Option<((u32, u64), Command)>,
+    /// The conversation that a newer terminal has instead of this one.
+    lost: Option<String>,
 }
 
 /// By address.
@@ -167,15 +171,21 @@ impl apollo_agents::System for Lookup<'_> {
 }
 
 /// The agent that was started again with the conversation on the labels and has not said so yet: they
-/// still name the process before it.
+/// still name the process before it. It has the words that the label says for that: the id alone can
+/// be a message of a person.
 fn goes_on(pane: &Pane, agent: Agent, owner: Owner, answer: &Value) -> Option<(Conversation, u32)> {
     let before = pane.labels.get(PID_LABEL)?.parse::<u32>().ok()?;
     if listed(answer).any(|p| number(&p["pid"]) == Some(before)) { return None; }
     let conversation = Conversation::parse(pane.labels.get(CONVERSATION_LABEL)?).filter(|c| c.agent() == agent)?;
-    let names = |word: &String| word.strip_suffix(conversation.id()).is_some_and(|start| start.is_empty() || start.ends_with('='));
+    const PLACE: &str = "{conversation}";
+    let label: Value = serde_json::from_str(pane.labels.get(RESUME_LABEL)?).ok()?;
+    let start: Vec<String> = serde_json::from_value(label["argv"].clone()).ok()?;
+    let at = start.iter().position(|word| word.contains(PLACE)).filter(|at| *at > 0)?;
+    let there = start[at].replace(PLACE, conversation.id());
+    let opens = |words: &[String]| words[1] == there && (start[at] != PLACE || words[0] == start[at - 1]);
     let opened: Vec<u32> = listed(answer).filter_map(|p| {
         let (pid, argv): (u32, Vec<String>) = (number(&p["pid"])?, serde_json::from_value(p["argv"].clone()).ok()?);
-        (belongs(answer, pid, owner.pid) && resume::runs(agent, &argv) && argv.iter().skip(1).any(names)).then_some(pid)
+        (belongs(answer, pid, owner.pid) && resume::runs(agent, &argv) && argv.windows(2).any(opens)).then_some(pid)
     }).collect();
     // npm's launcher has the same words. The hook takes one below the process on the label for an agent
     // inside of it, so the label must name the last.
@@ -260,6 +270,10 @@ fn write_label(pane: &Pane, text: String, system: &dyn System, seen: &mut Seen) 
     done.is_ok()
 }
 
+fn claude_folder(running: &Running, home: &Path) -> PathBuf {
+    if running.folder.is_empty() { home.join(".claude") } else { PathBuf::from(&running.folder) }
+}
+
 /// What core is to start again, if there is something to say. None: nothing is known, so it keeps
 /// what it has.
 fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Option<Command>> {
@@ -268,11 +282,13 @@ fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Op
     if let Some(conversation) = &running.conversation {
         let mut labels = running.labels.clone();
         labels.insert(RESUME_LABEL.into(), label.into());
+        // The hook may have missed its first message.
+        if running.agent == Agent::Claude && is_here && labels.get(NEW_LABEL).is_some_and(|new| !new.is_empty())
+            && session(&claude_folder(running, home), &running.who).is_some_and(|session| session.started && session.conversation == *conversation) { labels.remove(NEW_LABEL); }
         return Some(resume::from_labels(&labels, &running.who, conversation).map(|argv| Command { argv, cwd: None, key: Some(conversation.key()) }));
     }
     if running.agent != Agent::Claude || !is_here { return None; }
-    let dir = if running.folder.is_empty() { home.join(".claude") } else { PathBuf::from(&running.folder) };
-    let session = session(&dir, &running.who)?;
+    let session = session(&claude_folder(running, home), &running.who)?;
     let cwd = Some(session.cwd).filter(|cwd| Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control))?;
     // It can't open one without a message.
     if !session.started { return Some(Some(Command { argv: start.clone(), cwd: Some(cwd), key: None })); }
@@ -300,7 +316,7 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
     if told.generation != generation {
         told.generation = generation;
         // Of a process from before, core would only forget the command.
-        for seen in told.seen.values_mut() { (seen.looked, seen.running, seen.wrote, seen.told) = (None, None, None, None); }
+        for seen in told.seen.values_mut() { (seen.looked, seen.running, seen.wrote, seen.told, seen.refused) = (None, None, None, None, None); }
     }
     let here: HashSet<&str> = panes.iter().map(|p| p.address.as_str()).collect();
     told.seen.retain(|address, _| here.contains(address.as_str()));
@@ -335,6 +351,12 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
         if let Some(why) = why.filter(|_| on && seen.wrote.as_ref() != Some(&text)) {
             crate::logs::debug!("{} gets a shell after a restart, not its agent: {why}", crate::logs::terminal(&pane.address));
         }
+        // Apollo TUI's setting is off, or it knows that this one can't come back.
+        let theirs_not = || pane.labels.get(RESUME_LABEL).and_then(|label| parts(label)).is_some_and(|(process, has)| !has && parts(&text).is_some_and(|(ours, _)| ours == process));
+        if theirs && theirs_not() {
+            seen.told = None;
+            continue;
+        }
         let (who, wish) = (running.who, wish(running, &text, system.is_here(&pane.address), home));
         let word = match wish {
             Some(Some(command)) => Some(command),
@@ -348,7 +370,7 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
             // that says whether there is something.
             nothing => {
                 let done = seen.told.as_ref() == Some(&((who.pid, who.started_ms), None));
-                if !done && (!on || has_one_of_ours(pane, seen.told.as_ref(), running, nothing.is_none())) && !tell(&pane.address, who.pid, None, system) { continue; }
+                if !done && (!on || has_one_of_ours(pane, seen.told.as_ref(), running, nothing.is_none())) && tell(&pane.address, who.pid, None, system) == Answer::Later { continue; }
                 seen.told = Some(((who.pid, who.started_ms), None));
                 None
             }
@@ -366,45 +388,68 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
     let has = |told: &Told, pane: &Pane, who: &Owner, command: Option<&Command>| {
         told.seen[&pane.address].told.as_ref().is_some_and(|(process, last)| *process == (who.pid, who.started_ms) && last.as_ref() == command)
     };
+    let gave_up = |told: &Told, pane: &Pane, who: &Owner, command: &Command| has(told, pane, who, None) && told.seen[&pane.address].lost == command.key;
     // The hook of an older one, which went to it just now, took it from the newest: that is told again.
-    let moved: HashSet<_> = lost.iter().filter(|(pane, who, _)| !has(told, pane, who, None)).filter_map(|(pane, _, command)| key(pane, command)).collect();
+    let moved: HashSet<_> = lost.iter().filter(|(pane, who, command)| !gave_up(told, pane, who, command)).filter_map(|(pane, _, command)| key(pane, command)).collect();
     let mut unsaved = HashSet::new();
     for (pane, who, command) in keep {
         let key = key(pane, &command);
         if has(told, pane, &who, Some(&command)) && !key.as_ref().is_some_and(|key| moved.contains(key)) { continue; }
-        if tell(&pane.address, who.pid, Some(&command), system) {
-            told.seen.get_mut(&pane.address).unwrap().told = Some(((who.pid, who.started_ms), Some(command)));
-        } else { unsaved.extend(key); }
+        let (process, seen) = ((who.pid, who.started_ms), told.seen.get_mut(&pane.address).unwrap());
+        // What the older one has is all there is, until this one has it.
+        if seen.refused.as_ref().is_some_and(|(before, last)| *before == process && *last == command) {
+            unsaved.extend(key);
+            continue;
+        }
+        match tell(&pane.address, who.pid, Some(&command), system) {
+            Answer::Done => (seen.told, seen.lost) = (Some((process, Some(command))), None),
+            Answer::Never => {
+                (seen.told, seen.refused) = (Some((process, None)), Some((process, command)));
+                unsaved.extend(key);
+            }
+            Answer::Later => unsaved.extend(key),
+        }
     }
     // Then the older one gives up what it had before, or it would come back in that.
     for (pane, who, command) in lost {
-        if has(told, pane, &who, None) || key(pane, &command).is_some_and(|key| unsaved.contains(&key)) { continue; }
+        if gave_up(told, pane, &who, &command) || key(pane, &command).is_some_and(|key| unsaved.contains(&key)) { continue; }
         let seen = told.seen.get_mut(&pane.address).unwrap();
         // Core took it from here itself when the newest was told.
         let taken = matches!(&seen.told, Some((_, Some(last))) if last.key == command.key);
-        if taken || tell(&pane.address, who.pid, None, system) { seen.told = Some(((who.pid, who.started_ms), None)); }
+        if taken || tell(&pane.address, who.pid, None, system) != Answer::Later { (seen.told, seen.lost) = (Some(((who.pid, who.started_ms), None)), command.key); }
     }
 }
 
-/// Whether core has it now, or never will.
-fn tell(address: &str, pid: u32, command: Option<&Command>, system: &dyn System) -> bool {
-    let done = match system.resume(address, pid, command) {
+#[derive(Clone, Copy, PartialEq)]
+enum Answer {
+    /// Core has it now.
+    Done,
+    /// It never takes it: it can't keep such a command, or the process is gone.
+    Never,
+    /// The next pass tries again.
+    Later,
+}
+
+fn tell(address: &str, pid: u32, command: Option<&Command>, system: &dyn System) -> Answer {
+    let never = |e: &anyhow::Error| matches!(error_kind(e), Some("invalid_params" | "finished" | "not_found"));
+    let (done, taken) = match system.resume(address, pid, command) {
         // One it can't keep must not leave an earlier one to come instead.
-        Err(e) if error_kind(&e) == Some("invalid_params") && command.is_some() => system.resume(address, pid, None),
-        done => done,
+        Err(e) if error_kind(&e) == Some("invalid_params") && command.is_some() => (system.resume(address, pid, None), Answer::Never),
+        done => (done, Answer::Done),
     };
     match done {
-        Ok(()) => { crate::logs::ended(&format!("resume {address}")); }
-        Err(e) if matches!(error_kind(&e), Some("finished" | "not_found")) => {}
-        // The next pass tries again.
+        Ok(()) => {
+            crate::logs::ended(&format!("resume {address}"));
+            taken
+        }
+        Err(e) if never(&e) => Answer::Never,
         Err(e) => {
             crate::logs::failing(&format!("resume {address}"), crate::logs::Level::Error, format_args!(
                 "the conversation in {} would not come back after a restart: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref())
             ));
-            return false;
+            Answer::Later
         }
     }
-    true
 }
 
 /// Opens a regular file. Anything else (a pipe would never end) is an error.
@@ -515,7 +560,8 @@ impl System for Cores {
     fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
         let params = match command {
             Some(Command { argv, cwd, key }) => json!({"terminal": terminal, "argv": argv, "cwd": cwd, "how": "shell", "pid": pid, "key": key}),
-            None => json!({"terminal": terminal, "argv": null}),
+            // For 0 whatever runs there, else only while this process does.
+            None => json!({"terminal": terminal, "argv": null, "pid": (pid != 0).then_some(pid)}),
         };
         self.core.call("terminal.resume", params).map(drop)
     }
@@ -616,7 +662,7 @@ mod tests {
             let fail = |kind: &str| Err(RpcError(json!({"message": "no", "data": {"kind": kind}})).into());
             if self.busy || self.deaf == Some(terminal) { return fail("unavailable"); }
             let runs = self.processes[terminal].iter().any(|(p, _)| p["pid"] == pid);
-            if command.is_some_and(|c| !runs || c.argv.iter().any(|a| Some(a.as_str()) == self.refused)) { return fail("invalid_params"); }
+            if pid != 0 && !runs || command.is_some_and(|c| c.argv.iter().any(|a| Some(a.as_str()) == self.refused)) { return fail("invalid_params"); }
             self.said.borrow_mut().push((terminal.into(), pid, command.cloned()));
             Ok(())
         }
@@ -1141,20 +1187,67 @@ mod tests {
         assert_eq!(both(&system), (resume_of(OTHER), None));
     }
 
+    /// The newer one can't have it, so what the older one has is all there is.
+    #[test]
+    fn a_conversation_is_only_given_up_for_a_terminal_that_has_it() {
+        let home = two("gives-up");
+        write_session(&home.join(".claude"), 20, OTHER, true);
+        let mut system = running(&["claude"]).with("t2", 11, 1, &["-zsh"]).with("t2", 30, 11, &["claude", "--verbose"]);
+        system.refused = Some("--verbose");
+        let (mut told, panes) = (Told::default(), [("t1", 20), ("t2", 30)]);
+        system.said.borrow_mut().push(("t1".into(), 20, resume_of(OTHER)));
+        for _ in 0..3 { system.tend(&home, true, &panes, &mut told); }
+        assert_eq!((system.back_in("t1"), system.back_in("t2")), (resume_of(OTHER), None), "{:?}", system.said);
+        assert_eq!(system.told(), 2, "it is asked once");
+    }
+
+    /// An older terminal goes from one conversation that a newer one has to another one of those.
+    #[test]
+    fn a_second_switch_leaves_the_conversation_with_the_newer_terminal() {
+        const THIRD: &str = "33333333-2222-3333-4444-555555555555";
+        let home = two("switches");
+        let dir = home.join(".claude");
+        write_session(&dir, 40, THIRD, true);
+        write_session(&dir, 20, OTHER, true);
+        let mut system = running(&["claude"]).with("t2", 11, 1, &["-zsh"]).with("t2", 30, 11, &["claude"]).with("t3", 12, 1, &["-zsh"]).with("t3", 40, 12, &["claude"]);
+        let (mut told, panes) = (Told::default(), [("t1", 20), ("t2", 30), ("t3", 40)]);
+        system.tend(&home, true, &panes, &mut told);
+        write_session(&dir, 20, THIRD, true);
+        // Its hook was first, and took it from the newer one.
+        system.said.borrow_mut().push(("t1".into(), 20, resume_of(THIRD)));
+        for _ in 0..3 { system.tend(&home, true, &panes, &mut told); }
+        assert_eq!(["t1", "t2", "t3"].map(|t| system.back_in(t)), [None, resume_of(OTHER), resume_of(THIRD)], "{:?}", system.said);
+    }
+
+    /// Core lists what its hook said, and the hook missed the first message.
+    #[test]
+    fn a_first_message_that_the_hook_missed_counts() {
+        let home = home("missed");
+        let mut system = running(&["claude"]);
+        system.opened("t1", 20, &format!("claude/{ID}"));
+        system.hook("t1", &[(NEW_LABEL, "20")]);
+        let mut told = Told::default();
+        for (message, comes_back) in [(false, false), (true, true)] {
+            write_session(&home.join(".claude"), 20, ID, message);
+            system.pass(&home, true, 20, &mut told);
+            assert_eq!(system.back().unwrap().argv.contains(&ID.to_owned()), comes_back, "{:?}", system.said);
+        }
+    }
+
     /// Core started it again, and its hook said nothing yet: it can be lost once more before that.
     #[test]
     fn an_agent_that_was_started_again_keeps_its_conversation_before_its_hook_says_it() {
         let home = home("again-and-again");
         for terminal in ["t1", "box/t1"] {
-            for (argv, conversation, folder, expected) in [
-                (&["claude", "--verbose", "--resume", "x1"][..], "claude/x1", "", &["claude", "--verbose", "--resume", "x1"][..]),
-                (&["codex", "resume", "x2", "--yolo"], "codex/x2", "/moved", &["env", "CODEX_HOME=/moved", "codex", "resume", "x2", "--yolo"]),
-                (&["copilot", "--resume=x3"], "copilot/x3", "", &["copilot", "--resume=x3"]),
+            for (argv, conversation, folder, expected, start) in [
+                (&["claude", "--verbose", "--resume", "x1"][..], "claude/x1", "", &["claude", "--verbose", "--resume", "x1"][..], r#""--resume","{conversation}""#),
+                (&["codex", "resume", "x2", "--yolo"], "codex/x2", "/moved", &["env", "CODEX_HOME=/moved", "codex", "resume", "x2", "--yolo"], r#""resume","{conversation}""#),
+                (&["copilot", "--resume=x3"], "copilot/x3", "", &["copilot", "--resume=x3"], r#""--resume={conversation}""#),
             ] {
                 let agent = conversation.split_once('/').unwrap().0;
                 let mut system = Fake { processes: BTreeMap::new(), os: Os::Linux, ..running(argv) }.with(terminal, 10, 1, &["-zsh"]).with(terminal, 40, 10, argv);
                 if !folder.is_empty() { system.change(40).1.insert("CODEX_HOME".into(), folder.into()); }
-                let resume = format!("{{\"agent\":\"{agent}\",\"pid\":20,\"started_ms\":{},\"argv\":[\"{agent}\",\"{{conversation}}\"]}}", started(20));
+                let resume = format!("{{\"agent\":\"{agent}\",\"pid\":20,\"started_ms\":{},\"argv\":[\"{agent}\",{start}]}}", started(20));
                 let before = [(CONVERSATION_LABEL, conversation), (PID_LABEL, "20"), (FOLDER_LABEL, folder), (NEW_LABEL, "20"), (RESUME_LABEL, &resume)];
                 system.hook(terminal, &before);
                 let mut told = Told::default();
@@ -1185,8 +1278,17 @@ mod tests {
         let mut system = running(&["node", "/opt/node_modules/@openai/codex/bin/codex.js", "resume", "x"]).with("t1", 21, 20, &line);
         system.change(21).0["group"] = 20.into();
         system.opened("t1", 9, "codex/x");
+        system.hook("t1", &[(RESUME_LABEL, r#"{"agent":"codex","pid":9,"started_ms":1,"argv":["codex","resume","{conversation}"]}"#)]);
         system.pass(&home, true, 20, &mut Told::default());
         assert_eq!((system.labels.borrow()["t1"][PID_LABEL].as_str(), system.said.borrow().last().unwrap().1), ("21", 21));
+        // A message of a person that is the id of the one before opens nothing.
+        for argv in [&["claude", ID][..], &["claude", "--name", ID], &["claude", &format!("--name={ID}")]] {
+            let mut system = running(argv);
+            system.opened("t1", 9, &format!("claude/{ID}"));
+            system.hook("t1", &[(RESUME_LABEL, r#"{"agent":"claude","pid":9,"started_ms":1,"argv":["claude","--resume","{conversation}"]}"#)]);
+            system.pass(&home, true, 20, &mut Told::default());
+            assert_eq!((system.labels.borrow()["t1"][PID_LABEL].as_str(), system.told()), ("9", 0), "{argv:?}");
+        }
     }
 
     /// What the app knew is of the process before.
@@ -1242,6 +1344,12 @@ mod tests {
             let (before, label, mut told) = (system.told(), system.label_of("t1"), Told::default());
             for front in [20, 10, 20] { system.pass(&home, false, front, &mut told); }
             assert_eq!((system.back().is_some(), system.told() == before, system.label_of("t1") == label), (stays, stays, stays), "{by}");
+            // Apollo TUI's own setting is off: it says so for this process, and this app stays out of it.
+            let off = format!("{}\"argv\":[]}}", label.split_once("\"argv\":").unwrap().0);
+            let mut system = Fake { said: Default::default(), ..system };
+            system.hook("t1", &[(RESUME_LABEL, &off)]);
+            for _ in 0..2 { system.pass(&home, true, 20, &mut told); }
+            assert_eq!((system.back().is_none(), system.label_of("t1") == off), (stays, stays), "{by}");
         }
     }
 
@@ -1354,7 +1462,7 @@ mod tests {
             ("terminal.processes".to_owned(), json!({"terminal": "box/t1"})),
             ("terminal.label".to_owned(), json!({"terminal": "t1", "labels": {"apollo.resume": "text"}})),
             ("terminal.resume".to_owned(), json!({"terminal": "box/t1", "argv": ["claude", "--resume", ID], "cwd": WORK, "how": "shell", "pid": 20, "key": format!("claude/{ID}")})),
-            ("terminal.resume".to_owned(), json!({"terminal": "t1", "argv": null})),
+            ("terminal.resume".to_owned(), json!({"terminal": "t1", "argv": null, "pid": 20})),
         ]);
     }
 
