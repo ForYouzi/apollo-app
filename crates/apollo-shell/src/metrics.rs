@@ -35,8 +35,7 @@
 //!   them: a frame with a list in it materializes one snapshot and renders two
 //!   or more windows of rows.
 //!
-//! So on a view containing a virtual list, `mean_materialize` is no longer pure
-//! Rust, and `script_render_time` is no longer all of the script's cost. Both
+//! So on a view containing a virtual list, `materialize_time` is not pure Rust, and `script_render_time` is no longer all of the script's cost. Both
 //! remain the right number for the question each asks.
 
 use std::{cell::Cell, time::{Duration, Instant}};
@@ -50,13 +49,10 @@ use std::{cell::Cell, time::{Duration, Instant}};
 pub struct RuntimeMetrics {
     script_renders: u64,
     script_render_time: Duration,
-    slowest_script_render: Duration,
-    native_time: Duration,
+    #[cfg(test)]
     frame_script_calls: u64,
     materializations: u64,
     materialize_time: Duration,
-    structure_repeats: u64,
-    structure_changes: u64,
 }
 
 impl RuntimeMetrics {
@@ -69,52 +65,15 @@ impl RuntimeMetrics {
     ///
     /// The whole pass, which is more than JavaScript: every builder call
     /// crossing into Rust, every `SpecOp` recorded, and every HostModule call
-    /// the script makes while describing itself. [`native_time`] is how much of
-    /// it was the last of those.
-    ///
-    /// [`native_time`]: Self::native_time
+    /// the script makes while describing itself.
     pub fn script_render_time(&self) -> Duration {
         self.script_render_time
     }
 
-    /// The slowest single script render in this reading.
-    ///
-    /// Reported next to the mean because the two disagree in a way worth
-    /// seeing. A mean that drifts with system load is wall-clock contention —
-    /// the render did not get slower, it got interrupted. A mean near the floor
-    /// with a much larger maximum is a collection, or a first render paying for
-    /// something the rest do not.
-    pub fn slowest_script_render(&self) -> Duration {
-        self.slowest_script_render
-    }
-
-    /// Of [`script_render_time`], how much was spent inside host functions the
-    /// script called — a `quotes()` imported from a HostModule, and the like.
-    ///
-    /// Subtracting it leaves the part that is genuinely the script describing
-    /// itself: JavaScript, the boundary crossings, and the arena.
-    ///
-    /// [`script_render_time`]: Self::script_render_time
-    pub fn native_time(&self) -> Duration {
-        self.native_time
-    }
-
     /// Calls into JavaScript made from GPUI's frame path.
+    #[cfg(test)]
     pub fn frame_script_calls(&self) -> u64 {
         self.frame_script_calls
-    }
-
-    /// What one script render costs without the host calls inside it.
-    pub fn mean_script_only(&self) -> Duration {
-        mean(
-            self.script_render_time.saturating_sub(self.native_time),
-            self.script_renders,
-        )
-    }
-
-    /// What one script render spends in host functions.
-    pub fn mean_native(&self) -> Duration {
-        mean(self.native_time, self.script_renders)
     }
 
     /// How many times a snapshot has been turned into GPUI elements. A cached,
@@ -129,67 +88,20 @@ impl RuntimeMetrics {
         self.materialize_time
     }
 
-    pub fn mean_script_render(&self) -> Duration {
-        mean(self.script_render_time, self.script_renders)
-    }
-
-    pub fn mean_materialize(&self) -> Duration {
-        mean(self.materialize_time, self.materializations)
-    }
-
-    /// Rebuilds that produced the same *shape* as the description they
-    /// replaced — the same components, the same builder methods, the same tree
-    /// — differing only in the values inside it.
-    ///
-    /// This is the measurement a template cache rests on, and it is reported
-    /// rather than acted on: nothing in the runtime skips work when a shape
-    /// repeats. §20.7 of `docs/gpui-shell.md` explains why the number has to
-    /// come first, and what it does and does not license.
-    ///
-    /// A view's first build has no predecessor and is counted in neither this
-    /// nor [`structure_changes`], so the two sum to the rebuilds that had one
-    /// rather than to [`script_renders`].
-    ///
-    /// [`structure_changes`]: Self::structure_changes
-    /// [`script_renders`]: Self::script_renders
-    pub fn structure_repeats(&self) -> u64 {
-        self.structure_repeats
-    }
-
-    /// Rebuilds whose shape differed from the description they replaced: a
-    /// branch taken differently, a row added, a style method that was not
-    /// called last time.
-    pub fn structure_changes(&self) -> u64 {
-        self.structure_changes
-    }
-
-    /// What fraction of rebuilds with a predecessor repeated its shape, in the
-    /// range `0.0..=1.0`, or `None` when no rebuild has had one yet.
-    ///
-    /// The ceiling on what a template cache could reach, not a prediction of
-    /// what it would save: §20.7's third problem is that a repeated shape still
-    /// has to mint this render's handlers.
-    pub fn structure_repeat_rate(&self) -> Option<f64> {
-        let compared = self.structure_repeats + self.structure_changes;
-        (compared > 0).then(|| self.structure_repeats as f64 / compared as f64)
-    }
-
     /// What this reading gained over an earlier one.
     ///
     /// Rates are what a live readout wants — "script renders in the last
     /// second" says something "script renders since start-up" does not — and a
     /// difference of two readings is the honest way to get one without the
     /// runtime having to know what a second is.
+    #[cfg(any(test, feature = "render-test-support"))]
     pub fn since(&self, earlier: &Self) -> Self {
         Self {
             script_renders: self.script_renders.saturating_sub(earlier.script_renders),
             script_render_time: self
                 .script_render_time
                 .saturating_sub(earlier.script_render_time),
-            // A maximum cannot be differenced. Reporting the run's worst is the
-            // honest answer for a reading that covers part of it.
-            slowest_script_render: self.slowest_script_render,
-            native_time: self.native_time.saturating_sub(earlier.native_time),
+            #[cfg(test)]
             frame_script_calls: self
                 .frame_script_calls
                 .saturating_sub(earlier.frame_script_calls),
@@ -199,20 +111,7 @@ impl RuntimeMetrics {
             materialize_time: self
                 .materialize_time
                 .saturating_sub(earlier.materialize_time),
-            structure_repeats: self
-                .structure_repeats
-                .saturating_sub(earlier.structure_repeats),
-            structure_changes: self
-                .structure_changes
-                .saturating_sub(earlier.structure_changes),
         }
-    }
-}
-
-fn mean(total: Duration, count: u64) -> Duration {
-    match u32::try_from(count) {
-        Ok(0) | Err(_) => Duration::ZERO,
-        Ok(count) => total / count,
     }
 }
 
@@ -225,13 +124,10 @@ fn mean(total: Duration, count: u64) -> Duration {
 pub(crate) struct Metrics {
     script_renders: Cell<u64>,
     script_render_nanos: Cell<u64>,
-    slowest_script_render_nanos: Cell<u64>,
-    native_nanos: Cell<u64>,
+    #[cfg(test)]
     frame_script_calls: Cell<u64>,
     materializations: Cell<u64>,
     materialize_nanos: Cell<u64>,
-    structure_repeats: Cell<u64>,
-    structure_changes: Cell<u64>,
 }
 
 impl Metrics {
@@ -244,23 +140,6 @@ impl Metrics {
         self.script_renders.set(self.script_renders.get() + 1);
         self.script_render_nanos
             .set(self.script_render_nanos.get() + elapsed);
-        self.slowest_script_render_nanos
-            .set(self.slowest_script_render_nanos.get().max(elapsed));
-        result
-    }
-
-    /// Times one host function called from script.
-    ///
-    /// Nested inside [`time_script_render`] when it happens during a render,
-    /// which is the usual case: this is the part of a render that is the host
-    /// answering rather than the script describing.
-    ///
-    /// [`time_script_render`]: Self::time_script_render
-    pub fn time_native<R>(&self, call: impl FnOnce() -> R) -> R {
-        let started = Instant::now();
-        let result = call();
-        self.native_nanos
-            .set(self.native_nanos.get() + elapsed_nanos(started));
         result
     }
 
@@ -278,6 +157,7 @@ impl Metrics {
     pub fn time_frame_script<R>(&self, build: impl FnOnce() -> R) -> R {
         let started = Instant::now();
         let result = build();
+        #[cfg(test)]
         self.frame_script_calls
             .set(self.frame_script_calls.get() + 1);
         self.materialize_nanos
@@ -295,31 +175,14 @@ impl Metrics {
         result
     }
 
-    /// Records that a rebuild either repeated the shape of the description it
-    /// replaced or did not.
-    ///
-    /// Called only when there *was* a predecessor. A view's first build is not
-    /// a data point about whether structure repeats.
-    pub fn record_structure(&self, repeated: bool) {
-        let counter = if repeated {
-            &self.structure_repeats
-        } else {
-            &self.structure_changes
-        };
-        counter.set(counter.get() + 1);
-    }
-
     pub fn read(&self) -> RuntimeMetrics {
         RuntimeMetrics {
             script_renders: self.script_renders.get(),
             script_render_time: Duration::from_nanos(self.script_render_nanos.get()),
-            slowest_script_render: Duration::from_nanos(self.slowest_script_render_nanos.get()),
-            native_time: Duration::from_nanos(self.native_nanos.get()),
+            #[cfg(test)]
             frame_script_calls: self.frame_script_calls.get(),
             materializations: self.materializations.get(),
             materialize_time: Duration::from_nanos(self.materialize_nanos.get()),
-            structure_repeats: self.structure_repeats.get(),
-            structure_changes: self.structure_changes.get(),
         }
     }
 }

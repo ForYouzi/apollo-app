@@ -19,11 +19,8 @@ mod url_open;
 pub(crate) mod url_scan;
 
 pub use activation::{Opener, activate, safe_folder};
-/// What a click on a link means, without carrying it out.
-#[allow(unused_imports)]
-pub use activation::{Activation, activation};
 #[cfg(test)]
-pub(crate) use activation::{Call, Recorder};
+pub(crate) use activation::{Activation, Call, Recorder, activation};
 pub use system::SystemOpener;
 pub use url_scan::PathStyle;
 use url_scan::DetectedTarget;
@@ -912,7 +909,7 @@ where
 /// filesystem, which must never stall the UI.
 pub fn open(target: Target, opener: std::sync::Arc<dyn Opener + Send + Sync>) {
     if let Err(e) = std::thread::Builder::new().name("apollo-link".into()).spawn(move || activate(&target, &*opener)) {
-        tracing::warn!("cannot start a thread to follow a link: {e}");
+        crate::logs::error!("cannot follow a link: {}", crate::logs::why(&e));
     }
 }
 

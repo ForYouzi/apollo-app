@@ -61,63 +61,6 @@ use std::{
     time::Duration,
 };
 
-// Failures raised by registered components while a subtree is being built.
-//
-// `materialize_node` returns an element rather than a `Result`, because a
-// component that fails still has to leave something on screen for the rest of
-// the frame. A caller that materializes a subtree *on behalf of an adapter* —
-// a deferred slot factory, a temporary build — needs the failure instead, so it
-// opens a frame here and reads back the first error recorded under it. Nothing
-// outside this file may push or pop; `with_error_frame` is the only way in.
-thread_local! {
-    static FACTORY_MATERIALIZE_ERRORS: RefCell<Vec<Option<anyhow::Error>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Runs `build`, turning the first registered-component failure inside it into
-/// an `Err`.
-fn with_error_frame(build: impl FnOnce() -> AnyElement) -> anyhow::Result<AnyElement> {
-    FACTORY_MATERIALIZE_ERRORS.with(|errors| errors.borrow_mut().push(None));
-    // Pops the frame if `build` unwinds, so a panic cannot leave the stack one
-    // frame deep for every later build on this thread.
-    struct Frame(bool);
-    impl Drop for Frame {
-        fn drop(&mut self) {
-            if !self.0 {
-                FACTORY_MATERIALIZE_ERRORS.with(|errors| {
-                    errors.borrow_mut().pop();
-                });
-            }
-        }
-    }
-    let mut frame = Frame(false);
-    let element = build();
-    let error = FACTORY_MATERIALIZE_ERRORS
-        .with(|errors| errors.borrow_mut().pop().expect("this frame was pushed"));
-    frame.0 = true;
-    error.map_or(Ok(element), Err)
-}
-
-fn materialize_factory_subtree(
-    runtime: &Rc<ShellRuntime>,
-    snapshot: &RenderSnapshot,
-    root: SpecId,
-    inherited: gpui::Hsla,
-    window: &mut Window,
-    cx: &mut App,
-) -> anyhow::Result<AnyElement> {
-    with_error_frame(|| {
-        materialize_node(
-            runtime,
-            Some(snapshot),
-            snapshot.arena(),
-            root,
-            inherited,
-            window,
-            cx,
-        )
-    })
-}
-
 use smallvec::SmallVec;
 
 use gpui::{
@@ -153,7 +96,7 @@ use crate::{
 /// Eight because a quote row is six cells and a wrapper, which is the widest
 /// ordinary shape; past that the spill is one allocation for a node that was
 /// always going to be expensive.
-use crate::component_registry::Children;
+type Children = SmallVec<[AnyElement; 8]>;
 
 /// The named slots a node's ops filled, in the order the script filled them.
 ///
@@ -162,10 +105,10 @@ use crate::component_registry::Children;
 /// trigger and a content, a number input fills three. Two inline covers every
 /// component bound today and every one on the way; a third is one allocation on
 /// a node that already carries whole subtrees.
-use crate::component_registry::Slots;
+type Slots = SmallVec<[(&'static str, AnyElement); 2]>;
 
 /// The same list before the slots are materialized.
-use crate::component_registry::SlotSpecs;
+type SlotSpecs = SmallVec<[(&'static str, u32); 2]>;
 
 /// The children of a node whose component takes a *typed* child.
 ///
@@ -244,7 +187,7 @@ impl<'a> ChildSpecs<'a> {
             cx,
         );
         for (name, _) in slots.iter() {
-            tracing::warn!(
+            advice!(
                 "{} has no `{name}` slot, so the element given to it is not rendered at all",
                 component.name()
             );
@@ -711,18 +654,17 @@ pub fn materialize(
     })
 }
 
-/// Builds the same eager element tree as a view render, preserving registered
-/// component failures for a source check instead of only showing a fallback.
+/// Builds the same eager element tree as a view render, for a source check.
 /// Deferred slots, nested views, and layout callbacks are not driven here.
-pub(crate) fn try_materialize(
+pub(crate) fn materialize_check(
     runtime: &Rc<ShellRuntime>,
     snapshot: &RenderSnapshot,
     window: &mut Window,
     cx: &mut App,
-) -> anyhow::Result<AnyElement> {
+) -> AnyElement {
     // APOLLO: a check constructs elements once; it must not schedule animation frames.
     CHECKING.with(|c| c.set(true));
-    let built = with_error_frame(|| materialize(runtime, snapshot, window, cx));
+    let built = materialize(runtime, snapshot, window, cx);
     CHECKING.with(|c| c.set(false));
     built
 }
@@ -754,16 +696,6 @@ pub(crate) fn materialize_subtree(
 ) -> AnyElement {
     let ambient = window.text_style().color;
     materialize_node(runtime, None, arena, root, ambient, window, cx)
-}
-
-pub(crate) fn try_materialize_subtree(
-    runtime: &Rc<ShellRuntime>,
-    arena: &SpecArena,
-    root: SpecId,
-    window: &mut Window,
-    cx: &mut App,
-) -> anyhow::Result<AnyElement> {
-    with_error_frame(|| materialize_subtree(runtime, arena, root, window, cx))
 }
 
 /// Materializes one node, carrying the text color down the description.
@@ -826,9 +758,7 @@ fn materialize_node(
     // [`ChildSpecs`].
     let children: Children = if let Some((current, list)) = frame_text {
         smallvec::smallvec![SharedString::from(list[current].clone()).into_any_element()]
-    } else if takes_typed_children(&component)
-        || matches!(component, Component::Registered(_))
-    {
+    } else if takes_typed_children(&component) {
         Children::new()
     } else {
         node.children()
@@ -840,9 +770,7 @@ fn materialize_node(
     // A slot's element is built here, beside the children, so it inherits the
     // same text color: where the component chooses to put it is the component's
     // business, but what it looks like should not depend on that choice.
-    let slots: Slots = if matches!(component, Component::Registered(_)) {
-        SmallVec::new()
-    } else if materializes_slots(&component, &behavior) {
+    let slots: Slots = if materializes_slots(&component, &behavior) {
         slot_specs
             .iter()
             .filter(|(name, _)| {
@@ -864,8 +792,7 @@ fn materialize_node(
     // it knows which names it read.
     if !matches!(
         component,
-        Component::Registered(_)
-            | Component::Collapsible
+        Component::Collapsible
             | Component::Popover(_)
             | Component::HoverCard(_)
             | Component::Popup(_)
@@ -884,179 +811,26 @@ fn materialize_node(
     components::tooltip::warn_unhonoured_tooltip(&component, &behavior);
     warn_unhonoured_input(&component, &behavior);
 
-    match component {
-        Component::Registered(component) => materialize_registered_component(
-            runtime,
-            snapshot,
-            arena,
-            node,
-            element_id(id, behavior.key.clone()),
-            component,
-            inherited,
-            Box::new(RegisteredMaterializeParts {
-                refinement,
-                behavior,
-                children,
-                slots,
-                slot_specs,
-            }),
-            window,
-            cx,
-        ),
-        component => materialize_component(
-            runtime,
-            snapshot,
-            arena,
-            node,
-            id,
-            component,
-            inherited,
-            Box::new(MaterializeParts {
-                refinement,
-                behavior,
-                states,
-                children,
-                slots,
-                slot_specs,
-                scene_animation,
-            }),
-            window,
-            cx,
-        ),
-    }
-}
-
-/// Dispatches an already-materialized node to its concrete component.
-///
-/// Keeping this large, monomorphization-heavy match out of `materialize_node`
-/// is not cosmetic: the latter is recursive, so every byte of its stack frame
-/// is multiplied by the depth of the script's element tree. Components can
-/// grow independently without making ordinary nested layouts exhaust Rust's
-/// default test-thread stack.
-struct RegisteredMaterializeParts {
-    refinement: StyleRefinement,
-    behavior: Behavior,
-    children: Children,
-    slots: Slots,
-    slot_specs: SlotSpecs,
-}
-
-#[allow(clippy::too_many_arguments)]
-#[inline(never)]
-fn materialize_registered_component(
-    runtime: &Rc<ShellRuntime>,
-    snapshot: Option<&RenderSnapshot>,
-    arena: &SpecArena,
-    node: &SpecNode,
-    identity: gpui::ElementId,
-    component: crate::spec::RegisteredComponentSpec,
-    inherited: gpui::Hsla,
-    parts: Box<RegisteredMaterializeParts>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let RegisteredMaterializeParts {
-        refinement,
-        behavior,
-        children,
-        slots,
-        slot_specs,
-    } = *parts;
-    let Some(descriptor) = runtime.component_registry().descriptor(component.id()) else {
-        tracing::error!(
-            "registered component `{}` has an unknown registry id {}",
-            component.name(),
-            component.id().as_u32()
-        );
-        return div()
-            .child(format!("Unknown component: {}", component.name()))
-            .into_any_element();
-    };
-    let mut resolve_element = |element, window: Option<&mut Window>, cx: Option<&mut App>| {
-        let window =
-            window.ok_or_else(|| anyhow::anyhow!("render Window authority is unavailable"))?;
-        let cx = cx.ok_or_else(|| anyhow::anyhow!("render App authority is unavailable"))?;
-        Ok(materialize_node(
-            runtime, snapshot, arena, element, inherited, window, cx,
-        ))
-    };
-    let child_specs = node
-        .children()
-        .iter()
-        .map(|child| {
-            let name = arena
-                .node(*child)
-                .and_then(SpecNode::component)
-                .and_then(|component| match component {
-                    Component::Registered(component) => Some(component.name()),
-                    _ => None,
-                });
-            (*child, name)
-        })
-        .collect();
-    // A factory leases the snapshot and allocates an `Rc` per slot, and most
-    // adapters read their slots eagerly. So the request is handed the recipe
-    // rather than the product, and builds one only for a slot actually asked
-    // for by name.
-    let slot_factory_specs: crate::component_registry::SlotSpecs = match snapshot {
-        Some(_) => slot_specs.iter().copied().collect(),
-        None => SmallVec::new(),
-    };
-    let make_slot_factory = |slot: SpecId| {
-        let snapshot = snapshot.cloned();
-        let runtime = Rc::downgrade(runtime);
-        crate::ComponentElementFactory::new(move |window, cx| {
-            let runtime = runtime.upgrade().ok_or_else(|| {
-                anyhow::anyhow!("component element factory runtime has been released")
-            })?;
-            let snapshot = snapshot
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("component element factory has no snapshot"))?;
-            anyhow::ensure!(
-                snapshot.belongs_to(&runtime),
-                "component element factory belongs to a different runtime"
-            );
-            materialize_factory_subtree(&runtime, snapshot, slot, inherited, window, cx)
-        })
-    };
-    let mut request =
-        crate::MaterializeRequest::new(crate::component_registry::MaterializeRequestInit {
-            component_name: component.name(),
-            element_id: identity,
-            payload: component.payload(),
-            operations: node.ops(),
-            runtime,
-            resolve_element: &mut resolve_element,
-            style: refinement,
+    materialize_component(
+        runtime,
+        snapshot,
+        arena,
+        node,
+        id,
+        component,
+        inherited,
+        Box::new(MaterializeParts {
+            refinement,
+            behavior,
+            states,
             children,
-            child_specs,
             slots,
-            slot_factory_specs,
-            make_slot_factory: &make_slot_factory,
-            disabled: behavior.disabled,
-            selected: behavior.selected,
-            on_click: behavior.on_click,
-            application_owner: snapshot.and_then(RenderSnapshot::application_owner),
-        });
-    request.attach_render_authority(window, cx);
-    match descriptor.materializer().materialize(request) {
-        Ok(element) => element,
-        Err(error) => {
-            tracing::error!("failed to materialize `{}`: {error:#}", component.name());
-            FACTORY_MATERIALIZE_ERRORS.with(|frames| {
-                if let Some(held) = frames.borrow_mut().last_mut()
-                    && held.is_none()
-                {
-                    *held = Some(
-                        error.context(format!("failed to materialize `{}`", component.name())),
-                    );
-                }
-            });
-            div()
-                .child(format!("Failed to render {}", component.name()))
-                .into_any_element()
-        }
-    }
+            slot_specs,
+            scene_animation,
+        }),
+        window,
+        cx,
+    )
 }
 
 struct MaterializeParts {
@@ -1092,14 +866,10 @@ fn materialize_component(
     cx: &mut App,
 ) -> AnyElement {
     match component {
-        Component::Registered(_) => {
-            unreachable!("registered components dispatch before the built-in component match")
-        }
         Component::ChildView(child) => child.view().clone().into_any_element(),
         Component::Div | Component::HFlex | Component::VFlex => {
             materialize_flex_component(runtime, id, component, parts, window, cx)
         }
-        Component::Module(spec) => materialize_module_component(spec, parts, window, cx),
         Component::TextView(spec) => materialize_text_view(runtime, spec, parts, cx),
         Component::SelectableText(spec) => materialize_selectable_text(spec, parts),
         Component::Text(value) => materialize_text_run(value, parts),
@@ -1196,37 +966,6 @@ fn materialize_flex_component(
         _ => unreachable!(),
     };
     flex_element(runtime, base, id, refinement, behavior, states, children, window, cx)
-}
-
-#[inline(never)]
-fn materialize_module_component(
-    spec: crate::spec::ModuleComponentSpec,
-    parts: Box<MaterializeParts>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let MaterializeParts { children, .. } = *parts;
-    let registry = spec.policy.modules();
-    let component = registry
-        .get(&spec.module)
-        .and_then(|module| module.resolve_component(&spec.component));
-    let Ok(component) = component else {
-        tracing::warn!(
-            "component `{}.{}` was revoked before materialization",
-            spec.module,
-            spec.component
-        );
-        return div().into_any_element();
-    };
-    component.build(
-        crate::ComponentArgs {
-            id: &spec.id,
-            props: &spec.props,
-            children: children.into_vec(),
-        },
-        window,
-        cx,
-    )
 }
 
 #[inline(never)]
@@ -1541,7 +1280,7 @@ fn materialize_switch(
     // state style on the switch root has nowhere to land. Saying so is
     // better than dropping it without a word.
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a Switch are ignored; style the row around it instead"
         );
     }
@@ -1934,7 +1673,7 @@ fn materialize_input(
     // would be a focus target the caret never follows.
     warn_unhonoured_a11y(&behavior, "Input", &[]);
     let Some(state) = runtime.entities().input(handle) else {
-        tracing::error!("input handle {handle} is no longer live");
+        failed!("input handle {handle} is no longer live");
         return div().into_any_element();
     };
 
@@ -2075,7 +1814,7 @@ where
 /// `active` needs a stable element identity, which only a `Stateful` element
 /// has; `div()` becomes stateful lazily and Button already is, so the two arms
 /// differ. Components that are not interactive silently ignore state styles
-/// rather than failing the render — the script gets a `tracing` warning.
+/// rather than failing the render — the script gets an `advice!`.
 fn with_hover<E: InteractiveElement>(element: E, states: &StateStyles) -> E {
     match states.hover.clone() {
         Some(hover) => element.hover(move |mut style| {
@@ -2140,7 +1879,7 @@ fn resolve_focus(
     let handle = handle?;
     let resolved = runtime.entities().focus(handle);
     if resolved.is_none() {
-        tracing::error!(
+        failed!(
             "the focus handle {handle} given to `{method}` on a {component} has been released; \
              the element keeps its own focus instead"
         );
@@ -2342,7 +2081,7 @@ where
         match gpui::KeyContext::try_from(context) {
             Ok(context) => element = element.key_context(context),
             Err(error) => {
-                tracing::error!("`key_context(\"{context}\")` is not a valid key context: {error}")
+                failed!("a key context is not valid"; format!("`key_context(\"{context}\")`: {error}"))
             }
         }
     }
@@ -2522,7 +2261,7 @@ fn warn_unhonoured_input(component: &Component, behavior: &Behavior) {
     ];
     for (method, called) in asked {
         if called {
-            tracing::warn!(
+            advice!(
                 "`{method}` is not wired on a {}: the shell installs GPUI's input listeners                  on the element it owns outright, which is a plain `div`, `h_flex` or                  `v_flex`. Wrap it and write `{method}` on the wrapper",
                 component.name()
             );
@@ -2596,7 +2335,7 @@ fn warn_unhonoured_a11y(behavior: &Behavior, component: &str, honoured: &[&str])
     ];
     for (method, called) in asked {
         if called && !honoured.contains(&method) {
-            tracing::warn!(
+            advice!(
                 "`{method}` is not wired on a {component}: base's {component} owns this part \
                  of its own focus and accessibility. Put it on an element around it"
             );
@@ -2899,7 +2638,7 @@ pub(in crate::materialize) fn resolve_slot(
         cx,
     );
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a {part} are ignored: it is rebuilt from its description as a \
              value, so there is no interactive element here for a hover or a press to land \
              on. Put them on an element around it"
@@ -2932,7 +2671,7 @@ fn take_slot(slots: &mut Slots, name: &str) -> Option<AnyElement> {
 /// disappears, which is worth more than silence.
 fn warn_unread_slots(slots: &Slots, component: &str) {
     for (name, _) in slots.iter() {
-        tracing::warn!(
+        advice!(
             "{component} has no `{name}` slot, so the element given to it is not rendered \
              at all: a slot element is not drawn as an ordinary child"
         );
@@ -2943,10 +2682,7 @@ fn warn_unread_slots(slots: &Slots, component: &str) {
 /// second one. Saying so beats dropping it without a word.
 fn warn_ignored_key(behavior: &Behavior, component: &str) {
     if let Some(key) = &behavior.key {
-        tracing::warn!(
-            "id(\"{key}\") is ignored on a {component}: it is already identified by the id \
-             passed to {component}.new(...)"
-        );
+        advice!("an id is ignored on a {component}: it is already identified by the id passed to {component}.new(...)"; key);
     }
 }
 
@@ -3070,7 +2806,7 @@ pub(in crate::materialize) fn resolve_ops(
                         // Argument coercion already ran when the op was
                         // recorded, so reaching here means a host bug rather
                         // than a script error. Keep the frame renderable.
-                        tracing::error!("style `{name}` failed during materialize: {error}");
+                        failed!("style `{name}` failed during materialize"; error);
                     }
                 }
             }
@@ -3191,7 +2927,7 @@ pub(in crate::materialize) fn resolve_ops(
                     "cell_style" => behavior.cell_style = Some(resolved),
                     "cell_active_style" => behavior.cell_active_style = Some(resolved),
                     "caret_style" => behavior.caret_style = Some(resolved),
-                    other => tracing::error!("unhandled state style `{other}`"),
+                    other => failed!("unhandled state style `{other}`"),
                 }
             }
             SpecOp::Callback(name, id) => match *name {
@@ -3254,12 +2990,11 @@ pub(in crate::materialize) fn resolve_ops(
                 "empty_group" => behavior.dock_chrome.empty_group = Some(*id),
                 "drop_indicator" => behavior.dock_chrome.drop_indicator = Some(*id),
                 "dock" => behavior.dock_chrome.dock = Some(*id),
-                other => tracing::error!("unhandled callback `{other}` reached materialize"),
+                other => failed!("unhandled callback `{other}` reached materialize"),
             },
             SpecOp::ActionCallback(id, callback) => {
                 behavior.on_action.push((id.clone(), *callback))
             }
-            SpecOp::RegisteredMethod(_) => {}
             // Filling the same slot twice replaces it, the way a second
             // `open(...)` replaces the first: the last call in the chain is
             // what the script meant.
@@ -3687,19 +3422,19 @@ fn warn_without_surface(
     children: &Children,
 ) {
     if *refinement != StyleRefinement::default() {
-        tracing::warn!(
+        advice!(
             "styles on a {component} are ignored: it has no box of its own. Style the element \
              you gave to `trigger`, or the one you gave to `content`"
         );
     }
     if states.hover.is_some() || states.active.is_some() || states.focus.is_some() {
-        tracing::warn!(
+        advice!(
             "state styles on a {component} are ignored; put them on the element you gave to \
              `trigger`"
         );
     }
     if !children.is_empty() {
-        tracing::warn!(
+        advice!(
             "a {component} renders its `trigger` and `content` slots and nothing else, so the \
              {} ordinary children given to it are dropped",
             children.len()
@@ -3715,7 +3450,7 @@ fn warn_without_surface(
 fn warn_unsupported(component: &str, methods: &[(&str, bool)]) {
     for (method, called) in methods {
         if *called {
-            tracing::warn!(
+            advice!(
                 "`{method}` is not a {component} method: base's {component} has no such builder, \
                  so the call is dropped"
             );
@@ -3804,9 +3539,7 @@ pub(crate) fn dock_placement(name: &str) -> Option<gpui_base::dock::DockPlacemen
         "right" => Some(DockPlacement::Right),
         "bottom" => Some(DockPlacement::Bottom),
         _ => {
-            tracing::error!(
-                "`{name}` is not a dock placement; expected \"center\", \"left\", \"right\" or \"bottom\""
-            );
+            failed!("a dock placement is \"center\", \"left\", \"right\" or \"bottom\", not"; format!("`{name}`"));
             None
         }
     }
@@ -3820,7 +3553,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
     if is_dock_command(name) {
         match dock_action(name, args) {
             Some(action) => behavior.dock_commands.push(action),
-            None => tracing::error!(
+            None => failed!(
                 "`{name}` did not name a container in a dock area; the command is dropped"
             ),
         }
@@ -3872,10 +3605,10 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
                     Ok(color) => behavior
                         .text_highlights
                         .push((*start as usize, *end as usize, color)),
-                    Err(error) => tracing::warn!("highlight_range ignored: {error}"),
+                    Err(error) => advice!("highlight_range ignored"; error),
                 }
             }
-            _ => tracing::warn!("highlight_range(start, end, color) ignored: bad offsets"),
+            _ => advice!("highlight_range(start, end, color) ignored: bad offsets"),
         },
         "scrollable" => behavior.text_scrollable = Some(flag.unwrap_or(true)),
         "raw_html" => behavior.raw_html = Some(flag.unwrap_or(true)),
@@ -4058,7 +3791,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
         }
         "open_delay" => behavior.open_delay = milliseconds(args),
         "close_delay" => behavior.close_delay = milliseconds(args),
-        _ => tracing::error!("unhandled component method `{name}` reached materialize"),
+        _ => failed!("unhandled component method `{name}` reached materialize"),
     }
 }
 

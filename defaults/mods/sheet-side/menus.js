@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, apc, keys, machineLabel, machines, openOverlay, panes, props, run, shared, spaces, window } from "apollo";
+import { closeOverlay, exec, keys, machineLabel, machines, openOverlay, panes, props, run, shared, spaces, window } from "apollo";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {

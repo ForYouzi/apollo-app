@@ -86,7 +86,7 @@ impl GitDependencyStore {
                 Ok(()) => {}
                 Err(error) if mirror.is_dir() => {
                     let _ = std::fs::remove_dir_all(&temporary);
-                    tracing::debug!("another process published {}: {error}", mirror.display());
+                    debug!("another process published a dependency first"; format!("{}: {error}", mirror.display()));
                 }
                 Err(error) => return Err(error).context("publishing Git dependency mirror"),
             }
@@ -154,7 +154,7 @@ impl GitDependencyStore {
                 Ok(()) => {}
                 Err(error) if checkout.join(".git").is_dir() => {
                     let _ = std::fs::remove_dir_all(&temporary);
-                    tracing::debug!("another process published {}: {error}", checkout.display());
+                    debug!("another process published a dependency first"; format!("{}: {error}", checkout.display()));
                 }
                 Err(error) => return Err(error).context("publishing Git dependency checkout"),
             }
@@ -254,10 +254,7 @@ impl GitDependencyStore {
                     return Ok(false);
                 }
                 if !current.starts_with(&self.root) {
-                    tracing::debug!(
-                        "leaving {} alone: it already points outside the dependency cache",
-                        link.display()
-                    );
+                    debug!("a link is left alone: it already points outside the dependency cache"; link.display());
                     return Ok(false);
                 }
                 remove_directory_link(link)
@@ -268,10 +265,7 @@ impl GitDependencyStore {
                     .with_context(|| format!("replacing {}", link.display()))?;
             }
             Ok(_) => {
-                tracing::debug!(
-                    "leaving {} alone: an installed package already claims that name",
-                    link.display()
-                );
+                debug!("a link is left alone: an installed package already claims that name"; link.display());
                 return Ok(false);
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -287,9 +281,7 @@ impl GitDependencyStore {
             // absolute path types the same way for a bare import; only a
             // package-subpath import is left unresolved.
             Err(error) => {
-                tracing::debug!(
-                    "linking dependency `{name}` failed ({error}); writing a re-export instead"
-                );
+                debug!("a dependency could not be linked, and is written as a re-export instead"; format!("`{name}`: {error}"));
                 write_editor_link_stub(link, name, dependency)?;
                 Ok(true)
             }

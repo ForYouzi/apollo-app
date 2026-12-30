@@ -34,7 +34,7 @@ pub fn leave() {
     if let Some(home) = elsewhere(&cwd, &root, std::env::home_dir())
         && let Err(e) = std::env::set_current_dir(&home)
     {
-        tracing::warn!("cannot leave the install folder for {}: {e}", home.display());
+        crate::logs::debug!("cannot leave the install folder: {}", crate::logs::why(&e));
     }
 }
 

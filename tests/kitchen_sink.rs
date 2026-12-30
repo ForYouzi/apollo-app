@@ -4,7 +4,7 @@
 //! multiple frames, fires hover, click, pinch, checkbox, key, bound-action,
 //! focus/blur, input change, scroll, and async close events, and fails on JS
 //! errors in view lifecycle/handlers/`cx.spawn`/timers/`close`, render/materialization
-//! errors, or shell `WARN`s ("draws nothing", "drives nothing", `View.close`
+//! errors, or shell advice ("draws nothing", "drives nothing", `View.close`
 //! failures, etc.). Note: bare detached `Promise.reject(...)` outside `cx.spawn`
 //! is not logged by `apollo-shell`.
 //!
@@ -12,7 +12,7 @@
 //! - Static coverage (every non-style `NativeElement` method, interface method,
 //!   value export, default export, object type alias, and `View` method) is
 //!   enforced by the TypeScript compiler in `scripts/api-lock.test.ts`.
-//! - Runtime execution here verifies zero JS/render/shell-WARN diagnostics,
+//! - Runtime execution here verifies zero JS/render/shell diagnostics,
 //!   exact event payloads in the rendered `events:...` line, bounded completion
 //!   of the async `apollo` chain and timers, and execution of every exported
 //!   function in `defaults/apollo.d.ts` (against deterministic in-memory stubs;
@@ -24,7 +24,7 @@ use gpui::{
     WindowBounds, WindowOptions, bounds, point, px, size,
 };
 use apollo_shell::{
-    Capabilities, HostModule, HostValue, RenderSnapshot, ScriptView, ShellRoot, ShellRuntime,
+    Capabilities, HostModule, HostValue, RenderSnapshot, ScriptView, ShellRoot, ShellRuntime, logs,
     policy::Policy,
 };
 use serde_json::{Value, json};
@@ -32,69 +32,25 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-struct DiagnosticCollector {
-    issues: Arc<Mutex<Vec<String>>>,
+thread_local! {
+    /// What the runtime said was wrong in this test: each runs on a thread of its own.
+    static ISSUES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-impl tracing::Subscriber for DiagnosticCollector {
-    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        *metadata.level() <= tracing::Level::WARN
+fn collect(report: &logs::Report) {
+    if matches!(report.kind, logs::Kind::Printed | logs::Kind::Debug) {
+        return;
     }
-
-    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        tracing::span::Id::from_u64(1)
+    let msg = format!("{}: {}", report.text, report.quote.map(ToString::to_string).unwrap_or_default());
+    if report.from == logs::SCRIPT
+        && (msg.contains("kitchen-sink:expected-console-error")
+            || msg.contains("kitchen-sink:expected-console-warn"))
+    {
+        return;
     }
-
-    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-
-    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-
-    fn event(&self, event: &tracing::Event<'_>) {
-        let level = *event.metadata().level();
-        if level > tracing::Level::WARN {
-            return;
-        }
-        let target = event.metadata().target();
-        if !target.starts_with("apollo_shell") && !target.starts_with("gpui_shell") {
-            return;
-        }
-        struct Visitor(String);
-        impl tracing::field::Visit for Visitor {
-            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                if field.name() == "message" {
-                    self.0.push_str(&format!("{value:?}"));
-                } else {
-                    self.0.push_str(&format!(" {}={value:?}", field.name()));
-                }
-            }
-            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-                if field.name() == "message" {
-                    self.0.push_str(value);
-                } else {
-                    self.0.push_str(&format!(" {}={value}", field.name()));
-                }
-            }
-        }
-        let mut visitor = Visitor(String::new());
-        event.record(&mut visitor);
-        let msg = visitor.0;
-        if target == "gpui_shell::script"
-            && (msg.contains("kitchen-sink:expected-console-error")
-                || msg.contains("kitchen-sink:expected-console-warn"))
-        {
-            return;
-        }
-        self.issues
-            .lock()
-            .unwrap()
-            .push(format!("[{level} {target}] {msg}"));
-    }
-
-    fn enter(&self, _span: &tracing::span::Id) {}
-    fn exit(&self, _span: &tracing::span::Id) {}
+    ISSUES.with_borrow_mut(|issues| issues.push(format!("[{:?} {}] {msg}", report.kind, report.from)));
 }
 
 fn to_host(value: &Value) -> HostValue {
@@ -438,10 +394,7 @@ fn declared_apollo_functions() -> BTreeSet<String> {
 
 #[gpui::test]
 fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
-    let issues = Arc::new(Mutex::new(Vec::<String>::new()));
-    let _guard = tracing::subscriber::set_default(DiagnosticCollector {
-        issues: issues.clone(),
-    });
+    logs::listen(collect);
 
     cx.update(apollo_shell::init);
 
@@ -509,7 +462,7 @@ fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
     let assert_clean = |ctx: &mut VisualTestContext| {
         let build_err = ctx.update(|_, cx| view.read(cx).build_error().map(str::to_owned));
         assert!(build_err.is_none(), "render/build error: {build_err:?}");
-        let logged = issues.lock().unwrap().clone();
+        let logged = ISSUES.with_borrow(Clone::clone);
         assert!(
             logged.is_empty(),
             "JS/render errors or shell warnings logged:\n{}",
@@ -696,14 +649,11 @@ fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
 }
 
 /// Negative test: proves that a JS exception thrown inside `async close(cx)`
-/// (which `apollo-shell` logs at `WARN`) is captured by `DiagnosticCollector`
+/// (which `apollo-shell` reports) is captured by `collect`
 /// even if the mod already wrote its completion marker before throwing.
 #[gpui::test]
 fn close_js_error_is_captured_by_harness(cx: &mut TestAppContext) {
-    let issues = Arc::new(Mutex::new(Vec::<String>::new()));
-    let _guard = tracing::subscriber::set_default(DiagnosticCollector {
-        issues: issues.clone(),
-    });
+    logs::listen(collect);
 
     cx.update(apollo_shell::init);
     let stub_state = Rc::new(RefCell::new(StubState::default()));
@@ -748,7 +698,7 @@ export default class BrokenClose extends View {
     context.run_until_parked();
 
     assert_eq!(stub_state.borrow().shared.get("ks-closed"), Some(&json!(true)));
-    let logged = issues.lock().unwrap().clone();
+    let logged = ISSUES.with_borrow(Clone::clone);
     assert!(
         logged.iter().any(|m| m.contains("close exploded")),
         "expected DiagnosticCollector to capture View.close JS error, got: {logged:#?}"

@@ -1,5 +1,5 @@
-//! Shared token data conversion for built-in and registered input state bindings.
-use crate::{ComponentDataValue as Data, StateMethodDescriptor};
+//! Token data conversion for the input state bindings.
+use crate::ComponentDataValue as Data;
 use anyhow::{Result, anyhow, bail};
 use gpui::{App, Entity, Window};
 use gpui_base::input::{
@@ -219,24 +219,21 @@ pub fn inline_token_hover_data(event: &InlineTokenHoverEvent, text: &Rope) -> Da
     ])
 }
 
-pub(crate) const METHODS: &[(&str, &str, bool)] = &[
-    ("value", "(): string", true),
-    ("set_value", "(value: string | InputContent): void", false),
-    ("content", "(): InputContent", true),
-    ("tokens", "(): InlineTokenSpan[]", true),
-    ("replace_with_token", "(token: InlineToken): void", false),
-    (
-        "replace_range_with_token",
-        "(range: InputRange, token: InlineToken): void",
-        false,
-    ),
-    ("set_selected_range", "(range: InputRange): void", false),
-    ("selected_range", "(): InputRange", true),
-    ("replace", "(text: string): void", false),
+/// Each operation, and whether it only reads.
+pub(crate) const METHODS: &[(&str, bool)] = &[
+    ("value", true),
+    ("set_value", false),
+    ("content", true),
+    ("tokens", true),
+    ("replace_with_token", false),
+    ("replace_range_with_token", false),
+    ("set_selected_range", false),
+    ("selected_range", true),
+    ("replace", false),
 ];
 
 macro_rules! state_binding {
-    ($state:ty, $invoke:ident, $methods:ident) => {
+    ($state:ty, $invoke:ident) => {
         pub(crate) fn $invoke(
             entity: &Entity<$state>,
             name: &str,
@@ -288,24 +285,10 @@ macro_rules! state_binding {
                 _ => bail!("invalid arguments for input state operation `{name}`"),
             }
         }
-        /// Retained input operations for component adapters. All ranges use UTF-16.
-        pub fn $methods() -> Vec<StateMethodDescriptor> {
-            METHODS
-                .iter()
-                .map(|&(name, signature, readonly)| {
-                    StateMethodDescriptor::new::<Entity<$state>>(
-                        name,
-                        signature,
-                        move |entity, args, window, cx| $invoke(entity, name, args, window, cx),
-                    )
-                    .with_readonly(readonly)
-                })
-                .collect()
-        }
     };
 }
-state_binding!(InputState, invoke_input, input_token_state_methods);
-state_binding!(TextareaState, invoke_textarea, textarea_token_state_methods);
+state_binding!(InputState, invoke_input);
+state_binding!(TextareaState, invoke_textarea);
 /// APOLLO: the selection operations of a source editor, so scripts can format
 /// the selection. Editors have no inline tokens.
 pub(crate) const EDITOR_METHODS: &[(&str, bool)] = &[
@@ -341,8 +324,7 @@ pub(crate) fn invoke_editor(
 
 /// Script callbacks for one input's tokens, adapted to the native
 /// `token` / `on_token_click` builders of any Input or Textarea element.
-/// Hover uses the separate [`Self::with_hover`] / [`Self::apply_hover`] pair
-/// so the original signatures keep compiling for existing callers.
+/// Hover uses the separate [`Self::with_hover`] / [`Self::apply_hover`] pair.
 pub struct InlineTokenCallbacks {
     renderer: Option<gpui_base::input::InlineTokenRenderer>,
     listener: Option<gpui_base::input::InlineTokenClickListener>,
@@ -366,7 +348,7 @@ impl InlineTokenCallbacks {
                         Ok(Some(element)) => element,
                         result => {
                             if let Err(error) = result {
-                                tracing::error!("inline token renderer failed: {error:#}");
+                                failed!("inline token renderer failed"; format!("{error:#}"));
                             }
                             gpui::div()
                                 .child(token.token().label().clone())
@@ -382,7 +364,7 @@ impl InlineTokenCallbacks {
                 Rc::new(move |event, window, cx| {
                     let data = inline_token_click_data(event, state.read(cx).text());
                     if let Err(error) = listener.invoke_data_with(&[data], window, cx) {
-                        tracing::error!("inline token activation failed: {error:#}");
+                        failed!("inline token activation failed"; format!("{error:#}"));
                     }
                 });
             listen
@@ -411,7 +393,7 @@ impl InlineTokenCallbacks {
                     };
                     let data = inline_token_hover_data(event, state.read(cx).text());
                     if let Err(error) = listener.invoke_data_with(&[data], window, cx) {
-                        tracing::error!("inline token hover failed: {error:#}");
+                        failed!("inline token hover failed"; format!("{error:#}"));
                     }
                 });
             listen

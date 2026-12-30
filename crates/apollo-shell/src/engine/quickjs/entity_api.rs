@@ -71,7 +71,7 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                       -> JsResult<super::DataResult> {
                     if !crate::input_tokens::METHODS
                         .iter()
-                        .any(|(name, _, readonly)| *name == method && *readonly)
+                        .any(|(name, readonly)| *name == method && *readonly)
                     {
                         refuse_mutation_in_render(&ctx, &method)?;
                     }

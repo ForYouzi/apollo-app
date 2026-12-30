@@ -78,6 +78,15 @@ is installed when missing; files matching an earlier shipped original
 byte-for-byte are upgraded. Edited keys files are never replaced. Keep
 release originals in `src/keys/shipped/` when changing defaults.
 
+## Logs
+
+`src/logs.rs` is the one place that writes the app's log; a test fails when code goes
+around it. `logs::error!`, `info!` and `debug!`, no other levels. Write in our own words, with
+`logs::why` for an error: never a text that came from a person, a program, a server or a mod.
+Something that repeats goes through `logs::failing`. The mod runtime
+(`crates/apollo-shell`) reports with the macros of its `logs.rs`: what comes after the `;` is
+for `apollo-app check`, not for the log.
+
 ## Platform differences
 
 Gate per OS only where the OS really behaves differently. A one-line
@@ -96,6 +105,12 @@ Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
   `--test` targets. For the mod runtime in `crates/apollo-shell`, run
   `cargo test --locked -p apollo-shell --lib`. Never run `shot_pixels` (or a
   bare `cargo test`, which includes it) in an agent session: it opens windows.
+- Nothing stays that nothing uses: after a build,
+  `python3 scripts/dead-code.py test --locked -p apollo-app --bins --no-run`
+  lists unused Rust of our crates (public items too) and unused dependencies,
+  and `bun test scripts/unused.test.ts` the same for the shipped mods and the runtime's script. What
+  only tests need is behind `#[cfg(test)]`, what one system needs behind its
+  `cfg`: CI runs both on each system.
 - Tests named `..._on_a_real_core` do nothing by themselves. `scripts/on-core
   <test program> [test]` runs each on an apollo-core in folders and a session of
   its own; `APC_BIN` is the folder with `apollo-core` and `apc`.

@@ -3,6 +3,7 @@
 //! file from settings.json; played with whichever MP3-capable player exists
 //! (Windows plays them itself).
 
+use crate::logs;
 use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::process::Stdio;
@@ -38,13 +39,16 @@ pub fn play(sound: &str) {
     std::thread::spawn(move || {
         if let Some(path) = chosen {
             match play_file(&path) {
-                Ok(()) => return,
-                Err(e) => tracing::warn!("sound {}: {e}", path.display()),
+                Ok(()) => {
+                    logs::ended("own sound");
+                    return;
+                }
+                Err(_) => logs::failing("own sound", logs::Level::Info, format_args!("cannot play a sound file from settings.json or a mod")),
             }
         }
         // A custom attention sound that can't play (moved, other OS) falls back to the bundled one.
-        if attention && let Err(e) = bundled(&sound).and_then(|p| play_file(&p)) {
-            tracing::warn!("sound {sound}: {e}");
+        if attention && bundled(&sound).and_then(|p| play_file(&p)).is_err() {
+            logs::failing("sound", logs::Level::Error, format_args!("cannot play the sound for {sound}: no player works"));
         }
     });
 }

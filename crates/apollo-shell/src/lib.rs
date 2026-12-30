@@ -26,13 +26,11 @@
 // internal representation is still a reason to publish it.
 //
 // **What a host may name.** The root: `init`, the `set_*` entry points,
-// `on_exit_request`, `resolve_app_root`, `failure_surface`, and the types
-// re-exported below. The modules: `host_modules` and `policy` to configure what a
+// and the types re-exported below. The modules: `host_modules` and `policy` to configure what a
 // script may reach, `root` and `theme` for the window it lives in, `view` and
 // `snapshot` for the view itself, `metrics` to measure. Hot reload is exposed
 // through `ShellRuntime::watch`; its watcher implementation remains internal.
-// `write_type_declarations_with_components` is the explicit tooling hook for `gpui-kit.d.ts`;
-// ordinary application loading updates it automatically.
+// `type_declarations` is the text of `gpui-kit.d.ts`; ordinary application loading writes it.
 //
 // **Crate-private, and why.** `engine` is the seam and its shape follows
 // whatever is behind it. `spec`, `materialize`, `store`, `style` and `a11y` are
@@ -52,20 +50,19 @@
 //
 // **Not reachable at all.** `value` and `entities`: a `Bridged` and an entity
 // handle are the runtime talking to itself.
+// Before the modules that use its macros.
+#[macro_use]
+pub mod logs;
 pub(crate) mod a11y;
 pub mod action;
 pub(crate) mod assets;
 pub(crate) mod capability;
-mod component;
-mod component_registry;
+mod component_callback;
 mod input_tokens;
 // APOLLO: syntax highlighting shipped with script editors.
 mod syntax;
 pub use syntax::highlight;
-pub use input_tokens::{
-    InlineTokenCallbacks, inline_token_click_data, inline_token_context_data,
-    inline_token_hover_data, input_token_state_methods, textarea_token_state_methods,
-};
+pub use input_tokens::InlineTokenCallbacks;
 pub(crate) mod dependencies;
 pub mod dock;
 mod drag_paths;
@@ -104,33 +101,17 @@ pub use watch::application_file_counts;
 pub use anyhow;
 pub use value::{set_pixel_scale, set_text_sizes};
 pub use assets::AppAssets;
-pub use capability::{Capabilities, ExecuteGrant, HttpRequestGrant, NetworkGrant};
-pub use component::ComponentArgs;
-#[cfg(test)]
-pub(crate) use component_registry::ComponentState;
-pub use component_registry::{
-    ArgumentDescriptor, ArgumentSchema, COMPONENT_REGISTRY_API_VERSION, ComponentArgument,
-    ComponentCallback, ComponentCallbackArgument, ComponentDataCallback, ComponentDataValue,
-    ComponentDelegateSnapshot, ComponentDescriptor, ComponentElementCallback,
-    ComponentElementFactory, ComponentMaterializer, ComponentPayload, ComponentRegistry,
-    ConstructorDescriptor, DEFAULT_COMPONENT_MODULE, FrozenComponentRegistry, MaterializeRequest,
-    MethodDescriptor, RegistryError, StateDescriptor, StateMethodDescriptor,
-};
-pub(crate) use component_registry::{ComponentCallbackValue, ComponentId, RecordedComponentMethod};
-pub use engine::{LoadedApplication, ShellRuntime};
-pub use error::ShellError;
+pub use capability::{Capabilities, ExecuteGrant, NetworkGrant};
+pub use component_callback::{ComponentCallback, ComponentDataValue, ComponentElementCallback};
+pub use engine::ShellRuntime;
 pub use gpui;
 pub use host_modules::{
-    HostArguments, HostError, HostModule, HostObject, HostResult, HostValue, RESERVED_SPECIFIERS,
+    HostArguments, HostError, HostModule, HostObject, HostResult, HostValue,
 };
-pub use metrics::RuntimeMetrics;
-pub use root::{DialogOptions, ShellRoot, ToastLevel, ToastRequest};
-pub use runtime::{
-    ExitHandler, ExitRequest, clear_exit_handler, failure_surface, on_exit_request,
-    resolve_app_root,
-};
-pub use scope::{ScopePhase, with_current, with_current_app};
+pub use root::ShellRoot;
+pub use scope::{with_current, with_current_app};
 pub use snapshot::RenderSnapshot;
+#[cfg(any(test, feature = "render-test-support"))]
 pub use view::ScriptView;
 pub use watch::Watcher;
 
@@ -138,47 +119,9 @@ use std::path::PathBuf;
 
 use gpui::App;
 
-/// Returns declarations for one frozen component registry without installing
-/// process-global component state.
-pub fn type_declarations(components: &FrozenComponentRegistry) -> String {
-    typings::declarations_with_components(components)
-}
-
-/// Writes declarations for one frozen component registry into an application
-/// tree without changing another runtime's catalog.
-pub fn write_type_declarations_with_components(
-    root: &std::path::Path,
-    components: &FrozenComponentRegistry,
-) -> std::io::Result<Vec<PathBuf>> {
-    typings::write_application_with_components(root, components)
-}
-
-/// Links an application's declared Git dependencies where an editor finds them.
-///
-/// `gpui-kit.d.ts` describes the runtime; this describes the packages the manifest
-/// adds to it. Without it `import { style } from "omarchy-ui"` is a module an
-/// editor cannot resolve, so the names behind it have no types, no parameter
-/// hints and no documentation even though the runtime resolves them fine.
-///
-/// The dependencies are fetched if the cache does not already hold them, which
-/// is why this is separate from [`write_type_declarations`]: one writes a file,
-/// the other may reach the network. [`ShellRuntime::load`] does both, so an
-/// ordinary host needs neither. This explicit operation exists for tooling such
-/// as `gpui-shell types` that must report a failure to its caller.
-///
-/// An application without a manifest, or one that declares no dependencies, has
-/// nothing to link and is not an error. Returns the links that were written.
-pub fn write_dependency_links(root: &std::path::Path) -> anyhow::Result<Vec<PathBuf>> {
-    if !root.join(plugin::MANIFEST_FILE).is_file() {
-        return Ok(Vec::new());
-    }
-    let manifest = plugin::PluginManifest::read(root)?;
-    if manifest.dependencies().is_empty() {
-        return Ok(Vec::new());
-    }
-    let store = dependencies::GitDependencyStore::for_user()?;
-    let dependencies = store.materialize_all(&manifest)?;
-    store.link_for_editor(root, &dependencies)
+/// The declarations of `gpui-kit.d.ts`.
+pub fn type_declarations() -> String {
+    typings::declarations()
 }
 
 /// Grants an application its capabilities.
@@ -263,20 +206,9 @@ pub fn set_storage_path(path: PathBuf) {
     engine::set_storage_path(path);
 }
 
-/// Relaxes the sandbox for a development session.
-///
-/// Restores `eval` and unfreezes the built-in prototypes, which a REPL needs
-/// and a shipped application must not have.
-pub fn set_development_mode(enabled: bool) {
-    engine::set_development_mode(enabled);
-}
-
 /// Initializes the base layer and style reflection table.
 ///
-/// Must be called once at application startup, before any script runs. This is
-/// enough for the bare runtime. A host carrying a component catalog calls
-/// [`init_with_components`] instead, so the catalog's own globals are
-/// installed too.
+/// Must be called once at application startup, before any script runs.
 pub fn init(cx: &mut App) {
     gpui_base::init(cx);
     root::install_key_bindings(cx);
@@ -288,62 +220,13 @@ pub fn init(cx: &mut App) {
     style::init();
 }
 
-/// Initializes the runtime and the catalog it will render.
-///
-/// The runtime still knows nothing about any component library: it calls the
-/// startup function the catalog registered with
-/// [`ComponentRegistry::with_initializer`] and nothing else. A catalog that
-/// registered none behaves exactly like [`init`].
-pub fn init_with_components(cx: &mut App, components: &FrozenComponentRegistry) {
-    if let Some(initializer) = components.initializer() {
-        initializer(cx);
-    }
-    init(cx);
-}
-
 #[cfg(test)]
 mod init_tests {
     use gpui::TestAppContext;
 
     #[gpui::test]
-    fn shell_init_installs_the_base_globals_without_a_component_catalog(cx: &mut TestAppContext) {
+    fn shell_init_installs_the_base_globals(cx: &mut TestAppContext) {
         cx.update(super::init);
-
-        cx.read(|cx| assert!(cx.has_global::<gpui_base::Theme>()));
-    }
-
-    /// A host that only holds a frozen catalog — the shipped command — has no
-    /// other way to install what that catalog's components need at run time.
-    #[gpui::test]
-    fn init_with_components_runs_the_catalog_initializer(cx: &mut TestAppContext) {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        static CALLS: AtomicUsize = AtomicUsize::new(0);
-        fn record(_: &mut gpui::App) {
-            CALLS.fetch_add(1, Ordering::SeqCst);
-        }
-
-        let components = crate::ComponentRegistry::new(
-            crate::COMPONENT_REGISTRY_API_VERSION,
-            crate::DEFAULT_COMPONENT_MODULE,
-        )
-        .unwrap()
-        .with_initializer(record)
-        .freeze()
-        .unwrap();
-
-        cx.update(|cx| crate::init_with_components(cx, &components));
-
-        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
-        cx.read(|cx| assert!(cx.has_global::<gpui_base::Theme>()));
-    }
-
-    #[gpui::test]
-    fn init_with_components_matches_init_for_a_catalog_without_one(cx: &mut TestAppContext) {
-        let components = crate::FrozenComponentRegistry::default();
-        assert!(components.initializer().is_none());
-
-        cx.update(|cx| crate::init_with_components(cx, &components));
 
         cx.read(|cx| assert!(cx.has_global::<gpui_base::Theme>()));
     }
@@ -415,108 +298,14 @@ mod init_tests {
     }
 }
 
-/// Exports one Rust module for scripts to import by name.
-///
-/// This is the host's whole extension surface. A script cannot load a native
-/// extension — `dlopen`ed Rust holds every permission the process holds, so a
-/// sandbox that permits it does not mean anything — and instead reaches exactly
-/// the modules registered here, and nothing else (design doc §17.6).
-///
-/// ```no_run
-/// use apollo_shell::{HostModule, HostValue};
-///
-/// apollo_shell::export_module(
-///     HostModule::new("workspace")
-///         .declarations(
-///             r#"
-///             export function project_name(): string;
-///             export function version(): string;
-///             "#,
-///         )
-///         .function("project_name", |_| Ok(HostValue::from("gpui-component")))
-///         .function("version", |_| Ok(HostValue::from("0.1.0"))),
-/// )?;
-/// # Ok::<(), apollo_shell::HostError>(())
-/// ```
-///
-/// A script imports that by name, the way it imports `gpui-kit` or `path`:
-///
-/// ```js
-/// import { project_name } from "workspace";
-/// ```
-///
-/// # Slow work
-///
-/// [`HostModule::function`] is synchronous, so a slow one holds the thread that
-/// renders. [`HostModule::async_function`] takes a closure that returns a
-/// future instead: the script gets a promise, and the work runs on GPUI's
-/// background executor.
-///
-/// # Call it before loading the application
-///
-/// An import is resolved while the module graph is linked, so a module exported
-/// after `load_app` is not in the graph — a script importing it fails to link,
-/// naming the modules that do exist. Registration is start-up work.
-///
-/// Replacing or withdrawing a module *afterwards* is a different matter and
-/// does work: every export is a forwarding stub that resolves through the
-/// registry on each call, so a script holding a function it imported earlier
-/// gets the new behavior, or a refusal, on its next call. What an import fixes
-/// is the set of names, not the functions behind them.
-///
-/// # One module per call
-///
-/// Exporting a name twice replaces the earlier module rather than merging into
-/// it: two registrations of one name are a mistake, and merging would hide it
-/// behind a module that half works. Call this once per module.
-///
-/// # Give it a TypeScript face
-///
-/// [`HostModule::declarations`] is optional but worth writing. With it, the
-/// generated `gpui-kit.d.ts` describes the module exactly, and this function checks
-/// that description against the functions actually registered — so renaming one
-/// half is a sentence at start-up rather than an editor that keeps completing a
-/// function you deleted. Without it, the module is still declared, with
-/// `(...args: any[]) => any` signatures that check the module name and every
-/// export name but nothing further.
-///
-/// # A host that runs more than one application
-///
-/// This installs into the policy new views are born holding, which is one
-/// thread-local set — right for a host running a single application. A host
-/// running several gives each its own [`policy::Policy`] and builds the
-/// registry with [`policy::Policy::with_host_module`] instead, so one plugin's
-/// modules are not reachable from another's script.
-///
-/// # Withdraw before going away
-///
-/// A module's closures typically capture GPUI entity handles — that is how a
-/// host function reaches host state at all — so the registry keeps those
-/// handles alive for as long as it holds them. A host that goes away without
-/// calling [`clear_exported_modules`] leaves them registered, which GPUI
-/// reports as a leaked handle at shutdown.
-///
-/// # Errors
-///
-/// Two, both reported before anything is installed:
-///
-/// * The name belongs to the runtime — see [`RESERVED_SPECIFIERS`]. The
-///   built-ins and the Standard Runtime resolve first, so such a module could
-///   never be imported; refusing it here is what stops that being silent.
-/// * The declared exports and the registered functions disagree, naming both
-///   sides of the difference.
-pub fn export_module(module: HostModule) -> Result<(), HostError> {
+/// Installs one module into the default policy; a host gives each policy its own.
+#[cfg(test)]
+pub(crate) fn export_module(module: HostModule) -> Result<(), HostError> {
     host_modules::add_module(module)
 }
 
-/// Withdraws every module [`export_module`] installed.
-///
-/// Takes effect immediately, including for a script that has already imported
-/// one: the next call through an imported name is refused rather than answered
-/// by a withdrawn closure.
-///
-/// A host that registered modules capturing GPUI entities should call this when
-/// it goes away — see "Withdraw before going away" on [`export_module`].
-pub fn clear_exported_modules() {
+/// Withdraws every module [`export_module`] installed, also from a script that imported one.
+#[cfg(test)]
+pub(crate) fn clear_exported_modules() {
     host_modules::clear_modules();
 }

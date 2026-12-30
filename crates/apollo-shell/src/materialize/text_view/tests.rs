@@ -1,5 +1,5 @@
 use super::*;
-use crate::{HttpRequestGrant, ScriptView, ShellRuntime};
+use crate::{ScriptView, ShellRuntime, capability::HttpRequestGrant};
 use gpui::{
     Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
     VisualTestContext, div,

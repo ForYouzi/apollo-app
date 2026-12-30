@@ -175,7 +175,7 @@ export function prune(review, { now, branch }, over = () => false, at = Date.now
   return { viewed, branch: ticked, comments, seen };
 }
 
-export const place = (c) => `${c.path}:${c.line}${c.side === "o" ? " (removed line)" : ""}`;
+const place = (c) => `${c.path}:${c.line}${c.side === "o" ? " (removed line)" : ""}`;
 
 export function message(comments) {
   const sorted = [...comments].sort((a, b) => order(a.path, b.path) || a.line - b.line || (a.side < b.side ? 1 : -1));

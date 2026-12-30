@@ -2,6 +2,8 @@
 //! real renderer into an image, on a stand-in core. Nothing opens on a screen.
 //!
 //! `scripts/look` runs it for two versions and compares what they draw.
+#[cfg(unix)]
+mod day;
 mod on_core;
 mod scenes;
 
@@ -22,6 +24,8 @@ struct World {
     /// A change the event stream has to tell.
     seq: u64,
     events: Option<u32>,
+    /// Calls that fail, and with what.
+    refused: HashMap<&'static str, Value>,
 }
 
 /// What labels of this version start with.
@@ -39,6 +43,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
     crate::apc::stand_in(hello, move |method, params, stream| {
         let mut w = world.lock().unwrap();
         let on = params["on"].as_str().unwrap_or_default().to_owned();
+        if let Some(error) = w.refused.get(method) { return Err(error.clone()); }
         Ok(match method {
             "events.subscribe" => {
                 channel += 1;
@@ -46,6 +51,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
                 json!({ "channel": channel, "seq": w.seq, "terminals": w.terminals, "machines": w.machines["machines"] })
             }
             "machine.list" => w.machines.clone(),
+            "machine.connect" => w.machines["machines"][0].clone(),
             "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).cloned().unwrap_or(Value::Null) }),
             "doc.set" => {
                 w.documents.insert(on, params["value"].clone());
@@ -59,6 +65,12 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
                 };
                 stream(channel, w.screens.get(address).cloned().unwrap_or_default().into_bytes());
                 json!({ "channel": channel, "size_control": false, "automatic_input": true, "terminal": terminal })
+            }
+            "terminal.run" => {
+                let mut started = scenes::terminal("t9", "", "/", &["claude"], None, params["labels"].clone());
+                started["argv"] = params["argv"].clone();
+                w.terminals.push(started.clone());
+                started
             }
             "terminal.get" => w.terminals.iter().find(|t| t["address"] == params["terminal"]).cloned().unwrap_or(Value::Null),
             "server.status" => json!({ "version": "9.9.9", "installed_by": null }),
@@ -230,7 +242,7 @@ fn pictures() {
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
     // t5 an hour longer than the other idle one: of two alike, the later one is first.
     let since: serde_json::Map<_, _> = [("t1", "working", 0), ("t5", "idle", 3_600_000), ("t3", "blocked", 0), ("t6", "idle", 0), ("devbox/t1", "working", 0)].into_iter()
-        .map(|(agent, status, longer)| (agent.to_owned(), json!({ "status": status, "at": model::now_ms() - AGE - longer }))).collect();
+        .map(|(agent, status, longer)| (agent.to_owned(), json!({ "s": status, "at": model::now_ms() - AGE - longer }))).collect();
     std::fs::write(store, json!({ "agents.changed": Value::Object(since).to_string() }).to_string()).unwrap();
     let world = Arc::new(Mutex::new(scenes::world(code.to_str().unwrap(), news)));
     let mut look = open(&run, out, world, |world| core(world.clone()));
@@ -585,6 +597,8 @@ fn differences(before: &std::path::Path, after: &std::path::Path, allowed: &str)
                     if !free { off.push((x, y)); }
                 }
                 if !off.is_empty() {
+                    // Something differs: which of its rules are needed shows when the picture is right.
+                    for rule in &mut its { rule.2 = true; }
                     let (left, top) = (off.iter().map(|p| p.0).min().unwrap(), off.iter().map(|p| p.1).min().unwrap());
                     let (right, bottom) = (off.iter().map(|p| p.0).max().unwrap(), off.iter().map(|p| p.1).max().unwrap());
                     wrong.push(format!("{name}: {} pixels differ in {left},{top},{},{}", off.len(), right - left + 1, bottom - top + 1));

@@ -35,7 +35,7 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // The folder a space shows: its checkout, else the folder it's in. Windows paths may use either slash;
 // elsewhere a backslash is part of a name.
 const slashes = (path) => /^([a-z]:[\\/]|\\\\)/i.test(path) ? path.replace(/\\/g, "/") : path;
-export function folderName(cwd, g, machine) {
+function folderName(cwd, g, machine) {
   const path = slashes(g?.top ?? cwd ?? "");
   return !machine && path === slashes(home()) ? "~" : base(path) || path;
 }
@@ -135,7 +135,6 @@ export class SpaceList {
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
-    this.importRepairs();
     this.folded = this.savedFolds();
     if (checking()) return;
     this.refreshMachines(cx);
@@ -174,14 +173,6 @@ export class SpaceList {
     if (!this.persist) return;
     const { [name]: _, ...others } = this.reconnecting;
     setShared(REPAIRS, state ? { ...others, [name]: state } : others);
-  }
-
-  // Before the record was shared, each list kept its own.
-  importRepairs() {
-    if (!this.persist || shared(REPAIRS)) return;
-    let old = null;
-    try { old = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "null"); } catch {}
-    if (old && typeof old === "object" && !Array.isArray(old)) setShared(REPAIRS, old);
   }
 
   checkNew(cx) {

@@ -45,7 +45,9 @@ fn typed(name: &str) -> Result<&str, &'static str> {
 
 /// Labels a terminal. Without a clear no from core, what was asked may have been done all the same.
 fn save(core: &Core, params: Value) -> Result<(), String> {
+    let terminal = logs::terminal(params["terminal"].as_str().unwrap_or_default());
     core.call("terminal.label", params).map(drop).map_err(|e| {
+        logs::error!("cannot save the name of the agent in {terminal}: {}", logs::why(e.as_ref()));
         let unsure = matches!(crate::apc::error_kind(&e), None | Some("unavailable"));
         format!("{e:#}{}", if unsure { ". It may have been saved all the same" } else { "" })
     })

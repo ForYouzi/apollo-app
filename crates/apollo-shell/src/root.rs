@@ -310,6 +310,7 @@ impl ShellRoot {
     }
 
     /// The dialog that owns focus, keyboard dismissal, and the backdrop.
+    #[cfg(test)]
     pub fn topmost_dialog(&self) -> Option<&AnyView> {
         self.dialogs.last().map(|dialog| &dialog.content)
     }
@@ -321,6 +322,7 @@ impl ShellRoot {
     }
 
     /// How many toasts are mounted, including ones playing their exit.
+    #[cfg(any(test, feature = "render-test-support"))]
     pub fn toast_count(&self) -> usize {
         self.toasts.len()
     }
@@ -382,6 +384,7 @@ impl ShellRoot {
     /// The previously topmost dialog stays mounted and visible but becomes
     /// inert: it keeps its place in the stack so that closing this one returns
     /// the user exactly where they were.
+    #[cfg(test)]
     pub fn open_dialog(&mut self, content: AnyView, window: &mut Window, cx: &mut Context<Self>) {
         self.open_dialog_with(content, DialogOptions::default(), window, cx);
     }
@@ -565,6 +568,7 @@ impl ShellRoot {
 
     /// Whether the toast lifecycle clock is running, which it does only while a
     /// toast is mounted.
+    #[cfg(any(test, feature = "render-test-support"))]
     pub fn toast_clock_running(&self) -> bool {
         self.toast_clock_running
     }
@@ -1095,26 +1099,6 @@ impl ToastRequest {
         self.id = Some(id.into());
         self
     }
-
-    pub fn title(&self) -> &SharedString {
-        &self.title
-    }
-
-    pub fn description(&self) -> Option<&SharedString> {
-        self.description.as_ref()
-    }
-
-    pub fn level(&self) -> ToastLevel {
-        self.level
-    }
-
-    pub fn timeout(&self) -> Option<Duration> {
-        self.timeout
-    }
-
-    pub fn id(&self) -> Option<&SharedString> {
-        self.id.as_ref()
-    }
 }
 
 /// Binds root navigation and selected-text copy once per `App`.
@@ -1168,7 +1152,7 @@ fn overlay_mutation_allowed(operation: &str) -> bool {
         None => true,
         Some(phase) if phase.allows_notify() => true,
         Some(phase) => {
-            tracing::warn!(
+            advice!(
                 "`{operation}` is not allowed during the `{}` phase; \
                  overlays may only be opened or closed while handling an event or a task",
                 phase.as_str()
@@ -1610,16 +1594,16 @@ mod tests {
             .with_timeout(None)
             .with_id("saved");
 
-        assert_eq!(toast.title(), "Saved");
+        assert_eq!(toast.title, "Saved");
         assert_eq!(
-            toast.description().map(|d| d.as_ref()),
+            toast.description.as_ref().map(|d| d.as_ref()),
             Some("3 files written")
         );
-        assert_eq!(toast.level(), ToastLevel::Success);
-        assert_eq!(toast.timeout(), None);
-        assert_eq!(toast.id().map(|id| id.as_ref()), Some("saved"));
+        assert_eq!(toast.level, ToastLevel::Success);
+        assert_eq!(toast.timeout, None);
+        assert_eq!(toast.id.as_ref().map(|id| id.as_ref()), Some("saved"));
         assert_eq!(
-            ToastRequest::new("Saved").timeout(),
+            ToastRequest::new("Saved").timeout,
             Some(ToastRequest::DEFAULT_TIMEOUT)
         );
     }

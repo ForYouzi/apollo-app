@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { buildRows, codeSides, colorLines, follow, language, mergeRuns, newFile, order, pairMarks, parseDiff } from "../defaults/mods/changes/diff.js";
+import { buildRows, codeSides, colorLines, follow, language, mergeRuns, newFile, order, pairMarks, parseFile, splitDiff } from "../defaults/mods/changes/diff.js";
+
+const parseDiff = (text: string) => splitDiff(text).map(parseFile);
 
 const DIFF = `diff --git a/src/a.rs b/src/a.rs
 index 1..2 100644

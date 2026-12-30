@@ -26,7 +26,7 @@ pub(in crate::materialize) fn editor(
 ) -> AnyElement {
     warn_unhonoured_a11y(&behavior, "Editor", &[]);
     let Some(state) = runtime.entities().editor(handle) else {
-        tracing::error!("editor handle {handle} is no longer live");
+        failed!("editor handle {handle} is no longer live");
         return div().into_any_element();
     };
     // APOLLO: GPUI needs a concrete font family, not CSS's generic "monospace".

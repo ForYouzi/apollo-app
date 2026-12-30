@@ -193,4 +193,40 @@ When a machine cannot be reached, its box says **away** and for how long. What r
 Each machine keeps its spaces, tabs and splits in its core. Connected screens share that structure and the live terminals, but keep their own focus and zoom.
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.
 
+## Logs
+
+Apollo writes `app.log` in its home, `~/.config/apollo-app`. Each entry is one line: the time in UTC, the level, the app with its process ID, and what happened.
+
+```text
+2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.0
+2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.0
+2026-12-29T17:31:40.007Z info  app[4242]: machine "devbox": unreachable
+2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "storefront #1", space "storefront"): core says unavailable
+```
+
+A terminal has its address and, in parentheses, the names of its agent, pane and space, as far as there are any.
+apollo-core writes its own [logs](https://github.com/ForYouzi/apollo-core/wiki/Usage#logs) in the same form.
+
+Choose how much is logged in `settings.json`:
+
+```json
+{ "log": "info" }
+```
+
+| Level | What it adds |
+| --- | --- |
+| `error` | Something did not work, and you lost something or may have to act |
+| `info` | The life of the app: its start and end, apollo-core and machines that come and go, updates, a mod that fails. This is the default |
+| `debug` | What helps to find a fault, such as each new try to connect, and terminals that start and end |
+
+A change counts as soon as you save the file. `APOLLO_APP_LOG=debug` sets the level for one start, whatever the settings say.
+
+What fails again and again is one line when it begins. Each further try is `debug`. When it works again, one more line may say so.
+At 1 MB the log moves to `app.log.1`, in place of an older one. There are never more than these two.
+
+The log never holds what you type, what programs print, prompts and messages, the arguments of programs, the clipboard, contents of documents and settings, or keys.
+What ssh, a server, an agent or a mod says can quote such things. So the log says what failed in Apollo's own words, with an error code.
+It does hold terminal addresses, the names of agents, panes, spaces, machines and mods, and paths in Apollo's home.
+A window started from a shell prints there only why it can't start.
+
 [Home](Home) · [简体中文](Usage-zh-CN)

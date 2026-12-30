@@ -171,17 +171,7 @@ fn write_editor_config(directory: &Path) -> std::io::Result<Option<PathBuf>> {
 /// The output is deterministic — no timestamps, no reflection order — so
 /// regenerating it after a runtime upgrade produces a reviewable diff rather
 /// than a reshuffled file.
-#[cfg(test)]
 pub fn declarations() -> String {
-    declarations_with_components(&crate::FrozenComponentRegistry::default())
-}
-
-#[cfg(test)]
-fn base_declarations() -> String {
-    declarations()
-}
-
-pub(crate) fn declarations_with_components(components: &crate::FrozenComponentRegistry) -> String {
     let (nullary, parametric) = style_methods();
 
     let mut out = String::with_capacity(160 * 1024);
@@ -200,18 +190,7 @@ pub(crate) fn declarations_with_components(components: &crate::FrozenComponentRe
     out.push_str("   * belongs to the render pass that built it; storing one and using it\n");
     out.push_str("   * again throws, which no type can prevent.\n");
     out.push_str("   */\n");
-    // Registered builders can override a native signature (for example size).
-    // A renderable union keeps those builders valid children without pretending
-    // that an adapter's semantic size accepts native lengths.
-    out.push_str("  export type Element = NativeElement");
-    for descriptor in components.descriptors() {
-        let _ = write!(
-            out,
-            " | import(\"gpui-component\").{}Element",
-            descriptor.name()
-        );
-    }
-    out.push_str(";\n\n");
+    out.push_str("  export type Element = NativeElement;\n\n");
     out.push_str("  /** The fluent builder returned by native and Base element factories. */\n");
     out.push_str("  export interface NativeElement {\n");
     out.push_str(ELEMENT_METHODS);
@@ -235,110 +214,6 @@ pub(crate) fn declarations_with_components(components: &crate::FrozenComponentRe
     out.push_str("declare module \"gpui-component\" {\n");
     out.push_str("  import { ClickEvent, Context, Element, NativeElement } from \"gpui-kit\";\n");
     out.push_str(INLINE_TOKEN_TYPES);
-    for state in components.states() {
-        push_jsdoc(&mut out, state.documentation(), None, "  ");
-        out.push_str("  export interface ");
-        out.push_str(state.kind());
-        out.push_str(" { readonly __gpuiComponentState: unique symbol");
-        for method in state.methods() {
-            out.push_str(";\n    ");
-            out.push_str(method.name());
-            out.push_str(method.signature());
-        }
-        out.push_str(" }\n");
-        push_jsdoc(&mut out, state.documentation(), None, "  ");
-        out.push_str("  export function ");
-        out.push_str(state.export());
-        out.push('(');
-        push_arguments(&mut out, state.arguments());
-        out.push_str("): ");
-        out.push_str(state.kind());
-        out.push_str(";\n");
-    }
-    for descriptor in components.descriptors() {
-        push_jsdoc(&mut out, descriptor.documentation(), None, "  ");
-        out.push_str("  export type ");
-        out.push_str(descriptor.name());
-        out.push_str("Element = ");
-        // Two reasons a name leaves `Element`. A method the descriptor declares
-        // is re-declared below with the descriptor's own signature. And a common
-        // behavior the descriptor does *not* declare is refused at run time for
-        // a registered component — see the `registered_common_behavior` check in
-        // the engine — so leaving it inherited would have `gpui-kit.d.ts` promise a
-        // call that always throws.
-        let declared = descriptor
-            .methods()
-            .iter()
-            .map(|method| method.name())
-            .collect::<Vec<_>>();
-        let withheld = REGISTERED_COMMON_BEHAVIORS
-            .iter()
-            .copied()
-            // These native behaviors are not dispatched for registered
-            // components unless supplied by their own descriptor.
-            .chain(["role", "transition"])
-            .filter(|behavior| !declared.contains(behavior))
-            .collect::<Vec<_>>();
-        let removed = declared
-            .iter()
-            .copied()
-            .chain(withheld.iter().copied())
-            .collect::<Vec<_>>();
-        if removed.is_empty() {
-            out.push_str("NativeElement & {\n");
-        } else {
-            out.push_str("Omit<NativeElement, ");
-            for (index, name) in removed.iter().enumerate() {
-                if index != 0 {
-                    out.push_str(" | ");
-                }
-                out.push('"');
-                out.push_str(name);
-                out.push('"');
-            }
-            out.push_str("> & {\n");
-        }
-        for method in descriptor.methods() {
-            push_jsdoc(&mut out, method.documentation(), None, "    ");
-            out.push_str("    ");
-            out.push_str(method.name());
-            out.push('(');
-            push_arguments(&mut out, &method.arguments());
-            out.push_str("): ");
-            out.push_str(descriptor.name());
-            out.push_str("Element;\n");
-        }
-        // Keep unavailable behaviors visible with their explanation while a
-        // `never` parameter refuses every call, including after fluent methods.
-        for behavior in &withheld {
-            out.push_str("    /**\n     * Not available on this component: `");
-            out.push_str(descriptor.name());
-            out.push_str("` does not declare `");
-            out.push_str(behavior);
-            out.push_str("`, and the runtime refuses it.\n     */\n    ");
-            out.push_str(behavior);
-            out.push_str("(unavailable: never): never;\n");
-        }
-        out.push_str("  }\n");
-        for constructor in descriptor.constructors() {
-            push_jsdoc(
-                &mut out,
-                descriptor.documentation(),
-                constructor
-                    .deprecation()
-                    .as_ref()
-                    .map(|entry| entry.message()),
-                "  ",
-            );
-            out.push_str("  export const ");
-            out.push_str(constructor.export());
-            out.push_str(": { new(");
-            push_arguments(&mut out, &constructor.arguments());
-            out.push_str("): ");
-            out.push_str(descriptor.name());
-            out.push_str("Element };\n");
-        }
-    }
     out.push_str("}\n\n");
     out.push_str("declare module \"gpui-shell\" {\n");
     out.push_str(&shell_types());
@@ -351,72 +226,6 @@ pub(crate) fn declarations_with_components(components: &crate::FrozenComponentRe
     out.push_str(&host_modules());
     out.push_str(WINDOW_GLOBAL);
     out
-}
-
-/// The behaviors a registered component answers only when its descriptor
-/// declares them. Mirrors the engine's `registered_common_behavior` list; a
-/// test asserts the two agree.
-pub(crate) const REGISTERED_COMMON_BEHAVIORS: [&str; 3] = ["disabled", "selected", "on_click"];
-
-fn push_arguments(out: &mut String, arguments: &[crate::ArgumentDescriptor]) {
-    for (index, argument) in arguments.iter().enumerate() {
-        if index > 0 {
-            out.push_str(", ");
-        }
-        out.push_str(argument.name());
-        if matches!(argument.schema(), crate::ArgumentSchema::Optional(_)) {
-            out.push('?');
-        }
-        out.push_str(": ");
-        out.push_str(&argument_type(&argument.schema()));
-    }
-}
-
-fn argument_type(schema: &crate::ArgumentSchema) -> String {
-    match schema {
-        crate::ArgumentSchema::String => "string".into(),
-        crate::ArgumentSchema::Number => "number".into(),
-        crate::ArgumentSchema::Boolean => "boolean".into(),
-        crate::ArgumentSchema::Element => "Element".into(),
-        crate::ArgumentSchema::Entity(kind) => (*kind).into(),
-        crate::ArgumentSchema::Callback(signature) => (*signature).into(),
-        crate::ArgumentSchema::Enum(values) => values
-            .iter()
-            .map(|value| format!("{value:?}"))
-            .collect::<Vec<_>>()
-            .join(" | "),
-        crate::ArgumentSchema::Array(item) => format!("Array<{}>", argument_type(item)),
-        crate::ArgumentSchema::Optional(item) => argument_type(item),
-    }
-}
-
-fn push_jsdoc(
-    out: &mut String,
-    documentation: Option<&str>,
-    deprecated: Option<&str>,
-    indent: &str,
-) {
-    if documentation.is_none() && deprecated.is_none() {
-        return;
-    }
-    out.push_str(indent);
-    out.push_str("/**\n");
-    if let Some(documentation) = documentation {
-        for line in documentation.lines() {
-            out.push_str(indent);
-            out.push_str(" * ");
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-    if let Some(message) = deprecated {
-        out.push_str(indent);
-        out.push_str(" * @deprecated ");
-        out.push_str(message);
-        out.push('\n');
-    }
-    out.push_str(indent);
-    out.push_str(" */\n");
 }
 
 /// The modules this host registered, as `declare module` blocks.
@@ -469,7 +278,7 @@ fn host_modules() -> String {
                 // Rust type of that name carries, so `any` would be wider than
                 // the runtime: a script passing a function or a Symbol would
                 // type-check and then be refused at the call.
-                out.push_str("  import { NativeElement, HostValue } from \"gpui-kit\";\n\n");
+                out.push_str("  import { HostValue } from \"gpui-kit\";\n\n");
                 for function in module.function_names() {
                     // Permissive about shape, but not wrong about the one thing
                     // the caller has to get right: an asynchronous export is
@@ -482,12 +291,6 @@ fn host_modules() -> String {
                     let _ = writeln!(
                         out,
                         "  export function {function}(...args: HostValue[]): {returns};"
-                    );
-                }
-                for component in module.component_names() {
-                    let _ = writeln!(
-                        out,
-                        "  export const {component}: {{ new(id: string, props: HostValue): NativeElement }};"
                     );
                 }
             }
@@ -509,10 +312,7 @@ fn host_modules() -> String {
 /// The explicit tooling API reports write failures. Ordinary application loads
 /// log them at debug level and continue, because an unwritable declaration is a
 /// worse editing experience, not a reason to refuse to run the application.
-pub(crate) fn write_application_with_components(
-    root: &Path,
-    components: &crate::FrozenComponentRegistry,
-) -> std::io::Result<Vec<PathBuf>> {
+pub(crate) fn write_application(root: &Path) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(root)?;
     let mut directories = vec![root.to_path_buf()];
     directories.extend(
@@ -534,7 +334,7 @@ pub(crate) fn write_application_with_components(
         }
     }
     for directory in directories {
-        match refresh_with_components(&directory, components) {
+        match refresh(&directory) {
             Ok(Some(path)) => written.push(path),
             Ok(None) => {}
             Err(error) => {
@@ -623,7 +423,7 @@ const BUILTIN_SPECIFIERS: [&str; 6] = [
     "gpui-kit",
     "gpui",
     "gpui-base",
-    crate::DEFAULT_COMPONENT_MODULE,
+    "gpui-component",
     "gpui-shell",
     "gpui-fps",
 ];
@@ -649,10 +449,7 @@ fn imports_builtin(source: &str) -> bool {
 /// Nothing is written when the file already matches, so an editor watching the
 /// directory is not woken on every launch, and a read-only checkout is not an
 /// error worth reporting. Returns the path only when it actually wrote.
-pub(crate) fn refresh_with_components(
-    directory: &Path,
-    components: &crate::FrozenComponentRegistry,
-) -> std::io::Result<Option<PathBuf>> {
+fn refresh(directory: &Path) -> std::io::Result<Option<PathBuf>> {
     let path = directory.join(FILE_NAME);
     if std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
         return Err(std::io::Error::new(
@@ -660,7 +457,7 @@ pub(crate) fn refresh_with_components(
             format!("refusing to replace symlink {}", path.display()),
         ));
     }
-    let current = declarations_with_components(components);
+    let current = declarations();
 
     if std::fs::read_to_string(&path).is_ok_and(|committed| committed == current) {
         return Ok(None);
@@ -4018,7 +3815,7 @@ interface Console {
  * `gpui.log`, which bought a name and nothing else.
  *
  * Needs no capability — a script that runs may say something — and output goes
- * to `tracing` under the `gpui_shell::script` target.
+ * to whoever checks the application. A host's log never has it.
  */
 declare const console: Console;
 declare module "console" {
@@ -4158,38 +3955,7 @@ const SCHEDULING: &str = r#"
 
 #[cfg(test)]
 mod tests {
-    use gpui::IntoElement as _;
-
     use super::*;
-
-    #[test]
-    fn registered_state_factories_are_declared_from_the_runtime_catalog() {
-        let mut registry = crate::ComponentRegistry::new(
-            crate::COMPONENT_REGISTRY_API_VERSION,
-            crate::DEFAULT_COMPONENT_MODULE,
-        )
-        .unwrap();
-        registry
-            .register_state(
-                crate::StateDescriptor::new(
-                    "InputState",
-                    "InputState",
-                    vec![crate::ArgumentDescriptor::new(
-                        "text",
-                        crate::ArgumentSchema::String,
-                    )],
-                    |_, _, _| Ok(Box::new(())),
-                )
-                .with_documentation("Retained input state."),
-            )
-            .unwrap();
-
-        let declarations = declarations_with_components(&registry.freeze().unwrap());
-
-        assert!(declarations.contains("export interface InputState"));
-        assert!(declarations.contains("export function InputState(text: string): InputState;"));
-        assert!(declarations.contains("Retained input state."));
-    }
 
     /// The element methods that are not style methods, so a test can subtract
     /// them from the interface and compare what is left against the style
@@ -4307,67 +4073,6 @@ mod tests {
         "focus",
     ];
 
-    /// Every method name declared in the `Element` interface, in order.
-    /// A registered component answers `disabled`, `selected` and `on_click`
-    /// only when its descriptor declares them. The declarations have to say so,
-    /// or an editor green-lights a call that always throws — which is how
-    /// `Button.disabled(true)` reached a running application.
-    #[gpui::test]
-    fn withheld_common_behaviors_are_declared_uncallable_rather_than_removed() {
-        use crate::{
-            ComponentDescriptor, ComponentMaterializer, ComponentPayload, ComponentRegistry,
-            ConstructorDescriptor, MaterializeRequest,
-        };
-        use std::sync::Arc;
-
-        struct Empty;
-        impl ComponentMaterializer for Empty {
-            fn materialize(
-                &self,
-                request: MaterializeRequest<'_>,
-            ) -> anyhow::Result<gpui::AnyElement> {
-                request.finish(gpui::div())
-            }
-        }
-
-        let mut registry = crate::ComponentRegistry::new(
-            crate::COMPONENT_REGISTRY_API_VERSION,
-            crate::DEFAULT_COMPONENT_MODULE,
-        )
-        .unwrap();
-        registry
-            .register(
-                ComponentDescriptor::new("Plain", Arc::new(Empty))
-                    .with_constructors(vec![ConstructorDescriptor::new(
-                        "Plain",
-                        Vec::new(),
-                        |_| Ok(ComponentPayload::new(())),
-                    )])
-                    .with_documentation("A component declaring no common behavior."),
-            )
-            .unwrap();
-        let _ = &registry as &ComponentRegistry;
-        let declarations = super::declarations_with_components(&registry.freeze().unwrap());
-
-        for behavior in super::REGISTERED_COMMON_BEHAVIORS
-            .into_iter()
-            .chain(["role", "transition"])
-        {
-            assert!(
-                declarations.contains(&format!("{behavior}(unavailable: never): never;")),
-                "`{behavior}` must be declared uncallable on a component that does not declare it"
-            );
-        }
-        // The common native surface is retained, with unsupported behaviors
-        // explicitly redeclared as uncallable.
-        assert!(
-            declarations.contains(
-                "export type PlainElement = Omit<NativeElement, \"disabled\" | \"selected\" | \"on_click\" | \"role\" | \"transition\">"
-            ),
-            "{declarations}"
-        );
-    }
-
     fn element_methods(declarations: &str) -> Vec<String> {
         declarations
             .lines()
@@ -4387,7 +4092,7 @@ mod tests {
 
     #[test]
     fn a_reflected_style_is_declared_with_no_arguments() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         assert!(
             declarations.contains("\n    items_center<Self extends Element>(this: Self): Self;\n")
         );
@@ -4401,7 +4106,7 @@ mod tests {
 
     #[test]
     fn a_parametric_style_is_declared_with_the_type_the_runtime_enforces() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         for expected in [
             "    bg<Self extends Element>(this: Self, value: Color): Self;",
             "    border_color<Self extends Element>(this: Self, value: Color): Self;",
@@ -4434,7 +4139,7 @@ mod tests {
 
     #[test]
     fn colors_require_concrete_values_from_the_theme_api() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         for name in color_token_names() {
             assert!(
                 declarations.contains(&format!("    | \"{name}\"\n")),
@@ -4447,7 +4152,7 @@ mod tests {
 
     #[test]
     fn shared_types_are_declared_by_the_layer_that_owns_them() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         let module = |specifier: &str| {
             let start = declarations
                 .find(&format!("declare module \"{specifier}\" {{"))
@@ -4507,7 +4212,7 @@ mod tests {
 
     #[test]
     fn no_internal_name_leaks_into_the_surface() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         for internal in ["__id", "__apply", "__state", "__gpui", "__styleNames"] {
             assert!(
                 !declarations.contains(internal),
@@ -4519,7 +4224,7 @@ mod tests {
 
     #[test]
     fn compatibility_is_manifest_metadata_not_a_script_api() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         assert!(!declarations.contains("require_api"));
         assert!(
             declarations.contains(&format!("for gpui-shell {}.", crate::plugin::SHELL_VERSION))
@@ -4528,7 +4233,7 @@ mod tests {
 
     #[test]
     fn the_output_is_structurally_balanced() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         let opened = declarations.matches('{').count();
         let closed = declarations.matches('}').count();
         assert_eq!(opened, closed, "unbalanced braces");
@@ -4573,12 +4278,11 @@ mod tests {
         crate::export_module(
             crate::HostModule::new("audit")
                 .function("observe", |_| Ok(crate::HostValue::Null))
-                .async_function("drain", |_| Ok(async { Ok(crate::HostValue::Null) }))
-                .component("AuditPanel", |_, _, _| gpui::div().into_any_element()),
+                .async_function("drain", |_| Ok(async { Ok(crate::HostValue::Null) })),
         )
         .expect("`audit` is not reserved");
 
-        let declarations = base_declarations();
+        let declarations = declarations();
         // The point of the whole change: these names come from the registry,
         // not from a file someone maintains beside the script.
         assert!(
@@ -4603,7 +4307,7 @@ mod tests {
         // `HostValue` rather than `any`: the boundary is not wider than the
         // Rust type of that name, and the declarations should not claim it is.
         assert!(
-            declarations.contains("  import { NativeElement, HostValue } from \"gpui-kit\";"),
+            declarations.contains("  import { HostValue } from \"gpui-kit\";"),
             "the permissive signatures below need this import to resolve"
         );
         assert!(
@@ -4613,13 +4317,10 @@ mod tests {
             declarations
                 .contains("  export function drain(...args: HostValue[]): Promise<HostValue>;")
         );
-        assert!(declarations.contains(
-            "  export const AuditPanel: { new(id: string, props: HostValue): NativeElement };"
-        ));
 
         crate::clear_exported_modules();
         assert!(
-            !super::base_declarations().contains("declare module \"market\""),
+            !super::declarations().contains("declare module \"market\""),
             "declarations are read from the registry at write time, so a \
              withdrawn module must stop being declared"
         );
@@ -4627,7 +4328,7 @@ mod tests {
 
     #[test]
     fn each_built_in_module_declares_only_what_its_crate_provides() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         let module = |specifier: &str| {
             let start = declarations
                 .find(&format!("declare module \"{specifier}\" {{"))
@@ -4679,7 +4380,7 @@ mod tests {
     fn the_declarations_name_exactly_what_the_runtime_exports() {
         use crate::engine::quickjs::exports;
 
-        let declarations = base_declarations();
+        let declarations = declarations();
         for (specifier, names) in [
             ("gpui-kit", exports::GPUI),
             ("gpui-base", exports::GPUI_BASE),
@@ -4741,7 +4442,7 @@ mod tests {
 
     #[test]
     fn standard_runtime_modules_are_declared_without_node_aliases() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         for name in [
             "buffer",
             "path",
@@ -4770,7 +4471,7 @@ mod tests {
 
     #[test]
     fn standard_names_only_claim_standard_compatible_contracts() {
-        let declarations = base_declarations();
+        let declarations = declarations();
 
         assert!(!declarations.contains("declare module \"fs\""));
         assert!(declarations.contains("readFile(path: string): Promise<Uint8Array>;"));
@@ -4816,7 +4517,7 @@ mod tests {
 
     #[test]
     fn websocket_binary_and_text_messages_are_declared() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         assert!(declarations.contains("export interface WebSocketSocket {"));
         assert!(declarations.contains("read(): Promise<string | Uint8Array>;"));
         assert!(declarations.contains("write(data: string | Uint8Array): Promise<void>;"));
@@ -4830,13 +4531,13 @@ mod tests {
 
     #[test]
     fn raw_tcp_reads_preserve_bytes_and_expose_eof() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         assert!(declarations.contains("read(maxBytes?: number): Promise<Uint8Array | null>;"));
     }
 
     #[test]
     fn every_element_method_is_accounted_for() {
-        let declared = element_methods(&base_declarations());
+        let declared = element_methods(&declarations());
         let styles: Vec<&String> = declared
             .iter()
             .filter(|name| !NON_STYLE_METHODS.contains(&name.as_str()))
@@ -4868,7 +4569,7 @@ mod tests {
     /// out beside it.
     #[test]
     fn focus_and_accessibility_are_declared_from_the_runtime_tables() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         for expected in [
             "    role<Self extends Element>(this: Self, name: Role): Self;",
             "    aria_selected<Self extends Element>(this: Self, value: boolean): Self;",
@@ -4900,7 +4601,7 @@ mod tests {
 
     #[test]
     fn render_accepts_every_runtime_renderable_shape() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         assert!(declarations.contains("abstract render(cx: Context): Element | Entity | string;"));
     }
 
@@ -4931,7 +4632,7 @@ mod tests {
 
     #[test]
     fn view_lifecycle_declaration_matches_runtime_calls() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         assert!(declarations.contains(
             "init?(props: import(\"gpui-shell\").Props | undefined, cx: AsyncContext): void;"
         ));
@@ -4944,7 +4645,7 @@ mod tests {
 
     #[test]
     fn retained_state_event_names_and_payloads_match_the_runtime() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         let union = |names: &[&str]| {
             names
                 .iter()
@@ -4967,7 +4668,7 @@ mod tests {
 
     #[test]
     fn component_constructor_shapes_name_only_reusable_public_concepts() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         let base = declarations
             .split_once("declare module \"gpui-base\" {")
             .expect("gpui-base declarations")
@@ -4988,7 +4689,7 @@ mod tests {
 
     #[test]
     fn public_types_name_script_concepts_not_declaration_scaffolding() {
-        let declarations = base_declarations();
+        let declarations = declarations();
 
         for name in [
             "PathBuilderHandle",
@@ -5036,7 +4737,7 @@ mod tests {
 
     #[test]
     fn retained_nested_views_are_declared() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         for expected in [
             "  export interface Entity {",
             "    set_props(props?: import(\"gpui-shell\").Props): void;",
@@ -5049,14 +4750,14 @@ mod tests {
     #[test]
     fn targeted_notify_is_declared() {
         assert!(
-            base_declarations().contains("    notify(target?: Entity): void;"),
+            declarations().contains("    notify(target?: Entity): void;"),
             "Context.notify must expose GPUI's targeted entity notification"
         );
     }
 
     #[test]
     fn nested_update_rollback_contract_names_its_supported_boundary() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         for expected in [
             "post-update descriptors remain legally redefinable or deletable",
             "including callable objects",
@@ -5079,7 +4780,7 @@ mod tests {
     /// so a corner an editor accepts is one `anchor(...)` accepts.
     #[test]
     fn the_anchored_surfaces_are_declared_from_the_runtime_anchor_table() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         for name in crate::materialize::ANCHOR_NAMES {
             assert!(
                 declarations.contains(&format!("    | \"{name}\"\n")),
@@ -5101,7 +4802,7 @@ mod tests {
 
     #[test]
     fn motion_policies_are_declared_without_per_frame_callbacks() {
-        let declarations = base_declarations();
+        let declarations = declarations();
         assert!(declarations.contains(
             "transition<Self extends Element>(this: Self, property: import(\"gpui-shell\").MotionProperty, policy: number | import(\"gpui-shell\").TransitionPolicy): Self;"
         ));
@@ -5155,7 +4856,7 @@ mod tests {
         std::fs::create_dir_all(&directory).expect("a temporary directory");
 
         let written =
-            refresh_with_components(&directory, &crate::FrozenComponentRegistry::default())
+            refresh(&directory)
                 .expect("the first refresh");
         assert_eq!(
             written.as_deref(),
@@ -5163,11 +4864,11 @@ mod tests {
         );
         assert_eq!(
             std::fs::read_to_string(directory.join(FILE_NAME)).expect("the file"),
-            base_declarations()
+            declarations()
         );
 
         assert_eq!(
-            refresh_with_components(&directory, &crate::FrozenComponentRegistry::default())
+            refresh(&directory)
                 .expect("the second refresh"),
             None,
             "an up-to-date file must not be rewritten"
@@ -5177,7 +4878,7 @@ mod tests {
         std::fs::write(directory.join(FILE_NAME), "// from an older runtime\n")
             .expect("overwriting");
         assert!(
-            refresh_with_components(&directory, &crate::FrozenComponentRegistry::default())
+            refresh(&directory)
                 .expect("the third refresh")
                 .is_some()
         );
@@ -5189,10 +4890,7 @@ mod tests {
     fn write_application_creates_the_file_beside_an_application() {
         let directory =
             std::env::temp_dir().join(format!("gpui-shell-typings-{}", std::process::id()));
-        let written = write_application_with_components(
-            &directory,
-            &crate::FrozenComponentRegistry::default(),
-        )
+        let written = write_application(&directory)
         .expect("declarations are writable");
         let path = directory.join(FILE_NAME);
 
@@ -5201,7 +4899,7 @@ mod tests {
             vec![directory.join(CONFIG_FILE_NAME), path.clone()]
         );
         assert_eq!(path.file_name().unwrap(), FILE_NAME);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), base_declarations());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), declarations());
 
         let _ = std::fs::remove_dir_all(&directory);
     }
@@ -5217,7 +4915,7 @@ mod tests {
         std::fs::create_dir_all(&directory).expect("application root");
         std::fs::write(directory.join(TYPESCRIPT_CONFIG_FILE_NAME), "{}").expect("a tsconfig");
 
-        write_application_with_components(&directory, &crate::FrozenComponentRegistry::default())
+        write_application(&directory)
             .expect("declarations are writable");
 
         assert!(!directory.join(CONFIG_FILE_NAME).exists());
@@ -5248,7 +4946,7 @@ mod tests {
         .expect("outside script");
         symlink(&outside, root.join("escape")).expect("directory symlink");
 
-        write_application_with_components(&root, &crate::FrozenComponentRegistry::default())
+        write_application(&root)
             .expect("root declarations");
 
         assert!(root.join(FILE_NAME).is_file());
@@ -5276,7 +4974,7 @@ mod tests {
         std::fs::write(&outside, "do not replace").expect("outside target");
         symlink(&outside, root.join(FILE_NAME)).expect("declaration symlink");
 
-        let error = refresh_with_components(&root, &crate::FrozenComponentRegistry::default())
+        let error = refresh(&root)
             .expect_err("a declaration symlink must be refused");
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         assert_eq!(

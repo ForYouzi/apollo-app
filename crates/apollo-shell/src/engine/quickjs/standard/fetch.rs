@@ -533,7 +533,7 @@ mod tests {
     #[test]
     fn an_http_rule_cannot_be_bypassed_with_an_unlisted_method_or_path() {
         let capabilities =
-            crate::Capabilities::new().http_requests([crate::HttpRequestGrant::new(
+            crate::Capabilities::new().http_requests([crate::capability::HttpRequestGrant::new(
                 "api.example.test",
                 ["GET"],
                 ["/v1/read/profile"],
@@ -552,7 +552,7 @@ mod tests {
     #[test]
     fn an_http_rule_is_bound_to_scheme_effective_port_and_path_segments() {
         let capabilities =
-            crate::Capabilities::new().http_requests([crate::HttpRequestGrant::new(
+            crate::Capabilities::new().http_requests([crate::capability::HttpRequestGrant::new(
                 "api.example.test",
                 ["GET"],
                 std::iter::empty::<&str>(),
@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn a_redirect_is_checked_against_http_method_and_path_rules() {
         let capabilities =
-            crate::Capabilities::new().http_requests([crate::HttpRequestGrant::new(
+            crate::Capabilities::new().http_requests([crate::capability::HttpRequestGrant::new(
                 "api.example.test",
                 ["GET"],
                 ["/allowed"],

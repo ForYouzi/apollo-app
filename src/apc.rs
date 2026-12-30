@@ -575,11 +575,15 @@ fn read_frame(r: &mut impl Read) -> Option<(u32, u8, Vec<u8>)> {
 }
 
 #[derive(Debug)]
-pub struct ConnectError(pub String);
+pub struct ConnectError {
+    pub message: String,
+    /// The core's word for it.
+    pub kind: String,
+}
 
 impl std::fmt::Display for ConnectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 impl std::error::Error for ConnectError {}
@@ -588,16 +592,19 @@ fn connect_error(stderr: &str) -> Option<ConnectError> {
     let reply: Value = serde_json::from_str(stderr.trim()).ok()?;
     let error = reply.get("error")?;
     let message = error.get("message")?.as_str()?;
-    Some(ConnectError(match error.get("hint").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    let kind = error["kind"].as_str().unwrap_or_default().to_owned();
+    Some(ConnectError { kind, message: match error.get("hint").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         Some(hint) => format!("{message}\n\n{hint}"),
         None => message.to_owned(),
-    }))
+    } })
 }
 
 fn read_hello(stdin: &mut impl Write, stdout: &mut impl BufRead) -> Result<Value> {
     stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"framed\":true}}\n")?;
     let mut line = String::new();
-    stdout.read_line(&mut line)?;
+    if stdout.read_line(&mut line)? == 0 {
+        return Err(crate::logs::Known { message: "bad hello reply from core".into(), why: "it ended without an answer" }.into());
+    }
     serde_json::from_str(&line).context("bad hello reply from core")
 }
 
@@ -618,7 +625,6 @@ impl Core {
             let mut buffer = [0u8; 4096];
             while let Ok(n) = stderr.read(&mut buffer) {
                 if n == 0 { break; }
-                let _ = std::io::stderr().write_all(&buffer[..n]);
                 captured.extend_from_slice(&buffer[..n.min(65536 - captured.len())]);
             }
             let _ = error_tx.send(String::from_utf8_lossy(&captured).into_owned());
@@ -633,10 +639,10 @@ impl Core {
             }) {
                 Ok(_) => match receive.recv_timeout(WSL_HELLO_TIMEOUT) {
                     Ok(result) => result,
-                    Err(mpsc::RecvTimeoutError::Timeout) => Err(ConnectError(format!(
+                    Err(mpsc::RecvTimeoutError::Timeout) => Err(ConnectError { kind: "timeout".into(), message: format!(
                         "apollo-core in WSL ({distro}) did not respond within {} seconds. Try again once the distribution is ready.",
                         WSL_HELLO_TIMEOUT.as_secs(),
-                    )).into()),
+                    ) }.into()),
                     Err(error) => Err(error.into()),
                 },
                 Err(error) => Err(error.into()),
@@ -737,7 +743,7 @@ impl Core {
     pub fn gone(&self) -> bool { self.lost.is_closed() }
 
     #[cfg(test)]
-    pub fn lose(&self) { self.lost.close(); }
+    pub(crate) fn lose(&self) { self.lost.close(); }
 
     pub fn send(&self, channel: u32, kind: u8, payload: &[u8]) {
         let _ = self.writer.send(encode(channel, kind, payload));
@@ -749,11 +755,12 @@ impl Core {
     }
 
     pub fn call_timeout(&self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+        let unanswered = |why| anyhow::Error::new(crate::logs::Known { message: format!("{method}: {why}"), why });
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
         {
             let mut routes = self.routes.lock().unwrap();
-            if routes.closed { bail!("{method}: lost the core"); }
+            if routes.closed { return Err(unanswered("lost the core")); }
             routes.replies.insert(id, tx);
         }
         let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
@@ -770,7 +777,7 @@ impl Core {
         match reply {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(anyhow::Error::new(RpcError(e)).context(method.to_owned())),
-            Err(_) => Err(anyhow!("{method}: no reply from core")),
+            Err(_) => Err(unanswered("no reply from core")),
         }
     }
 

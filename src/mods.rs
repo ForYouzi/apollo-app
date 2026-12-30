@@ -1,7 +1,7 @@
 //! Mods: folders of JavaScript under ~/.config/apollo-app/mods that agents write and
 //! Apollo runs live (gpui-shell), plus the `apollo` module they import.
 
-use crate::{layout::Node, links};
+use crate::{layout::Node, links, logs};
 use gpui::App;
 use apollo_shell::{Capabilities, ExecuteGrant, HostError, HostModule, HostObject, HostValue, NetworkGrant};
 use serde::Deserialize;
@@ -49,6 +49,11 @@ fn checking() -> bool {
     CHECKING.with(|c| c.get())
 }
 
+/// To whoever runs the check, in its terminal.
+fn tell_check(what: &str) {
+    if checking() { eprintln!("WARN  apollo_app::mods: check: {what}"); }
+}
+
 /// The fonts on this machine (`fonts()`): read when the window opens and
 /// again when the home brings new ones.
 static FONTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -78,21 +83,10 @@ const AGENTS_MD: &str = include_str!("../defaults/AGENTS.md");
 /// mods. Shipped mods are replaced whole; edits are first moved to a clone.
 pub fn write_workspace() -> std::io::Result<()> {
     let dir = app_dir();
-    let tabs = Instance { name: "sheet-tabs".into(), props: Value::Null };
-    if let Err(error) = import_shipped_store(&dir, "tabs", &tabs, &[("panels", "panels")]) {
-        tracing::warn!("cannot import the old tabs store: {error}");
-    }
-    if let Err(error) = import_sidebar_store(&dir) {
-        tracing::warn!("cannot import the sidebar's old stores: {error}");
-    }
     std::fs::create_dir_all(mods_dir())?;
     write_if_changed(&dir.join("AGENTS.md"), AGENTS_MD)?;
-    // Agents read AGENTS.md now; the pointer file we used to write goes (only ours).
-    if std::fs::read_to_string(dir.join("CLAUDE.md")).is_ok_and(|s| s == "@AGENTS.md\n") {
-        let _ = std::fs::remove_file(dir.join("CLAUDE.md"));
-    }
     write_if_changed(&dir.join("apollo.d.ts"), DECLARATIONS)?;
-    let types = apollo_shell::type_declarations(&apollo_shell::FrozenComponentRegistry::default());
+    let types = apollo_shell::type_declarations();
     write_if_changed(&dir.join("gpui-kit.d.ts"), &types)?;
     let _ = std::fs::remove_dir_all(frame_dir());
     for (path, bytes) in FRAME_MODS {
@@ -101,99 +95,6 @@ pub fn write_workspace() -> std::io::Result<()> {
         std::fs::write(&file, bytes)?;
     }
     sync_defaults(&mods_dir(), &dir.join("installed.json"), DEFAULT_MODS)
-}
-
-/// The sidebar's lists share one store. Each had its own before, and before that they were the
-/// `spaces` and `agents` mods: the newest there is of each comes along, once.
-fn import_sidebar_store(home: &Path) -> std::io::Result<()> {
-    let path = mod_store_path(home, &Instance { name: "sheet-side".into(), props: json!({ "part": "machines" }) });
-    if path.try_exists()? {
-        return Ok(());
-    }
-    let mut values = serde_json::Map::new();
-    let mut found = false;
-    let own: [(&str, &str, &[&str], &[(&str, &str)]); 2] = [
-        ("spaces", "spaces", &["machines.folded", "machines.reconnecting"], &[("machines.folded", "machines.folded"), ("machines.reconnecting", "machines.reconnecting")]),
-        ("agents", "agents", &["agents.changed", "agents.pendingPins"], &[("pins", "agents.pendingPins"), ("changed", "agents.changed")]),
-    ];
-    for (part, legacy, keys, renamed) in own {
-        let own = home.join("data/sheet-side").join(props_store(&json!({ "part": part })));
-        let read = if own.try_exists()? {
-            read_store(&own, &keys.iter().map(|key| (*key, *key)).collect::<Vec<_>>())
-        } else {
-            read_store(&home.join("data").join(legacy).join("store.json"), renamed)
-        };
-        match read {
-            Ok(Some(old)) => { found = true; values.extend(old); }
-            Ok(None) => {}
-            // One that can't be read does not cost the other.
-            Err(error) => tracing::warn!("cannot read the sidebar's old {part} store: {error}"),
-        }
-    }
-    if found { write_store(&path, &values) } else { Ok(()) }
-}
-
-// Seed a shipped replacement before any view can open its store. A store the
-// replacement has already written stays authoritative across downgrades.
-fn import_shipped_store(
-    home: &Path,
-    legacy: &str,
-    destination: &Instance,
-    keys: &[(&str, &str)],
-) -> std::io::Result<()> {
-    let path = mod_store_path(home, destination);
-    if path.try_exists()? {
-        return Ok(());
-    }
-    match read_store(&home.join("data").join(legacy).join("store.json"), keys)? {
-        Some(values) => write_store(&path, &values),
-        None => Ok(()),
-    }
-}
-
-// Match apollo-shell's storage limits so the new store can be opened.
-const MAX_STORE_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_VALUE_BYTES: usize = 1024 * 1024;
-
-fn store_too_large() -> std::io::Error {
-    std::io::Error::other("store exceeds the 8 MiB limit")
-}
-
-/// The `keys` (from, to) of a store, under their new names. `None`: there is no such store.
-fn read_store(source: &Path, keys: &[(&str, &str)]) -> std::io::Result<Option<serde_json::Map<String, Value>>> {
-    use std::io::Read as _;
-    let file = match std::fs::File::open(source) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if file.metadata()?.len() > MAX_STORE_BYTES {
-        return Err(store_too_large());
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_STORE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_STORE_BYTES {
-        return Err(store_too_large());
-    }
-    let mut old: serde_json::Map<String, Value> = serde_json::from_slice(&bytes)?;
-    let values: serde_json::Map<String, Value> = keys.iter().filter_map(|&(from, to)| {
-        old.remove(from).filter(Value::is_string).map(|value| (to.into(), value))
-    }).collect();
-    for (key, value) in &values {
-        if serde_json::to_vec(value)?.len() > MAX_VALUE_BYTES {
-            return Err(std::io::Error::other(format!("store value {key} exceeds the 1 MiB limit")));
-        }
-    }
-    Ok(Some(values))
-}
-
-fn write_store(path: &Path, values: &serde_json::Map<String, Value>) -> std::io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(values)?;
-    if bytes.len() as u64 > MAX_STORE_BYTES {
-        return Err(store_too_large());
-    }
-    std::fs::create_dir_all(path.parent().unwrap())?;
-    crate::persist::write_atomic(path, bytes)
 }
 
 static SYNC_NOTES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -257,9 +158,6 @@ pub fn sync_layouts(home: &Path, layouts: &[(&str, &str)]) -> std::io::Result<()
     let mut installed: Installed = serde_json::from_str(&std::fs::read_to_string(&record).unwrap_or_default()).unwrap_or_default();
     let dir = home.join("layouts");
     std::fs::create_dir_all(&dir)?;
-    if dir.join(".base").exists() {
-        std::fs::remove_dir_all(dir.join(".base"))?;
-    }
     let dropped: Vec<String> = installed.keys().filter(|k| k.strip_prefix("layout:").is_some_and(|n| !layouts.iter().any(|(name, _)| *name == n))).cloned().collect();
     for key in dropped {
         let path = dir.join(format!("{}.json", &key["layout:".len()..]));
@@ -293,7 +191,7 @@ pub fn sync_layouts(home: &Path, layouts: &[(&str, &str)]) -> std::io::Result<()
                         copy_layout_state(home, name, &clone)?;
                         std::fs::rename(&path, dir.join(format!("{clone}.json")))?;
                         if let Err(error) = crate::settings::copy_layout_options(home, name, &clone) {
-                            tracing::warn!("cannot copy layout options from {name} to {clone}: {}", error.error);
+                            logs::error!("layouts/{clone}.json starts with default options: {}", logs::why(&error.error));
                         }
                         edited_note(&clone);
                     }
@@ -742,10 +640,10 @@ impl SharedStore {
                 Err(error) => {
                     let backup = crate::window::aside(&path, "corrupt");
                     match std::fs::rename(&path, &backup) {
-                        Ok(()) => tracing::warn!("{} is invalid ({error}); kept in {}", path.display(), backup.display()),
+                        Ok(()) => logs::error!("{} is {}: it is kept as {}, and mods start without it", path.display(), logs::why(&error), backup.display()),
                         Err(e) => {
                             writable = false;
-                            tracing::warn!("{} is invalid ({error}); cannot keep it aside: {e}; shared persistence disabled", path.display());
+                            logs::error!("{} is {}, and cannot be moved aside: {}. What mods share is not saved", path.display(), logs::why(&error), logs::why(&e));
                         }
                     }
                     serde_json::Map::new()
@@ -754,7 +652,7 @@ impl SharedStore {
             Err(error) => {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     writable = false;
-                    tracing::warn!("cannot read {}: {error}; shared persistence disabled", path.display());
+                    logs::error!("cannot read {}: {}. What mods share is not saved", path.display(), logs::why(&error));
                 }
                 serde_json::Map::new()
             }
@@ -769,8 +667,8 @@ impl SharedStore {
         self.values.insert(key, value);
         if self.writable {
             let (writer, _) = self.writer.get_or_insert_with(|| shared_writer(self.path.clone()));
-            if let Err(error) = writer.send(serde_json::to_string(&self.values).expect("shared values encode as JSON")) {
-                tracing::warn!("shared writer stopped: {error}");
+            if writer.send(serde_json::to_string(&self.values).expect("shared values encode as JSON")).is_err() {
+                logs::failing("shared", logs::Level::Error, format_args!("what mods share is not saved any more"));
             }
         }
         true
@@ -780,7 +678,7 @@ impl SharedStore {
         if let Some((sender, worker)) = self.writer.take() {
             drop(sender);
             if worker.join().is_err() {
-                tracing::warn!("shared writer stopped before saving finished");
+                logs::failing("shared", logs::Level::Error, format_args!("what mods share is not saved any more"));
             }
         }
     }
@@ -794,9 +692,7 @@ fn shared_writer(path: PathBuf) -> (std::sync::mpsc::Sender<String>, std::thread
             for newer in rx.try_iter() {
                 text = newer;
             }
-            if let Err(error) = crate::persist::write_atomic(&path, text) {
-                tracing::warn!("cannot write {}: {error}", path.display());
-            }
+            logs::written(&path, &crate::persist::write_atomic(&path, text));
         }
     });
     (tx, worker)
@@ -1540,7 +1436,7 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
     let module = HostModule::new("apollo")
         .async_function("exec", |a| {
             let command = a.string(0)?.to_owned();
-            if checking() { tracing::warn!("check: mod exec'd `{command}`; the child runs for real"); }
+            tell_check(&format!("mod exec'd `{command}`; the child runs for real"));
             Ok(exec_future(command, strings(a.get(1)), opt_str(a.get(2), "cwd"), opt_str(a.get(2), "on"), exec_limit(a.get(2))?))
         })
         .async_function("readTextFile", |a| {
@@ -1602,11 +1498,11 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
         .async_function("writeTextFile", |a| {
             let expected = a.get(2).and_then(|v| match v { HostValue::Str(s) => Some(s.clone()), _ => None });
             let path = a.string(0)?.to_owned();
-            if checking() { tracing::warn!("check: mod wrote `{path}`; the write lands for real"); }
+            tell_check(&format!("mod wrote `{path}`; the write lands for real"));
             Ok(crate::mod_files::write_text(path, a.string(1)?.to_owned(), expected))
         })
         .async_function("apc", |a| {
-            if checking() { tracing::warn!("check: mod called apc; it runs for real"); }
+            tell_check("mod called apc; it runs for real");
             Ok(exec_future("apc".into(), strings(a.get(0)), None, None, EXEC_LIMIT))
         })
         .function("checking", |_| Ok(HostValue::Bool(checking())))
@@ -1672,8 +1568,9 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
             }
             let final_kill = (name == "terminal.kill").then(|| FINAL_KILLS.with_borrow(Clone::clone)).flatten();
             if let Some((core, deadline)) = final_kill {
+                let terminal = logs::terminal(args["terminal"].as_str().unwrap_or_default());
                 if let Err(error) = core.call_timeout(&name, args, deadline.saturating_duration_since(std::time::Instant::now())) {
-                    tracing::warn!("final terminal.kill: {error:#}");
+                    logs::error!("cannot end {terminal}: {}", logs::why(error.as_ref()));
                 }
             } else {
                 run(Request::Run { name, args });
@@ -1858,7 +1755,7 @@ pub fn apply_theme(cx: &mut App) {
             theme.appearance = if crate::settings::get().dark { gpui_base::ThemeAppearance::Dark } else { gpui_base::ThemeAppearance::Light };
             theme.tokens.colors = colors;
         }
-        Err(e) => tracing::error!("theme did not map onto mod tokens: {e}"),
+        Err(e) => logs::error!("mods do not get the colors of the theme: {}", logs::why(&e)),
     }
 }
 
@@ -2664,13 +2561,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("layouts");
         std::fs::create_dir_all(dir.join(".state")).unwrap();
-        std::fs::create_dir_all(dir.join(".base")).unwrap();
         let shipped = r#"{"id":"root","type":"block","content":{"mod":"files"},"size":{"px":360}}"#;
         // No record: formatting, BOM and whole-number floats are not edits.
         std::fs::write(dir.join("main.json"), "\u{feff}{\r\n \"type\":\"block\", \"id\":\"root\", \"size\":{\"px\":360.0}, \"content\":{\"mod\":\"files\"}}").unwrap();
         sync_layouts(&root, &[("main", shipped)]).unwrap();
         assert!(!dir.join("main-edited.json").exists());
-        assert!(!dir.join(".base").exists());
         let mut file: Node = serde_json::from_str(shipped).unwrap();
         file.size = Some(Size::Px { px: 400.0 });
         std::fs::write(dir.join("main.json"), crate::layout_sync::text_of(&file)).unwrap();
@@ -2701,66 +2596,10 @@ mod tests {
     }
 
     #[test]
-    fn the_sidebars_lists_share_one_store_with_what_each_had() {
-        let home = |name: &str| {
-            let root = std::env::temp_dir().join(format!("apollo-sidebar-store-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&root);
-            for dir in ["data/sheet-side", "data/spaces", "data/agents"] { std::fs::create_dir_all(root.join(dir)).unwrap(); }
-            root
-        };
-        let part = |part: &str| Instance { name: "sheet-side".into(), props: json!({ "part": part }) };
-        let old = |root: &Path, part: &str| root.join("data/sheet-side").join(props_store(&json!({ "part": part })));
-        let root = home("own");
-        let path = mod_store_path(&root, &part("machines"));
-        assert_eq!([mod_store_path(&root, &part("spaces")), mod_store_path(&root, &part("agents"))], [path.clone(), path.clone()]);
-        assert_ne!(mod_store_path(&root, &part("top")), path);
-        let read = |path: &Path| serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap();
-        import_sidebar_store(&root).unwrap();
-        assert!(!path.exists(), "nothing to bring");
-        // Each part's own store, and not what was in the mods before them.
-        std::fs::write(old(&root, "spaces"), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{}"}).to_string()).unwrap();
-        std::fs::write(old(&root, "agents"), json!({"agents.changed": "{\"t1\":{}}"}).to_string()).unwrap();
-        std::fs::write(root.join("data/agents/store.json"), json!({"pins": "[\"t5\"]", "changed": "{\"t5\":{}}"}).to_string()).unwrap();
-        import_sidebar_store(&root).unwrap();
-        assert_eq!(read(&path), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{}", "agents.changed": "{\"t1\":{}}"}));
-        // Once: what changed since stays.
-        std::fs::write(&path, "{}").unwrap();
-        import_sidebar_store(&root).unwrap();
-        assert_eq!(read(&path), json!({}));
-        std::fs::remove_dir_all(root).unwrap();
-        // From the mods before them. One that is broken does not cost the other.
-        let root = home("older");
-        let path = mod_store_path(&root, &part("spaces"));
-        std::fs::write(root.join("data/agents/store.json"), json!({"pins": "[\"t5\"]", "changed": "{\"t5\":{}}"}).to_string()).unwrap();
-        std::fs::write(root.join("data/spaces/store.json"), "not a store").unwrap();
-        import_sidebar_store(&root).unwrap();
-        assert_eq!(read(&path), json!({"agents.pendingPins": "[\"t5\"]", "agents.changed": "{\"t5\":{}}"}));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn oversized_legacy_stores_do_not_create_a_replacement() {
-        let root = std::env::temp_dir().join(format!("apollo-legacy-store-size-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("data/tabs")).unwrap();
-        let source = root.join("data/tabs/store.json");
-        let destination = Instance { name: "sheet-tabs".into(), props: Value::Null };
-        let path = mod_store_path(&root, &destination);
-        let seed = || import_shipped_store(&root, "tabs", &destination, &[("panels", "panels")]);
-
-        for data in [
-            json!({"panels": "{}", "ignored": "x".repeat(8 * 1024 * 1024)}),
-            json!({"panels": "\"".repeat(512 * 1024)}),
-        ] {
-            std::fs::write(&source, data.to_string()).unwrap();
-            assert!(seed().is_err());
-            assert!(!path.exists());
-        }
-
-        let at_limit = json!({"panels": "x".repeat(1024 * 1024 - 2)});
-        std::fs::write(source, at_limit.to_string()).unwrap();
-        seed().unwrap();
-        assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap(), at_limit);
-        std::fs::remove_dir_all(root).unwrap();
+    fn the_sidebars_lists_share_one_store() {
+        let path = |part: &str| mod_store_path(Path::new("/h"), &Instance { name: "sheet-side".into(), props: json!({ "part": part }) });
+        assert_eq!([path("spaces"), path("agents")], [path("machines"), path("machines")]);
+        assert_ne!(path("top"), path("machines"));
     }
 
     #[test]

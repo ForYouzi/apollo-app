@@ -332,9 +332,9 @@ test("the sidebar is one list, with a box per machine, also with this computer a
 });
 
 test("both pages of the sidebar work on one record of the machines to connect again", async () => {
-  const old = '{"devbox":{"error":"refused","busy":true},"lab":{"error":"refused","removed":true}}', store: Record<string, any> = {};
+  const store: Record<string, any> = { "sidebar.reconnecting": { devbox: { error: "refused", busy: true }, lab: { error: "refused", removed: true } } };
   let host: any[] = [{ name: null, connected: true }], live = "lists", listed = true, answer: ((r: any) => void) | null = null;
-  const asked: string[] = [], local = new Map([["machines.reconnecting", old], ["machines.folded", '["lab"]']]);
+  const asked: string[] = [], local = new Map([["machines.folded", '["lab"]']]);
   const page = async (name: string) => {
     const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
       spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host, machineRecords: () => null,
@@ -356,7 +356,7 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   await new Promise(done => setTimeout(done, 1));
   expect(lists.list.machines.length).toBe(1);
   listed = false; // From here on it does not answer.
-  expect([lists.names(), boxes.names()]).toEqual([["devbox", "lab"], ["devbox", "lab"]]); // From before the update.
+  expect([lists.names(), boxes.names()]).toEqual([["devbox", "lab"], ["devbox", "lab"]]); // From before the restart.
 
   // Asked for on one page; the other one, shown meanwhile, knows and does not ask again.
   lists.connect("lab");

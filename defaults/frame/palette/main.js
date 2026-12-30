@@ -85,7 +85,7 @@ function titleOf(name) {
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 // The `palette` list of each mods/<name>/mod.json; unreadable ones are skipped.
-export async function modPalettes(root) {
+async function modPalettes(root) {
   const dir = `${root}/mods`;
   const found = [];
   let names;

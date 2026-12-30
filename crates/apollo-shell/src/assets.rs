@@ -58,10 +58,6 @@ impl AppAssets {
         (self.follow_links && names && error.kind() == std::io::ErrorKind::PermissionDenied).then(|| self.root.join(resolved))
     }
 
-    pub fn root(&self) -> &PathBuf {
-        &self.root
-    }
-
     /// The cache identity of a local asset, using the same spelling as its
     /// resolved path. This is lexical so missing/deleted files keep their key.
     pub fn cache_key(path: &str) -> SharedString {
@@ -230,11 +226,7 @@ thread_local! {
 fn report_missing(requested: &str, resolved: &std::path::Path) {
     let first_time = REPORTED.with(|reported| reported.borrow_mut().insert(requested.to_owned()));
     if first_time {
-        tracing::warn!(
-            "asset `{requested}` was not found at {}; asset paths resolve against the \
-             application directory, not against the file that asked for them",
-            resolved.display()
-        );
+        advice!("an asset was not found: its path counts from the application directory, not from the file that asked for it"; format!("`{requested}` at {}", resolved.display()));
     }
 }
 

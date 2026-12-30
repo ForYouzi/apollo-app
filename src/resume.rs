@@ -435,11 +435,16 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
             done => done,
         };
         match done {
-            Ok(()) => drop(told.words.insert(address, Word { who, back, old: false })),
+            Ok(()) => {
+                crate::logs::ended(&format!("resume {address}"));
+                told.words.insert(address, Word { who, back, old: false });
+            }
             Err(e) if matches!(error_kind(&e), Some("finished" | "not_found")) => drop(told.words.remove(&address)),
             // The next pass tries again.
             Err(e) => {
-                tracing::warn!("{address}: cannot tell the core how to bring its agent back: {e:#}");
+                crate::logs::failing(&format!("resume {address}"), crate::logs::Level::Error, format_args!(
+                    "the conversation in {} would not come back after a restart: {}", crate::logs::terminal(&address), crate::logs::why(e.as_ref())
+                ));
                 if let Some(word) = told.words.get_mut(&address) {
                     word.old = true;
                     held.extend(conversation(&word.back).map(str::to_owned));

@@ -28,7 +28,7 @@ export function iconButton(t, id, icon, label, action) {
 }
 
 // What each step says and offers. `focus`: where the keyboard starts; `to`: what a button does.
-export function words(step, x, version, name = x) {
+function words(step, x, version, name = x) {
   const puts = `This puts ${version ? `version ${version}` : "this computer's version"} in your home folder on ${x}. No administrator rights needed.`;
   const button = (label, to, primary = false) => ({ label, to, primary });
   switch (step.at) {

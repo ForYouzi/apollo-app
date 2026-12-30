@@ -151,6 +151,10 @@ impl Policy {
         &self.application
     }
 
+    pub(crate) fn name(&self) -> Rc<str> {
+        self.application.clone()
+    }
+
     pub fn with_capabilities(mut self, capabilities: Capabilities) -> Self {
         self.capabilities = capabilities;
         self
@@ -210,6 +214,7 @@ impl Policy {
     }
 
     /// Withdraws every HostModule, keeping everything else.
+    #[cfg(test)]
     pub(crate) fn without_host_modules(self) -> Self {
         *self.modules.borrow_mut() = Rc::new(HostModules::new());
         self
@@ -300,7 +305,6 @@ impl Policy {
 mod tests {
     use super::*;
     use crate::capability::Capabilities;
-    use gpui::IntoElement as _;
 
     fn reading(root: &str) -> Policy {
         Policy::new().with_capabilities(Capabilities::new().read_roots([PathBuf::from(root)]))
@@ -353,11 +357,11 @@ mod tests {
     }
 
     #[test]
-    fn two_policies_do_not_share_components() {
+    fn two_policies_do_not_share_modules() {
         let first = Policy::new()
             .with_host_module(
                 crate::HostModule::new("cards")
-                    .component("Quote", |_, _, _| gpui::div().into_any_element()),
+                    .function("quote", |_| Ok(crate::HostValue::Null)),
             )
             .expect("first policy");
         let second = Policy::new();

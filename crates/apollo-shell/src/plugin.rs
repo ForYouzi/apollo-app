@@ -1,14 +1,8 @@
-//! Who a plugin is, what it may do, and where its data lives.
+//! Loading an application, and the manifest it may have.
 //!
-//! A host that runs one application from a directory needs none of this: the
-//! command line names the directory, the grant is decided by the act of typing
-//! the command, and storage is keyed by the path. A host that runs *several*
-//! applications cannot do any of that, because the three questions become
-//! per plugin — identity, permission, storage — and all three have to be
-//! answerable **before** the plugin's code runs.
-//!
-//! That is the whole reason a manifest exists, and it is why the manifest has
-//! seven recognized fields: `id`, `name`, `version`, `shell-version`, `entry`,
+//! A manifest answers what has to be known **before** the application's code
+//! runs: its entry, its Git dependencies and what it may do. It has seven
+//! recognized fields: `id`, `name`, `version`, `shell-version`, `entry`,
 //! `dependencies`, and `capabilities`. `version`, `shell-version`,
 //! `dependencies`, and `capabilities` are
 //! optional. Commands, panels, keybindings, settings and themes are
@@ -19,16 +13,10 @@
 //! in both places would create a class of bug (manifest and script disagreeing)
 //! while producing no information the script did not already carry.
 //!
-//! Two consequences run through this module:
-//!
-//! - **Discovery executes nothing.** [`PluginManager::discover`] reads
-//!   manifests and stops. A host with thirty installed plugins lists thirty
-//!   names, versions and permission sets without starting thirty programs.
-//!   Only [`PluginManager::load`] evaluates script.
-//! - **Compatibility is checked before execution when declared.**
-//!   `shell-version` names the oldest compatible gpui-shell release. Omitting
-//!   it accepts the current runtime; an explicit incompatible version is
-//!   rejected before the entry module can run.
+//! Compatibility is checked before execution when declared: `shell-version`
+//! names the oldest compatible gpui-shell release. Omitting it accepts the
+//! current runtime; an explicit incompatible version is rejected before the
+//! entry module can run.
 
 use std::{
     collections::BTreeMap,
@@ -36,9 +24,8 @@ use std::{
     rc::Rc,
 };
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::Result;
 use gpui::{App, AppContext as _, Context, Entity, IntoElement, Render, Window};
-use schemars::JsonSchema;
 use semver::Version;
 use serde::Deserialize;
 
@@ -47,7 +34,6 @@ use crate::{
     engine::ShellRuntime,
     policy::Policy,
     root::ShellRoot,
-    runtime::failure_surface,
     scope::{self, ScopePhase},
     view::ScriptView,
 };
@@ -61,16 +47,6 @@ pub const SHELL_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// `gpui-shell.json` makes the owning runtime explicit.
 pub const MANIFEST_FILE: &str = "gpui-shell.json";
 
-/// The JSON Schema for a manifest, for editor validation.
-///
-/// §18.1 keeps the schema worth generating but small enough to read: six
-/// fields, one nested permission object. `crates/component/src/theme/schema.rs` is the
-/// precedent for generating rather than hand-writing it — the schema and the
-/// parser then cannot disagree, because both come from the same type.
-pub fn manifest_schema() -> serde_json::Value {
-    schemars::schema_for!(ManifestFile).to_value()
-}
-
 /// A plugin's identity and the permissions it asks for.
 ///
 /// Cloneable and inert: holding one runs nothing, which is what lets a host
@@ -78,19 +54,14 @@ pub fn manifest_schema() -> serde_json::Value {
 /// no plugin code loaded.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginManifest {
-    id: String,
-    name: String,
-    version: String,
-    shell_version: String,
     entry: String,
     dependencies: BTreeMap<String, GitDependency>,
     capabilities: CapabilitiesFile,
 }
 
 /// One JavaScript package fetched from Git before an application starts.
-#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(try_from = "GitDependencyFile")]
-#[schemars(with = "GitDependencyFile")]
 pub struct GitDependency {
     git: String,
     branch: Option<String>,
@@ -100,14 +71,14 @@ pub struct GitDependency {
     package_entry: bool,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum GitDependencyFile {
     Shorthand(String),
     Object(GitDependencyObject),
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GitDependencyObject {
     git: String,
@@ -250,6 +221,7 @@ impl PluginManifest {
     /// is the first thing an author of a plugin meets and it is usually the
     /// only diagnostic they get: nothing has run yet, so there is no stack
     /// trace to fall back on.
+    #[cfg(test)]
     pub fn parse(source: &str) -> Result<Self, ManifestError> {
         Self::parse_inner(source).map_err(ManifestError::from)
     }
@@ -293,25 +265,16 @@ impl PluginManifest {
             }
         }
 
-        let id = string_field(&fields, "id")?;
-        validate_id(&id)?;
-        let name = string_field(&fields, "name")?;
-        let version = match fields.get("version") {
-            None | Some(serde_json::Value::Null) => "unknown".to_owned(),
-            Some(_) => {
-                let version = string_field(&fields, "version")?;
-                validate_version(&version)?;
-                version
+        validate_id(&string_field(&fields, "id")?)?;
+        string_field(&fields, "name")?;
+        for (field, validate) in [
+            ("version", validate_version as fn(&str) -> _),
+            ("shell-version", validate_shell_version),
+        ] {
+            if fields.get(field).is_some_and(|value| !value.is_null()) {
+                validate(&string_field(&fields, field)?)?;
             }
-        };
-        let shell_version = match fields.get("shell-version") {
-            None | Some(serde_json::Value::Null) => SHELL_VERSION.to_owned(),
-            Some(_) => {
-                let shell_version = string_field(&fields, "shell-version")?;
-                validate_shell_version(&shell_version)?;
-                shell_version
-            }
-        };
+        }
         let entry = string_field(&fields, "entry")?;
         validate_entry(&entry)?;
         let dependencies = match fields.get("dependencies") {
@@ -335,38 +298,10 @@ impl PluginManifest {
         capabilities.validate_network()?;
 
         Ok(Self {
-            id,
-            name,
-            version,
-            shell_version,
             entry,
             dependencies,
             capabilities,
         })
-    }
-
-    /// The namespace this plugin owns.
-    ///
-    /// It is the panel-name prefix (`script:<id>/<panel>`, §15.4), the storage
-    /// key, the log field and the identity a capability approval is recorded
-    /// against — which is why the manifest parser validates ids strictly.
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-
-    /// The human-readable name, for menus and permission sheets.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The plugin's own version, or `unknown` when the manifest omits it.
-    pub fn version(&self) -> &str {
-        &self.version
-    }
-
-    /// The oldest gpui-shell release this application requires.
-    pub fn shell_version(&self) -> &str {
-        &self.shell_version
     }
 
     /// The module evaluated at load, relative to the plugin directory.
@@ -620,44 +555,8 @@ fn edit_distance(left: &str, right: &str) -> usize {
 // The file form of the manifest
 // -----------------------------------------------------------------------------
 
-/// The serde and schemars view of a manifest.
-///
-/// It exists only so `schemars` can describe the file; parsing goes through
-/// [`PluginManifest::parse`], which reports one field at a time. Keeping the
-/// two in one module is what stops the schema from describing a file the
-/// parser would reject.
-// The fields are never read through this type — parsing goes field by field so
-// each failure can carry its own explanation — but they are what `schemars`
-// walks, and they are read by the test that keeps this type and the parser
-// agreeing.
-#[allow(dead_code)]
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ManifestFile {
-    /// Reverse-DNS identity, e.g. `com.example.inbox`. Also the namespace for
-    /// panels, storage and capability records.
-    id: String,
-    /// Human-readable name, shown in menus and in the permission prompt.
-    name: String,
-    /// Optional plugin semantic version, e.g. `1.2.0`.
-    #[serde(default)]
-    version: Option<String>,
-    /// Optional oldest compatible gpui-shell release. Checked before `entry` executes.
-    #[serde(default, rename = "shell-version")]
-    shell_version: Option<String>,
-    /// The module evaluated at load, relative to the plugin directory.
-    entry: String,
-    /// Git-backed packages imported by their map key from JavaScript.
-    #[serde(default)]
-    dependencies: BTreeMap<String, GitDependency>,
-    /// What the plugin is allowed to do. Absent means nothing but its own
-    /// storage — see [`CapabilitiesFile::storage`].
-    #[serde(default)]
-    capabilities: CapabilitiesFile,
-}
-
 /// The `capabilities` block, before it is anchored to real directories.
-#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CapabilitiesFile {
     /// Filesystem and subprocess access.
@@ -689,7 +588,7 @@ struct CapabilitiesFile {
     process: Option<ProcessGrantFile>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FsGrantFile {
     /// Directories that may be read. `${pluginDir}` and `${dataDir}` expand to
@@ -710,14 +609,14 @@ struct FsGrantFile {
 /// pushes its users to grant a wildcard read root instead, which is worse — but
 /// it is spelled differently from an allowlist so that a permission sheet can
 /// show it at the severity it deserves (§19.2).
-#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged)]
 enum ExecuteFile {
     Allowed(Vec<String>),
     Unrestricted(String),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NetworkGrantFile {
     /// Hosts that may be reached, e.g. `api.example.com`.
@@ -728,7 +627,7 @@ struct NetworkGrantFile {
     http: Vec<HttpRequestGrantFile>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HttpRequestGrantFile {
     #[serde(default = "default_https_scheme")]
@@ -747,7 +646,7 @@ fn default_https_scheme() -> String {
     "https".to_owned()
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClipboardGrantFile {
     #[serde(default)]
@@ -756,7 +655,7 @@ struct ClipboardGrantFile {
     write: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProcessGrantFile {
     #[serde(default)]
@@ -951,15 +850,18 @@ pub struct ManifestError {
 
 impl ManifestError {
     /// The manifest file, when the manifest came from one.
+    #[cfg(test)]
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }
 
+    #[cfg(test)]
     pub fn problem(&self) -> &ManifestProblem {
         &self.problem
     }
 }
 
+#[cfg(test)]
 impl From<ManifestProblem> for ManifestError {
     fn from(problem: ManifestProblem) -> Self {
         Self {
@@ -1003,10 +905,6 @@ pub enum ManifestProblem {
     InvalidId {
         id: String,
         reason: String,
-    },
-    DuplicateId {
-        id: String,
-        first: PathBuf,
     },
     InvalidVersion(String),
     InvalidShellVersion(String),
@@ -1087,11 +985,6 @@ impl std::fmt::Display for ManifestProblem {
                 f,
                 "invalid `id` \"{id}\": {reason}; an id may contain lowercase letters, digits, `.`, `-` and `_`, because it is used verbatim as a panel name prefix (script:<id>/<panel>) and as a directory name under the user's data directory"
             ),
-            ManifestProblem::DuplicateId { id, first } => write!(
-                f,
-                "`{id}` is already provided by {}; a plugin id is a namespace, and two plugins sharing one would share their storage, their panel names and their permissions",
-                first.display()
-            ),
             ManifestProblem::InvalidVersion(version) => write!(
                 f,
                 "invalid `version` \"{version}\": expected a semantic version such as \"1.2.0\""
@@ -1122,114 +1015,6 @@ impl std::fmt::Display for ManifestProblem {
             ),
         }
     }
-}
-
-// -----------------------------------------------------------------------------
-// Loaded plugins
-// -----------------------------------------------------------------------------
-
-/// One installed plugin: its manifest, where it lives, and — once loaded — what
-/// it turned into.
-pub struct Plugin {
-    manifest: PluginManifest,
-    root: PathBuf,
-    data_dir: PathBuf,
-    store_path: PathBuf,
-    /// The authority this plugin's code runs under, built once at load from its
-    /// manifest and then never swapped. Callbacks it registers capture it, so a
-    /// timer firing inside plugin A cannot run with plugin B's grant.
-    policy: Rc<Policy>,
-    runtime: Rc<ShellRuntime>,
-    application: Option<Rc<crate::runtime::ApplicationGeneration>>,
-    view: Entity<ScriptView>,
-}
-
-impl Plugin {
-    pub fn manifest(&self) -> &PluginManifest {
-        &self.manifest
-    }
-
-    pub fn id(&self) -> &str {
-        self.manifest.id()
-    }
-
-    /// The directory the manifest was read from.
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    /// Where this plugin's data lives, keyed by `id` so it survives an upgrade
-    /// that moves the plugin directory.
-    pub fn data_dir(&self) -> &Path {
-        &self.data_dir
-    }
-
-    /// The file behind `localStorage`.
-    pub fn store_path(&self) -> &Path {
-        &self.store_path
-    }
-
-    /// The grant in force while this plugin runs. It comes from the manifest
-    /// and nowhere else.
-    pub fn capabilities(&self) -> &Capabilities {
-        self.policy.capabilities()
-    }
-
-    /// The view the entry module default-exported.
-    pub fn view(&self) -> &Entity<ScriptView> {
-        &self.view
-    }
-
-    fn shutdown(mut self) {
-        if let Some(application) = self.application.take() {
-            self.runtime
-                .release_application_generation_without_context(&application);
-        }
-        crate::engine::quickjs::cancel_policy_tasks(&self.policy);
-    }
-}
-
-fn load_plugin(
-    runtime: &Rc<ShellRuntime>,
-    manifest: PluginManifest,
-    root: PathBuf,
-    data_dir: PathBuf,
-    window: &mut Window,
-    cx: &mut App,
-) -> Result<Plugin> {
-    let id = manifest.id().to_owned();
-    let store_path = data_dir.join("store.json");
-    if let Err(error) = std::fs::create_dir_all(&data_dir) {
-        tracing::warn!(
-            "storage is unavailable for `{id}`: cannot create {}: {error}",
-            data_dir.display()
-        );
-    }
-
-    let policy = Rc::new(
-        Policy::default()
-            // The manifest id is already unique among loaded plugins, which is
-            // exactly what a dock layout needs to keep two plugins' panels of
-            // the same name apart.
-            .with_application(&id)
-            .with_capabilities(manifest.capabilities(&root, &data_dir))
-            .with_storage_path(store_path.clone()),
-    );
-
-    let view = load_view_with_policy(runtime, &root, manifest.entry(), policy.clone(), window, cx)
-        .with_context(|| format!("loading application `{id}`"))?;
-
-    let application = view.read(cx).application_generation();
-    Ok(Plugin {
-        manifest,
-        root,
-        data_dir,
-        store_path,
-        policy,
-        runtime: runtime.clone(),
-        application,
-        view,
-    })
 }
 
 fn load_view_with_policy(
@@ -1286,45 +1071,11 @@ impl DescriptionSession {
     }
 }
 
-struct ApplicationLoadFailure {
-    message: String,
-}
-
-impl Render for ApplicationLoadFailure {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        failure_surface(
-            "This application could not be loaded",
-            &self.message,
-            "Fix the application and start it again.",
-            window,
-            cx,
-        )
-    }
-}
-
 impl ShellRuntime {
-    /// Loads one application as this window's root view.
+    /// Loads one application, as a window's root view or a part of one.
     ///
-    /// The common single-application host needs no plugin discovery or id
-    /// lookup. A manifest selects identity and entry metadata, but its
-    /// capability block is only a request: this method always uses the policy
-    /// the host installed. A load error becomes the normal selectable failure
-    /// surface so a bad script cannot crash the host while constructing its
-    /// window.
-    pub fn load(
-        self: &Rc<Self>,
-        root: impl AsRef<Path>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<ShellRoot> {
-        match self.try_load(root, window, cx) {
-            Ok(root) => root,
-            Err(error) => load_failure_root(error.to_string(), window, cx),
-        }
-    }
-
-    /// Loads one application and preserves a structured error for hosts that
-    /// do not want the convenience failure surface returned by [`Self::load`].
+    /// A manifest selects the entry, but its capability block is only a
+    /// request: this always uses the policy the host installed.
     pub fn try_load(
         self: &Rc<Self>,
         root: impl AsRef<Path>,
@@ -1350,8 +1101,7 @@ impl ShellRuntime {
     ///
     /// Source checks use this with a disposable hidden window. It keeps engine
     /// handles and the `ScriptView` construction protocol inside the shell
-    /// facade while preserving structured load, render, and registered-component
-    /// materialization errors. A check-only root supplies GPUI's render context;
+    /// facade while preserving structured load and render errors. A check-only root supplies GPUI's render context;
     /// the described elements are not laid out or painted. Deferred slots,
     /// nested view renders, and later interaction and asynchronous states do not run.
     pub fn check(
@@ -1375,292 +1125,20 @@ impl ShellRuntime {
         struct CheckView {
             runtime: Rc<ShellRuntime>,
             snapshot: Option<crate::RenderSnapshot>,
-            result: Option<Result<()>>,
         }
         impl Render for CheckView {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 if let Some(snapshot) = self.snapshot.take() {
-                    self.result = Some(crate::materialize::try_materialize(&self.runtime, &snapshot, window, cx).map(drop));
+                    drop(crate::materialize::materialize_check(&self.runtime, &snapshot, window, cx));
                 }
                 gpui::Empty
             }
         }
         let description = snapshot.debug_tree();
-        let check = window.replace_root(cx, |_, _| CheckView { runtime: self.clone(), snapshot: Some(snapshot), result: None });
+        let check = window.replace_root(cx, |_, _| CheckView { runtime: self.clone(), snapshot: Some(snapshot) });
         window.draw(cx).clear(cx);
-        check.update(cx, |check, _| check.result.take()).context("check view was not rendered")??;
+        anyhow::ensure!(check.read(cx).snapshot.is_none(), "check view was not rendered");
         Ok(description)
-    }
-}
-
-fn load_failure_root(message: String, window: &mut Window, cx: &mut App) -> Entity<ShellRoot> {
-    tracing::error!("{message}");
-    let failure = cx.new(|_| ApplicationLoadFailure { message });
-    cx.new(|cx| ShellRoot::new(failure.into(), window, cx))
-}
-
-/// Discovers, loads and unloads plugins.
-///
-/// Every loaded plugin holds its own [`Policy`] — its grant, its storage, its
-/// host modules — and every call into its code runs under that policy because
-/// the policy travels on the call frame rather than in a process-wide slot. Two
-/// plugins loaded at once hold two different grants at the same time, and
-/// neither can see the other's files.
-///
-/// This used to be one slot with a guard around each call, and the guard could
-/// not be made correct: a plugin that `await`s hands control back before its
-/// guard drops, so the grant in force during the continuation was whichever
-/// plugin happened to be running when the promise resolved. Time is what the
-/// swap could not account for. Authority now belongs to the code rather than to
-/// the moment.
-pub struct PluginManager {
-    directories: Vec<PathBuf>,
-    data_home: PathBuf,
-    catalog: Vec<CatalogEntry>,
-    discovered: bool,
-    loaded: BTreeMap<String, Plugin>,
-}
-
-struct CatalogEntry {
-    manifest: PluginManifest,
-    root: PathBuf,
-}
-
-impl PluginManager {
-    /// `directories` are searched in order; an earlier directory wins a
-    /// duplicate `id`, which is what lets a user's own copy shadow a bundled
-    /// one.
-    pub fn new(directories: Vec<PathBuf>) -> Self {
-        Self {
-            directories,
-            data_home: default_data_home(),
-            catalog: Vec::new(),
-            discovered: false,
-            loaded: BTreeMap::new(),
-        }
-    }
-
-    /// Overrides where plugin data lives. A host that keeps a portable profile
-    /// needs this, and so does a test that must not touch the real one.
-    pub fn with_data_home(mut self, path: PathBuf) -> Self {
-        self.data_home = path;
-        self
-    }
-
-    pub fn directories(&self) -> &[PathBuf] {
-        &self.directories
-    }
-
-    /// Reads every manifest found under the configured directories.
-    ///
-    /// **Nothing is executed.** This is the whole point of the manifest: a host
-    /// can show thirty plugins, their versions and the permissions each asks
-    /// for, having started none of them.
-    ///
-    /// Both outcomes are returned in one list rather than the whole pass
-    /// failing on the first bad manifest — one broken plugin must not hide the
-    /// twenty-nine working ones, and the broken one still has to be reportable.
-    /// Results are ordered by path so a listing does not reshuffle itself
-    /// between runs.
-    pub fn discover(&mut self) -> Vec<Result<PluginManifest, ManifestError>> {
-        self.catalog.clear();
-        self.discovered = true;
-
-        let mut results = Vec::new();
-        let mut seen: BTreeMap<String, PathBuf> = BTreeMap::new();
-
-        for directory in self.directories.clone() {
-            for root in plugin_roots(&directory) {
-                let manifest = match PluginManifest::read(&root) {
-                    Ok(manifest) => manifest,
-                    Err(error) => {
-                        results.push(Err(error));
-                        continue;
-                    }
-                };
-
-                // First directory wins, and the loser is reported rather
-                // than dropped: a shadowed plugin that simply never appears is
-                // the hardest kind of install problem to diagnose.
-                if let Some(first) = seen.get(manifest.id()) {
-                    results.push(Err(ManifestError {
-                        path: Some(root.join(MANIFEST_FILE)),
-                        problem: ManifestProblem::DuplicateId {
-                            id: manifest.id().to_owned(),
-                            first: first.clone(),
-                        },
-                    }));
-                    continue;
-                }
-
-                seen.insert(manifest.id().to_owned(), root.clone());
-                self.catalog.push(CatalogEntry {
-                    manifest: manifest.clone(),
-                    root,
-                });
-                results.push(Ok(manifest));
-            }
-        }
-
-        results
-    }
-
-    /// The manifests found by the last [`discover`](Self::discover).
-    pub fn available(&self) -> impl Iterator<Item = &PluginManifest> {
-        self.catalog.iter().map(|entry| &entry.manifest)
-    }
-
-    /// Evaluates a plugin's entry module and constructs its view.
-    ///
-    /// This is the only method that runs script. `authorize` is called with the
-    /// inert manifest before its requested capabilities become a policy; a
-    /// denial executes nothing. The whole approved load then runs inside that
-    /// policy, because the entry module may use capabilities while registering.
-    /// Call [`Self::discover`] first and handle every returned result; `load`
-    /// never hides a malformed manifest behind a generic missing-id error.
-    pub fn load(
-        &mut self,
-        runtime: &Rc<ShellRuntime>,
-        id: &str,
-        authorize: impl FnOnce(&PluginManifest) -> bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Result<()> {
-        if !self.discovered {
-            bail!(
-                "plugin discovery has not run; call PluginManager::discover() and handle every result before loading `{id}`"
-            );
-        }
-
-        if self.loaded.contains_key(id) {
-            bail!("plugin `{id}` is already loaded; unload it first to load it again");
-        }
-
-        let Some(entry) = self.catalog.iter().find(|entry| entry.manifest.id() == id) else {
-            bail!("no plugin `{id}`{}", self.known_ids_hint());
-        };
-        let manifest = entry.manifest.clone();
-        if !authorize(&manifest) {
-            bail!("capabilities for plugin `{id}` were not approved");
-        }
-        let root = entry.root.clone();
-        let data_dir = self.data_dir(id);
-        let plugin = load_plugin(runtime, manifest, root, data_dir, window, cx)?;
-        self.loaded.insert(id.to_owned(), plugin);
-
-        Ok(())
-    }
-
-    /// Cancels work created under a plugin's policy, then drops its view and
-    /// policy. Returns whether the plugin was loaded.
-    ///
-    /// There is no script `deactivate()` hook: host-owned task cancellation is
-    /// deterministic and prevents owner-less work from retaining the unloaded
-    /// plugin's authority.
-    pub fn unload(&mut self, id: &str) -> bool {
-        let Some(plugin) = self.loaded.remove(id) else {
-            return false;
-        };
-        plugin.shutdown();
-        true
-    }
-
-    pub fn loaded(&self) -> impl Iterator<Item = &Plugin> {
-        self.loaded.values()
-    }
-
-    pub fn plugin(&self, id: &str) -> Option<&Plugin> {
-        self.loaded.get(id)
-    }
-
-    /// Where a plugin's data lives.
-    ///
-    /// Keyed by `id`, not by path: an upgrade that replaces the plugin
-    /// directory must not lose the user's data, and two checkouts of the same
-    /// plugin are the same installation — which is the opposite of the rule for
-    /// a directory run from the command line, where the path *is* the identity.
-    pub fn data_dir(&self, id: &str) -> PathBuf {
-        self.data_home.join("gpui-shell").join("plugins").join(id)
-    }
-
-    fn known_ids_hint(&self) -> String {
-        let ids: Vec<&str> = self
-            .catalog
-            .iter()
-            .map(|entry| entry.manifest.id())
-            .collect();
-        if ids.is_empty() {
-            format!(
-                "; no plugin was found in {}",
-                self.directories
-                    .iter()
-                    .map(|directory| directory.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        } else {
-            format!("; found {}", ids.join(", "))
-        }
-    }
-}
-
-impl Drop for PluginManager {
-    fn drop(&mut self) {
-        for (_, plugin) in std::mem::take(&mut self.loaded) {
-            plugin.shutdown();
-        }
-    }
-}
-
-/// A configured directory is either one plugin or a directory of them.
-///
-/// Both are worth supporting and they are distinguishable without guessing: a
-/// directory holding a manifest is a plugin, anything else is a container. That
-/// is what makes `--plugin ~/dev/my-plugin` work alongside a user's installed
-/// plugin folder, with no second flag to say which kind it is.
-fn plugin_roots(directory: &Path) -> Vec<PathBuf> {
-    if directory.join(MANIFEST_FILE).is_file() {
-        return vec![directory.to_path_buf()];
-    }
-
-    let mut roots: Vec<PathBuf> = std::fs::read_dir(directory)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.join(MANIFEST_FILE).is_file())
-        .collect();
-
-    // Directory order is filesystem-dependent; a plugin list that reorders
-    // itself between runs is a bug report waiting to happen.
-    roots.sort();
-    roots
-}
-
-/// The platform's per-user data directory.
-///
-/// Kept local here rather than shared: this
-/// module owns no file but itself. It belongs in `runtime.rs` so the binary and
-/// the plugin manager cannot disagree about where a user's data is — see the
-/// report accompanying this module.
-fn default_data_home() -> PathBuf {
-    if let Some(explicit) = std::env::var_os("XDG_DATA_HOME").filter(|it| !it.is_empty()) {
-        return PathBuf::from(explicit);
-    }
-
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-
-    if cfg!(target_os = "macos") {
-        home.join("Library").join("Application Support")
-    } else if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("AppData").join("Roaming"))
-    } else {
-        home.join(".local").join("share")
     }
 }
 
@@ -1765,7 +1243,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn runtime_load_builds_the_window_root_without_plugin_manager_ceremony(
+    fn runtime_load_builds_the_window_root(
         cx: &mut TestAppContext,
     ) {
         cx.update(crate::init);
@@ -1796,7 +1274,9 @@ mod tests {
 
         let window = cx.add_window(|_, _| gpui::Empty);
         let mut context = VisualTestContext::from_window(*window.deref(), cx);
-        let root = context.update(|window, cx| runtime.load(application.path(), window, cx));
+        let root = context
+            .update(|window, cx| runtime.try_load(application.path(), window, cx))
+            .expect("load");
         context.update(|_, cx| {
             assert_eq!(root.read(cx).dialog_count(), 0);
             assert!(
@@ -1903,7 +1383,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn runtime_load_uses_the_manifest_entry_without_plugin_manager_ceremony(
+    fn runtime_load_uses_the_manifest_entry(
         cx: &mut TestAppContext,
     ) {
         cx.update(crate::init);
@@ -1937,7 +1417,9 @@ mod tests {
             .expect("default application runtime");
         let window = cx.add_window(|_, _| gpui::Empty);
         let mut context = VisualTestContext::from_window(*window.deref(), cx);
-        let root = context.update(|window, cx| runtime.load(application.path(), window, cx));
+        let root = context
+            .update(|window, cx| runtime.try_load(application.path(), window, cx))
+            .expect("load");
         let policy = context.update(|_, cx| {
             let view = root
                 .read(cx)
@@ -1986,18 +1468,9 @@ mod tests {
         let tasks_before = crate::engine::quickjs::task_count();
         let window = cx.add_window(|_, _| gpui::Empty);
         let mut context = VisualTestContext::from_window(*window.deref(), cx);
-        let root = context.update(|window, cx| runtime.load(application.path(), window, cx));
-
-        context.update(|_, cx| {
-            assert!(
-                root.read(cx)
-                    .content()
-                    .clone()
-                    .downcast::<ScriptView>()
-                    .is_err(),
-                "a failed application must render the failure surface"
-            );
-        });
+        context
+            .update(|window, cx| runtime.try_load(application.path(), window, cx))
+            .expect_err("initialization failed");
         assert_eq!(
             crate::engine::quickjs::task_count(),
             tasks_before,
@@ -2005,245 +1478,10 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn async_init_runs_under_the_plugin_policy_and_notifies_its_view(cx: &mut TestAppContext) {
-        let plugins = TempTree::new("async-init");
-        let data = TempTree::new("async-init-data");
-        let manifest = r#"{
-            "id": "com.example.async-init",
-            "name": "Async Init",
-            "version": "1.0.0",
-            "entry": "main.js",
-            "capabilities": {
-                "fs": { "read": ["${pluginDir}"] }
-            }
-        }"#;
-        let root = plugins.plugin("async-init", manifest);
-        std::fs::write(root.join("message.txt"), "loaded through plugin policy")
-            .expect("write fixture");
-        std::fs::write(
-            root.join("main.js"),
-            r#"
-                import { div, View } from "gpui-kit";
-                import { v_flex } from "gpui-base";
-                import * as fs from "fs/promises";
-                export default class Panel extends View {
-                  init(_props, cx) {
-                    this.message = "pending";
-                    cx.spawn(async (cx) => {
-                      this.message = await fs.readFile("message.txt", "utf8");
-                      cx.notify();
-                    });
-                  }
-                  render(cx) { return v_flex().child(this.message); }
-                }
-            "#,
-        )
-        .expect("write script");
-
-        cx.update(crate::init);
-        let runtime = ShellRuntime::new_isolated().expect("runtime");
-        cx.update(|cx| runtime.set_global(cx));
-        let window = cx.add_window(|_, _| Empty);
-        let mut context = VisualTestContext::from_window(*window.deref(), cx);
-        let mut manager = PluginManager::new(vec![plugins.path().to_path_buf()])
-            .with_data_home(data.path().to_path_buf());
-        let undiscovered = context
-            .update(|window, cx| {
-                manager.load(&runtime, "com.example.async-init", |_| true, window, cx)
-            })
-            .expect_err("load must not hide discovery errors");
-        assert!(
-            undiscovered.to_string().contains("discover"),
-            "{undiscovered:#}"
-        );
-        let discovered = manager.discover();
-        assert!(
-            discovered.iter().all(Result::is_ok),
-            "test plugin must discover cleanly: {discovered:?}"
-        );
-
-        let denied = context
-            .update(|window, cx| {
-                manager.load(&runtime, "com.example.async-init", |_| false, window, cx)
-            })
-            .expect_err("an unapproved manifest must not execute");
-        assert!(denied.to_string().contains("not approved"), "{denied:#}");
-        assert_eq!(manager.loaded().count(), 0);
-
-        context
-            .update(|window, cx| {
-                manager.load(&runtime, "com.example.async-init", |_| true, window, cx)
-            })
-            .expect("load plugin");
-        let view = manager
-            .plugin("com.example.async-init")
-            .map(Plugin::view)
-            .expect("plugin view")
-            .clone();
-
-        draw(&mut context, &view);
-        assert!(snapshot_text(&mut context, &view).contains("pending"));
-        context.run_until_parked();
-        draw(&mut context, &view);
-
-        let settled = snapshot_text(&mut context, &view);
-        assert!(
-            settled.contains("loaded through plugin policy"),
-            "async init did not invalidate its own view: {settled}"
-        );
-    }
-
-    #[gpui::test]
-    fn unloading_a_plugin_releases_its_entities_and_subscriptions(cx: &mut TestAppContext) {
-        let plugins = TempTree::new("unload-entities");
-        let data = TempTree::new("unload-entities-data");
-        let manifest = r#"{
-            "id": "com.example.retained-input",
-            "name": "Retained input",
-            "entry": "main.js"
-        }"#;
-        let root = plugins.plugin("retained-input", manifest);
-        std::fs::write(
-            root.join("main.js"),
-            r#"
-                import { div, View } from "gpui-kit";
-                import { Input, InputState } from "gpui-base";
-                export default class Panel extends View {
-                  init() {
-                    this.field = InputState.new({ value: "owned by plugin" });
-                    this.field.on("change", () => {});
-                  }
-                  render(cx) { return Input.new(this.field); }
-                }
-            "#,
-        )
-        .expect("write script");
-
-        cx.update(crate::init);
-        let runtime = ShellRuntime::new_isolated().expect("runtime");
-        cx.update(|cx| runtime.set_global(cx));
-        let window = cx.add_window(|_, _| Empty);
-        let mut context = VisualTestContext::from_window(*window.deref(), cx);
-        let mut manager = PluginManager::new(vec![plugins.path().to_path_buf()])
-            .with_data_home(data.path().to_path_buf());
-        assert!(manager.discover().iter().all(Result::is_ok));
-
-        context
-            .update(|window, cx| {
-                manager.load(&runtime, "com.example.retained-input", |_| true, window, cx)
-            })
-            .expect("load plugin");
-        assert_eq!(runtime.entities().len(), 1);
-
-        assert!(manager.unload("com.example.retained-input"));
-        assert!(
-            runtime.entities().is_empty(),
-            "unload must drop the input record and its GPUI subscriptions"
-        );
-    }
-
-    #[gpui::test]
-    fn dropping_plugin_manager_shuts_down_loaded_plugins(cx: &mut TestAppContext) {
-        let plugins = TempTree::new("drop-manager");
-        let data = TempTree::new("drop-manager-data");
-        let manifest = r#"{
-            "id": "com.example.drop-manager",
-            "name": "Drop manager",
-            "entry": "main.js"
-        }"#;
-        let root = plugins.plugin("drop-manager", manifest);
-        std::fs::write(
-            root.join("main.js"),
-            r#"
-                import { div, View } from "gpui-kit";
-                import { Input, InputState } from "gpui-base";
-                export default class Panel extends View {
-                  init(_props, cx) {
-                    this.field = InputState.new({ value: "owned by plugin" });
-                    cx.timer.every(60_000, () => {});
-                  }
-                  render(cx) { return Input.new(this.field); }
-                }
-            "#,
-        )
-        .expect("write script");
-
-        cx.update(crate::init);
-        let runtime = ShellRuntime::new_isolated().expect("runtime");
-        cx.update(|cx| runtime.set_global(cx));
-        let tasks_before = crate::engine::quickjs::task_count();
-        let window = cx.add_window(|_, _| Empty);
-        let mut context = VisualTestContext::from_window(*window.deref(), cx);
-        let mut manager = PluginManager::new(vec![plugins.path().to_path_buf()])
-            .with_data_home(data.path().to_path_buf());
-        assert!(manager.discover().iter().all(Result::is_ok));
-
-        context
-            .update(|window, cx| {
-                manager.load(&runtime, "com.example.drop-manager", |_| true, window, cx)
-            })
-            .expect("load plugin");
-        let retained_view = manager
-            .plugin("com.example.drop-manager")
-            .expect("loaded plugin")
-            .view()
-            .clone();
-        assert_eq!(runtime.entities().len(), 1);
-        assert_eq!(crate::engine::quickjs::task_count(), tasks_before + 1);
-
-        drop(manager);
-
-        assert!(
-            runtime.entities().is_empty(),
-            "dropping the manager must release application-owned entities even while GPUI retains the view"
-        );
-        assert_eq!(
-            crate::engine::quickjs::task_count(),
-            tasks_before,
-            "dropping the manager must cancel application-owned tasks"
-        );
-        drop(retained_view);
-    }
-
-    fn draw(context: &mut VisualTestContext, view: &Entity<ScriptView>) {
-        let view = view.clone();
-        context.draw(
-            gpui::Point::default(),
-            gpui::size(gpui::px(400.), gpui::px(300.)),
-            move |_, _| view.into_any_element(),
-        );
-    }
-
-    fn snapshot_text(context: &mut VisualTestContext, view: &Entity<ScriptView>) -> String {
-        context.update(|_, cx| {
-            view.read(cx)
-                .snapshot()
-                .map(crate::RenderSnapshot::debug_tree)
-                .unwrap_or_default()
-        })
-    }
-
-    struct Empty;
-
-    impl gpui::Render for Empty {
-        fn render(
-            &mut self,
-            _: &mut gpui::Window,
-            _: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            gpui::div()
-        }
-    }
-
     #[test]
     fn a_valid_manifest_reads_back_what_was_written() {
         let manifest = PluginManifest::parse(VALID).expect("the manifest should parse");
 
-        assert_eq!(manifest.id(), "com.example.inbox");
-        assert_eq!(manifest.name(), "Inbox");
-        assert_eq!(manifest.version(), "1.2.0");
-        assert_eq!(manifest.shell_version(), SHELL_VERSION);
         assert_eq!(manifest.entry(), "main.js");
 
         let capabilities =
@@ -2497,28 +1735,11 @@ mod tests {
     }
 
     #[test]
-    fn shell_version_is_declared_in_the_manifest_before_script_runs() {
-        let manifest = PluginManifest::parse(VALID)
-            .expect("the runtime version belongs in inert manifest metadata");
-        assert_eq!(manifest.shell_version(), SHELL_VERSION);
-    }
-
-    #[test]
-    fn an_omitted_shell_version_accepts_the_current_runtime() {
-        let source = VALID.replace(
-            &format!("        \"shell-version\": \"{SHELL_VERSION}\",\n"),
-            "",
-        );
-        let manifest = PluginManifest::parse(&source)
-            .expect("omitting shell-version supports the runtime loading the application");
-        assert_eq!(manifest.shell_version(), SHELL_VERSION);
-    }
-
-    #[test]
-    fn an_omitted_application_version_is_reported_as_unknown() {
-        let source = VALID.replace("        \"version\": \"1.2.0\",\n", "");
-        let manifest = PluginManifest::parse(&source).expect("version metadata is optional");
-        assert_eq!(manifest.version(), "unknown");
+    fn versions_may_be_left_out() {
+        for line in [format!("        \"shell-version\": \"{SHELL_VERSION}\",\n"), "        \"version\": \"1.2.0\",\n".to_owned()] {
+            assert!(VALID.contains(&line));
+            PluginManifest::parse(&VALID.replace(&line, "")).expect("both versions are optional");
+        }
     }
 
     #[test]
@@ -2827,147 +2048,12 @@ mod tests {
         let root = tree.plugin("inbox", VALID);
 
         let manifest = PluginManifest::read(&root).expect("the manifest should parse");
-        assert_eq!(manifest.id(), "com.example.inbox");
+        assert_eq!(manifest.entry(), "main.js");
 
         let broken = tree.plugin("broken", "{ \"id\": \"a.b\" }");
         let error = PluginManifest::read(&broken).expect_err("`name` is missing");
         assert_eq!(error.path(), Some(broken.join(MANIFEST_FILE).as_path()));
         assert!(error.to_string().contains(MANIFEST_FILE));
-    }
-
-    #[test]
-    fn discovery_returns_the_broken_manifest_beside_the_good_one() {
-        let tree = TempTree::new("discover");
-        tree.plugin("a-good", VALID);
-        tree.plugin("b-broken", "{ \"id\": \"com.example.broken\" }");
-        // Not a plugin: no manifest, so it is not reported at all.
-        std::fs::create_dir_all(tree.path().join("c-not-a-plugin"))
-            .expect("cannot create a directory");
-
-        let mut manager = PluginManager::new(vec![tree.path().to_path_buf()]);
-        let results = manager.discover();
-
-        assert_eq!(results.len(), 2, "{results:?}");
-        assert_eq!(
-            results[0].as_ref().expect("the first is valid").id(),
-            "com.example.inbox"
-        );
-        let error = results[1].as_ref().expect_err("the second is broken");
-        assert_eq!(error.problem(), &ManifestProblem::MissingField("name"));
-
-        // Only the readable manifest reached the catalog, and nothing ran.
-        let available: Vec<&str> = manager.available().map(PluginManifest::id).collect();
-        assert_eq!(available, vec!["com.example.inbox"]);
-        assert_eq!(manager.loaded().count(), 0);
-    }
-
-    #[test]
-    fn a_directory_that_is_itself_a_plugin_is_discovered() {
-        let tree = TempTree::new("single");
-        let root = tree.plugin("inbox", VALID);
-
-        let mut manager = PluginManager::new(vec![root]);
-        let results = manager.discover();
-        assert_eq!(results.len(), 1);
-        assert!(results[0].is_ok());
-    }
-
-    #[test]
-    fn the_same_id_in_two_directories_is_reported_once_and_refused_once() {
-        let first = TempTree::new("dup-first");
-        let second = TempTree::new("dup-second");
-        first.plugin("inbox", VALID);
-        second.plugin("inbox", VALID);
-
-        let mut manager = PluginManager::new(vec![
-            first.path().to_path_buf(),
-            second.path().to_path_buf(),
-        ]);
-        let results = manager.discover();
-
-        assert_eq!(results.len(), 2);
-        assert!(results[0].is_ok());
-        assert!(
-            matches!(
-                results[1]
-                    .as_ref()
-                    .expect_err("the copy is refused")
-                    .problem(),
-                ManifestProblem::DuplicateId { .. }
-            ),
-            "the second copy must not win silently"
-        );
-        assert_eq!(manager.available().count(), 1);
-    }
-
-    #[test]
-    fn storage_is_keyed_by_id_not_by_path() {
-        let manager =
-            PluginManager::new(Vec::new()).with_data_home(PathBuf::from("/home/user/.local/share"));
-        assert_eq!(
-            manager.data_dir("com.example.inbox"),
-            PathBuf::from("/home/user/.local/share/gpui-shell/plugins/com.example.inbox")
-        );
-    }
-
-    #[test]
-    fn the_schema_type_accepts_exactly_what_the_parser_accepts() {
-        // Two readers of one file: `schemars` describes `ManifestFile`, while
-        // `parse` walks the fields by hand to explain each failure. This is the
-        // check that they still describe the same file.
-        let described: ManifestFile =
-            serde_json::from_str(VALID).expect("the schema type must accept a valid manifest");
-        let parsed = PluginManifest::parse(VALID).expect("and so must the parser");
-
-        assert_eq!(described.id, parsed.id);
-        assert_eq!(described.name, parsed.name);
-        assert_eq!(
-            described.version.as_deref().unwrap_or("unknown"),
-            parsed.version
-        );
-        assert_eq!(
-            described.shell_version.as_deref().unwrap_or(SHELL_VERSION),
-            parsed.shell_version
-        );
-        assert_eq!(described.entry, parsed.entry);
-        assert_eq!(described.dependencies, parsed.dependencies);
-        assert_eq!(described.capabilities, parsed.capabilities);
-    }
-
-    #[test]
-    fn the_schema_describes_every_field() {
-        let schema = manifest_schema().to_string();
-        for field in FIELDS {
-            assert!(schema.contains(field), "the schema must mention `{field}`");
-        }
-        for grant in [
-            "fs",
-            "read",
-            "write",
-            "execute",
-            "network",
-            "hosts",
-            "http",
-            "scheme",
-            "port",
-            "methods",
-            "paths",
-            "path_prefixes",
-            "storage",
-            "clipboard",
-            "process",
-            "exit",
-        ] {
-            assert!(
-                schema.contains(grant),
-                "the schema must mention `{grant}` inside capabilities"
-            );
-        }
-        // A seventh field must be a schema violation, not a silently ignored key.
-        assert!(
-            schema.contains("additionalProperties"),
-            "the schema must refuse unknown fields as the parser does"
-        );
     }
 
     #[test]

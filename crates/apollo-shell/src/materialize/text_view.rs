@@ -338,7 +338,7 @@ fn animation_frames(
                 }
                 decoded.push(frame);
             }
-            Err(error) => tracing::debug!(%error, "Skipping an invalid TextView image frame"),
+            Err(error) => debug!("an image that is not valid is left out"; error),
         }
     }
     if decoded.is_empty() {

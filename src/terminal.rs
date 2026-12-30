@@ -860,7 +860,7 @@ impl TerminalView {
                     Stream::Snapshot(_) => {
                         let Some(whole) = whole else { continue };
                         if !g.restore(&whole, self.search_open.then_some(self.search_query.as_str())) {
-                            tracing::warn!("cannot read the snapshot of {}", self.address);
+                            crate::logs::debug!("cannot read the snapshot of {}: it is painted from its output", crate::logs::terminal(&self.address));
                             self.no_snapshots = true;
                             if let Some(ch) = g.channel.take() { g.core.detach(ch); }
                             self.lost = true;
@@ -1095,7 +1095,7 @@ impl TerminalView {
                 }).await;
                 let _ = this.update(cx, |this, _| match paths {
                     Ok(paths) => this.paste_paths(paths),
-                    Err(e) => tracing::warn!("cannot paste dropped paths: {e}"),
+                    Err(_) => crate::logs::error!("cannot paste the paths of dropped files into {}: WSL does not know them", crate::logs::terminal(&this.address)),
                 });
             }).detach();
             return;
@@ -1143,7 +1143,6 @@ impl TerminalView {
                         let path = match crate::wsl::linux_path_if_active(p) {
                             Ok(path) => path,
                             Err(e) => {
-                                tracing::warn!("cannot send dropped path: {e}");
                                 refused.push((name(), e));
                                 continue;
                             }
@@ -1163,12 +1162,14 @@ impl TerminalView {
             // A closed pane is gone here: its paths go nowhere.
             let _ = this.update(cx, |this, cx| {
                 done.set(true);
+                let sent = there.len();
                 this.sending.retain(|(s, _)| *s != send);
                 cx.notify();
                 if !there.is_empty() {
                     this.paste_paths(there);
                 }
                 if let Some((title, body)) = refusal_notice(&refused) {
+                    crate::logs::error!("{} of {} files did not get to {}", refused.len(), refused.len() + sent, crate::logs::terminal(&this.address));
                     cx.emit(TerminalEvent::Notice { title, body });
                 }
             });
@@ -2244,7 +2245,6 @@ fn scroll_steps(scrolled: &mut f32, phase: TouchPhase, lines: f32, rows: f32) ->
 /// wheel ticks, a slow notch as a fraction of one (often 0.1), so an event counts
 /// as at least one tick, times Ghostty's default wheel multiplier of 3, with the
 /// fraction dropped.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn macos_wheel_steps(ticks: f32) -> i32 {
     if ticks == 0.0 {
         return 0;

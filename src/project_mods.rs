@@ -301,7 +301,7 @@ pub fn retire(home: &Path, repo: &str, old: Record) -> Vec<Result<PathBuf>> {
             match installed_hash(&path) {
                 Ok(hash) if hash == expected => {
                     if let Err(e) = fs::remove_dir_all(&path) {
-                        tracing::warn!("cannot remove old project mod {}: {e}", path.display());
+                        crate::logs::debug!("cannot remove {}: {}", path.display(), crate::logs::why(&e));
                     }
                 }
                 Ok(_) => notices.push(Ok(path)),

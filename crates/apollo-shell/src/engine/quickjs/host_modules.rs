@@ -63,12 +63,9 @@ use rquickjs::{
     module::Declared,
 };
 
-use crate::{
-    host_modules::{self, HostArguments, HostValue},
-    scope,
-};
+use crate::host_modules::{self, HostArguments, HostValue};
 
-use super::{ShellRuntime, scheduler};
+use super::scheduler;
 
 /// How deep an argument may nest.
 ///
@@ -264,21 +261,6 @@ impl Loader for HostModuleLoader {
                 )
             };
         }
-        for component in found.component_names() {
-            if !is_identifier(component) {
-                return Err(Exception::throw_message(
-                    ctx,
-                    &format!(
-                        "HostModule `{module}` component `{component}` is not a JavaScript identifier"
-                    ),
-                ));
-            }
-            let _ = writeln!(
-                source,
-                "export const {component} = globalThis.__gpui.component({module:?}, {component:?});"
-            );
-        }
-
         Module::declare(ctx.clone(), name, source)
     }
 }
@@ -288,11 +270,6 @@ fn surface_key(module: &host_modules::HostModule) -> String {
     let mut hash = Sha256::new();
     for name in module.function_names() {
         hash.update([u8::from(module.is_async(name))]);
-        hash.update(name.as_bytes());
-        hash.update([0]);
-    }
-    for name in module.component_names() {
-        hash.update([2]);
         hash.update(name.as_bytes());
         hash.update([0]);
     }
@@ -334,22 +311,7 @@ impl<'js> IntoJs<'js> for Binding {
         Func::from(
             move |ctx: Ctx<'_>, arguments: Rest<Argument>| -> JsResult<Bridged> {
                 let arguments = HostArguments::new(arguments.0.into_iter().map(|it| it.0));
-                // Timed so a script render can be told apart from the host work
-                // inside it: `quotes()` reading a board out of an entity is not
-                // the script describing itself, and charging it to JavaScript
-                // would be a lie in the flattering direction.
-                // Looked up and released before dispatching: a host function
-                // reaches for the ambient `App` itself, and holding it across
-                // the call would be two borrows of one thing.
-                let runtime = scope::current_runtime()
-                    .or_else(|| scope::with_current_app(|cx| ShellRuntime::global(cx)).flatten());
-                let dispatched = match &runtime {
-                    Some(runtime) => runtime
-                        .metrics()
-                        .time_native(|| host_modules::dispatch(&module, &function, &arguments)),
-                    None => host_modules::dispatch(&module, &function, &arguments),
-                };
-                match dispatched {
+                match host_modules::dispatch(&module, &function, &arguments) {
                     Ok(value) => Ok(Bridged(value)),
                     // The registry's messages never name their own function, so
                     // the call site is named exactly once.

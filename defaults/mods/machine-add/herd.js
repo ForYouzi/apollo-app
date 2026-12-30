@@ -1,6 +1,6 @@
-import { div, PathBuilder, svg } from "gpui-kit";
+import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { exec, run, setShared, window } from "apollo";
+import { exec, setShared, window } from "apollo";
 
 async function core(args, timeout = 15000) {
   const result = await exec("apc", ["--json", ...args], { timeout });

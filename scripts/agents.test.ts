@@ -4,50 +4,18 @@ import { readFile } from "node:fs/promises";
 const source = (await readFile(new URL("../defaults/mods/agents/main.js", import.meta.url), "utf8"))
   .replace(/^import .*;\n/gm, "").replace("export default class Agents", "class Agents");
 
-function harness(pins: string[], globals: Record<string, unknown> = {}) {
-  const data = new Map([["pins", JSON.stringify(pins)]]);
+function harness(globals: Record<string, unknown>) {
+  const data = new Map<string, string>();
   const writes: unknown[] = [];
-  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v), removeItem: (k: string) => data.delete(k) };
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v) };
   const Agents = new Function("View", "localStorage", "props", "run", ...Object.keys(globals), `${source}; return Agents;`)(
     class {}, storage, () => ({}), (...args: unknown[]) => writes.push(args),
     ...Object.values(globals),
   );
   const agents = new Agents();
   agents.init({}, { timer: { every() {} } });
-  return { agents, data, writes };
+  return { agents, writes };
 }
-
-test("legacy pins migrate once listed, retaining offline pins until their labels arrive", () => {
-  const { agents, data, writes } = harness(["t1", "offline/t2"]);
-  agents.migratePins([]);
-  expect(JSON.parse(data.get("pins")!)).toEqual(["t1", "offline/t2"]);
-  const local = { address: "t1", state: "live", labels: {} };
-  agents.migratePins([local]);
-  agents.migratePins([local]);
-  expect(writes).toEqual([["terminal.pin", { terminal: "t1", pinned: true }]]);
-  expect(JSON.parse(data.get("pins")!)).toEqual(["t1", "offline/t2"]);
-  agents.migratePins([{ ...local, labels: { "apollo.pinned": "1" } }]);
-  expect(JSON.parse(data.get("pins")!)).toEqual(["offline/t2"]);
-  const remote = { address: "offline/t2", state: "live", labels: {} };
-  agents.migratePins([remote]);
-  expect(writes).toHaveLength(2);
-  agents.migratePins([{ ...remote, labels: { "apollo.pinned": "1" } }]);
-  expect(data.has("pins")).toBe(false);
-});
-
-test("already shared pins need no write and pending writes survive restart", () => {
-  expect(harness([]).data.has("pins")).toBe(false);
-  const { agents, data, writes } = harness(["t1"]);
-  agents.migratePins([{ address: "t1", state: "live", labels: { "apollo.pinned": "1" } }]);
-  expect(writes).toHaveLength(0);
-  expect(data.has("pins")).toBe(false);
-  const retry = harness(["t2"]);
-  retry.agents.migratePins([{ address: "t2", state: "live", labels: {} }]);
-  expect(JSON.parse(retry.data.get("pins")!)).toEqual(["t2"]);
-  const restarted = harness(JSON.parse(retry.data.get("pins")!));
-  restarted.agents.migratePins([{ address: "t2", state: "live", labels: {} }]);
-  expect(restarted.writes).toHaveLength(1);
-});
 
 test("an unnamed tab's row reads its terminal's title, not the tab number", () => {
   const title = new Function("View", "localStorage", "props", "run", `${source}; return title;`)(class {}, {}, () => ({}), () => {});
@@ -195,7 +163,7 @@ for (const sort of ["priority", "grouped"]) test(`${sort} render reads panes onc
   const snapshot = list.map((a, i) => ({ tab: a.tab, terminal: a.address, program: a.program, title: `Task ${i}` }));
   let reads = 0;
   const orders: string[][] = [];
-  const { agents } = harness([], {
+  const { agents } = harness({
     agents: () => list, terminals: () => list.map(a => ({ ...a, state: "live" })),
     panes: () => { reads++; return structuredClone(snapshot); }, focused: () => null,
     spaces: () => [{ tabs: list.map(a => ({ id: a.tab, name: "Claude", named: true, automatic: true })) }],
@@ -221,7 +189,7 @@ for (const sort of ["priority", "grouped"]) for (const named of [false, true]) t
     address: `t${i}`, pane: `p${i}`, tab: i < 2 ? "shared" : "solo", space: "s1", space_name: "Project",
     program, title, status: "idle", seq: i,
   }));
-  const { agents } = harness([], {
+  const { agents } = harness({
     agents: () => list, terminals: () => list.map(a => ({ ...a, state: "live" })),
     panes: () => list.map(a => ({ ...a, terminal: a.address })), focused: () => null,
     spaces: () => [{ tabs: [{ id: "shared", name: named ? "Named tab" : "1", named }, { id: "solo", name: "Solo tab", named: true }] }],
@@ -257,7 +225,7 @@ function flatRender(sort: string, { width = 268, children = [] as Record<string,
   const list = [row("t1", 1), row("t3", 2), ...children.map((c, i) => row(c.address as string, i + 3, { pane: "", tab: "", ...c })), row("t5", 10)];
   const live = [...list.map(a => ({ address: a.address, state: "live", program, labels: {}, name: a.name, agent_name: a.agent_name })), { address: "t8", parent: "t1", state: "live", name: "server" }];
   const orders: string[][] = [];
-  const { agents, writes } = harness([], {
+  const { agents, writes } = harness({
     agents: () => list, terminals: () => live,
     panes: () => list.filter(a => a.pane).map(a => ({ tab: a.tab, terminal: a.address, program, title: a.title })),
     spaces: () => [{ tabs: [{ id: "tab1", name: "Project", named: true }] }],
@@ -303,7 +271,7 @@ for (const width of [268, 44]) test(`the focused agent's row is marked as select
     address, pane: `p-${address}`, tab: address, space: "s1", space_name: "Project",
     program, title: address, status: "idle", seq: i, focused: address === "t2",
   }));
-  const { agents } = harness([], {
+  const { agents } = harness({
     agents: () => list, terminals: () => list.map(a => ({ ...a, state: "live", labels: {} })),
     panes: () => list.map(a => ({ ...a, terminal: a.address })), focused: () => ({ agent: "t2" }),
     spaces: () => [{ tabs: list.map(a => ({ id: a.tab, name: a.address, named: true })) }],

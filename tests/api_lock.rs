@@ -13,7 +13,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn current_gpui_kit_dts() -> String {
-    apollo_shell::type_declarations(&apollo_shell::FrozenComponentRegistry::default())
+    apollo_shell::type_declarations()
         .replace("\r\n", "\n")
 }
 
