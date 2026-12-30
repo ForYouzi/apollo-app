@@ -97,7 +97,7 @@ Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
   `cargo test --locked -p apollo-shell --lib`. Never run `shot_pixels` (or a
   bare `cargo test`, which includes it) in an agent session: it opens windows.
 - Tests named `..._on_a_real_core` do nothing by themselves. `scripts/on-core
-  <test program> [test]` runs them on an apollo-core in folders and a session of
+  <test program> [test]` runs each on an apollo-core in folders and a session of
   its own; `APC_BIN` is the folder with `apollo-core` and `apc`.
 - `bun test scripts/docs.test.ts` and `bun scripts/docs.ts check` check the
   docs; `just docs-generate` refreshes `wiki/Commands*.md` from `src/commands.rs`.
