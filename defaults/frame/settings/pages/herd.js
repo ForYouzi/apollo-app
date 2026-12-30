@@ -144,7 +144,7 @@ export const herdPage = {
     cx.spawn(async (cx) => {
       try {
         const args = ["machine", action, machine];
-        const r = await (action === "update" ? exec("apc", args, { timeout: 600000 }) : apc(args));
+        const r = await (action === "update" ? this.updateMachine(machine, args, cx) : apc(args));
         let payload = null;
         try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
@@ -165,6 +165,19 @@ export const herdPage = {
         cx.notify();
       }
     });
+  },
+
+  // `exec` waits ten minutes at most. apollo-core goes on, and the machine's record says until when.
+  async updateMachine(machine, args, cx) {
+    const record = () => machineRecords()?.find(m => m.name === machine);
+    try {
+      return await exec("apc", args, { timeout: 600000 });
+    } catch (error) {
+      if (!record()?.updating) throw error;
+      while (record()?.updating) await cx.sleep(1000);
+      const now = record(), done = now?.state === "connected" && !this.olderCore(now.version, updates().core.version);
+      return done ? { code: 0, stdout: JSON.stringify({ version: now.version }) } : { code: 1, stderr: now?.why };
+    }
   },
 
   olderCore(remote, local) {

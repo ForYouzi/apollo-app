@@ -87,6 +87,7 @@ let shownThemes: { name: string; light: boolean; colors: Record<string, string> 
 let platform = "linux";
 let herdEnabled = true;
 const overlayChanges: unknown[][] = [];
+let slowUpdate: (() => void) | undefined;
 let wslList: { code: number; stdout: string; stderr: string } | Error;
 const commands: string[] = [];
 const ran: [string, any][] = [];
@@ -121,7 +122,8 @@ mock.module("apollo", () => ({
   window: () => ({ platform, visible: true }),
   updates: () => status,
   apc: async (args: string[]) => herdApc ? herdApc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
-  exec: async () => {
+  exec: async (command: string) => {
+    if (command === "apc") slowUpdate?.();
     if (wslList instanceof Error) throw wslList;
     return wslList;
   },
@@ -823,6 +825,28 @@ test("Settings asks for the machines once and follows what apollo-core tells of 
     view.machines(t);
     expect(view.machineList).toEqual([]);
   } finally { [record, herdEnabled, herdApc, records] = [false, true, undefined, null]; }
+});
+
+test("an update that takes longer than a command may is followed to its end", async () => {
+  for (const [version, message, ok] of [["0.1.22", "Updated lab to apc 0.1.22; its terminals kept running.", true], ["0.0.1", "Error: It didn't work.", false]] as const) {
+    const view = new Settings(), steps = ["copying", "restarting", null];
+    Object.assign(view, { machineBusy: {}, machineResults: {}, handle: { focus() {} }, loadMachines: async () => {} });
+    wslList = new Error("apc took longer than 600 s and was stopped");
+    slowUpdate = () => { records = [{ name: "lab", state: "connected", version: "0.0.1", updating: "copying" }]; };
+    const cx: any = { notify() {}, async sleep() {
+      const updating = steps.shift();
+      records = [{ name: "lab", state: "connected", version: updating ? "0.0.1" : version, updating }];
+      expect(view.machineResults).toEqual({});
+    } };
+    try {
+      await new Promise<void>(done => view.machineAction("lab", "update", { ...cx, spawn: (run: any) => { run(cx).then(done); } }));
+      expect(view.machineResults).toEqual({ lab: { message, ok } });
+      slowUpdate = undefined;
+      records = null; // It never started: what `exec` says counts.
+      await new Promise<void>(done => view.machineAction("lab", "update", { ...cx, spawn: (run: any) => { run(cx).then(done); } }));
+      expect(view.machineResults.lab.message).toContain("took longer than 600 s");
+    } finally { records = null; slowUpdate = undefined; }
+  }
 });
 
 test("an update shows while apollo-core is at it, whoever started it, and says the version it brought", async () => {
