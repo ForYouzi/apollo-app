@@ -286,8 +286,9 @@ fn pictures() {
     // The sidebar remembers since when an agent does what it does.
     let store = mods::app_dir().join("data/sheet-side/store-lists.json");
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
-    let since: serde_json::Map<_, _> = [("t1", "working"), ("t3", "blocked"), ("t6", "idle"), ("devbox/t1", "working")].into_iter()
-        .map(|(agent, status)| (agent.to_owned(), json!({ "status": status, "at": model::now_ms() - AGE }))).collect();
+    // t5 an hour longer than the one that started it: of two that work, the later one is first.
+    let since: serde_json::Map<_, _> = [("t1", "working", 0), ("t5", "working", 3_600_000), ("t3", "blocked", 0), ("t6", "idle", 0), ("devbox/t1", "working", 0)].into_iter()
+        .map(|(agent, status, longer)| (agent.to_owned(), json!({ "status": status, "at": model::now_ms() - AGE - longer }))).collect();
     std::fs::write(store, json!({ "agents.changed": Value::Object(since).to_string() }).to_string()).unwrap();
     let world = Arc::new(Mutex::new(world(code.to_str().unwrap())));
     let mut look = open(&kind, out, world, |world| core(world.clone()));
