@@ -192,6 +192,7 @@ fn drain_runtime_job_batch(
                     let thrown = ctx.catch();
                     describe_value(&ctx, &thrown)
                 });
+                let _whose = crate::logs::Whose::unknown();
                 failed!("error in a promise continuation"; message);
             }
         }
@@ -213,6 +214,7 @@ fn drain_job_batch(runtime: &JsRuntime) -> bool {
                     let thrown = ctx.catch();
                     describe_value(&ctx, &thrown)
                 });
+                let _whose = crate::logs::Whose::unknown();
                 failed!("error in a promise continuation"; message);
             }
         }
@@ -256,6 +258,7 @@ pub(crate) fn drain_jobs_transactionally(
                     let thrown = ctx.catch();
                     describe_value(&ctx, &thrown)
                 });
+                let _whose = crate::logs::Whose::unknown();
                 failed!("error in a transactional promise continuation"; message);
             }
         }
@@ -743,6 +746,7 @@ fn adopt<'js>(promise: &Promise<'js>, task: &Rc<TaskState>) -> JsResult<()> {
         Func::from(move || finish(&settled)),
         Func::from(move |failure: ScriptFailure| {
             if !failed.cancelled.get() {
+                let _whose = failed.policy.borrow().as_deref().map(crate::logs::Whose::new);
                 failed!("unhandled rejection in gpui.spawn"; failure.0);
             }
             finish(&failed);

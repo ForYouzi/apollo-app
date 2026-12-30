@@ -49,27 +49,33 @@ pub fn listen(listener: fn(&Report)) {
 }
 
 thread_local! {
-    static DRAWN: RefCell<Option<Rc<str>>> = const { RefCell::new(None) };
+    static WHOSE: RefCell<Option<Option<Rc<str>>>> = const { RefCell::new(None) };
 }
 
-/// Says whose view is drawn, until it is dropped: no script runs then that could tell.
-pub(crate) struct Drawing(Option<Rc<str>>);
+/// Says whose the reports are until it is dropped, where the call that runs doesn't tell: its view is
+/// drawn, or what fails was started by another one.
+pub(crate) struct Whose(Option<Option<Rc<str>>>);
 
-impl Drawing {
+impl Whose {
     pub fn new(policy: &crate::policy::Policy) -> Self {
-        Self(DRAWN.replace(Some(policy.name())))
+        Self(WHOSE.replace(Some(Some(policy.name()))))
+    }
+
+    /// All applications share one queue of promises, and nothing tells whose is the next.
+    pub fn unknown() -> Self {
+        Self(WHOSE.replace(Some(None)))
     }
 }
 
-impl Drop for Drawing {
+impl Drop for Whose {
     fn drop(&mut self) {
-        DRAWN.set(self.0.take());
+        WHOSE.set(self.0.take());
     }
 }
 
 pub(crate) fn say(kind: Kind, (from, line): (&'static str, u32), text: Arguments, quote: Option<&dyn Display>) {
     let Some(listener) = LISTENER.get() else { return };
-    let application = crate::scope::current_policy().map(|policy| policy.name()).or_else(|| DRAWN.with_borrow(Clone::clone));
+    let application = WHOSE.with_borrow(Clone::clone).unwrap_or_else(|| crate::scope::current_policy().map(|policy| policy.name()));
     listener(&Report { kind, from, line, application, text, quote });
 }
 

@@ -1071,6 +1071,7 @@ impl AppWindow {
     /// Tells the updater which core this is and who owns it (off the UI thread).
     fn note_core(core: &Arc<Core>) {
         logs::info!("connected to apollo-core {}", logs::word(core.hello["version"].as_str().unwrap_or_default().trim_start_matches("apollo-core ")));
+        if core.hello["resume_commands"] == false { logs::info!("this apollo-core starts no agent again after it was restarted: it runs as administrator"); }
         let core = core.clone();
         std::thread::spawn(move || {
             if let Ok(s) = core.call("server.status", json!({})) {

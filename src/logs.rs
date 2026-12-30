@@ -468,7 +468,7 @@ mod tests {
                 if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name.ends_with("/look.rs") || name == "src/logs.rs" { continue; }
                 files += 1;
                 let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-                let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+                let code = text.split("\nmod tests {").next().unwrap();
                 // From `logs::start` on it is the window.
                 let window = if name == "src/main.rs" { code.find("logs::start()").unwrap() } else if answers.contains(&name.as_str()) { code.len() } else { 0 };
                 for (n, line) in code[window..].lines().enumerate() {

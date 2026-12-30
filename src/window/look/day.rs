@@ -21,7 +21,7 @@ fn lines(level: &str) -> Vec<String> {
     std::fs::create_dir_all(&home).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
-        .env("APOLLO_APP_HOME", home.join("app")).env("HOME", &home).env("APOLLO_TEST_DAY", level).env("APOLLO_APP_LOG", level)
+        .env("APOLLO_APP_HOME", home.join("app")).env("HOME", &home).env("APOLLO_TEST_DAY", level).env("APOLLO_APP_LOG", if level == "debug" { level } else { "" })
         .output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && said.contains("1 passed"), "{said}");
@@ -34,11 +34,13 @@ fn lines(level: &str) -> Vec<String> {
 
 #[test]
 fn a_day_is_a_few_lines_without_what_others_say() {
-    assert_eq!(lines("info"), [
+    let mut info = lines("info");
+    info[1..4].sort(); // mods are loaded one after the other, in any order
+    assert_eq!(info, [
         "connected to apollo-core 9.9.9",
+        r#"mod "broken" could not be loaded: `apollo-app check` says why"#,
         r#"mod "failing" failed: console.error"#,
         r#"mod "failing" failed: unhandled rejection in gpui.spawn"#,
-        r#"mod "broken" could not be loaded: `apollo-app check` says why"#,
         "cannot start a terminal on this machine: core says spawn_failed",
         "cannot save the name of the agent in t1 (agent \"Fix login\", pane \"storefront #1\", space \"storefront\"): core says unavailable",
         r#"machine "devbox": connected"#,
@@ -49,11 +51,19 @@ fn a_day_is_a_few_lines_without_what_others_say() {
         "settings.json counts again",
         "lost apollo-core, connecting again",
         "connected to apollo-core 9.9.9",
+        "this apollo-core starts no agent again after it was restarted: it runs as administrator",
+        r#"machine "devbox": unreachable"#,
     ]);
     let debug = lines("debug");
     assert!(debug.iter().any(|line| line.starts_with("space.new started t9")), "{debug:#?}");
     assert!(debug.iter().any(|line| line == r#"ended t1 (agent "Fix login", pane "storefront #1", space "storefront")"#), "{debug:#?}");
     assert!(debug.iter().any(|line| line.starts_with("cannot connect to apollo-core: ")), "{debug:#?}");
+}
+
+#[test]
+fn the_level_changes_while_the_window_runs() {
+    let lines: Vec<_> = lines("setting").into_iter().filter(|line| line.contains(" at ")).collect();
+    assert_eq!(lines, ["an error at debug", "an info at debug", "a debug at debug", "an error at wrong", "an info at wrong", "a debug at wrong", "an error at error", "an error at info", "an info at info"]);
 }
 
 #[gpui::test]
@@ -73,7 +83,7 @@ fn a_day(cx: &mut gpui::TestAppContext) {
         std::fs::write(home.join("mods").join(name).join("main.js"), code).unwrap();
     }
     std::fs::create_dir_all(home.join("layouts")).unwrap();
-    std::fs::write(home.join("layouts/test.json"), json!({ "id": "test", "type": "row", "children": [{ "id": "tab", "type": "tab" }] }).to_string()).unwrap();
+    std::fs::write(home.join("layouts/test.json"), json!({ "id": "test", "type": "row", "children": [{ "id": "main", "type": "block", "content": { "tab": "active" } }] }).to_string()).unwrap();
     cx.update(mods::init);
     let requests = mods::install_policy();
     mods::set_shared("layout".into(), json!("test"));
@@ -146,17 +156,24 @@ fn a_day(cx: &mut gpui::TestAppContext) {
         view.update_in(cx, |this, window, cx| { this.watched.settings = None; this.reload_config(window, cx); });
     }
 
+    // The level counts at once, and stays when the next one is wrong.
+    if std::env::var("APOLLO_TEST_DAY").as_deref() == Ok("setting") {
+        for (text, what) in [(r#"{ "log": "debug" }"#, "debug"), (r#"{ "log": "loud" }"#, "wrong"), (r#"{ "log": "error" }"#, "error"), ("{}", "info")] {
+            std::fs::write(settings::path(), text).unwrap();
+            view.update_in(cx, |this, window, cx| { this.watched.settings = None; this.reload_config(window, cx); });
+            logs::error!("an error at {what}");
+            logs::info!("an info at {what}");
+            logs::debug!("a debug at {what}");
+        }
+    }
+
     // A program that is ended, and a core that goes and is there again.
     run(cx, "tab.close", json!({ "id": "work" }));
     connected.lose();
     wait(cx);
-    view.update_in(cx, |this, _, cx| this.reconnected(core(world.clone()), cx));
+    let mut again = core(world.clone());
+    Arc::get_mut(&mut again).unwrap().hello["resume_commands"] = false.into();
+    view.update_in(cx, |this, _, cx| this.reconnected(again, cx));
     wait(cx);
 }
 
-/// `"log"` in settings.json counts as soon as the file is saved.
-#[test]
-fn the_level_changes_while_the_window_runs() {
-    let person = |text: &str| crate::settings::log_setting(&serde_json::from_str(text).map_err(|e: serde_json::Error| e.to_string()));
-    assert_eq!([person("{}"), person(r#"{"log":"debug"}"#), person(r#"{"log":"error"}"#), person(r#"{"log":"warn"}"#)], [crate::logs::Level::Info, crate::logs::Level::Debug, crate::logs::Level::Error, crate::logs::Level::Info]);
-}
