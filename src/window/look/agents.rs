@@ -63,21 +63,33 @@ fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
     look.wait();
     assert_eq!((started(&home).len(), started(&there).len()), (1, 1));
 
-    let status = Command::new(&machine.0).arg("apc server status --json").output().unwrap();
-    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
-    for pid in status["holders"].as_array().unwrap().iter().map(|h| &h["pid"]).chain([&status["pid"]]) {
-        assert!(Command::new("kill").args(["-s", "KILL", &pid.to_string()]).status().unwrap().success());
+    let crash = |core: &Core| {
+        let status = Command::new(&machine.0).arg("apc server status --json").output().unwrap();
+        let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+        for pid in status["holders"].as_array().unwrap().iter().map(|h| &h["pid"]).chain([&status["pid"]]) {
+            assert!(Command::new("kill").args(["-s", "KILL", &pid.to_string()]).status().unwrap().success());
+        }
+        resume::crash(core);
+    };
+    // Twice, and between the two losses the agents have said nothing yet.
+    for folder in [&home, &there] { std::fs::write(folder.join("quiet"), "").unwrap(); }
+    let mut core = core;
+    for times in [2, 3] {
+        let before = [&local, &remote].map(|t| labels(&core, t)["apollo.conversation-pid"].clone());
+        crash(&core);
+        until(&mut look, "both are started again", |_| started(&home).len() == times && started(&there).len() == times);
+        assert_eq!(started(&home).last().unwrap(), &format!("--model opus --resume {HERE}"));
+        assert_eq!(started(&there).last().unwrap(), &format!("resume {THERE} --yolo"));
+        until(&mut look, "their names are back", |look| [&local, &remote].iter().all(|t| name(look, t).as_deref() == Some("Fix login")));
+        core = Core::connect().unwrap();
+        until(&mut look, "the conversations are theirs", |_| [&local, &remote].iter().zip(&before).all(|(t, before)| { let now = &labels(&core, t)["apollo.conversation-pid"]; now.is_string() && now != before }));
+        // Core gives up on one that is lost within ten seconds of coming back.
+        let at = Instant::now();
+        while at.elapsed() < Duration::from_secs(11) { look.wait(); }
+        assert_eq!((started(&home).len(), started(&there).len()), (times, times), "once");
     }
-    resume::crash(&core);
-    until(&mut look, "both are started again", |_| started(&home).len() == 2 && started(&there).len() == 2);
-    assert_eq!(started(&home)[1], format!("--model opus --resume {HERE}"));
-    assert_eq!(started(&there)[1], format!("resume {THERE} --yolo"));
-    until(&mut look, "their names are back", |look| [&local, &remote].iter().all(|t| name(look, t).as_deref() == Some("Fix login")));
-    look.wait();
-    assert_eq!((started(&home).len(), started(&there).len()), (2, 2), "once");
 
     // Out again: the person's file is as it was.
-    let core = Core::connect().unwrap();
     integration::does(&core, &["uninstall", "claude"], None).unwrap();
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
     assert!(!home.join(".claude/hooks/apollo-agent-state.sh").exists());
