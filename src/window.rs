@@ -3901,7 +3901,7 @@ impl AppWindow {
 
     /// An explicit terminal.kill follows sub-agents until it reaches one placed in the window.
     fn kill_tree(&mut self, address: &str, person: bool, cx: &mut Context<Self>) {
-        let mut doomed = kill_targets(vec![address.to_owned()], &self.model, &self.live);
+        let mut doomed = self.kill_targets(vec![address.to_owned()]);
         if person { self.person_ended = doomed.iter().cloned().collect(); }
         // One that the layout has ends as those in a pane do: when that is written.
         if self.detached(address).is_some() && self.require_document(shared::on(address)).is_ok() {
@@ -3914,7 +3914,7 @@ impl AppWindow {
 
     /// These end when it is written that their panes are gone. The core ends the helpers that go with them.
     fn closing(&mut self, addresses: Vec<String>, person: bool) {
-        if person { self.person_ended = kill_targets(addresses.clone(), &self.model, &self.live).into_iter().collect(); }
+        if person { self.person_ended = self.kill_targets(addresses.clone()).into_iter().collect(); }
         self.closing_terminals.extend(addresses.into_iter().map(|a| (a, false)));
     }
 
@@ -7152,7 +7152,8 @@ async fn next_event(events: &async_channel::Receiver<crate::apc::Stream>, pause:
 
 const OF_APOLLO_TUI: &str = concat!("that terminal belongs to ", crate::brand::name!(), " TUI: change or end it there");
 
-fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, Value>) -> Vec<String> {
+/// These, and the helpers that end with them. One that has a place (`stays`) is never taken along.
+fn kill_targets(mut doomed: Vec<String>, live: &HashMap<String, Value>, stays: impl Fn(&str) -> bool) -> Vec<String> {
     let mut i = 0;
     while i < doomed.len() {
         let parent = doomed[i].clone();
@@ -7160,7 +7161,7 @@ fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, V
         for (addr, rec) in live {
             if rec["parent"].as_str() == Some(parent.as_str())
                 && !doomed.contains(addr)
-                && model.pane_of(addr).is_none()
+                && !stays(addr)
                 // A person put it in the background, where it goes on.
                 && !rec.pointer("/labels/apollo.detached").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
                 && !crate::apc::of_apollo_tui(addr, live)
@@ -7570,7 +7571,7 @@ mod tests {
             ("box/t7", json!({"parent": "box/t1", "labels": {"tui.pane": "1"}})),
             ("box/t8", json!({"parent": "box/t7"})),
         ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
-        let mut doomed = kill_targets(vec!["box/t1".into()], &model, &live);
+        let mut doomed = kill_targets(vec!["box/t1".into()], &live, |a| model.pane_of(a).is_some());
         doomed.sort();
         assert_eq!(doomed, ["box/t1", "box/t2", "box/t3"]);
     }

@@ -72,6 +72,16 @@ impl AppWindow {
         self.shared_too(machine.as_deref(), Intent::Rename { what, name: (!name.is_empty()).then(|| name.to_owned()) });
     }
 
+    /// What ends with these. The layout says what doesn't: its labels may still be on their way.
+    pub(super) fn kill_targets(&self, doomed: Vec<String>) -> Vec<String> {
+        kill_targets(doomed, &self.live, |address| {
+            let machine = on(address);
+            let Some(slot) = self.documents.get(machine.unwrap_or("")) else { return self.model.pane_of(address).is_some() };
+            let (layout, op) = (slot.shared.layout(), self.live[address]["labels"][apollo_layout::OP_LABEL].as_str());
+            self.model.pane_of(address).is_some() || layout.terminals().contains(local(address, machine)) || op.is_some_and(|op| layout.pending.contains_key(op))
+        })
+    }
+
     /// Its programs end when that is written.
     pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) {
         let machine = on(id).map(str::to_owned);

@@ -221,7 +221,7 @@ async fn remove(this: &This, args: Value, machine: Option<String>, folder: Optio
         this.require_document(machine.as_deref())?;
         if args["confirmed"] != true { return Err(format!("Its space {} would close, and its terminals end: pass confirmed: true.", spaces.join(", "))); }
         let terminals = spaces.iter().filter_map(|id| this.model.space(id)).flat_map(|s| &s.tabs).flat_map(|tab| tab.root.panes()).filter_map(|pane| pane.terminal().map(str::to_owned)).collect();
-        let ending = kill_targets(terminals, &this.model, &this.live);
+        let ending = this.kill_targets(terminals);
         for id in spaces { this.run_as("space.close", json!({ "id": id, "confirmed": true }), person, window, cx); }
         Ok(ending)
     }).map_err(closed)?.map_err(no)?;
