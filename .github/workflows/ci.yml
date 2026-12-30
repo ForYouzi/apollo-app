@@ -66,7 +66,8 @@ jobs:
           - { platform: macos-x86_64, runner: macos-15-intel }
           - { platform: windows-x86_64, runner: windows-2022 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # Linux also builds and draws v0.2.5, half an hour when that isn't in the cache.
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -230,18 +231,25 @@ jobs:
         with:
           path: target/look/before-*
           key: look-${{ matrix.platform }}-${{ hashFiles('scripts/look', 'src/window/look/scenes.rs') }}
+      - name: Build the old version's pictures program
+        id: build-old
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' && steps.look.outputs.cache-hit != 'true' }}
+        run: |
+          scripts/look old \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0'
+      - name: Save the old version's pictures program
+        if: ${{ !cancelled() && steps.build-old.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/look/before-*
+          key: ${{ steps.look.outputs.cache-primary-key }}
       - name: The window looks as in v0.2.5
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
           scripts/look ci \
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.apollo-shell.opt-level=0'
-      - name: Save the old version's pictures program
-        if: always() && matrix.platform == 'linux-x86_64' && steps.look.outputs.cache-hit != 'true' && hashFiles('target/look/before-*') != ''
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/look/before-*
-          key: ${{ steps.look.outputs.cache-primary-key }}
       - name: Keep the pictures
         if: always() && matrix.platform == 'linux-x86_64'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -12,7 +12,9 @@ pub(crate) use name;
 /// Shared by system notifications and scripts/brand-plist for the macOS Info.plist.
 pub const BUNDLE_ID: &str = "com.foryouzi.apollo";
 pub const APP_ID: &str = "apollo-app";
+#[cfg(any(target_os = "macos", test))]
 pub const BUNDLE: &str = "Apollo.app";
+#[cfg(any(target_os = "macos", test))]
 pub const EXECUTABLE: &str = "Apollo";
 /// Where Apollo's releases are: the update check asks GitHub for its latest one.
 pub const GITHUB_REPO: &str = "ForYouzi/apollo-app";

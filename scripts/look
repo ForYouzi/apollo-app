@@ -6,6 +6,7 @@
 #                                               every pixel that differs, outside the rectangles in
 #                                               tests/look-differences.txt, is an error
 #
+#   scripts/look old <cargo flags>              builds v0.2.5's test program, if it isn't there
 #   scripts/look ci <cargo flags>               all of it: builds v0.2.5 and this version, draws both on
 #                                               this machine, and compares
 #
@@ -94,30 +95,39 @@ program() {
     jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1
 }
 
-ci() {
-  local work=$here/target/look old new built ghostty
+# Where v0.2.5's test program is: another one for other scenes.
+before() { echo "$here/target/look/before-$before-$(git hash-object "$here/src/window/look/scenes.rs")"; }
+
+old() {
+  local work=$here/target/look old built ghostty
+  old=$(before)
+  [[ ! -x $old ]] || return 0
   mkdir -p "$work"
+  git -C "$here" fetch --depth 1 origin "$before"
+  git -C "$here" worktree add --force --detach "$work/src" "$before"
+  ghostty=$(git -C "$here" rev-parse "$before:vendor/ghostty")
+  git -C "$here/vendor/ghostty" fetch --depth 1 https://github.com/ghostty-org/ghostty "$ghostty"
+  git -C "$here/vendor/ghostty" archive "$ghostty" | tar -x -C "$work/src/vendor/ghostty"
+  cp "$here/src/window/look/scenes.rs" "$work/src/src/window/look/scenes.rs"
+  built=$(CARGO_TARGET_DIR=$here/target program "$work/src" "-p herdr-app -p herdr-shell" "${@//apollo-shell/herdr-shell}")
+  cp "$built" "$old.tmp"
+  strip "$old.tmp"
+  mv "$old.tmp" "$old"
+  git -C "$here" worktree remove --force "$work/src"
+  # Both checkouts have a crate of this name, and cargo takes one for the other: this one is built again.
+  touch "$here"/crates/ghostty-sys/build.rs "$here"/crates/ghostty-sys/src/*.rs
+}
+
+ci() {
+  local work=$here/target/look new
+  old "$@"
   new=$(program "$here" "$PKGS" "$@")
-  old=$work/before-$before-$(git hash-object "$here/src/window/look/scenes.rs")
-  if [[ ! -x $old ]]; then
-    git -C "$here" fetch --depth 1 origin "$before"
-    git -C "$here" worktree add --force --detach "$work/src" "$before"
-    ghostty=$(git -C "$here" rev-parse "$before:vendor/ghostty")
-    git -C "$here/vendor/ghostty" fetch --depth 1 https://github.com/ghostty-org/ghostty "$ghostty"
-    git -C "$here/vendor/ghostty" archive "$ghostty" | tar -x -C "$work/src/vendor/ghostty"
-    cp "$here/src/window/look/scenes.rs" "$work/src/src/window/look/scenes.rs"
-    built=$(CARGO_TARGET_DIR=$here/target program "$work/src" "-p herdr-app -p herdr-shell" "${@//apollo-shell/herdr-shell}")
-    cp "$built" "$old.tmp"
-    strip "$old.tmp"
-    mv "$old.tmp" "$old"
-    git -C "$here" worktree remove --force "$work/src"
-  fi
-  take "$old" "$work/old"
+  take "$(before)" "$work/old"
   take "$new" "$work/new"
   compare "$new" "$work/old" "$work/new"
 }
 
 case ${1:-} in
-  take | compare | ci) "$@" ;;
-  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  take | compare | old | ci) "$@" ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

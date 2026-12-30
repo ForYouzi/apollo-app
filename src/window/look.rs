@@ -335,6 +335,7 @@ fn a_terminal_runs_on_a_real_core() {
 }
 
 /// A script that says it is an agent of a kind, as real ones do, and repeats what is typed. How to run it.
+#[cfg(unix)]
 fn stand_in(kind: &str) -> [String; 2] {
     let script = mods::home().join(format!("{kind}.sh"));
     std::fs::write(&script, format!("printf '\\033]7501;state=idle:app={kind}\\033\\\\ready\\n'\ncat\n")).unwrap();
@@ -342,6 +343,7 @@ fn stand_in(kind: &str) -> [String; 2] {
 }
 
 /// Until it is so, on a real core and a clock of its own.
+#[cfg(unix)]
 fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
     let end = Instant::now() + Duration::from_secs(60);
     while !so(look) {
