@@ -3364,6 +3364,17 @@ impl AppWindow {
         if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.went(&self.model, pane, model::now_ms()); }
     }
 
+    /// The pane of a program that core doesn't know: there is nothing to end. Its place goes to the pane
+    /// before it, as when it closes.
+    fn pane_lost(&mut self, pane: &str) {
+        let machine = shared::on(pane).map(str::to_owned);
+        let id = |id: &str| crate::mirror::local(id, machine.as_deref()).to_owned();
+        let layout = self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(&id(pane)));
+        let rest = self.model.tab_of(pane).zip(layout).map(|(tab, layout)| apollo_layout::Intent::Arrange { tab: id(&tab.id), layout });
+        self.release_pane(pane);
+        if let Some(rest) = rest { self.shared_too(machine.as_deref(), rest); }
+    }
+
     /// The same for a terminal that the layout around the tabs holds itself.
     fn slot_closed(&mut self, slot: &str, address: String, itself: bool) {
         if itself { self.note_before_end(); }
@@ -3722,14 +3733,19 @@ impl AppWindow {
         self.checking_closed = true;
         let core = self.core.clone();
         let generation = self.core_generation;
+        let missing: Vec<_> = missing.into_iter().map(|(pane, addr)| (pane, self.sure_address(&addr), addr)).collect();
         cx.spawn_in(window, async move |this, cx| {
             let checked = cx.background_executor().spawn(async move {
-                missing.into_iter().map(|(pane, addr)| {
-                    let result = core.call("terminal.get", json!({"terminal":addr}));
-                    (pane, addr, result)
+                missing.into_iter().map(|(pane, sure, addr)| {
+                    let result = core.call("terminal.get", json!({"terminal":sure}));
+                    (pane, sure, addr, result)
                 }).collect::<Vec<_>>()
             }).await;
-            let _ = this.update_in(cx, |this, window, cx| this.checked_closed(generation, checked, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Another machine can be called so by now.
+                let checked = checked.into_iter().filter(|(_, sure, addr, _)| this.sure_address(addr) == *sure).map(|(pane, _, addr, result)| (pane, addr, result)).collect();
+                this.checked_closed(generation, checked, window, cx);
+            });
         }).detach();
     }
 
@@ -3749,13 +3765,10 @@ impl AppWindow {
             } else if self.model.address_of(&pane).as_deref() == Some(&addr) {
                 let itself = result.as_ref().is_ok_and(|v| v["reason"] == "exited");
                 let code = result.as_ref().ok().and_then(|v| v["exit_code"].as_i64());
-                let closed = match result {
-                    Ok(v) => matches!(v["reason"].as_str(), Some("exited" | "killed")),
-                    Err(e) => crate::apc::error_kind(&e) == Some("not_found"),
-                };
-                if closed {
+                let unknown = result.as_ref().is_err_and(|e| crate::apc::error_kind(e) == Some("not_found"));
+                if unknown || result.is_ok_and(|v| matches!(v["reason"].as_str(), Some("exited" | "killed"))) {
                     self.notify_launch_failure(&addr, window, cx);
-                    self.pane_closed(&pane, itself, code);
+                    if unknown { self.pane_lost(&pane); } else { self.pane_closed(&pane, itself, code); }
                     changed = true;
                 }
             }

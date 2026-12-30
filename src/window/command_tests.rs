@@ -604,3 +604,50 @@ fn popup_on_a_renamed_machine(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, window, cx| this.drain_documents(window, cx));
     assert_eq!(asked("terminal.kill", "terminal"), ["m1/t22"]);
 }
+
+#[test]
+fn a_late_answer_about_a_terminal_counts_only_for_the_machine_that_was_asked() {
+    in_own_process("late_answer_about_a_terminal");
+}
+
+#[gpui::test]
+fn late_answer_about_a_terminal(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("late_answer_about_a_terminal") { return; }
+    let (view, cx, _) = with_spaces(cx);
+    let (send, requests) = std::sync::mpsc::channel();
+    let core = crate::apc::with_test_rpc(move |request| {
+        let (method, terminal) = (request["method"].as_str().unwrap().to_owned(), request["params"]["terminal"].as_str().unwrap_or_default().to_owned());
+        let answer = if method == "terminal.get" { Err(json!({"message":"no such terminal","data":{"kind":"not_found"}})) } else { Ok(json!({})) };
+        let _ = send.send((method, terminal));
+        Some(answer)
+    });
+    view.update_in(cx, |this, window, cx| {
+        this.core = core;
+        this.documents_updated(Some(json!({"machines":[{"id":"m1","name":"box","state":"connected"}]})), Vec::new(), window, cx);
+        this.documents.get_mut("box").unwrap().available = true;
+        this.born.borrow_mut().clear();
+        // t2 is gone here, and t1 on box.
+        for gone in ["t2", "box/t1"] { this.live.remove(gone); }
+        this.tend_terminals(true, window, cx);
+        assert!(this.checking_closed);
+        // Another machine is called box when that is answered, and has the same ids.
+        this.documents_updated(Some(json!({"machines":[{"id":"m1","name":"den","state":"connected"},{"id":"m2","name":"box","state":"connected"}]})), Vec::new(), window, cx);
+        this.model.add_space("box/w1", "other", "/srv", crate::model::Tab::new("box/w1:t1", "", "box/w1:p1", "box/t1"));
+        this.model.space_mut("box/w1").unwrap().machine = Some("box".into());
+        for name in ["box", "den"] { this.documents.get_mut(name).unwrap().available = true; }
+        this.seed_layouts();
+        for there in ["box/t1", "den/t1"] { this.live.insert(there.into(), json!({"address":there,"state":"live","labels":{}})); }
+    });
+    cx.run_until_parked();
+    let asked: Vec<_> = requests.try_iter().collect();
+    let of = |method: &str| { let mut all: Vec<_> = asked.iter().filter(|(m, _)| m == method).map(|(_, t)| t.as_str()).collect(); all.sort(); all };
+    assert_eq!(of("terminal.get"), ["m1/t1", "t2"]);
+    assert_eq!(of("terminal.kill"), [""; 0], "core doesn't know it: there is nothing to end");
+    view.update_in(cx, |this, _, _| {
+        let mut all = this.model.all_addresses();
+        all.sort();
+        assert_eq!(all, ["box/t1", "den/t1", "t1", "t3", "t4"]);
+        for name in ["", "box"] { assert!(this.documents[name].shared.layout().closing.is_empty()); }
+    });
+}
