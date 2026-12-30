@@ -1223,11 +1223,9 @@ impl AppWindow {
 
     /// Changes settings.json from inside the app (the zoom keys). If the file
     /// is broken mid-edit, the change applies for now without touching it.
-    fn write_person(&mut self, change: impl FnOnce(&mut settings::Person), window: &mut Window, cx: &mut Context<Self>) {
-        let broken = settings::load_person().is_err();
-        change(&mut self.person);
-        if !broken {
-            let result = settings::write_person(&self.person);
+    fn write_person(&mut self, change: impl Fn(&mut settings::Person), window: &mut Window, cx: &mut Context<Self>) {
+        if settings::load_person().is_ok() {
+            let result = settings::change_person(&change);
             logs::written(&settings::path(), &result);
             if result.is_ok() {
                 self.watched.settings = None;
@@ -1235,6 +1233,7 @@ impl AppWindow {
                 return;
             }
         }
+        change(&mut self.person);
         self.apply_look(window, cx);
     }
 
@@ -9162,7 +9161,8 @@ export default class TestSettings extends Settings {
         assert!(settings_order(cx));
         assert!(!selection(cx));
         let path = crate::settings::path();
-        let text = r#"{"layouts":{"test":{"compact":true,"unused":"preserved"}}}"#;
+        // Saved a moment ago: the window hasn't read it yet.
+        let text = r#"{"font_size":15.0,"layouts":{"test":{"compact":true,"unused":"preserved"}}}"#;
         std::fs::write(&path, text).unwrap();
         cx.update(|window, cx| view.update(cx, |this, cx| {
             this.run("app.zoom_in", serde_json::json!({}), window, cx);
@@ -9176,6 +9176,8 @@ export default class TestSettings extends Settings {
         let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(saved["layouts"]["test"], serde_json::json!({"compact":true,"unused":"preserved"}));
         assert!((saved["zoom"].as_f64().unwrap() - 1.1).abs() < 1e-5);
+        assert_eq!(saved["font_size"], 15.0);
+        view.update(cx, |this, _| assert_eq!(this.person.font_size, Some(15.0)));
 
         let round_trip = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
