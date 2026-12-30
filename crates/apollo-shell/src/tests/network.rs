@@ -566,6 +566,8 @@ fn websocket_sends_ordinary_and_custom_protocol_headers(cx: &mut TestAppContext)
                 Err(error) => panic!("WebSocket accept failed: {error}"),
             })
             .expect("WebSocket connection");
+        // On macOS it has this from its listener.
+        stream.set_nonblocking(false).expect("blocking stream");
         let mut request = [0; 4096];
         let count = stream.read(&mut request).expect("handshake request");
         let request = String::from_utf8_lossy(&request[..count]).to_ascii_lowercase();
