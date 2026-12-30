@@ -19,7 +19,7 @@ Mods can add their own actions, which are not listed here.
 
 ## `space.new`
 
-Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`apc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown).
+Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`apc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown). env: variables its program starts with, {"NAME": "value"}.
 
 | Argument | Required |
 |---|---|
@@ -30,6 +30,7 @@ Make a space: its name (default: none, so it's called after where its first term
 | `task` | no |
 | `machine` | no |
 | `focus` | no |
+| `env` | no |
 
 ## `space.close`
 
@@ -69,7 +70,7 @@ Move a space to a position (1 = first).
 
 ## `tab.new`
 
-Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new).
+Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). env as in space.new.
 
 | Argument | Required |
 |---|---|
@@ -81,6 +82,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 | `mod` | no |
 | `props` | no |
 | `focus` | no |
+| `env` | no |
 
 ## `tab.close`
 
@@ -112,7 +114,7 @@ Move a tab (the active one if no id) to a position in its space (1 = first), or 
 
 ## `pane.split`
 
-Split a pane (default: the focused one) "right" or "down" with a new terminal, or with a mod (`mod`, its `props`) beside it.
+Split a pane (default: the focused one) "right" or "down" with a new terminal, or with a mod (`mod`, its `props`) beside it. ratio: the part that the split pane keeps, between 0 and 1 (default 0.5; 0.7 gives the new one 30%). focus false leaves the keyboard where it is. env as in space.new.
 
 | Argument | Required |
 |---|---|
@@ -121,6 +123,20 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 | `argv` | no |
 | `mod` | no |
 | `props` | no |
+| `ratio` | no |
+| `focus` | no |
+| `env` | no |
+
+## `pane.move`
+
+Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. place: "right" (default) or "down" of the pane it goes beside. It stays on its machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
+
+| Argument | Required |
+|---|---|
+| `to` | no |
+| `pane` | no |
+| `place` | no |
+| `focus` | no |
 
 ## `pane.close`
 
@@ -132,7 +148,7 @@ Close a pane and end its terminal. Without a pane, the view of a sub-agent that 
 
 ## `terminal.open`
 
-Start a terminal: as a new tab (place "tab", default), or "right"/"down" of the focused pane.
+Start a terminal: as a new tab (place "tab", default), or "right"/"down" of the focused pane. ratio and focus as in pane.split, env as in space.new.
 
 | Argument | Required |
 |---|---|
@@ -140,6 +156,9 @@ Start a terminal: as a new tab (place "tab", default), or "right"/"down" of the 
 | `folder` | no |
 | `place` | no |
 | `name` | no |
+| `ratio` | no |
+| `focus` | no |
+| `env` | no |
 
 ## `terminal.keep`
 
@@ -276,6 +295,24 @@ Focus the pane or focusable mod to the "left", "right", "up" or "down".
 |---|---|
 | `direction` | yes |
 
+## `pane.next`
+
+Focus the next pane of the tab, and after the last one the first.
+
+No arguments.
+
+## `pane.prev`
+
+Focus the previous pane of the tab.
+
+No arguments.
+
+## `pane.last`
+
+Go back to the pane that was focused before, also in another tab or space. Again: back to this one.
+
+No arguments.
+
 ## `pane.resize`
 
 Move the border of a pane (default: the focused one) "left", "right", "up" or "down" by px (default 40), like dragging the divider.
@@ -364,6 +401,22 @@ Scroll a terminal's view of its history (default: the focused one). Give exactly
 | `lines` | no |
 | `pages` | no |
 | `to` | no |
+| `terminal` | no |
+
+## `terminal.clear`
+
+Empty a terminal (default: the focused one): its screen and its history go, the line you are typing stays. A program that draws its own screen is left alone (cleared false).
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+
+## `terminal.history`
+
+Open everything a terminal (default: the focused one) has printed in an editor, on the machine of that terminal: $VISUAL, else $EDITOR, else the first one found of those that Changes opens files with. One that runs in a terminal opens in a new tab.
+
+| Argument | Required |
+|---|---|
 | `terminal` | no |
 
 ## `terminal.send_key`
@@ -496,6 +549,12 @@ Show an agent by position (1 = first), in the same navigation order as `agent.ne
 | Argument | Required |
 |---|---|
 | `index` | yes |
+
+## `agent.alert`
+
+Go to the agent of the newest alert that still waits for you, and take its message away.
+
+No arguments.
 
 ## `layout.switch`
 
@@ -641,6 +700,16 @@ No arguments.
 Open the Releases page to download the app manually, like app.update. No files are installed.
 
 No arguments.
+
+## `app.notify`
+
+Show a message, as Settings > Alerts says how: a title and a line of text (body). level is info (default), success, warning or error.
+
+| Argument | Required |
+|---|---|
+| `title` | yes |
+| `body` | no |
+| `level` | no |
 
 ## `app.test_notification`
 
