@@ -69,7 +69,7 @@ mod look {
                 (_, 0) => TRUST.into(),
                 (_, 1) => trusted,
                 (_, 2) => format!("{trusted}\nPermission denied, please try again.\n{password}"),
-                _ => format!("{trusted}\nPermission denied, please try again.\n{password}\njapan has no apc. Copy this apc (0.1.23) there? [Y/n]"),
+                _ => format!("{trusted}\nPermission denied, please try again.\n{password}\njapan has no apc. Copy this apc (0.1.0) there? [Y/n]"),
             }
         }
         fn answer(&mut self, program: &str, args: &[&str]) -> (i32, String) {
@@ -77,7 +77,7 @@ mod look {
             match (program, args) {
                 ("ssh", _) => (0, "OpenSSH_10.5p1".into()),
                 ("sh", _) => (0, if matches!(self.at, 1 | 2) { "lflags: icanon -echo echoe" } else { "lflags: icanon echo echoe" }.into()),
-                (_, ["--version"]) => (0, "apollo-core 0.1.23".into()),
+                (_, ["--version"]) => (0, "apollo-core 0.1.0".into()),
                 (_, ["machine", "ls", ..]) => (0, json!({"machines": if self.added { json!([{"name":"lisbon","target":"sam@lisbon","state":"connected"}]) } else { json!([]) }}).to_string()),
                 (_, ["machine", "add", ..]) if self.asks => fails("unreachable", "cannot reach sam@lisbon: Host key verification failed."),
                 (_, ["machine", "add", ..]) if self.missing => fails("apc_missing", "apc is not installed"),
@@ -251,7 +251,7 @@ mod look {
         panel.keys("s s h space s a m @ l i s b o n enter");
         panel.until("apollo-core isn't on lisbon yet");
         panel.picture("missing");
-        assert!(panel.tree().contains("This puts version 0.1.23 in your home folder on lisbon. No administrator rights needed."), "{}", panel.tree());
+        assert!(panel.tree().contains("This puts version 0.1.0 in your home folder on lisbon. No administrator rights needed."), "{}", panel.tree());
         assert!(fake.borrow().runs.is_empty(), "nothing is installed before the person agrees");
         panel.rest();
         panel.keys("enter");

@@ -355,6 +355,9 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                 "apc" if first == json!(["machine", "ls", "--json"]) => {
                     Some(json!({"code":0,"stdout":"{\"machines\":[{\"name\":\"remote\",\"state\":\"online\"}]}","stderr":""}))
                 }
+                "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["machine", "ls", "--json"])) => {
+                    Some(json!({"code":0,"stdout":"{\"machines\":[]}","stderr":""}))
+                }
                 "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["machine", "add", "--json", "--", "host"])) => {
                     Some(json!({"code":1,"stdout":"{\"error\":{\"kind\":\"apc_missing\",\"message\":\"apc is not installed on host\"}}","stderr":""}))
                 }

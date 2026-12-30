@@ -110,7 +110,7 @@ the highlighted line shows where it will land.
 
 - A **space** is a place to work, on one machine: this one, or another
   from `apc machine ls` (`spaces()[i].machine`). Apollo leaves out machines
-  added with `--temp` (an agent's short-lived sandbox): no spaces, not in
+  added with `--hidden` (an agent's short-lived sandbox): no spaces, not in
   `machines()`, and mods listing machines skip `temporary`. Names work as in Apollo:
   a space nobody named is called after where its first terminal is now
   (its repo, else its folder, `~` at home) and follows it; once named
@@ -855,8 +855,9 @@ The main ones:
   apollo-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown
   space's, else to the only one there is. Scripts get the result or the error, and no dialog:
   `machine.add` from a script only adds a machine that needs no sign-in and no install.
-  A disconnected machine is not in `apc machine ls` (apollo-core can only forget one), but Apollo keeps
-  how to reach it: it is in `machines()` with `off: true`, and its terminals keep running there.
+  A disconnected machine stays in `apc machine ls` with the state `disconnected`: apollo-core does not
+  dial it, also after a restart, until `machine.connect`. It is in `machines()` with `off: true`, and its
+  terminals keep running there. While one is updated, `apc machine ls --json` has `updating` and `percent`.
   Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
   `machineLabel(name)` gives. Commands, addresses and `--on` take the name apollo-core has,
   in small letters with - for a space (`dev-box`).
@@ -986,8 +987,8 @@ The main ones:
   `app.theme {name}`, `app.zoom_in`, `app.zoom_out`, `app.zoom_reset`,
   `app.restart` (save layout documents and relaunch Apollo; terminals keep running).
   Add a machine lists SSH hosts by default. With `APOLLO_HERD=1`, Machines
-  is called Your herd and Add a machine opens there. Sign in to start a herd, paste an
-  invite to join one, or create a one-time QR and join command for another
+  is called Your herd and Add a machine opens there. Sign in to start a herd (when
+  `cloud_url` is set in apollo-core's config), paste an invite (`apollo-invite/1:…`) to join one, or create a one-time QR and join command for another
   device. Closing an open invite cancels its code. The Over SSH tab lists all
   named ssh-config hosts in a scrollable list. Add sets the machine up in the dialog:
   if apollo-core is missing or too old there, the person is asked before it is put in their home

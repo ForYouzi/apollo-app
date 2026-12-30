@@ -77,7 +77,7 @@ impl LinkQuery {
     /// `on`: the terminal's machine and the core that reaches it; none for this computer's WSL.
     fn resolve(&self, on: Option<(Arc<Core>, String)>, current: impl Fn() -> bool) -> HashMap<links::Candidate, links::Resolution> {
         if let Some((core, machine)) = on {
-            return links::remote::resolve(&self.paths, self.cwd.as_deref(), &machine, |argv| core.output(&machine, argv));
+            return links::remote::resolve(&self.paths, self.cwd.as_deref(), &machine, |path| core.stat(&machine, path));
         }
         self.paths.iter().take_while(|_| current()).map(|path| {
             let link = path.resolve_guest(self.cwd.as_deref(), crate::wsl::file_link_paths);
@@ -1654,7 +1654,7 @@ impl TerminalView {
         let mut target = None;
         use vt::LinkScan;
         let remote = self.address.contains('/');
-        // Another machine is looked at with its Unix shell, so its paths are Unix paths.
+        // Which system another machine runs isn't known here: its paths are read as Unix paths.
         let style = if remote || crate::wsl::active().is_some() { links::PathStyle::Posix } else { links::PathStyle::native() };
         let hit = g.vt.link_at(col, row, |text, at, scan| {
             if scan == LinkScan::Exact {

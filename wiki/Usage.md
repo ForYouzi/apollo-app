@@ -164,7 +164,7 @@ When SSH wants you to sign in again later, click **Sign in** beside the machine.
 Right-click a machine in the sidebar to manage it. The command palette and **Settings → Machines** have the same actions:
 
 - **Rename.** A machine is called after its host. Give it a name of up to 32 letters, digits, spaces, `-`, `_` or `.`, such as `Dev Box`. Apollo shows it as you typed it; commands and addresses use it in small letters, with `-` for a space: `dev-box`. Its terminals keep running.
-- **Disconnect.** Apollo lets go of the machine. Its terminals and agents keep running there, and its box stays in the sidebar. Click **Connect** to get everything back. Until then `apc` on this computer does not know the machine either.
+- **Disconnect.** Apollo lets go of the machine. Its terminals and agents keep running there, and its box stays in the sidebar. Click **Connect** to get everything back. Until then `apc` on this computer does not connect to the machine either, also after a restart.
 - **Update apollo-core.** Copies this computer's apollo-core to the machine. Its terminals keep running.
 - **Remove.** Apollo forgets the machine. Its terminals keep running there.
 

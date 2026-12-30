@@ -18,6 +18,6 @@ run() {
     APOLLO_APP_HOME="$root/home" APOLLO_APP_NO_UPDATE=1 APOLLO_APP_NO_SOUND=1 APOLLO_TEST_TMPDIR="$root" \
     APOLLO_ON_CORE="${LOOK_OUT:-$root/out}" "$@"
 }
-trap 'run apc server stop >/dev/null 2>&1 || true; rm -rf "$root"' EXIT
+trap 'run apc server stop >/dev/null 2>&1 || true; echo "left: $root"' EXIT
 [[ $# -gt 0 ]] || set -- $("$bin" --list | sed -n 's/^\(.*on_a_real_core\): test$/\1/p')
 for test in "$@"; do run "$bin" --exact "$test" --nocapture --test-threads=1; done

@@ -6,6 +6,9 @@ use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext};
 use std::sync::Mutex;
 
+#[cfg(unix)]
+mod machines;
+
 /// Where a stand-in's terminals, layouts and machines are. The pictures change it as they go.
 #[derive(Default)]
 struct World {

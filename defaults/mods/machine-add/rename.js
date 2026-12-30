@@ -1,7 +1,7 @@
 // The name of a machine added here. Only this computer uses it: nothing changes on the machine.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { apc, machineLabel, machines, run, setShared, shared } from "apollo";
+import { apc, machineLabel, run, setShared, shared } from "apollo";
 import { iconButton, quietButton, ringed } from "./box.js";
 
 // apollo-core takes small letters and no spaces. Apollo keeps the name as it was typed, and shows that.
@@ -28,12 +28,8 @@ export class RenameMachine {
     if (!this.ready) return;
     const name = cleanName(this.text), typed = typedName(this.text);
     if (typed === this.was) return this.done(cx);
-    // apollo-core does not know the disconnected ones, and would give their names away.
-    if (name !== this.name && machines().some((m) => m.name === name)) return this.refuse(`Another machine is already called ${name}.`, cx);
-    // Only how it reads changes, or it is disconnected: apollo-core has nothing to say.
-    const off = machines().some((m) => m.name === this.name && m.off);
-    if (off && (!/^[a-z0-9][a-z0-9._-]{0,31}$/.test(name) || /^t\d/.test(name))) return this.refuse(RULES, cx);
-    if (off || name === this.name) {
+    // Only how it reads changes: apollo-core has nothing to say.
+    if (name === this.name) {
       run("machine.rename", { machine: this.name, name: typed });
       return this.done(cx);
     }

@@ -1,5 +1,5 @@
 // Setting up a machine, against a stand-in for apollo-core and its hidden terminal. The screens are
-// what OpenSSH 10.5 and apollo-core 0.1.23 really print.
+// what OpenSSH 10.5 and apollo-core 0.1.0 really print.
 import { afterEach, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
 
 type Answer = { code: number; stdout: string; stderr: string };
@@ -27,7 +27,7 @@ Are you sure you want to continue connecting (yes/no/[fingerprint])?`;
 const TRUSTED = `${TRUST} yes
 Warning: Permanently added '[127.0.0.1]:22022' (ED25519) to the list of known hosts.`;
 const PASSPHRASE = "Enter passphrase for key '/Users/sam/.ssh/id_ed25519':";
-const OFFER = "devbox has no apc. Copy this apc (0.1.23) there? [Y/n]";
+const OFFER = "devbox has no apc. Copy this apc (0.1.0) there? [Y/n]";
 
 // A hidden terminal: its screen, whether ssh turned echo off, and how it ended.
 let screen = "", echo = true, exit: number | null = null, add: (args: string[]) => Answer, machines: any[] = [], names = ["apollo-core", "apc"];
@@ -71,7 +71,7 @@ test("a machine without apollo-core is not touched before the person agrees, the
   await setup.install();
   expect(setup.step.at).toBe("installing");
   expect(calls.at(-1)![1]).toEqual(["run", "--json", "--bg", "--no-parent", "--label", "apollo.machine=devbox", "--", "apollo-core", "machine", "add", "--install", "--json", "--", "devbox"]);
-  [screen, exit] = ['devbox now has apc 0.1.23\n{"host":"hawk","name":"dev"}', 0];
+  [screen, exit] = ['devbox now has apollo-core 0.1.0\n{"host":"hawk","name":"dev"}', 0];
   await setup.tick();
   expect(setup.step).toEqual({ at: "ready", installed: true, name: "dev" });
   expect(calls.at(-1)![1]).toEqual(["rm", "--json", "--", "t9"]);
@@ -165,7 +165,7 @@ test("text a server prints to look like a question of this computer is never dra
 test("the questions ssh asks are known, and others are not guessed", () => {
   for (const [text, kind] of [["sam@lisbon's password:", "password"], ["(sam@lisbon) Password:", "password"], ["(sam@lisbon) Password for sam@lisbon:", "password"],
     ["(sam@lisbon) Verification code:", "code"], ["(sam@lisbon) One-time password (OATH) for `sam':", null], ["Enter PIN for ED25519-SK key /Users/sam/.ssh/id_sk:", "pin"],
-    ["Confirm user presence for key ED25519-SK SHA256:abc", "touch"], [OFFER, "offer"], ["devbox has an apc too old to talk to. Copy this apc (0.1.23) there? [Y/n]", "offer"],
+    ["Confirm user presence for key ED25519-SK SHA256:abc", "touch"], [OFFER, "offer"], ["devbox has an apc too old to talk to. Copy this apc (0.1.0) there? [Y/n]", "offer"],
     ["Passcode or option (1-3):", null], ["Last login: Mon Dec 28", null], ["", null]] as const) {
     expect(question(text)?.kind ?? null, text).toBe(kind);
   }
@@ -518,22 +518,64 @@ test("an address goes to apollo-core as one argument after --, whatever it is", 
   for (const target of ["ssh://user@[::1]:2222", "host';echo $HOME", "--help"]) {
     calls = [];
     await started(target).setup.start();
-    expect(calls[0][1]).toEqual(["machine", "add", "--json", "--", target]);
+    expect(calls.find(([, a]) => a[1] === "add")![1]).toEqual(["machine", "add", "--json", "--", target]);
     expect(Bun.spawnSync(["sh", "-c", `printf %s ${shellArg(target)}`]).stdout.toString()).toBe(target);
   }
 });
 
-test("a machine that was disconnected comes back under its name and session, also when it needs an install", async () => {
-  const again = { name: "devbox", session: "work" };
-  await started("sam@lisbon", { again }).setup.start();
-  expect(calls[0][1]).toEqual(["machine", "add", "--json", "--name", "devbox", "--session", "work", "--", "sam@lisbon"]);
+test("a machine that was disconnected is connected, under its name, also when it needs an install", async () => {
+  const again = { name: "devbox", target: "sam@lisbon" }, asked = (what: string) => calls.filter(([, a]) => a[0] === "machine" && a[1] === what).map(([, a]) => a);
   app.labels = { devbox: "DevBox" };
-  add = () => fails("apc_missing", "apc is not installed");
+  add = (args) => json({ name: "devbox", state: "connected" });
+  const back = started("sam@lisbon", { again });
+  await back.setup.start();
+  expect(back.setup.step).toEqual({ at: "ready", name: "devbox" });
+  expect(asked("connect")).toEqual([["machine", "connect", "--json", "--", "devbox"]]);
+  // Its address typed in Add a machine: the one there is comes back.
+  machines = [{ name: "devbox", target: "ssh://sam@lisbon:2222", state: "disconnected" }];
+  const typed = started("sam@lisbon:2222");
+  await typed.setup.check(); // Kept, but not there.
+  await typed.setup.start();
+  expect([typed.setup.step.at, asked("connect").length, asked("add").length]).toEqual(["ready", 2, 0]);
+  add = () => json({ name: "devbox", state: "unreachable", why: "apc is not installed on sam@lisbon" });
   const { setup } = started("sam@lisbon", { again });
   await setup.start();
-  expect([setup.step.at, setup.x]).toEqual(["missing", "DevBox"]);
+  expect([setup.step, setup.x]).toEqual([{ at: "missing", outdated: false }, "DevBox"]);
   await setup.install();
-  expect(calls.findLast(([, a]) => a[0] === "run")![1].slice(-10)).toEqual(["machine", "add", "--install", "--json", "--name", "devbox", "--session", "work", "--", "sam@lisbon"]);
+  expect(calls.findLast(([, a]) => a[0] === "run")![1].slice(-6)).toEqual(["apollo-core", "machine", "update", "--json", "--", "devbox"]);
+  [screen, exit] = ['{"machine":"devbox","version":"apollo-core 0.1.0"}', 0];
+  await setup.tick();
+  expect(setup.step).toEqual({ at: "ready", installed: true, name: "devbox" });
+  // Another dialog finds that install by its label.
+  live = [{ address: "t4", state: "live", labels: { "apollo.machine": "sam@lisbon" }, argv: ["apollo-core", "machine", "update", "--json", "--", "devbox"] }];
+  const other = started("sam@lisbon", { again });
+  await other.setup.start();
+  expect([other.setup.step.at, other.setup.terminal]).toEqual(["installing", "t4"]);
+});
+
+test("a disconnected machine that wants a password asks for it, then says what it still needs", async () => {
+  const again = { name: "devbox", target: "sam@lisbon" };
+  add = () => json({ name: "devbox", state: "needs_login" });
+  const { setup } = started("sam@lisbon", { again });
+  await setup.start();
+  expect(calls.findLast(([, a]) => a[0] === "run")![1].slice(-5)).toEqual(["machine", "login", "--json", "--", "devbox"]);
+  [screen, echo] = ["sam@lisbon's password:", false];
+  await look(setup);
+  expect(setup.step.question.kind).toBe("password");
+  [exit, machines] = [0, [{ name: "devbox", target: "sam@lisbon", state: "needs_update" }]];
+  await setup.tick();
+  await setup.tick();
+  expect(setup.step).toEqual({ at: "missing", outdated: true });
+  // The login lapsed before the update: asked for again.
+  await setup.install();
+  [screen, exit] = ['{"error":{"kind":"needs_login","message":"sam@lisbon wants a login typed by a person (a password or a code)"}}', 1];
+  await setup.tick();
+  expect([setup.step.at, calls.findLast(([, a]) => a[0] === "run")![1].at(-4)]).toEqual(["signing", "login"]);
+  exit = 0;
+  machines = [{ name: "devbox", target: "sam@lisbon", state: "connected" }];
+  await setup.tick();
+  await setup.tick();
+  expect(setup.step).toEqual({ at: "ready", name: "devbox" });
 });
 
 test("what people paste is read as an address", () => {
