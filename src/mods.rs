@@ -730,6 +730,8 @@ pub struct Snapshot {
     unavailable_layout_options: Value,
     pub spaces: Value,
     pub machines: Value,
+    /// What apollo-core says of the other machines; null until it has.
+    machine_records: Value,
     pub agents: Value,
     /// Every pane: { pane, terminal, tab, title, cwd, branch, status, app, focused, zoomed }.
     pub panes: Value,
@@ -745,7 +747,7 @@ pub struct Snapshot {
 impl Default for Snapshot {
     /// Lists start empty, never null, so mods can map over them right away.
     fn default() -> Self {
-        Snapshot { layout: Value::Null, layout_options: json!({}), unavailable_layout_options: json!({}), spaces: json!([]), machines: json!([]), agents: json!([]), panes: json!([]), program_backgrounds: HashMap::new(), terminals: json!([]), focused: Value::Null, floats: json!({}), window: Value::Null }
+        Snapshot { layout: Value::Null, layout_options: json!({}), unavailable_layout_options: json!({}), spaces: json!([]), machines: json!([]), machine_records: Value::Null, agents: json!([]), panes: json!([]), program_backgrounds: HashMap::new(), terminals: json!([]), focused: Value::Null, floats: json!({}), window: Value::Null }
     }
 }
 
@@ -801,8 +803,17 @@ pub fn publish_unavailable_layout_options(v: Value) -> bool {
 pub fn publish_machines(v: Value) -> bool {
     publish("machines", |s| (std::mem::replace(&mut s.machines, v.clone()), v))
 }
+pub fn publish_machine_records(v: Value) -> bool {
+    publish("machineRecords", |s| (std::mem::replace(&mut s.machine_records, v.clone()), v))
+}
+/// What apollo-core says of one machine, null when it has none of that name.
+pub fn machine_record(name: &str) -> Value {
+    SNAPSHOT.with_borrow(|s| s.machine_records.as_array().into_iter().flatten().find(|m| m["name"] == name).cloned()).unwrap_or_default()
+}
 #[cfg(test)]
 pub fn published_machines() -> Value { SNAPSHOT.with_borrow(|s| s.machines.clone()) }
+#[cfg(test)]
+pub fn published_terminals() -> Value { SNAPSHOT.with_borrow(|s| s.terminals.clone()) }
 pub fn publish_spaces(v: Value) -> bool {
     publish("spaces", |s| (std::mem::replace(&mut s.spaces, v.clone()), v))
 }
@@ -1564,6 +1575,7 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
         })
         .function("spaces", reader(reads.clone(), "spaces", |s| &s.spaces))
         .function("machines", reader(reads.clone(), "machines", |s| &s.machines))
+        .function("machineRecords", reader(reads.clone(), "machineRecords", |s| &s.machine_records))
         .function("agents", reader(reads.clone(), "agents", |s| &s.agents))
         .function("panes", reader(reads.clone(), "panes", |s| &s.panes))
         .function("setAgentOrder", |a| {

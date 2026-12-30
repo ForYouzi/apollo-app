@@ -121,6 +121,7 @@ jobs:
             echo "PKGS=-p apollo-app" >>"$GITHUB_ENV"
           fi
       - name: Build tests
+        id: build
         run: |
           cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
@@ -155,26 +156,28 @@ jobs:
           cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
-            "${only[@]}" "${threads[@]}"
+            --no-fail-fast "${only[@]}" "${threads[@]}"
+      # After a failed test too: one push shows everything that is wrong. The job fails all the same.
       - name: Restore apollo-core
-        if: runner.os != 'macOS'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
         id: core
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/core
           key: core-${{ matrix.platform }}-${{ hashFiles('scripts/ci-core') }}
       - name: Build apollo-core
-        if: runner.os != 'macOS' && steps.core.outputs.cache-hit != 'true'
+        id: build-core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' && steps.core.outputs.cache-hit != 'true' }}
         run: scripts/ci-core target/core
       - name: Save apollo-core
-        if: runner.os != 'macOS' && steps.core.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.build-core.outcome == 'success' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/core
           key: ${{ steps.core.outputs.cache-primary-key }}
       # A real apollo-core, crashed. By hand on a Mac.
       - name: Claude Code comes back after a crash
-        if: runner.os != 'macOS'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
         timeout-minutes: 10
         run: |
           APC_BIN="$PWD/target/core" scripts/test-resume cargo test --locked $PKGS \
@@ -182,7 +185,7 @@ jobs:
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --bins
       - name: Test Windows installer and uninstaller
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         shell: powershell
         run: |
           ./scripts/test-install-windows.ps1
@@ -191,13 +194,13 @@ jobs:
       # runs its tests. The runner has no GPU: its WARP device is the software
       # renderer people without one get.
       - name: Windows renderer tests (WARP)
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p gpui-pre-windows --lib
       # Windows runners lack an interactive desktop and the Intel macOS runner
       # has no Metal GPU. Linux uses headless Vulkan in the suite above; Apple
       # silicon macOS exercises the native window renderer here.
       - name: Screenshot pixels
-        if: matrix.platform == 'macos-aarch64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'macos-aarch64' }}
         timeout-minutes: 5
         env:
           APOLLO_SHOT_NATIVE_TEST: "1"
@@ -207,7 +210,7 @@ jobs:
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --test shot_pixels
       - name: Windows of Apollo on a real apollo-core
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         timeout-minutes: 15
         run: |
           program=$(cargo test --locked $PKGS \
@@ -218,14 +221,14 @@ jobs:
           APC_BIN="$PWD/target/core" scripts/on-core "$program"
       # v1.0.0 must look like v0.2.5 (ForYouzi/apollo-core#7, U1): both are drawn here and compared.
       - name: Restore the old version's pictures program
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         id: look
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/look/before-*
-          key: look-${{ matrix.platform }}-${{ hashFiles('scripts/look') }}
+          key: look-${{ matrix.platform }}-${{ hashFiles('scripts/look', 'src/window/look/scenes.rs') }}
       - name: The window looks as in v0.2.5
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
           scripts/look ci \
             --config 'profile.dev.package."*".opt-level=0' \
@@ -247,9 +250,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Test vendored gpui-base
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: bash scripts/test-base --no-opt -- --test-threads 4
       - name: Install Bun
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           if [ "$RUNNER_OS" = Windows ]; then # Its installer needs unzip, which is not there.
             curl -fsSLo "$RUNNER_TEMP/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip
@@ -262,6 +266,7 @@ jobs:
       # Rust: what nothing on this system uses, with every public item of our crates counted.
       # Mods: a file, export, import or method without a user.
       - name: Nothing unused
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           python=python3
           if [ "$RUNNER_OS" = Windows ]; then python=python; fi
@@ -273,18 +278,18 @@ jobs:
           bun test scripts/unused.test.ts
       # What the Changes page has git do to a person's files, with each system's own git and shell.
       - name: Test Changes on real repositories
-        if: matrix.platform != 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform != 'linux-x86_64' }}
         run: bun test scripts/changes-repo.test.ts --timeout 60000
       - name: Test Bun scripts
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
           bun install --frozen-lockfile
           bun run test:scripts
       - name: Only one name
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: scripts/check-name
       - name: Check documentation
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
           bun test scripts/docs.test.ts scripts/mac-notarize.test.ts
           bun scripts/docs.ts check

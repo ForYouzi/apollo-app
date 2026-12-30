@@ -636,6 +636,7 @@ impl TerminalView {
         cx.notify();
         match attached {
             Ok(attached) => {
+                attached.unclaimed.claim();
                 self.lost = false;
                 // From here, not from the dial, which can take seconds. After it, a
                 // full-screen program is one that has just started. A snapshot has the links.
@@ -1708,8 +1709,13 @@ impl TerminalView {
         let mut target = None;
         use vt::LinkScan;
         let remote = self.address.contains('/');
-        // Which system another machine runs isn't known here: its paths are read as Unix paths.
-        let style = if remote || crate::wsl::active().is_some() { links::PathStyle::Posix } else { links::PathStyle::native() };
+        // The terminal's folder says which system another machine runs.
+        let windows = |cwd: &std::path::Path| links::remote::on_a_drive(&cwd.to_string_lossy());
+        let style = match remote {
+            true if self.cwd.as_deref().is_some_and(windows) => links::PathStyle::Windows,
+            false if crate::wsl::active().is_none() => links::PathStyle::native(),
+            _ => links::PathStyle::Posix,
+        };
         let hit = g.vt.link_at(col, row, |text, at, scan| {
             if scan == LinkScan::Exact {
                 // The wrapper proved the entire URL, including its trailing punctuation.
@@ -4341,6 +4347,28 @@ mod tests {
     }
 
     #[gpui::test]
+    fn paths_in_a_terminal_on_a_windows_machine_are_read_as_its_own(cx: &mut gpui::TestAppContext) {
+        use super::{LinkTarget, TerminalView};
+        use crate::links;
+        use gpui::*;
+        let view = cx.new(|cx| TerminalView::attach(crate::apc::offline(), "winvm/t1".into(), (60, 5), cx));
+        view.update(cx, |view, _| {
+            view.grid.borrow_mut().vt.write(b"open D:\\my src\\main.rs:3 and C:/a.txt\r\n");
+            for (cwd, found) in [(r"C:\work", true), ("/srv", false)] {
+                view.cwd = Some(cwd.into());
+                for (col, path) in [(6.0, r"D:\my src\main.rs"), (31.0, "C:/a.txt")] {
+                    let pos = point(px(9.0 * col + 1.0), px(1.0));
+                    let (_, query) = view.link_query(pos);
+                    let there = links::remote::resolve(&query.paths, view.cwd.as_deref(), "winvm", |asked| Some(json!({"exists": asked == path, "kind": "file", "path": path})));
+                    let hit = view.link_at_with(pos, |path| there.get(&path).cloned()).map(|(target, _)| target);
+                    let expected = links::Target::Remote { machine: "winvm".into(), path: path.into(), folder: false };
+                    assert_eq!(matches!(&hit, Some(LinkTarget::External(link)) if link.native.as_ref() == Some(&expected)), found, "{cwd} {path}: {:?} {hit:?}", query.paths);
+                }
+            }
+        });
+    }
+
+    #[gpui::test]
     fn terminal_link_opens_a_proven_box_url_untrimmed(cx: &mut gpui::TestAppContext) {
         use super::{LinkTarget, TerminalView};
         use crate::links;
@@ -4433,7 +4461,7 @@ mod tests {
         let (_tx, stream) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::apc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: false };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
 
             terminal.ingest([super::Stream::SizeControl { cols: 88, rows: 24, leads: false }], cx);
@@ -4469,7 +4497,7 @@ mod tests {
         let (_output, stream) = async_channel::unbounded();
         let row = |terminal: &super::TerminalView| terminal.grid.borrow().vt.viewport_row(0).unwrap().iter().map(|c| c.text.clone()).collect::<String>();
         terminal.update(cx, |terminal, cx| {
-            let attached = crate::apc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: true };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: true };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             while frames.try_recv().is_ok() {}
             terminal.ingest([SizeControl { cols: 30, rows: 5, leads: true }, Data(b"old".to_vec())], cx);
@@ -4549,7 +4577,7 @@ mod tests {
             cx.executor().advance_clock(Duration::from_secs(9));
             let (_output, stream) = async_channel::unbounded();
             terminal.update(cx, |terminal, cx| {
-                let attached = crate::apc::Attached { channel: 7, stream, terminal: serde_json::Value::Null, size_control: true, snapshots: false };
+                let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: serde_json::Value::Null, size_control: true, snapshots: false };
                 assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             });
             while frames.try_recv().is_ok() {}
@@ -4586,7 +4614,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::apc::Attached { channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false, snapshots: false };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false, snapshots: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_none());
             assert!(terminal.grid.borrow().channel.is_none());
             assert_ne!(terminal.title, "outdated replay");

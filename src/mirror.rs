@@ -33,6 +33,8 @@ struct SharedTab {
     id: String,
     #[serde(default)]
     name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    automatic: bool,
     #[serde(default = "empty_root")]
     root: Node,
     /// Fields this build doesn't read, kept so a newer build's survive this one's write.
@@ -119,7 +121,7 @@ impl Document {
                         .map(|t| {
                             let mut root = t.root.clone();
                             map_node(&mut root, &map);
-                            SharedTab { id: map(&t.id), name: t.name.clone(), root, rest: t.rest.clone() }
+                            SharedTab { id: map(&t.id), name: t.name.clone(), automatic: t.automatic, root, rest: t.rest.clone() }
                         })
                         .collect(),
                     rest: s.rest.clone(),
@@ -146,7 +148,7 @@ impl Document {
                 .map(|t| {
                     let mut root = t.root.clone();
                     map_node(&mut root, &map);
-                    Tab { id: map(&t.id), name: t.name.clone(), root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
+                    Tab { id: map(&t.id), name: t.name.clone(), automatic: t.automatic, root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
                 })
                 .collect(),
             rest: s.rest.clone(),
@@ -435,6 +437,27 @@ mod tests {
         read.replace(&mut m, None);
         assert_eq!(serde_json::to_value(Document::capture(&m, None)).unwrap(), text);
         assert!(!serde_json::to_string(&Document::capture(&model(), None)).unwrap().contains("rest"), "nothing extra: no field");
+    }
+
+    #[test]
+    fn unknown_fields_of_a_pane_and_what_holds_it_survive_a_read_and_write() {
+        let mut text = serde_json::json!({"spaces":[{"id":"s","name":"work","folder":"/w","tabs":[{"id":"t","name":"","root":
+            {"id":"t","type":"row","grid":{"columns":2},"children":[
+                {"id":"p","type":"block","content":{"terminal":"t1"},"number":1,"badge":{"text":"new"},"locked":true},
+                {"id":"k","type":"stack","active":"q","folded":["q"],"children":[{"id":"q","type":"block","content":{"terminal":"t2"},"number":2}]}]}}]}]});
+        let read: Document = serde_json::from_value(text.clone()).unwrap();
+        for machine in [None, Some("mac")] {
+            let mut m = Model::default();
+            read.replace(&mut m, machine);
+            assert_eq!(serde_json::to_value(Document::capture(&m, machine)).unwrap(), text, "{machine:?}: nothing to write");
+            let id = |s: &str| qualify(s, machine);
+            m.tab_mut(&id("t")).unwrap().root.find_mut(&id("p")).unwrap().title = Some("login fix".into());
+            let written = serde_json::to_value(Document::capture(&m, machine)).unwrap();
+            let was = &mut text["spaces"][0]["tabs"][0]["root"]["children"][0];
+            was["title"] = "login fix".into();
+            assert_eq!(&written["spaces"][0]["tabs"][0]["root"]["children"][0], &*was);
+            was.as_object_mut().unwrap().remove("title");
+        }
     }
 
     #[test]

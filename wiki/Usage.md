@@ -14,7 +14,7 @@ After a reboot or core crash, kept panes return in their last folders. Programs 
 
 Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo does it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. A conversation that is open in two terminals comes back in the one where you opened it last; the other gets a shell. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
 
-On Windows, neither comes back while apollo-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
+On Windows, neither comes back while apollo-core runs as administrator, and Claude Code does not with `CLAUDE_CONFIG_DIR` set. In WSL, Claude Code does not come back.
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
@@ -26,21 +26,23 @@ On Windows, choose a WSL distribution in **Settings → Machines** and restart A
 
 ## Agents
 
-The agents sidebar brings agents from your spaces into one list. An agent that another agent started is a card like every other, in the space of the one that started it. A server or a test an agent started is no agent, so it is not in the list.
+The agents sidebar brings agents from your spaces into one list. An agent that another agent started is a card like every other, in the space of the one that started it. A server or a test an agent started is no agent, so it is not in the list. The button beside **Agents** sorts the list: those that need you first, or grouped by space.
 Agents that report status show as:
 
 | Status | Means |
 |---|---|
 | **Working** | still busy |
-| **Blocked** | waiting for you |
+| **Needs you** | waiting for you |
 | **Done** | finished while you were looking elsewhere |
 | **Idle** | not working, or a finished agent you have looked at |
+
+An agent that another agent started and that has no pane is never **Done**: it reports to that agent, not to you.
 
 The **+** button beside the tabs starts an agent. Choose which agents it lists in **Settings → Agents**. An agent you install later is listed until you turn it off. Turning one off does not stop it where it runs. For an agent that is not installed, **Install** runs its vendor's command in a new tab. The page shows that command first. Some agents have no **Install** button, because Apollo knows no command for them.
 
 Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
 
-Right-click an agent and choose **Rename agent** to name it. You can also pin it to the top, interrupt it, split its pane or close it. An agent you name keeps that name; choose **Use its own title** to go back.
+Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
 apollo-core keeps the name exactly as you typed it. It is still there after Apollo, apollo-core or the computer restarts, and every window shows it. The name belongs to that kind of agent: when it ends, or another kind of agent runs in the terminal, the usual name shows. Yours is back when that kind runs there again.
 
@@ -48,12 +50,12 @@ A pane is called by the first of these that there is:
 
 1. the name you gave its agent
 2. the name you gave the pane
-3. what its agent says it is doing
+3. what its agent says it is doing, or the agent's own name, such as `Claude Code`
 4. its space and a number, such as `storefront #1`
 
 The number is the smallest one free in the space when the pane is made. It stays with the pane until you close it. A tab shows the name you gave the tab, then the name you gave the agent in its focused pane.
 
-Click an agent to see it, or go through the list from top to bottom with the keys for the next and the previous agent. An agent without a pane opens in **peek**, over your tab, and you can type into it. Closing the peek leaves it running. When it ends, you are back at the agent that started it. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
+Click an agent to see it, or go through the list from top to bottom with the keys for the next and the previous agent: Alt+↓ and Alt+↑, on macOS Cmd+] and Cmd+[. An agent without a pane opens in **peek**, over your tab, and you can type into it. Closing the peek leaves it running, also with the keys, the menu or the palette's **Close pane**. Going to a tab or a space closes it, too. When it ends, you are back at the agent that started it. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
 
@@ -133,7 +135,7 @@ Committing is off while files have conflicts or a merge or rebase is not finishe
 
 Cmd+click (macOS) or Ctrl+click (Windows and Linux) a URL to open it, or a file path to show the file selected in its folder (Finder or Explorer) instead of opening it.
 Hold the key without clicking to see the link underlined, with its full address or path in a small box beside it. A very long one is cut at the end. Some programs, such as Claude Code, show a box of their own when you point at a link. Holding the key replaces it with Apollo's. A plain click goes to the program.
-In a terminal on another machine, the box starts with the machine, such as `devbox:/home/sam/proj`. Click a path there to open a new tab in its folder on that machine. This needs a Unix shell there.
+In a terminal on another machine, the box starts with the machine, such as `devbox:/home/sam/proj`. Click a path there to open a new tab in its folder on that machine.
 
 Links are found the way [SonicTerm](https://github.com/D0n9X1n/SonicTerm) finds them:
 
@@ -166,7 +168,7 @@ Pick a host from your SSH config or type how SSH reaches it, such as `sam@lisbon
 
 Apollo then connects and says what it needs:
 
-- **apollo-core is not there yet.** Click **Install and add**. Apollo puts it in your home folder on that machine. It needs no administrator rights, and nothing is installed before you click. You can close the window while it installs.
+- **apollo-core is not there yet.** Click **Install and add**. Apollo puts it in your home folder on that machine. It needs no administrator rights, and nothing is installed before you click. You can close the window while it installs. When the one there is too old, the button says **Update and add**.
 - **A new machine.** Compare the fingerprint with the one from the person or service that runs the machine, then click **Trust and connect**.
 - **A password, a key passphrase or a code.** Type it in the box. See [how Apollo handles it](Security-and-Privacy#passwords-for-other-machines).
 - **Another question.** Click **Answer in the terminal** and answer it there.
@@ -177,7 +179,7 @@ Right-click a machine in the sidebar to manage it. The command palette and **Set
 
 - **Rename.** A machine is called after its host. Give it a name of up to 32 letters, digits, spaces, `-`, `_` or `.`, such as `Dev Box`. Apollo shows it as you typed it; commands and addresses use it in small letters, with `-` for a space: `dev-box`. Its terminals keep running.
 - **Disconnect.** Apollo lets go of the machine. Its terminals and agents keep running there, and its box stays in the sidebar. Click **Connect** to get everything back. Until then `apc` on this computer does not connect to the machine either, also after a restart.
-- **Update apollo-core.** Copies this computer's apollo-core to the machine. Its terminals keep running.
+- **Update apollo-core.** Copies this computer's apollo-core to the machine. Its terminals keep running. When the one there is too old for what you do, a notice says so; click it to update.
 - **Remove.** Apollo forgets the machine. Its terminals keep running there.
 
 On Windows without WSL, Apollo cannot ask for a password or trust a new machine. The box says what to do instead.

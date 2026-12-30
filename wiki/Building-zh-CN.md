@@ -36,7 +36,7 @@ python scripts/bench.py --bin <app executable> --set spinners --seconds 20
 
 运行器要求 PATH 中有 `apc`，并使用运行该脚本的 Python 可执行文件。它会打印一个独立的产物文件夹，其中有运行设置、计数器和结果，然后停止它私有的应用、终端和 core。
 
-- 每组测试都使用 Python 测试程序；默认组的 TUI 工作负载取代了以前的 `btop` 测量。
+- 每组测试都使用 Python 测试程序；默认组中还有一个像智能体的整个屏幕那样绘制的程序。
 - `--only spinners` 只测量安静的原生旋转指示器场景。
 - `--set titles` 在主布局上运行八个智能体，它们的标题在前缀之后旋转（`π ⠹ task`）。
 
@@ -48,6 +48,6 @@ python scripts/bench.py --bin <app executable> --set spinners --seconds 20
 
 ## 发布
 
-见 [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases) 中的 "Releases"：先合并 Apollo 最新的 `upstream/master`，再更新 `Cargo.toml` 中的版本号并推送 `v<version>` 标签。
+见 [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases) 中的 "Releases"：更新版本号，确认 mod API，然后在 CI 已通过的 `main` 提交上推送 `v<version>` 标签。
 
 [首页](Home-zh-CN) · [English](Building)

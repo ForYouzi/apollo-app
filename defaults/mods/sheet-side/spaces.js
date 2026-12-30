@@ -6,7 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { age, awayOf, badge, bar, foldedBar, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
-import { spaces, machines, machineLabel, panes, run, openOverlay, exec, apc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "apollo";
+import { spaces, machines, machineLabel, machineRecords, panes, run, openOverlay, exec, apc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -106,9 +106,10 @@ const REPAIRS = "sidebar.reconnecting";
 const trying = repair => repair?.busy > Date.now() - 120000;
 
 // Without those the person disconnected: the window tells them, as `off` in machines().
+const staying = records => records.filter(m => !m.temporary && m.state !== "disconnected");
 export async function coreMachines() {
   const result = await apc(["machine", "ls", "--json"]);
-  return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary && m.state !== "disconnected") : null;
+  return result.code === 0 ? staying(JSON.parse(result.stdout).machines ?? []) : null;
 }
 
 export class SpaceList {
@@ -137,11 +138,10 @@ export class SpaceList {
     this.folded = this.savedFolds();
     if (checking()) return;
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => { if (window()?.visible && live()) this.refreshMachines(cx); });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, cx => {
       const paused = !live();
-      if (this.paused && !paused) { this.checked = {}; this.refreshMachines(cx); } // Shown again: nothing was looked up meanwhile.
+      if (this.paused && !paused) this.checked = {}; // Shown again: nothing was looked up meanwhile.
       this.paused = paused;
       if (!paused) this.repaired(machines().filter(m => m.name && m.connected));
       if (window()?.visible && !paused) this.checkNew(cx);
@@ -181,10 +181,6 @@ export class SpaceList {
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes(), ms);
     if (due.size) this.refreshGit(due, cx);
-    // A connection came or went: ask how each machine is now, not at the next look.
-    const connections = JSON.stringify(ms);
-    if (this.connections && this.connections !== connections) this.refreshMachines(cx);
-    this.connections = connections;
     if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now, ms)) cx.notify();
   }
 
@@ -238,6 +234,15 @@ export class SpaceList {
   sameRepo(key, keys) {
     const repo = this.git[key]?.repo;
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
+  }
+
+  // The machines as apollo-core told them since they were asked for.
+  followMachines() {
+    const records = machineRecords(), told = JSON.stringify(records);
+    if (!records || told === this.told) return;
+    this.told = told;
+    this.machines = staying(records);
+    this.machinesLoaded = true;
   }
 
   refreshMachines(cx) {
@@ -666,6 +671,7 @@ export class SpaceList {
   }
 
   rows(t, collapsed, sp, box) {
+    this.followMachines();
     const ms = machines();
     const colors = { ...(shared("space.colors") ?? {}) };
     let changed = false;

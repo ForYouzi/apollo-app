@@ -12,7 +12,7 @@ If AGENTS.local.md exists, read it too: the maintainer's local rules.
 There is one name. The command is `apollo-app` on every system, the settings
 home is `~/.config/apollo-app` (`APOLLO_APP_HOME` picks another), the
 variables are `APOLLO_*`, mods import from `"apollo"`, and labels are
-`apollo.*`. The core's command is `apc`. Labels are shared with Apollo TUI, so
+`apollo.*`. The core is `apollo-core`, `apc` for short. Labels are shared with Apollo TUI, so
 their meaning and spelling change in both or not at all.
 `scripts/check-name` fails when an old name shows up anywhere but in the places
 it lists.
@@ -102,6 +102,9 @@ Clone with submodules. Use Rust 1.95.0 and Zig 0.16.0 (the versions in
   and `bun test scripts/unused.test.ts` the same for the shipped mods. What
   only tests need is behind `#[cfg(test)]`, what one system needs behind its
   `cfg`: CI runs both on each system.
+- Tests named `..._on_a_real_core` do nothing by themselves. `scripts/on-core
+  <test program> [test]` runs each on an apollo-core in folders and a session of
+  its own; `APC_BIN` is the folder with `apollo-core` and `apc`.
 - `bun test scripts/docs.test.ts` and `bun scripts/docs.ts check` check the
   docs; `just docs-generate` refreshes `wiki/Commands*.md` from `src/commands.rs`.
 - When dependencies or bundled assets change, run `just notices`.

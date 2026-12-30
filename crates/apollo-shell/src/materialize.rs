@@ -2123,12 +2123,20 @@ where
 fn with_window_mouse(element: gpui::Div, behavior: &Behavior, runtime: &Rc<ShellRuntime>) -> gpui::Div {
     let moves = behavior.on_window_mouse_move;
     let ups = &behavior.on_window_mouse_up;
-    if moves.is_none() && ups.is_empty() {
+    let name = behavior.key.clone().filter(|_| behavior.on_click.is_some());
+    if moves.is_none() && ups.is_empty() && name.is_none() {
         return element;
     }
     let ups = ups.clone();
     let runtime = Rc::downgrade(runtime);
     element.on_paint(move |bounds, window, _| {
+        // Heard also when something on top takes the press (`watch_press`).
+        if let Some(name) = name {
+            let place = bounds.intersect(&window.content_mask().bounds);
+            window.observe_mouse_event(move |event: &gpui::MouseDownEvent, _, _| {
+                if place.contains(&event.position) { crate::pressed::note(&name, place); }
+            });
+        }
         if let Some(callback) = moves {
             let runtime = runtime.clone();
             window.observe_mouse_event(move |event: &gpui::MouseMoveEvent, window, cx| {

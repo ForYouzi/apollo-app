@@ -6,11 +6,19 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::Path;
 
+/// Whether a path starts at a Windows drive.
+pub fn on_a_drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
 /// The path to ask for: `~` stays, the core there knows its home. None: nothing to ask, as for a
 /// relative path without the terminal's folder, or a variable only the program knows.
 fn asked(text: &str, here: Option<&str>) -> Option<String> {
     let below = |name: &str| text.strip_prefix(name).filter(|rest| rest.is_empty() || rest.starts_with('/'));
     if let Some(rest) = below("$HOME") { return Some(format!("~{rest}")); }
+    // `file:///D:/a` is `D:/a` there. In a Unix folder both are names like any other.
+    let drive = Some(text.strip_prefix('/').unwrap_or(text)).filter(|path| on_a_drive(path) && !here.is_some_and(|here| here.starts_with('/')));
+    if let Some(path) = drive { return Some(path.to_owned()); }
     if below("~").is_some() || text.starts_with('/') { return Some(text.to_owned()); }
     let here = here.filter(|here| !here.is_empty())?;
     if let Some(rest) = below("$PWD") { return Some(format!("{here}{rest}")); }
@@ -197,6 +205,18 @@ mod tests {
         let found = resolve(&all, Some(Path::new(r"C:\My Work")), "winvm", stat);
         let there = |path: &str, folder| Some(Target::Remote { machine: "winvm".into(), path: path.into(), folder });
         assert_eq!(all.each_ref().map(|c| found[c].native.clone()), [there(r"C:\My Work\src\main.rs", false), there(r"C:\notes", true), None]);
+        // On another drive than the terminal's folder.
+        let main = r"D:\src\main.rs";
+        let stat = |path: &str| Some(json!({ "exists": path.replace('/', "\\") == main, "kind": "file", "path": main }));
+        let all = [Candidate::Path(main.into()), Candidate::Path(format!("{main}:3")), Candidate::Path("D:/src/main.rs".into()), Candidate::Link("file:///D:/src/main.rs".into(), false), Candidate::Link("file://winvm/D:/src/main.rs:3".into(), false)];
+        for here in [Some(Path::new(r"C:\My Work")), None] {
+            let found = resolve(&all, here, "winvm", stat);
+            assert!(all.iter().all(|c| found[c].native == there(main, false)), "{found:?}");
+        }
+        // Such a name on a Unix machine is a file in the terminal's folder.
+        let name = Candidate::Path(r"D:\a".into());
+        let found = resolve(std::slice::from_ref(&name), Some(Path::new("/srv")), "devbox", |path| Some(json!({ "exists": path == r"/srv/D:\a", "kind": "file", "path": path })));
+        assert_eq!(found[&name].native, Some(Target::Remote { machine: "devbox".into(), path: r"/srv/D:\a".into(), folder: false }));
         for (path, folder) in [(r"C:\My Work\a.rs", r"C:\My Work"), (r"C:\a.rs", r"C:\"), ("/srv/a b/c", "/srv/a b"), ("/c", "/")] { assert_eq!(folder_of(path), folder); }
     }
 
