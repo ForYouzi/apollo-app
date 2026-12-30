@@ -17,8 +17,12 @@ fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
 impl Look {
     fn started(&mut self, name: &str, machine: &str, script: &str) -> String {
         self.run("space.new", json!({ "name": name, "machine": machine, "argv": ["/bin/sh", "-c", script] }));
-        self.wait();
-        self.edit(|this, _, _| this.model.spaces.iter().find(|s| s.name == name).and_then(|s| model::addresses(&s.tabs[0].root).pop()).expect("its terminal"))
+        let mut address = None;
+        until(self, "its terminal", |look| {
+            address = look.edit(|this, _, _| this.model.spaces.iter().find(|s| s.name == name).and_then(|s| model::addresses(&s.tabs[0].root).pop()));
+            address.is_some()
+        });
+        address.unwrap()
     }
 
     fn shown(&mut self, address: &str) -> String {
