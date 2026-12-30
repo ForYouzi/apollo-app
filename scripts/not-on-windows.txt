@@ -1,0 +1,2 @@
+# Tests on a real core that can't be on Windows, and why. scripts/on-core reads it.
+window::look::restore::everything_is_there_after_the_computer_was_shut_down_on_a_real_core: it hangs up the shells, and Windows has no such signal

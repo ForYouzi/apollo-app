@@ -256,7 +256,7 @@ pub struct FocusLook {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum HeaderContent {
-    /// `"tabs"`: Herdr's plain built-in tab strip (fallback).
+    /// `"tabs"`: Apollo's plain built-in tab strip (fallback).
     Builtin(String),
     Mod {
         #[serde(rename = "mod")]
@@ -545,6 +545,9 @@ pub struct Node {
     /// A name for people: tab captions use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// A pane's number in its space, for its name while nobody gave it one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -604,6 +607,9 @@ pub struct Node {
     /// colors with alpha show the desktop through frosted glass.
     #[serde(default, skip_serializing_if = "is_false")]
     pub window_blur: bool,
+    /// Fields this build doesn't read, kept so a newer build's survive this one's write.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, Value>,
 }
 
 impl Serialize for Node {
@@ -614,7 +620,14 @@ impl Serialize for Node {
 
 impl<'de> Deserialize<'de> for Node {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let node = Node::deserialize(deserializer)?;
+        let mut node = Node::deserialize(deserializer)?;
+        // What `kind` read is among them too: serde leaves it there.
+        let read: &[&str] = match node.kind {
+            Kind::Block { .. } => &["type", "content"],
+            Kind::Row { .. } | Kind::Column { .. } => &["type", "children"],
+            Kind::Stack { .. } => &["type", "children", "active", "header"],
+        };
+        for key in read { node.rest.remove(*key); }
         if node.corners.is_some() && matches!(node.kind, Kind::Block { .. }) {
             return Err(serde::de::Error::custom("corners require a row, column or stack"));
         }
@@ -655,6 +668,7 @@ impl Node {
             max: None,
             hidden: false,
             title: None,
+            number: None,
             background: None,
             border: None,
             radius: None,
@@ -677,6 +691,7 @@ impl Node {
             toast: None,
             window_drag: false,
             window_blur: false,
+            rest: Default::default(),
         }
     }
 

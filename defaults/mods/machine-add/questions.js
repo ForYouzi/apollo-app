@@ -2,6 +2,17 @@
 
 export const shellArg = (text) => /^[a-z0-9_@%+=:,./-]+$/i.test(text) ? text : "'" + text.replace(/'/g, "'\\''") + "'";
 
+// For sh on another machine: $p is the apollo-core there, looked for in the places and the order
+// apollo-core itself does when it connects. Empty when there is none: other programs are called apc too.
+export const FIND_CORE = `d="$HOME/.local/bin"
+for p in "$(command -v apollo-core)" "$d/apollo-core" "$(command -v apc)" "$d/apc" ""; do
+  case "$p" in /*) ;; *) continue ;; esac
+  v=$([ -x "$p" ] && "$p" --version 2>/dev/null </dev/null) || continue
+  case "$v" in *"
+"*) continue ;; esac
+  printf '%s\\n' "$v" | grep -Eqx 'apollo-core [0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?' && break
+done`;
+
 // Text from another machine, safe to show: no control or direction-changing
 // characters, no blank lines, a bounded size.
 export function shown(text, lines = 6) {
@@ -14,7 +25,7 @@ export const hostOf = (target) => target.replace(/^ssh:\/\//, "").replace(/^.*@/
 export const shortened = (name) => name.length <= 30 ? name : `${name.slice(0, 15)}…${name.slice(-12)}`;
 
 const portOf = (target) => target.match(/^[^:[\]]+:(\d+)$/)?.[1];
-// herdr-core keeps an address with a port as ssh://; both mean the same machine.
+// apollo-core keeps an address with a port as ssh://; both mean the same machine.
 export const sameTarget = (a, b) => a.replace(/^ssh:\/\//, "") === b.replace(/^ssh:\/\//, "");
 // The command a person types for an address: ssh knows ssh://host:port, but not host:port.
 export function sshCommand(target) {
@@ -40,7 +51,7 @@ export function address(text) {
   return port ? `${host}:${port}` : host;
 }
 
-// Lines ssh and herdr-core print themselves around a question.
+// Lines ssh and apollo-core print themselves around a question.
 const OURS = [
   /^The authenticity of host .+ can't be established\.$/, /^\S+ key fingerprint is:? .+$/, /^This key is not known by any other names\.?$/,
   /^This host key is known by the following other names\/addresses:$/, /^\S+known_hosts\d?:\d+: .+$/, /^(No m|M)atching host key fingerprint found in DNS\.$/,
@@ -48,14 +59,14 @@ const OURS = [
   /^Enter passphrase for /, /^Enter PIN for /, /^Confirm user presence for key /, /^\*\* (WARNING: connection is not using a post-quantum|This session may be vulnerable|The server may need to be upgraded)/,
 ];
 
-// The question a screen ends with, or null. Only forms OpenSSH and herdr-core are known to use:
+// The question a screen ends with, or null. Only forms OpenSSH and apollo-core are known to use:
 // anything else is the person's to read. `text` is their own wording; `from` is the first line
 // since the last answer.
 export function question(screen, { from = 0, marked = true } = {}) {
   const lines = screen.split("\n").slice(from).map((l) => l.trim()).filter(Boolean);
   const text = shown(lines.at(-1), 1);
-  const offer = text.match(/^.+ has (no hc|an hc too old to talk to)\. Copy this hc \(.+\) there\? \[Y\/n\]$/);
-  if (offer) return { kind: "offer", text, outdated: offer[1] !== "no hc" };
+  const offer = text.match(/^.+ has (no apc|an apc too old to talk to)\. Copy this apc \(.+\) there\? \[Y\/n\]$/);
+  if (offer) return { kind: "offer", text, outdated: offer[1] !== "no apc" };
   // These are about this computer, so a server must not be able to pose them: nothing it wrote may
   // be around, and ssh must mark a server's own questions with (user@host), as OpenSSH 9 does.
   const ours = lines.every((l) => OURS.some((known) => known.test(l)) && !/\([^\s()]+@[^\s()]+\)/.test(l));

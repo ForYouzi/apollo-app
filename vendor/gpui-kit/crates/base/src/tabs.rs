@@ -192,7 +192,7 @@ impl RenderOnce for Tab {
             })
             .when_some(self.size_of_set, |this, size| this.aria_size_of_set(size))
             .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                // HERDR: clicking a tab must not steal keyboard focus from a sibling input
+                // APOLLO: clicking a tab must not steal keyboard focus from a sibling input
                 // (reverts upstream #4002 pointer-down focus while keeping keyboard roving).
                 cx.stop_propagation();
             })
@@ -256,7 +256,7 @@ impl Tabs {
         self
     }
 
-    /// HERDR: Whether this tab list participates in the window's Tab key order
+    /// APOLLO: Whether this tab list participates in the window's Tab key order
     /// as a roving tab stop. Defaults to `true` (upstream ARIA tabs pattern).
     pub fn tab_stop(mut self, tab_stop: bool) -> Self {
         self.tab_stop = tab_stop;

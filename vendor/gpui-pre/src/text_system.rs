@@ -232,7 +232,7 @@ pub struct TextSystem {
     platform_text_system: Arc<dyn PlatformTextSystem>,
     font_ids_by_font: RwLock<FxHashMap<Font, CachedFont>>,
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
-    // HERDR: cached OpenType tables for terminal cell metrics.
+    // APOLLO: cached OpenType tables for terminal cell metrics.
     font_tables: RwLock<FxHashMap<(FontId, [u8; 4]), Option<Arc<[u8]>>>>,
     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
@@ -500,12 +500,12 @@ impl TextSystem {
         padding_top + ascent
     }
 
-    /// HERDR: Unscaled metrics for terminal cell geometry.
+    /// APOLLO: Unscaled metrics for terminal cell geometry.
     pub fn font_metrics(&self, font_id: FontId) -> FontMetrics {
         self.read_metrics(font_id, |metrics| *metrics)
     }
 
-    /// HERDR: OpenType data for terminal metrics, without changing UI metrics.
+    /// APOLLO: OpenType data for terminal metrics, without changing UI metrics.
     pub fn font_table(&self, font_id: FontId, tag: [u8; 4]) -> Option<Arc<[u8]>> {
         if let Some(table) = self.font_tables.read().get(&(font_id, tag)) {
             return table.clone();
@@ -551,7 +551,7 @@ impl TextSystem {
 
     /// Get the rasterized size and location of a specific, rendered glyph.
     pub(crate) fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        // HERDR: Foreground variants live in the window's scene, not this persistent cache.
+        // APOLLO: Foreground variants live in the window's scene, not this persistent cache.
         if self.glyph_uses_foreground(params) {
             return self.platform_text_system.glyph_raster_bounds(params);
         }
@@ -1145,7 +1145,7 @@ pub struct RenderGlyphParams {
     pub is_emoji: bool,
     pub subpixel_rendering: bool,
     pub dilation: u8,
-    // HERDR: run foreground color for COLRv1 / foreground-tinted color glyphs.
+    // APOLLO: run foreground color for COLRv1 / foreground-tinted color glyphs.
     pub foreground: [u8; 4],
 }
 

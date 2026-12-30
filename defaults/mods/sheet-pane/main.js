@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { machineLabel, machines, panes, props, run, spaces, theme, home } from "herdr";
+import { agents, machineLabel, machines, panes, props, run, spaces, theme, home } from "apollo";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -62,7 +62,10 @@ export default class Pane extends View {
     const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
     // What the agent is at work on, without its status glyph; a folder or its own name says nothing new.
     const doing = p.program?.agent && title && !/[/\\@]/.test(title) ? title.replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim() : "";
-    const name = p.name || (doing.toLowerCase() !== p.program?.key && doing) || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+    // Its agent's name, what someone called the pane, what the agent says; else the space and its number there.
+    const name = p.agent_name || p.name || (!p.program?.agent && !p.status && p.default_name) || (doing.toLowerCase() !== p.program?.key && doing) || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+    // It shows an agent that another one started and that has no pane of its own.
+    const child = Boolean(p.agent_terminal) && p.agent_terminal !== p.terminal && agents().some(a => a.address === p.agent_terminal && Boolean(a.starter));
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     // On another machine: which one, and the space. Red while it is away.
     const machine = p.terminal?.includes("/") ? p.terminal.split("/")[0] : null;
@@ -79,12 +82,14 @@ export default class Pane extends View {
       .when(!background, el => el.bg(t.background))
       .text_size("normal")
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
-      .on_click(() => run("pane.focus", { pane }))
-      .on_mouse_down("left", e => { if (e.click_count === 2) run("pane.rename", { pane }); })
+      // With the agent that is shown: the first click of a double-click keeps a child of its agent there.
+      .on_click(() => run("pane.focus", { pane, ...(p.agent_terminal && { terminal: p.agent_terminal }) }))
+      .on_mouse_down("left", e => { if (e.click_count === 2) p.agent_terminal ? run("agent.rename", { terminal: p.agent_terminal }) : run("pane.rename", { pane }); })
       .when(Boolean(machine), el => el.child(h_flex().id(`ph-machine-${pane}`).flex_none().max_w(180).min_w(0).gap(6).items_center()
         .text_color(away ? t.blocked : t.muted).tooltip(away ? `${machineLabel(machine)} is away` : `Runs on ${machineLabel(machine)}`)
         .child(svg("mods/workspace-chrome/server.svg").size(12).flex_none()).child(div().min_w(0).truncate().child(machineLabel(machine)))).child(step())
         .when(Boolean(place), el => el.child(div().flex_none().max_w(140).truncate().text_color(t.muted).child(place)).child(step())))
+      .when(child, el => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).flex_none().text_color(t.dim)))
       .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(p.focused || background ? 1 : 0.6).child(pic)))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().h(20).px(7).gap(5).items_center().rounded(6)

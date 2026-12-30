@@ -2,11 +2,11 @@
 # Linux regression using the app and a real core in an isolated sandbox.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export HERDR_APP_SANDBOX="${HERDR_APP_SANDBOX:-lifetime-$$}"
-root="/var/tmp/herdr-app-$HERDR_APP_SANDBOX"
-export HERDR_APP_HOME="$root/home" XDG_CONFIG_HOME="$root/config"
-unset HC_SOCKET HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE
-app=${HERDR_APP_BIN:-./target/debug/herdr-app}
+export APOLLO_APP_SANDBOX="${APOLLO_APP_SANDBOX:-lifetime-$$}"
+root="/var/tmp/apollo-app-$APOLLO_APP_SANDBOX"
+export APOLLO_APP_HOME="$root/home" XDG_CONFIG_HOME="$root/config"
+unset APC_SOCKET APC_TERMINAL_ID APC_TERMINAL_SOCKET APC_SCOPE
+app=${APOLLO_APP_BIN:-./target/debug/apollo-app}
 sandbox() { scripts/sandbox "$@"; }
 trap 'sandbox down' EXIT
 sandbox up
@@ -19,7 +19,7 @@ wait_for() {
     sleep 0.1
   done
   echo "timed out waiting for $description" >&2
-  sandbox hc ls --all >&2
+  sandbox apc ls --all >&2
   "$app" ls >&2
   return 1
 }
@@ -27,7 +27,7 @@ wait_for() {
 child() {
   local parent=$1 name=$2
   shift 2
-  sandbox hc run --json --bg --no-notify --parent "$parent" --name "$name" "$@" sleep infinity | jq -er .address
+  sandbox apc run --json --bg --no-notify --parent "$parent" --name "$name" "$@" sleep infinity | jq -er .address
 }
 
 placed_children() {
@@ -38,19 +38,23 @@ placed_children() {
   ' >/dev/null
 }
 
-app_saw_dependent() {
-  "$app" ls | jq -e --arg parent "$parent" --arg dependent "$dependent" '
-    any(.spaces[].tabs[].terminals[]; .terminal == $parent and (.sub_agents | index($dependent) != null))
+app_saw_helper() {
+  "$app" ls | jq -e --arg parent "$parent" --arg helper "$1" '
+    any(.spaces[].tabs[].terminals[]; .terminal == $parent and (.sub_agents | index($helper) != null))
   ' >/dev/null
 }
 
+ends_with_parent() {
+  sandbox apc get "$1" | jq -e --argjson dies "$2" '.die_with_parent == $dies' >/dev/null
+}
+
 finished() {
-  sandbox hc get "$1" | jq -e '.state == "finished"' >/dev/null
+  sandbox apc get "$1" | jq -e '.state == "finished"' >/dev/null
 }
 
 assert_live() {
   local record
-  record=$(sandbox hc get "$1")
+  record=$(sandbox apc get "$1")
   jq -e '.state == "live"' <<<"$record" >/dev/null || {
     echo "expected $1 to stay live: $record" >&2
     return 1
@@ -63,21 +67,31 @@ for scenario in close kill; do
   parent=$(jq -er .terminal <<<"$source")
   tab=$(jq -er .tab <<<"$source")
 
-  pane=$(child "$parent" "$scenario-pane" --outlive-parent --label "herdr.space=$scenario-pane")
-  labeled=$(child "$parent" "$scenario-label" --outlive-parent --label "herdr.space=$scenario-label")
+  pane=$(child "$parent" "$scenario-pane" --outlive-parent --label "apollo.space=$scenario-pane")
+  labeled=$(child "$parent" "$scenario-label" --outlive-parent --label "apollo.space=$scenario-label")
   hidden=$(child "$parent" "$scenario-hidden" --outlive-parent)
   nested=$(child "$hidden" "$scenario-nested" --outlive-parent)
   kept_nested=$(child "$pane" "$scenario-kept-nested" --outlive-parent)
   wait_for 'both placed children' placed_children
 
   # Reproduce a child whose pane stays in the layout after its label is removed.
-  sandbox hc label "$pane" herdr.space= >/dev/null
-  sandbox hc get "$pane" | jq -e --arg parent "$parent" '
-    .parent == $parent and .die_with_parent == false and .labels["herdr.space"] == null
+  sandbox apc label "$pane" apollo.space= >/dev/null
+  sandbox apc get "$pane" | jq -e --arg parent "$parent" '
+    .parent == $parent and .die_with_parent == false and .labels["apollo.space"] == null
   ' >/dev/null
   # Seeing this later event confirms the app received the label removal too.
   dependent=$(child "$parent" "$scenario-dependent")
-  wait_for 'app to see the dependent child' app_saw_dependent
+  wait_for 'app to see the dependent child' app_saw_helper "$dependent"
+  # A person gives a helper a pane, and sends one back.
+  kept=$(child "$parent" "$scenario-kept")
+  returned=$(child "$parent" "$scenario-returned")
+  for helper in "$kept" "$returned"; do
+    wait_for 'app to see the helper' app_saw_helper "$helper"
+    sandbox do terminal.keep --terminal "$helper"
+    wait_for 'the helper to be untied' ends_with_parent "$helper" false
+  done
+  sandbox do terminal.park --terminal "$returned"
+  wait_for 'the helper to be tied again' ends_with_parent "$returned" true
   placed_children
 
   if [[ $scenario == close ]]; then
@@ -89,10 +103,11 @@ for scenario in close kill; do
   fi
   wait_for 'the parent to finish' finished "$parent"
   wait_for 'the dependent child to finish' finished "$dependent"
+  wait_for 'the returned helper to finish' finished "$returned"
   # The app dispatches kills in the background. Check survivors after the core
   # and window have had time to apply any remaining kills and remove panes.
   sleep 1
-  for survivor in "$pane" "$labeled" "$kept_nested"; do
+  for survivor in "$pane" "$labeled" "$kept_nested" "$kept"; do
     assert_live "$survivor"
   done
   if [[ $scenario == close ]]; then

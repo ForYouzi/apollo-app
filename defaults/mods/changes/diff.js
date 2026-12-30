@@ -1,4 +1,4 @@
-// Reads git's diff text and turns it into rows. Pure: no herdr or gpui-kit imports.
+// Reads git's diff text and turns it into rows. Pure: no apollo or gpui-kit imports.
 
 const TAB = 4;
 const UNSEEN = /[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g;
@@ -113,7 +113,6 @@ export function parseFile(chunk) {
 
 // A line inside a hunk starts with " ", "+", "-" or "\", so this never cuts one.
 export const splitDiff = (text) => text.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
-export const parseDiff = (text) => splitDiff(text).map(parseFile);
 
 // An untracked file: everything is added.
 export function newFile(path, text, id) {

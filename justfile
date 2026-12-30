@@ -14,7 +14,7 @@ notices:
 pre-release: test docs-check
     #!/usr/bin/env bash
     set -euo pipefail
-    if ! cmp -s api/gpui-kit.d.ts api/released/gpui-kit.d.ts || ! cmp -s api/herdr.d.ts api/released/herdr.d.ts; then
+    if ! cmp -s api/gpui-kit.d.ts api/released/gpui-kit.d.ts || ! cmp -s api/apollo.d.ts api/released/apollo.d.ts; then
       echo "error: api/released/ is behind api/: run \`just api-bless\` before tagging so shipped API additions become part of the compatibility floor." >&2
       exit 1
     fi
@@ -26,16 +26,16 @@ pre-release: test docs-check
     echo; echo "Since $last:"; git log --oneline "$last"..HEAD
     echo
     if git diff --quiet "$last"..HEAD -- src/SKILL.md; then
-      echo "review: the agent manual (herdr-app --skill, src/SKILL.md) is unchanged since $last. Does it still match the changes above?"
+      echo "review: the agent manual (apollo-app --skill, src/SKILL.md) is unchanged since $last. Does it still match the changes above?"
     else
-      echo "review: the agent manual (herdr-app --skill) changed since $last. Read it once more."
+      echo "review: the agent manual (apollo-app --skill) changed since $last. Read it once more."
     fi
     echo "review: the mod guide (defaults/AGENTS.md), README.md and wiki/ describe the changes above."
 
 build:
     cargo build --locked
 
-# Vendored gpui-base unit tests (Linux only; CI runs this on Linux alongside herdr-shell).
+# Vendored gpui-base unit tests (Linux only; CI runs this on Linux alongside apollo-shell).
 [linux]
 test-base *args:
     bash scripts/test-base {{args}}
@@ -44,7 +44,7 @@ test-base *args:
 test:
     bun install --frozen-lockfile
     bun run test:scripts
-    cargo test --locked -p herdr-app -p herdr-shell
+    cargo test --locked -p apollo-app -p apollo-shell
     bash scripts/test-base
 
 [macos]
@@ -52,16 +52,16 @@ test:
 test:
     bun install --frozen-lockfile
     bun run test:scripts
-    cargo test --locked -p herdr-app -p herdr-shell
+    cargo test --locked -p apollo-app -p apollo-shell
 
 docs-generate: build
     bun scripts/docs.ts generate
 
 api-update:
-    cargo test --locked -p herdr-app --test api_lock update_api_baseline -- --ignored --nocapture
+    cargo test --locked -p apollo-app --test api_lock update_api_baseline -- --ignored --nocapture
 
 api-bless:
-    cargo test --locked -p herdr-app --test api_lock bless_api_baseline -- --ignored --nocapture
+    cargo test --locked -p apollo-app --test api_lock bless_api_baseline -- --ignored --nocapture
 
 docs-check: build
     bun test scripts/docs.test.ts

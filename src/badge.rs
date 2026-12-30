@@ -30,10 +30,7 @@ mod platform {
     use objc2_foundation::NSString;
 
     pub fn set(text: Option<&str>) {
-        let Some(mtm) = MainThreadMarker::new() else {
-            tracing::warn!("setBadge off the main thread");
-            return;
-        };
+        let Some(mtm) = MainThreadMarker::new() else { return };
         let tile = NSApplication::sharedApplication(mtm).dockTile();
         tile.setBadgeLabel(text.map(NSString::from_str).as_deref());
     }

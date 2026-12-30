@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Runs tests on a real apollo-core, each in folders and a session of its own: never the person's.
+#
+#   scripts/on-core <test program> [test ...]    default: every test that says it needs a core
+#
+# APC_BIN is the folder with apollo-core and apc (default: where PATH has them).
+# On Windows (Git Bash) they run without the rights of an administrator, as programs do for most people:
+# apollo-core brings nothing back for one. CI only: the account's PATH is another one meanwhile.
+# Those in scripts/not-on-windows.txt are left out there, each with its reason.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+shift
+[[ -n ${APC_BIN:-} ]] && PATH=$APC_BIN:$PATH
+core=$(dirname "$(command -v apollo-core)")
+windows='' user_path=''
+case "$(uname -s)" in MINGW* | MSYS*) windows=1 ;; esac
+[[ -z $windows || -n ${CI:-} ]] || { echo "on-core: this changes the PATH of the account; CI only" >&2; exit 2; }
+root='' n=0
+run() {
+  if [[ -n $windows ]]; then
+    local at name system=()
+    at=$(cygpath -w "$root")
+    # Nothing starts there without these.
+    for name in SYSTEMROOT SYSTEMDRIVE WINDIR COMSPEC PATHEXT USERNAME PROGRAMFILES PROGRAMDATA PROCESSOR_ARCHITECTURE NUMBER_OF_PROCESSORS OS; do
+      [[ -z ${!name:-} ]] || system+=("$name=${!name}")
+    done
+    env -i "${system[@]}" HOME="$at" USERPROFILE="$at" LOCALAPPDATA="$at\\local" APPDATA="$at\\roaming" TEMP="$at\\temp" TMP="$at\\temp" \
+      XDG_CONFIG_HOME="$at\\config" XDG_STATE_HOME="$at\\state" APC_SESSION="dev-app-$$-$n" PATH="$root/bin:$core:$PATH" \
+      APOLLO_APP_HOME="$at\\home" APOLLO_APP_NO_UPDATE=1 APOLLO_APP_NO_SOUND=1 APOLLO_TEST_TMPDIR="$at" \
+      APOLLO_ON_CORE="$(cygpath -w "${LOOK_OUT:-$root/out}")" CI="$CI" "$@"
+    return
+  fi
+  env -i HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/run" \
+    APC_SESSION="dev-app-$$-$n" PATH="$core:/usr/bin:/bin" SHELL=/bin/sh LANG=C.UTF-8 TMPDIR="$root" \
+    APOLLO_APP_HOME="$root/home" APOLLO_APP_NO_UPDATE=1 APOLLO_APP_NO_SOUND=1 APOLLO_TEST_TMPDIR="$root" \
+    APOLLO_ON_CORE="${LOOK_OUT:-$root/out}" ${APOLLO_TEST_SSH:+APOLLO_TEST_SSH="$APOLLO_TEST_SSH"} \
+    ${APC_SSH:+APC_SSH="$APC_SSH"} ${CI:+CI="$CI"} "$@"
+}
+# The PATH that Windows gives what core starts anew, where the account has it.
+account_path() { MSYS2_ARG_CONV_EXCL='*' reg add 'HKCU\Environment' /v Path /t REG_EXPAND_SZ /d "$1" /f >/dev/null; }
+stop() {
+  [[ -n $root ]] || return 0
+  run apc server stop >/dev/null 2>&1 || true
+  # The second machine of a test: the first core may have dialed it again while the test ended.
+  [[ ! -e $root/reach ]] || run /bin/sh "$root/reach" "apc server stop" >/dev/null 2>&1 || true
+  [[ -z $windows ]] || account_path "$user_path"
+  echo "left: $root"
+  root=''
+}
+trap stop EXIT
+list=$("$bin" --list | tr -d '\r') || { echo "on-core: $bin could not list its tests" >&2; exit 1; }
+not_on_windows=$(sed '/^#/d' "$here/not-on-windows.txt")
+while IFS= read -r line; do
+  grep -qxF "${line%%: *}: test" <<<"$list" || { echo "on-core: no test is called ${line%%: *}" >&2; exit 1; }
+done <<<"$not_on_windows"
+[[ $# -gt 0 ]] || set -- $(sed -n 's/^\(.*on_a_real_core\): test$/\1/p' <<<"$list")
+[[ $# -gt 0 ]] || { echo "on-core: $bin has no test that needs a core" >&2; exit 1; }
+for test in "$@"; do
+  if [[ -n $windows ]] && why=$(grep -F "$test: " <<<"$not_on_windows"); then
+    echo "not on Windows: $why"
+    continue
+  fi
+  n=$((n + 1))
+  # Each with a home and a core of its own: no test sees the terminals of another.
+  if [[ -n $windows ]]; then
+    # Core starts an agent again only from a folder of the account's own.
+    root=$(mktemp -d "$(cygpath "$LOCALAPPDATA")/Temp/apollo-on-core.XXXX")
+    at=$(cygpath -w "$root")
+    mkdir "$root/out" "$root/temp" "$root/local" "$root/roaming"
+    [[ -n $user_path ]] || user_path=$(MSYS2_ARG_CONV_EXCL='*' reg query 'HKCU\Environment' /v Path | tr -d '\r' | sed -n 's/^ *Path  *REG_[A-Z_]*  *//Ip')
+    account_path "$at\\bin;$at\\box\\bin;$(cygpath -w "$core");$user_path"
+    printf '"%s" --exact %s --nocapture --test-threads=1 > "%s" 2>&1\r\n' "$(cygpath -w "$bin")" "$test" "$at\\test.log" >"$root/run.cmd"
+    run powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$here/unelevated.ps1")" "cmd /d /c $at\\run.cmd" 600 || true
+    cat "$root/test.log"
+  else
+    root=$(mktemp -d /var/tmp/apollo-on-core.XXXX)
+    mkdir -p "$root/run" "$root/out"
+    chmod 700 "$root/run"
+    run "$bin" --exact "$test" --nocapture --test-threads=1 | tee "$root/test.log"
+  fi
+  # A name that no test has any more passes too, with none run.
+  grep -q '^test result: ok\. 1 passed;' "$root/test.log" || { echo "on-core: $test did not run" >&2; exit 1; }
+  stop
+done
+echo "on-core: ran $n"

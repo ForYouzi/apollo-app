@@ -38,6 +38,9 @@ pub(crate) use vsync::*;
 pub(crate) use window::*;
 pub(crate) use wrapper::*;
 
+// APOLLO: for tests that look at what a window draws.
+#[cfg(any(test, feature = "test-support"))]
+pub use directx_renderer::DirectXHeadlessRenderer;
 pub use keyboard::is_native_character_input;
 pub use platform::WindowsPlatform;
 

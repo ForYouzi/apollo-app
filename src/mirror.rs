@@ -1,45 +1,10 @@
-//! Machine-owned layout documents and this screen's private view.
+//! What only this window knows of the layouts: what is in front, the focus, the zoom.
 use crate::{
-    layout::{Content, Kind, Node},
-    model::{Agent, Model, Recent, Space, Tab},
+    layout::Node,
+    model::{Agent, Model, Recent},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Document {
-    #[serde(default)]
-    pub spaces: Vec<SharedSpace>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SharedSpace {
-    id: String,
-    name: String,
-    folder: String,
-    tabs: Vec<SharedTab>,
-    /// Fields this build doesn't read, kept so a newer build's survive this one's write.
-    #[serde(flatten)]
-    rest: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct SharedTab {
-    #[serde(default)]
-    id: String,
-    #[serde(default)]
-    name: String,
-    #[serde(default = "empty_root")]
-    root: Node,
-    /// Fields this build doesn't read, kept so a newer build's survive this one's write.
-    #[serde(flatten)]
-    rest: serde_json::Map<String, serde_json::Value>,
-}
-
-fn empty_root() -> Node {
-    Node::container("", crate::layout::Axis::Row, vec![])
-}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct View {
@@ -48,6 +13,27 @@ pub struct View {
     tabs: BTreeMap<String, TabView>,
     recent: Vec<Recent>,
     attention: BTreeMap<String, Seen>,
+    /// What it was before programs ended a moment ago: a shutdown ends them, and they come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Box<Before>>,
+}
+
+/// Programs that end within this time of each other end for the same reason.
+const TOGETHER_MS: u64 = 10_000;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Before {
+    view: View,
+    /// The space in front once they were gone: another one is the person's choice since.
+    after: Option<String>,
+    /// Their panes, and when the last one ended.
+    #[serde(default)]
+    gone: Vec<String>,
+    #[serde(default)]
+    last_ms: u64,
+    /// The layout around the tabs with each terminal of its own that ended, and without it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    slots: Vec<(String, Node, Node)>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -72,78 +58,45 @@ pub fn local<'a>(id: &'a str, machine: Option<&str>) -> &'a str {
     machine.and_then(|m| id.strip_prefix(m).and_then(|s| s.strip_prefix('/'))).unwrap_or(id)
 }
 
-fn map_node(node: &mut Node, map: &impl Fn(&str) -> String) {
-    node.id = map(&node.id);
-    match &mut node.kind {
-        Kind::Block { content: Content::Terminal { terminal } } => *terminal = map(terminal),
-        Kind::Stack { active: Some(active), .. } => *active = map(active),
-        _ => {}
-    }
-    for float in &mut node.floating {
-        float.id = map(&float.id);
-        if let Content::Terminal { terminal } = &mut float.content {
-            *terminal = map(terminal);
-        }
-    }
-    if let Some(children) = node.children_mut() {
-        for child in children {
-            map_node(child, map);
-        }
-    }
-}
-
-impl Document {
-    pub fn capture(model: &Model, machine: Option<&str>) -> Self {
-        let map = |s: &str| local(s, machine).to_owned();
-        Self {
-            spaces: model
-                .spaces
-                .iter()
-                .filter(|s| s.machine.as_deref() == machine)
-                .map(|s| SharedSpace {
-                    id: map(&s.id),
-                    name: s.name.clone(),
-                    folder: s.folder.clone(),
-                    tabs: s
-                        .tabs
-                        .iter()
-                        .map(|t| {
-                            let mut root = t.root.clone();
-                            map_node(&mut root, &map);
-                            SharedTab { id: map(&t.id), name: t.name.clone(), root, rest: t.rest.clone() }
-                        })
-                        .collect(),
-                    rest: s.rest.clone(),
-                })
-                .collect(),
-        }
+impl Before {
+    pub fn new(model: &Model, now_ms: u64) -> Box<Self> {
+        Box::new(Self { view: View::capture(model), after: None, gone: Vec::new(), last_ms: now_ms, slots: Vec::new() })
     }
 
-    pub fn replace(&self, model: &mut Model, machine: Option<&str>) {
-        let view = View::capture(model);
-        let at = model.spaces.iter().position(|s| s.machine.as_deref() == machine).unwrap_or(model.spaces.len());
-        model.spaces.retain(|s| s.machine.as_deref() != machine);
-        let map = |s: &str| qualify(s, machine);
-        let spaces = self.spaces.iter().map(|s| Space {
-            id: map(&s.id),
-            name: s.name.clone(),
-            folder: s.folder.clone(),
-            machine: machine.map(str::to_owned),
-            active: None,
-            tabs: s
-                .tabs
-                .iter()
-                .map(|t| {
-                    let mut root = t.root.clone();
-                    map_node(&mut root, &map);
-                    Tab { id: map(&t.id), name: t.name.clone(), root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
-                })
-                .collect(),
-            rest: s.rest.clone(),
-        });
-        model.spaces.splice(at..at, spaces);
-        model.order_spaces();
-        view.apply(model);
+    /// The last one ended too long ago to have ended with the next one.
+    pub fn is_old(&self, now_ms: u64) -> bool { now_ms.saturating_sub(self.last_ms) > TOGETHER_MS }
+
+    /// The machine `old` is called `new`.
+    pub fn renamed(&self, old: &str, new: &str) -> Self {
+        let map = |id: &String| match id.split_once('/') { Some((m, rest)) if m == old => format!("{new}/{rest}"), _ => id.clone() };
+        Self { view: self.view.renamed(old, new), after: self.after.as_ref().map(map), gone: self.gone.iter().map(map).collect(), slots: self.slots.clone(), ..*self }
+    }
+
+    /// One more pane is gone.
+    pub fn went(&mut self, model: &Model, pane: &str, now_ms: u64) {
+        (self.after, self.last_ms) = (model.active.clone(), now_ms);
+        self.gone.push(pane.to_owned());
+    }
+
+    /// How many of them have no place now.
+    pub fn missing(&self, model: &Model) -> usize { self.gone.iter().filter(|pane| model.tab_of(pane).is_none()).count() }
+
+    pub fn slot_went(&mut self, terminal: String, with: Node, without: Node) { self.slots.push((terminal, with, without)); }
+
+    /// Nothing in the layout around the tabs waits any more.
+    pub fn is_whole(&self) -> bool { self.slots.is_empty() }
+
+    /// The layout around the tabs with this terminal in its place, if nothing else changed there.
+    pub fn slot_back(&mut self, now: &Node, live: impl Fn(&str) -> bool) -> Option<Node> {
+        self.slots.pop_if(|(terminal, _, without)| without == now && live(terminal)).map(|(_, with, _)| with)
+    }
+
+    /// Panes of a machine are back: its tabs show what they showed, and the space that was in front
+    /// is there again unless the person went to another one since (`now`: the one in front then).
+    pub fn show(&self, model: &mut Model, machine: Option<&str>, now: &Option<String>) {
+        let mut view = self.view.clone();
+        if *now != self.after { view.active = None; }
+        view.apply_machine(model, machine);
     }
 }
 
@@ -155,6 +108,7 @@ impl View {
             spaces: model.spaces.iter().map(|s| (s.id.clone(), s.active.clone())).collect(),
             tabs: model.tabs().map(|t| (t.id.clone(), TabView { focused: t.focused.clone(), before: t.before.clone(), zoomed: t.zoomed.clone(), settled: t.settled })).collect(),
             attention: model.agents.iter().map(|(a, s)| (a.clone(), Seen { word: s.word.clone(), seen: s.seen })).collect(),
+            before: None,
         }
     }
 
@@ -214,19 +168,8 @@ impl View {
             focused: t.focused.as_deref().map(map), before: t.before.iter().map(|id| map(id)).collect(), zoomed: t.zoomed.as_deref().map(map), settled: t.settled,
         })).collect();
         view.attention = self.attention.iter().map(|(a, s)| (map(a), s.clone())).collect();
+        view.before = self.before.as_ref().map(|b| Box::new(b.renamed(old, new)));
         view
-    }
-
-    /// A machine got another name: its spaces, and what is shown of them, stay as they are.
-    pub fn rename_machine(model: &mut Model, old: &str, new: &str) {
-        let (view, document) = (Self::capture(model).renamed(old, new), Document::capture(model, Some(old)));
-        model.spaces.retain(|s| s.machine.as_deref() != Some(old));
-        model.agents = std::mem::take(&mut model.agents).into_iter().map(|(address, agent)| match address.split_once('/') {
-            Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), agent),
-            _ => (address, agent),
-        }).collect();
-        document.replace(model, Some(new));
-        view.apply(model);
     }
 
     pub fn apply(&self, model: &mut Model) {
@@ -252,188 +195,3 @@ impl View {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::layout::Axis;
-    fn model() -> Model {
-        let mut m = Model::default();
-        m.add_space("s", "work", "/work", Tab::new("t", "task", "p", "t1"));
-        m
-    }
-    #[test]
-    fn focus_zoom_and_settle_are_private() {
-        let mut m = model();
-        m.split("p", Axis::Row, "p2", "t2");
-        let before = Document::capture(&m, None);
-        assert!(m.toggle_zoom("p"));
-        m.settle("t", 12);
-        assert_eq!(before, Document::capture(&m, None));
-        let view = View::capture(&m);
-        let mut other = Model::default();
-        before.replace(&mut other, None);
-        assert_eq!(other.tab("t").unwrap().zoomed, None);
-        view.apply(&mut other);
-        assert_eq!(other.tab("t").unwrap().zoomed.as_deref(), Some("p"));
-        assert_eq!(other.tab("t").unwrap().settled, Some(12));
-    }
-    #[test]
-    fn a_pane_name_reaches_every_window() {
-        // pane.rename sets the pane node's title; another window reads the shared document.
-        let mut m = model();
-        m.tab_mut("t").unwrap().root.find_mut("p").unwrap().title = Some("login fix".into());
-        let sent = serde_json::to_string(&Document::capture(&m, None)).unwrap();
-        let mut other = Model::default();
-        serde_json::from_str::<Document>(&sent).unwrap().replace(&mut other, None);
-        assert_eq!(other.tab("t").unwrap().root.find("p").unwrap().title.as_deref(), Some("login fix"));
-        // A cleared name clears there too.
-        m.tab_mut("t").unwrap().root.find_mut("p").unwrap().title = None;
-        Document::capture(&m, None).replace(&mut other, None);
-        assert_eq!(other.tab("t").unwrap().root.find("p").unwrap().title, None);
-    }
-    #[test]
-    fn a_single_pane_does_not_restore_zoom() {
-        let mut m = model();
-        m.split("p", Axis::Row, "p2", "t2");
-        assert!(m.toggle_zoom("p"));
-        let saved = View::capture(&m);
-
-        Document::capture(&model(), None).replace(&mut m, None);
-        assert_eq!(m.tab("t").unwrap().zoomed, None);
-
-        saved.apply_machine(&mut m, None);
-        assert_eq!(m.tab("t").unwrap().zoomed, None);
-    }
-    #[test]
-    fn remote_roundtrip_qualifies_only_identity_not_mod_props() {
-        let mut m = model();
-        m.split_with("p", Axis::Row, Node::block("mod", Content::Mod { name: "test".into(), props: serde_json::json!({"terminal":"t1"}) }));
-        let doc = Document::capture(&m, None);
-        doc.replace(&mut m, Some("mac"));
-        assert_eq!(m.address_of("mac/p").as_deref(), Some("mac/t1"));
-        assert_eq!(doc, Document::capture(&m, Some("mac")));
-        assert!(m.space("s").is_some());
-        assert!(m.space("mac/s").is_some());
-    }
-    #[test]
-    fn a_renamed_machine_keeps_what_is_shown_of_it() {
-        let mut m = model();
-        Document::capture(&m, None).replace(&mut m, Some("lisbon"));
-        m.split("lisbon/p", Axis::Row, "lisbon/p2", "lisbon/t2");
-        assert!(m.toggle_zoom("lisbon/p"));
-        m.active = Some("lisbon/s".into());
-        m.set_word("lisbon/t1", Some("done".into()), None, false);
-        m.agents.get_mut("lisbon/t1").unwrap().seen = false;
-        let document = Document::capture(&m, Some("lisbon"));
-
-        View::rename_machine(&mut m, "lisbon", "devbox");
-
-        assert_eq!(m.active.as_deref(), Some("devbox/s"));
-        assert_eq!(m.space("devbox/s").unwrap().machine.as_deref(), Some("devbox"));
-        assert_eq!(m.tab("devbox/t").unwrap().zoomed.as_deref(), Some("devbox/p"));
-        assert_eq!(m.address_of("devbox/p2").as_deref(), Some("devbox/t2"));
-        assert!(!m.agents["devbox/t1"].seen);
-        assert!(!m.agents.contains_key("lisbon/t1"), "a later rename back must not find what was true before");
-        assert!(m.space("lisbon/s").is_none());
-        assert!(m.space("s").is_some(), "other machines stay");
-        assert_eq!(document, Document::capture(&m, Some("devbox")), "nothing to save: names are not in the document");
-    }
-    #[test]
-    fn replacement_preserves_valid_view_and_falls_back_when_deleted() {
-        let mut m = model();
-        m.split("p", Axis::Row, "p2", "t2");
-        let doc = Document::capture(&m, None);
-        m.focus_pane("p");
-        doc.replace(&mut m, None);
-        assert_eq!(m.focused_pane().as_deref(), Some("p"));
-        let mut other = model();
-        other.remove_pane("p");
-        Document::capture(&other, None).replace(&mut m, None);
-        assert!(m.active_space().is_none());
-    }
-    #[test]
-    fn late_remote_load_restores_only_that_machines_view() {
-        let mut m = model();
-        Document::capture(&m, None).replace(&mut m, Some("mac"));
-        m.split("mac/p", Axis::Row, "mac/p2", "mac/t2");
-        assert!(m.toggle_zoom("mac/p"));
-        m.active = Some("mac/s".into());
-        let saved = View::capture(&m);
-        let doc = Document::capture(&m, Some("mac"));
-        m.spaces.retain(|s| s.machine.is_none());
-        m.active = Some("s".into());
-        m.tab_mut("t").unwrap().settled = Some(42);
-        doc.replace(&mut m, Some("mac"));
-        saved.apply_machine(&mut m, Some("mac"));
-        assert_eq!(m.tab("t").unwrap().settled, Some(42));
-        assert_eq!(m.tab("mac/t").unwrap().zoomed.as_deref(), Some("mac/p"));
-        assert_eq!(m.active.as_deref(), Some("mac/s"));
-    }
-    #[test]
-    fn seen_attention_survives_a_screen_restart_but_not_a_new_word() {
-        let mut m = model();
-        m.set_word("t1", Some("done".into()), None, false);
-        m.agents.get_mut("t1").unwrap().seen = false;
-        let saved = View::capture(&m);
-        m.agents.clear();
-        saved.apply_machine(&mut m, None);
-        assert!(!m.agents["t1"].seen);
-        m.set_word("t1", Some("working".into()), None, false);
-        saved.apply_machine(&mut m, None);
-        assert!(m.agents["t1"].seen);
-    }
-    /// A newer build may add fields to a space or tab (#718's `floating`): this
-    /// build writes them back as they were, so a mixed-version machine keeps them.
-    #[test]
-    fn unknown_space_and_tab_fields_survive_a_read_and_write() {
-        let text = serde_json::json!({"spaces":[{"id":"s","name":"work","folder":"/w","color":"teal","tabs":[{"id":"t","name":"","root":
-            {"id":"t","type":"row","children":[{"id":"p","type":"block","content":{"terminal":"t1"}}]},
-            "floating":[{"pane":{"id":"q","type":"block","content":{"terminal":"t2"}},"rect":[0.2,0.2,0.6,0.6]}]}]}]});
-        let read: Document = serde_json::from_value(text.clone()).unwrap();
-        for machine in [None, Some("mac")] {
-            let mut m = Model::default();
-            read.replace(&mut m, machine);
-            let id = |s: &str| qualify(s, machine);
-            m.split(&id("p"), Axis::Row, &id("p2"), &id("t3"));
-            let written = serde_json::to_value(Document::capture(&m, machine)).unwrap();
-            assert_eq!(written["spaces"][0]["color"], "teal", "{machine:?}");
-            assert_eq!(written["spaces"][0]["tabs"][0]["floating"], text["spaces"][0]["tabs"][0]["floating"], "{machine:?}");
-        }
-        // Read and written alone: the same document.
-        let mut m = Model::default();
-        read.replace(&mut m, None);
-        assert_eq!(serde_json::to_value(Document::capture(&m, None)).unwrap(), text);
-        assert!(!serde_json::to_string(&Document::capture(&model(), None)).unwrap().contains("rest"), "nothing extra: no field");
-    }
-
-    #[test]
-    fn shared_fields_can_be_omitted() {
-        let doc: Document = serde_json::from_value(serde_json::json!({"spaces":[{"id":"s","tabs":[{"id":"t"}]}]})).unwrap();
-        assert_eq!(doc.spaces[0].name, "");
-        assert_eq!(doc.spaces[0].folder, "");
-        assert_eq!(doc.spaces[0].tabs[0].name, "");
-        assert!(doc.spaces[0].tabs[0].root.children().is_empty());
-        assert_eq!(serde_json::from_value::<Document>(serde_json::json!({})).unwrap(), Document::default());
-    }
-    #[test]
-    fn machine_blocks_are_deterministic_and_moves_stay_inside_them() {
-        let doc = Document::capture(&model(), None);
-        let mut m = Model::default();
-        doc.replace(&mut m, Some("z"));
-        doc.replace(&mut m, Some("a"));
-        doc.replace(&mut m, None);
-        assert_eq!(m.spaces.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["s", "a/s", "z/s"]);
-        m.add_space("s2", "", "", Tab::new("t2", "", "p2", "t2"));
-        m.order_spaces();
-        assert!(m.move_space("s", usize::MAX));
-        assert_eq!(m.spaces.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["s2", "s", "a/s", "z/s"]);
-        assert!(m.move_space("z/s", 1));
-        assert_eq!(m.spaces.last().unwrap().id, "z/s");
-        doc.replace(&mut m, Some("a"));
-        assert_eq!(m.spaces.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["s2", "s", "a/s", "z/s"]);
-    }
-    #[test]
-    fn fresh_ids_are_not_a_per_screen_counter() {
-        assert_ne!(Model::default().fresh_id("p"), Model::default().fresh_id("p"));
-    }
-}

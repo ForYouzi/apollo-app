@@ -45,6 +45,16 @@ impl TestDispatcher {
         &self.scheduler
     }
 
+    /// APOLLO: with `GPUI_TEST_THREADS` set, background tasks run on threads of their own, as in an
+    /// app, for tests that measure how long something takes.
+    pub(crate) fn background_scheduler(&self) -> Arc<dyn Scheduler> {
+        if std::env::var_os("GPUI_TEST_THREADS").is_some() {
+            Arc::new(OnThreads(self.scheduler.clone()))
+        } else {
+            self.scheduler.clone()
+        }
+    }
+
     pub fn session_id(&self) -> SessionId {
         self.session_id
     }
@@ -144,5 +154,41 @@ impl PlatformDispatcher for TestDispatcher {
         std::thread::spawn(move || {
             f();
         });
+    }
+}
+
+/// APOLLO: a test scheduler whose background tasks don't wait for each other.
+struct OnThreads(Arc<TestScheduler>);
+
+impl Scheduler for OnThreads {
+    fn block(&self, session_id: Option<SessionId>, future: std::pin::Pin<&mut dyn Future<Output = ()>>, timeout: Option<Duration>) -> bool {
+        self.0.block(session_id, future, timeout)
+    }
+
+    fn schedule_local(&self, session_id: SessionId, runnable: RunnableVariant) {
+        self.0.schedule_local(session_id, runnable);
+    }
+
+    fn schedule_background_with_priority(&self, runnable: RunnableVariant, _: Priority) {
+        std::thread::spawn(move || { runnable.run(); });
+    }
+
+    fn spawn_realtime(&self, f: Box<dyn FnOnce() + Send>) {
+        self.0.spawn_realtime(f);
+    }
+
+    fn timer(&self, timeout: Duration) -> scheduler::Timer {
+        self.0.timer(timeout)
+    }
+
+    fn clock(&self) -> Arc<dyn Clock> {
+        Scheduler::clock(&*self.0)
+    }
+
+    fn spawn_dedicated(
+        self: Arc<Self>,
+        f: Box<dyn FnOnce(scheduler::LocalExecutor) -> std::pin::Pin<Box<dyn Future<Output = Box<dyn std::any::Any + Send + Sync>> + 'static>> + Send + 'static>,
+    ) -> scheduler::Task<Box<dyn std::any::Any + Send + Sync>> {
+        self.0.clone().spawn_dedicated(f)
     }
 }

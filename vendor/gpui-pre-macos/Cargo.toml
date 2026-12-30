@@ -32,7 +32,7 @@ zed-version = "0.1.0"
 zed-rev = "f126950f9d3b62666f97437ae5d4ccac2272c4db"
 
 [features]
-# HERDR: frame capture is a production API, independent of test infrastructure.
+# APOLLO: frame capture is a production API, independent of test infrastructure.
 render-to-image = ["gpui/render-to-image", "gpui_apple/render-to-image"]
 bench-support = [
     "gpui/bench-support",
@@ -179,7 +179,7 @@ features = [
     "NSWorkspace",
     "block2",
     "objc2-core-foundation",
-    # HERDR: from zed #67486 (NSView::displayLinkWithTarget_selector).
+    # APOLLO: from zed #67486 (NSView::displayLinkWithTarget_selector).
     "objc2-quartz-core",
     "objc2-uniform-type-identifiers",
 ]

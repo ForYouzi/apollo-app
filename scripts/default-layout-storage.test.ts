@@ -7,9 +7,9 @@ async function load(mod: string, file: string, name: string, bindings = {}) {
   return new Function(...Object.keys(bindings), source + "\nreturn " + name)(...Object.values(bindings));
 }
 
-test("sheet tabs and agent rows keep pane names until cleared or the tab is named", async () => {
+test("sheet tabs and agent rows keep pane names until cleared, tabs until they are named", async () => {
   const label = await load("sheet-tabs", "main.js", "label", { View: class {} });
-  const tab = { id: "tab", name: "1", named: false };
+  const tab = { id: "tab", name: "1", named: false, automatic: false };
   const pane = { tab: tab.id, terminal: "t1", program: { name: "Pi", agent: true }, title: "Live title", name: "123" };
   const labelsFor = await load("sheet-side", "agents.js", "labelsFor", {
     panes: () => [pane], spaces: () => [{ tabs: [tab] }],
@@ -19,13 +19,43 @@ test("sheet tabs and agent rows keep pane names until cleared or the tab is name
   expect(labels()).toEqual(["123", "123"]);
   tab.named = true;
   tab.name = "Release";
-  expect(labels()).toEqual(["Release", "Release"]);
+  expect(labels()).toEqual(["Release", "123"]); // A row is called as its pane is.
   const rows = labelsFor([agent, { ...agent, address: "t2", pane_name: "Other" }]);
   expect([rows.get("t1").detail, rows.get("t2").detail]).toEqual(["123", "Other"]);
+  // The app called it after its program; then a person does, by the same name.
   tab.name = "Pi";
+  tab.automatic = true;
   expect(labels()).toEqual(["123", "123"]);
   pane.name = agent.pane_name = "";
   expect(labels()).toEqual(["Live title", "Live title"]);
+  tab.automatic = false;
+  expect(labels()).toEqual(["Pi", "Pi"]);
+  tab.name = "Release";
+  expect(labels()).toEqual(["Release", "Release"]);
+});
+
+test("an agent's own name comes first in lists, and a tab's name first on tabs", async () => {
+  const tab: any = { id: "tab", name: "Release", named: true, agent_name: null };
+  const pane = { tab: tab.id, terminal: "t1", program: { name: "Pi", agent: true }, title: "Live title", name: "123" };
+  const agent = { tab: tab.id, pane: "p1", address: "t1", pane_name: "123", agent_name: "Fix Login", title: pane.title, program: pane.program };
+  const child = { address: "t2", pane: "", tab: "", title: "Checking", agent_name: "Second Look", program: pane.program };
+  const live = [{ address: "t2", name: "review", agent_name: "Second Look" as string | null }];
+  const labelsFor = await load("sheet-side", "agents.js", "labelsFor", { panes: () => [pane], spaces: () => [{ tabs: [tab] }], terminals: () => live });
+  expect(labelsFor([agent]).get("t1").detail).toBe("Fix Login");
+  expect(labelsFor([{ ...agent, agent_name: "7" }]).get("t1").detail).toBe("7");
+  // One without a pane doesn't make its starter's tab one of several agents.
+  const rows = labelsFor([{ ...agent, agent_name: null, pane_name: null }, child]);
+  expect([rows.get("t1").detail, rows.get("t2").detail]).toEqual(["Release", "Second Look"]);
+  live[0].agent_name = null;
+  expect(labelsFor([child]).get("t2").detail).toBe("review");
+  for (const mod of ["sheet-tabs", "tabs", "picker"]) {
+    const label = await load(mod, "main.js", "label", { View: class {} });
+    expect(label(tab, pane)).toBe("Release");
+    expect(label({ ...tab, name: "1", named: false, agent_name: "Fix Login" }, pane)).toBe("Fix Login");
+    expect(label({ ...tab, name: "1", named: false }, pane)).toBe("123");
+  }
+  const nameOf = await load("changes", "main.js", "nameOf", { View: class {} });
+  expect([nameOf(agent), nameOf({ ...agent, agent_name: null })]).toEqual(["Fix Login", "123"]);
 });
 
 test("the last-tab command goes to the last tab of the space in front", async () => {
@@ -52,11 +82,9 @@ test("only a high integrity level counts as administrator, in any language", asy
 
 async function harness(more: Record<string, unknown> = {}) {
   const data = new Map<string, string>();
-  const tasks: Promise<void>[] = [];
   const labels: string[][] = [];
   const actions: unknown[] = [];
   const after = new Map<number, ((context: unknown) => void)[]>();
-  const delay = Promise.withResolvers<void>();
   const globals = {
     View: class {}, checking: () => false, props: () => null, ScrollHandle: { new: () => ({}) }, window: () => null,
     localStorage: {
@@ -64,12 +92,12 @@ async function harness(more: Record<string, unknown> = {}) {
       setItem: (key: string, value: string) => data.set(key, value),
     },
     run: (...args: unknown[]) => actions.push(args),
-    hc: async (args: string[]) => { labels.push(args); await delay.promise; return { code: 0 }; },
+    apc: async (args: string[]) => { labels.push(args); return { code: 0 }; },
     ...more,
   };
   const cx = {
     notify() {},
-    spawn(fn: (context: unknown) => Promise<void>) { tasks.push(fn(cx)); },
+    spawn(fn: (context: unknown) => Promise<void>) { fn(cx); },
     timer: {
       every() {},
       after(ms: number, fn: (context: unknown) => void) {
@@ -81,11 +109,10 @@ async function harness(more: Record<string, unknown> = {}) {
   const AgentList = await load("sheet-side", "agents.js", "AgentList", globals);
   const Tabs = await load("sheet-tabs", "main.js", "Tabs", globals);
   return {
-    data, labels, actions, cx, release: delay.resolve,
+    data, labels, actions, cx,
     agents: () => new AgentList(cx, true),
     tabs() { const view = new Tabs(); view.init(null, { ...cx, spawn() {} }); return view; },
     expire(ms: number) { const callbacks = after.get(ms) ?? []; after.delete(ms); for (const call of callbacks) call(cx); },
-    async settled() { await Promise.all(tasks.splice(0)); },
   };
 }
 
@@ -152,32 +179,21 @@ test("closing a panel that is unavailable in this layout preserves its saved cho
   expect(JSON.parse(h.data.get("panels")!)).toEqual({ s1: "files", s2: "prs" });
 });
 
-test("expiring optimistic feedback cannot drop an unpin queued behind a slow pin", async () => {
+test("the pin button pins with the command, and a second click undoes it", async () => {
   const h = await harness();
   const list = h.agents();
   const agent = { address: "cloud/t1", pinned: false };
   list.togglePin(agent, h.cx);
   list.togglePin(agent, h.cx);
-  h.expire(4000);
-  expect(h.labels).toEqual([["label", "cloud/t1", "herdr.pinned=1"]]);
-  h.release();
-  await h.settled();
-  expect(h.labels).toEqual([["label", "cloud/t1", "herdr.pinned=1"], ["label", "cloud/t1", "herdr.pinned="]]);
-});
-
-test("a click after feedback expires follows the pin state shown by the row", async () => {
-  const h = await harness();
-  const list = h.agents();
-  const agent = { address: "cloud/t1", pinned: true };
-  list.togglePin(agent, h.cx);
+  const pin = (pinned: boolean) => ["terminal.pin", { terminal: "cloud/t1", pinned }];
+  expect(h.actions).toEqual([pin(true), pin(false)]);
   h.expire(4000);
   list.togglePin(agent, h.cx);
-  h.release();
-  await h.settled();
-  expect(h.labels).toEqual([["label", "cloud/t1", "herdr.pinned="], ["label", "cloud/t1", "herdr.pinned="]]);
+  expect(h.actions.at(-1)).toEqual(pin(true)); // The state the row shows again counts.
+  expect(h.labels).toEqual([]); // The command refuses what isn't the app's: nothing goes around it.
 });
 
-test("the sidebar folds to icons, comes back to its width, and takes over an older fold", async () => {
+test("the sidebar folds to icons, and comes back to its width", async () => {
   const source = await readFile(new URL("../defaults/mods/sheet-tabs/sidebar.js", import.meta.url), "utf8");
   expect(await readFile(new URL("../defaults/mods/sheet-side/sidebar.js", import.meta.url), "utf8")).toBe(source);
   const open = (px: number, saved: Record<string, unknown> = {}, mode = "rail") => {
@@ -191,7 +207,7 @@ test("the sidebar folds to icons, comes back to its width, and takes over an old
         else sidebar.hidden = command === "layout.hide";
       },
     };
-    const names = ["isFolded", "toggleSidebar", "adoptOldFold", "snapped", "buttonLabel"];
+    const names = ["isFolded", "toggleSidebar", "snapped", "buttonLabel"];
     const mod = new Function(...Object.keys(globals), `${source.replace(/^import .*;\n/gm, "").replace(/^export /gm, "")}; return { ${names} };`)(...Object.values(globals));
     return { ...mod, sidebar, store };
   };
@@ -201,23 +217,18 @@ test("the sidebar folds to icons, comes back to its width, and takes over an old
   expect([side.sidebar.size.px, side.isFolded(), side.buttonLabel(false)]).toEqual([56, true, "Unfold sidebar"]);
   side.toggleSidebar();
   expect(side.sidebar.size.px).toBe(339);
-  // Folded to 44 or 76 pixels, or with its width kept (0.2.1).
-  const width = '["sidebar.width","main"]', flag = '["sidebar.folded","main"]';
-  for (const [px, saved, back] of [[44, { [width]: 300 }, 300], [76, { "sidebar.width": 262 }, 262], [44, {}, 268], [339, { [flag]: true }, 339]] as const) {
-    const old = open(px, saved);
-    old.adoptOldFold(old.sidebar);
-    expect([old.sidebar.size.px, old.store[flag] ?? null]).toEqual([56, null]);
-    old.toggleSidebar();
-    expect(old.sidebar.size.px).toBe(back);
+  // To the width kept for this layout, else for all of them, as an import brings them.
+  const width = '["sidebar.width","main"]';
+  for (const [saved, back] of [[{ [width]: 300 }, 300], [{ "sidebar.width": 262 }, 262], [{}, 268]] as const) {
+    const folded = open(56, saved);
+    folded.toggleSidebar();
+    expect(folded.sidebar.size.px).toBe(back);
   }
-  const wide = open(268);
-  wide.adoptOldFold(wide.sidebar);
-  expect(wide.sidebar.size.px).toBe(268);
   // Folded from a width that is neither view, it does not come back there.
   const between = open(80, { [width]: 339 });
   between.toggleSidebar(); between.toggleSidebar();
   expect([between.sidebar.size.px, between.store[width]]).toEqual([339, 339]);
-  expect([56, 57, 87, 88, 119, 120, 339].map(wide.snapped)).toEqual([null, 120, 120, 120, 120, null, null]);
+  expect([56, 57, 87, 88, 119, 120, 339].map(side.snapped)).toEqual([null, 120, 120, 120, 120, null, null]);
   const hides = open(268, {}, "hide");
   hides.toggleSidebar();
   expect([hides.sidebar.hidden, hides.sidebar.size.px]).toEqual([true, 268]);
@@ -285,7 +296,7 @@ test("the spaces list takes the share of the height its spaces need, and never o
   // A tiny window: every share is a real one, and the agents keep some room.
   for (const total of [30, 80, 108, 120]) for (const weight of (await settle(total, 4 * 46)).ran) expect(weight > 0 && Number.isFinite(weight)).toBe(true);
   expect((await settle(500, 3 * 46, (lists) => { lists.children[0].size.weight = 30; })).height).toBe(172); // An older saved share.
-  // Left alone: a line that can be dragged, a size in pixels or from an option, no agents, and `herdr-app check`.
+  // Left alone: a line that can be dragged, a size in pixels or from an option, no agents, and `apollo-app check`.
   for (const change of [
     (lists: any) => { delete lists.resizable; }, (lists: any) => { lists.children[0].size = { px: 200 }; }, (lists: any) => { lists.children[1].hidden = true; },
     ...[{ weight: 5 }, null].map((size) => (_lists: any, root: any) => { root.options = { big: { set: { on: { spaces: { size } } } } }; }),
@@ -306,7 +317,7 @@ test("the sidebar is one list, with a box per machine, also with this computer a
   const top = await sidebar("top", page), boxes = await sidebar("machines", page);
   const show = () => { ran.length = 0; for (let i = 0; i < 3; i++) { top.showPage({}); if (active === "sidebar-machines") boxes.showPage({}); } return ran.map(call => call[2]); };
   checked = true;
-  expect(show()).toEqual([]); // `herdr-app check` changes nothing.
+  expect(show()).toEqual([]); // `apollo-app check` changes nothing.
   checked = false;
   expect(show()).toEqual(["sidebar-machines"]); // From a window closed on the two lists; once, then it rests.
   expect(show()).toEqual([]);
@@ -316,14 +327,14 @@ test("the sidebar is one list, with a box per machine, also with this computer a
 });
 
 test("both pages of the sidebar work on one record of the machines to connect again", async () => {
-  const old = '{"devbox":{"error":"refused","busy":true},"lab":{"error":"refused","removed":true}}', store: Record<string, any> = {};
-  let host: any[] = [{ name: null, connected: true }], live = "lists", listed = true, answer: ((r: any) => void) | null = null;
-  const asked: string[] = [], local = new Map([["machines.reconnecting", old], ["machines.folded", '["lab"]']]);
+  const store: Record<string, any> = { "sidebar.reconnecting": { devbox: { error: "refused", busy: true }, lab: { error: "refused" } } };
+  let host: any[] = [{ name: null, connected: true }, { name: "devbox" }, { name: "lab" }], live = "lists", listed = true, answer: ((r: any) => void) | null = null;
+  const asked: string[] = [], local = new Map([["machines.folded", '["lab"]']]);
   const page = async (name: string) => {
     const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
-      spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host,
-      hc: (args: string[]) => {
-        // hc's list, from when devbox was still there and rebuilt.
+      spaces: () => [], panes: () => [], window: () => ({ visible: true }), checking: () => false, machines: () => host, machineRecords: () => null,
+      apc: (args: string[]) => {
+        // apc's list, from when devbox was still there and rebuilt.
         if (args[1] === "ls") return Promise.resolve(listed ? { code: 0, stdout: JSON.stringify({ machines: [{ name: "devbox", state: "unreachable", why: 'a different core answers there ("new")' }] }) } : { code: 1 });
         asked.push(args.slice(1, 3).join(" "));
         return new Promise(done => { answer = done; });
@@ -340,7 +351,7 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   await new Promise(done => setTimeout(done, 1));
   expect(lists.list.machines.length).toBe(1);
   listed = false; // From here on it does not answer.
-  expect([lists.names(), boxes.names()]).toEqual([["devbox", "lab"], ["devbox", "lab"]]); // From before the update.
+  expect([lists.names(), boxes.names()]).toEqual([["devbox", "lab"], ["devbox", "lab"]]); // From before the restart.
 
   // Asked for on one page; the other one, shown meanwhile, knows and does not ask again.
   lists.connect("lab");
@@ -355,10 +366,11 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   lists.list.setFold("vps", true); // On the other page, while it is at it.
   await reply({ code: 0, stdout: "{}" });
   expect(JSON.parse(local.get("machines.folded")!)).toEqual(["vps"]); // Only its own box opens.
-  expect([boxes.names(), lists.names()]).toEqual([["devbox"], ["devbox"]]);
+  expect(Object.keys(boxes.list.reconnecting)).toEqual(["devbox"]);
+  expect(boxes.names()).toEqual(["devbox", "lab"]); // Never out of the list.
 
   // Connect, clicked just as it came back by itself, takes nothing out.
-  host = [...host, { name: "devbox", connected: true }];
+  host = [{ name: null, connected: true }, { name: "devbox", connected: true }, { name: "lab", connected: true }];
   boxes.connect("devbox");
   expect(asked.length).toBe(2);
   boxes.tick();
@@ -370,14 +382,14 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   expect(lists.names()).toEqual([]);
 
   // Closed in the middle of it: it can be tried again after a while.
-  store["sidebar.reconnecting"] = { devbox: { machine: {}, removed: true, busy: Date.now() - 121000 } };
+  store["sidebar.reconnecting"] = { devbox: { busy: Date.now() - 121000 } };
   lists.connect("devbox");
   expect(asked.length).toBe(3);
   await reply({ code: 0, stdout: "{}" });
   await lists.done();
 });
 
-test("a helper's fold and an agent's time are one thing on both pages of the sidebar", async () => {
+test("an agent's time is one thing on both pages of the sidebar", async () => {
   const h = await harness({ agents: () => [] }), minute = 60000;
   const [lists, boxes] = [h.agents(), h.agents()], busy = [{ address: "t1", status: "working" }];
   lists.track(busy, minute);
@@ -389,21 +401,40 @@ test("a helper's fold and an agent's time are one thing on both pages of the sid
   expect(lists.changed.t1.at).toBe(13 * minute);
 });
 
-test("a fold on another machine waits for that machine to load", async () => {
-  const h = await harness({ agents: () => [{ address: "t1", status: "idle" }] });
-  h.data.set("helpers.folded", '{"devbox/t1":true,"t7":true}');
-  h.data.set("agents.changed", '{"devbox/t1":{"at":1,"status":"idle"}}');
-  h.agents().track([{ address: "t1", status: "idle" }], 5);
-  expect(JSON.parse(h.data.get("helpers.folded")!)).toEqual({ "devbox/t1": true });
+test("the spaces list asks for the machines once, and follows what apollo-core tells of them", async () => {
+  let late: (r: any) => void = () => {}, answer: () => Promise<any> = async () => ({ code: 0, stdout: '{"machines":[]}' });
+  let asked = 0, records: any = null, host: any[] = [{ name: null, connected: true }];
+  const timers: any[] = [], tasks: any[] = [], cx: any = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
+  const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+    spaces: () => [], panes: () => [], machines: () => host, machineRecords: () => records, window: () => ({ visible: true }), checking: () => false,
+    localStorage: { getItem: () => null, setItem() {} }, shared: () => null, setShared() {},
+    apc: () => { asked++; return answer(); },
+  });
+  const list = new SpaceList(cx, false);
+  await Promise.all(tasks);
+  host = [...host, { name: "vps", connected: false }];
+  for (const tick of [...timers, ...timers]) tick(cx);
+  expect([asked, list.machines]).toEqual([1, []]);
+  records = [{ name: "vps", state: "needs_login" }, { name: "lab", state: "disconnected" }, { name: "box", state: "connected", temporary: true }];
+  list.followMachines();
+  expect([asked, list.machines]).toEqual([1, [records[0]]]);
+  // An answer that was asked for before counts less than what was told meanwhile.
+  answer = () => new Promise(done => { late = done; });
+  list.refreshMachines(cx);
+  records = [{ name: "vps", state: "connected" }];
+  list.followMachines();
+  late({ code: 0, stdout: '{"machines":[{"name":"vps","state":"needs_login"}]}' });
+  await Promise.all(tasks);
+  expect(list.machines).toEqual(records);
 });
 
 test("a spaces list that is not shown looks nothing up, and catches up when it is", async () => {
   let live = true;
   const timers: any[] = [], looked: string[][] = [], change: (() => void)[] = [];
   const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
-    spaces: () => [{ id: "s1", name: "a", folder: "/r", machine: null, tabs: [] }], panes: () => [], machines: () => [{ name: null, layout: "ready" }],
+    spaces: () => [{ id: "s1", name: "a", folder: "/r", machine: null, tabs: [] }], panes: () => [], machines: () => [{ name: null, layout: "ready" }], machineRecords: () => null,
     window: () => ({ visible: true, active: true }), checking: () => false, localStorage: { getItem: () => null, setItem() {} },
-    shared: () => null, setShared() {}, hc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
+    shared: () => null, setShared() {}, apc: async () => ({ code: 0, stdout: '{"machines":[]}' }), exec: async () => ({ code: 0, stdout: "/r\n", stderr: "" }),
     watchFolder: () => Object.assign(new Promise<void>(done => change.push(done)), { cancel() {} }),
   });
   const tasks: Promise<void>[] = [], cx: any = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
@@ -447,59 +478,188 @@ test("every agent has its space's color, as the space's card does, and only your
 });
 
 test("the right-click menus of agents, helpers and machines offer what applies", async () => {
-  let agents: any[] = [], machines: any[] = [];
+  let agents: any[] = [], machines: any[] = [], panes: any[] = [], tabs: any[] = [];
+  let terminals: any[] = [{ address: "t1" }, { address: "t2", parent: "t1" }];
+  let records: any[] | null = null;
   const items = await load("menu", "main.js", "items", {
-    View: class {}, agents: () => agents, machines: () => machines, panes: () => [], terminals: () => [{ address: "t1" }, { address: "t2", parent: "t1" }],
-    spaces: () => [{ tabs: [{ id: "b1", named: true }, { id: "b2" }] }],
+    View: class {}, agents: () => agents, machines: () => machines, machineRecords: () => records, panes: () => panes, terminals: () => terminals, spaces: () => [{ tabs }],
   });
   const menu = (tab: string, target: any) => items({ tab, target }).map(([label, command]: string[]) => `${label}: ${command}`);
-  const agent = { address: "t1", pane: "p1", tab: "b1", status: "idle", pinned: false };
+  const agent = { address: "t1", pane: "p1", tab: "b1", status: "idle", pinned: false, agent_name: null };
+  agents = [{ ...agent, agent_name: "Fix Login" }];
+  expect(menu("agent", { terminal: "t1" })).toEqual(["Rename agent: agent.rename", "Use its own title: agent.rename", "Pin to the top: terminal.pin", "Split right: pane.split", "Split down: pane.split", "Keep in the background: agent.background", "Close: pane.close"]);
+  agents = [{ ...agent, status: "working", pinned: true }];
+  expect(menu("agent", { terminal: "t1" })).toEqual(["Rename agent: agent.rename", "Unpin: terminal.pin", "Interrupt: agent.interrupt", "Split right: pane.split", "Split down: pane.split", "Keep in the background: agent.background", "Close: pane.close"]);
+  // Its own title is back once the name its card shows is gone: the agent's, else its pane's, else its tab's.
+  const own = () => items({ tab: "agent", target: { terminal: "t1" } }).filter(([label]: string[]) => label === "Use its own title").map(([, ...what]: any[]) => what);
+  tabs = [{ id: "b1", named: true }];
+  agents = [{ ...agent, agent_name: "Fix Login", pane_name: "server" }];
+  expect(own()).toEqual([["agent.rename", { terminal: "t1", name: "" }]]);
+  agents = [{ ...agent, pane_name: "server" }];
+  expect(own()).toEqual([["pane.rename", { pane: "p1", name: "" }]]);
   agents = [agent];
-  expect(menu("agent", { terminal: "t1" })).toEqual(["Rename: agent.rename", "Use its own title: agent.rename", "Pin to the top: terminal.pin", "Split right: pane.split", "Split down: pane.split", "Close: pane.close"]);
-  agents = [{ ...agent, tab: "b2", status: "working", pinned: true }];
-  expect(menu("agent", { terminal: "t1" })).toEqual(["Rename: agent.rename", "Unpin: terminal.pin", "Interrupt: agent.interrupt", "Split right: pane.split", "Split down: pane.split", "Close: pane.close"]);
+  expect(own()).toEqual([["tab.rename", { id: "b1", name: "" }]]);
+  agents = [agent, { ...agent, address: "t9", pane: "p9" }];
+  expect(own()).toEqual([]);
+  [tabs, agents] = [[{ id: "b1", named: false }], [agent]];
+  expect(own()).toEqual([]);
   expect(menu("agent", { terminal: "gone" })).toEqual([]);
+  // One with a starter goes back to that one instead.
+  terminals[0].parent = "t0";
+  terminals.push({ address: "t0", name: "lead" });
+  expect(menu("agent", { terminal: "t1" })).toContain("Send back to lead: terminal.park");
+  expect(menu("agent", { terminal: "t1" })).not.toContain("Keep in the background: agent.background");
+  terminals = [{ address: "t1" }, { address: "t2", parent: "t1" }];
+  // A tab keeps its agents only when it has one.
+  const close = (id: string) => items({ tab: "tab", target: { id, space: "s1" } }).slice(2);
+  expect(close("b1")).toEqual([["Close", "tab.close", { id: "b1" }], ["Close, keep agents", "tab.close", { id: "b1", keep_agents: true }]]);
+  expect(close("b2")).toEqual([["Close", "tab.close", { id: "b2" }]]);
+  // What an agent started and is no agent has no name to give; an agent without a pane has.
   expect(menu("helper", { terminal: "t2" })).toEqual(["Peek: terminal.peek", "Keep as a tab: terminal.keep", "Interrupt: agent.interrupt", "End: terminal.kill"]);
+  agents.push({ address: "t2", pane: "", tab: "", status: "idle", agent_name: "Second Look" });
+  for (const tab of ["agent", "helper"]) expect(menu(tab, { terminal: "t2" })).toEqual(["Peek: terminal.peek", "Rename agent: agent.rename", "Use its own title: agent.rename", "Keep as a tab: terminal.keep", "Interrupt: agent.interrupt", "End: terminal.kill"]);
+  // The pane shows t2 in place of its own terminal: that is the agent to name.
+  terminals = [{ address: "t1", agent_name: "Lead", name: "x" }, { address: "t2", parent: "t1" }];
+  panes = [{ pane: "p1", terminal: "t1", agent_terminal: "t2", name: "server" }];
+  expect(items({ tab: "pane", target: { pane: "p1", terminal: "t2" } }).slice(0, 2)).toEqual([["Rename agent", "agent.rename", { terminal: "t2" }], ["Rename", "pane.rename", { pane: "p1" }]]);
+  expect(menu("pane", { pane: "p1", terminal: "t2" })).toContain("Send back to Lead: terminal.park");
+  terminals[0].agent_name = null;
+  expect(menu("pane", { pane: "p1", terminal: "t2" })).toContain("Send back to server: terminal.park");
+  panes = [{ pane: "p1", terminal: "t1", agent_terminal: null }];
+  expect(menu("pane", { pane: "p1", terminal: "t1" })[0]).toBe("Rename: pane.rename");
   machines = [{ name: null, connected: true }, { name: "devbox", connected: true, off: false }];
-  expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
+  expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update apollo-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
   machines[1] = { name: "devbox", connected: false, off: false };
-  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Update herdr-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
+  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Update apollo-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
   machines[1] = { name: "devbox", connected: false, off: true };
   expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Rename: machine.rename", "Remove: machine.remove"]);
+  records = [{ name: "devbox", network: true }]; // Its name comes from the network.
+  expect(menu("machine", { machine: "devbox" })).toEqual(["Connect: machine.connect", "Remove: machine.remove"]);
   expect(menu("machine", { machine: null })).toEqual(["New space: space.new", "Add a machine: machine.add"]);
 });
 
-test("a right-click on an agent's card, its tile and a helper opens their menu, and a helper goes by the name it was given", async () => {
-  let handlers: Record<string, any> = {}, texts: string[] = [];
+test("an entry that takes a name away shows no key: the key asks for a name", async () => {
+  const shortcut = await load("menu", "main.js", "shortcut", { View: class {}, window: () => ({ platform: "macos" }),
+    directKey: (action: string) => ({ "pane.rename": "f2", "tab.rename": "alt-f2" })[action] ?? null });
+  expect([shortcut("pane.rename", { pane: "p1" }), shortcut("tab.rename", { id: "b1" })]).toEqual(["F2", "⌥F2"]);
+  expect([shortcut("pane.rename", { pane: "p1", name: "" }), shortcut("tab.rename", { id: "b1", name: "" })]).toEqual(["", ""]);
+});
+
+test("those an agent started stand below it, set in, and move with it in every order", async () => {
+  // What is drawn: texts, tips and how far each card is set in.
+  let handlers: Record<string, any> = {}, texts: string[] = [], tips: string[] = [], icons: string[] = [], sets: [string, number][] = [];
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => {
-    if (key === "on_mouse_down") handlers[args[0]] = [...(handlers[args[0]] ?? []), args[1]];
+    if (key === "on_mouse_down" || key === "on_click") handlers[key] = [...(handlers[key] ?? []), args.at(-1)];
+    if (key === "child" && typeof args[0] === "string") texts.push(args[0]);
+    if (key === "tooltip") tips.push(args[0]);
+    if (key === "id" && /^agent-(?!icon|section)/.test(args[0])) sets.push([args[0].slice(6), 0]);
+    if (key === "ml") sets.at(-1)![1] = args[0];
+    return el;
+  } });
+  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "working", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it", pane_name: null, agent_name: null, pinned: false, starter: null, depth: 0 };
+  const child = (address: string, starter: string, depth: number, more = {}) => ({ ...agent, address, pane: "", tab: "", title: "", starter, depth, ...more });
+  // As agents() lists them. t6 was kept: it has a pane, and t7, which it started, stands below it.
+  const other = { ...agent, address: "t5", pane: "p5", tab: "b5", title: "Other work", space: "s2", space_name: "Docs", seq: 9 };
+  let list: any[] = [{ ...agent, status: "idle" }, child("t2", "t1", 1), child("devbox/t4", "t2", 2), child("t8", "devbox/t4", 3), child("t3", "t1", 1, { agent_name: "Second Look" }), other,
+    { ...agent, address: "t6", pane: "p6", tab: "b6", title: "Kept", seq: 5 }, child("t7", "t6", 1)];
+  const names: Record<string, any> = { t2: { name: "tests" }, "devbox/t4": { template: "review" }, t3: { name: "x", agent_name: "Second Look" }, t8: { name: "deep" }, t7: { name: "seven" } };
+  const opened: any[] = [], orders: string[][] = [];
+  let grouped = false;
+  const h = await harness({
+    agents: () => list, terminals: () => [...list.map(a => ({ address: a.address, state: "live", ...names[a.address] })), { address: "t9", parent: "t1", state: "live", name: "server" }],
+    panes: () => [], spaces: () => [{ id: "s1", tabs: [] }], shared: (key: string) => key === "agents.sort" && grouped ? "grouped" : null, setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name,
+    openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: (path: string) => { icons.push(path); return el; }, image: () => el,
+  });
+  const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();
+  const rows = (folded = false, boxes: any = null) => { handlers = {}; texts = []; tips = []; icons = []; sets = []; opened.length = h.actions.length = 0; return view.rows(theme, folded, boxes); };
+  const family = ["t1", "t2", "devbox/t4", "t8", "t3"], order = () => orders.at(-1)!;
+
+  // By priority. t1 is idle and what it started works: they don't lift it.
+  rows();
+  expect(order()).toEqual(["t5", "t6", "t7", ...family]);
+  expect(sets).toEqual([["t5", 0], ["t6", 0], ["t7", 16], ["t1", 0], ["t2", 16], ["devbox/t4", 32], ["t8", 32], ["t3", 16]]); // Two steps at most.
+  expect(icons.filter(icon => icon.includes("corner-down-right"))).toHaveLength(5);
+  expect(tips.filter(tip => tip.includes("from "))).toEqual(["Shop · seven · from Kept", "Shop · tests · from Fix it", "Shop · review · from tests · devbox", "Shop · deep · from review", "Shop · Second Look · from Fix it"].map(tip => expect.stringContaining(tip)));
+  expect(texts.join()).not.toContain("server"); // No agent.
+  // The one that waits lifts them all, and stays where it is among them. The next and the previous agent go by that, too.
+  list = list.map(a => a.address === "t3" ? { ...a, status: "blocked" } : a);
+  for (const folded of [false, true]) {
+    rows(folded);
+    expect(order()).toEqual([...family, "t5", "t6", "t7"]);
+    expect(sets.map(([address]) => address)).toEqual(order());
+    for (const open of handlers.on_mouse_down) open();
+    expect(opened.map((o) => [o.props.tab, o.props.target.terminal])).toEqual(order().map(address => [["t1", "t5", "t6"].includes(address) ? "agent" : "helper", address]));
+    for (const click of handlers.on_click) click(null, { stop_propagation() {} });
+    expect(h.actions.slice(0, 2)).toEqual([["pane.focus", { pane: "p1" }], ["terminal.peek", { terminal: "t2" }]]);
+    if (folded) expect([tips[0], tips[4]]).toEqual(["Fix it · Shop · Idle", "Second Look · from Fix it · Shop · Needs you"]);
+  }
+  view.narrow = true;
+  rows();
+  expect(sets.slice(0, 3)).toEqual([["t1", 0], ["t2", 8], ["devbox/t4", 16]]);
+  view.narrow = false;
+
+  // In the box of the machine its starter runs on, with its own machine's name.
+  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([8, 0]);
+  expect(texts).toContain("Shop · devbox · <1m");
+  // Only one with a pane of its own is pinned; what it started goes with it.
+  list = list.map(a => ["t6", "t2"].includes(a.address) ? { ...a, pinned: true } : a);
+  expect(rows().length).toBe(9); // With the heading of the pinned ones.
+  expect(order()).toEqual(["t6", "t7", ...family, "t5"]);
+  grouped = true;
+  expect(rows().length).toBe(11);
+  expect(order()).toEqual(["t6", "t7", ...family, "t5"]);
+  // Kept as a tab, it is an agent like the others.
+  list = list.map(a => a.address === "t3" ? { ...a, pane: "p3", tab: "b3", starter: null, depth: 0 } : a);
+  rows();
+  expect(sets.find(([address]) => address === "t3")).toEqual(["t3", 0]);
+});
+
+test("agents in the background are a group of their own at the end, called as their cards were", async () => {
+  let handlers: any[] = [], texts: string[] = [], ids: string[] = [];
+  const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => {
+    if (key === "on_click") handlers.push(args.at(-1));
+    if (key === "id") ids.push(args[0]);
     if (key === "child" && typeof args[0] === "string") texts.push(args[0]);
     return el;
   } });
-  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "working", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it" };
-  const opened: any[] = [];
+  const agent = { address: "t1", pane: "p1", tab: "b1", tab_name: "", space: "s1", space_name: "Shop", status: "idle", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it", pane_name: null, agent_name: null, pinned: false, background: false };
+  const back = (address: string, more = {}) => ({ ...agent, address, pane: "", tab: "", background: true, title: address, ...more });
+  let list: any[] = [agent, back("t2", { title: "✳ Fix the flaky test", status: "blocked" }), back("t6", { starter: "t2", depth: 1 }), back("t3", { tab_name: "Release", title: "x" }), back("t4", { pane_name: "server", tab_name: "Release" }),
+    back("t5", { tab_name: "Claude", title: "~/code" }), back("devbox/t7", { space: "", space_name: "api", agent_name: "Reviewer" })];
+  const orders: string[][] = [], told: any[] = [];
+  let grouped = false, hidden: string[] = [];
   const h = await harness({
-    agents: () => [agent], terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", name: "tests", program: {} }],
-    panes: () => [{ terminal: "t2", tab: "b2", name: "Unit Tests" }], spaces: () => [], shared: () => null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null, markFill: () => "#fff",
-    openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+    agents: () => list, terminals: () => list.map(a => ({ address: a.address, state: "live", parent: a.address === "t6" ? "t2" : undefined, name: a.address === "t6" ? "tests" : undefined, program: a.program, agent_name: a.agent_name })),
+    panes: () => [], spaces: () => [{ id: "s1", tabs: [] }], shared: (key: string) => key === "agents.sort" ? grouped ? "grouped" : null : key === "agents.folded" ? hidden : null, setShared: (...args: any[]) => told.push(args),
+    setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
   });
-  for (const [folded, want] of [[false, [["agent", "t1"], ["helper", "t2"]]], [true, [["agent", "t1"]]]] as const) {
-    [handlers, texts, opened.length] = [{}, [], 0];
-    h.agents().rows({ blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, folded);
-    for (const open of handlers.right) open();
-    expect(opened.map((o) => [o.mod, o.props.tab, o.props.target.terminal])).toEqual(want.map(([tab, terminal]) => ["menu", tab, terminal]));
-    if (!folded) expect(texts).toContain("Unit Tests");
+  const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();
+  const rows = (folded: boolean, boxes: any = null) => { handlers = []; texts = []; ids = []; return view.rows(theme, folded, boxes); };
+  for (grouped of [false, true]) {
+    // By priority or by space: after the others, with a heading and how many there are.
+    expect(rows(false).length).toBe(8 + (grouped ? 1 : 0));
+    expect(orders.at(-1)![0]).toBe("t1");
+    expect(orders.at(-1)!.slice(1, 3)).toEqual(["t2", "t6"]); // With the one that it started.
+    expect(texts.slice(texts.indexOf("Background"), texts.indexOf("Background") + 2)).toEqual(["Background", "6"]);
+    expect(texts).toContain("Fix the flaky test"); // Its title, as on its card before.
+    for (const name of ["Release", "server", "Claude", "tests", "Reviewer"]) expect(texts).toContain(name);
+    expect(texts).not.toContain("~/code");
+    expect(texts.filter(text => text.startsWith("Shop ·")).length).toBe(grouped ? 5 : 6); // Each says its space.
+    expect(rows(true).length).toBe(7);
   }
-});
-
-test("folded, an agent's tile shows a helper that needs you", async () => {
-  const badges: string[] = [];
-  const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "tooltip") badges.push(args[0]); return el; } });
-  const agent = { address: "t1", pane: "p1", tab: "b1", space: "s1", space_name: "Shop", status: "idle", program: { name: "Claude", icon: "x.svg", agent: true }, seq: 1, title: "Fix it" };
-  const h = await harness({
-    agents: () => [agent], terminals: () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", status: "blocked", program: {} }],
-    panes: () => [], spaces: () => [], shared: () => null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null, markFill: () => "#fff", div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
-  });
-  h.agents().rows({ blocked: "#f00", chrome: "#000" }, true);
-  expect(badges).toEqual([expect.stringContaining("Needs you")]);
+  // A click shows it over the tab, as an agent that another one started.
+  grouped = false;
+  rows(false);
+  h.actions.length = 0;
+  handlers[ids.filter(id => id.startsWith("agent-") && !id.startsWith("agent-icon")).indexOf("agent-t2")](null, { stop_propagation() {} });
+  expect(h.actions).toEqual([["terminal.peek", { terminal: "t2" }]]);
+  // Each machine has its own, and a folded group stays closed.
+  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([7, 2]);
+  hidden = ["background"];
+  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([2, 2]);
+  // A pinned one is with the pinned.
+  hidden = [];
+  list = list.map(a => a.address === "t3" ? { ...a, pinned: true } : a);
+  rows(false);
+  expect([orders.at(-1)![0], texts[texts.indexOf("Background") + 1]]).toEqual(["t3", "5"]);
 });

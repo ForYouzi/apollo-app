@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { buildRows, changeOf, findIn, overlay, parseDiff, patchOf, rangesOf } from "../defaults/mods/changes/diff.js";
+import { buildRows, changeOf, findIn, overlay, parseFile, patchOf, rangesOf, splitDiff } from "../defaults/mods/changes/diff.js";
 import { newComment, placeComments } from "../defaults/mods/changes/review.js";
 import { contrast, over, paint } from "../defaults/mods/changes/paint.js";
 
+const parseDiff = (text: string) => splitDiff(text).map(parseFile);
 const id = (c: string) => c.repeat(40);
 const file = (body: string, from = 10) => parseDiff(`diff --git a/a.js b/a.js\nindex ${id("1")}..${id("2")} 100644\n--- a/a.js\n+++ b/a.js\n@@ -${from},9 +${from},9 @@\n${body}`)[0];
 const none = { folded: () => false, opened: () => false };

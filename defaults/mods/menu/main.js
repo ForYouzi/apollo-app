@@ -1,4 +1,4 @@
-// Context menus (Herdr's items). Opened as a popup with
+// Context menus (Apollo's items). Opened as a popup with
 // props { tab: "pane" | "tab" | "space" | "agent" | "helper" | "machine" | "global", target }.
 // Whatever is here is in the command palette too.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, machines, run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec } from "herdr";
+import { agents, machines, machineRecords, run, props, closeOverlay, openOverlay, theme, directKey, window, terminals, spaces, panes, exec } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -22,6 +22,9 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
+// What people call the agent that started another: its name, its pane's, else the core's.
+const nameOf = (t) => t.agent_name || panes().find((p) => p.terminal === t.address)?.name || t.name || t.address;
+
 function items(p, git) {
   p = p ?? {};
   const tg = p.target ?? {};
@@ -32,13 +35,14 @@ function items(p, git) {
       const term = all.find((t) => t.address === tg.terminal);
       const parent = term?.parent && all.find((t) => t.address === term.parent);
       // Once they go to the program, Shift+right-click still opens this menu.
-      const toProgram = term?.labels?.["herdr.right-click"] === "program";
+      const toProgram = term?.labels?.["apollo.right-click"] === "program";
       // A terminal shown outside a tab (a layout terminal block, a window) has
       // no pane to split, zoom or close: its pane is the block's id.
-      const inTab = panes().some((pane) => pane.pane === tg.pane);
+      const inTab = panes().find((pane) => pane.pane === tg.pane);
       return [
         ...(inTab
           ? [
+              ...(inTab.agent_terminal ? [["Rename agent", "agent.rename", { terminal: inTab.agent_terminal }]] : []),
               ["Rename", "pane.rename", { pane: tg.pane }],
               ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
               ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
@@ -52,7 +56,7 @@ function items(p, git) {
                 : ["Send right-clicks to pane", "terminal.right_click", { terminal: term.address, to: "program" }],
             ]
           : []),
-        ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
+        ...(parent ? [[`Send back to ${nameOf(parent)}`, "terminal.park", { terminal: term.address }]] : []),
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
       ];
     }
@@ -61,6 +65,7 @@ function items(p, git) {
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
         ["Close", "tab.close", { id: tg.id }],
+        ...(agents().some((a) => a.tab === tg.id) ? [["Close, keep agents", "tab.close", { id: tg.id, keep_agents: true }]] : []),
       ];
     case "space":
       return [
@@ -72,27 +77,32 @@ function items(p, git) {
     case "agent": {
       const agent = agents().find((a) => a.address === tg.terminal);
       if (!agent) return [];
+      if (!agent.pane) return items({ tab: "helper", target: tg }, git);
       const { address: terminal, pane } = agent;
-      const alone = agents().filter((a) => a.tab === agent.tab).length < 2;
-      const named = agent.pane_name || (alone && spaces().some((s) => s.tabs.some((c) => c.id === agent.tab && c.named)));
       const live = terminals(), parent = live.find((t) => t.address === live.find((t) => t.address === terminal)?.parent);
+      const alone = agents().filter((a) => a.tab === agent.tab).length < 2;
+      // What takes the name off that its card shows.
+      const named = agent.agent_name ? ["agent.rename", { terminal, name: "" }] : agent.pane_name ? ["pane.rename", { pane, name: "" }]
+        : alone && spaces().some((s) => s.tabs.some((c) => c.id === agent.tab && c.named)) ? ["tab.rename", { id: agent.tab, name: "" }] : null;
       return [
-        ["Rename", "agent.rename", { terminal }],
-        ...(named ? [["Use its own title", "agent.rename", { terminal, name: "" }]] : []),
+        ["Rename agent", "agent.rename", { terminal }],
+        ...(named ? [["Use its own title", ...named]] : []),
         [agent.pinned ? "Unpin" : "Pin to the top", "terminal.pin", { terminal, pinned: !agent.pinned }],
         ...(agent.status === "working" ? [["Interrupt", "agent.interrupt", { terminal }]] : []),
         ["Split right", "pane.split", { direction: "right", pane }],
         ["Split down", "pane.split", { direction: "down", pane }],
-        ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal }]] : []),
+        parent ? [`Send back to ${nameOf(parent)}`, "terminal.park", { terminal }] : ["Keep in the background", "agent.background", { terminal }],
         ["Close", "pane.close", { pane }],
       ];
     }
     case "helper": {
       // One with a pane of its own is an agent like the others.
-      if (agents().some((a) => a.address === tg.terminal)) return items({ tab: "agent", target: tg }, git);
-      const { terminal } = tg;
+      const { terminal } = tg, agent = agents().find((a) => a.address === terminal);
+      if (agent?.pane) return items({ tab: "agent", target: tg }, git);
       return [
         ["Peek", "terminal.peek", { terminal }],
+        ...(agent ? [["Rename agent", "agent.rename", { terminal }]] : []),
+        ...(agent?.agent_name ? [["Use its own title", "agent.rename", { terminal, name: "" }]] : []),
         ["Keep as a tab", "terminal.keep", { terminal }],
         ["Interrupt", "agent.interrupt", { terminal }],
         ["End", "terminal.kill", { terminal }],
@@ -100,11 +110,12 @@ function items(p, git) {
     }
     case "machine": {
       const machine = tg.machine ?? null, m = machines().find((k) => k.name === machine);
+      const member = m?.off && machineRecords()?.find((k) => k.name === machine)?.network; // Its name comes from the network.
       if (!machine) return [["New space", "space.new", { machine: "" }], ["Add a machine", "machine.add", {}]];
       return [
         ...(m?.connected ? [["New space there", "space.new", { machine }]] : [["Connect", "machine.connect", { machine }]]),
-        ["Rename", "machine.rename", { machine }],
-        ...(m && !m.off ? [["Update herdr-core", "machine.update", { machine }]] : []),
+        ...(member ? [] : [["Rename", "machine.rename", { machine }]]),
+        ...(m && !m.off ? [["Update apollo-core", "machine.update", { machine }]] : []),
         ...(m?.off ? [] : [["Disconnect", "machine.disconnect", { machine }]]),
         ["Remove", "machine.remove", { machine }],
       ];
@@ -123,7 +134,7 @@ function items(p, git) {
 }
 
 function menuIcon(command, args) {
-  const own = { "terminal.pin": args?.pinned === false ? "pin-off" : "pin", "agent.interrupt": "square", "terminal.keep": "plus", "terminal.kill": "x", "terminal.peek": "search",
+  const own = { "terminal.pin": args?.pinned === false ? "pin-off" : "pin", "agent.interrupt": "square", "agent.background": "minus", "terminal.keep": "plus", "terminal.kill": "x", "terminal.peek": "search",
     "machine.add": "plus", "machine.connect": "server", "machine.update": "archive", "machine.disconnect": "minus", "machine.remove": "x" }[command];
   const name = own ? own : command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
@@ -178,11 +189,16 @@ function formatShortcut(keys, mac) {
 
 // The key bound to a command, for the hint on the right.
 function shortcut(name, args) {
+  // The key of a rename asks for a name; this one takes it away.
+  if (args?.name === "") return "";
+  if (args?.keep_agents) return ""; // The key of tab.close ends them.
   // `pane.split:right` binds pane.split with { direction: "right" }.
   const value = args && Object.values(args)[0];
-  const k = keys().find((b) => b.section === "global" && (b.action === name || b.action === `${name}:${value}`));
-  return formatShortcut(k?.keys, window()?.platform === "macos");
+  return formatShortcut(directKey(name, `${name}:${value}`), window()?.platform === "macos");
 }
+
+// What an entry runs, and with what.
+const keyOf = ([, command, args]) => JSON.stringify([command, args]);
 
 export default class Menu extends View {
   init(_props, cx) {
@@ -200,8 +216,21 @@ export default class Menu extends View {
       });
   }
 
-  choose(i, cx) {
-    const it = items(props(), this.git)[i];
+  // The list can change while it is open: the chosen entry stays chosen, and `at` is only the row it is
+  // in now. False once it is gone: then nothing is chosen, until the person moves.
+  follow(list) {
+    if (this.on && this.on.at === this.at) {
+      const i = list.findIndex(it => keyOf(it) === this.on.key);
+      this.at = this.on.at = i < 0 ? Math.max(0, Math.min(this.at, list.length - 1)) : i;
+      return i >= 0;
+    }
+    this.at = Math.max(0, Math.min(this.at, list.length - 1));
+    this.on = list[this.at] && { at: this.at, key: keyOf(list[this.at]) };
+    return Boolean(this.on);
+  }
+
+  choose(key) {
+    const it = items(props(), this.git).find(it => keyOf(it) === key);
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
@@ -210,7 +239,8 @@ export default class Menu extends View {
 
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git);
+    const list = items(props(), this.git), chosen = this.follow(list);
+    const move = by => { this.at = (this.at + by + list.length) % list.length; this.on = null; };
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
@@ -220,9 +250,9 @@ export default class Menu extends View {
       .bg(t.popover)
       .text_size("normal")
       .on_key_down((e, cx) => {
-        if (e.key === "down") this.at = (this.at + 1) % list.length;
-        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") this.choose(this.at, cx);
+        if (e.key === "down") move(1);
+        else if (e.key === "up") move(-1);
+        else if (e.key === "enter") this.choose(this.on?.key);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.notify();
@@ -230,9 +260,9 @@ export default class Menu extends View {
       .children(
         list.map((it, i) =>
           v_flex()
-            .when(i > 0 && (it[1].endsWith(".close") || ["machine.remove", "terminal.kill"].includes(it[1]) || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+            .when(i > 0 && (it[1].endsWith(".close") && !it[2]?.keep_agents || ["machine.remove", "terminal.kill"].includes(it[1]) || it[1] === "app.help" || (it[1] === "app.theme" && list[i - 1][1] !== "app.theme")), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
-            .id(`mi-${i}`)
+            .id(`mi-${keyOf(it)}`)
             .h(31)
             .px(8)
             .gap(9)
@@ -240,9 +270,9 @@ export default class Menu extends View {
             .items_center()
             .justify_between()
             .text_color(t.foreground)
-            .when(i === this.at, (el) => el.bg(t.selected))
+            .when(chosen && i === this.at, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => this.choose(i, cx))
+            .on_click(() => this.choose(keyOf(it)))
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))
             .child(div().text_size("small").text_color(t.dim).child(shortcut(it[1], it[2])))),

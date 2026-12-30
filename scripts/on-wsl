@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# The app on a new, real WSL: first its test (src/window/look/wsl.rs), then the app itself with a
+# window, twice. Only in CI on Windows: it installs an Ubuntu.
+#
+#   scripts/on-wsl <test program> <apollo-app.exe> <folder> <folder for a picture>
+#
+# <folder> keeps the Linux apollo-core that the app installs there. An empty one is filled: it is
+# built in that Ubuntu, 10 minutes. TODO: no folder any more once apollo-core v0.1.0 is released.
+# APC_BIN is a folder with the apc.exe of Windows, which the app must not take for one of Linux.
+set -euo pipefail
+[[ -n ${CI:-} && ${RUNNER_OS:-} == Windows ]] || { echo "on-wsl: this installs an Ubuntu; CI on Windows only" >&2; exit 2; }
+tests=$1 program=$2 kept=$3 pictures=$4
+mkdir -p "$pictures"
+# Paths of Linux stay as they are; cygpath makes those of Windows.
+export WSL_UTF8=1 MSYS2_ARG_CONV_EXCL='*' MSYS_NO_PATHCONV=1
+distro=Ubuntu-24.04
+guest() { wsl.exe -d "$distro" --cd "$(cygpath -w "$PWD")" -e "$@" </dev/null; }
+pid='' home=''
+finish() {
+  code=$?
+  [[ $code == 0 || -z $home ]] || cat "$home/start.log" "$home/app.log" || true
+  [[ -z $pid ]] || kill "$pid" 2>/dev/null || true
+  wsl.exe --shutdown </dev/null # What runs after this has its memory back.
+}
+trap finish EXIT
+for _ in 1 2 3; do wsl.exe --install -d "$distro" --no-launch --web-download </dev/null && break; sleep 10; done
+guest uname -a
+
+releases=/var/tmp/apollo-releases
+mkdir -p "$kept"
+if [[ ! -s $kept/core.tar ]]; then
+  # shellcheck disable=SC2016
+  guest env ZIG_VERSION="$ZIG_VERSION" bash -euo pipefail -c '
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get -qq update
+    apt-get -qq install -y --no-install-recommends build-essential ca-certificates curl git python3 xz-utils >/dev/null
+    curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+    curl -fsSL --retry 3 -o /var/tmp/zig.tar.xz "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+    echo "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00  /var/tmp/zig.tar.xz" | sha256sum -c -
+    tar -xJf /var/tmp/zig.tar.xz -C /var/tmp
+    export PATH="$HOME/.cargo/bin:/var/tmp/zig-x86_64-linux-$ZIG_VERSION:/usr/local/bin:/usr/bin:/bin"
+    scripts/ci-core "$1" "file://$1"' - "$releases"
+  guest tar -cf "$kept/core.tar" -C "$releases" core
+else
+  guest mkdir -p "$releases"
+  guest tar -xf "$kept/core.tar" -C "$releases"
+fi
+
+home=$(mktemp -d)
+log=$home/start.log
+export PATH=$APC_BIN:$PATH APOLLO_ON_WSL=$distro APC_SESSION=dev-wsl APC_RELEASES_URL=file://$releases
+export APOLLO_APP_HOME APOLLO_APP_NO_UPDATE=1 APOLLO_APP_NO_SOUND=1
+APOLLO_APP_HOME=$(cygpath -w "$home")
+for test in wsl::tests::windows_wslpath_round_trip_uses_real_mounts window::look::wsl::a_new_wsl_gets_a_core_and_a_terminal; do
+  "$tests" --include-ignored --exact "$test" --nocapture --test-threads=1 | tee "$home/test.log"
+  # A name that no test has any more passes too, with none run.
+  grep -q '^test result: ok\. 1 passed;' "$home/test.log" || { echo "on-wsl: $test did not run" >&2; exit 1; }
+done
+
+# What that window left is there for the app itself, with its window on the screen.
+own=(env)
+app() { "$program" "$@"; }
+apc() { guest env APC_SESSION=dev-wsl /root/.local/bin/apc "$@"; }
+# shellcheck source=scripts/real-app.sh
+. "$(dirname "$0")/real-app.sh"
+new_shell() { [[ $(shell_of "$terminal") =~ ^[0-9]+$ && $(shell_of "$terminal") != $(cat "$home/left.pid") ]]; }
+before=$(shown "$home/left.json")
+terminal=$(jq -r '.spaces[0].tabs[0].terminals[0].terminal' <"$home/left.json" | tr -d '\r')
+# Longer than Windows leaves a distribution running that nobody uses.
+sleep 90
+start
+until_so "the same as before" same
+[[ $(shell_of "$terminal") == $(cat "$home/left.pid") ]] || { echo "on-wsl: another shell" >&2; exit 1; }
+until_so "what was there" says "$terminal" 49
+types u n a m e space - o enter
+until_so "typing goes on" says "$terminal" GNU/Linux
+app shot "$(cygpath -wa "$pictures")\\wsl.png"
+app "do" window.close
+until_so "it ended" gone
+
+echo "as after Windows was restarted: a new shell in every place"
+wsl.exe --shutdown </dev/null
+start
+until_so "the same places" same
+until_so "a new shell" new_shell
+types u n a m e space - r enter
+until_so "it answers" says "$terminal" '.*-microsoft-.*'
+app "do" window.close
+until_so "it ended again" gone
+echo "on-wsl: ok"

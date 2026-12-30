@@ -25,7 +25,10 @@ for next in "${fallbacks[@]}" ""; do
   fi
   [ -n "$next" ] || break
   echo "package archive $current failed; using $next"
-  sudo sed -i "s|$current|$next|g" /etc/apt/sources.list
+  # Newer images have their archives in the second file.
+  for list in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
+    [ ! -f "$list" ] || sudo sed -i "s|$current|$next|g" "$list"
+  done
   current=$next
   # An install cut off by the timeout can leave packages half set up.
   sudo dpkg --configure -a || true

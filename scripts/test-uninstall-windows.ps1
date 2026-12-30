@@ -11,12 +11,12 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) "ci-apollo uninstall-$id"
 $registry = "Software\ApolloTest-$id"
 $envKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$registry\Environment")
 try {
-    $destination = Join-Path $tmp 'Programs\herdr-app'
+    $destination = Join-Path $tmp 'Programs\apollo-app'
     $menu = Join-Path $tmp 'Apollo.lnk'
     $shell = New-Object -ComObject WScript.Shell
     $kept = '%USERPROFILE%\bin;;C:\other;'
     foreach ($kind in 'ExpandString', 'String') {
-        $envKey.SetValue('Path', "$kept;$destination\;C:\other\herdr-app;$destination", $kind)
+        $envKey.SetValue('Path', "$kept;$destination\;C:\other\apollo-app;$destination", $kind)
         foreach ($suffix in '', '.old', '.old-backup', '.new', '.install-stage', '-other') {
             New-Item -ItemType Directory -Path "$destination$suffix" -Force | Out-Null
         }
@@ -49,7 +49,7 @@ try {
         }
         Remove-ApolloApp $destination $menu "$registry\Uninstall" "$registry\Environment"
         $raw = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        Assert ($raw -ceq "$kept;C:\other\herdr-app") "Unrelated PATH entries changed: $raw"
+        Assert ($raw -ceq "$kept;C:\other\apollo-app") "Unrelated PATH entries changed: $raw"
         Assert ($envKey.GetValueKind('Path') -eq $kind) 'PATH registry type changed'
         Assert (-not (Test-Path "HKCU:\$registry\Uninstall")) 'Installed Apps entry remains'
         Assert ((Test-Path $menu) -eq ($kind -eq 'String')) 'Wrong shortcut removed'
@@ -65,11 +65,11 @@ try {
     Assert ($refused -and (Test-Path "HKCU:\$registry\Uninstall")) 'Removed another registration'
     Remove-Item -LiteralPath "HKCU:\$registry\Uninstall"
 
-    # A stale registration must not claim a replacement Herdr installation or its PATH.
+    # A stale registration must not claim a replacement Apollo installation or its PATH.
     $envKey.SetValue('Path', "$kept;$destination", 'ExpandString')
     Register-ApolloUninstall $destination '1.2.3' "$registry\Uninstall"
     New-Item -ItemType Directory -Path $destination | Out-Null
-    foreach ($file in 'herdr-app.exe', 'uninstall.ps1', 'personal.txt') {
+    foreach ($file in 'other-app.exe', 'uninstall.ps1', 'personal.txt') {
         New-Item -ItemType File -Path "$destination\$file" | Out-Null
     }
     Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment"
@@ -84,7 +84,7 @@ try {
     }
     Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment"
     Assert (-not (Test-Path "$destination\apollo-app.exe")) 'Apollo remains in mixed folder'
-    foreach ($file in 'herdr-app.exe', 'uninstall.ps1', 'personal.txt') {
+    foreach ($file in 'other-app.exe', 'uninstall.ps1', 'personal.txt') {
         Assert (Test-Path "$destination\$file") "Removed $file from mixed folder"
     }
     $raw = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)

@@ -5,6 +5,7 @@
 //! derived from the palette (dark or light by its background), so every
 //! theme is consistent and overrides only need what they change.
 
+use crate::logs::Level;
 use crate::vt::Rgb;
 use gpui::{Hsla, Pixels, Rgba, px};
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-/// A terminal palette, as herdr-app shipped them.
+/// A terminal palette, as apollo-app shipped them.
 #[derive(Clone)]
 struct Palette {
     background: u32,
@@ -98,7 +99,6 @@ const THEMES: &[(&str, &str)] = &[
     ("apollo", include_str!("../defaults/themes/apollo.json")),
     ("atom-one-dark", include_str!("../defaults/themes/atom-one-dark.json")),
 ];
-pub const SHIPPED_THEMES: &[&str] = &["apollo", "atom-one-dark"];
 
 /// `themes/<name>.json`: a palette, plus `colors` overrides like settings.json's.
 #[derive(Deserialize)]
@@ -147,7 +147,6 @@ const RETIRED: &[(&str, &[&str])] = &[
         "8cc91a0c04b04c33a984848843257138d4c4d91d16128114185ea442c21f1dd0",
         "bc20e7639c9ade1a905fcdde89bb4a57b47ced8d5f84ba10277bb50527f65959",
     ]),
-    ("layouts/win98.svg", &["e678058d704b89dc809d85c9ecfd4b1b011d01a3589ff85d2e056091561b1c45"]),
 ];
 
 /// Removes them once the layout is gone (`mods::sync_layouts`), unless they were
@@ -176,6 +175,11 @@ fn remove_written(home: &std::path::Path, files: &[(&str, &[&str])]) {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+/// Whether a theme file is one the app wrote, now or before.
+pub(crate) fn written_theme(file: &str, bytes: &[u8]) -> bool {
+    THEMES.iter().chain(PREVIOUS_THEMES).any(|(name, text)| file == format!("{name}.json") && text.as_bytes() == bytes)
 }
 
 fn install_theme(path: &std::path::Path, name: &str, text: &str) {
@@ -227,7 +231,7 @@ fn parse_theme_file(name: &str, text: &str) -> Result<(Palette, BTreeMap<String,
 
 #[test]
 fn shipped_theme_upgrades_preserve_personal_edits() {
-    let root = std::env::temp_dir().join(format!("herdr-theme-upgrades-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("apollo-theme-upgrades-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     for (name, previous) in PREVIOUS_THEMES {
         let path = root.join(format!("{name}.json"));
@@ -248,7 +252,7 @@ fn shipped_theme_upgrades_preserve_personal_edits() {
 
 #[test]
 fn files_of_a_retired_layout_go_unless_edited_linked_or_in_use() {
-    let home = crate::test_tmp().join(format!("herdr-retired-{}", std::process::id()));
+    let home = crate::test_tmp().join(format!("apollo-retired-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     let (theme, layout, clicks) = (home.join("themes/win98.json"), home.join("layouts/mine.json"), home.join("layouts/.state/mine.json"));
     for folder in ["themes", "layouts/.state"] { std::fs::create_dir_all(home.join(folder)).unwrap(); }
@@ -300,12 +304,20 @@ fn shipped_theme_files() {
         found.insert(name.to_owned());
     }
     assert_eq!(found, THEMES.iter().map(|(n, _)| n.to_string()).collect());
-    assert_eq!(found, SHIPPED_THEMES.iter().map(|n| n.to_string()).collect());
 }
 
 /// Whether `name` is a theme that can be shown.
 pub fn theme_exists(name: &str) -> bool {
     palette(name).is_ok()
+}
+
+/// Why a theme can't be shown.
+pub fn theme_problem(name: &str) -> Option<String> {
+    palette(name).err()
+}
+
+pub fn ships_theme(name: &str) -> bool {
+    PRESETS.contains(&name) || THEMES.iter().any(|(n, _)| *n == name)
 }
 
 /// Whether a theme is light (by its background), for picking its half of a pair.
@@ -431,7 +443,13 @@ pub struct Person {
     pub sounds: Sounds,
     #[serde(skip_serializing_if = "NotificationDelivery::is_in_app")]
     pub notifications: NotificationDelivery,
-    /// The herdr-core to use, when it isn't where Herdr looks (core_bin.rs).
+    /// Where terminals start when nobody said where. Without it: where the focused one is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_folder: Option<String>,
+    /// How much history a terminal keeps, in MB. Without it: core's setting, and 10,000 lines here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_mb: Option<u16>,
+    /// The apollo-core to use, when it isn't where Apollo looks (core_bin.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub core: Option<String>,
     /// Windows only: the WSL distribution that runs "This computer" (wsl.rs).
@@ -466,9 +484,6 @@ pub struct Person {
     pub ui_text_small: f32,
     pub ui_text_normal: f32,
     pub ui_text_big: f32,
-    /// Anonymous usage data (telemetry.rs). On unless set to false.
-    #[serde(skip_serializing_if = "is_true")]
-    pub telemetry: bool,
     /// Allow terminal programs (including remote ones) to copy text locally.
     #[serde(skip_serializing_if = "is_true")]
     pub clipboard_write: bool,
@@ -494,6 +509,9 @@ pub struct Person {
     pub appearance: Appearance,
     #[serde(skip_serializing_if = "UpdateMode::is_auto")]
     pub updates: UpdateMode,
+    /// What app.log gets (logs.rs).
+    #[serde(skip_serializing_if = "Level::is_info")]
+    pub log: Level,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<crate::layout::ThemeChoice>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -559,6 +577,8 @@ impl Default for Person {
             zoom: 1.0,
             sounds: Sounds::default(),
             notifications: NotificationDelivery::default(),
+            start_folder: None,
+            history_mb: None,
             core: None,
             wsl: None,
             font: None,
@@ -574,7 +594,6 @@ impl Default for Person {
             ui_text_small: 1.0,
             ui_text_normal: 1.0,
             ui_text_big: 1.0,
-            telemetry: true,
             clipboard_write: true,
             copy_on_select: true,
             restore_agents: true,
@@ -584,6 +603,7 @@ impl Default for Person {
             option_as_alt: OptionAsAlt::Auto,
             appearance: Appearance::System,
             updates: UpdateMode::Auto,
+            log: Level::Info,
             theme: None,
             colors: BTreeMap::new(),
             layouts: serde_json::Value::Null,
@@ -597,6 +617,8 @@ pub enum NotificationDelivery {
     #[default]
     InApp,
     System,
+    /// None about agents. What the app itself says still shows in it.
+    Off,
 }
 
 impl NotificationDelivery {
@@ -640,7 +662,7 @@ pub struct Settings {
     pub theme_dark: String,
     /// Whether the window is dark now (the person's `appearance`, else the system's).
     pub dark: bool,
-    /// Any theme color by name (see `theme()` in herdr.d.ts), `#rrggbb` or `#rrggbbaa`.
+    /// Any theme color by name (see `theme()` in apollo.d.ts), `#rrggbb` or `#rrggbbaa`.
     pub colors: BTreeMap<String, String>,
     /// A draggable scroll position thumb at a terminal pane's right edge.
     pub pane_scrollbars: bool,
@@ -661,7 +683,7 @@ pub struct Settings {
 
 /// Attention sounds: when an agent needs you, and when one finished while you
 /// weren't looking. `done` / `blocked`: an MP3 file instead of the bundled one
-/// (absolute, or relative to ~/.config/herdr-app).
+/// (absolute, or relative to ~/.config/apollo-app).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sounds {
@@ -670,11 +692,20 @@ pub struct Sounds {
     pub done: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// Kinds of agents that make none, by their keys in programs.json.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off_for: Vec<String>,
 }
 
 impl Default for Sounds {
     fn default() -> Self {
-        Sounds { enabled: true, done: None, blocked: None }
+        Sounds { enabled: true, done: None, blocked: None, off_for: Vec::new() }
+    }
+}
+
+impl Sounds {
+    pub fn on_for(&self, kind: Option<&str>) -> bool {
+        self.enabled && !kind.is_some_and(|kind| self.off_for.iter().any(|off| off.eq_ignore_ascii_case(kind)))
     }
 }
 
@@ -733,7 +764,7 @@ impl Settings {
         let text = |look: Option<f32>, person: f32| look.unwrap_or(person).clamp(TEXT_MIN, TEXT_MAX);
         let ui_text_normal = text(look.ui_text_normal, person.ui_text_normal);
         Settings {
-            // The layout's own, else the person's, else Herdr's.
+            // The layout's own, else the person's, else Apollo's.
             font_family: look.font.clone().or(person.font.clone()).unwrap_or(d.font_family),
             font_size: look.font_size.or(person.font_size).unwrap_or(d.font_size),
             font_weight: look.font_weight.or(person.font_weight).unwrap_or(d.font_weight),
@@ -861,6 +892,11 @@ pub(crate) fn try_color(v: &str) -> Option<Hsla> {
     parse_hex(v).or_else(|| theme().get(v).and_then(|value| parse_hex(value)))
 }
 
+/// What is wrong in a settings.json: all of it does not count (an error), or parts of it.
+pub fn check(text: &str) -> Result<Vec<String>, String> {
+    Ok(Settings::compose(&parse_person(text)?, &Default::default(), true).problems())
+}
+
 /// Reads settings.json (writing the defaults if it's missing), or says why it can't be used.
 pub fn load_person() -> Result<Person, String> {
     let p = path();
@@ -892,22 +928,16 @@ fn normalize_wsl(wsl: Option<String>) -> Option<String> {
     wsl.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty())
 }
 
-fn parse_person(text: &str) -> Result<Person, String> {
+pub(crate) fn parse_person(text: &str) -> Result<Person, String> {
     let mut person: Person = serde_json::from_str(text).map_err(|e| e.to_string())?;
     person.wsl = normalize_wsl(person.wsl);
     if !(ZOOM_MIN..=ZOOM_MAX).contains(&person.zoom) {
         return Err(format!("zoom {} is outside {ZOOM_MIN}..{ZOOM_MAX}", person.zoom));
     }
-    Ok(person)
-}
-
-/// The value of settings.json's own `telemetry`, read even when the file has
-/// another problem: an explicit `false` always counts.
-pub fn telemetry_setting(person: &Result<Person, String>) -> bool {
-    match person {
-        Ok(p) => p.telemetry,
-        Err(_) => raw_setting("telemetry").unwrap_or(true),
+    if let Some(mb) = person.history_mb.filter(|mb| *mb > 1024) {
+        return Err(format!("history_mb {mb} is outside 0..1024"));
     }
+    Ok(person)
 }
 
 /// Honor an update choice even if another setting is invalid. Keep the current
@@ -917,6 +947,11 @@ pub fn updates_setting(person: &Result<Person, String>) -> Option<UpdateMode> {
         Ok(person) => Some(person.updates),
         Err(_) => read_updates_setting(&path()),
     }
+}
+
+/// The level of the log at the start, before a wrong file is told.
+pub fn log_setting(person: &Result<Person, String>) -> Level {
+    person.as_ref().map(|person| person.log).unwrap_or_default()
 }
 
 fn read_updates_setting(path: &std::path::Path) -> Option<UpdateMode> {
@@ -932,14 +967,9 @@ fn read_updates_setting(path: &std::path::Path) -> Option<UpdateMode> {
     }
 }
 
-fn raw_setting<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
-    let text = std::fs::read_to_string(path()).ok()?;
-    let raw: serde_json::Value = serde_json::from_str(&text).ok()?;
-    T::deserialize(raw.get(key)?).ok()
-}
-
-pub fn write_person(person: &Person) -> std::io::Result<()> {
-    edit_person_file(&path(), |raw| person_text(person, raw.unwrap_or("{}")).map(Some))
+/// Changes settings.json as it is now: what the app read before can be older.
+pub fn change_person(change: impl Fn(&mut Person)) -> std::io::Result<()> {
+    edit_person_file(&path(), |raw| changed_text(raw.unwrap_or("{}"), &change).map(Some))
 }
 
 pub fn clear_wsl() -> std::io::Result<()> {
@@ -1012,20 +1042,19 @@ fn edit_person_file(path: &std::path::Path, mut edit: impl FnMut(Option<&str>) -
     result
 }
 
-// App look changes keep the latest layout options and mod preferences.
-fn person_text(person: &Person, previous: &str) -> std::io::Result<String> {
-    let old: Person = serde_json::from_str(previous)?;
-    let mut raw: serde_json::Map<String, serde_json::Value> = serde_json::from_str(previous)?;
-    if let serde_json::Value::Object(owned) = serde_json::to_value(old)? {
-        for key in owned.keys() {
-            if key != "layouts" {
-                raw.remove(key);
-            }
+/// Only the fields that `change` gives another value: every other one stays as it is written.
+fn changed_text(previous: &str, change: impl Fn(&mut Person)) -> std::io::Result<String> {
+    let mut raw = validated_person_map(previous)?;
+    let mut person: Person = serde_json::from_str(previous)?;
+    let before = serde_json::to_value(&person)?;
+    change(&mut person);
+    let after = serde_json::to_value(&person)?;
+    for key in before.as_object().into_iter().chain(after.as_object()).flat_map(|fields| fields.keys()) {
+        if before.get(key) == after.get(key) { continue; }
+        match after.get(key) {
+            Some(value) => { raw.insert(key.clone(), value.clone()); }
+            None => { raw.remove(key); }
         }
-    }
-    if let serde_json::Value::Object(mut owned) = serde_json::to_value(person)? {
-        owned.remove("layouts");
-        raw.extend(owned);
     }
     Ok(serde_json::to_string_pretty(&raw)? + "\n")
 }
@@ -1049,8 +1078,8 @@ pub fn set(s: Settings) -> bool {
         if *c.borrow().0 == s && *c.borrow().1 == theme {
             return false;
         }
-        herdr_shell::set_pixel_scale(s.zoom);
-        herdr_shell::set_text_sizes([Text::Small, Text::Normal, Text::Big].map(|t| Text::DESIGNED * t.scale(&s)));
+        apollo_shell::set_pixel_scale(s.zoom);
+        apollo_shell::set_text_sizes([Text::Small, Text::Normal, Text::Big].map(|t| Text::DESIGNED * t.scale(&s)));
         *c.borrow_mut() = (Rc::new(s), Rc::new(theme));
         true
     })
@@ -1171,8 +1200,8 @@ pub fn load_home_fonts(cx: &mut gpui::App) -> bool {
     if new.is_empty() {
         return false;
     }
-    if let Err(e) = cx.text_system().add_fonts(new) {
-        tracing::warn!("fonts in {} not loaded: {e:#}", home.display());
+    if cx.text_system().add_fonts(new).is_err() {
+        crate::logs::error!("cannot load a font in {} or its mods", home.display());
     }
     FONTS_ADDED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     note_fonts(cx.text_system().all_font_names());
@@ -1197,7 +1226,7 @@ pub fn terminal_font() -> String {
     }
 }
 
-/// Fonts Herdr ships, so the defaults look the same everywhere.
+/// Fonts Apollo ships, so the defaults look the same everywhere.
 pub const BUNDLED_FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/GeistMono-Variable.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Italic-Variable.ttf"),
@@ -1235,7 +1264,7 @@ mod tests {
 
     #[test]
     fn reload_preserves_update_mode_when_settings_are_malformed() {
-        let root = crate::test_tmp().join(format!("herdr-settings-updates-{}", std::process::id()));
+        let root = crate::test_tmp().join(format!("apollo-settings-updates-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("settings.json");
         assert_eq!(read_updates_setting(&path), Some(UpdateMode::Auto));
@@ -1287,7 +1316,7 @@ mod tests {
 
     #[test]
     fn retrying_a_settings_edit_preserves_an_intervening_change() {
-        let root = crate::test_tmp().join(format!("herdr-settings-cas-{}", std::process::id()));
+        let root = crate::test_tmp().join(format!("apollo-settings-cas-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("settings.json");
         std::fs::write(&path, r#"{"zoom":1}"#).unwrap();
@@ -1308,23 +1337,24 @@ mod tests {
 
     #[test]
     fn zoom_writes_preserve_mod_preferences_and_clear_unset_app_fields() {
-        let raw = r#"{"zoom":1,"font":"custom","telemetry":false,"worktrees":{"directory":"~/Developer/worktrees","future":true},"another_mod":{"enabled":true}}"#;
-        let mut person: Person = serde_json::from_str(raw).unwrap();
-        person.zoom = 1.5;
-        person.font = None;
-        person.telemetry = true;
+        let raw = r#"{"zoom":1,"font":"custom","clipboard_write":false,"worktrees":{"directory":"~/Developer/worktrees","future":true},"another_mod":{"enabled":true}}"#;
+        let change = |person: &mut Person| {
+            person.zoom = 1.5;
+            person.font = None;
+            person.clipboard_write = true;
+        };
         let mut latest: serde_json::Value = serde_json::from_str(raw).unwrap();
         latest["layouts"] = serde_json::json!({"example":{"compact":false,"retired":["untouched"]}});
-        let saved: serde_json::Value = serde_json::from_str(&person_text(&person, &latest.to_string()).unwrap()).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&changed_text(&latest.to_string(), change).unwrap()).unwrap();
         assert_eq!(saved["layouts"], latest["layouts"]);
         assert_eq!(saved["zoom"], 1.5);
         assert_eq!(saved["worktrees"], serde_json::json!({"directory":"~/Developer/worktrees","future":true}));
         assert_eq!(saved["another_mod"], serde_json::json!({"enabled":true}));
         assert!(saved.get("font").is_none());
-        assert!(saved.get("telemetry").is_none());
+        assert!(saved.get("clipboard_write").is_none());
         assert_eq!(serde_json::from_value::<Person>(saved).unwrap().zoom, 1.5);
         for broken in ["{", "null", "[]", r#"{"zoom":"big"}"#] {
-            assert!(person_text(&person, broken).is_err());
+            assert!(changed_text(broken, change).is_err());
         }
     }
 
@@ -1523,7 +1553,7 @@ mod tests {
     /// settings.json key.
     #[test]
     fn the_guide_explains_every_setting() {
-        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), telemetry: false, clipboard_write: false, copy_on_select: false, restore_agents: false, hidden_agents: vec![String::new()], appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
+        let all = Person { start_folder: Some(String::new()), history_mb: Some(5), core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), clipboard_write: false, copy_on_select: false, restore_agents: false, hidden_agents: vec![String::new()], appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
         let keys: Vec<String> = serde_json::to_value(&all).unwrap().as_object().unwrap().keys().cloned().collect();
         let guide = include_str!("../defaults/AGENTS.md");
         let section = guide.split("## The person").nth(1).and_then(|s| s.split("\n## ").next()).unwrap_or_default();
@@ -1542,6 +1572,27 @@ mod tests {
         let system = parse_person(r#"{"notifications":"system"}"#).unwrap();
         assert_eq!(system.notifications, NotificationDelivery::System);
         assert_eq!(serde_json::to_value(system).unwrap()["notifications"], "system");
+        let off = parse_person(r#"{"notifications":"off"}"#).unwrap();
+        assert_eq!(off.notifications, NotificationDelivery::Off);
+        assert_eq!(serde_json::to_value(off).unwrap()["notifications"], "off");
+    }
+
+    #[test]
+    fn sounds_are_off_for_the_kinds_of_agents_named() {
+        let sounds = parse_person(r#"{"sounds":{"off_for":["Codex"]}}"#).unwrap().sounds;
+        assert!(sounds.on_for(Some("claude")) && sounds.on_for(None) && !sounds.on_for(Some("codex")));
+        assert!(!Sounds { enabled: false, ..sounds }.on_for(Some("claude")));
+        // Written only when somebody chose it.
+        assert_eq!(serde_json::to_value(Sounds::default()).unwrap(), serde_json::json!({"enabled":true}));
+    }
+
+    #[test]
+    fn the_history_is_whole_megabytes_as_core_takes_them() {
+        assert_eq!(parse_person("{}").unwrap().history_mb, None);
+        assert_eq!(parse_person(r#"{"history_mb":0}"#).unwrap().history_mb, Some(0));
+        assert_eq!(parse_person(r#"{"history_mb":1024}"#).unwrap().history_mb, Some(1024));
+        assert!(parse_person(r#"{"history_mb":1025}"#).unwrap_err().contains("0..1024"));
+        assert!(parse_person(r#"{"history_mb":-1}"#).is_err());
     }
 
     #[test]
@@ -1560,10 +1611,10 @@ mod tests {
 
     #[test]
     fn invalid_appearance_keeps_connection_choices() {
-        let settings = r#"{"wsl":" Ubuntu ","core":"/opt/herdr/hc","zoom":4}"#;
+        let settings = r#"{"wsl":" Ubuntu ","core":"/opt/apollo/apc","zoom":4}"#;
         assert!(super::parse_person(settings).unwrap_err().contains("zoom 4"));
         let choices = super::parse_connection_choices(settings).unwrap();
         assert_eq!(choices.wsl.as_deref(), Some("Ubuntu"));
-        assert_eq!(choices.core.as_deref(), Some("/opt/herdr/hc"));
+        assert_eq!(choices.core.as_deref(), Some("/opt/apollo/apc"));
     }
 }

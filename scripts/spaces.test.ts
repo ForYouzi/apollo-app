@@ -13,7 +13,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   const availability = [{ name: null as string | null, layout: "ready" }];
   const moves: { id: string; index: number }[] = [];
   const handlers: Record<string, (...args: any[]) => void> = {};
-  const env = { layout: null as unknown };
+  const env = { layout: null as unknown, records: null as any };
   // The list's scroll position: the requests the view makes are what the sidebar would scroll by.
   const ScrollHandle = { new: () => ({ calls: [] as number[], scroll_to_item(index: number) { this.calls.push(index); } }) };
   const theme = () => new Proxy({}, { get: () => "#000000" });
@@ -26,7 +26,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
     if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
     return element;
   } });
-  const Spaces = new Function("View", "hc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "machineLabel", `${source}; return Spaces;`)(
+  const Spaces = new Function("View", "apc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "machineLabel", "machineRecords", `${source}; return Spaces;`)(
     class {},
     async (args: string[]) => {
       calls.push(args);
@@ -41,7 +41,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
       moves.push(args);
     },
     ...Array(4).fill(() => element), () => null, () => availability, execGit, () => ({ active: true }), watch,
-    ScrollHandle, theme, () => env.layout, () => {}, (name: string) => name.toUpperCase(),
+    ScrollHandle, theme, () => env.layout, () => {}, (name: string) => name.toUpperCase(), () => env.records,
   );
   const view = new Spaces();
   view.reconnecting = {};
@@ -53,7 +53,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
 
 test("git grouping reads refs for normal, detached, unborn and bare worktrees", async () => {
   // Git answers with real paths, and the temp folder is behind a link on macOS (/var -> /private/var).
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "herdr-spaces-")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "apollo-spaces-")));
   const git = (cwd: string, ...args: string[]) => {
     const result = Bun.spawnSync(["git", ...args], { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com" } });
     if (result.exitCode) throw new Error(result.stderr.toString());
@@ -215,15 +215,13 @@ test("closing 75 quiet repos cancels each watch, preserving a shown worktree and
 
 const machine = { name: "cloud", id: "old", target: "user@host", session: null, via: false };
 
-test("Connect removes then pairs the same SSH machine, ignoring repeat clicks", async () => {
+test("Connect replaces a rebuilt machine in one step, ignoring repeat clicks", async () => {
   const { view, calls, tasks, cx } = harness();
+  view.reconnect(undefined, cx); // Not listed yet.
   view.reconnect(machine, cx);
   view.reconnect(machine, cx);
   await Promise.all(tasks);
-  expect(calls).toEqual([
-    ["machine", "rm", "cloud", "--json"],
-    ["machine", "add", "user@host", "--name", "cloud", "--json"],
-  ]);
+  expect(calls).toEqual([["machine", "add", "user@host", "--name", "cloud", "--replace", "cloud", "--json"]]);
   expect(view.reconnecting).toEqual({});
   expect(view.folded.has("cloud")).toBe(false);
 });
@@ -232,45 +230,65 @@ test("Connect preserves a via command and nondefault core session", async () => 
   const { view, calls, tasks, cx } = harness();
   view.reconnect({ ...machine, via: true, target: "ssh -p 2222 host", session: "work" }, cx);
   await Promise.all(tasks);
-  expect(calls[1]).toEqual([
-    "machine", "add", "--via", "ssh -p 2222 host", "--name", "cloud", "--session", "work", "--json",
+  expect(calls[0]).toEqual([
+    "machine", "add", "--via", "ssh -p 2222 host", "--name", "cloud", "--replace", "cloud", "--session", "work", "--json",
   ]);
 });
 
-test("a failed removal never adds, and a failed add remains retryable without another removal", async () => {
-  const failure = { code: 1, stdout: "", stderr: '{"error":{"message":"no connection"}}' };
-  const removed = harness([failure]);
-  removed.view.reconnect(machine, removed.cx);
-  await Promise.all(removed.tasks);
-  expect(removed.calls).toHaveLength(1);
-  expect(removed.view.reconnecting.cloud.error).toBe("no connection");
-  expect(removed.view.reconnecting.cloud.removed).toBe(false);
+test("one that could not be replaced says why, and can be tried again", async () => {
+  const { view, calls, tasks, cx } = harness([{ code: 1, stdout: "", stderr: '{"error":{"message":"no connection"}}' }]);
+  view.reconnect(machine, cx);
+  await Promise.all(tasks);
+  expect(view.reconnecting).toEqual({ cloud: { busy: false, error: "no connection" } });
+  view.reconnect(machine, cx);
+  await Promise.all(tasks);
+  expect(calls[1]).toEqual(calls[0]);
+  expect(view.reconnecting).toEqual({});
+});
 
-  const added = harness([{ code: 0 }, failure]);
-  added.view.reconnect(machine, added.cx);
-  await Promise.all(added.tasks);
-  expect(added.view.reconnecting.cloud.machine).toEqual(machine);
-  expect(added.view.reconnecting.cloud.busy).toBe(false);
-  added.view.reconnect(machine, added.cx);
-  await Promise.all(added.tasks);
-  expect(added.calls.map(c => c[1])).toEqual(["rm", "add", "add"]);
-  expect(added.view.reconnecting).toEqual({});
+test("apollo-core's list leaves out what the window says is disconnected", async () => {
+  const machines = [{ name: "cloud", state: "connected" }, { name: "lab", state: "disconnected" }, { name: "box", state: "connected", temporary: true }];
+  const { view, tasks, cx } = harness([{ code: 0, stdout: JSON.stringify({ machines }) }]);
+  delete view.refreshMachines; // The mod's own.
+  view.refreshMachines(cx);
+  await Promise.all(tasks);
+  expect(view.machines.map((m: any) => m.name)).toEqual(["cloud"]);
+});
+
+test("the list follows what apollo-core tells of the machines, and asks once", async () => {
+  const every: number[] = [], { view, calls, tasks, cx, env, labels } = harness(), theme = new Proxy({}, { get: () => "#000000" });
+  delete view.refreshMachines; // The mod's own.
+  cx.timer.every = ((ms: number) => { every.push(ms); }) as any;
+  view.init({}, cx);
+  await Promise.all(tasks);
+  expect([calls.length, every]).toEqual([1, [250]]);
+  env.records = [{ name: "cloud", state: "unreachable" }, { name: "lab", state: "disconnected" }, { name: "box", state: "connected", temporary: true }];
+  view.grouped(theme, false);
+  expect(view.machines.map((m: any) => [m.name, m.state])).toEqual([["cloud", "unreachable"]]);
+  expect(labels).toContain("unreachable");
+  view.machines = []; // Told once, it counts once: a later answer stays.
+  view.grouped(theme, false);
+  expect([view.machines, calls.length]).toEqual([[], 1]);
+  view.refreshMachines(cx); // Its answer is from before what comes now.
+  env.records = [{ name: "cloud", state: "connected" }];
+  view.grouped(theme, false);
+  await Promise.all(tasks);
+  expect(view.machines).toEqual(env.records);
 });
 
 test("temporary reconnects remain temporary", async () => {
   const { view, calls, tasks, cx } = harness();
   view.reconnect({ ...machine, temporary: true }, cx);
   await Promise.all(tasks);
-  expect(calls[1]).toContain("--temp");
+  expect(calls[0]).toContain("--hidden");
 });
 
-test("failed pairing survives a sidebar restart and retries without removal", async () => {
-  const failed = harness([{ code: 0 }, { code: 1, stderr: "core too old" }]);
+test("why it failed survives a sidebar restart, and it can be tried again", async () => {
+  const failed = harness([{ code: 1, stderr: "core too old" }]);
   failed.view.reconnect(machine, failed.cx);
   await Promise.all(failed.tasks);
   const restarted = harness([], failed.storage);
   restarted.view.init({}, restarted.cx);
-  expect(restarted.view.reconnecting.cloud.machine).toEqual(machine);
   expect(restarted.view.reconnecting.cloud.error).toBe("core too old");
   expect(restarted.view.reconnecting.cloud.busy).toBe(false);
   restarted.view.reconnect(machine, restarted.cx);
@@ -594,14 +612,14 @@ test("space avatars keep complete emoji sequences", () => {
 test("space rows keep the full label and omit matching git details after an emoji", () => {
   const h = harness();
   const t = new Proxy({}, { get: () => "#000000" });
-  const g = { name: "herdr-app", branch: "topic", ahead: 2, behind: 0 };
+  const g = { name: "apollo-app", branch: "topic", ahead: 2, behind: 0 };
   const rowLabels = (name: string, tree: string | null = null) => {
     h.labels.length = 0;
     h.view.row({ w: { id: "s1", name }, i: 0, g, tree }, t);
     return h.labels;
   };
-  expect(rowLabels("🐼 Herdr-App")).toEqual(["🐼", "🐼 Herdr-App", "topic", "↑2"]);
-  expect(rowLabels("✌🏻 topic")).toEqual(["✌🏻", "✌🏻 topic", "herdr-app", "↑2"]);
+  expect(rowLabels("🐼 Apollo-App")).toEqual(["🐼", "🐼 Apollo-App", "topic", "↑2"]);
+  expect(rowLabels("✌🏻 topic")).toEqual(["✌🏻", "✌🏻 topic", "apollo-app", "↑2"]);
   expect(rowLabels("🐼 topic", "└─")).toEqual(["🐼 topic", "↑2"]);
 });
 
@@ -649,23 +667,28 @@ test("the sidebar always says a space's folder and branch, main and matching nam
 
 test("the agents list says how tall it is, without what is folded", async () => {
   const source = await readFile(new URL("../defaults/mods/sheet-side/agents.js", import.meta.url), "utf8");
-  const body = source.slice(source.indexOf("const FOLDED"), source.indexOf("// Agent address -> helpers folded"));
-  let list: any[] = [], live: any[] = [], hidden: string[] = [], grouped = false, choices: any = {};
-  const tall = new Function("agents", "terminals", "shared", "helperChoices", "groupedBySpace", "layoutOptions", "CARD", "GAP", `${body.replace("export ", "")}; return agentsTall;`)(
-    () => list, () => live, () => hidden, () => choices, () => grouped, () => ({}), 42, 4);
+  const body = source.slice(source.indexOf("function families"), source.indexOf("// Whose box")) + source.slice(source.indexOf("const FOLDED"), source.indexOf("export class AgentList"));
+  let list: any[] = [], hidden: string[] = [], grouped = false;
+  const tall = new Function("agents", "shared", "groupedBySpace", "CARD", "GAP", `${body.replace("export ", "")}; return agentsTall;`)(() => list, () => hidden, () => grouped, 42, 4);
   list = Array.from({ length: 8 }, (_, i) => ({ address: `t${i}`, space: "a" }));
   expect(tall(false)).toBe(40 + 8 * 46);
   grouped = true;
   expect(tall(false)).toBe(40 + 8 * 46 + 30);
   hidden = ["space-a"];
   expect(tall(false)).toBe(70); // One heading.
-  hidden = []; grouped = false; list = [{ address: "t0", space: "a" }];
-  live = [{ address: "t1", parent: "t0", state: "live", status: "working" }, { address: "t2", parent: "t1", state: "live", status: "working" }];
-  expect(tall(false)).toBe(40 + 46 + 52); // Two helpers, one under the other.
-  choices = { t0: true };
-  expect(tall(false)).toBe(40 + 46);
-  live[1].status = "blocked";
-  expect(tall(false)).toBe(40 + 46 + 52); // One that needs the person shows them all.
+  hidden = []; grouped = false; list = [{ address: "t0", space: "a" }, { address: "t1", space: "a", pane: "" }];
+  expect(tall(false)).toBe(40 + 2 * 46); // One that another started is a card too.
+  // It is in the group of the one that started it, and folded with it, whatever it says itself.
+  list = [{ address: "t0", space: "a", pinned: true }, { address: "t1", space: "a", starter: "t0" }, { address: "t2", space: "a" }, { address: "t3", space: "a", starter: "t2", pinned: true }];
+  expect(tall(false)).toBe(40 + 4 * 46 + 30);
+  // Those in the background have a heading, and those they started are with them.
+  list.push({ address: "t4", space: "a", background: true }, { address: "t5", space: "a", starter: "t4", background: true });
+  expect(tall(false)).toBe(40 + 6 * 46 + 60);
+  hidden = ["background"];
+  expect(tall(false)).toBe(40 + 4 * 46 + 60);
+  list.splice(-2);
+  hidden = ["pinned"];
+  expect(tall(false)).toBe(40 + 2 * 46 + 30);
 });
 
 test("the spaces list is as tall as its spaces where the agents leave room, and shares the height where they don't", async () => {

@@ -201,7 +201,7 @@ fn inline_groups(children: &[Node], render_html: bool) -> Vec<InlineGroup<'_>> {
     let mut groups = Vec::with_capacity(children.len());
     let mut ix = 0;
     while ix < children.len() {
-        // HERDR: do not pair inline HTML tags when raw HTML rendering is disabled.
+        // APOLLO: do not pair inline HTML tags when raw HTML rendering is disabled.
         if render_html
             && let Some((false, name, attrs)) = inline_html_tag(&children[ix])
             && let Some(mark) = inline_html_mark(&name, attrs)
@@ -317,7 +317,7 @@ fn parse_inline_children(
     children: &[Node],
     cx: &mut NodeContext,
 ) -> String {
-    // HERDR: keep markdown whitespace unfolded (matching 1ccf011) instead of
+    // APOLLO: keep markdown whitespace unfolded (matching 1ccf011) instead of
     // running upstream #3949/#3962 inline-boundary whitespace trimming.
     let mut text = String::new();
     for group in inline_groups(children, cx.markdown_extensions.renders_raw_html()) {
@@ -626,7 +626,7 @@ fn source_segments(
         return Vec::new();
     };
 
-    // HERDR: literal HTML nodes are not entity- or escape-decoded.
+    // APOLLO: literal HTML nodes are not entity- or escape-decoded.
     let decode_markdown = !matches!(node, Node::Html(_));
     let mut segments =
         aligned_source_segments(raw, rendered, span.start, decode_markdown, decode_markdown);
@@ -971,7 +971,7 @@ fn parse_paragraph(
             // the CR with the newline: dropping only the newline would strand
             // the CR in the middle of the reflowed line.
             //
-            // HERDR (B16): preserve repeated spaces and tabs in Markdown text
+            // APOLLO (B16): preserve repeated spaces and tabs in Markdown text
             // (matching 1ccf011) instead of collapsing runs or stripping spaces
             // after breaks/comments.
             text = val.value.replace("\r\n", " ").replace(['\n', '\r'], " ");
@@ -1089,7 +1089,7 @@ fn parse_paragraph(
                     .marks(vec![(0..text.len(), TextMark::default())]),
             );
         }
-        // HERDR: render inline HTML tags as literal text when raw_html is false.
+        // APOLLO: render inline HTML tags as literal text when raw_html is false.
         Node::Html(val) if !cx.markdown_extensions.renders_raw_html() => {
             text = val.value.clone();
             paragraph.push(mapped_inline(source, text.clone(), node, cx));
@@ -1416,7 +1416,7 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
                 CodeBlock::new(val.value.into(), None, span).source_segments(segments),
             )
         }
-        // HERDR: render HTML blocks as literal text when raw_html is false.
+        // APOLLO: render HTML blocks as literal text when raw_html is false.
         Node::Html(ref val) if !cx.markdown_extensions.renders_raw_html() => {
             let span = new_span(val.position.clone(), cx);
             let mut paragraph = Paragraph::default();
@@ -2209,7 +2209,7 @@ mod tests {
         assert_eq!(select_rendered_range(source, 1..3), 1..6);
     }
 
-    /// HERDR (B16): Markdown text keeps repeated spaces, tabs, spaces across a
+    /// APOLLO (B16): Markdown text keeps repeated spaces, tabs, spaces across a
     /// dropped HTML comment, and the space produced by a line ending after `<br>`
     /// (matching 1ccf011).
     #[test]
@@ -2935,7 +2935,7 @@ mod tests {
 
     #[test]
     fn raw_html_off_keeps_html_as_text() {
-        // HERDR: content inside raw HTML blocks and tag attributes stays literal
+        // APOLLO: content inside raw HTML blocks and tag attributes stays literal
         // rather than being parsed as Markdown emphasis, entities, or images.
         let block = "<div>\n*literal* &amp;\n![image](https://example.com/x.png)\n</div>";
         let source = format!(
@@ -2990,7 +2990,7 @@ mod tests {
         let source = "a <strong>b *c* <em>d</em></strong> e <b>f</b> <i>g</i> <del>h</del> <br> <strong>unclosed";
         let mut cx = NodeContext::default();
         let document = parse(source, &mut cx).unwrap();
-        // HERDR (B16): whitespace after <br> stays unfolded.
+        // APOLLO (B16): whitespace after <br> stays unfolded.
         assert_eq!(document.text(), "a b c d e f g h \n unclosed\n");
         let BlockNode::Paragraph(paragraph) = &document.blocks[0] else {
             panic!()

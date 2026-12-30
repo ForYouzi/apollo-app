@@ -9,7 +9,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exists, readdir, readFile } from "fs/promises";
-import { agents, appHome, commands, focused, machineLabel, machines, panes, spaces, terminals, layout, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "herdr";
+import { agents, appHome, commands, focused, knownAgents, machineLabel, machineRecords, machines, panes, spaces, terminals, layout, layoutOptions, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "apollo";
 
 // The list keeps one height while you move: rows and group titles have fixed
 // heights, and the window shows as many as fit in LIST_H.
@@ -29,28 +29,44 @@ const NAMED = [
   ["tab.close", {}, "Tab", "Close tab", "tab kill"],
   ["tab.next", {}, "Tab", "Next tab", "tab"],
   ["tab.prev", {}, "Tab", "Previous tab", "tab"],
+  ["tab.settle", {}, "Tab", "Put tab away", "settle hide later"],
   ["pane.split", { direction: "right" }, "Pane", "Split right", "vertical"],
   ["pane.split", { direction: "down" }, "Pane", "Split down", "horizontal"],
   ["pane.close", {}, "Pane", "Close pane", "kill"],
   ["pane.zoom", {}, "Pane", "Zoom pane", "maximize fullscreen"],
   ...["left", "right", "up", "down"].map((d) => ["pane.go", { direction: d }, "Pane", `Focus pane ${d}`, "move go"]),
+  ["pane.next", {}, "Pane", "Next pane", "focus cycle"],
+  ["pane.prev", {}, "Pane", "Previous pane", "focus cycle"],
+  ["pane.last", {}, "Pane", "Go back to the last pane", "focus before return toggle"],
   ...["left", "right", "up", "down"].map((d) => ["pane.swap", { direction: d }, "Pane", `Swap pane ${d}`, "move"]),
+  ...["left", "right", "up", "down"].map((d) => ["pane.resize", { direction: d }, "Pane", `Move pane border ${d}`, "resize size bigger smaller wider"]),
+  ["pane.move", {}, "Pane", "Move pane to…", "another tab space send"],
+  ["pane.move", { to: "tab" }, "Pane", "Move pane to a new tab", "break out"],
+  ["pane.move", { to: "space" }, "Pane", "Move pane to a new space", "workspace break out"],
+  ["pane.rename", {}, "Pane", "Rename pane", "name title"],
   ["space.new", {}, "Space", "New space", "workspace"],
   ["space.rename", {}, "Space", "Rename space", "workspace"],
   ["space.close", {}, "Space", "Close space", "workspace kill"],
   ["space.next", {}, "Space", "Next space", "workspace"],
   ["space.prev", {}, "Space", "Previous space", "workspace"],
   ["layout.switch", {}, "Layout", "Next layout", "look switch"],
-  ["layout.reset", {}, "Layout", "Reset layout", "new version default restore herdr's"],
+  ["layout.reset", {}, "Layout", "Reset layout", "new version default restore apollo's"],
   ["layout.clone", {}, "Layout", "Duplicate layout", "clone copy customize"],
   ["mod.clone", {}, "Layout", "Duplicate mod", "clone copy customize"],
   ["terminal.open", {}, "Terminal", "New terminal", "shell"],
   ["terminal.copy", {}, "Terminal", "Copy", "clipboard"],
   ["terminal.paste", {}, "Terminal", "Paste", "clipboard"],
+  ["terminal.paste_image", {}, "Terminal", "Paste image", "clipboard picture"],
+  ["terminal.search", {}, "Terminal", "Find in terminal…", "search"],
+  ["terminal.select_all", {}, "Terminal", "Select all", "selection"],
+  ["terminal.clear_selection", {}, "Terminal", "Clear selection", "deselect nothing"],
+  ["terminal.clear", {}, "Terminal", "Empty terminal", "clear screen history scrollback reset"],
+  ["terminal.history", {}, "Terminal", "Open history in editor", "scrollback log output vim code"],
   ["agent.rename", {}, "Agent", "Rename agent", "name title"],
   ["agent.interrupt", {}, "Agent", "Interrupt agent", "stop cancel"],
   ["agent.next", {}, "Agent", "Next agent", ""],
   ["agent.prev", {}, "Agent", "Previous agent", ""],
+  ["agent.alert", {}, "Agent", "Go to the newest alert", "notification needs you finished waiting"],
   ["machine.add", {}, "Machine", "Add a machine", "remote ssh server connect devbox"],
   ["window.minimize", {}, "Window", "Minimize window", ""],
   ["window.maximize", {}, "Window", "Maximize window", "restore"],
@@ -63,19 +79,48 @@ const NAMED = [
   ["app.zoom_in", {}, "App", "Zoom in", "bigger font size"],
   ["app.zoom_out", {}, "App", "Zoom out", "smaller font size"],
   ["app.zoom_reset", {}, "App", "Reset zoom", "font size"],
+  ["app.check_updates", {}, "App", "Check for updates", "new version release"],
+  ["app.update", {}, "App", "Open the download page", "update new version release"],
+  ["app.update_core", {}, "App", "Update apollo-core", "new version release"],
+  ["app.test_notification", {}, "App", "Send a test notification", "alert message permission"],
+  ["app.hide", {}, "App", "Hide Apollo", ""],
+  ["app.hide_others", {}, "App", "Hide other apps", ""],
+  ["app.show_all", {}, "App", "Show all apps", "unhide"],
+  ["app.restart", {}, "App", "Restart Apollo", "relaunch"],
   ["app.quit", {}, "App", "Quit Apollo", "exit"],
 ];
+// The pages of Settings; those of machines are with the machines.
+const PAGES = [["look", "look"], ["keyboard", "Option key"], ["agents", "agents"], ["alerts", "alerts"], ["updates", "updates"]];
 
-// Commands that act on something you point at (ids, terminals): not for a list.
-const HIDDEN = new Set([
-  "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep",
-  "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
-  "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
-  "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
-  // One entry for each machine instead (`hereEntries`).
-  "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove",
-  "app.palette", "app.hide", "app.hide_others", "app.show_all", "app.theme", "app.settings",
+// Every action a person can do is in this list: scripts/actions.test.ts compares it with the commands,
+// the menus and the keys. These get their entries further down, when there is something they can act on.
+const BY_STATE = new Set([
+  "tab.move", "tab.unsettle", "space.move", "space.color", "agent.focus", "agent.background", "agent.sort", "terminal.pin", "terminal.right_click",
+  "terminal.peek", "terminal.keep", "terminal.kill", "terminal.park", "terminal.start_again", "worktree.new", "worktree.open", "worktree.remove", "layout.toggle", "layout.show", "layout.hide", "layout.resize", "layout.select",
+  "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove", "app.theme",
 ]);
+// These are left out, and why.
+const LEFT_OUT = {
+  "space.select": "Go to space or tab… lists them by name",
+  "tab.select": "Go to space or tab… lists them by name",
+  "pane.focus": "Focus pane left, Next pane and the like go to one",
+  "agent.select": "Go to agent lists them by name",
+  "terminal.scroll": "scrolling",
+  "terminal.select": "selecting by cells, for mods",
+  "terminal.adjust_selection": "moving in a selection",
+  "terminal.send_key": "typing",
+  "terminal.show": "for mods: a person peeks at a helper",
+  "pane.info": "an answer, for scripts",
+  "worktree.list": "an answer, for scripts",
+  "hooks.list": "an answer, for scripts",
+  "hooks.runs": "an answer, for scripts",
+  "shell.run": "takes a line; those that your keys run are in the list",
+  "layout.set": "takes a whole layout, for mods",
+  "overlay.close": "Esc closes what is open, and this list is open",
+  "app.palette": "this list",
+  "app.download_update": "the same as app.update",
+  "app.notify": "takes a text, for scripts",
+};
 
 function titleOf(name) {
   const [noun, verb] = name.split(".");
@@ -85,7 +130,7 @@ function titleOf(name) {
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 // The `palette` list of each mods/<name>/mod.json; unreadable ones are skipped.
-export async function modPalettes(root) {
+async function modPalettes(root) {
   const dir = `${root}/mods`;
   const found = [];
   let names;
@@ -162,18 +207,35 @@ function projectEntries(projects) {
   });
 }
 
+// The terminal in front: over the tab, or in a pane or a block, also in the place of its own.
+function inFront() {
+  const here = focused(), child = here?.pane && agents().find((a) => a.focused && !a.pane);
+  return child?.address ?? here?.shown ?? here?.terminal ?? null;
+}
+// Without a terminal these are about the one in front.
+const OF_FRONT = new Set(["agent.rename", "agent.interrupt", "terminal.clear", "terminal.history"]);
+
 const COLORS = ["cyan", "yellow", "blue", "magenta", "green", "red"];
 
 // What the right-click menus do, for what is shown now and for each machine: the keyboard is enough.
-// `open` opens a dialog instead of running a command.
-function hereEntries() {
+// `open` opens a dialog instead of running a command. `terminal`: the one that was in front.
+function hereEntries(terminal) {
   const list = [];
-  const add = (group, title, name, args, words = "", open) => list.push({ name, args, group, title, words, open });
+  const add = (group, title, name, args, words = "", open, child = false) => list.push({ name, args, group, title, words, open, child });
   // The parts of this layout that can be hidden, and the pages beside the terminals.
   const walk = (node, up = []) => [{ node, up }, ...(node?.children ?? []).flatMap((c) => walk(c, [...up, node]))];
   for (const { node, up } of walk(layout())) {
     const stack = up.at(-1), page = node?.content?.mod;
-    if (node?.id === "sidebar") add("Window", node.hidden ? "Show sidebar" : "Hide sidebar", "layout.toggle", { id: "sidebar" }, "toggle");
+    if (node?.id === "sidebar") {
+      add("Window", node.hidden ? "Show sidebar" : "Hide sidebar", "layout.toggle", { id: "sidebar" }, "toggle");
+      const { size, fold, min = 120, max = 480 } = node, px = size?.px, folded = px <= fold, resize = (title, px, words) => add("Window", title, "layout.resize", { id: "sidebar", px }, words);
+      if (!node.hidden && px) {
+        if (folded) resize("Unfold sidebar", [JSON.stringify(["sidebar.width", shared("layout")]), "sidebar.width"].map((key) => shared(key)).find((width) => width >= min) ?? 268, "wide open");
+        else if (fold && layoutOptions().sidebar_button !== "hide") resize("Fold sidebar", fold, "narrow icons rail");
+        if (!folded && px < max) resize("Make sidebar wider", Math.min(max, px + 40), "resize size");
+        if (!folded && px > min) resize("Make sidebar narrower", Math.max(min, px - 40), "resize size");
+      }
+    }
     if (!stack?.id || stack.type !== "stack" || !["files", "changes"].includes(page)) continue;
     const beside = stack.children.find((c) => c.content?.tab), holder = up.at(-2);
     const on = stack.active === node.id && !holder?.hidden, name = page === "files" ? "files" : "Git changes";
@@ -181,7 +243,8 @@ function hereEntries() {
       : beside ? [["layout.select", { stack: stack.id, child: beside.id }]] : [["layout.hide", { id: holder?.id }]];
     list.push({ name: `page.${page}`, args: {}, group: "Window", title: `${on ? "Hide" : "Show"} ${name}`, words: `open close ${page === "files" ? "folder tree explorer panel" : "diff review commit panel"}`, steps });
     if (on && page === "files") add("Window", "Go to files", "files.open", {}, "focus folder tree panel");
-    if (on && page === "changes") for (const [title, command] of [["Find in Git changes…", "find"], ["Next changed file", "next"], ["Previous changed file", "previous"]]) add("Window", title, `changes.${command}`, {}, "diff review search");
+    if (on && page === "changes") for (const [title, command] of [["Find in Git changes…", "find"], ["Next changed file", "next"], ["Previous changed file", "previous"],
+      ["Git changes: actions for this line…", "menu"], ["Git changes: wrap lines on or off", "wrap"], ["Git changes: side by side on or off", "split"]]) add("Window", title, `changes.${command}`, {}, "diff review search comment ask open copy undo viewed");
   }
   const all = spaces(), at = all.findIndex((s) => s.active), space = all[at];
   if (space) {
@@ -193,25 +256,57 @@ function hereEntries() {
     for (const action of ["new", "open", "remove"]) add("Space", `${action[0].toUpperCase()}${action.slice(1)} worktree…`, `worktree.${action}`, { space: space.id }, "git branch checkout",
       { mod: "worktree", kind: "dialog", ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: { space: space.id, action } });
   }
-  const here = focused(), terminal = here?.terminal, live = terminals(), own = live.find((k) => k.address === terminal);
-  const agent = agents().find((a) => a.address === terminal);
-  if (agent) add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
+  const tabs = space?.tabs ?? [], tab = tabs.find((c) => c.active);
+  if (tab && tabs.filter((c) => !c.settled).length > 1) for (const [side, by] of [["left", -1], ["right", 1]]) add("Tab", `Move tab ${side}`, "tab.move", { id: tab.id, by }, "order");
+  for (const c of tabs) if (c.settled) add("Tab", `Bring back tab: ${c.name}`, "tab.unsettle", { id: c.id }, "settled away");
+  const live = terminals(), own = live.find((k) => k.address === terminal);
+  const everyone = agents(), agent = everyone.find((a) => a.address === terminal);
+  // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
+  const apart = (list, name) => (one) => list.some((other) => other !== one && name(other) === name(one)) ? `${name(one)} (${one.address})` : name(one);
+  if (agent) {
+    add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
+    // What takes the name off that its card shows.
+    if (agent.agent_name) add("Agent", "Use the agent's own title", "agent.rename", { terminal, name: "" }, "automatic name");
+    else if (agent.pane_name) add("Agent", "Use the agent's own title", "pane.rename", { pane: agent.pane, name: "" }, "automatic name");
+  }
+  if (tab?.named) add("Tab", "Take the tab's name away", "tab.rename", { id: tab.id, name: "" }, "automatic own title number");
+  const title = apart(everyone, agentName);
+  for (const a of everyone) if (a !== agent) add("Agent", `Go to agent: ${title(a)}`, "agent.focus", { terminal: a.address }, `switch ${a.space_name ?? ""} ${a.program?.name ?? ""} ${a.status ?? ""}`);
   const parent = own?.parent && live.find((k) => k.address === own.parent);
-  if (parent) add("Agent", `Send back to ${parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  if (parent && panes().some((p) => p.terminal === terminal)) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  else if (agent?.pane) add("Agent", "Keep agent in the background", "agent.background", { terminal }, "detach hide run on without a tab");
+  if (tab && everyone.some((a) => a.tab === tab.id)) add("Tab", "Close tab, keep agents", "tab.close", { id: tab.id, keep_agents: true }, "background detach run on");
   const shown = new Set(panes().map((p) => p.terminal));
-  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = k => k.name || k.template || k.program?.name || k.address;
+  // Those in the background that no agent there started.
+  const loose = new Set(everyone.filter((a) => a.background && !a.starter).map((a) => a.address));
+  const helpers = live.filter(k => (k.parent || loose.has(k.address)) && k.state === "live" && !shown.has(k.address));
+  const named = apart(helpers, (k) => loose.has(k.address) && agentName(everyone.find((a) => a.address === k.address)) || helperName(k));
   for (const k of helpers) {
-    // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
-    const name = helpers.some(other => other !== k && named(other) === named(k)) ? `${named(k)} (${k.address})` : named(k);
-    add("Agent", `Peek at helper: ${name}`, "terminal.peek", { terminal: k.address }, "sub-agent");
-    add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", { terminal: k.address }, "sub-agent");
-    add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", { terminal: k.address }, "sub-agent stop");
-    add("Agent", `End helper: ${name}`, "terminal.kill", { terminal: k.address }, "sub-agent kill close");
+    const name = named(k);
+    if (loose.has(k.address)) {
+      const of = { terminal: k.address };
+      add("Agent", `Peek at agent in the background: ${name}`, "terminal.peek", of, "show go");
+      add("Agent", `Rename agent in the background: ${name}`, "agent.rename", of, "name title");
+      if (k.agent_name) add("Agent", `Use own title for agent in the background: ${name}`, "agent.rename", { terminal: k.address, name: "" }, "automatic name");
+      add("Agent", `Bring agent back from the background: ${name}`, "terminal.keep", of, "keep as a tab reattach");
+      add("Agent", `Interrupt agent in the background: ${name}`, "agent.interrupt", of, "stop");
+      add("Agent", `End agent in the background: ${name}`, "terminal.kill", of, "stop kill close");
+      continue;
+    }
+    // An agent has the sign its card has; what else an agent started has none.
+    const child = everyone.some((a) => a.address === k.address && a.starter), of = { terminal: k.address };
+    add("Agent", `Peek at helper: ${name}`, "terminal.peek", of, "sub-agent", undefined, child);
+    if (everyone.some((a) => a.address === k.address)) add("Agent", `Rename helper: ${name}`, "agent.rename", of, "sub-agent name title", undefined, child);
+    if (k.agent_name) add("Agent", `Use own title for helper: ${name}`, "agent.rename", { terminal: k.address, name: "" }, "sub-agent automatic name", undefined, child);
+    add("Agent", `Keep helper as a tab: ${name}`, "terminal.keep", of, "sub-agent", undefined, child);
+    add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", of, "sub-agent stop", undefined, child);
+    add("Agent", `End helper: ${name}`, "terminal.kill", of, "sub-agent kill close", undefined, child);
   }
   const grouped = shared("agents.sort") === "grouped";
   add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
+  if (own?.waiting) add("Terminal", "Start in another folder…", "terminal.start_again", { terminal }, "again missing gone conversation");
   if (own) {
-    const program = own.labels?.["herdr.right-click"] === "program";
+    const program = own.labels?.["apollo.right-click"] === "program";
     add("Pane", program ? "Use Apollo right-click menu" : "Send right-clicks to pane", "terminal.right_click", { terminal, to: program ? "menu" : "program" }, "mouse");
   }
   if (space?.machine) add("Space", "New space on this computer", "space.new", { machine: "" }, "workspace local");
@@ -221,18 +316,49 @@ function hereEntries() {
     if (connected) add("Machine", `New space on ${label}`, "space.new", { machine }, words);
     else add("Machine", `Connect ${label}`, "machine.connect", { machine }, words);
     if (!off) add("Machine", `Disconnect ${label}`, "machine.disconnect", { machine }, words);
-    add("Machine", `Rename ${label}`, "machine.rename", { machine }, `${words} name`);
-    if (!off) add("Machine", `Update herdr-core on ${label}`, "machine.update", { machine }, words);
+    // A member of the network has the name it has there.
+    if (!off || !machineRecords()?.find((m) => m.name === machine)?.network) add("Machine", `Rename ${label}`, "machine.rename", { machine }, `${words} name`);
+    if (!off) add("Machine", `Update apollo-core on ${label}`, "machine.update", { machine }, words);
     add("Machine", `Remove ${label}`, "machine.remove", { machine }, `${words} forget delete`);
   }
   return list;
 }
 
-function entries(mods = []) {
+// The lines of the person's own keys (`shell.run`), by the name they gave or by what they run.
+function ownLines(command) {
+  if (!command) return [];
+  return keys().flatMap(({ action }) => {
+    let args;
+    if (action.startsWith("shell.run:")) args = { line: action.slice(10) };
+    else if (action.startsWith("{")) {
+      try {
+        const own = JSON.parse(action);
+        if (own.command === "shell.run") args = own.args;
+      } catch {}
+    }
+    if (typeof args?.line !== "string" || !args.line.trim()) return [];
+    const title = typeof args.name === "string" && args.name.trim() ? args.name : `Run ${args.line}`;
+    return [{ name: "shell.run", args, group: "Terminal", title, words: `${args.line} my own command key shell`, modArgs: command.args, id: entryId("shell.run", args) }];
+  });
+}
+
+// What a person knows an agent by: its name, its pane's, else what it says it does.
+const helperName = (k) => k.agent_name || k.name || k.template || k.program?.name || k.address;
+// One in the background goes by what its pane and its tab were called, or by its title, as on its card.
+const backgroundName = (a) => a.agent_name || a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || (a.title !== a.address && a.title);
+function agentName(a) {
+  if (!a.pane) return a.background && !a.starter && backgroundName(a) || helperName(terminals().find((k) => k.address === a.address) ?? a);
+  const says = (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}~/]+/u, "").trim();
+  return a.agent_name || a.pane_name || (says && !/^[~/]|^[A-Za-z]:\\|@/.test(says) ? says : a.program?.name || a.address);
+}
+
+// `start`: the agents this space's machine can start.
+function entries(mods = [], start = [], front = inFront()) {
   const known = new Map(commands().map((c) => [c.name, c]));
   const mac = win()?.platform === "macos";
   const list = NAMED.filter(([n]) => known.has(n))
-    .filter(([n]) => !(mac && n.startsWith("window.")))
+    // Closing the window of a Mac app hides it, and only a Mac hides apps.
+    .filter(([n]) => mac ? n !== "window.close" : !/^app\.(hide|show)/.test(n))
     .map(([name, args, group, title, words]) => ({ name, args, group, title, words }));
   for (const l of layouts()) {
     const t = { main: "Apollo", terminals: "Terminals" }[l] ?? l.charAt(0).toUpperCase() + l.slice(1);
@@ -246,14 +372,18 @@ function entries(mods = []) {
     if (Boolean(light) === dark) continue;
     list.push({ name: "app.theme", args: { name }, group: "App", title: `Theme: ${name.replace(/-/g, " ")}`, words: "colors look" });
   }
-  list.push({ name: "app.settings", args: { section: "machines" }, group: "Machine", title: "Manage machines", words: "settings remote ssh" }, ...hereEntries());
+  for (const [section, about] of PAGES) if (mac || section !== "keyboard") list.push({ name: "app.settings", args: { section }, group: "App", title: `Settings: ${about}`, words: "preferences options" });
+  const space = spaces().find((s) => s.active)?.id;
+  for (const a of start) list.push({ name: "tab.new", args: { space, argv: a.run }, group: "Agent", title: `Start ${a.name}`, words: `new agent tab ${a.key}` });
+  list.push({ name: "app.settings", args: { section: "machines" }, group: "Machine", title: "Manage machines", words: "settings remote ssh" }, ...hereEntries(front));
   // Anything new in the app shows up too, until it gets a better name here.
   const named = new Set(NAMED.map(([n]) => n));
   for (const c of known.values()) {
-    if (named.has(c.name) || HIDDEN.has(c.name) || c.args.some((a) => a.required && a.name !== "name")) continue;
+    if (named.has(c.name) || BY_STATE.has(c.name) || c.name in LEFT_OUT || c.args.some((a) => a.required && a.name !== "name")) continue;
     list.push({ name: c.name, args: {}, ...titleOf(c.name), words: c.about });
   }
   const all = list.map((e) => ({ ...e, id: `${e.name}:${JSON.stringify(e.args)}` }));
+  for (const e of ownLines(known.get("shell.run"))) if (!all.some((o) => o.id === e.id)) all.push(e);
   if (!mods.length) return all;
   const have = new Set(all.map((e) => entryId(e.name, e.args)));
   for (const p of mods) {
@@ -266,7 +396,8 @@ function entries(mods = []) {
   return all;
 }
 
-// The global key whose action runs the same command and arguments.
+// The key whose action runs the same command and arguments, best one that needs no other before it.
+// This is the one place that shows a key like "ctrl-b x": what is on screen all the time shows short ones.
 function keyOf(e, bound) {
   const [first, ...other] = Object.keys(e.args);
   const value = e.args[first];
@@ -278,17 +409,16 @@ function keyOf(e, bound) {
       : first === e.modArgs?.[0]?.name && typeof value === "string";
     if (!e.modArgs || (!other.length && shorthand)) want = `${e.name}:${value}`;
   }
-  for (const { section, keys, action } of bound) {
-    if (section !== "global") continue;
-    if (action === want) return keys;
-    if (e.modArgs && action.startsWith("{")) {
-      try {
-        const { command, args = {} } = JSON.parse(action);
-        if (command === e.name && entryId(command, args) === e.id) return keys;
-      } catch {}
-    }
-  }
-  return null;
+  const found = bound.filter(({ section, action }) => {
+    if (section !== "global" && !(section === "terminal" && e.name.startsWith("terminal."))) return false;
+    if (action === want) return true;
+    if (!e.modArgs || !action.startsWith("{")) return false;
+    try {
+      const { command, args = {} } = JSON.parse(action);
+      return command === e.name && entryId(command, args) === e.id;
+    } catch { return false; }
+  }).map((b) => b.keys);
+  return found.find((keys) => !/\s/.test(keys.trim())) ?? found[0] ?? null;
 }
 
 function formatShortcut(keys, mac) {
@@ -357,12 +487,20 @@ function fuzzy(q, text) {
   return { score: score - text.length * 0.02, hits };
 }
 
+// What an entry runs. One that opens or hides a page does it in steps.
+const choiceOf = (e) => e.steps ? `${e.id} ${JSON.stringify(e.steps)}` : e.id;
+
 export default class Palette extends View {
   init(_props, cx) {
+    // It takes the keyboard, and what is in front can end while it is open.
+    this.front = inFront();
     this.query = "";
     this.input = InputState.new({ placeholder: "Type a command…" });
-    this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; cx.notify(); });
-    this.input.on("submit", () => this.go(this.rows()[this.at]?.e));
+    this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; this.on = null; this.untouched = false; cx.notify(); });
+    this.input.on("submit", () => {
+      const rows = this.rows();
+      if (this.follow(rows)) this.go(rows[this.at].e);
+    });
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
     this.at = 0;
@@ -371,11 +509,22 @@ export default class Palette extends View {
     this.recent = JSON.parse(localStorage.getItem("recent") ?? "[]");
     this.handle = cx.focus_handle();
     this.mods = projectEntries(props().projects ?? []);
+    // As the + menu starts them, from the list it keeps.
+    const machine = spaces().find((s) => s.active)?.machine ?? null;
+    const startable = (list) => { const hidden = settings().hidden_agents ?? []; this.start = (list ?? []).filter((a) => a.installed && !hidden.includes(a.key)); };
+    // Until the person types or moves it is on the first row, also when what it still has to read puts
+    // another one there. A choice that is made stays, and so does one that is gone.
+    this.untouched = true;
+    const read = (cx) => { if (this.untouched && this.follow(this.rows())) this.on = null; cx.notify(); };
+    startable(shared("new-menu.agents")?.[machine ?? ""]);
+    cx.spawn(async (cx) => {
+      try { startable(await knownAgents({ on: machine })); read(cx); } catch {}
+    });
     cx.spawn(async (cx) => {
       const mods = await modPalettes(appHome());
       if (!mods.length) return;
       this.mods.push(...mods);
-      cx.notify();
+      read(cx);
     });
   }
 
@@ -383,8 +532,25 @@ export default class Palette extends View {
     closeOverlay(props().overlay);
   }
 
+  // The list can change while it is open: the chosen entry stays chosen, and `at` is only the row it is
+  // in now. False once it is gone: then nothing is chosen, until the person moves.
+  follow(list) {
+    if (this.on && this.on.at === this.at) {
+      const i = list.findIndex(it => choiceOf(it.e) === this.on.key);
+      this.at = this.on.at = i < 0 ? Math.max(0, Math.min(this.at, list.length - 1)) : i;
+      return i >= 0;
+    }
+    this.at = Math.max(0, Math.min(this.at, list.length - 1));
+    this.on = list[this.at] && { at: this.at, key: choiceOf(list[this.at].e) };
+    return Boolean(this.on);
+  }
+
+  choose(key) {
+    const row = this.rows().find((r) => choiceOf(r.e) === key);
+    if (row) this.go(row.e);
+  }
+
   go(e) {
-    if (!e) return;
     this.recent = [e.id, ...this.recent.filter((r) => r !== e.id)].slice(0, 20);
     localStorage.setItem("recent", JSON.stringify(this.recent));
     this.close();
@@ -396,13 +562,14 @@ export default class Palette extends View {
         command: { name: "mod.clone", args: {} },
       } });
     } else {
-      run(e.name, e.name === "layout.clone" && !e.args.name ? { name: shared("layout") ?? "main" } : e.args);
+      const args = OF_FRONT.has(e.name) && !e.args.terminal && this.front ? { ...e.args, terminal: this.front } : e.args;
+      run(e.name, e.name === "layout.clone" && !e.args.name ? { name: shared("layout") ?? "main" } : args);
     }
   }
 
   // The rows to show: grouped when empty, ranked while typing.
   rows() {
-    const all = entries(this.mods);
+    const all = entries(this.mods, this.start, this.front);
     const q = this.query.trim().toLowerCase().replace(/\s+/g, "");
     if (!q) {
       const recent = this.recent.map((id) => all.find((e) => e.id === id)).filter(Boolean).slice(0, 5);
@@ -444,7 +611,7 @@ export default class Palette extends View {
     const t = theme();
     const rows = this.rows();
     const bound = keys();
-    this.at = Math.min(this.at, Math.max(0, rows.length - 1));
+    const chosen = this.follow(rows);
     // One continuous strip: each row (and the group title before it) at a
     // fixed y. Scrolling moves the strip in pixels, only as far as it takes to
     // keep the selected row (and its group's title, if it opens one) in view.
@@ -458,7 +625,7 @@ export default class Palette extends View {
     const total = y;
     const fixed = total > LIST_H;
     this.maxScroll = Math.max(0, total - LIST_H);
-    const sel = tops[this.at];
+    const sel = chosen && tops[this.at];
     if (sel) {
       const from = sel.head ? sel.title : sel.row;
       if (from < this.scroll) this.scroll = from;
@@ -480,11 +647,11 @@ export default class Palette extends View {
       const { head, title, row } = tops[i];
       if (head && visible(title, row)) list.push(place(h_flex(), title, row).px(14).pb(4).items_end().text_size("small").font_semibold().text_color(t.dim).child(r.head));
       if (!visible(row, row + ROW_H)) return;
-      const on = i === this.at;
+      const on = chosen && i === this.at;
       const k = keyOf(r.e, bound);
       list.push(
         place(h_flex(), row, row + ROW_H)
-          .id(`pl-${i}`)
+          .id(`pl-${choiceOf(r.e)}`)
           .mx(6)
           .px(10)
           .gap(10)
@@ -494,7 +661,8 @@ export default class Palette extends View {
           .text_size("normal")
           .when(on, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
-          .on_click(() => this.go(r.e))
+          .on_click(() => this.choose(choiceOf(r.e)))
+          .when(Boolean(r.e.child), (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).mr(-4).flex_none().text_color(t.dim)))
           .child(div().flex_1().min_w(0).child(this.title(t, r.e.title, r.hits, on)))
           .when(Boolean(this.query), (el) => el.child(div().text_size("small").text_color(t.dim).child(r.e.group)))
           .when(Boolean(k), (el) => el.child(div().flex_none().text_size("small").text_color(t.dim).child(formatShortcut(k, mac)))),
@@ -517,6 +685,8 @@ export default class Palette extends View {
         else if (k === "pagedown") this.at = Math.min(this.at + SHOWN, rows.length - 1);
         else if (k === "pageup") this.at = Math.max(this.at - SHOWN, 0);
         else return;
+        this.on = null;
+        this.untouched = false;
         cx.stop_propagation();
         cx.notify();
       })
@@ -545,6 +715,7 @@ export default class Palette extends View {
               .on_scroll_wheel((e, cx) => {
                 // The event bridge converts both wheel and touchpad deltas to pixels.
                 this.scroll = Math.max(0, Math.min(this.scroll - e.delta.y, this.maxScroll));
+                this.untouched = false;
                 // The selection stays on screen, so the next frame doesn't scroll back to it.
                 // A row that opens a group is shown with its title, so the title counts.
                 while (this.at < rows.length - 1 && (tops[this.at].head ? tops[this.at].title : tops[this.at].row) < this.scroll) this.at++;

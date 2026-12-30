@@ -1,0 +1,724 @@
+/// What `with_spaces` answers to the next layouts, instead of a yes. "lost": they are written all the same.
+static ANSWERS: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+
+/// Two spaces here and one on `box`: `w1` has a tab with two panes and a tab with one. What core is
+/// asked goes to the receiver.
+fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::AppWindow>, &'a mut gpui::VisualTestContext, std::sync::mpsc::Receiver<(String, serde_json::Value)>) {
+    use crate::model::Tab;
+    use serde_json::json;
+    let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let (send, requests) = std::sync::mpsc::channel();
+    let mut started = 19;
+    let core = crate::apc::with_test_rpc(move |request| {
+        let (method, params) = (request["method"].as_str().unwrap().to_owned(), request["params"].clone());
+        let _ = send.send((method.clone(), params.clone()));
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && let Some(answer) = ANSWERS.lock().unwrap().pop() {
+            if answer == "lost" {
+                let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
+                let (version, value) = documents.get_mut(&(String::new(), apollo_layout::DOCUMENT.to_owned())).unwrap();
+                (*version, *value) = (*version + 1, params["value"].clone());
+            }
+            return Some(Err(json!({"message":answer,"data":{"kind": if answer == "lost" { "unavailable" } else { answer }}})));
+        }
+        Some(Ok(match method.as_str() {
+            "terminal.run" => { started += 1; json!({"address":crate::mirror::qualify(&format!("t{started}"), params["on"].as_str())}) }
+            "terminal.clear" => json!({"cleared": params["terminal"] != "t2"}),
+            _ => json!({}),
+        }))
+    });
+    view.update_in(cx, |this, window, cx| {
+        this.core = core;
+        for machine in ["", "box"] { this.documents.entry(machine.into()).or_default().available = true; }
+        this.model.add_space("w1", "storefront", "/code/storefront", Tab::new("w1:t1", "", "w1:p1", "t1"));
+        this.model.split("w1:p1", crate::layout::Axis::Row, "w1:p2", "t2");
+        this.model.add_tab_unselected("w1", Tab::new("w1:t2", "", "w1:p3", "t3"));
+        this.model.add_space("w2", "docs", "/code/docs", Tab::new("w2:t1", "", "w2:p1", "t4"));
+        this.model.add_space("box/w1", "there", "/srv", Tab::new("box/w1:t1", "", "box/w1:p1", "box/t1"));
+        this.model.space_mut("box/w1").unwrap().machine = Some("box".into());
+        let list: Vec<_> = ["t1", "t2", "t3", "t4", "box/t1"].map(|t| json!({"address":t,"state":"live","title":t,"labels":{},"cwd":"/code/storefront","status":{"state":"working","app":"claude-code"},"foreground":{"argv":["claude"],"cwd":"/code/storefront"}})).into();
+        this.terminals_listed(json!({"terminals":list}), window, cx);
+        // The first change makes the layout count from the ids above.
+        for (id, name) in [("w1", "storefront"), ("box/w1", "there")] { this.run("space.rename", json!({"id":id,"name":name}), window, cx); }
+        this.run("pane.focus", json!({"pane":"w1:p1"}), window, cx);
+    });
+    cx.run_until_parked();
+    requests.try_iter().for_each(drop);
+    (view, cx, requests)
+}
+
+#[test]
+fn a_pane_moves_to_another_tab_or_space_and_its_program_runs_on() {
+    in_own_process("move_a_pane");
+}
+
+#[gpui::test]
+fn move_a_pane(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("move_a_pane") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let move_ = |cx: &mut gpui::VisualTestContext, args: serde_json::Value| view.update_in(cx, |this, window, cx| this.run_as("pane.move", args, false, window, cx));
+    // Each tab with its terminals, and the pane in front.
+    let seen = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| {
+        let tabs: Vec<_> = this.model.tabs().map(|t| format!("{} {}", t.id, crate::model::addresses(&t.root).join(" "))).collect();
+        (tabs, this.model.focused_pane().unwrap())
+    });
+    let is = |tabs: &[&str], front: &str| (tabs.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>(), front.to_owned());
+
+    assert_eq!(move_(cx, json!({"pane":"w1:p2","to":"tab"})), json!({"space":"w1","tab":"w1:t3","pane":"w1:p2"}));
+    assert_eq!(seen(cx), is(&["w1:t1 t1", "w1:t3 t2", "w1:t2 t3", "w2:t1 t4", "box/w1:t1 box/t1"], "w1:p2"));
+    // It is alone in its tab: nothing to do.
+    assert_eq!(move_(cx, json!({"to":"tab"})), json!({"space":"w1","tab":"w1:t3","pane":"w1:p2"}));
+    // Beside the focused pane of a tab, and its own tab is gone with it.
+    assert_eq!(move_(cx, json!({"to":"w1:t1","place":"down"})), json!({"space":"w1","tab":"w1:t1","pane":"w1:p2"}));
+    assert_eq!(seen(cx), is(&["w1:t1 t1 t2", "w1:t2 t3", "w2:t1 t4", "box/w1:t1 box/t1"], "w1:p2"));
+    view.update_in(cx, |this, _, _| assert_eq!(this.model.tab("w1:t1").unwrap().root.parent_of("w1:p2").unwrap().axis(), Some(crate::layout::Axis::Column)));
+    // Another space gives it an id of its own. What is in front stays.
+    assert_eq!(move_(cx, json!({"to":"w2","focus":false})), json!({"space":"w2","tab":"w2:t2","pane":"w2:p2"}));
+    assert_eq!(seen(cx), is(&["w1:t1 t1", "w1:t2 t3", "w2:t1 t4", "w2:t2 t2", "box/w1:t1 box/t1"], "w1:p1"));
+    // Beside a pane it names, and into a space of its own.
+    assert_eq!(move_(cx, json!({"pane":"w2:p2","to":"w1:p3"}))["tab"], "w1:t2");
+    let made = move_(cx, json!({"to":"space"}));
+    assert_eq!((&made["space"], &made["pane"]), (&json!("w3"), &json!("w3:p1")));
+    view.update_in(cx, |this, _, _| assert_eq!((this.model.pane_of("t2").as_deref(), this.model.space("w3").unwrap().folder.as_str()), (Some("w3:p1"), "/code/storefront")));
+    cx.run_until_parked();
+    assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")), "its program runs on");
+
+    let before = seen(cx);
+    for (args, why) in [
+        (json!({"to":"box/w1"}), "stays on its machine"),
+        (json!({"pane":"box/w1:p1","to":"w1:t1"}), "stays on its machine"),
+        (json!({"pane":"w9:p1","to":"tab"}), "no pane"),
+        (json!({"to":"w9:t1"}), "no tab, space or pane"),
+        (json!({"to":7}), "pane.move to"),
+        (json!({"to":"w1:t1","place":"left"}), "place"),
+        (json!({"to":"tab","focus":"no"}), "true or false"),
+        // Nobody is there to ask.
+        (json!({}), "pane.move needs to"),
+    ] {
+        let answer = move_(cx, args.clone());
+        assert!(answer["error"].as_str().is_some_and(|e| e.contains(why)), "{args}: {answer}");
+        assert_eq!(seen(cx), before, "{args}");
+    }
+    // A person is asked, in the picker.
+    view.update_in(cx, |this, window, cx| {
+        this.folders.insert("picker".into(), this.folders["unused"].clone());
+        assert_eq!(this.run_as("pane.move", json!({}), true, window, cx), json!({"asked":"to"}));
+        let asked = this.overlays.last().unwrap().instance.as_ref().unwrap();
+        assert_eq!((asked.name.as_str(), &asked.props["move"]), ("picker", &json!("w3:p1")));
+    });
+}
+
+#[test]
+fn panes_are_gone_through_in_turn_and_back_to_the_one_before() {
+    in_own_process("panes_in_turn");
+}
+
+#[gpui::test]
+fn panes_in_turn(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("panes_in_turn") { return; }
+    let (view, cx, _requests) = with_spaces(cx);
+    view.update_in(cx, |this, window, cx| {
+        let mut go = |name: &str, args: serde_json::Value| {
+            this.run(name, args, window, cx);
+            this.model.focused_pane().unwrap()
+        };
+        // The first one of the window was box's: it was made last.
+        for (name, pane) in [("pane.next", "w1:p2"), ("pane.next", "w1:p1"), ("pane.prev", "w1:p2"), ("pane.last", "w1:p1"), ("pane.last", "w1:p2")] {
+            assert_eq!(go(name, json!({})), pane, "{name}");
+        }
+        // Also in another tab and another space, there and back.
+        for (pane, back) in [("w1:p3", "w1:p2"), ("w2:p1", "w1:p2")] {
+            assert_eq!(go("pane.focus", json!({"pane":pane})), pane);
+            assert_eq!(go("pane.last", json!({})), back);
+        }
+        assert_eq!(go("pane.last", json!({})), "w2:p1");
+        assert_eq!(go("pane.next", json!({})), "w2:p1", "the only one of its tab");
+        // One that is closed is not gone back to.
+        go("pane.focus", json!({"pane":"w1:p2"}));
+        go("pane.focus", json!({"pane":"w1:p1"}));
+        this.model.remove_pane("w1:p2");
+        this.sync(window, cx);
+        this.run("pane.last", json!({}), window, cx);
+        assert_eq!(this.model.focused_pane().as_deref(), Some("w2:p1"));
+    });
+}
+
+#[test]
+fn an_alert_waits_a_second_and_the_newest_is_gone_to() {
+    in_own_process("alerts_wait");
+}
+
+#[gpui::test]
+fn alerts_wait(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    use std::time::Duration;
+    if !running_alone("alerts_wait") { return; }
+    let (view, cx, _requests) = with_spaces(cx);
+    let now = |cx: &mut gpui::VisualTestContext, states: &[(&str, &str)]| {
+        view.update_in(cx, |this, window, cx| {
+            let list: Vec<_> = this.live.keys().map(|t| json!({"address":t,"state":"live","labels":{},"status":{"state":states.iter().find(|(of, _)| of == t).map_or("working", |(_, s)| s),"app":"claude-code"},"foreground":{"argv":["claude"]}})).collect();
+            this.terminals_listed(json!({"terminals":list}), window, cx);
+        });
+        cx.run_until_parked();
+    };
+    let wait = |cx: &mut gpui::VisualTestContext, ms: u64| { cx.executor().advance_clock(Duration::from_millis(ms)); cx.run_until_parked(); };
+    let told = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.overlays.iter().filter_map(|o| {
+        let toast = o.instance.as_ref().filter(|_| o.kind == super::OverlayKind::Toast)?;
+        Some(format!("{} {}", toast.props["action"]["args"]["terminal"].as_str()?, toast.props["level"].as_str()?))
+    }).collect::<Vec<_>>());
+    // It asked, and went on by itself.
+    now(cx, &[("t3", "blocked")]);
+    wait(cx, 900);
+    assert_eq!(told(cx), [""; 0], "not yet");
+    now(cx, &[]);
+    wait(cx, 1000);
+    assert_eq!(told(cx), [""; 0], "it went on");
+    // Done, and at work again.
+    now(cx, &[("t3", "done")]);
+    now(cx, &[]);
+    wait(cx, 1000);
+    assert_eq!(told(cx), [""; 0]);
+    // It asks, goes on, and asks again: one alert, a second after the last one.
+    now(cx, &[("t3", "blocked")]);
+    wait(cx, 600);
+    now(cx, &[]);
+    now(cx, &[("t3", "blocked")]);
+    wait(cx, 600);
+    assert_eq!(told(cx), [""; 0]);
+    wait(cx, 400);
+    assert_eq!(told(cx), ["t3 error"]);
+    now(cx, &[("t3", "blocked"), ("t4", "done")]);
+    wait(cx, 1000);
+    assert_eq!(told(cx), ["t3 error", "t4 info"]);
+    // The newest first, then the one before it. Their messages go.
+    view.update_in(cx, |this, window, cx| {
+        this.run("agent.alert", json!({}), window, cx);
+        assert_eq!(this.model.focused_pane().as_deref(), Some("w2:p1"));
+    });
+    assert_eq!(told(cx), ["t3 error"]);
+    view.update_in(cx, |this, window, cx| {
+        this.run("agent.alert", json!({}), window, cx);
+        assert_eq!(this.model.focused_pane().as_deref(), Some("w1:p3"));
+    });
+    // It is answered.
+    now(cx, &[]);
+    view.update_in(cx, |this, window, cx| {
+        this.run("pane.focus", json!({"pane":"w1:p1"}), window, cx);
+        assert_eq!(this.run_as("agent.alert", json!({}), false, window, cx), json!({"error":"no agent needs you"}));
+        this.run("agent.alert", json!({}), window, cx);
+        assert_eq!(this.model.focused_pane().as_deref(), Some("w1:p1"));
+        assert!(this.overlays.is_empty(), "a key says nothing then");
+    });
+}
+
+#[test]
+fn a_terminal_is_emptied_by_core_and_a_script_shows_a_message() {
+    in_own_process("empty_and_tell");
+}
+
+#[gpui::test]
+fn empty_and_tell(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("empty_and_tell") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    for (args, terminal, cleared) in [(json!({}), "t1", true), (json!({"terminal":"t2"}), "t2", false), (json!({"terminal":"box/t1"}), "box/t1", true)] {
+        let (reply, answer) = std::sync::mpsc::channel();
+        view.update_in(cx, |this, window, cx| this.handle(super::Request::Control { cmd: json!({"do":"terminal.clear","args":args}), reply }, window, cx));
+        cx.run_until_parked();
+        assert_eq!(answer.try_recv(), Ok(json!({"cleared":cleared})));
+        assert!(requests.try_iter().any(|(method, params)| method == "terminal.clear" && params == json!({"terminal":terminal})));
+    }
+    view.update_in(cx, |this, window, cx| {
+        let gone = this.run_as("terminal.clear", json!({"terminal":"t99"}), false, window, cx);
+        assert_eq!(gone, json!({"error":"no terminal to empty"}));
+
+        let shown = this.run_as("app.notify", json!({"title":"Build done","body":"42 s","level":"success"}), false, window, cx);
+        let toast = this.overlays.last().unwrap();
+        assert!(toast.kind == super::OverlayKind::Toast && shown["message"] == toast.id.as_str());
+        let props = &toast.instance.as_ref().unwrap().props;
+        assert_eq!((&props["title"], &props["body"], &props["level"]), (&json!("Build done"), &json!("42 s"), &json!("success")));
+        for (args, why) in [(json!({}), "needs title"), (json!({"title":"x","level":"loud"}), "level is"), (json!({"title":["x"]}), "is text"), (json!({"title":"x","body":3}), "is text")] {
+            let answer = this.run_as("app.notify", args, false, window, cx);
+            assert!(answer["error"].as_str().is_some_and(|e| e.contains(why)), "{answer}");
+        }
+        assert_eq!(this.overlays.len(), 1);
+    });
+}
+
+#[test]
+fn a_start_takes_variables_a_size_and_may_leave_the_keyboard() {
+    in_own_process("start_options");
+}
+
+#[gpui::test]
+fn start_options(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("start_options") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args: serde_json::Value| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    for (name, args) in [("space.new", json!({})), ("tab.new", json!({})), ("pane.split", json!({"direction":"right"})), ("terminal.open", json!({}))] {
+        let mut args = args;
+        args["env"] = json!({"PORT":"3000","TERM_PROGRAM":"mine"});
+        assert_eq!(run(cx, name, args), json!({"ok":true}), "{name}");
+        let (_, asked) = requests.try_iter().find(|(method, _)| method == "terminal.run").unwrap();
+        assert_eq!((&asked["env"]["PORT"], &asked["env"]["TERM_PROGRAM"], &asked["env"]["COLORTERM"]), (&json!("3000"), &json!("mine"), &json!("truecolor")), "{name}");
+        view.update_in(cx, |this, window, cx| this.run("pane.focus", json!({"pane":"w1:p1"}), window, cx));
+    }
+    for (env, why) in [(json!("PORT=3000"), "env is"), (json!({"PORT":3000}), "env is"), (json!({"A=B":"x"}), "env is"), (json!({"":"x"}), "env is")] {
+        let answer = run(cx, "tab.new", json!({"env":env}));
+        assert!(answer["error"].as_str().is_some_and(|e| e.contains(why)), "{answer}");
+    }
+    for ratio in [json!(0), json!(1), json!("half"), json!(-0.2)] {
+        let answer = run(cx, "pane.split", json!({"direction":"right","ratio":ratio}));
+        assert!(answer["error"].as_str().is_some_and(|e| e.contains("ratio is")), "{answer}");
+    }
+    let answer = run(cx, "pane.split", json!({"direction":"right","mod":"unused","env":{"A":"b"}}));
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("env")), "{answer}");
+    assert!(requests.try_iter().all(|(method, _)| method != "terminal.run"));
+
+    // The pane that was there keeps a third, and the keyboard.
+    run(cx, "pane.split", json!({"direction":"down","ratio":0.3,"focus":false}));
+    view.update_in(cx, |this, _, _| {
+        assert_eq!(this.model.focused_pane().as_deref(), Some("w1:p1"));
+        let pane = this.model.pane_of("t24").unwrap();
+        let root = &this.model.tab("w1:t1").unwrap().root;
+        let sizes: Vec<_> = root.parent_of(&pane).unwrap().children().iter().map(|c| c.size).collect();
+        assert_eq!(sizes, [0.3f32, 0.7].map(|weight| Some(crate::layout::Size::Weight { weight })));
+    });
+    // A mod, the same way.
+    let made = run(cx, "pane.split", json!({"pane":"w2:p1","direction":"right","mod":"unused","ratio":0.8,"focus":false}));
+    view.update_in(cx, |this, _, _| {
+        assert_eq!(this.model.focused_pane().as_deref(), Some("w1:p1"));
+        let size = this.model.tab("w2:t1").unwrap().root.find(made["pane"].as_str().unwrap()).unwrap().size;
+        assert!(matches!(size, Some(crate::layout::Size::Weight { weight }) if (weight - 0.2).abs() < 1e-5), "{size:?}");
+    });
+}
+
+#[test]
+fn a_program_starts_once_after_its_place_is_written() {
+    in_own_process("one_start");
+}
+
+/// `taken`: another client got the pane id first, so the write is refused once.
+#[gpui::test]
+fn one_start(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("one_start") { return; }
+    let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+    let (send, calls) = std::sync::mpsc::channel();
+    let taken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (take, mut started) = (taken.clone(), 0);
+    let core = crate::apc::with_test_rpc(move |request| {
+        let (method, params) = (request["method"].as_str().unwrap().to_owned(), &request["params"]);
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT { send.send("write".to_owned()).unwrap(); }
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && take.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
+            let (version, value) = documents.get_mut(&(String::new(), apollo_layout::DOCUMENT.to_owned())).unwrap();
+            let to = apollo_layout::Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None };
+            let content = Box::new(apollo_layout::Pane::new(format!("theirs{started}")));
+            let theirs = apollo_layout::Layout::read(value.clone()).unwrap().apply(&apollo_layout::Intent::Adopt { terminal: format!("theirs{started}"), content, to }).unwrap();
+            (*version, *value) = (*version + 1, json!(theirs.layout));
+            return Some(Err(json!({"message":"somebody else wrote it","data":{"kind":"conflict"}})));
+        }
+        Some(Ok(match method.as_str() {
+            "terminal.run" => {
+                started += 1;
+                send.send(format!("run {}", params["labels"]["apollo.pane"].as_str().unwrap())).unwrap();
+                json!({ "address": format!("t{started}") })
+            }
+            "terminal.kill" => { send.send(format!("kill {}", params["terminal"].as_str().unwrap())).unwrap(); json!({}) }
+            _ => json!({}),
+        }))
+    });
+    view.update_in(cx, |this, _, _| {
+        this.core = core;
+        this.documents.entry(String::new()).or_default().available = true;
+        this.model.add_space("w1", "one", "", crate::model::Tab::new("w1:t1", "", "w1:p1", "t0"));
+        this.seed_layouts();
+        // As it comes from core: with the next free ids.
+        let slot = this.documents.get_mut("").unwrap();
+        let (layout, version) = (apollo_layout::Layout::read(json!(slot.shared.layout())).unwrap(), slot.shared.version);
+        slot.shared.read(layout.clone(), version);
+        crate::apc::TEST_DOCUMENTS.lock().unwrap().insert((String::new(), apollo_layout::DOCUMENT.to_owned()), (version, json!(layout)));
+    });
+    let split = |cx: &mut gpui::VisualTestContext, args: serde_json::Value| {
+        view.update_in(cx, |this, window, cx| this.run_as("pane.split", args, false, window, cx));
+        cx.run_until_parked();
+        calls.try_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(split(cx, json!({"direction":"right"})), ["write", "run w1:p2", "write"]);
+    for argv in [json!([]), json!(["make"])] {
+        taken.store(true, std::sync::atomic::Ordering::SeqCst);
+        let told = split(cx, json!({"direction":"down","argv":argv}));
+        let pane = if argv == json!([]) { "run w1:p4" } else { "run w1:p6" };
+        assert_eq!(told, ["write", "write", pane, "write"], "it knows the pane that it got");
+    }
+    view.update_in(cx, |this, _, _| {
+        let mut all = this.model.all_addresses();
+        all.retain(|t| !t.starts_with("theirs"));
+        all.sort();
+        assert_eq!(all, ["t0", "t1", "t2", "t3"]);
+        assert!(this.documents[""].shared.layout().pending.is_empty());
+    });
+}
+
+#[test]
+fn a_command_for_a_tab_or_a_pane_takes_the_id_of_nothing_else() {
+    in_own_process("ids_of_their_own_kind");
+}
+
+#[gpui::test]
+fn ids_of_their_own_kind(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("ids_of_their_own_kind") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    // Two panes on top of each other, beside a third: they have a container of their own.
+    let made = view.update_in(cx, |this, window, cx| this.run_as("pane.split", json!({"pane":"w1:p2","direction":"down","mod":"unused","focus":false}), false, window, cx));
+    let of = |this: &super::AppWindow| {
+        let tabs: Vec<_> = this.model.tabs().map(|t| (t.id.clone(), t.name.clone(), t.settled, t.zoomed.clone(), t.root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>())).collect();
+        (tabs, this.model.focused_pane())
+    };
+    let (container, before) = view.update_in(cx, |this, _, _| (this.model.tab("w1:t1").unwrap().root.parent_of(made["pane"].as_str().unwrap()).unwrap().id.clone(), of(this)));
+    assert_ne!(container, "w1:t1");
+    let tab = [("tab.close", json!({"confirmed":true})), ("tab.close", json!({"keep_agents":true,"confirmed":true})), ("tab.rename", json!({"name":"x"})), ("tab.move", json!({"index":1})), ("tab.settle", json!({})), ("tab.unsettle", json!({})), ("tab.select", json!({}))];
+    let pane = [("pane.close", json!({})), ("pane.focus", json!({})), ("pane.zoom", json!({})), ("pane.split", json!({"direction":"right"})), ("pane.split", json!({"direction":"right","mod":"unused"})), ("pane.rename", json!({"name":"x"})),
+        ("pane.move", json!({"to":"tab"})), ("pane.swap", json!({"target":"w1:p1"})), ("pane.resize", json!({"direction":"right","share":0.3})), ("pane.info", json!({})), ("terminal.show", json!({"terminal":"t4"}))];
+    // What it is a command for, and the ids of something else.
+    for (commands, key, ids) in [(&tab[..], "id", vec!["w2:p1", "w1:p1", &container, "w2"]), (&pane[..], "pane", vec!["w2:t1", "w1:t1", &container])] {
+        for (name, args) in commands { for id in &ids { for person in [false, true] {
+            let mut args = args.clone();
+            args[key] = json!(id);
+            view.update_in(cx, |this, window, cx| {
+                let answer = this.run_as(name, args.clone(), person, window, cx);
+                assert!(answer["error"].is_string(), "{name} {args}: {answer}");
+                assert!(of(this) == before && this.overlays.is_empty(), "{name} {args}");
+            });
+        } } }
+    }
+    cx.run_until_parked();
+    assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")));
+}
+
+#[test]
+fn a_tab_that_somebody_else_uses_by_now_does_not_close() {
+    in_own_process("close_meets_another");
+}
+
+#[gpui::test]
+fn close_meets_another(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_meets_another") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    // Another window starts something in both tabs, and this one doesn't know it yet.
+    let key = (String::new(), apollo_layout::DOCUMENT.to_owned());
+    let (version, value) = crate::apc::TEST_DOCUMENTS.lock().unwrap()[&key].clone();
+    let mut theirs = apollo_layout::Layout::read(value).unwrap();
+    let to = apollo_layout::Spot::Beside { pane: "w1:p3".into(), split: apollo_layout::Split::Right, ratio: 0.5, before: false };
+    theirs = theirs.apply(&apollo_layout::Intent::Adopt { terminal: "theirs".into(), content: Box::new(apollo_layout::Pane::new("theirs".into())), to }).unwrap().layout;
+    crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(key, (version + 1, json!(theirs)));
+    requests.try_iter().count();
+    ANSWERS.lock().unwrap().push("conflict");
+    run(cx, "tab.close", json!({"id":"w1:t2"}));
+    run(cx, "tab.close", json!({"id":"w1:t1"}));
+    let mut ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
+    ended.sort();
+    assert_eq!(ended, ["t1", "t2"], "not what somebody else works beside");
+    view.update_in(cx, |this, _, _| {
+        assert_eq!(this.model.all_addresses(), ["t3", "theirs", "t4", "box/t1"]);
+        assert!(!this.closing_terminals.contains_key("t3"));
+    });
+}
+
+#[test]
+fn a_lost_answer_does_nothing_twice_and_a_no_for_good_blocks_nothing() {
+    in_own_process("lost_answers");
+}
+
+#[gpui::test]
+fn lost_answers(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("lost_answers") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let run = |cx: &mut gpui::VisualTestContext, answer: &'static str, name: &str, args| {
+        // Each on its own: that a program is gone is written later.
+        view.update_in(cx, |this, window, cx| this.flush_documents(false, window, cx));
+        cx.run_until_parked();
+        ANSWERS.lock().unwrap().push(answer);
+        let said = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        assert!(said.get("error").is_none(), "{name}: {said}");
+        cx.run_until_parked();
+        assert!(ANSWERS.lock().unwrap().is_empty());
+        view.update_in(cx, |this, _, _| {
+            assert!(this.documents[""].available);
+            (this.model.all_addresses().join(" "), this.model.tabs().count())
+        })
+    };
+    let ended = || requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(run(cx, "lost", "pane.swap", json!({"pane":"w1:p1","target":"w1:p2"})), ("t2 t1 t3 t4 box/t1".into(), 4));
+    assert_eq!(run(cx, "lost", "tab.new", json!({"space":"w1","mod":"unused"})).1, 5);
+    assert_eq!(run(cx, "lost", "tab.close", json!({"id":"w1:t2"})), ("t2 t1 t4 box/t1".into(), 4));
+    assert_eq!(ended(), ["t3"]);
+    // Refused for good: the pane is there again, with its program.
+    assert_eq!(run(cx, "invalid_params", "pane.close", json!({"pane":"w1:p1"})).0, "t2 t1 t4 box/t1");
+    assert_eq!(ended(), [""; 0]);
+    view.update_in(cx, |this, _, _| {
+        assert!(!this.closing_terminals.contains_key("t1") && this.documents[""].shared.is_saved());
+        assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Toast), "nobody else tells the person");
+    });
+}
+
+#[test]
+fn a_start_finds_its_machine_by_another_name_and_gives_up_when_it_is_gone() {
+    in_own_process("start_on_a_renamed_machine");
+}
+
+#[gpui::test]
+fn start_on_a_renamed_machine(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("start_on_a_renamed_machine") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let list = |cx: &mut gpui::VisualTestContext, all: &[(&str, &str)]| view.update_in(cx, |this, window, cx| {
+        this.documents_updated(Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})), Vec::new(), window, cx);
+        for (_, name) in all { this.documents.get_mut(*name).unwrap().available = true; }
+        this.sync(window, cx);
+    });
+    let split = |cx: &mut gpui::VisualTestContext, pane: &str| {
+        let (reply, result) = std::sync::mpsc::channel();
+        view.update_in(cx, |this, window, cx| this.handle(super::Request::Control { cmd: json!({"do":"pane.split","args":{"pane":pane,"direction":"right"}}), reply }, window, cx));
+        result
+    };
+    // The machines that core was asked to do something on.
+    let asked = |method: &str| requests.try_iter().filter(|(m, _)| m == method).map(|(_, p)| p["on"].as_str().or(p["terminal"].as_str()).unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    list(cx, &[("m1", "box")]);
+    cx.run_until_parked();
+    asked("");
+    let answer = split(cx, "box/w1:p1");
+    // It is called den now, and another machine box.
+    list(cx, &[("m1", "den"), ("m2", "box")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.run"), ["m1"]);
+    let started = answer.try_recv().unwrap();
+    assert_eq!((&started["terminal"], started["pane"].as_str().map(|p| p.starts_with("den/w1:"))), (&json!("den/t20"), Some(true)), "{started}");
+    // What is closed there ends there, whatever is called so by then.
+    view.update_in(cx, |this, window, cx| { this.run_as("pane.close", json!({"pane":"den/w1:p1"}), false, window, cx); });
+    list(cx, &[("m1", "hut"), ("m2", "den")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.kill"), ["m1/t1"]);
+    // Gone before the start.
+    let answer = split(cx, &format!("hut/{}", started["pane"].as_str().unwrap().trim_start_matches("den/")));
+    list(cx, &[("m2", "hut")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.run"), [""; 0]);
+    assert!(answer.try_recv().unwrap()["error"].is_string());
+    view.update_in(cx, |this, _, _| assert!(!this.model.all_addresses().iter().any(|a| a.starts_with("hut/"))));
+}
+
+#[test]
+fn a_window_that_closes_ends_the_command_that_is_about_to_start_over_it() {
+    in_own_process("closes_before_its_popup");
+}
+
+#[gpui::test]
+fn closes_before_its_popup(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("closes_before_its_popup") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    // A command over the tabs starts on a thread of its own.
+    cx.executor().allow_parking();
+    view.update_in(cx, |this, window, cx| assert_eq!(this.run_as("shell.run", json!({"line":"top"}), false, window, cx), json!({"ok":true})));
+    let labels = requests.recv_timeout(std::time::Duration::from_secs(10)).unwrap().1["labels"].clone();
+    let by: apollo_layout::Writer = serde_json::from_str(labels["apollo.popup"].as_str().unwrap()).unwrap();
+    assert_eq!(by.pid, std::process::id());
+    view.update_in(cx, |this, window, cx| this.drain_documents(window, cx));
+    let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].clone()).collect();
+    assert_eq!(ended, [json!("t20")]);
+}
+
+#[test]
+fn a_command_over_the_tab_belongs_to_its_machine_whatever_that_is_called() {
+    in_own_process("popup_on_a_renamed_machine");
+}
+
+#[gpui::test]
+fn popup_on_a_renamed_machine(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("popup_on_a_renamed_machine") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    // A command over the tabs starts on a thread of its own.
+    cx.executor().allow_parking();
+    let list = |cx: &mut gpui::VisualTestContext, all: &[(&str, &str)]| {
+        view.update_in(cx, |this, window, cx| {
+            this.documents_updated(Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})), Vec::new(), window, cx);
+            for (_, name) in all { this.documents.get_mut(*name).unwrap().available = true; }
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+    };
+    let over = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.overlays.iter().find(|o| o.id == "shell-popup").map(|o| {
+        let layout = o.layout.as_ref().unwrap();
+        (layout.terminals()[0].terminal().unwrap().to_owned(), json!(layout).to_string().matches("/t2").count())
+    }));
+    let open = |cx: &mut gpui::VisualTestContext, space: &str| {
+        view.update_in(cx, |this, window, cx| {
+            this.run("space.select", json!({"id":space}), window, cx);
+            assert_eq!(this.run_as("shell.run", json!({"line":"top"}), false, window, cx), json!({"ok":true}));
+        });
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            if let Some(shown) = over(cx) { return shown.0; }
+            assert!(std::time::Instant::now() < end, "it never came");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let asked = |method: &str, key: &str| requests.try_iter().filter(|(m, _)| m == method).map(|(_, p)| p[key].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    list(cx, &[("m1", "box")]);
+    assert_eq!(open(cx, "box/w1"), "box/t20");
+    assert_eq!(asked("terminal.run", "on"), ["m1"]);
+    // It is called den now, and another machine box.
+    list(cx, &[("m1", "den"), ("m2", "box")]);
+    assert_eq!(over(cx), Some(("den/t20".into(), 2)), "what is typed there goes to the same program");
+    view.update_in(cx, |this, window, cx| this.close_overlay("shell-popup", window, cx));
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.kill", "terminal"), ["m1/t20"]);
+    // Kept, it is a tab there, and goes on.
+    assert_eq!(open(cx, "den/w1"), "den/t21");
+    list(cx, &[("m1", "hut"), ("m2", "den")]);
+    view.update_in(cx, |this, window, cx| {
+        this.live.insert("hut/t21".into(), json!({"address":"hut/t21","state":"live","labels":{}}));
+        this.run("terminal.keep", json!({"terminal":"hut/t21"}), window, cx);
+        this.close_overlay("shell-popup", window, cx);
+        assert!(this.model.pane_of("hut/t21").is_some());
+    });
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.kill", "terminal"), [""; 0]);
+    // The window closes after the next change of names, and before it had a look at them.
+    open(cx, "hut/w1");
+    list(cx, &[("m1", "cabin"), ("m2", "hut")]);
+    view.update_in(cx, |this, window, cx| this.drain_documents(window, cx));
+    assert_eq!(asked("terminal.kill", "terminal"), ["m1/t22"]);
+}
+
+#[test]
+fn a_late_answer_about_a_terminal_counts_only_for_the_machine_that_was_asked() {
+    in_own_process("late_answer_about_a_terminal");
+}
+
+#[gpui::test]
+fn late_answer_about_a_terminal(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("late_answer_about_a_terminal") { return; }
+    let (view, cx, _) = with_spaces(cx);
+    let (send, requests) = std::sync::mpsc::channel();
+    let core = crate::apc::with_test_rpc(move |request| {
+        let (method, terminal) = (request["method"].as_str().unwrap().to_owned(), request["params"]["terminal"].as_str().unwrap_or_default().to_owned());
+        let answer = if method == "terminal.get" { Err(json!({"message":"no such terminal","data":{"kind":"not_found"}})) } else { Ok(json!({})) };
+        let _ = send.send((method, terminal));
+        Some(answer)
+    });
+    view.update_in(cx, |this, window, cx| {
+        this.core = core;
+        this.documents_updated(Some(json!({"machines":[{"id":"m1","name":"box","state":"connected"}]})), Vec::new(), window, cx);
+        this.documents.get_mut("box").unwrap().available = true;
+        this.born.borrow_mut().clear();
+        // t2 is gone here, and t1 on box.
+        for gone in ["t2", "box/t1"] { this.live.remove(gone); }
+        this.tend_terminals(true, window, cx);
+        assert!(this.checking_closed);
+        // Another machine is called box when that is answered, and has the same ids.
+        this.documents_updated(Some(json!({"machines":[{"id":"m1","name":"den","state":"connected"},{"id":"m2","name":"box","state":"connected"}]})), Vec::new(), window, cx);
+        this.model.add_space("box/w1", "other", "/srv", crate::model::Tab::new("box/w1:t1", "", "box/w1:p1", "box/t1"));
+        this.model.space_mut("box/w1").unwrap().machine = Some("box".into());
+        for name in ["box", "den"] { this.documents.get_mut(name).unwrap().available = true; }
+        this.seed_layouts();
+        for there in ["box/t1", "den/t1"] { this.live.insert(there.into(), json!({"address":there,"state":"live","labels":{}})); }
+    });
+    cx.run_until_parked();
+    let asked: Vec<_> = requests.try_iter().collect();
+    let of = |method: &str| { let mut all: Vec<_> = asked.iter().filter(|(m, _)| m == method).map(|(_, t)| t.as_str()).collect(); all.sort(); all };
+    assert_eq!(of("terminal.get"), ["m1/t1", "t2"]);
+    assert_eq!(of("terminal.kill"), [""; 0], "core doesn't know it: there is nothing to end");
+    view.update_in(cx, |this, _, _| {
+        let mut all = this.model.all_addresses();
+        all.sort();
+        assert_eq!(all, ["box/t1", "den/t1", "t1", "t3", "t4"]);
+        for name in ["", "box"] { assert!(this.documents[name].shared.layout().closing.is_empty()); }
+    });
+}
+
+#[test]
+fn a_place_is_written_before_core_hears_what_goes_with_it() {
+    in_own_process("place_before_lifetime");
+}
+
+#[gpui::test]
+fn place_before_lifetime(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("place_before_lifetime") { return; }
+    let (view, cx, _) = with_spaces(cx);
+    let (send, requests) = std::sync::mpsc::channel();
+    let core = crate::apc::with_test_rpc(move |request| {
+        let (method, params) = (request["method"].as_str().unwrap(), &request["params"]);
+        let terminal = params["terminal"].as_str().unwrap_or_default();
+        let answer = match method {
+            "doc.set" if params["name"] == apollo_layout::DOCUMENT && ANSWERS.lock().unwrap().pop().is_some() => Err(json!({"message":"too large","data":{"kind":"invalid_params"}})),
+            "terminal.get" if terminal == "t9" => Ok(json!({"address":"t9","keep":false,"labels":{"apollo.popup":"{}"}})),
+            "terminal.get" => Ok(json!({"address":terminal,"keep":true,"labels":{"apollo.untied":"1"}})),
+            _ => Ok(json!({})),
+        };
+        let what = match method {
+            "doc.set" if params["name"] == apollo_layout::DOCUMENT => format!("write {}", if answer.is_ok() { apollo_layout::Layout::read(params["value"].clone()).unwrap().panes().filter_map(|(.., p)| p.terminal.clone()).collect::<Vec<_>>().join(" ") } else { "refused".into() }),
+            "terminal.keep" => format!("keep {terminal} {}", params["keep"]),
+            "terminal.label" if params["labels"]["apollo.popup"].is_string() || params["labels"]["apollo.untied"].is_string() => format!("label {terminal}"),
+            _ => return Some(answer),
+        };
+        let _ = send.send(what);
+        Some(answer)
+    });
+    view.update_in(cx, |this, _, _| {
+        this.core = core;
+        this.live.insert("t9".into(), json!({"address":"t9","state":"live","labels":{"apollo.popup":"{}"}}));
+    });
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, terminal: &str| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, json!({"terminal":terminal}), false, window, cx));
+        assert_eq!(answer["pending"], true, "{answer}");
+        cx.run_until_parked();
+        requests.try_iter().collect::<Vec<_>>()
+    };
+    let shown = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.model.all_addresses());
+    assert_eq!(run(cx, "terminal.park", "t2"), ["write t1 t3 t4", "keep t2 false", "label t2"]);
+    assert_eq!(run(cx, "terminal.keep", "t9"), ["write t1 t9 t3 t4", "keep t9 true", "label t9"]);
+    assert_eq!(run(cx, "terminal.park", "t9")[..2], ["write t1 t3 t4", "keep t9 false"]);
+    // Core never takes that place: it ends with its window, as before.
+    ANSWERS.lock().unwrap().push("invalid_params");
+    assert_eq!(run(cx, "terminal.keep", "t9"), ["write refused"]);
+    assert_eq!(shown(cx), ["t1", "t3", "t4", "box/t1"]);
+    view.update_in(cx, |this, _, _| assert!(this.changing_terminals.is_empty() && this.documents[""].shared.is_saved()));
+    // Its machine is called den when core answers, and another one box.
+    view.update_in(cx, |this, window, cx| {
+        let listed = |all: &[(&str, &str)]| -> Option<Value> { Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})) };
+        this.documents_updated(listed(&[("m1", "box")]), Vec::new(), window, cx);
+        this.documents.get_mut("box").unwrap().available = true;
+        assert_eq!(this.run_as("terminal.park", json!({"terminal":"box/t1"}), false, window, cx)["pending"], true);
+        this.documents_updated(listed(&[("m1", "den"), ("m2", "box")]), Vec::new(), window, cx);
+        this.model.add_space("box/w1", "other", "/srv", crate::model::Tab::new("box/w1:t1", "", "box/w1:p1", "box/t1"));
+        this.model.space_mut("box/w1").unwrap().machine = Some("box".into());
+        for name in ["box", "den"] { this.documents.get_mut(name).unwrap().available = true; }
+        this.seed_layouts();
+    });
+    cx.run_until_parked();
+    let asked: Vec<_> = requests.try_iter().filter(|what| what.contains("/t1")).collect();
+    assert_eq!(asked, ["keep m1/t1 false", "label m1/t1"]);
+    assert_eq!(shown(cx), ["t1", "t3", "t4", "box/t1"]);
+    view.update_in(cx, |this, _, _| assert!(this.changing_terminals.is_empty()));
+}

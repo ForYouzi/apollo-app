@@ -20,14 +20,13 @@ from the same parts you have.
 
 ## Two programs
 
-- **`herdr-app`**, the window: spaces, tabs, layouts, panels.
-- **herdr-core (`hc`)**, which runs every terminal and agent. They keep
-  running when the window closes or updates. You can use `hc` yourself:
+- **`apollo-app`**, the window: spaces, tabs, layouts, panels.
+- **apollo-core (`apc`)**, which runs every terminal and agent. They keep
+  running when the window closes or updates. You can use `apc` yourself:
   start a terminal, read its screen, send it text, wait for an agent
-  (`hc --help`). Apollo is one client of it.
+  (`apc --help`). Apollo is one client of it.
 
-`herdr-app` controls this app; `hc` controls herdr-core.
-On Windows the command is `apollo-app`: read `herdr-app` in this guide as `apollo-app`.
+`apollo-app` controls this app; `apc` controls apollo-core.
 
 ## What you can and can't do
 
@@ -48,7 +47,7 @@ elements, a native GPU UI (`div()`, flex, children,
 `.on_click`). There's no DOM: the script describes, Rust draws. Background:
 https://gpui-kit.com. Apollo carries its own copy with additions
 (`frames`, `loop`), so **the type files here are the truth**:
-`gpui-kit.d.ts` for elements and `herdr.d.ts` for the app's data and
+`gpui-kit.d.ts` for elements and `apollo.d.ts` for the app's data and
 commands. They're rewritten on every start to match this version.
 
 ## Changing things safely
@@ -56,7 +55,12 @@ commands. They're rewritten on every start to match this version.
 - Edits apply at once. If a file is invalid, the app keeps the last good
   version and writes why to `<name>.error` (`layout.error`, `keys.error`,
   `settings.error`, `programs.error`). Check after every edit.
-- `herdr-app check <mod folder>` loads a mod once and checks its initial
+- `app.log` says when the app or a mod failed, in the app's own words (`log` in `settings.json`,
+  below). What exactly a script said is in `apollo-app check`.
+- `apollo-app check-settings` reads `settings.json`, `keys.json`, `programs.json`, `themes/` and
+  `layouts/` without a window, says what does not count, also a setting the app doesn't
+  have, and exits 1 when something is wrong. It changes nothing.
+- `apollo-app check <mod folder>` loads a mod once and checks its initial
   description and eager native elements, including virtual lists and motion.
   It does not lay out the mod or run deferred rows, nested renders, or later
   async states. Never call a mod done without a passing check; also try it
@@ -67,14 +71,14 @@ commands. They're rewritten on every start to match this version.
 
 ## Seeing the window
 
-`herdr-app shot [file.png]` saves the current window frame as a PNG
-and prints its absolute path (default: `herdr-shot.png` in your current
+`apollo-app shot [file.png]` saves the current window frame as a PNG
+and prints its absolute path (default: `apollo-shot.png` in your current
 folder). Use it when debugging mod UIs: inspect spacing, colors, terminal
 images, overlays, popups and floats. It captures the app, not the desktop,
 at the window’s physical pixel size, even when covered or minimized. No
 screen-recording permission is needed. Apollo must be running; before its
 first frame or during GPU recovery it reports an error instead of a PNG.
-`HERDR_APP_HOME` selects which running window to ask, as with `status`.
+`APOLLO_APP_HOME` selects which running window to ask, as with `status`.
 
 ## The files
 
@@ -89,31 +93,34 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `icons/` | the shipped program icons | written by Apollo (put your own elsewhere) |
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Apollo on every start: don't edit, it won't stick |
 | `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Apollo |
-| `shared.json`, `data/`, `seen.json`, `installed.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
+| `app.log`, `app.log.1` | what the app did and what failed, 1 MB each | written by Apollo |
+| `shared.json`, `data/`, `seen.json`, `installed.json`, `github-mods.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
 
 Shared state is saved atomically in the background, with the latest change winning.
-If `shared.json` is invalid, Apollo logs a warning and keeps it as
+If `shared.json` is invalid, Apollo logs an error and keeps it as
 `shared.json.corrupt-<time>` before starting empty.
-`herdr-app check` uses empty shared state in memory and leaves this file untouched.
+`apollo-app check` uses empty shared state in memory and leaves this file untouched.
 
 ## The model: spaces, tabs, terminals
 
 Every layout shows the same world; a layout may show less, never a
 different one. Each machine keeps its spaces, tabs and splits in its core's
-`herdr-app` document. Connected screens share that layout and live terminals,
-not their focus, zoom or attention. Use commands to change structure; there
-is no `spaces.json`. On simultaneous edits the newest accepted document wins
-(no merging); structural commands fail while that machine's layout is unavailable.
+`apollo.layout` document. Connected screens and Apollo TUI share that layout and
+live terminals, not their focus, zoom or attention: close one, open the other,
+and everything is there. Use commands to change structure and never write that
+document yourself; there is no `spaces.json`. The last change wins; structural
+commands fail while that machine's layout is unavailable. An id is `w1` for a space,
+`w1:t2` for a tab and `w1:p3` for a pane, and none is used twice.
 Mod pane props are stored as given, never machine-qualified. Space order is local
 machine first, then machines by name; `space.move` stays inside its machine's block.
 In the expanded Spaces sidebar, drag a space to reorder it within its machine;
 the highlighted line shows where it will land.
 
 - A **space** is a place to work, on one machine: this one, or another
-  from `hc machine ls` (`spaces()[i].machine`). Apollo leaves out machines
-  added with `--temp` (an agent's short-lived sandbox): no spaces, not in
-  `machines()`, and mods listing machines skip `temporary`. Names work as in Apollo:
-  a space nobody named is called after where its first terminal is now
+  from `apc machine ls` (`spaces()[i].machine`). Apollo leaves out machines
+  added with `--hidden` (an agent's short-lived sandbox): no spaces, not in
+  `machines()`, and mods listing machines skip `temporary`.
+  A space nobody named is called after where its first terminal is now
   (its repo, else its folder, `~` at home) and follows it; once named
   (`space.rename`), the name stays; renaming to "" goes back.
   `spaces()[i].named` says which. Where a space is now is its terminals'
@@ -124,10 +131,11 @@ the highlighted line shows where it will land.
   that machine's home. Explicit invalid folders still fail.
 - A **tab** is a piece of work in a space: its terminals and how they're
   split right and down. One nobody named is called by its place (1, 2,
-  ...), as in Apollo; `tab.rename` names it ("fix login"). A space
+  ...); `tab.rename` names it ("fix login"). A space
   has one or more; closing the last one closes the space (it stays in
   `recent`).
-  The + menu opens agents in unnamed tabs. The tab bar follows the
+  A name the app gave after the program (`terminal.open`, `terminal.keep`) has `automatic: true`; what a
+  person called the tab stays, also the program's own name. The + menu opens agents in unnamed tabs. The tab bar follows the
   agent and shows the shell again after exit. Double-click a tab to set its name.
 - A tab can be **settled** (`tab.settle`): put away on this screen, still running;
   `settled` on each tab. The shipped layouts don't use it (they list every
@@ -143,46 +151,77 @@ the highlighted line shows where it will land.
   terminal (core crash, reboot, logout) returns in its last folder with the
   same address. Programs that provide resume instructions (OSC 7577) start
   again there; other panes get a fresh shell. Splits and mod panes stay.
-  Copilot reports its own. The app reports for Claude Code in its local terminals,
-  so it comes back in the same conversation, with the options it was started with,
-  never with a first message; one without messages starts new. When the app can't
-  carry everything over exactly, the pane gets a shell instead: an option it doesn't
-  know (`src/resume.rs` lists the known ones), one with line breaks, a very long
-  command (about 6 KB or 64 arguments), or a relative `CLAUDE_CONFIG_DIR` (on Windows,
-  any). This needs herdr-core 0.1.23, a terminal opened on it, and the window open while
-  Claude Code runs; not in WSL, nor on Windows as administrator. `"restore_agents":
-  false` in settings.json turns off the app's part, not Copilot's,
-  and takes back what this window reported.
+  Agents that Apollo knows come back in the same conversation, on this computer, on other
+  machines and in WSL: Claude Code, Codex, Pi, Cursor, Devin, Antigravity, oh-my-pi, Mastra Code,
+  OpenCode, Copilot, Kimi, Droid, Grok, Hermes, Kilo Code, Qoder, Qwen Code and Letta. The agent's
+  **hook** tells core which conversation is open (`apollo-app integration install <agent>`, see
+  Commands). Claude Code on this computer comes back without one too, while the window is open;
+  Copilot and Pi also report to core by themselves. An agent keeps the options it was started with,
+  never gets more rights, and its first message isn't sent again. The pane gets a shell instead when
+  an option isn't known (all of Claude Code and Codex are; of the others only those that pick a
+  conversation), with a value with line breaks, a very long command (8 KB or 64 arguments), or a
+  relative `CLAUDE_CONFIG_DIR` or `CODEX_HOME` (on Windows, any). A conversation open in two
+  terminals comes back in the newest; the other gets a shell. Nothing comes back while core runs as
+  administrator on Windows. `"restore_agents": false` in settings.json turns this off for every
+  agent, and takes back what core was told. One that Apollo TUI started follows the setting of
+  Apollo TUI. A popup of Apollo TUI (a label that starts with `tui.`)
+  and what it started are left alone.
   An exited or killed terminal is closed, not restarted.
+  When the folder of an agent that would come back is gone, its pane waits with its
+  conversation, and a notification says so once. Core starts it when the folder is back;
+  `terminal.start_again {terminal?, folder?}` starts it in another folder now. Its record in
+  `terminals()` has `waiting: true` and `missing_folder` meanwhile.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
-- Every terminal is a core terminal. Apollo labels the ones it starts with
-  `herdr.space=<id>` and `herdr.tab=<id>`. **A terminal with those
-  labels shows up there**, even one you start yourself:
-  `hc run --keep --label herdr.space=<id> --label herdr.tab=<id> -- claude`.
+- Every terminal is a core terminal. Apollo labels the ones in a pane with
+  `apollo.pane=<id>`; never set that yourself. **A terminal you start with
+  `apollo.space` and `apollo.tab` gets a pane there**:
+  `apc run --keep --label apollo.space=<id> --label apollo.tab=<id> -- claude`.
+  Both labels go once it has its pane.
   Labels use ids local to that machine; remote ids shown by the app have a
   `<machine>/` prefix (strip it when writing labels on that machine). Adoption
   also enables core keep; `terminal.park` removes the pane and disables keep.
+  `terminal.keep` also lets a helper outlive the agent that started it, and
+  `terminal.park` ties it to that agent again, unless it was started to outlive it.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
-  with `pending: true`, then apply after the machine replies; failures show a toast.
+  with `pending: true`: the pane comes or goes at once, and core hears of the rest
+  when that is written; failures show a toast.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
-  An id Apollo doesn't know becomes a new space or tab (unnamed: Apollo's names).
+  A name that is no id becomes a new space or tab, with an automatic name; the next
+  terminal that asks for the same name joins it.
   Terminals without the labels (another app's) stay out of Apollo's
-  screens, and so do other machines' terminals, unless Apollo started them
-  for a space on that machine.
+  screens, on this computer and on other machines, but for agents: see "in the background" below.
 - **Agents** are terminals whose program reports a status (OSC 7501):
   `working`, `blocked`, `idle`, or `done` = finished while the user wasn't
   looking (it becomes `idle` once they look). A space's and a tab's
   status is the most urgent of its agents: blocked > done > working > idle.
-- **Sub-agents** are terminals an agent started with `hc run`: the core
+- **Sub-agents** are terminals an agent started with `apc run`: the core
   records the starter as `parent` (see `terminals()`). Parent addresses use
   the app's machine names, or a bare ID for this computer, when they can be
-  mapped; otherwise they stay as the core reported them. They belong to their
-  parent's tab without a pane; the default sidebar shows them,
-  `terminal.peek` opens one, `terminal.keep` gives one a pane.
-  When the shown space is on another machine, the peek's Keep button uses the
-  nearest ancestor's space on the terminal's machine, or the first space there
-  if no ancestor has a pane there. Keep is hidden if that machine has no space.
-  Ctrl-click (Cmd-click on macOS) a live terminal address in terminal text to
+  mapped; otherwise they stay as the core reported them. They have no pane. `agents()`
+  lists those that are agents right after the one that started them, with `pane` "", `starter`
+  (its address) and `depth` (how many agents are above it). The sidebar shows each as a card set in
+  below its starter, two steps at most, with a small ↳ before its icon. They move together: in both
+  orders, pinned with their starter, in the box of its machine, and one that needs the person lifts
+  them all. One with a pane has `starter` null and stands for itself. A server or a test an agent started is no agent:
+  it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one over the tab, with
+  the cursor in a field under its screen: Enter sends the text as one message (`terminal.send`), and
+  text that was not sent is there again next time. Tab gives the keys to the program, for a question
+  it asks, and back to the field. A peek at a terminal with a pane, or at one that is no agent, has no field:
+  its program has the keys. Closing a peek leaves the terminal running, and `terminal.keep` gives one a pane:
+  a tab in the space of the nearest ancestor with a pane on the terminal's machine, else in the
+  shown space or the first one there. The peek's Keep button is hidden if that machine has no space, but not for an agent in the background.
+  One that is blocked rings once, as an agent in a pane does; that it is done is news only for its starter.
+  A person who closes an agent, or its pane or tab, is asked first (unless `confirmed`) while agents that end with it are
+  working or blocked. A script is never asked.
+- An agent **in the background** runs without a pane, and no agent started it: its tab was closed with
+  `tab.close {keep_agents: true}`, `agent.background` or Apollo TUI took its pane away, or a script
+  started it. `agents()` lists those at its end with `background: true`, `pane` "", the space they came
+  from (`space` "" when that is gone) and the `pane_name` and `tab_name` they had; those they started come
+  after them, with `background: true`, `starter` and `depth`. The sidebar shows them as the group **Background**. They are
+  `done` and ring like one in a pane. They are in the shared layout, so they stay after a restart of
+  the window or the core. `agent.focus` opens one over the tab, `terminal.keep` brings it back into its
+  space, `terminal.kill` ends it. `apollo-app ls` has them in `background`.
+- Ctrl-click (Cmd-click on macOS) a live terminal address in terminal text to
   peek at it. Bare addresses refer to the machine of the terminal showing them;
   use `machine/address` for another machine. Names and non-live addresses aren't links.
   A URL opens; a file path that exists (absolute, `~/`, relative or a bare name
@@ -202,12 +241,12 @@ through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. The default is `main` ("Apollo"). Its active tab joins
 the terminal surface, with Files beside the panes when open.
 `sheet-side` is one list from top to bottom: a box per machine, this computer's first, with its
-spaces and below them its agents and their helpers (`sidebar-machines` in the stack `sidebar-body`).
+spaces and below them its agents, those that other agents started too (`sidebar-machines` in the stack `sidebar-body`).
 A layout of your own can have the two lists apart instead: blocks with `"part": "spaces"` and
 `"part": "agents"`, as in `sidebar-lists`, without the stack around them. While a machine is away
 (`connected` false in `machines()`) its box is dimmed, agents there say what they were doing
 (`Was working`) and for how long it has been away, and a note over its terminals says so. One the
-person disconnected keeps its box, with a Connect button. Right-clicking a space, an agent, a helper or a
+person disconnected keeps its box, with a Connect button. Right-clicking a space, an agent or a
 machine opens its menu; the command palette has the same actions for what is shown and for every machine. `sheet-pane` puts the machine and the space before a remote
 pane's name.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
@@ -223,12 +262,14 @@ person can comment on lines and give the comments to an agent whose folder is in
 the same machine: they arrive as one paste in its input ("Please address these review comments on the
 changes in this repository:", then `file:line`, the quoted line and the comment), and the person
 presses Enter. It can also undo a change, open a file in an editor, and commit only ticked files.
-`changes.next`, `changes.previous` and `changes.find` work while it is open. `files.open` gives
+`changes.next`, `changes.previous`, `changes.find`, `changes.menu` (what a right-click offers, for the row the keys are on), `changes.wrap` and `changes.split` work while it is open. `files.open` gives
 the Files panel the keyboard (arrow keys, Enter, Esc) once it shows; the command palette has Show files and Show Git changes. In your own layout, put
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
 panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
 tab. Comments and viewed marks are kept per machine and repository in `shared()`.
-`sheet-pane` draws pane headers: the pane's name, else what its agent says it is doing; a double-click renames it. There is no
+`sheet-pane` draws pane headers: its agent's name, else the pane's name, else what the agent says it is
+doing, else the pane's `default_name` (`storefront #1`: the space, and the smallest number free there when
+the pane was made). A double-click renames the agent, or the pane when no agent runs there. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
@@ -239,11 +280,9 @@ the sidebar or hides it. Folded, it is a strip of icons: each space's letter, ea
 icon, and a dot for one that works, is done or needs you. At any other width it shows
 everything. Space marks shows each space's
 color as a bar on its card, alone or with a colored square holding its first letter or
-leading emoji; folded always shows the square. Helpers sets whether an agent's helpers start shown or
-folded; a person's own fold per agent is kept across restarts, and a
-helper that needs you always shows. These choices are saved under
-`settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
-`space_marks` and `helpers`. The sidebar remembers its size, and machine
+leading emoji; folded always shows the square. These choices are saved under
+`settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button` and
+`space_marks`. The sidebar remembers its size, and machine
 groups remember their folds. Agent groups fold for the current session.
 
 Apollo also ships `terminals` ("Terminals", with tabs in the title bar and
@@ -268,8 +307,8 @@ look. The theme picker overrides any layout. To change a shipped layout's
 look beyond that, or its structure/code, clone it and edit the clone:
 
 ```sh
-herdr-app do layout.clone '{"name":"main","as":"my-layout"}'
-herdr-app do mod.clone '{"name":"files","as":"my-files"}'
+apollo-app do layout.clone '{"name":"main","as":"my-layout"}'
+apollo-app do mod.clone '{"name":"files","as":"my-files"}'
 ```
 
 `layout.clone` (Duplicate layout in the palette) copies the layout, its
@@ -385,7 +424,7 @@ Properties any node can have:
   show up in settings by themselves.
 - Root only: `"terminal_menu": "my-menu"` chooses the mod for terminal
   right-clicks (including Shift+right-click). Omit it for the shipped `menu`;
-  an unknown mod logs a warning and falls back to `menu`. Clone a shipped
+  an unknown mod is one `info` line in `app.log` and falls back to `menu`. Clone a shipped
   layout before changing this field. Other menus are unchanged.
 - Root only: `"link_handlers": ["my-browser", "my-viewer"]` chooses which mods
   handle Ctrl-clicks (Cmd-clicks on macOS) in terminals, in order. Holding the
@@ -395,7 +434,7 @@ Properties any node can have:
   shipped layout before adding link handlers.
 - Root only: `"toast": "my-toast"` chooses the mod that shows notifications
   in In-app mode, including Apollo's own alerts and every `notify()` call.
-  An unknown mod logs a warning and falls back to the shipped `toast`.
+  An unknown mod is one `info` line in `app.log` and falls back to the shipped `toast`.
   The mod gets `props()` with `{title, body, level, icon, action, timeout, overlay}`
   (`timeout` is optional).
 - Colors are theme names (`border`, `accent`, `surface`, ...) or `#rrggbb[aa]`.
@@ -414,7 +453,7 @@ there, as the shipped menu does. For example:
 
 ```js
 import { View, div } from "gpui-kit";
-import { props, run, closeOverlay } from "herdr";
+import { props, run, closeOverlay } from "apollo";
 export default class MyMenu extends View {
   render() {
     return div().id("split-target").child("Split this pane").on_click(() => {
@@ -506,16 +545,12 @@ even if a Show click was saved. Commands to show, hide or toggle a block
 whose mod is missing report the missing mod. The saved click and option
 preference return when the mod returns. `layoutOptions()` still reports
 the preference.
-Older versions that support options but ignore `set` keep the original
-controls and show the authored fields. They still count hidden blocks
-with absent mods as missing and may fall back to the default layout.
 
-### The look: on the layout, cascading
+### The look: on the layout
 
 A layout's own look wins; settings.json fills what it leaves unset.
 The theme picker overrides both. These go
-on any node, and the nearest node up the tree wins, so the root sets the
-layout's look and a block can differ:
+on the root; on any other node they do nothing:
 
 ```json
 { "id": "root", "type": "row", "theme": "graphite", "colors": { "accent": "#a7b4c6" },
@@ -535,8 +570,8 @@ layout's look and a block can differ:
 - `themes/<name>.json`: `{ "background", "foreground", "selection",
   "cursor"?, "ansi": [16 colors], "colors"?: {...} }`, all `#rrggbb`; panel
   colors are derived from these, `colors` overrides them. Apollo ships
-  `apollo` and `atom-one-dark`. An unedited original Atom One Dark file
-  is upgraded to readable terminal colors; edited theme files are kept.
+  `apollo` and `atom-one-dark`. It writes them when they are missing and keeps
+  the ones you edited.
 - `terminal_line_height`: row height multiplier (default 1, clamped to 0.8..2).
   Text stays centred; joining characters, cursors and images follow the rows.
 - `terminal_cell_width`: column width multiplier (default 1, clamped to 0.8..2),
@@ -581,7 +616,6 @@ layout's look and a block can differ:
   (a pane frame's, the layout's gradient) shows through its text.
 - Switching layouts switches the look. The theme menu changes the shown
   layout's root `theme`.
-- Today only the root's look applies; a block's own look is coming.
 
 ### Pane frames
 
@@ -716,58 +750,47 @@ the tabs also leave room for the window buttons when the sidebar is narrower.
 
 ### Layouts and mods other people made
 
-People share layouts at herdr.dev/layouts and mods at herdr.dev/mods. Each
-is a folder laid out like this home: a layout has `layouts/<name>.json` and
-the `mods/<name>/` it needs; a mod is a piece for the person's own window,
-so it has only `mods/<name>/` and maybe a `keys.json` with the keys it
-expects. Both have a `RECIPE.md` (the brief to build it from scratch) and a
-`preview.png`. The files are one build of the recipe. Asked to add one
-(`herdr.dev/layouts/<owner>/<name>`, `herdr.dev/mods/<owner>/<name>`, or a
-folder on GitHub):
+Asked to add one from a folder, such as one on GitHub (a layout is
+`layouts/<name>.json` and the `mods/<name>/` it needs; a mod is only
+`mods/<name>/`, maybe with a `keys.json` of the keys it expects):
 
-1. Read the recipe and every file before writing anything. Before adding,
+1. Read every file before writing anything. Before adding,
    tell the person if a mod reaches the network, runs programs (`exec`,
-   `hc`) or reads files outside its own folder.
-2. Copy the layout file to `layouts/` and each mod folder to `mods/`. Leave
-   the recipe and preview out. Never overwrite: if a name is taken (yours
+   `apc`) or reads files outside its own folder.
+2. Copy the layout file to `layouts/` and each mod folder to `mods/`.
+   Never overwrite: if a name is taken (yours
    or Apollo's), rename the new one: its file or folder, the `mod` names in
    the layout, and the mod's own `mods/<name>/` paths.
 3. Fit it to this setup only where its assumptions don't hold (a missing
-   program, a name clash) or the person asks. If the files don't work on
-   this version, or the person wants it different, build it from the
-   recipe instead.
+   program, a name clash) or the person asks.
 4. A mod's `keys.json`: merge it into the person's. Add its sections and
    keys, and ask before replacing a key they already use.
-5. `herdr-app check` each mod; for a layout, then `layout.switch {name}`.
+5. `apollo-app check` each mod; for a layout, then `layout.switch {name}`.
    The person's own layout stays as it was; `ctrl-shift-l` switches back,
    and deleting the files removes it.
 
-To share one: put that folder in a public GitHub repo (one folder each if
-there are several), write its `RECIPE.md`, save a screenshot of it as
-`preview.png` and add the repo topic `herdr-layout` for a layout or
-`herdr-mod` for a mod. It shows up at herdr.dev/layouts or herdr.dev/mods
-within the hour.
+A mod that is on GitHub by itself has a command:
 
-A `RECIPE.md` is a brief: another agent with an empty folder builds the
-layout or mod from it. Write it from the real files, in this order:
+```sh
+apollo-app mod install owner/repo            # its default branch; owner/repo@v1.2 for a tag, branch or commit
+apollo-app mod install owner/repo/mods/clock # one of several
+apollo-app mod update                        # all of them, or: update clock
+apollo-app mod list
+apollo-app mod remove clock
+```
 
-1. `# Name`, one paragraph of what the person sees, `![Name](preview.png)`.
-2. **What you see:** the regions top to bottom or left to right, their
-   sizes, colors and type; what each one shows.
-3. **How it behaves:** every agent status (working, blocked, done, idle)
-   and how it looks; what clicks, keys and hovers do; what moves.
-4. **Built from:** the layout's node tree and blocks, each mod and its
-   `props` roles, the shipped mods it uses, the `herdr` functions and
-   commands it calls, any programs it runs, its art.
-5. **Watch out:** what tripped the build up and what a fresh build would
-   get wrong; limits (sizes, counts); controls that do nothing yet; what
-   it assumes about the setup.
-6. **Done when:** checks that prove a build works, each one something the
-   build really does.
-
-The person and what they see come first; code only in Built from and
-Watch out. Exact over vague (`#ab7748`, 29px, `agent.focus`), and nothing
-the build doesn't do.
+- It shows the commit, the files and what the code names (programs, network, files), and asks.
+  Without a terminal it only shows that and ends with 2: tell the person what it says, and add
+  `--yes` when they agree. Still read the code first: the list is no proof.
+- The mod is a folder with a `main.js` (or `link.js`): the repository itself, its only `mods/<name>/`, or the
+  folder you name. It goes to `mods/<name>/`, named after its folder or the repository.
+- It runs `apollo-app check` once before the mod counts, with no programs, network or writes. Nothing else of it runs.
+- `update` shows what changed since the commit you have. A tag or commit you named stays the one you named:
+  `install` it again with another one to move.
+- A mod with any change of the person's is never updated or removed. A `jsconfig.json` of their own stays
+  when the mod is updated, and it keeps the mod from being removed. Links, files over 4 MB, a mod
+  over 16 MB and hidden files don't come along: hidden ones are left out, the others stop the install.
+- `github-mods.json` says what came from where. Don't edit it.
 
 ## Keys: `keys.json`
 
@@ -803,6 +826,10 @@ shortcuts must then be added by hand.
   `space.new:{work}` names a space `{work}`, and `space.new:{}` names it `{}`.
   Invalid binding objects or rejected arguments show an error toast when pressed;
   the key does not go to the terminal program.
+- The person's own command on a key is `shell.run`: `"cmd-g": "shell.run:lazygit"` opens it over the
+  tab, and `{"command": "shell.run", "args": {"line": "git push", "name": "Push", "place": "background"}}`
+  runs it unseen. The palette and the Keybinds dialog list it by `name`, else by its line. Bind these
+  instead of writing a mod that only starts a program.
 - Plain ctrl+letters go to the program unless bound. Programs rely on
   ctrl+c, ctrl+d, ctrl+l, ctrl+r, ctrl+w, ctrl+a, ctrl+e, ctrl+u, ctrl+k,
   ctrl+z and ctrl+[ (Escape); ctrl+alt is AltGr on Windows; option+digits
@@ -814,9 +841,13 @@ shortcuts must then be added by hand.
   keyboard-layout characters rather than acting as Alt.
 - On macOS, shifted punctuation shortcuts accept both spellings from the
   current layout: `cmd-shift-]` and `cmd-}` match the same US-layout keypress.
-  Existing `keys.json` files don't need to change.
+- Keys can follow each other: `"ctrl-b x"` is ctrl+b, then x. Such a key is shown only beside its action in the
+  command palette and in the list of keys. Menus, buttons and hints show a key only when one press is enough, and none
+  when there is no such key. In a mod, `directKey("pane.close")` gives the key to show; `keys()` has them all.
 - The macOS menu bar runs the same commands and shows the key that keys.json
   binds to each (string actions only). Rebinding updates the menus live.
+- On macOS, Cmd-K empties the focused terminal (`terminal.clear`), Cmd-; goes back to the pane before
+  (`pane.last`) and Cmd-Shift-A to the newest alert (`agent.alert`). Linux and Windows have no default for them.
 - Terminal keys honor the program's negotiated Kitty mode, including on Windows.
 - Windows terminal Escape stays separate from the following key.
 - Renaming: `f2` names the focused pane (`pane.rename`), `alt-f2` the tab
@@ -831,44 +862,68 @@ shortcuts must then be added by hand.
 
 ## Commands
 
-The one way to change anything; keys, mods (`run(name, args)`), menus and
-you use the same list. `herdr-app commands` prints every one with its arguments
+The one way to change anything; keys, mods (`run(name, args)`, or `await ask(name, args)` for what it answers), menus and
+you use the same list. `apollo-app commands` prints every one with its arguments
 (which are required) and what it does. Unknown argument names are errors and list
 valid names; they never fall back to the current target. For example, closing a
-space uses `herdr-app do space.close --id <id> --confirmed true`, not `--space`.
+space uses `apollo-app do space.close --id <id> --confirmed true`, not `--space`.
 Target IDs (`id`, `pane`, `space`, `terminal`) must be strings. Other non-null
 types are rejected before a current-target default applies; null means omitted.
 The main ones:
 
-- Spaces: `space.new {name?, folder?, tab?, argv?, task?, machine?, focus?}`
-  (machine: another machine from `hc machine ls`; omitted: the focused space's
+- Spaces: `space.new {name?, folder?, tab?, argv?, task?, machine?, focus?, env?}`
+  (machine: another machine from `apc machine ls`; omitted: the focused space's
   machine for keys and clicks, this computer for scripts; `""`: this computer.
   The space lives there, its tabs and splits stay there, and `spaces()` gives
   each space's `machine`, null here. Without folder, its terminals start in
   the focused terminal's folder when that terminal is on the same machine,
   else in that machine's home),
-  `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": Apollo's name again),
+  `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": its automatic name again),
   `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
+- Git worktrees, each with a space of its own: `worktree.list {space?, folder?, machine?}`,
+  `worktree.new {branch?, from?, path?, name?, space?, folder?, machine?, tab?, argv?, task?, focus?}`,
+  `worktree.open {branch | path, space?, folder?, machine?, focus?}` and
+  `worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?}`.
+  The repository is the one a space (default: the shown one) or a folder is in; `apollo-app do` in a
+  shell takes the folder it runs in. A space on another machine has its worktrees there: pass its
+  `space`, or `machine` and `folder`.
+  `worktree.new` checks out a branch that exists; a new one starts at `from` (a branch, tag or commit;
+  default: the commit that is checked out). Without `branch` a script gets a suggested name, such as
+  `worktree/calm-river-3f2a`. `path` is a folder of its own, else `worktrees.directory` says where.
+  It answers like `space.new`, with `path` and `branch`:
+  `apollo-app do worktree.new --from main --argv '["claude"]' --task "Fix the login" --focus false`.
+  `worktree.list` answers `repo` (null outside git), `main`, `folder`, `linked`, `directory` and `worktrees`: each with
+  `path`, `branch`, `main`, `committed`, `locked` and the `space` that shows it.
+  `worktree.remove` closes the worktree's space too. The branch stays; files that git ignores go. It
+  refuses and says why when the worktree is locked, when a space would close without
+  `confirmed: true`, and when work would be lost without `force: true`: uncommitted changes, commits
+  on no branch, a submodule's unpushed commits (`loses` in the answer names them; `check: true`
+  only looks). Read what would be lost before you pass `force`. With both `space` and `folder`, only
+  that space may close: when another one is in the worktree now, nothing is removed. For keys,
+  `worktree.new`, `worktree.open` and `worktree.remove` open their dialogs.
 - Other machines: `machine.add {target?}`, `machine.connect {machine?}`, `machine.disconnect {machine?}`,
   `machine.rename {machine?, name}`, `machine.update {machine?}` (copies this computer's
-  herdr-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown
+  apollo-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown
   space's, else to the only one there is. Scripts get the result or the error, and no dialog:
   `machine.add` from a script only adds a machine that needs no sign-in and no install.
-  A disconnected machine is not in `hc machine ls` (herdr-core can only forget one), but Apollo keeps
-  how to reach it: it is in `machines()` with `off: true`, and its terminals keep running there.
+  A disconnected machine stays in `apc machine ls` with the state `disconnected`: apollo-core does not
+  dial it, also after a restart, until `machine.connect`. It is in `machines()` with `off: true`, and its
+  terminals keep running there. `machineRecords()` has what `apc machine ls --json`
+  says of each, live; while one is updated that has `updating` and `percent`.
   Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
-  `machineLabel(name)` gives. Commands, addresses and `--on` take the name herdr-core has,
+  `machineLabel(name)` gives. Commands, addresses and `--on` take the name apollo-core has,
   in small letters with - for a space (`dev-box`).
-- Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?}` (argv: an
+- Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?, env?}` (argv: an
   agent to run, task: its first message). Agents run in your interactive
   shell (including fish), which stays open after the agent exits. A terminal
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
-  in beside it like any tab), `tab.close {id?, confirmed?}` (closing the last tab
-  closes its space and asks first unless confirmed),
+  in beside it like any tab), `tab.close {id?, confirmed?, keep_agents?}` (closing the last tab
+  closes its space and asks first unless confirmed; `keep_agents: true`: its agents run on in the
+  background, and only the rest ends, so it asks only when there is some),
   `tab.rename {id?, name}` ("": its number again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
@@ -878,16 +933,30 @@ The main ones:
   assuming focus). `focus: false` on `space.new` or
   `tab.new` keeps the shown space and the target space's selected tab (with no
   space shown, the new space is shown), for work the person looks at later;
-  such tabs go last in their space, in the order made. `focus` is a boolean.
-- Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?}` (a new
-  terminal, or a mod pane), `pane.close {pane?}`,
-  `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
+  such tabs go last in their space, in the order made. On `pane.split` and `terminal.open` it leaves the
+  keyboard where the person types. `focus` is a boolean.
+- `env` on `space.new`, `tab.new`, `pane.split` and `terminal.open` gives the program variables:
+  `{"PORT": "3000"}`. The values are texts. The core keeps them for when it starts the program again.
+- Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?}` (a new
+  terminal, or a mod pane; `ratio` is the part that the split pane keeps, between 0 and 1: 0.7 gives the
+  new one 30%), `pane.close {pane?, confirmed?}`,
+  `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
+  tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
+  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Only on its own machine. In another
+  space the pane gets a new id: take it from the answer, `{space, tab, pane}`. Without `to` a person is asked),
+  `pane.next`, `pane.prev` (in turn, in the shown tab), `pane.last` (the pane focused before, also in another
+  tab or space),
+  `pane.zoom {pane?}`, `pane.focus {pane | terminal}` (both: a sub-agent `terminal.show` put there stays), `pane.go {direction}`,
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name` and `agents()[i].pane_name`, kept with its tab, so every
-  window shows it; the tab bar and agents list show it in place of the title an agent
-  sets, until someone names the tab), `pane.resize {direction, pane?, px?}` (moves
+  window shows it; its header, the tab bar and agents list show it in place of the title an
+  agent sets, the tab bar until someone names the tab; the agent's own name comes before it), `pane.resize {direction, pane?, px? | share?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard
-  resize mode is a mod that runs it on h/j/k/l).
+  resize mode is a mod that runs it on h/j/k/l; `share`, 0 to 1, instead gives the pane that much of
+  the nearest split on that axis, also in a tab in the back, and answers `{share}`: what it has then),
+  `pane.info {pane?}` (for scripts: `x`, `y`, `width`, `height` in the px of `pane.resize` within
+  `tab_width` and `tab_height`, `columns`, `rows`, `share: {width, height}` of the splits around it, and
+  the pane `left`, `right`, `up` and `down` of it, null at the edge. As split, also while one is zoomed).
   `pane.zoom` also makes the pane its tab's focused one (the tab isn't
   selected); on the zoomed pane it unzooms and focus stays. A tab with one
   pane doesn't zoom, and a zoom ends when its tab is back to one pane.
@@ -907,16 +976,29 @@ The main ones:
   model pane; composition edits belong to the mod (edit its layout instead).
   Closing panes, tabs or spaces ends the terminals in them. Core ends dependent
   children and keeps children started with `--outlive-parent` running.
-  On cores older than 0.1.13, Apollo ends hidden children too, stopping at
-  children with a pane or `herdr.space` label.
-- Terminals: `terminal.open {argv?, folder?, place?, name?}` (`folder` sets the
+- Terminals: `terminal.open {argv?, folder?, place?, name?, ratio?, focus?, env?}` (`folder` sets the
   starting directory for tabs and right/down splits, with or without `argv`),
-  `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
-  pane or `herdr.space` label; core still applies parent-lifetime rules),
-  `terminal.keep {terminal, place?}`, `terminal.park {terminal}`,
+  `shell.run {line, place?, folder?, name?, width?, height?}` (a shell line of the person's own, in
+  their shell with its aliases, on the shown space's machine, in the focused pane's folder, else the
+  space's: `place` `"popup"` (default: over the tab, one at a time; its Keep button makes it a tab,
+  closing it ends the program; `width`, `height` up to 1 are shares of the window, more are px),
+  `"tab"`, `"right"`, `"down"` (these close when the line ends), or `"background"` (no terminal; only a
+  failure shows, as one toast with the code and last lines; an hour at most, and it ends with the
+  window, with all it started). `APOLLO_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID`, `_TERMINAL_ID` and
+  `_PANE_CWD` tell the line what was in front, with the ids that machine has),
+  `terminal.kill {terminal, confirmed?}` (ends the sub-agent tree, stopping at children with a
+  pane or `apollo.space` label; core still applies parent-lifetime rules),
+  `terminal.keep {terminal, place?}` (one in the background goes back to the space it came from), `terminal.park {terminal}`
+  (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,
+  can be shown in a pane; the app never pins or ends it, and labels it only with a name for its agent),
   `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
   `terminal.show {terminal?, pane?}`, `terminal.search` (screen and scrollback;
-  find bar state stays with that terminal), `terminal.select_all {terminal?}` (selects the whole
+  find bar state stays with that terminal), `terminal.clear {terminal?}` (empties the screen and the history in the
+  core, so in every window; the line being typed stays; a program that draws its own screen is left alone, and
+  the answer is `{"cleared": false}`), `terminal.history {terminal?}` (all it has printed, in an editor on the
+  terminal's own machine: `$VISUAL`, else `$EDITOR`, else the first of VS Code, Cursor, Zed, Sublime Text, Xcode, Neovim,
+  Vim and Helix that is there, on another machine only those that run in a terminal. Those open in a new tab, and the
+  file is removed when they close. The newest 8 MB; another machine needs `sh` for it), `terminal.select_all {terminal?}` (selects the whole
   screen and scrollback for copying; only the alternate screen in vim and similar apps;
   Cmd+A on macOS, no default on Linux/Windows), `terminal.copy`, `terminal.paste` (copied
   files, such as Finder's or a clipboard manager's image, as if dropped; an image
@@ -927,9 +1009,11 @@ The main ones:
   images are converted to PNG before sending,
   `terminal.send_key {keys, terminal?}` (one key in keys.json syntax, defaulting to
   the focused terminal; requires an attached view and uses the terminal's current
-  keyboard mode and typing connection),
+  keyboard mode and typing connection; while apollo-core restarts it is kept as typing is),
+  `terminal.start_again {terminal?, folder?}` (a terminal that waits for its folder starts
+  in this one, with its conversation; a person without `folder` is asked for it),
   `terminal.right_click {to: "program" | "menu", terminal?}` (where right-clicks go
-  when the program takes the mouse; kept as its label `herdr.right-click=program`;
+  when the program takes the mouse; kept as its label `apollo.right-click=program`;
   Shift+right-click is always Apollo's menu),
   `terminal.scroll {lines | pages | to: "top" | "bottom", terminal?}` (moves Apollo's view of the
   history, not the program: negative lines or pages go up, toward history; pages may be
@@ -951,13 +1035,25 @@ The main ones:
   so output doesn't move an existing position unless history is pruned or reflowed.
   Selection endpoints are inclusive: start is the anchor, end is the moving end, even when reversed.
   Selection is null when absent or when no terminal view is attached.
-  `agent.rename {terminal?, name}` names an agent as the lists show it ("": its own title again):
-  it renames the agent's pane, or its tab when it is alone in a tab that has a name.
-  `agent.interrupt {terminal?}` presses its stop key. Both default to the focused terminal.
+  `agent.rename {terminal?, name, kind?}` names an agent, sub-agents too ("": its own title again).
+  A name is one line of at most 1024 bytes, no pane id such as `w1:p2` and no address such as `t7`. It means one agent on its
+  machine: a name another one has fails with `Agent name already in use`. When two get the same name
+  anyway, the older terminal keeps it and the next one gets `name 2`. apollo-core keeps the names in
+  the document `apollo.names`, so they are there after a restart, in every window and in Apollo TUI.
+  A name belongs to that kind of agent: with none running in the terminal, or another kind, it isn't
+  shown and others can take it, and it is back when its agent runs there again. It answers once
+  core has saved it. With `kind`, it fails when another kind runs there now, or the name left there is another kind's. Read it as `agent_name`
+  on `agents()`, `panes()`, `terminals()` and a space's tabs. It never changes a pane's or tab's
+  name, nor the address or `apc run --name` agents talk to it by.
+  Every command with `terminal` takes the name of an agent too: `terminal.peek {terminal: "Fix login"}`.
+  What looks like an address (`t7`, `box/t7`) is only ever one. `box/Fix login` is only the one on `box`. A name without a machine that
+  agents on two machines have fails, and the error lists their addresses.
+  `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
   `agent.sort {by: "space" | "priority"}` orders the agent lists.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
-  kept on the terminal as `herdr.pinned`, so every Apollo client shows it, and
-  gone when the terminal ends; read it as `agents()` `pinned`). Copy, paste, paste-image and implicit
+  kept on the terminal as `apollo.pinned`, so every Apollo client shows it, and
+  gone when the terminal ends; read it as `agents()` `pinned`; the lists show a sub-agent
+  without a pane with its starter, pinned or not). Copy, paste, paste-image and implicit
   right-click targeting follow keyboard focus, including peek and floating terminals;
   with no terminal holding keyboard focus, they use the focused pane or block.
   Dragging a text selection past the terminal's top or bottom scrolls while held;
@@ -967,49 +1063,57 @@ The main ones:
   Shift+click with a selection moves its end to the clicked cell, keeping its start.
   Terminals display Kitty graphics, including Unicode placeholder images used by
   programs such as yazi; partial images and scrolling follow the placeholder cells.
-  A core started inside tmux or screen passes `TMUX`, `TMUX_PANE` or `STY` to its
-  terminals, and programs such as Claude Code then hide their images. The app empties
-  those the core has in terminals it opens; ones already running keep what they started with.
-- Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`.
+  A core started inside tmux or screen has `TMUX`, `TMUX_PANE` or `STY`, and with those
+  programs such as Claude Code hide their images. Terminals the app opens start without them.
+- Commands on events (`apollo-plugin.toml`): `hooks.list` answers every one, of mods and of plugins, with `runs` false when
+  another client's newer copy runs instead. `hooks.runs {id?, limit?}` answers what they did in this session: `state`
+  (running, done, failed, lost, refused), `exit_code`, `stdout` and `stderr`.
+- Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`, `agent.alert` (the agent
+  that alerted last and still waits). They go to
+  sub-agents and agents in the background too: one without a pane opens over the tab.
+  `agent.background {terminal?}` takes an agent's pane away (default: the one shown), and it runs on in the background. `pane.close` and `tab.close` without a target
+  close only that view, and so does the person going to a tab, a space or a pane; the sub-agent runs on.
+  For a second after that view went because its terminal ended, they do nothing, so that the agent behind it stays.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
   (personal tree edits; on shipped layouts only click/look fields change),
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
+- `app.notify {title, body?, level?}` shows a message, in Apollo or through the system as Settings > Alerts says:
+  `apollo-app do app.notify --title "Build done" --level success`. level: `info` (default), `success`, `warning`, `error`.
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
-  (sections: `look`, `machines`, `agents`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
+  (sections: `look`, `machines`, `agents`, `alerts`, `updates`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
   `app.test_notification` sends a test system notification.
-  `app.check_updates` checks for newer Apollo and herdr-core releases on demand,
+  `app.check_updates` checks for newer Apollo and apollo-core releases on demand,
   even with automatic checks off. Only a successful check reports Up to date;
   a failed check clears the checked time and can be retried.
   `app.download_update` and `app.update` only open Apollo's GitHub Releases page.
   Neither command downloads, installs or restarts the app.
-  `app.update_core` (a newer herdr-core of this generation, terminals kept;
-  never one a package manager owns), `app.welcome`, `app.whats_new`, `app.feedback {message?, from?}` (from `"person"` or `"agent"`; opens a review window, where the person can paste up to 3 screenshots; never sends until the person clicks Send), `app.reset`,
+  `app.update_core` (a newer apollo-core of this generation, terminals kept;
+  never one a package manager owns; the notice that another machine's is too old runs `machine.update` there when clicked), `app.welcome`, `app.whats_new`, `app.reset`,
   `app.theme {name}`, `app.zoom_in`, `app.zoom_out`, `app.zoom_reset`,
   `app.restart` (save layout documents and relaunch Apollo; terminals keep running).
-  Add a machine lists SSH hosts by default. With `HERDR_HERD=1`, Machines
-  is called Your herd and Add a machine opens there. Sign in to start a herd, paste an
-  invite to join one, or create a one-time QR and join command for another
+  Add a machine lists SSH hosts by default. With `APOLLO_HERD=1`, Machines
+  is called Your herd and Add a machine opens there. Sign in to start a herd (when
+  `cloud_url` is set in apollo-core's config), paste an invite (`apollo-invite/1:…`) to join one, or create a one-time QR and join command for another
   device. Closing an open invite cancels its code. The Over SSH tab lists all
   named ssh-config hosts in a scrollable list. Add sets the machine up in the dialog:
-  if herdr-core is missing or too old there, the person is asked before it is put in their home
+  if apollo-core is missing or too old there, the person is asked before it is put in their home
   folder there; a password, key passphrase, code or new host's fingerprint is asked for when SSH
   wants it. An answer goes only to ssh, never on a command line. A question Apollo doesn't know
   opens the terminal it is in. An install goes on when the dialog closes, and the machine shows in
-  the sidebar when it is done. On Windows (without WSL) herdr-core can't ask, so the dialog says
-  what to do instead. Update remote cores older than 0.1.13 from Settings → Machines so children started there end with their parent by default.
+  the sidebar when it is done. On Windows (without WSL) apollo-core can't ask, so the dialog says
+  what to do instead.
   If a Linux server reports that programs stop at logout, its
   added card warns that agents stop when you disconnect and offers the administrator's
   `sudo loginctl enable-linger -- <user>` command with Copy. A warning mark in
   Settings > Machines and the sidebar opens that card; it clears automatically
-  after the administrator enables lingering. Older cores show no warning.
+  after the administrator enables lingering.
   A machine that needs a login shows Sign in in Settings > Machines, its sidebar group,
   the welcome screen and the failed New space toast; it opens the same dialog
   (`openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: name } })`).
   A machine is called after its host. Rename in Settings > Machines opens the same dialog with
-  `props: { rename: name, target }`; the name takes small letters, digits, `-`, `_` and `.`, spaces
-  become `-`. Its spaces stay where they are, and addresses start with the new name (`devbox/t7`). If a remote machine was rebuilt
+  `props: { rename: name, target }`; the name is typed and shown as above. Its spaces stay where they are, and addresses start with the new name (`devbox/t7`). If a remote machine was rebuilt
   or replaced and a different core answers there, its sidebar offers Connect:
   explicitly forget the old identity and pair again with the same name and target.
   Other unreachable machines don't offer this.
@@ -1027,14 +1131,28 @@ command says what's missing.
 From a shell:
 
 ```sh
-herdr-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the login bug"
-herdr-app do pane.split:right
-herdr-app ls          # spaces, their tabs and terminals (sub-agents under their parent)
-herdr-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods
-herdr-app commands    # every command and its arguments
+apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the login bug"
+apollo-app do pane.split:right
+apollo-app ls          # spaces, their tabs and terminals, with `agent_name` (sub-agents under their parent, in `started`)
+apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods; `terminals`, each with `agent_name`
+                       # --space <id or name>: only that one; --mine: the one your terminal is in; --table: to read
+apollo-app commands    # every command and its arguments; --schema: JSON Schema of them and of every answer
 ```
 
-`herdr-app do` prints what the command made (`{ "space", "tab",
+`apollo-app integration install <agent>` installs the hook that brings an agent back in its
+conversation; `uninstall <agent>` removes it, `status` says which are installed and current, and
+`update` replaces the outdated ones. `--machine <name>` does it on another machine. The agents:
+`pi`, `omp`, `claude`, `codex`, `copilot`, `devin`, `droid`, `kimi`, `opencode`, `kilo`, `hermes`,
+`qodercli`, `qwen`, `cursor`, `mastracode`, `antigravity-cli`, `grok`, `letta`. It changes the settings
+of the agent, so ask the person first. What else is in them stays as it is.
+
+`apollo-app report` prints what a report about a bug needs: versions, the system, whether the
+settings are all right, and counts. It has no names, paths or texts, and works without a window or a core.
+
+`apollo-app completion zsh|bash|fish|powershell` prints a script that completes these with Tab, the
+commands and their arguments too. The person loads it in the shell's own start file; `apollo-app completion` says how.
+
+`apollo-app do` prints what the command made (`{ "space", "tab",
 "terminal" }`, `{ "pane", "terminal" }`) or `{ "error": "..." }` and exits 1.
 
 ## The person: `settings.json`
@@ -1056,26 +1174,40 @@ What's about the user, never a look:
   When an agent needs the person, or finishes while they aren't looking at
   it, Apollo plays a sound and (unless they're looking) posts a notification
   that goes there when clicked. `done` / `blocked` replace the bundled MP3s
-  (path absolute or relative to `~/.config/herdr-app`). Changes apply live,
-  including the Play buttons in Settings > Alerts.
+  (path absolute or relative to `~/.config/apollo-app`). Changes apply live,
+  including the Play buttons in Settings > Alerts. `"off_for": ["codex"]` turns the
+  sounds off for these kinds of agents, by their keys in `programs.json`; their
+  notifications still show.
 - `notifications`: `"in_app"` (default) shows app and agent notifications as
   toasts. `"system"` sends them to the OS. Change this live in Settings > Alerts.
-- `core`: the herdr-core binary to use, when it isn't where Apollo looks
+  `"off"`, only in the file, shows none when an agent needs the person or finishes;
+  the sounds still play, the agent lists still show it, and what the app and
+  mods themselves have to say (an error, a saved file) still shows as a toast.
+- `start_folder`: where a new space, tab or split starts when nobody named a folder,
+  such as `"~/code"`, or `"~"` for the home. Without it, that is where the focused
+  terminal is. On another machine `~` is the home there. If the folder isn't there,
+  the terminal starts in the home. A `folder` in a command always wins.
+- `history_mb`: how much history a terminal keeps, in whole MB from 0 to 1024, in
+  apollo-core and in this window. It counts for terminals that start after the
+  change. Without it, core keeps what its own `history_mb` says (5 MB) and the
+  window up to 10,000 lines. Each terminal can take that much memory.
+- `core`: the apollo-core binary to use, when it isn't where Apollo looks
   (PATH, the login shell's PATH, `~/.local/bin`, Homebrew, mise, Nix,
-  cargo). Read at start.
+  cargo; on Windows `%LOCALAPPDATA%\Programs\apollo-core`). Read at start. Any other
+  program called `apc` is skipped.
 - `wsl`: Windows only. Choose the distro for **This computer** in Settings → Machines,
   then let the person choose Restart (`app.restart`) to apply it. The app and
   `appHome()` stay on Windows.
-  Setup can install `hc` in the distro or continue without WSL. Apollo keeps the
+  Setup can install `apc` in the distro or continue without WSL. Apollo keeps the
   distro running after the window closes and releases it when you switch environments.
-- `worktrees`: `{ "directory": "~/Developer/worktrees" }` sets where the shipped
-  New worktree dialog creates checkouts: `<directory>/<repo>/<branch>` (branch
-  slashes become dashes). Default: `~/.herdr/worktrees`. Use an absolute path or
+- `worktrees`: `{ "directory": "~/Developer/worktrees" }` sets where `worktree.new`
+  and its dialog create checkouts: `<directory>/<repo>/<branch>` (branch
+  slashes become dashes). Default: `~/.apollo/worktrees`. Use an absolute path or
   `~` / `~/...`; Windows paths work too. The setting lives in this app's
   settings.json; the path and `~` refer to the space's machine, including remote
-  spaces. Read when New worktree opens; existing checkouts are not moved, and
+  spaces. Read for each new one; existing checkouts are not moved, and
   Open / Remove worktree still use Git's checkout list. No mod clones needed.
-  The app does not read the TUI's config.toml; set its `[worktrees] directory`
+  The app does not read Apollo TUI's config.toml; set its `[worktrees] directory`
   to the same place if both should create checkouts together.
 - `terminal_line_height` (default 1, 0.8..2), `terminal_cell_width`
   (default 1, 0.8..2) and `terminal_scroll_speed` (default 1, 0.1..5):
@@ -1098,12 +1230,20 @@ What's about the user, never a look:
   precedence as fonts.
 - `appearance`: `"light"` or `"dark"` always; absent, the system's. A layout
   with a light and a dark theme shows the matching one.
+- `log`: what `app.log` gets. `"error"`: something failed, and the person lost something or may
+  have to act. `"info"` (default) adds rare events: the start and the end, apollo-core and
+  machines that come and go, updates, a mod that fails. `"debug"` adds what helps to find a fault.
+  It counts as soon as the file is saved. `APOLLO_APP_LOG=debug` sets it for one start.
+  What fails again and again is one line until it works again. At no level does the log have
+  what is typed or printed, prompts, arguments, the clipboard, contents of files, keys,
+  or what a server, ssh, an agent or a mod says; only the names of agents, panes, spaces,
+  machines and mods.
 - `updates`: In release builds, `"auto"` (default) and `"notify"` both check
   hourly and only notify you. `"off"` checks only on Check now or
   `app.check_updates`. Download opens Apollo's GitHub Releases page;
-  Apollo never downloads or installs itself. Update herdr-core separately
+  Apollo never downloads or installs itself. Update apollo-core separately
   in Settings → Updates; its updater keeps terminals running.
-  A nonempty `HERDR_APP_NO_UPDATE` value other than `0` or `false` overrides
+  A nonempty `APOLLO_APP_NO_UPDATE` value other than `0` or `false` overrides
   the setting and disables in-app checks and updates, including manual ones.
   On macOS, Finder and Dock launches don't inherit shell environment variables.
   Set `"updates": "off"` in `settings.json` to disable background checks there.
@@ -1115,10 +1255,10 @@ What's about the user, never a look:
   lists what each release changed. After an update a quiet Updated pill lasts for that launch;
   `update-notes.json` records the last version that ran. `updates().notes` is always empty
   and `presentUpdateNotes` does nothing: both stay for older mods.
-  macOS releases support Apple silicon and Intel.
+  macOS releases are for Apple silicon; there is none for Intel Macs.
   Keep signed macOS bundles unchanged: don't edit their Info.plist or
   re-sign them. On launch, an installed macOS bundle creates or repairs its
-  own `~/.local/bin/herdr-app` symlink, leaving personal files and other
+  own `~/.local/bin/apollo-app` symlink, leaving personal files and other
   apps' links alone. Disk-image and translocated launches don't create it.
   Finder launches load the login shell's PATH, with the usual install
   folders as a fallback.
@@ -1131,20 +1271,20 @@ What's about the user, never a look:
   key act as Alt; the other types characters. Changes apply immediately, including layout
   switches. Linux and Windows are unchanged.
 - `minimum_contrast`: terminal text contrast ratio, `1` (default) leaves
-  program colors unchanged. Set it to `1.6` to enable the previous readability
-  adjustment, or another number from `1` to `21`. Text below that ratio is
+  program colors unchanged. `1.6` corrects only text that is
+  hard to read; any number from `1` to `21` works. Text below that ratio is
   replaced with near-white or near-black, whichever contrasts more with its
   background; this is a threshold, not a guaranteed resulting ratio.
   Box/block, Powerline and sprite glyph colors are never adjusted.
   Changes apply immediately, including text already on screen.
 - `clipboard_write`: `false` blocks terminal programs from writing the local
-  clipboard (default `true`, including remote terminals attached in this window).
+  clipboard (default `true`, including terminals without a pane and those of other machines).
   OSC 52 accepts base64 UTF-8 text up to 1 MiB: `c` writes the system clipboard,
   `p` writes Linux primary selection. `s` is ignored; cut buffers `0`–`7`
   are treated as the system clipboard.
   Clipboard reads (`?`) are never allowed.
-- `restore_agents`: bring Claude Code back in its conversation after a reboot or
-  core crash (default `true`; herdr-core 0.1.23). Copilot does so by itself.
+- `restore_agents`: bring agents back in their conversations after a reboot or
+  core crash (default `true`). It means all of them, but for those that Apollo TUI started.
 - `hidden_agents`: agents the + menu leaves out, by key (`["codex", "gemini"]`; Settings →
   Agents). Anything else installed is listed, so a new agent shows by itself. Agents that are
   running, and other ways to start one, are unaffected.
@@ -1160,17 +1300,6 @@ What's about the user, never a look:
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and
   drags to move through it.
-- `telemetry`: Apollo collects and sends no usage data, whatever this
-  says: it has no report endpoint, so `telemetry()` in mods reports
-  `off_because: "APOLLO"`, and it leaves the `telemetry` folder in its
-  home alone (another app that shares the home may own it). Only with `HERDR_TELEMETRY_URL` set (a
-  test server) does it collect: then `false` stops it and deletes what
-  wasn't sent (on when absent; Settings → Privacy shows each report word
-  for word). A report holds counts: version, OS, which known agents ran,
-  how many spaces, tabs and terminals, which layouts, shipped mods and
-  commands were used. Never terminal content, names of files, folders,
-  spaces or the person's own mods; nothing from herdr-core.
-  `DO_NOT_TRACK=1` or `HERDR_TELEMETRY=0` turns it off for one run.
 
 ## Programs: `programs.json`
 
@@ -1194,8 +1323,6 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
 - `icon`: a path in the home folder. `tint: true` for a one-color glyph
   (drawn in `color` on a tile, or the text color), false for a picture.
 - `match`: other process names (or agents' `app` names) for the entry.
-- `reported`: true for a name other programs have too (`kilo`, `droid`): only
-  what the agent itself reports counts, not the name of the running program.
 - `install`: the vendor's command that installs it, `{ "unix": "…", "windows": "…" }` (PowerShell).
   Settings → Agents shows the one for this computer, and **Install** runs it in a new tab.
 - `run`: how to start it (`["agent"]` for Cursor), for agents people start
@@ -1204,9 +1331,8 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   `"claude": { "run": ["my-claude"] }` or add
   `"claude-alt": { "name": "Claude (alt)", "icon": "icons/claude.svg", "run": ["my-claude-alt"], "match": ["my-claude-alt"] }`
   inside `programs`. While an entry with `run` is the program in front of a
-  pane (by its own process name: the entry's key or `match` names, not a
-  script an interpreter or shell runs, so npm installs started through `node`
-  aren't covered), the agents list keeps it as `idle` until it
+  pane (by its own process name: the entry's key or `match` names), or an agent
+  that Apollo knows (also started through `node`, `bun` or `python`), the agents list keeps it as `idle` until it
   reports a status: the core resets a status whenever the terminal's own shell
   is in front. Use programs or shell functions, not aliases (the launcher
   does not expand them). On macOS both checks and the menu launcher load login
@@ -1229,11 +1355,12 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
 ## Mods: `mods/<name>/`
 
 ```
-~/.config/herdr-app/mods/<name>/
+~/.config/apollo-app/mods/<name>/
   main.js       the mod's view, if it has one
   link.js       the terminal link handler, if it has one
   mod.json      where it first appears: { "place": "right" | "left" | "top" | "bottom" | "none", "size": 320 }
   *.js, *.svg   more modules ("./ui.js"), its own icons
+  apollo-plugin.toml   commands that run when something happens, also with no window open
 ```
 
 - `"focusable": true` in `mod.json` lets `pane.go` give a shown copy the keyboard.
@@ -1242,7 +1369,7 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   again after a popup over it closes. Leave with `run("pane.go", {direction})`.
   Without this opt-in, navigation and clicks stay unchanged.
 
-- A local Git project can share views in `.herdr/mods/<name>/main.js` in its
+- A local Git project can share views in `.apollo/mods/<name>/main.js` in its
   main checkout. All its worktrees use that copy. Git submodules do not
   offer project mods. Apollo asks before copying
   them into app-home `mods/.projects/` and again when the files change.
@@ -1271,7 +1398,7 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   (not files the app writes: `jsconfig.json`, `.d.ts`, hidden ones,
   `node_modules`). The old build's tasks and timers stop: a loop ends at its
   next `cx` use. A broken save keeps the old version running and shows in
-  `herdr-app status`; its top-level code has already run, so keep side effects
+  `apollo-app status`; its top-level code has already run, so keep side effects
   on `globalThis` out of the module's top level.
 - A copy starts the first time it shows, then stays alive while its block is in
   the layout, shown or not (a hidden column, the other child of a stack, a pane
@@ -1279,7 +1406,7 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   timers keep running while hidden, so poll gently. Another layout starts its
   mods fresh (pane mods belong to their tab and stay); a block removed or given
   another mod or props starts over. `<mod>.<command>` reaches shown copies only.
-- Images and SVGs are referenced from `~/.config/herdr-app`:
+- Images and SVGs are referenced from `~/.config/apollo-app`:
   `image("mods/<name>/logo.svg")` (full color), `svg("mods/<name>/icon.svg")`
   (tinted with the text color). Saving an asset under `mods/` updates every
   mod showing it, including images that were missing or invalid on first load.
@@ -1295,12 +1422,39 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   space's first terminal is), or with `{branch, tab?, argv?}` to make one at once with
   that first tab; checkouts go to
   `<worktrees.directory>/<repo>/<branch>` on the space's machine (default
-  `~/.herdr/worktrees`; see settings.json above); the
+  `~/.apollo/worktrees`; see settings.json above); it shows what the `worktree.*` commands do; the
   default sidebar nests worktree spaces under their repo's and shows each
   space's repo, branch, ahead/behind and uncommitted changes). Shipped mods
   are Apollo's; duplicate with `mod.clone` before editing.
 
 Go to (`picker`) finds tabs by space, tab, program, pane, terminal and sub-agent names or titles. Words can match in any order.
+Found by an agent the tab doesn't open on (another split, a sub-agent), it goes on to that one; a tab is listed again for each of them.
+Agents of one name are listed with their address. Ctrl+D closes a tab from the tab's own row.
+
+### Commands on events: `apollo-plugin.toml`
+
+A mod's JavaScript runs only while the window is open. A command in `apollo-plugin.toml` also runs without one:
+
+```toml
+[[startup]]
+command = ["./begin.sh"]
+
+[[events]]
+on = "pane.agent_status_changed"
+platforms = ["macos", "linux"]
+command = ["sh", "-c", "echo $APOLLO_PANE_ID >> $APOLLO_PLUGIN_STATE_DIR/log"]
+```
+
+- It is the format of plugins of Apollo TUI, and all of it is on the page
+  [Hooks](https://github.com/ForYouzi/apollo-core/wiki/Hooks): the events, the variables and when each runs. `startup` runs
+  once when a session of the core begins, not with every window. A folder with nothing but this file is fine.
+- A command starts in the folder of the mod, without a shell. `APOLLO_PLUGIN_EVENT_JSON` has the event, and
+  `APOLLO_WORKSPACE_ID`, `APOLLO_TAB_ID` and `APOLLO_PANE_ID` say where. `APOLLO_PLUGIN_CONFIG_DIR` is
+  `data/<name>`, as for the mod's own storage, and `APOLLO_PLUGIN_STATE_DIR` is `data/<name>/state`.
+- They run on this computer, for what happens on its core. A script in the core's terminal `apollo-hooks` runs them; no
+  window shows it. It goes when the last mod or plugin with such commands goes.
+- Save the file and it counts. `apollo-app status` says what is wrong with it, `apollo-app do hooks.list` lists
+  every command, and `apollo-app do hooks.runs` says what each did: how it ended and what it wrote.
 
 ### Terminal link handlers
 
@@ -1319,7 +1473,7 @@ The first time a mod has link rules on a personal layout, Apollo adds it to
 that layout. Edit `link_handlers` to reorder or remove it.
 
 Export `handleLink(click)` from `link.js` (it can be async). It receives
-`{link, source}` and can import the usual functions from `"herdr"`. The source
+`{link, source}` and can import the usual functions from `"apollo"`. The source
 names the clicked terminal and its machine, cwd, pane, tab and space.
 `link.raw` keeps the original text or the OSC 8 destination. `link.path` is
 null for remote, unresolved or non-UTF-8 paths. Plain paths can carry a
@@ -1337,30 +1491,30 @@ Return `"handled"` when done or `"pass"` to try the next matching mod.
 If all pass, a local terminal uses the usual opener target. A matched file
 from a remote terminal has no opener target. A handler has 30 seconds to
 answer. A load or handler error stops the click, shows a toast and appears in
-`herdr-app status`.
+`apollo-app status`.
 
 ### Check before you finish
 
 ```sh
-herdr-app check ~/.config/herdr-app/mods/<name>
+apollo-app check ~/.config/apollo-app/mods/<name>
 ```
 
-Loads and renders the mod's view if it has one. It validates link rules.
+Loads and renders the mod's view if it has one. It validates link rules and `apollo-plugin.toml`.
 For mods with link rules and standalone link mods, it verifies that `link.js`
 exports `handleLink` without running the module or its imports. It exits
 nonzero with the exact error. Run it after every change.
 
-`init()` runs for real during a check. Import `checking` from `"herdr"` and
+`init()` runs for real during a check. Import `checking` from `"apollo"` and
 use `if (checking()) return;` before starting helpers or writing files.
 `checking()` is true throughout a check and false in a live window.
-`exec`, `hc` and `writeTextFile` still run during checks and warn when called.
+`exec`, `apc` and `writeTextFile` still run during checks and warn when called.
 
 ### A mod
 
 ```js
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, spaces, theme, run } from "herdr";
+import { exec, spaces, theme, run } from "apollo";
 
 export default class Branches extends View {
   init(_props, cx) {
@@ -1414,7 +1568,7 @@ Rules:
   call when its pane, tab, layout-owned slot or overlay goes, and on app quit.
   It is not called for a hidden copy or an inactive tab. Start cleanup inside
   `close()`; don't await work started earlier. Await cleanup directly,
-  for example `async close(cx) { await exec("hc", ["kill", this.browser]); }`.
+  for example `async close(cx) { await exec("apc", ["kill", this.browser]); }`.
   Closing stays responsive: cleanup has at most 250 ms (shared across copies
   on quit), then unfinished tasks are cancelled. On quit, use `exec(...)` and
   `run("terminal.kill", { terminal: address })`: those go out before the event
@@ -1437,8 +1591,8 @@ Rules:
   as what they show changes. Mod timers keep running while the window is
   hidden. To pause a stream or poll, check `window()?.visible` in the timer
   and stop when it turns false. Read it in `render` and restart when true.
-  `window()` is null when there is no window (`herdr-app check`), so use `?.`.
-  See `herdr.d.ts` for what each platform reports.
+  `window()` is null when there is no window (`apollo-app check`), so use `?.`.
+  See `apollo.d.ts` for what each platform reports.
 
 ### UI
 
@@ -1477,8 +1631,7 @@ definite height from their container: a `flex_1()` chain with no explicit
 plain scroll area, the virtual-list pair and `list`; `uniform_list` keeps
 its own position, so pair a `Scrollbar` of the same id instead.
 `.on_drop((event, cx) => …)` on a plain layout element receives external files as
-`event.paths` (absolute paths). The feedback form accepts dropped images with
-the same limits, previews and removal as picked images.
+`event.paths` (absolute paths).
 `.id("file-row").drag_paths([absolutePath], { on: machine })` makes a plain layout
 element a file/folder drag source for terminals. Omit `on` (or use null)
 for local paths; remote paths retain their source machine. Ordinary clicks
@@ -1509,7 +1662,7 @@ makes Enter only emit `submit`; Shift+Enter starts one, and its `submit` event h
 selected and copied, and has colored parts: `runs` are `[start, end, { color, background, underline }]`
 in UTF-16 offsets, in order and apart. It works in a lazy list's rows; pass the row's index as
 `order`, so a selection over several rows is copied from top to bottom.
-In an event handler, the global `window.selected_text()` gives the selected text (not the `window()` from `herdr`).
+In an event handler, the global `window.selected_text()` gives the selected text (not the `window()` from `apollo`).
 Text: `TextView.markdown(id, text)` renders Markdown.
 `.raw_html(false)` shows embedded HTML tags and blocks as literal text.
 Markdown autolinks stay clickable. With
@@ -1538,15 +1691,15 @@ Once a file's style is known, call `state.set_tab_size(4, false)`.
 A viewer opens beside the shell as a pane: `pane.split {direction, mod, props: { file }}`.
 The full surface is in `gpui-kit.d.ts` next to this file.
 
-### The `herdr` module
+### The `apollo` module
 
-All of it is in `herdr.d.ts`. In short:
+All of it is in `apollo.d.ts`. In short:
 
 - Live data: `spaces()` (each with its tabs, status, name, named, folder,
   machine, branch), `machines()` (name, null for this computer; layout:
   `loading`, `ready`, or `unavailable` on this connection; loading ends on
   the first read even if it fails, and offline machines are unavailable),
-  `agents()` (status, app, space, tab, pinned, focused and `since`, which is
+  `agents()` (status, app, space, tab, starter, depth, pinned, focused and `since`, which is
   null when the initial time is unknown and stays the same when looking at a
   "done" agent on any Apollo client turns it "idle"), `terminals()` (every core
   terminal), `focused()`, `layout()`, `theme()` (every color by
@@ -1558,7 +1711,7 @@ All of it is in `herdr.d.ts`. In short:
   dark themes name the same ones), `settings()` (with `dark`: the
   appearance now), `keys()`, `commands()` (every app
   command, its arguments and what it does), `layouts()` (the layout names).
-  `focused().agent` is the agent an agent block shows.
+  `focused().agent` is the agent an agent block shows, or one without a pane that is over the tab.
   `focused().space`/`tab` describe the current window context. With a layout terminal
   block focused, `pane` and `shown` are null; `terminal` and `cwd` describe that block,
   not its source pane. A terminal in a window (`openOverlay` with a `layout`) that has
@@ -1593,7 +1746,7 @@ All of it is in `herdr.d.ts`. In short:
   not `process.run`; `on: space.machine` runs there, omitted means local).
   `timeout` is milliseconds, defaults to 30,000 and is capped at 600,000 (10 minutes),
   locally and remotely. It rejects on timeout, if the program cannot start or the machine cannot be reached.
-  `hc(args)` (`hc read <t>` gives a terminal's text),
+  `apc(args)` (`apc read <t>` gives a terminal's text),
   `home()`, `appHome()`, `playSound("done" | "blocked" | file)`.
   `knownAgents({ on, fresh })`: the agents people can start (programs.json's
   `run`), most picked first, each `installed` or not there (asked of the
@@ -1611,7 +1764,7 @@ All of it is in `herdr.d.ts`. In short:
   `pasteText(terminal, text)` puts text in a shown terminal's input as one paste, without Enter
   and without control characters. It rejects when the window has no view of that terminal (show it
   first, with `agent.focus`) or its program takes no pastes. To type and press Enter, use
-  `hc send` instead, or `sendText(terminal, text)`: one line and Enter into any core terminal, shown
+  `apc send` instead, or `sendText(terminal, text)`: one line and Enter into any core terminal, shown
   or not, without putting the text on a command line (for an answer such as a password).
 - Files: `readTextFile(path, { on })` (here, or on that machine),
   `writeTextFile(path, text, expected)` (here only), and
@@ -1654,20 +1807,22 @@ All of it is in `herdr.d.ts`. In short:
   mod: `cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); …; cx.notify(); } })`).
 
 Mods are trusted code: commands and network access (including `fetch`) are unrestricted.
-Other built-ins: `localStorage` (shared by mod and props), `console.log`, `fetch`,
-`import * as fs from "fs/promises"` (read in home, write under `~/.config/herdr-app`).
+Other built-ins: `localStorage` (shared by mod and props), `console` (`apollo-app check` prints
+its `warn` and `error`; `app.log` never has their text), `fetch`,
+`import * as fs from "fs/promises"` (read in home, write under `~/.config/apollo-app`).
 
-## herdr-core (`hc`)
+## apollo-core (`apc`)
 
-`herdr-app --skill` prints the manual for driving this window;
-`hc --skill` prints the manual for running and coordinating programs and agents,
-including a small herdr-core skill you can install with the user's permission.
-`herdr-app commands` lists app commands and arguments without needing an open window.
+`apollo-app --skill` prints the manual for driving this window;
+`apc --skill` prints the manual for running and coordinating programs and agents.
+`apollo-app commands` lists app commands and arguments without needing an open window.
+`apollo-app import <folder>` brings settings, keys, layouts, themes and mods from another
+app home into an empty one, once.
 
-- `hc ls --json`, `hc read t3 --lines 50`, `hc run --json --cwd <dir> --label k=v -- <cmd>`,
-  `hc label t3 k=v`, `hc send t3 "text"`, `hc wait t3`. `hc --help` for all.
-- Other machines: `hc machine ls`; `hc run --on <machine> ...` starts a
-  terminal there (`vps/t7`), `hc exec --on <machine> git status` runs one
+- `apc ls --json`, `apc read t3 --lines 50`, `apc run --json --cwd <dir> --label k=v -- <cmd>`,
+  `apc label t3 k=v`, `apc send t3 "text"`, `apc wait t3`. `apc --help` for all.
+- Other machines: `apc machine ls`; `apc run --on <machine> ...` starts a
+  terminal there (`vps/t7`), `apc exec --on <machine> git status` runs one
   command there and prints exactly its output.
 
 ## Keep in mind

@@ -393,7 +393,7 @@ impl SliderState {
         };
 
         let value = self.percentage_to_value(percentage);
-        // HERDR (B26): keep exact 1ccf011 drag math (unclamped multiples of `step`
+        // APOLLO (B26): keep exact 1ccf011 drag math (unclamped multiples of `step`
         // and continuous pointer percentage for thumb position); guard non-positive/non-finite
         // steps so step <= 0 drags continuously instead of producing NaN.
         let value = if step.is_finite() && step > 0.0 {
@@ -1417,7 +1417,7 @@ mod tests {
 
     #[gpui::test]
     fn a_drag_snaps_to_multiples_of_step(cx: &mut gpui::TestAppContext) {
-        // HERDR (B26): exact 1ccf011 drag grid and thumb positioning across interior and endpoints.
+        // APOLLO (B26): exact 1ccf011 drag grid and thumb positioning across interior and endpoints.
         let (state, cx) = sized(SliderState::new().min(3.).max(103.).step(5.), cx);
 
         // Left endpoint (0% -> 3.0 -> nearest multiple of 5 is 5.0), thumb stays at 0.0.
@@ -1465,7 +1465,7 @@ mod tests {
 
     #[gpui::test]
     fn a_dropped_thumb_follows_the_pointer(cx: &mut gpui::TestAppContext) {
-        // HERDR (B26): thumb tracks the pointer percentage while emitted value snaps to `step`,
+        // APOLLO (B26): thumb tracks the pointer percentage while emitted value snaps to `step`,
         // matching 1ccf011.
         let (state, cx) = sized(SliderState::new().step(25.), cx);
         drag(&state, 30., false, cx);

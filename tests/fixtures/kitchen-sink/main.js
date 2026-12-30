@@ -96,7 +96,7 @@ import processMod, { nextTick, platform as procPlatform, arch as procArch } from
 import osMod, { platform as osPlatform, arch as osArch, EOL } from "os";
 import {
   exec,
-  hc,
+  apc,
   home,
   appHome,
   checking,
@@ -112,6 +112,7 @@ import {
   run,
   machineLabel,
   machines,
+  machineRecords,
   spaces,
   agents,
   panes,
@@ -123,36 +124,31 @@ import {
   layoutOptions,
   layouts,
   commands,
-  window as herdrWindow,
+  window as apolloWindow,
   setWindowTitle,
   setBadge,
   systemNotify,
   withdrawSystemNotification,
   nextSystemNotificationClick,
   placement,
-  theme as herdrTheme,
+  theme as apolloTheme,
   themes,
   fonts,
   updates,
   presentUpdateNotes,
-  telemetry,
-  feedbackPreview,
-  feedbackPasteImage,
-  feedbackPickImages,
-  feedbackAttachImages,
-  feedbackClearImages,
-  sendFeedback,
   settings,
+  directKey,
   keys,
   openOverlay,
   closeOverlay,
   notify,
-  props as herdrProps,
+  props as apolloProps,
   shared,
   setShared,
   nextCommand,
   watchFolder,
-} from "herdr";
+  ask,
+} from "apollo";
 
 class ChildCard extends View {
   /** @param {import("gpui-shell").Props} props */
@@ -442,13 +438,14 @@ export default class KitchenSink extends View {
     void osArch();
     void EOL;
 
-    // Exercise all synchronous `herdr` module functions (against test stub)
+    // Exercise all synchronous `apollo` module functions (against test stub)
     void home();
     void appHome();
     void checking();
     playSound("done");
     run("space.next");
     void machines().some((machine) => machine.off);
+    void machineRecords()?.map((machine) => machine.state);
     void machineLabel("devbox");
     void spaces();
     void agents();
@@ -461,32 +458,28 @@ export default class KitchenSink extends View {
     void layoutOptions();
     void layouts();
     void commands();
-    void herdrWindow();
+    void apolloWindow();
     setWindowTitle("Kitchen Sink");
     setBadge("1");
     systemNotify({ tag: "ks", title: "Kitchen Sink", body: "Loaded" });
     withdrawSystemNotification("ks");
     void placement();
-    void herdrTheme();
+    void apolloTheme();
     void themes();
     void fonts();
     void updates();
     presentUpdateNotes(["0.1.18"]);
-    void telemetry();
-    const preview = feedbackPreview("test", "test@example.com", 0);
-    void feedbackPasteImage();
-    void feedbackAttachImages(["pixel.png"]);
-    feedbackClearImages();
     void settings();
     void keys();
+    void directKey("pane.split", "pane.split:right");
     const overlayId = openOverlay({ mod: "kitchen-sink", kind: "dialog", width: 320, height: 240 });
     closeOverlay(overlayId);
     notify({ title: "Kitchen Sink", body: "Loaded", level: "info" });
-    void herdrProps();
+    void apolloProps();
     setShared("ks-key", { ok: true });
     void shared("ks-key");
 
-    // Tasks, timers & async `herdr` module functions
+    // Tasks, timers & async `apollo` module functions
     const onceTimer = cx.timer.after(1, (tcx) => {
       this.events.push("timer-after");
       tcx.notify();
@@ -501,7 +494,8 @@ export default class KitchenSink extends View {
     this.asyncTask = cx.spawn(async (acx) => {
       await acx.sleep(1);
       await exec("echo", ["ok"], { cwd: "/fixture/project", timeout: 5000 });
-      await hc(["version"]);
+      await apc(["version"]);
+      (await ask("space.new", { name: "api" })).error?.trim();
       await readTextFile("/fixture/app/settings.json");
       await highlightCode("rs", ["fn main() {}"]);
       await pasteText("t1", "hello");
@@ -510,8 +504,6 @@ export default class KitchenSink extends View {
       await knownAgents();
       await pickFolder({ prompt: "Pick" });
       await pickFiles({ prompt: "Pick", multiple: true });
-      await feedbackPickImages();
-      await sendFeedback(preview.body, []);
       await nextCommand();
       await nextSystemNotificationClick();
       await localStorage.flush();
@@ -996,10 +988,10 @@ export default class KitchenSink extends View {
               .content(div().child("PopBody")),
           )
           .child(
-            HoverCard.new("ks-hc")
+            HoverCard.new("ks-apc")
               .open_delay(100)
               .close_delay(100)
-              .trigger(div().id("ks-hc-t").child("Hover"))
+              .trigger(div().id("ks-apc-t").child("Hover"))
               .content(div().child("Card")),
           )
           .child(

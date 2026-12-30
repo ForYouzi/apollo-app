@@ -1,4 +1,4 @@
-// What a person marked and wrote while reviewing. Pure: no herdr or gpui-kit imports.
+// What a person marked and wrote while reviewing. Pure: no apollo or gpui-kit imports.
 import { order } from "./diff.js";
 
 export const reviewKey = (on, root) => `changes.review ${JSON.stringify([on ?? null, root])}`;
@@ -175,7 +175,7 @@ export function prune(review, { now, branch }, over = () => false, at = Date.now
   return { viewed, branch: ticked, comments, seen };
 }
 
-export const place = (c) => `${c.path}:${c.line}${c.side === "o" ? " (removed line)" : ""}`;
+const place = (c) => `${c.path}:${c.line}${c.side === "o" ? " (removed line)" : ""}`;
 
 export function message(comments) {
   const sorted = [...comments].sort((a, b) => order(a.path, b.path) || a.line - b.line || (a.side < b.side ? 1 : -1));
@@ -199,6 +199,7 @@ export function agentsFor(agents, terminals, { on, root }) {
   const top = folder(root), cwd = new Map(terminals.map((t) => [t.address, folder(t.cwd)]));
   const machine = (address) => address.includes("/") ? address.split("/")[0] : null;
   return agents
-    .filter((a) => machine(a.address) === (on ?? null) && cwd.has(a.address) && `${cwd.get(a.address)}/`.startsWith(`${top}/`))
+    // One without a pane has no message box on screen to put them in.
+    .filter((a) => a.pane !== "" && machine(a.address) === (on ?? null) && cwd.has(a.address) && `${cwd.get(a.address)}/`.startsWith(`${top}/`))
     .sort((a, b) => Number(b.focused) - Number(a.focused) || b.seq - a.seq);
 }

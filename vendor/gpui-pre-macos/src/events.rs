@@ -29,11 +29,11 @@ use objc2_app_kit::{
 use std::{borrow::Cow, cell::Cell, ffi::c_void};
 
 thread_local! {
-    // HERDR: Other GPUI consumers retain native Option behavior unless they opt in.
+    // APOLLO: Other GPUI consumers retain native Option behavior unless they opt in.
     static OPTION_AS_ALT: Cell<Option<OptionAsAlt>> = const { Cell::new(Some(OptionAsAlt::None)) };
 }
 
-/// HERDR: Which Option keys act as terminal Alt rather than native text input.
+/// APOLLO: Which Option keys act as terminal Alt rather than native text input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptionAsAlt {
     None,
@@ -53,7 +53,7 @@ impl OptionAsAlt {
     }
 }
 
-/// HERDR: `None` follows the keyboard layout; `Some` selects the Option keys to use as Alt.
+/// APOLLO: `None` follows the keyboard layout; `Some` selects the Option keys to use as Alt.
 pub fn set_option_as_alt(value: Option<OptionAsAlt>) {
     OPTION_AS_ALT.set(value);
 }
@@ -68,7 +68,7 @@ fn layout_uses_option_as_alt(id: &str) -> bool {
     )
 }
 
-/// HERDR: Resolved against the current layout so input-source switches take effect immediately.
+/// APOLLO: Resolved against the current layout so input-source switches take effect immediately.
 pub fn option_as_alt() -> OptionAsAlt {
     OPTION_AS_ALT.get().unwrap_or_else(|| unsafe {
         // The active source, not an IME's underlying ASCII keyboard layout.
@@ -533,7 +533,7 @@ fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
                 chars_ignoring_modifiers = chars_with_cmd;
             }
 
-            // HERDR: Fn can accompany printable keys from programmable keyboards;
+            // APOLLO: Fn can accompany printable keys from programmable keyboards;
             // Caps Lock affects text; Option-as-Alt strips Option; dead keys stay unresolved
             // for NSTextInputClient; IME-posted text on mismatched keycodes leaves key_char None.
             if !control && !command {
@@ -603,7 +603,7 @@ const SHIFT_MOD: u32 = 2;
 const OPTION_MOD: u32 = 8;
 const CAPS_LOCK_MOD: u32 = 4;
 
-/// HERDR: The modifiers that change the text a key types. Caps Lock changes the
+/// APOLLO: The modifiers that change the text a key types. Caps Lock changes the
 /// text, though not the key.
 fn text_modifiers(shift: bool, alt: bool, caps_lock: bool) -> u32 {
     let mut mods = NO_MOD;
@@ -687,7 +687,7 @@ fn translate_key(code: CGKeyCode, modifiers: u32, resolve_dead_keys: bool) -> St
     String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
 }
 
-// HERDR: macOS keyboard/Option-as-Alt/Caps Lock/posted-IME unit tests (ported to objc2).
+// APOLLO: macOS keyboard/Option-as-Alt/Caps Lock/posted-IME unit tests (ported to objc2).
 #[cfg(test)]
 mod tests {
     use super::*;

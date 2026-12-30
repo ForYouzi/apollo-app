@@ -1,10 +1,10 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, nextCommand, readTextFile, run, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, apc, exec, nextCommand, readTextFile, run, watchFolder, theme, settings, window, props } from "apollo";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
-const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+const scans = globalThis[Symbol.for("apollo.repoStatus.v2")] ??= new Map();
 
 async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
   const repo = JSON.stringify([on, root]), now = Date.now();
@@ -58,25 +58,33 @@ const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
 
+// A folder on another machine, as its core lists it: one more than is shown, and .git.
+async function remoteDirectory(path, on) {
+  const r = await apc(["file", "ls", "--json", "--on", on, "--limit", String(PER_FOLDER + 2), "--", path]);
+  let answer;
+  try { answer = JSON.parse(r.stdout || r.stderr); } catch {}
+  if (r.code !== 0 || !answer) {
+    const { kind, message } = answer?.error ?? {};
+    throw new Error((["not_found", "invalid_params"].includes(kind) ? null : message ?? r.stderr) || "Cannot list this folder");
+  }
+  return answer.entries.filter(e => e.name !== ".git").map(e => ({ name: e.name, dir: (e.to_kind ?? e.kind) === "folder", ...e.unreadable && { unreadable: true } }));
+}
+
 async function directory(path, on) {
+  if (on) return remoteDirectory(path, on);
   const windowsDirectory = async () => {
     // Windows PowerShell otherwise uses the console code page; exec decodes UTF-8.
     // Links keep directory attributes even when dangling; check their target.
     // Other reparse points (OneDrive's folders) have no LinkType and are folders.
     // PowerShell reads curly single quotes as quotes too, so they're doubled like '.
-    const r = await exec("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($p) @(Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop | Where-Object Name -ne '.git' | Select-Object -First 501 | ForEach-Object { @{ name=$_.Name; dir=($_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))) } }) | ConvertTo-Json -Compress } '" + path.replace(/['‘’‚‛]/g, "$&$&") + "'"], { on });
+    const r = await exec("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); & { param($p) @(Get-ChildItem -LiteralPath $p -Force -ErrorAction Stop | Where-Object Name -ne '.git' | Select-Object -First 501 | ForEach-Object { @{ name=$_.Name; dir=($_.PSIsContainer -and (-not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or -not $_.LinkType -or ($_.Target -and [IO.Directory]::Exists(([IO.Path]::Combine([IO.Path]::GetDirectoryName($_.FullName), $_.Target[0])))))) } }) | ConvertTo-Json -Compress } '" + path.replace(/['‘’‚‛]/g, "$&$&") + "'"]);
     if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
     const result = JSON.parse(r.stdout || "[]");
     return Array.isArray(result) ? result : [result];
   };
-  if (!on && window()?.platform === "windows" && !settings()?.wsl) return windowsDirectory();
+  if (window()?.platform === "windows" && !settings()?.wsl) return windowsDirectory();
   const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
-  let r;
-  try { r = await exec("sh", ["-c", script, "files", path], { on }); }
-  catch (e) {
-    if (on && String(e).includes("cannot start sh: program not found")) return windowsDirectory();
-    throw e;
-  }
+  const r = await exec("sh", ["-c", script, "files", path]);
   if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
   const fields = r.stdout.split("\0"), out = [];
   for (let i = 0; i + 1 < fields.length; i += 2) out.push({ name: fields[i + 1], dir: fields[i] === "d" });
@@ -267,13 +275,19 @@ export default class Files extends View {
     else if (key === "up") this.move(i - 1, list, cx);
     else if (key === "home") this.move(0, list, cx);
     else if (key === "end") this.move(list.length - 1, list, cx);
-    else if (key === "right" && row?.dir) { if (row.open) this.move(i + 1, list, cx); else this.toggle(row.path, cx); }
+    else if (key === "right" && row?.dir) { if (row.open) this.move(i + 1, list, cx); else this.pick(row, cx); }
     else if (key === "left" && row) {
       if (row.dir && row.open) this.toggle(row.path, cx);
       else if (row.depth) this.move(list.findIndex(other => row.path.startsWith(other.path + "/") && other.depth === row.depth - 1), list, cx);
-    } else if ((key === "enter" || key === "space") && row) { if (row.dir) this.toggle(row.path, cx); else this.show(row.path, cx, true); }
+    } else if ((key === "enter" || key === "space") && row) this.pick(row, cx, true);
     else return;
     cx.stop_propagation(); cx.notify();
+  }
+
+  // A name that is no text, on another machine, is no path: there is nothing to open.
+  pick({ path, dir, unreadable }, cx, keys) {
+    if (unreadable) return;
+    if (dir) this.toggle(path, cx); else this.show(path, cx, keys);
   }
 
   toggle(path, cx) {
@@ -321,20 +335,21 @@ export default class Files extends View {
   // The rows on show, folders open or not, in order.
   list(prefix = "", depth = 0, out = []) {
     if (out.length >= TOTAL || depth > 40) return out;
-    for (const { name, dir } of this.entries.get(prefix) ?? []) {
+    for (const { name, dir, unreadable } of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${name}` : name, open = this.folders.has(path);
-      out.push({ path, name, dir, open, depth });
+      out.push({ path, name, dir, open, depth, unreadable });
       if (dir && open) this.list(path, depth + 1, out);
     }
     return out;
   }
 
   rows(t) {
-    return this.list().map(({ path, name, dir, open, depth }) => {
+    return this.list().map((row) => {
+      const { path, name, dir, open, depth } = row;
       const mark = this.marks[under(this.root, path)];
       return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(path === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => { if (this.keys) this.at = path; if (dir) this.toggle(path, cx); else this.show(path, cx); })
+        .on_click((_e, cx) => { if (this.keys) this.at = path; this.pick(row, cx); })
         .child(dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files/${dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(name))

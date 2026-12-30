@@ -1,4 +1,4 @@
-// Workspace spaces adapted from Herdr's shipped spaces mod. Worktrees sit under their checkout,
+// Workspace spaces adapted from Apollo's shipped spaces mod. Worktrees sit under their checkout,
 // grouped by machine when more than one is known. Under a space's name, where its
 // first terminal is now: folder, branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
@@ -6,7 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { age, awayOf, badge, bar, foldedBar, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
-import { spaces, machines, machineLabel, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
+import { spaces, machines, machineLabel, machineRecords, panes, run, openOverlay, exec, apc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -35,7 +35,7 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // The folder a space shows: its checkout, else the folder it's in. Windows paths may use either slash;
 // elsewhere a backslash is part of a name.
 const slashes = (path) => /^([a-z]:[\\/]|\\\\)/i.test(path) ? path.replace(/\\/g, "/") : path;
-export function folderName(cwd, g, machine) {
+function folderName(cwd, g, machine) {
   const path = slashes(g?.top ?? cwd ?? "");
   return !machine && path === slashes(home()) ? "~" : base(path) || path;
 }
@@ -46,7 +46,7 @@ const repoName = (common) => {
   const own = base(common);
   return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
 };
-// Changes made outside Herdr (an editor's save, a commit in another app): looked
+// Changes made outside Apollo (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
 // Places looked at together (two git runs each). All at once, a few hundred spaces
@@ -105,9 +105,11 @@ const REPAIRS = "sidebar.reconnecting";
 // Being connected right now. Only for so long: Apollo can have been closed in the middle of it.
 const trying = repair => repair?.busy > Date.now() - 120000;
 
+// Without those the person disconnected: the window tells them, as `off` in machines().
+const staying = records => records.filter(m => !m.temporary && m.state !== "disconnected");
 export async function coreMachines() {
-  const result = await hc(["machine", "ls", "--json"]);
-  return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
+  const result = await apc(["machine", "ls", "--json"]);
+  return result.code === 0 ? staying(JSON.parse(result.stdout).machines ?? []) : null;
 }
 
 export class SpaceList {
@@ -133,15 +135,13 @@ export class SpaceList {
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.machines = [];
     this.machinesLoaded = false;
-    this.importRepairs();
     this.folded = this.savedFolds();
     if (checking()) return;
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => { if (window()?.visible && live()) this.refreshMachines(cx); });
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, cx => {
       const paused = !live();
-      if (this.paused && !paused) { this.checked = {}; this.refreshMachines(cx); } // Shown again: nothing was looked up meanwhile.
+      if (this.paused && !paused) this.checked = {}; // Shown again: nothing was looked up meanwhile.
       this.paused = paused;
       if (!paused) this.repaired(machines().filter(m => m.name && m.connected));
       if (window()?.visible && !paused) this.checkNew(cx);
@@ -161,7 +161,7 @@ export class SpaceList {
     if (this.persist) localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
   }
 
-  // Machines that are being connected again, or could not be: name -> { machine, removed, busy, error }.
+  // Machines that are being connected again, or could not be: name -> { busy, error }.
   // Read afresh each time: the sidebar's two pages work on the same record, also while one of them is at it.
   get reconnecting() {
     const saved = shared(REPAIRS);
@@ -175,24 +175,12 @@ export class SpaceList {
     setShared(REPAIRS, state ? { ...others, [name]: state } : others);
   }
 
-  // Before the record was shared, each list kept its own.
-  importRepairs() {
-    if (!this.persist || shared(REPAIRS)) return;
-    let old = null;
-    try { old = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "null"); } catch {}
-    if (old && typeof old === "object" && !Array.isArray(old)) setShared(REPAIRS, old);
-  }
-
   checkNew(cx) {
     const now = Date.now();
     const sp = spaces(), ms = machines();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes(), ms);
     if (due.size) this.refreshGit(due, cx);
-    // A connection came or went: ask how each machine is now, not at the next look.
-    const connections = JSON.stringify(ms);
-    if (this.connections && this.connections !== connections) this.refreshMachines(cx);
-    this.connections = connections;
     if (sp.some((s) => !this.shown.has(s.id)) || this.orderingDue(now, ms)) cx.notify();
   }
 
@@ -248,11 +236,22 @@ export class SpaceList {
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
   }
 
+  // The machines as apollo-core told them since they were asked for.
+  followMachines() {
+    const records = machineRecords(), told = JSON.stringify(records);
+    if (!records || told === this.told) return;
+    this.told = told;
+    this.machines = staying(records);
+    this.machinesLoaded = true;
+  }
+
   refreshMachines(cx) {
+    const told = JSON.stringify(machineRecords());
     cx.spawn(async cx => {
       try {
         const known = await coreMachines();
-        if (known) {
+        // What was told meanwhile is newer than this answer.
+        if (known && (!machineRecords() || JSON.stringify(machineRecords()) === told)) {
           this.machines = known;
           this.machinesLoaded = true;
           this.repaired(known.filter(m => m.state === "connected"));
@@ -273,32 +272,27 @@ export class SpaceList {
   }
 
   reconnect(machine, cx) {
+    if (!machine) return; // apollo-core's list is on its way.
     const name = machine.name;
-    // What asked for it can be old: never take out a machine the window is connected to.
+    // What asked for it can be old: never replace a machine the window is connected to.
     if (trying(this.reconnecting[name]) || machines().some(m => m.name === name && m.connected)) return;
-    let state = { removed: false, ...this.reconnecting[name], machine, busy: Date.now(), error: null };
+    const state = { busy: Date.now(), error: null };
     this.setRepair(name, state);
     cx.spawn(async cx => {
       try {
-        const ask = async args => {
-          const r = await hc([...args, "--json"]);
-          if (r.code !== 0) {
-            let error;
-            try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
-            throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
-          }
-        };
-        if (!state.removed) {
-          await ask(["machine", "rm", name]);
-          this.setRepair(name, state = { ...state, removed: true });
-        }
+        // In one step: when it fails, the machine stays in the list as it was.
         const args = ["machine", "add"];
         if (machine.via) args.push("--via", machine.target);
         else args.push(machine.target);
-        args.push("--name", name);
+        args.push("--name", name, "--replace", name);
         if (machine.session) args.push("--session", machine.session);
-        if (machine.temporary) args.push("--temp");
-        await ask(args);
+        if (machine.temporary) args.push("--hidden");
+        const r = await apc([...args, "--json"]);
+        if (r.code !== 0) {
+          let error;
+          try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
+          throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
+        }
         this.setFold(name, false);
         this.setRepair(name, null);
       } catch (e) {
@@ -448,9 +442,9 @@ export class SpaceList {
   }
 
   // Every other machine with something to show, by name. Which there are, the window says: `this.machines`
-  // is hc's last answer, and only adds how each one is.
+  // is apc's last answer, and only adds how each one is.
   remotes(sp, more = []) {
-    return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name), ...Object.keys(this.reconnecting)].filter(Boolean))].sort();
+    return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name)].filter(Boolean))].sort();
   }
 
   // One box around a machine's rows. Each row draws its own piece of the frame, so that the list still
@@ -495,11 +489,11 @@ export class SpaceList {
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
-      const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
-      // The window's own connection has the last word: hc's list is from its last look.
+      const machine = this.machines.find(k => k.name === m);
+      // The window's own connection has the last word: apc's list is from its last look.
       const known = ms.find(k => k.name === m), off = Boolean(known?.off), title = m ? machineLabel(m) : "This computer";
       const on = known?.connected, away = awayOf(m), connected = !m || (on ?? machine?.state === "connected");
-      // The window knows at once that a line is lost; hc's own word for it comes with the next look.
+      // The window knows at once that a line is lost; apc's own word for it comes with the next look.
       const word = connected ? "connected" : off ? "disconnected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
         ? away.since ? `away ${age(Date.now() - away.since)}` : "away" : (machine?.state ?? "asleep").replace(/_/g, " ");
       const rebuilt = trying(repair) || (!connected && (this.rebuilt(machine) || Boolean(repair)));
@@ -674,6 +668,7 @@ export class SpaceList {
   }
 
   rows(t, collapsed, sp, box) {
+    this.followMachines();
     const ms = machines();
     const colors = { ...(shared("space.colors") ?? {}) };
     let changed = false;

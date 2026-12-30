@@ -97,11 +97,11 @@ fn changes(base: &Path, links: &Links, event: notify::Result<notify::Event>) -> 
 
 fn start(root: &Path, links: Links, handle: impl FnMut(notify::Result<notify::Event>) + Send + 'static) -> Option<notify::RecommendedWatcher> {
     let mut watcher = notify::recommended_watcher(handle)
-        .map_err(|e| tracing::warn!("file watching unavailable ({e}); polling instead")).ok()?;
-    watcher.watch(root, RecursiveMode::Recursive).map_err(|e| tracing::warn!("cannot watch {} ({e}); polling instead", root.display())).ok()?;
+        .map_err(|e| crate::logs::info!("changed files are looked for on a timer: {}", crate::logs::why(&e))).ok()?;
+    watcher.watch(root, RecursiveMode::Recursive).map_err(|e| crate::logs::info!("changed files in {} are looked for on a timer: {}", root.display(), crate::logs::why(&e))).ok()?;
     for folder in links.iter().filter_map(|(target, _)| target.parent()).filter(|f| !f.starts_with(root)).collect::<HashSet<_>>() {
         // Without this one, the slow check for missed events still finds the change.
-        let _ = watcher.watch(folder, RecursiveMode::NonRecursive).map_err(|e| tracing::warn!("cannot watch {} ({e})", folder.display()));
+        let _ = watcher.watch(folder, RecursiveMode::NonRecursive).map_err(|e| crate::logs::debug!("a folder that settings are linked to is looked at on a timer: {}", crate::logs::why(&e)));
     }
     Some(watcher)
 }
@@ -169,8 +169,8 @@ fn watched(rel: &Path) -> bool {
 fn mod_file_counts(rest: std::path::Components) -> bool {
     let mut rest = rest;
     let Some(name) = rest.next() else { return true };
-    herdr_shell::application_file_counts(Path::new(name.as_os_str()))
-        && herdr_shell::application_file_counts(rest.as_path())
+    apollo_shell::application_file_counts(Path::new(name.as_os_str()))
+        && apollo_shell::application_file_counts(rest.as_path())
 }
 
 /// Folders mods watch (`watchFolder`): one OS watcher each, shared by every
@@ -194,7 +194,6 @@ const MAX_DIRECTORIES: usize = 4096;
 fn folders() -> std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, Folder>> {
     let registry = FOLDERS.get_or_init(Default::default);
     registry.lock().unwrap_or_else(|poisoned| {
-        tracing::warn!("recovering poisoned folder watch registry");
         registry.clear_poison();
         poisoned.into_inner()
     })
@@ -395,8 +394,13 @@ fn collect_event(event: notify::Event, root: &Path, directories: &HashSet<PathBu
     refresh
 }
 
+/// A mod asks for it again and again.
+fn not_watched(why: &str) {
+    crate::logs::failing("watch a folder", crate::logs::Level::Info, format_args!("mods do not hear of changes in a folder: {why}"));
+}
+
 fn start_folder(root: &Path, generation: Arc<()>) -> Result<std::sync::mpsc::Sender<()>, String> {
-    let mut directories = watch_directories(root).inspect_err(|e| tracing::warn!("{e}"))?;
+    let mut directories = watch_directories(root).inspect_err(|_| not_watched("it has too many folders"))?;
     let (tx, events) = std::sync::mpsc::sync_channel(1024);
     let overflow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let lost = overflow.clone();
@@ -460,15 +464,15 @@ fn start_folder(root: &Path, generation: Arc<()>) -> Result<std::sync::mpsc::Sen
                                 continue;
                             }
                             if let Err(e) = watcher.watch(path, folder_watch_mode()) {
-                                tracing::warn!("cannot watch {}: {e}; live folder updates unavailable, use periodic refresh", path.display());
+                                not_watched(&crate::logs::why(&e));
                                 remove_folder(&root, &generation);
                                 break 'watching;
                             }
                         }
                         directories = next;
                     }
-                    Err(e) => {
-                        tracing::warn!("{e}");
+                    Err(_) => {
+                        not_watched("it has too many folders");
                         // Do not leave a partial recursive watch pretending to be live.
                         remove_folder(&root, &generation);
                         break;
@@ -525,7 +529,7 @@ pub fn mod_stamp(root: &Path) -> ModStamp {
             if count > 4096 { return None; }
             let path = entry.path();
             let Ok(relative) = path.strip_prefix(root) else { continue };
-            if !herdr_shell::application_file_counts(relative) { continue; }
+            if !apollo_shell::application_file_counts(relative) { continue; }
             let meta = std::fs::metadata(&path).ok()?;
             if meta.is_dir() {
                 if depth >= 8 { return None; }
@@ -639,7 +643,7 @@ mod tests {
 
     #[gpui::test]
     fn a_wait_ends_with_an_error_when_its_watcher_stops(cx: &mut gpui::TestAppContext) {
-        let dir = std::env::temp_dir().join(format!("herdr-watch-stop-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("apollo-watch-stop-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let result = std::sync::Arc::new(std::sync::Mutex::new(None));
         let received = result.clone();
@@ -686,7 +690,7 @@ mod tests {
         use std::os::unix::fs::symlink;
         #[cfg(windows)]
         use std::os::windows::fs::symlink_file as symlink;
-        let root = std::env::temp_dir().join(format!("herdr-watch-links-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("apollo-watch-links-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (home, dotfiles) = (root.join("home"), root.join("dotfiles"));
         std::fs::create_dir_all(home.join("themes")).unwrap();
@@ -767,7 +771,7 @@ mod tests {
     }
 
     fn test_repo(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("herdr-watch-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("apollo-watch-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         assert!(std::process::Command::new("git").arg("init").arg("-q").arg(&root).status().unwrap().success());
@@ -991,7 +995,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn oversized_trees_reject_instead_of_silently_missing_nested_changes() {
-        let root = std::env::temp_dir().join(format!("herdr-watch-limit-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("apollo-watch-limit-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         for i in 0..MAX_DIRECTORIES {
             std::fs::create_dir_all(root.join(i.to_string())).unwrap();

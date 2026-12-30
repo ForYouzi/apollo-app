@@ -124,7 +124,7 @@ impl PlatformAtlas for WgpuAtlas {
         self.0.lock().remove(key);
     }
 
-    // HERDR: invalidate all cached sizes of edited mod SVG icons.
+    // APOLLO: invalidate all cached sizes of edited mod SVG icons.
     fn remove_svg(&self, path: &str) {
         self.0.lock().remove_svg(path);
     }

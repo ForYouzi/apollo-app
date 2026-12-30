@@ -14,6 +14,7 @@
     "cmd-alt-[": "space.prev",
     "cmd-]": "agent.next",
     "cmd-[": "agent.prev",
+    "cmd-shift-a": "agent.alert",
     "cmd-shift-l": "layout.switch",
     "cmd-n": "space.new",
     "cmd-p": "mod.open:picker",
@@ -27,6 +28,7 @@
     "cmd-alt-right": "pane.go:right",
     "cmd-alt-up": "pane.go:up",
     "cmd-alt-down": "pane.go:down",
+    "cmd-;": "pane.last",
     "cmd-alt-shift-left": "pane.swap:left",
     "cmd-alt-shift-right": "pane.swap:right",
     "cmd-alt-shift-up": "pane.swap:up",
@@ -62,6 +64,7 @@
   },
   "terminal": {
     "cmd-f": "terminal.search",
+    "cmd-k": "terminal.clear",
     "cmd-a": "terminal.select_all",
     "cmd-c": "terminal.copy",
     "cmd-v": "terminal.paste",

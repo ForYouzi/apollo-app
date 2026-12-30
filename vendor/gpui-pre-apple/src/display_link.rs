@@ -1,4 +1,4 @@
-// HERDR: from zed #67486 (replace CAMetalDisplayLink with CADisplayLink).
+// APOLLO: from zed #67486 (replace CAMetalDisplayLink with CADisplayLink).
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     rc::Retained,
@@ -106,7 +106,7 @@ impl DisplayLink {
         link
     }
 
-    // HERDR: from zed #67878 (rebuild the view's display link when its window becomes visible).
+    // APOLLO: from zed #67878 (rebuild the view's display link when its window becomes visible).
     /// Replaces the `CADisplayLink` with a new one from `create`, keeping the
     /// callback and paused state. Does nothing once invalidated.
     pub fn recreate(&mut self, create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>) {
@@ -237,7 +237,7 @@ impl DisplayLinkFrames {
         self.link.borrow().invalidate();
     }
 
-    // HERDR: from zed #67878.
+    // APOLLO: from zed #67878.
     /// Replaces the `CADisplayLink` with a new one from `create`, keeping the
     /// frame demand and paused state.
     pub fn rebuild(&self, create: impl FnOnce(&AnyObject, Sel) -> Retained<CADisplayLink>) {

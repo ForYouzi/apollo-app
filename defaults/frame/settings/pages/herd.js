@@ -1,13 +1,13 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup } from "gpui-base";
-import { hc, exec, machineLabel, machines, run, updates, settings, setShared, shared, openOverlay, window } from "herdr";
+import { apc, exec, machineLabel, machineRecords, machines, run, updates, settings, setShared, shared, openOverlay, window } from "apollo";
 
 async function herdCommand(args) {
-  const r = await hc(["--json", ...args]);
+  const r = await apc(["--json", ...args]);
   let value;
   try { value = JSON.parse(r.stdout || r.stderr); } catch {}
   if (r.code === 0 && value) return value;
-  throw Object.assign(new Error(value?.error?.message ?? (r.stderr || r.stdout || "herdr-core didn't answer.").trim()),
+  throw Object.assign(new Error(value?.error?.message ?? (r.stderr || r.stdout || "apollo-core didn't answer.").trim()),
     { kind: value?.error?.kind });
 }
 
@@ -21,6 +21,9 @@ function herdAddAction(status) {
   if (status.joined && status.admin && status.sync_state === "connected" && !["cut", "expired"].includes(status.relay_state)) return "invite";
   return null;
 }
+
+// How a machine is called now: it can get another name while something is done to it.
+const machineById = id => id && machineRecords()?.find(m => m.id === id);
 
 export const herdEnabled = () => Boolean(shared("herd.enabled"));
 
@@ -37,13 +40,27 @@ export const herdPage = {
       await Promise.all([this.loadMachines(), window()?.platform === "windows" && this.loadWsl()]);
       cx.notify();
     });
+    // Only the herd has to be asked again: apollo-core tells of the machines.
     this.machinePoll = cx.timer.every(3000, (cx) => {
-      if (this.section !== "machines" || !window()?.visible || this.herdBusy || Object.keys(this.machineBusy).length) return;
+      if (!herdEnabled() || this.section !== "machines" || !window()?.visible || this.herdBusy || Object.keys(this.machineBusy).length) return;
       cx.spawn(async (cx) => {
-        await this.loadMachines();
+        await this.loadMachines(false);
         cx.notify();
       });
     });
+  },
+
+  // The list as apollo-core told it since it was asked for.
+  followMachines() {
+    const records = machineRecords(), told = JSON.stringify(records);
+    if (told === this.machinesTold || !(records || this.machinesTold)) return;
+    this.machinesTold = told;
+    if (!records) { // It is gone, and what it was doing with it.
+      this.machineList = this.machineList.map(({ updating, ...m }) => m);
+      return;
+    }
+    this.machineList = records;
+    this.machineError = null;
   },
 
   leaveHerd() {
@@ -83,17 +100,20 @@ export const herdPage = {
     });
   },
 
-  loadMachines() {
+  loadMachines(list = true) {
     if (!this.machineLoad) {
-      this.machineLoad = this.readMachines().finally(() => { this.machineLoad = null; });
+      this.machineLoad = this.readMachines(list).finally(() => { this.machineLoad = null; });
     }
     return this.machineLoad;
   },
 
-  async readMachines() {
+  async readMachines(all) {
     const herd = herdEnabled() ? herdCommand(["network", "status"]).catch(error => ({ error })) : Promise.resolve(null);
+    const told = JSON.stringify(machineRecords());
     try {
-      const r = await hc(["machine", "ls", "--json"]);
+      if (!all) return;
+      const r = await apc(["machine", "ls", "--json"]);
+      if (machineRecords() && JSON.stringify(machineRecords()) !== told) return; // Told meanwhile: newer than this answer.
       if (r.code !== 0) throw new Error(r.stderr || r.stdout || "Couldn't read machines.");
       const list = JSON.parse(r.stdout).machines;
       if (!Array.isArray(list)) throw new Error("Couldn't read machines.");
@@ -130,29 +150,44 @@ export const herdPage = {
     this.machineEdit = null;
     this.handle.focus();
     cx.notify();
+    const id = machineRecords()?.find(m => m.name === machine)?.id, name = () => machineById(id)?.name ?? machine;
     cx.spawn(async (cx) => {
       try {
-        const r = await hc(["machine", action, machine]);
+        const args = ["machine", action, machine];
+        const r = await (action === "update" ? this.updateMachine(id, args, cx) : apc(args));
         let payload = null;
         try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
         const message = action === "update"
-          ? `Updated ${machineLabel(machine)}${payload?.version ? ` to hc ${payload.version}` : ""}; its terminals kept running.`
+          ? `Updated ${machineLabel(name())}${payload?.version ? ` to apc ${payload.version.replace("apollo-core ", "")}` : ""}; its terminals kept running.`
           : `Removed ${machineLabel(machine)}; its terminals keep running there.`;
-        if (action === "update") this.machineResults[machine] = { message, ok: true };
+        if (action === "update") this.machineResults[name()] = { message, ok: true };
         else {
           this.machineNotice = message;
           const { [machine]: _, ...names } = shared("machines.names") ?? {};
           setShared("machines.names", names);
         }
       } catch (e) {
-        this.machineResults[machine] = { message: String(e), ok: false };
+        this.machineResults[name()] = { message: String(e), ok: false };
       } finally {
         await this.refreshMachines();
         delete this.machineBusy[machine];
         cx.notify();
       }
     });
+  },
+
+  // `exec` waits ten minutes at most. apollo-core goes on, for an hour at most, and the machine's record says until when.
+  async updateMachine(id, args, cx) {
+    const record = () => machineById(id), end = Date.now() + 3600000;
+    try {
+      return await exec("apc", args, { timeout: 600000 });
+    } catch (error) {
+      if (!record()?.updating) throw error;
+      while (record()?.updating && Date.now() < end) await cx.sleep(1000);
+      const now = record(), done = now?.state === "connected" && !now.updating && !this.olderCore(now.version, updates().core.version);
+      return done ? { code: 0, stdout: JSON.stringify({ version: now.version }) } : { code: 1, stderr: now?.why };
+    }
   },
 
   olderCore(remote, local) {
@@ -174,7 +209,8 @@ export const herdPage = {
   },
 
   machineRow(t, m, localVersion) {
-    const busy = this.machineBusy[m.name];
+    // Also an update that was started elsewhere: its machine's record says so.
+    const busy = this.machineBusy[m.name] ?? (m.updating ? "update" : undefined);
     const edit = this.machineEdit?.machine === m.name ? this.machineEdit : null;
     const state = String(m.state ?? "unknown").replace(/[_-]/g, " ");
     const color = ["connected", "online"].includes(m.state) ? t.ansi2 : ["connecting", "reconnecting"].includes(m.state) ? t.working : t.blocked;
@@ -209,13 +245,13 @@ export const herdPage = {
           .child(h_flex().gap(6).items_center()
             .child(div().text_size("normal").font_medium().text_color(t.foreground).child(machineLabel(m.name)))
             .child(this.pill(t, "SSH")))
-          .child(div().text_size("small").line_height(1.3).text_color(t.muted).child(`${m.target ?? ""}${shadow ? " · Also in your herd" : ""} · ${state} · ${m.version ? `hc ${m.version}` : "hc version unknown"}`)))
+          .child(div().text_size("small").line_height(1.3).text_color(t.muted).child(`${m.target ?? ""}${shadow ? " · Also in your herd" : ""} · ${state} · ${m.version ? `apc ${m.version}` : "apc version unknown"}`)))
         .when(m.keeps_running_after_logout === false, el => el.child(div().id(`st-m-logout-${m.name}`)
           .text_color(t.danger).cursor_pointer().tooltip("Agents stop when you disconnect. Click for the fix.")
           .on_click(() => this.openMachineAdd("ssh")).child("⚠")))
         .child(controls.flex_none())
         .child(div().w(7).h(7).flex_none().rounded(4).bg(color)));
-    if (busy === "update") row.child(div().text_size("normal").text_color(t.dim).child("Copying this computer's herdr-core. Its terminals keep running."));
+    if (busy === "update") row.child(div().text_size("normal").text_color(t.dim).child("Copying this computer's apollo-core. Its terminals keep running."));
     if (edit && !busy) {
       const cancelEdit = (_e, cx) => { this.machineEdit = null; this.handle.focus(); cx.notify(); };
       row.child(this.confirmStrip(t, `st-m-rm-${m.name}-strip`,
@@ -228,12 +264,13 @@ export const herdPage = {
     return row;
   },
 
-  // A machine the person disconnected: herdr-core does not list it, Apollo keeps how to reach it.
+  // A machine the person disconnected. A member of the herd has the name it has there, and only an admin removes it.
   offRow(t, { name }) {
+    const member = herdEnabled() && this.machineList?.find(m => m.name === name)?.network;
     return this.row(t, machineLabel(name), "Disconnected. Its terminals keep running there.", h_flex().flex_none().gap(6).items_center()
       .child(this.button(t, `st-m-on-${name}`, "Connect", () => run("machine.connect", { machine: name }), "primary"))
-      .child(this.button(t, `st-m-rename-${name}`, "Rename", () => run("machine.rename", { machine: name })))
-      .child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger")));
+      .when(!member, el => el.child(this.button(t, `st-m-rename-${name}`, "Rename", () => run("machine.rename", { machine: name }))))
+      .when(!member || this.herd?.admin, el => el.child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger"))));
   },
 
   selectWsl(value, cx) {
@@ -244,7 +281,7 @@ export const herdPage = {
       cx.notify();
       return;
     }
-    // Saved at once: the next start applies it, and Setup installs hc or offers a retry there.
+    // Saved at once: the next start applies it, and Setup installs apc or offers a retry there.
     this.change((p) => {
       if (value === null) delete p.wsl;
       else p.wsl = value;
@@ -327,12 +364,11 @@ export const herdPage = {
     let title = "Reading herd status…";
     let subtitle = "";
     let color = t.dim;
-    let cloud = false;
     let paused = false;
     if (status?.error) {
       const unsupported = ["usage", "unknown_method", "method_not_found"].includes(status.error.kind);
-      title = unsupported ? "Update herdr-core" : "Herd status unavailable";
-      subtitle = unsupported ? "Install the latest herdr-core to use Your herd." : status.error.message;
+      title = unsupported ? "Update apollo-core" : "Herd status unavailable";
+      subtitle = unsupported ? "Install the latest apollo-core to use Your herd." : status.error.message;
     } else if (status?.sync_state === "removed") {
       title = "Removed";
       subtitle = "This computer was removed from the herd and needs a new invite to rejoin.";
@@ -346,18 +382,16 @@ export const herdPage = {
         paused = true;
         title = "Relay access paused";
         color = t.working;
-        cloud = true;
         subtitle = "Check your account to restore relay access.";
       } else if (status.sync_state === "kx_mismatch") {
         title = "Update needed";
         color = t.working;
-        subtitle = "Update herdr-core to sync.";
+        subtitle = "Update apollo-core to sync.";
       } else if (status.sync_state === "connected") {
         title = "Connected";
         color = t.ansi2;
-        cloud = status.mode === "hosted";
         const relay = status.relays?.[0]?.replace(/^https?:\/\//, "").replace(/\/$/, "");
-        subtitle = cloud ? "Herdr Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
+        subtitle = status.mode === "hosted" ? "Apollo Cloud" : ["Self-hosted", relay].filter(Boolean).join(" · ");
       } else {
         title = "Offline";
         subtitle = "Reconnecting to herd…";
@@ -368,12 +402,7 @@ export const herdPage = {
     }
 
     const subRow = h_flex().gap(6).items_center().flex_wrap()
-      .when(Boolean(subtitle), el => el.child(div().text_size("small").text_color(t.muted).child(subtitle)))
-      .when(cloud, el => el
-        .when(Boolean(subtitle), r => r.child(div().text_size("small").text_color(t.dim).child("·")))
-        .child(div().id("st-herd-cloud").text_size("small").text_color(t.accent).cursor_pointer()
-          .hover(s => s.opacity(0.8)).on_click((_e, cx) => cx.open_url("https://cloud.herdr.dev"))
-          .child("cloud.herdr.dev ↗")));
+      .when(Boolean(subtitle), el => el.child(div().text_size("small").text_color(t.muted).child(subtitle)));
     return v_flex().gap(5).rounded(11).border_1().border_color(paused ? t.working + "60" : t.subtleBorder)
       .bg(t.card)
       .child(h_flex().w_full().px(16).py(14).gap(12).items_center().justify_between()
@@ -422,7 +451,7 @@ export const herdPage = {
           .when(limited, el => el.child(this.pill(t, "Limited", "warn"))))
         .child(h_flex().gap(6).items_center().flex_wrap().text_size("small").text_color(t.muted)
           .child(device ? accessLabel(member) : "Your herd")
-          .when(Boolean(machine?.version), el => el.child(div().child("· hc " + machine.version)))))
+          .when(Boolean(machine?.version), el => el.child(div().child("· apc " + machine.version)))))
       .child(h_flex().flex_none().items_center().gap(8)
         .child(div().size(7).rounded_full().bg(member.blocked ? t.blocked : online ? t.ansi2 : t.dim))
         .child(div().text_size("small").text_color(t.dim).child(status))
@@ -517,13 +546,14 @@ export const herdPage = {
   },
 
   machines(t) {
+    this.followMachines();
     const version = updates().core.version;
     const activeWsl = settings()?.wsl ?? null;
     const selectedWsl = this.person.wsl ?? null;
     const hasWsl = window()?.platform === "windows" && (this.wslDistros.length > 0 || Boolean(selectedWsl) || Boolean(activeWsl));
     const connected = Boolean(version);
     const pendingRestart = hasWsl && selectedWsl !== activeWsl;
-    const localAbout = `${activeWsl ? `WSL (${activeWsl}) · ` : ""}${connected || !hasWsl ? "Connected · " : ""}${version ? `hc ${version}` : "hc version unknown"}${pendingRestart ? ` · Restart to switch to ${selectedWsl ?? "Windows"}` : ""}`;
+    const localAbout = `${activeWsl ? `WSL (${activeWsl}) · ` : ""}${connected || !hasWsl ? "Connected · " : ""}${version ? `apc ${version}` : "apc version unknown"}${pendingRestart ? ` · Restart to switch to ${selectedWsl ?? "Windows"}` : ""}`;
     const restartBtn = this.button(t, "st-wsl-restart", "Restart", () => run("app.restart"));
     const statusDot = div().w(7).h(7).rounded(4).bg(t.ansi2);
     const localControl = hasWsl
@@ -535,15 +565,18 @@ export const herdPage = {
           .when(connected, (el) => el.child(statusDot))
       : statusDot;
     const allMachines = this.machineList ?? [];
-    const remote = allMachines.filter(m => !m.temporary && (herdEnabled() || !m.network));
+    const listed = allMachines.filter(m => !m.temporary && (herdEnabled() || !m.network));
+    // The window and apollo-core's list each hear of it first at times.
+    const off = [...new Map([...machines().filter(m => m.off), ...listed.filter(m => m.state === "disconnected")].map(m => [m.name, m])).values()];
+    const isOff = m => off.some(k => k.name === m.name), remote = listed.filter(m => !isOff(m));
     if (!herdEnabled()) {
       const plainRows = [
         this.row(t, "This computer", localAbout, localControl).id("st-local-machine"),
         ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
         ...remote.map(m => this.machineRow(t, m, version)),
-        ...machines().filter(m => m.off).map(m => this.offRow(t, m)),
+        ...off.map(m => this.offRow(t, m)),
       ];
-      const none = this.machineList && remote.length === 0 && !machines().some(m => m.off);
+      const none = this.machineList && remote.length === 0 && !off.length;
       const needsFooter = !this.machineList || none || this.machineError || this.machineNotice;
       const plainFooter = v_flex().w_full().min_h(52).px(16).py(12).gap(8).justify_center()
         .when(this.machineList === null && !this.machineError, (el) => el.child(h_flex().gap(8).items_center().child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size("small").text_color(t.muted).child("Reading machines…"))))
@@ -564,19 +597,19 @@ export const herdPage = {
         .child(h_flex().gap(6).items_center().flex_wrap().text_size("small").text_color(t.muted)
           .when(Boolean(activeWsl), el => el.child("WSL (" + activeWsl + ") ·"))
           .when(connected || !hasWsl, el => el.child("Connected ·"))
-          .child(div().child(version ? "hc " + version : "hc version unknown"))
+          .child(div().child(version ? "apc " + version : "apc version unknown"))
           .when(pendingRestart, el => el.child("· Restart to switch to " + (selectedWsl ?? "Windows")))))
       .child(div().flex_none().child(localControl));
     const rows = [
       localRow,
       ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
       ...remote.filter(m => m.network && !members.some(member => member.key === m.key)).map(m => this.row(t, m.name, "Your herd", div())),
-      ...members.filter(m => !m.is_self && m.inbound !== "nobody" && !m.blocked && !hidden.has(m.key)
+      ...members.filter(m => !m.is_self && m.inbound !== "nobody" && !m.blocked && !hidden.has(m.key) && !isOff(m)
         && !ssh.some(s => s.shadows_network === m.name)).map(m => this.memberRow(t, m, remote)),
       ...ssh.map(m => this.machineRow(t, m, version)),
-      ...machines().filter(m => m.off).map(m => this.offRow(t, m)),
+      ...off.map(m => this.offRow(t, m)),
     ];
-    const none = this.machineList && remote.length === 0 && !machines().some(m => m.off);
+    const none = this.machineList && remote.length === 0 && !off.length;
     const showFooter = (this.machineList === null && !this.machineError)
       || none
       || Boolean(this.machineError)

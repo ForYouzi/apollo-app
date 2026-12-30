@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { theme, settings, updates, props, closeOverlay, nextCommand, window } from "herdr";
+import { theme, settings, updates, props, closeOverlay, nextCommand, window } from "apollo";
 import { palette, ui } from "./ui.js";
 import { store } from "./store.js";
 import { lookPage } from "./pages/look.js";
@@ -9,7 +9,6 @@ import { herdEnabled, herdPage } from "./pages/herd.js";
 import { agentsPage } from "./pages/agents.js";
 import { alertsPage } from "./pages/alerts.js";
 import { updatesPage } from "./pages/updates.js";
-import { privacyPage } from "./pages/privacy.js";
 
 const sections = () => [
   { id: "look", title: "Look", icon: "palette" },
@@ -18,7 +17,6 @@ const sections = () => [
   { id: "agents", title: "Agents", icon: "bot" },
   { id: "alerts", title: "Alerts", icon: "bell" },
   { id: "updates", title: "Updates", icon: "refresh" },
-  { id: "privacy", title: "Privacy", icon: "shield" },
 ];
 
 export default class Settings extends View {
@@ -134,7 +132,7 @@ export default class Settings extends View {
       .child(h_flex().id("st-brand").h(48).flex_none().px(compact ? 12 : 14).items_center().justify_between().gap(8)
         .on_mouse_down("left", (_e, cx) => this.focus(cx))
         .child(h_flex().gap(7).items_center()
-          .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
+          .child(image("frame/welcome/apollo.png").size(16).rounded(4).flex_none())
           .child(div().text_size("normal").font_semibold().text_color(t.foreground).child("Settings")))
         .when(Boolean(u.app.version), el => el.child(div().text_size("small").text_color(t.dim).child(u.app.version))))
       .child(div().id("st-nav-scroll").flex_1().min_h(0).overflow_y_scrollbar()
@@ -197,4 +195,4 @@ export default class Settings extends View {
   }
 }
 
-Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, agentsPage, alertsPage, updatesPage, privacyPage);
+Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, agentsPage, alertsPage, updatesPage);

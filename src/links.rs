@@ -19,11 +19,8 @@ mod url_open;
 pub(crate) mod url_scan;
 
 pub use activation::{Opener, activate, safe_folder};
-/// What a click on a link means, without carrying it out.
-#[allow(unused_imports)]
-pub use activation::{Activation, activation};
 #[cfg(test)]
-pub(crate) use activation::{Call, Recorder};
+pub(crate) use activation::{Activation, Call, Recorder, activation};
 pub use system::SystemOpener;
 pub use url_scan::PathStyle;
 use url_scan::DetectedTarget;
@@ -912,7 +909,7 @@ where
 /// filesystem, which must never stall the UI.
 pub fn open(target: Target, opener: std::sync::Arc<dyn Opener + Send + Sync>) {
     if let Err(e) = std::thread::Builder::new().name("apollo-link".into()).spawn(move || activate(&target, &*opener)) {
-        tracing::warn!("cannot start a thread to follow a link: {e}");
+        crate::logs::error!("cannot follow a link: {}", crate::logs::why(&e));
     }
 }
 
@@ -950,7 +947,7 @@ mod tests {
 
     #[test]
     fn guest_file_urls_convert_decoded_paths_before_opening() {
-        let file = std::env::temp_dir().join(format!("herdr-guest-url-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("apollo-guest-url-{}", std::process::id()));
         std::fs::write(&file, "").unwrap();
         let active = vec![("viewer".into(), rules(json!([{"kind":"file", "pattern":r"\.txt$"}])))];
         let raw = "FiLe://LOCALHOST/home/test/sub/../a%20b%23.txt";
@@ -1055,7 +1052,7 @@ mod tests {
         use Kind::{File, Url};
 
         let tmp = if cfg!(windows) { std::env::temp_dir() } else { crate::test_tmp() };
-        let cwd = tmp.join(format!("herdr-link-targets-{}", std::process::id()));
+        let cwd = tmp.join(format!("apollo-link-targets-{}", std::process::id()));
         for name in ["src/main.rs", "plot.png", "test folder/file.txt", "folder/file.txt", "peer/t7"] {
             let path = cwd.join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1321,7 +1318,7 @@ mod tests {
 
     #[test]
     fn file_uris_offer_both_views_and_keep_the_local_opener() {
-        let dir = std::env::temp_dir().join(format!("herdr-file-uri-handlers-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("apollo-file-uri-handlers-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("plot.png"), "").unwrap();
         let slashed = dir.to_string_lossy().replace('\\', "/");
@@ -1392,7 +1389,7 @@ mod tests {
     fn a_non_utf8_path_is_null_in_the_payload_and_exact_for_a_pass() {
         use std::os::unix::ffi::OsStringExt;
 
-        let dir = crate::test_tmp().join(format!("herdr-link-non-utf8-{}", std::process::id()));
+        let dir = crate::test_tmp().join(format!("apollo-link-non-utf8-{}", std::process::id()));
         let cwd = dir.join(std::ffi::OsString::from_vec(b"assets-\xff".to_vec()));
         std::fs::create_dir_all(&cwd).unwrap();
         std::fs::write(cwd.join("plot.png"), "").unwrap();
@@ -2025,7 +2022,7 @@ mod tests {
 
     #[test]
     fn files_resolve_only_when_they_exist() {
-        let dir = std::env::temp_dir().join(format!("herdr-links-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("apollo-links-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/main.rs"), "").unwrap();
         let file = Target::File(dir.join("src/main.rs"));

@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "apollo";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -25,19 +25,20 @@ function findPage(node) {
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 
-// A tab Herdr named (unnamed, or after its program) follows its agent's live
+// A tab Apollo named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
 function label(tab, lead) {
   const prog = lead?.program?.name;
+  if (tab.agent_name) return tab.agent_name; // The agent in its focused pane; null when the person named the tab.
   const base = tab.named ? tab.name : prog ?? "Terminal";
   // A pane's name (pane.rename) stands for it until the person names the tab.
-  if (lead?.name && (tab.name === prog || !tab.named)) return lead.name;
+  if (lead?.name && (!tab.named || (tab.automatic && tab.name === prog))) return lead.name;
   if (!lead?.program?.agent) return base;
   const live = clean(lead.title);
   // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (tab.name === prog || !tab.named) && telling ? live : base;
+  return (!tab.named || (tab.automatic && tab.name === prog)) && telling ? live : base;
 }
 
 export default class Tabs extends View {

@@ -2,7 +2,7 @@
 // its header, one question or one choice at a time below.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, Button, Input, InputState, Scrollbar, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, machineLabel, openOverlay, run } from "herdr";
+import { closeOverlay, exec, machineLabel, openOverlay, run } from "apollo";
 import { hostOf, shortened } from "./questions.js";
 
 const I = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -28,14 +28,14 @@ export function iconButton(t, id, icon, label, action) {
 }
 
 // What each step says and offers. `focus`: where the keyboard starts; `to`: what a button does.
-export function words(step, x, version, name = x) {
+function words(step, x, version, name = x) {
   const puts = `This puts ${version ? `version ${version}` : "this computer's version"} in your home folder on ${x}. No administrator rights needed.`;
   const button = (label, to, primary = false) => ({ label, to, primary });
   switch (step.at) {
-    case "missing": return { done: "Connected", title: step.outdated ? `herdr-core on ${x} is too old` : `herdr-core isn't on ${x} yet`,
+    case "missing": return { done: "Connected", title: step.outdated ? `apollo-core on ${x} is too old` : `apollo-core isn't on ${x} yet`,
       body: (step.outdated ? "Apollo can't talk to that version. " : "Apollo needs it there to run your terminals and agents. ") + puts,
       buttons: [button("Not now", "back"), button(step.outdated ? "Update and add" : "Install and add", "install", true)], focus: "install" };
-    case "installing": return { done: "Connected", busy: true, title: `Installing herdr-core on ${x}…`, clock: true, terminal: step.slow,
+    case "installing": return { done: "Connected", busy: true, title: `Installing apollo-core on ${x}…`, clock: true, terminal: step.slow,
       body: `This can take a few minutes. You can close this window: ${x} shows up in the sidebar when it is done.`, buttons: [button("Close", "close")] };
     case "asking": {
       const { kind, text, algorithm, fingerprint } = step.question;
@@ -67,7 +67,7 @@ export class SetupBox {
     this.scroll = ScrollHandle.new();
     for (const to of ["back", "answer", "install", "again", "space", "close", "terminal", "whole"]) this.handles[to] = cx.focus_handle();
     cx.spawn(async (cx) => {
-      const r = await exec("hc", ["--version"]).catch(() => null);
+      const r = await exec("apc", ["--version"]).catch(() => null);
       this.version = r?.stdout.match(/\d+\.\d+\.\d+\S*/)?.[0];
       cx.notify();
     });

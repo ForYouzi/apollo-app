@@ -1,14 +1,30 @@
-import { div, PathBuilder, svg } from "gpui-kit";
+import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { exec, run, setShared, window } from "herdr";
+import { exec, setShared, window } from "apollo";
+import { FIND_CORE } from "./questions.js";
 
 async function core(args, timeout = 15000) {
-  const result = await exec("hc", ["--json", ...args], { timeout });
+  const result = await exec("apc", ["--json", ...args], { timeout });
   let value;
   try { value = JSON.parse(result.stdout || result.stderr); } catch {}
   if (result.code === 0 && value) return value;
-  throw Object.assign(new Error(value?.error?.message ?? (result.stderr || result.stdout || "herdr-core didn't answer.").trim()),
+  throw Object.assign(new Error(value?.error?.message ?? (result.stderr || result.stdout || "apollo-core didn't answer.").trim()),
     { kind: value?.error?.kind });
+}
+
+// The path of the apollo-core on another machine, or null. Whatever else it answers is no path.
+async function coreOn(machine) {
+  const ask = (command, args) => exec(command, args, { on: machine, timeout: 30000 });
+  const line = (r, shape) => r?.code === 0 ? shape.exec(r.stdout)?.[1] ?? null : null;
+  const found = await ask("sh", ["-c", `[ "\${OS-}" = Windows_NT ] && exit 127\n${FIND_CORE}\necho "$p"`]).catch(() => null);
+  if (found && found.code !== 127) return line(found, /^(\/[^\r\n]+)\n$/);
+  // Windows: where its installer puts it.
+  const folder = line(await ask("cmd", ["/d", "/c", "echo %LOCALAPPDATA%"]), /^([a-z]:\\[^\r\n]+?) *\r?\n$/i);
+  for (const name of folder ? ["apollo-core.exe", "apc.exe"] : []) {
+    const program = `${folder}\\Programs\\apollo-core\\${name}`;
+    if (line(await ask(program, ["--version"]).catch(() => null), /^(apollo-core \d+\.\d+\.\d+(?:-[\w.-]+)?)\r?\n$/)) return program;
+  }
+  return null;
 }
 
 function text(t, content) {
@@ -67,7 +83,7 @@ export class HerdAdd {
     this.ssh = options?.herdSsh;
     this.startName = InputState.new();
     this.joinName = InputState.new();
-    this.code = InputState.new({ placeholder: "herdr-invite/2:…" });
+    this.code = InputState.new({ placeholder: "apollo-invite/1:…" });
     this.code.on("submit", (_e, cx) => this.join(cx));
     this.code.on("change", (_e, cx) => cx.notify());
     this.scope = new Set();
@@ -126,20 +142,37 @@ export class HerdAdd {
     return this.status?.joined === false ? "Set up your herd" : "Add a machine";
   }
 
+  // Whether nothing is left behind. False: the invite is still there, and `error` says so.
   close() {
     if (this.closing) return this.closing;
     this.closed = true;
-    const calls = [];
+    this.inviting = null; // What was going on with it does not go on, also when it can't be cancelled.
+    const calls = [this.dropInvite()];
     if (this.loginPending) calls.push(cancelLogin());
-    if (this.ticket) calls.push(cancelInvite(this.ticket.id));
-    else if (this.creating) calls.push(this.creating.then(ticket => cancelInvite(ticket.id)));
     if (this.tempSsh) calls.push(this.removeTempSsh());
-    this.closing = Promise.allSettled(calls);
+    this.closing = Promise.allSettled(calls).then(([{ reason }]) => {
+      if (!reason) return true;
+      this.error = "The invite was not cancelled and still works: " + reason.message;
+      this.closed = false;
+      this.closing = null;
+      return false;
+    });
     return this.closing;
+  }
+
+  async dropInvite() {
+    const ticket = this.ticket ?? await this.creating?.catch(() => null);
+    if (ticket) await cancelInvite(ticket.id);
   }
 
   login(cx) {
     if (this.closed || this.busy || this.loginPending) return;
+    // No cloud is built in: apollo-core says whether it was given one.
+    if (!this.status?.login_configured) {
+      this.error = "Signing in needs an address. Set cloud_url in apollo-core's config, then open this again.";
+      cx.notify();
+      return;
+    }
     this.loginPending = true;
     const attempt = {};
     this.loginAttempt = attempt;
@@ -191,9 +224,9 @@ export class HerdAdd {
   }
 
   join(cx) {
-    const token = this.code.value().trim().match(/^(?:hc join\s+)?(herdr-invite\/2:[^\s]+)(?:\s+--name\s+.+)?$/)?.[1];
+    const token = this.code.value().trim().match(/^(?:apc join\s+)?(apollo-invite\/\d+:[^\s]+)(?:\s+--name\s+.+)?$/)?.[1];
     if (!token && this.code.value().trim()) {
-      this.error = "Paste the invite code or hc join command from another device.";
+      this.error = "This is not an invite of Apollo. Paste the invite code or apc join command from another device.";
       cx.notify();
     }
     if (!token || this.closed || this.busy || this.loginPending) return;
@@ -213,6 +246,7 @@ export class HerdAdd {
 
   invite(cx, limited = false, ssh = null) {
     if (this.closed || this.busy || !this.status?.admin) return;
+    const inviting = this.inviting = {}, current = () => this.inviting === inviting;
     this.inSheet = true;
     this.busy = true;
     this.joined = null;
@@ -224,7 +258,7 @@ export class HerdAdd {
       try {
         if (this.ticket) {
           await cancelInvite(this.ticket.id);
-          this.ticket = null;
+          this.ticket = this.error = null;
         }
         let args = ["invite"];
         if (limited) {
@@ -233,14 +267,14 @@ export class HerdAdd {
             : "off");
           if (this.expiry !== "No end") args.push("--ttl", this.expiry);
         }
-        if (this.closed) return;
+        if (!current()) return;
         this.creating = core(args);
         this.ticket = await this.creating;
-        if (this.closed) return;
         this.ticket.qr = qrGeometry(this.ticket.qr_svg);
+        if (!current()) return;
         if (ssh) {
           cx.notify();
-          await this.inviteOverSsh(ssh);
+          await this.inviteOverSsh(ssh, current);
         }
       } catch (error) { this.error = error.message; }
       finally { this.creating = null; this.busy = false; cx.notify(); }
@@ -264,17 +298,19 @@ export class HerdAdd {
     return temp.cleanup;
   }
 
-  async inviteOverSsh(ssh) {
+  async inviteOverSsh(ssh, current) {
     this.sshRunning = true;
     try {
       const machine = ssh.existing ? ssh.name : "herd-setup-" + this.ticket.id.slice(0, 10);
       if (!ssh.existing) {
-        const added = core(["machine", "add", "--temp", "--name", machine, "--", ssh.target], 35000);
+        const added = core(["machine", "add", "--hidden", "--name", machine, "--", ssh.target], 35000);
         this.tempSsh = { name: machine, added };
         await added;
       }
-      if (this.closed) return;
-      const result = await exec("hc", ["--json", "join", this.ticket.token, "--name", ssh.name], { on: machine, timeout: 30000 });
+      const program = current() ? await coreOn(machine) : null;
+      if (!current()) return;
+      if (!program) throw new Error(); // Below: to be run by hand.
+      const result = await exec(program, ["--json", "join", this.ticket.token, "--name", ssh.name], { on: machine, timeout: 30000 });
       if (result.code !== 0) {
         let parsed;
         try { parsed = JSON.parse(result.stdout || result.stderr); } catch {}
@@ -282,6 +318,7 @@ export class HerdAdd {
         this.sshFallback = ssh.name;
       }
     } catch (error) {
+      if (!current()) return;
       this.sshError = error?.message || null;
       this.sshFallback = ssh.name;
     } finally {
@@ -296,10 +333,10 @@ export class HerdAdd {
       .child(div().font_semibold().child("Start a new herd"))
       .child(text(t, "Sign in with GitHub or Google in your browser. Free hosted relays included."))
       .child(h_flex().gap(8).items_end().child(field(t, "Device name", this.startName))
-        .child(button(t, "herd-login", "Sign in with Herdr Cloud ↗", (_e, cx) => this.login(cx),
+        .child(button(t, "herd-login", "Sign in with Apollo Cloud ↗", (_e, cx) => this.login(cx),
           { primary: true, disabled: this.loginPending || this.busy })))
       .when(this.loginPending, el => el.child(h_flex().gap(8).items_center().p(8).rounded(6).bg(t.blocked + "14")
-        .child(text(t, this.approval ? "Waiting for browser approval…" : "Opening Herdr Cloud…").flex_1())
+        .child(text(t, this.approval ? "Waiting for browser approval…" : "Opening Apollo Cloud…").flex_1())
         .when(Boolean(this.approval), row => row.child(div().font_semibold().child(this.approval.user_code)))
         .child(button(t, "herd-login-cancel", "Cancel", (_e, cx) => this.cancelApproval(cx), { disabled: this.cancellingLogin }))));
     return v_flex().gap(10)
@@ -307,18 +344,18 @@ export class HerdAdd {
         .p(9).rounded(7).border_1().border_color(t.border))
       .child(start)
       .child(card(t).child(text(t, "Second computer")).child(div().font_semibold().child("Join an existing herd"))
-        .child(text(t, "Open Apollo on a computer already in your herd (click Invite a device) or run hc invite there, and paste the code here."))
+        .child(text(t, "Open Apollo on a computer already in your herd (click Invite a device) or run apc invite there, and paste the code here."))
         .child(h_flex().gap(8).items_end().child(field(t, "Device name", this.joinName))
           .child(field(t, "Invite code", this.code))
           .child(button(t, "herd-join", this.busy ? "Joining…" : "Join herd", (_e, cx) => this.join(cx),
             { disabled: this.busy || this.loginPending || !this.code.value().trim() }))))
-      .child(text(t, "Running your own relay? Set it up with hc network new.").text_center());
+      .child(text(t, "Running your own relay? Set it up with apc network new.").text_center());
   }
 
   overview(t) {
     if (this.status?.error) {
       const unsupported = ["usage", "unknown_method", "method_not_found"].includes(this.status.error.kind);
-      return text(t, unsupported ? "Update herdr-core to set up your herd." : this.status.error.message);
+      return text(t, unsupported ? "Update apollo-core to set up your herd." : this.status.error.message);
     }
     if (!this.status) return text(t, "Reading herd status…");
     if (!this.status.joined) return this.setup(t);
@@ -345,7 +382,7 @@ export class HerdAdd {
     const ticket = this.ticket;
     if (!ticket) return this.busy ? text(t, "Creating an invite…")
       : button(t, "herd-retry", "Create invite", (_e, cx) => this.invite(cx), { primary: true });
-    const command = "hc join " + ticket.token + (this.sshFallback ? " --name " + quote(this.sshFallback) : "");
+    const command = "apc join " + ticket.token + (this.sshFallback ? " --name " + quote(this.sshFallback) : "");
     return v_flex().gap(12)
       .when(this.sshFallback, el => el.child(text(t, this.sshError ? this.sshError + " — run this command on that machine instead." : fallbackMessage)))
       .child(card(t).child(h_flex().gap(14).items_center().flex_wrap()

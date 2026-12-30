@@ -695,7 +695,7 @@ impl Style {
         self.paint_with_fade(bounds, window, cx, None, continuation);
     }
 
-    // HERDR: keep the usual radii, snapping and clipping for timed fills.
+    // APOLLO: keep the usual radii, snapping and clipping for timed fills.
     pub(crate) fn paint_with_fade(
         &self,
         bounds: Bounds<Pixels>,

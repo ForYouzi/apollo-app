@@ -1,4 +1,4 @@
-import { test, expect, mock } from "bun:test";
+import { test, expect, mock, setSystemTime } from "bun:test";
 
 // What a click in the Settings window writes to settings.json, without a window or a core.
 // settings.json as the mod sees it through readTextFile / writeTextFile.
@@ -87,6 +87,7 @@ let shownThemes: { name: string; light: boolean; colors: Record<string, string> 
 let platform = "linux";
 let herdEnabled = true;
 const overlayChanges: unknown[][] = [];
+let slowUpdate: (() => void) | undefined;
 let wslList: { code: number; stdout: string; stderr: string } | Error;
 const commands: string[] = [];
 const ran: [string, any][] = [];
@@ -102,25 +103,27 @@ let otherLayouts: Record<string, { title?: string }> = {};
 const makeElement = () => record ? recordElement() : element;
 let activeOptions: Record<string, string> = {};
 let unavailable: Record<string, unknown> = {};
+let records: any[] | null = null;
 let offMachines: { name: string; off: boolean }[] = [];
-let herdHc: ((args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) | undefined;
+let herdApc: ((args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) | undefined;
 mock.module("gpui-kit", () => ({ View: class {}, div: makeElement, svg: makeElement, image: makeElement, PathBuilder: {} }));
 mock.module("gpui-base", () => ({
   h_flex: makeElement, v_flex: makeElement, TextView: {}, Popup: { new: (id: string, trigger: Rendered) => makeElement().id(id).child(trigger) },
   Scrollbar: { new: makeElement, vertical: makeElement },
   ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement }, Button: { new: makeElement },
 }));
-mock.module("herdr", () => ({
-  terminals: () => [], sendText: async () => null, machineLabel: (name: string) => name, machines: () => offMachines, agents: () => [],
+mock.module("apollo", () => ({
+  terminals: () => [], sendText: async () => null, machineLabel: (name: string) => name, machines: () => offMachines, machineRecords: () => records, agents: () => [],
   theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
-  telemetry: () => ({}), playSound: () => {}, props: () => ({ overlay: "settings" }),
+  playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
   nextCommand: () => new Promise(() => {}),
-  window: () => ({ platform }),
+  window: () => ({ platform, visible: true }),
   updates: () => status,
-  hc: async (args: string[]) => herdHc ? herdHc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
-  exec: async () => {
+  apc: async (args: string[]) => herdApc ? herdApc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
+  exec: async (command: string) => {
+    if (command === "apc") slowUpdate?.();
     if (wslList instanceof Error) throw wslList;
     return wslList;
   },
@@ -213,7 +216,7 @@ test("Apollo offers a Releases link separately from core updates, even with chec
     control(tree, "st-app-update")!.click!(null, {});
     control(tree, "st-core-update")!.click!(null, {});
     expect(commands).toEqual(["app.update", "app.update_core"]);
-    status.off_because = "HERDR_APP_NO_UPDATE";
+    status.off_because = "APOLLO_APP_NO_UPDATE";
     const disabled = view.updates({});
     expect(control(disabled, "st-core-update")).toBeUndefined();
     expect(control(disabled, "st-check-updates")).toBeUndefined();
@@ -273,6 +276,19 @@ test("Alerts saves System, sends a test and restores the in-app default", async 
   } finally {
     record = false;
   }
+});
+
+test("Alerts leaves what only settings.json can say as it is", async () => {
+  resetDisk('{"notifications":"off","start_folder":"~/code","history_mb":50,"sounds":{"off_for":["codex"]}}');
+  const view = new Settings();
+  await view.load();
+  record = true;
+  try {
+    await settled(cx => control(view.alerts({}), "st-sounds")!.click!(null, cx));
+  } finally {
+    record = false;
+  }
+  expect(JSON.parse(disk.raw!)).toEqual({ notifications: "off", start_folder: "~/code", history_mb: 50, sounds: { off_for: ["codex"], enabled: false } });
 });
 
 const codex = { key: "codex", name: "Codex", icon: "icons/codex.svg", run: ["codex"], installed: false, install: { command: "curl codex | sh", argv: ["/bin/sh", "-c", "curl codex | sh"] } };
@@ -363,12 +379,12 @@ test("a theme with the name of a layout can be picked", () => {
   }
 });
 
-test("Apollo Settings neither enables usage reporting nor offers to send feedback", () => {
+test("Settings has no page about usage data and offers no feedback", () => {
   record = true;
   try {
     const view = new Settings();
-    expect(control(view.navigation({}, false), "st-feedback")).toBeUndefined();
-    expect(control(view.privacy({}), "st-telemetry")?.click).toBeUndefined();
+    expect(control(view.navigation({}, false), "st-s-updates")).toBeDefined();
+    for (const gone of ["st-feedback", "st-s-privacy"]) expect(control(view.navigation({}, false), gone)).toBeUndefined();
     expect(view.layoutTitle("main")).toBe("Apollo");
     expect(view.layoutTitle("terminals")).toBe("Terminals");
   } finally {
@@ -443,7 +459,7 @@ function layoutChoice(view: InstanceType<typeof Settings>) {
 
 test("the shipped layout shows its defaults and keeps saved choices", async () => {
   const main = await Bun.file(new URL("../defaults/layouts/main.json", import.meta.url)).json();
-  const saved = { pane_gaps: "8", sidebar_button: "hide", space_marks: "letter", helpers: "folded" };
+  const saved = { pane_gaps: "8", sidebar_button: "hide", space_marks: "letter" };
   resetDisk(JSON.stringify({ layouts: { main: saved } }));
   shown.name = "main";
   otherLayouts = { main };
@@ -455,7 +471,7 @@ test("the shipped layout shows its defaults and keeps saved choices", async () =
       return element;
     };
     view.layoutOptionRows({});
-    expect(selected).toMatchObject({ pane_gaps: "off", sidebar_button: "rail", space_marks: "color", helpers: "show" });
+    expect(selected).toMatchObject({ pane_gaps: "off", sidebar_button: "rail", space_marks: "color" });
     await view.load();
     activeOptions = view.person.layouts.main;
     view.layoutOptionRows({});
@@ -647,12 +663,12 @@ test("Settings WSL Restart runs app.restart without requesting an update", () =>
 });
 
 test("Settings saves the chosen distro at once and keeps what else settings.json holds", async () => {
-  resetDisk('{"font":"Geist","core":"/home/Name With Space/hc"}');
+  resetDisk('{"font":"Geist","core":"/home/Name With Space/apc"}');
   const view = new Settings();
   view.handle = { focus() {} };
   await view.load();
   await settled((cx) => view.selectWsl("Ubuntu", cx));
-  const expected = { font: "Geist", core: "/home/Name With Space/hc", wsl: "Ubuntu" };
+  const expected = { font: "Geist", core: "/home/Name With Space/apc", wsl: "Ubuntu" };
   expect(view.person).toEqual(expected);
   expect(JSON.parse(disk.raw!)).toEqual(expected);
 });
@@ -667,7 +683,7 @@ test("Settings saves Windows as no distro", async () => {
   expect(JSON.parse(disk.raw!)).toEqual({ font: "Geist" });
 });
 
-test("Your herd keeps the paused cloud link and gates setup and invites by core state", () => {
+test("Your herd says when relay access is paused, and gates setup and invites by core state", () => {
   const view = new Settings();
   const t = { dim: "#aaa", working: "#aa0", border: "#333", background: "#111" };
   record = true;
@@ -675,7 +691,6 @@ test("Your herd keeps the paused cloud link and gates setup and invites by core 
     view.herd = { joined: true, admin: true, relay_state: "cut", sync_state: "connected" };
     let tree = view.herdStatus(t);
     expect(Array.from(renderedItems(tree))).toContain("Relay access paused");
-    expect(control(tree, "st-herd-cloud")?.click).toBeDefined();
     expect(control(view.machineHeaderAction(t), "st-herd-invite")?.click).toBeDefined();
 
     view.herd = { joined: true, admin: false, mode: "hosted", sync_state: "connected" };
@@ -766,7 +781,153 @@ test("a disconnected machine can be connected, renamed and removed in Settings",
     const tree = view.machines(t);
     for (const button of ["on", "rename", "rm"]) control(tree, `st-m-${button}-lab`)!.click!(null, {});
     expect(commands).toEqual(["machine.connect", "machine.rename", "machine.remove"]);
+    // apollo-core keeps it, so its list has it too: one row, and none of the buttons of a connected one.
+    view.machineList = [{ name: "lab", target: "sam@lab", state: "disconnected" }, { name: "sandbox", target: "x", state: "disconnected", temporary: true }];
+    view.machineBusy = {};
+    view.machineResults = {};
+    view.herd = { joined: true, members: [{ name: "lab", key: "k", inbound: "everyone" }] };
+    for (const known of [[{ name: "lab", off: true }], []]) {
+      offMachines = known;
+      const rows = view.machines(t);
+      for (const id of ["st-m-off-lab", "st-device-k", "st-m-on-sandbox"]) expect(control(rows, id)).toBeUndefined();
+      expect(Array.from(renderedItems(rows)).filter(text => text === "lab")).toHaveLength(1);
+      expect(control(rows, "st-m-on-lab")?.click).toBeDefined();
+    }
   } finally { record = false; offMachines = []; }
+});
+
+test("a member of the network that was disconnected keeps its name, and only an admin removes it", () => {
+  const view = new Settings(), t = { muted: "#ccc", foreground: "#fff", accent: "#abc", blocked: "#f00", border: "#333", background: "#111" };
+  view.person = {};
+  record = true;
+  records = [{ name: "peer", state: "disconnected", network: true, key: "k" }];
+  try {
+    for (const [admin, removes] of [[true, true], [false, false], [undefined, false]]) {
+      view.herd = admin === undefined ? null : { joined: true, admin, members: [{ name: "peer", key: "k", inbound: "everyone" }] };
+      const rows = view.machines(t);
+      expect(["on", "rename", "rm"].map(button => Boolean(control(rows, `st-m-${button}-peer`)))).toEqual([true, false, removes]);
+    }
+    // With Your herd off it has the row it had before: this page tells no member from another machine then.
+    herdEnabled = false;
+    offMachines = [{ name: "peer", off: true }];
+    const rows = view.machines(t);
+    expect(["on", "rename", "rm"].map(button => Boolean(control(rows, `st-m-${button}-peer`)))).toEqual([true, true, true]);
+  } finally { record = false; records = null; herdEnabled = true; offMachines = []; }
+});
+
+test("Settings asks for the machines once and follows what apollo-core tells of them", async () => {
+  const view = new Settings(), t = { muted: "#ccc", foreground: "#fff", accent: "#abc", border: "#333", background: "#111" };
+  const asked: string[][] = [], every: ((cx: any) => void)[] = [], tasks: Promise<void>[] = [];
+  const cx: any = { notify() {}, spawn: (run: any) => { tasks.push(run(cx)); }, timer: { every: (_ms: number, run: any) => { every.push(run); return { cancel() {} }; } } };
+  const settle = async () => { while (tasks.length) await Promise.all(tasks.splice(0)); };
+  Object.assign(view, { person: {}, section: "machines", machineBusy: {}, machineResults: {}, wslDistros: [] });
+  herdApc = async (args) => { asked.push(args); return { code: 0, stdout: '{"machines":[{"name":"lab","state":"connecting"}]}', stderr: "" }; };
+  record = true;
+  try {
+    for (const [herd, more] of [[false, []], [true, [["--json", "network", "status"]]]] as const) {
+      [herdEnabled, asked.length, every.length] = [herd, 0, 0];
+      view.enterHerd(cx);
+      await settle();
+      expect(asked).toContainEqual(["machine", "ls", "--json"]);
+      asked.length = 0;
+      for (const tick of every) tick(cx);
+      await settle();
+      expect(asked).toEqual(more as any);
+    }
+    view.machineError = "gone";
+    records = [{ name: "lab", state: "connected", target: "sam@lab" }];
+    const rows = [...renderedItems(view.machines(t))];
+    expect(rows).toContain("sam@lab · connected · apc version unknown");
+    expect(rows).not.toContain("gone");
+    view.machineList = []; // What was asked for later counts until apollo-core tells more.
+    view.machines(t);
+    expect(view.machineList).toEqual([]);
+  } finally { [record, herdEnabled, herdApc, records] = [false, true, undefined, null]; }
+});
+
+test("an update that takes longer than a command may is followed to its end", async () => {
+  for (const [version, message, ok] of [["0.1.22", "Updated lab to apc 0.1.22; its terminals kept running.", true], ["0.0.1", "Error: It didn't work.", false]] as const) {
+    const view = new Settings(), steps = ["copying", "restarting", null];
+    Object.assign(view, { machineBusy: {}, machineResults: {}, handle: { focus() {} }, loadMachines: async () => {} });
+    wslList = new Error("apc took longer than 600 s and was stopped");
+    records = [{ id: "a", name: "lab", state: "connected", version: "0.0.1" }];
+    slowUpdate = () => { records = [{ id: "a", name: "lab", state: "connected", version: "0.0.1", updating: "copying" }]; };
+    const cx: any = { notify() {}, async sleep() {
+      const updating = steps.shift();
+      records = [{ id: "a", name: "lab", state: "connected", version: updating ? "0.0.1" : version, updating }];
+      expect(view.machineResults).toEqual({});
+    } };
+    try {
+      await new Promise<void>(done => view.machineAction("lab", "update", { ...cx, spawn: (run: any) => { run(cx).then(done); } }));
+      expect(view.machineResults).toEqual({ lab: { message, ok } });
+      slowUpdate = undefined;
+      records = null; // It never started: what `exec` says counts.
+      await new Promise<void>(done => view.machineAction("lab", "update", { ...cx, spawn: (run: any) => { run(cx).then(done); } }));
+      expect(view.machineResults.lab.message).toContain("took longer than 600 s");
+    } finally { records = null; slowUpdate = undefined; }
+  }
+});
+
+test("an update is followed under another name, and ends when apollo-core is gone or its hour is over", async () => {
+  const update = async (sleep: (n: number) => void) => {
+    const view = new Settings();
+    let n = 0;
+    Object.assign(view, { machineBusy: {}, machineResults: {}, handle: { focus() {} }, loadMachines: async () => {} });
+    wslList = new Error("apc took longer than 600 s and was stopped");
+    records = [{ id: "a", name: "lab", state: "connected", version: "0.0.1", updating: "copying" }];
+    const cx: any = { notify() {}, async sleep() { if (n > 9) throw new Error("for ever"); sleep(n++); } };
+    await new Promise<void>(done => view.machineAction("lab", "update", { ...cx, spawn: (run: any) => { run(cx).then(done); } }));
+    return [view.machineResults, view.machineBusy];
+  };
+  const failed = { message: "Error: It didn't work.", ok: false };
+  try {
+    expect(await update(n => { records = [{ id: "b", name: "lab", state: "connected", version: "0.0.1" }, { id: "a", name: "den", state: "connected", version: n ? "0.1.22" : "0.0.1", updating: n ? null : "restarting" }]; }))
+      .toEqual([{ den: { message: "Updated den to apc 0.1.22; its terminals kept running.", ok: true } }, {}]);
+    expect(await update(() => { records = null; })).toEqual([{ lab: failed }, {}]);
+    expect(await update(() => setSystemTime(new Date(Date.now() + 3600001)))).toEqual([{ lab: failed }, {}]);
+  } finally { records = null; setSystemTime(); }
+});
+
+test("what is asked for before an event does not hide it, and no update goes on without apollo-core", async () => {
+  const view = new Settings(), t = { muted: "#ccc", foreground: "#fff", accent: "#abc", border: "#333", background: "#111" };
+  Object.assign(view, { person: {}, machineBusy: {}, machineResults: {}, wslDistros: [] });
+  const old = [{ name: "lab", state: "connecting" }];
+  let answer!: (r: any) => void;
+  herdApc = () => new Promise(done => { answer = done; });
+  herdEnabled = false;
+  record = true;
+  try {
+    records = old;
+    const load = view.loadMachines();
+    records = [{ name: "lab", state: "connected", target: "sam@lab", updating: "copying" }];
+    view.machines(t);
+    answer({ code: 0, stdout: JSON.stringify({ machines: old }), stderr: "" });
+    await load;
+    expect([...renderedItems(view.machines(t))]).toContain("Updating…");
+    records = null;
+    const rows = [...renderedItems(view.machines(t))];
+    expect(rows).not.toContain("Updating…");
+    expect(rows).toContain("sam@lab · connected · apc version unknown");
+  } finally { [record, herdEnabled, herdApc, records] = [false, true, undefined, null]; }
+});
+
+test("an update shows while apollo-core is at it, whoever started it, and says the version it brought", async () => {
+  const view = new Settings();
+  const t = { muted: "#ccc", accent: "#abc", border: "#333", background: "#111" };
+  Object.assign(view, { machineBusy: {}, machineResults: {}, handle: { focus() {} }, loadMachines: async () => {} });
+  const machine = { name: "lab", target: "sam@lab", state: "connected", version: "0.0.1" };
+  const texts = (m: object) => Array.from(renderedItems(view.machineRow(t, m)));
+  record = true;
+  wslList = { code: 0, stdout: '{"machine":"lab","version":"apollo-core 0.1.0"}', stderr: "" } as any;
+  try {
+    expect(texts(machine)).not.toContain("Updating…");
+    for (const updating of ["checking", "copying", "restarting"]) expect(texts({ ...machine, updating, percent: 42 })).toContain("Updating…");
+    let task: Promise<void> | undefined;
+    view.machineAction("lab", "update", { notify() {}, spawn(run: (cx: any) => Promise<void>) { task = run({ notify() {} }); } });
+    expect(texts(machine)).toContain("Copying this computer's apollo-core. Its terminals keep running.");
+    await task;
+    expect(texts(machine)).toContain("Updated lab to apc 0.1.0; its terminals kept running.");
+  } finally { record = false; }
 });
 
 test("legacy SSH remove stays compatible and switching requires a confirmed herd member", async () => {
@@ -781,7 +942,7 @@ test("legacy SSH remove stays compatible and switching requires a confirmed herd
   let task: Promise<void> | undefined;
   const cx = { notify() {}, spawn(run: (cx: any) => Promise<void>) { task = run(cx); } };
   const calls: string[][] = [];
-  herdHc = async (args) => { calls.push(args); return { code: 0, stdout: "{}", stderr: "" }; };
+  herdApc = async (args) => { calls.push(args); return { code: 0, stdout: "{}", stderr: "" }; };
   record = true;
   try {
     view.herd = { joined: false };
@@ -796,7 +957,7 @@ test("legacy SSH remove stays compatible and switching requires a confirmed herd
     control(shadowed, "st-switch-lab")?.click?.(null, cx);
     await task;
     expect(calls.at(-1)).toEqual(["--json", "machine", "rm", "--ssh", "lab"]);
-  } finally { record = false; herdHc = undefined; }
+  } finally { record = false; herdApc = undefined; }
 });
 
 test("Escape dismisses the picker, confirm strip, and device page before closing Settings", () => {

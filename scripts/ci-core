@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# TODO: apollo-core v0.1.0 is not released yet; once it is, remove this file and its steps in ci.yml, and test-resume downloads it.
+#
+#   scripts/ci-core <folder>          apollo-core and apc, built from a pinned commit
+#   scripts/ci-core <folder> <url>    the same on Linux, also as a release that installers get from <url> (APC_RELEASES_URL)
+set -euo pipefail
+commit=a0be5d9507fb91f21e80b49de06573e1b713fa21
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+source=$(mktemp -d)
+git -C "$source" init -q
+git -C "$source" remote add origin https://github.com/ForYouzi/apollo-core
+git -C "$source" fetch -q --depth 1 origin "$commit"
+git -C "$source" checkout -q FETCH_HEAD
+git -C "$source" submodule update -q --init --depth 1
+cd "$source"
+# As its releases are built, but for the slow optimization of the whole program.
+CARGO_TARGET_DIR="$source/target" CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  cargo build --release --locked -p apollo-core
+if [[ ${RUNNER_OS:-} == Windows ]]; then
+  # With one time, as in the release: core takes two files of the same size and time for one program.
+  cp -p target/release/apollo-core.exe "$out/apollo-core.exe"
+  cp -p target/release/apollo-core.exe "$out/apc.exe"
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-conpty.ps1 -Dest "$(cygpath -w "$out")"
+else
+  cp target/release/apollo-core "$out/apollo-core"
+  ln -sf apollo-core "$out/apc"
+fi
+"$out/apc" --version
+if [[ -n ${2:-} ]]; then
+  version=$("$out/apc" --version | cut -d' ' -f2)
+  mkdir -p "$out/core/$version"
+  sh scripts/package target/release/apollo-core "$out/core/$version/apollo-core-linux-x86_64.tar.gz"
+  RELEASES_URL=$2 python3 scripts/manifest "$out/core/$version" >"$out/core/latest.json"
+  cp distribution/install.sh "$out/core/"
+fi

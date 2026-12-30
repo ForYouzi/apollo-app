@@ -448,7 +448,7 @@ impl WindowsPlatform {
                     if stop.load(Ordering::Acquire) {
                         break;
                     }
-                    // HERDR: a CPU rasterizer draws at most every SOFTWARE_FRAME_INTERVAL.
+                    // APOLLO: a CPU rasterizer draws at most every SOFTWARE_FRAME_INTERVAL.
                     let now = std::time::Instant::now();
                     let due = tick_due(last_tick, now, directx_device.software);
                     if due {
@@ -498,13 +498,13 @@ impl WindowsPlatform {
     }
 }
 
-/// HERDR: the shortest gap between frames on a CPU rasterizer (software
+/// APOLLO: the shortest gap between frames on a CPU rasterizer (software
 /// mode), like SonicTerm's: a full-window frame there takes milliseconds of
 /// CPU, so ~30 fps leaves the CPU for the terminals. Input still lands within
 /// one gap.
 const SOFTWARE_FRAME_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
 
-/// HERDR: whether this vsync should invalidate the windows: always with a GPU;
+/// APOLLO: whether this vsync should invalidate the windows: always with a GPU;
 /// in software mode once `SOFTWARE_FRAME_INTERVAL` passed since the last one.
 fn tick_due(last: Option<std::time::Instant>, now: std::time::Instant, software: bool) -> bool {
     !software
@@ -1207,7 +1207,7 @@ impl WindowsPlatformInner {
     }
 
     fn translate_accelerator(&self, msg: &MSG) -> bool {
-        // HERDR: track pending Windows dead-key state on the UI thread.
+        // APOLLO: track pending Windows dead-key state on the UI thread.
         DEAD_KEYS.with(|state| state.observe(msg));
         if msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN {
             return false;

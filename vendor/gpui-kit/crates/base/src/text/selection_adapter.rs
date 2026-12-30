@@ -86,7 +86,7 @@ impl VirtualBlockSelection {
 #[derive(Clone)]
 pub(super) struct TextViewSelectionAdapter {
     selection: TextSelectionHandle,
-    // HERDR: selection endpoints shared with the clipboard callback and selection reports.
+    // APOLLO: selection endpoints shared with the clipboard callback and selection reports.
     virtual_blocks: Rc<RefCell<VirtualBlockSelection>>,
     /// What the view's text painted this frame, shared by the adapter's
     /// clones. Inlines report it as they paint, through a read of the view's
@@ -165,7 +165,7 @@ impl TextViewSelectionAdapter {
                             if state.is_selecting {
                                 state.end_multi_click_selection(cx);
                             }
-                            // HERDR: report a drag once it ends, and a clear.
+                            // APOLLO: report a drag once it ends, and a clear.
                             if (was_selecting && !state.is_selecting) || snapshot.is_none() {
                                 state.mark_selection_for_report();
                             }
@@ -211,7 +211,7 @@ impl TextViewSelectionAdapter {
                     return String::new();
                 };
                 let state = view.read(cx);
-                // HERDR: use the same block bounds and projection refresh for selection reports and copy.
+                // APOLLO: use the same block bounds and projection refresh for selection reports and copy.
                 state.selection_adapter.selected_text(state, cx)
             },
             cx,
@@ -369,7 +369,7 @@ impl TextViewSelectionAdapter {
         Some((points.anchor(), points.cursor()))
     }
 
-    // HERDR: the text this view contributes to a copy or selection report.
+    // APOLLO: the text this view contributes to a copy or selection report.
     pub(super) fn selected_text(&self, state: &TextViewState, cx: &App) -> String {
         if !state.has_current_copy_document() {
             return String::new();

@@ -51,7 +51,7 @@ function Remove-ApolloApp($Destination, $Menu, $RegistryPath, $EnvironmentPath) 
         throw 'The Installed Apps entry does not belong to this Apollo install.'
     }
 
-    # Programs\herdr-app and similarly named staging folders can belong to Herdr.
+    # Programs\apollo-app and similarly named staging folders can belong to Apollo.
     # Only remove source-installed Apollo files. A locked exe fails first, leaving
     # the script and registration intact for retry after the user quits Apollo.
     $script = Join-Path $Destination 'uninstall-apollo.ps1'
@@ -82,7 +82,7 @@ function Remove-ApolloApp($Destination, $Menu, $RegistryPath, $EnvironmentPath) 
 # The source installer and tests use these functions without running removal.
 if ($MyInvocation.InvocationName -eq '.') { return }
 $ErrorActionPreference = 'Stop'
-$dir = Join-Path $env:LOCALAPPDATA 'Programs\herdr-app'
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\apollo-app'
 if ($PSCommandPath -ne (Join-Path $dir 'uninstall-apollo.ps1')) { throw 'Run the installed Apollo uninstaller.' }
 
 # Windows won't remove a directory while it's a process's working directory.
@@ -92,7 +92,7 @@ $programs = [Environment]::GetFolderPath('Programs')
 $menu = if ($programs) { Join-Path $programs 'Apollo.lnk' }
 try {
     Remove-ApolloApp $dir $menu $apolloUninstallKey 'Environment'
-    if (-not $Quiet) { Write-Host 'Apollo was uninstalled. Your settings and herdr-core are unchanged.' }
+    if (-not $Quiet) { Write-Host 'Apollo was uninstalled. Your settings and apollo-core are unchanged.' }
 } catch {
     if (-not $Quiet) { Write-Host "Could not uninstall Apollo. Quit Apollo and try again. $_" }
     throw

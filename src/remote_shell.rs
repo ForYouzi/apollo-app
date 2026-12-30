@@ -1,12 +1,40 @@
-//! The shell used to check and launch agents on another machine.
+//! The shell a person uses: for agents on another machine, and for the lines of their own keys.
 
 pub fn check(commands: &[String]) -> Vec<String> {
-    let posix = "for c; do unalias -- \"$c\" 2>/dev/null; command -v \"$c\" >/dev/null 2>&1 && printf 'herdr-has:%s\\n' \"$c\"; done; printf '\\nherdr-check-complete\\n'";
-    in_shell(posix, "for c in $argv[2..]; command -v $c >/dev/null 2>&1; and printf 'herdr-has:%s\\n' $c; end; printf '\\nherdr-check-complete\\n'", posix, commands.to_vec())
+    let posix = "for c; do unalias -- \"$c\" 2>/dev/null; command -v \"$c\" >/dev/null 2>&1 && printf 'apollo-has:%s\\n' \"$c\"; done; printf '\\napollo-check-complete\\n'";
+    in_shell(posix, "for c in $argv[2..]; command -v $c >/dev/null 2>&1; and printf 'apollo-has:%s\\n' $c; end; printf '\\napollo-check-complete\\n'", posix, commands.to_vec())
 }
 
 pub fn launch(command: Vec<String>) -> Vec<String> {
     in_shell("\"$@\"; exec \"$0\" -li", "command $argv[2..]; exec $argv[1] -li", "\"$@\"; exec \"${SHELL:-sh}\" -i", command)
+}
+
+/// The variable that a person's line comes in, gone before the line runs. As an argument it would be
+/// another one on Windows: Git's sh reads `\\` there as one backslash.
+pub const LINE: &str = "APOLLO_LINE";
+const TAKE: &str = r#"set -- "$APOLLO_LINE"; unset APOLLO_LINE; "#;
+const TAKE_IN_FISH: &str = "set -l line $APOLLO_LINE; set -e APOLLO_LINE; ";
+
+/// The line in `LINE`, as if typed in the person's shell. It ends with the line.
+pub fn line() -> Vec<String> {
+    let posix = format!("{TAKE}eval \"$1\"");
+    in_shell(&posix, &format!("{TAKE_IN_FISH}eval $line"), &posix, Vec::new())
+}
+
+/// Before it, a shell may greet, or complain that it has no terminal.
+const LINE_STARTS: &str = "\napollo-line-starts\n";
+
+/// The same without a terminal, for what it writes (`written`).
+pub fn background() -> Vec<String> {
+    let script = |take: &str, eval: &str| format!("{take}printf '\\napollo-line-starts\\n'; printf '\\napollo-line-starts\\n' >&2; {eval}");
+    // Around it, or bash says "logout" when the line ends itself.
+    let posix = script(TAKE, "(eval \"$1\")");
+    in_shell(&posix, &script(TAKE_IN_FISH, "eval $line"), &posix, Vec::new())
+}
+
+/// What a line in the background wrote, without what its shell said before.
+pub fn written(output: &str) -> &str {
+    output.split_once(LINE_STARTS).map_or(output, |(_, own)| own)
 }
 
 /// Select the shell there, not the viewer's shell. The core may have started
@@ -32,6 +60,18 @@ esac"#,
     argv
 }
 
+/// With the sh that a test on a real core has, on Windows that of Git.
+#[cfg(test)]
+#[test]
+fn a_line_with_backslashes_and_quotes_runs_as_it_was_written() {
+    const TEXT: &str = r#"printf '%s\n' '\\server\share' "it's \"so\"" "[$APOLLO_LINE]" 'C:\a\\b'"#;
+    for argv in [line(), background()] {
+        let out = std::process::Command::new(crate::on_core::sh()).args(&argv[1..]).env("SHELL", "/bin/sh").env("HOME", crate::test_tmp()).env(LINE, TEXT).output().unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        assert!(said.ends_with("\\\\server\\share\nit's \"so\"\n[]\nC:\\a\\\\b\n"), "{said:?} {:?}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -45,10 +85,10 @@ mod tests {
         fn new() -> Self {
             use std::os::unix::fs::PermissionsExt;
             static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let dir = std::env::temp_dir().join(format!("herdr-shell-{}-{} 'home", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            let dir = std::env::temp_dir().join(format!("apollo-shell-{}-{} 'home", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
             std::fs::create_dir_all(dir.join("agent bin")).unwrap();
-            let login = "export HERDR_TEST_LOGIN=loaded\nexport HERDR_TEST_BIN=\"$HOME/agent bin\"\n";
-            let interactive = "export PATH=\"$HERDR_TEST_BIN:$PATH\"\nprintf 'rc greeting without newline'\nsleep 0.1\nfixture_function() { :; }\nalias missing_agent='printf alias'\n";
+            let login = "export APOLLO_TEST_LOGIN=loaded\nexport APOLLO_TEST_BIN=\"$HOME/agent bin\"\n";
+            let interactive = "export PATH=\"$APOLLO_TEST_BIN:$PATH\"\nprintf 'rc greeting without newline'\nsleep 0.1\nfixture_function() { :; }\nalias missing_agent='printf alias'\n";
             for (file, text) in [
                 (".zprofile", login.to_owned()),
                 (".zshrc", interactive.to_owned()),
@@ -58,12 +98,14 @@ mod tests {
                 std::fs::write(dir.join(file), text).unwrap();
             }
             let agent = dir.join("agent bin/fixture_agent");
-            std::fs::write(&agent, "#!/bin/sh\nprintf '<%s>\\n' \"$HERDR_TEST_LOGIN\" \"$@\"\n").unwrap();
+            std::fs::write(&agent, "#!/bin/sh\nprintf '<%s>\\n' \"$APOLLO_TEST_LOGIN\" \"$@\"\n").unwrap();
             std::fs::set_permissions(agent, std::fs::Permissions::from_mode(0o755)).unwrap();
             Self(dir)
         }
 
-        fn run(&self, argv: Vec<String>, shell: Option<&str>) -> Output {
+        fn run(&self, argv: Vec<String>, shell: Option<&str>) -> Output { self.command(argv, shell).output().unwrap() }
+
+        fn command(&self, argv: Vec<String>, shell: Option<&str>) -> Command {
             let mut cmd = Command::new(&argv[0]);
             cmd.args(&argv[1..])
                 .env_clear()
@@ -88,7 +130,7 @@ mod tests {
                     Ok(())
                 });
             }
-            cmd.output().unwrap()
+            cmd
         }
     }
 
@@ -103,9 +145,9 @@ mod tests {
         let commands = ["fixture_agent", "fixture_function", "missing_agent", "missing'command;false"].map(String::from);
         let out = home.run(check(&commands), Some(shell));
         let stdout = String::from_utf8(out.stdout).unwrap();
-        assert!(stdout.contains("herdr-has:fixture_agent\n"), "{stdout:?}: {}", String::from_utf8_lossy(&out.stderr));
-        assert!(stdout.contains("herdr-has:fixture_function\n"), "{stdout:?}");
-        assert!(!stdout.contains("herdr-has:missing"), "{stdout:?}");
+        assert!(stdout.contains("apollo-has:fixture_agent\n"), "{stdout:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(stdout.contains("apollo-has:fixture_function\n"), "{stdout:?}");
+        assert!(!stdout.contains("apollo-has:missing"), "{stdout:?}");
     }
 
     fn launches_agent(shell: &str) {
@@ -152,8 +194,8 @@ mod tests {
         std::fs::write(config.join("config.fish"), "if status is-interactive\nset -gx PATH \"$HOME/agent bin\" $PATH\necho rc greeting\nsleep 0.1\nend\n").unwrap();
         let out = home.run(check(&["fixture_agent".into(), "missing_agent".into()]), Some(shell));
         let stdout = String::from_utf8(out.stdout).unwrap();
-        assert!(stdout.contains("herdr-has:fixture_agent\n"), "{stdout:?}");
-        assert!(!stdout.contains("herdr-has:missing"), "{stdout:?}");
+        assert!(stdout.contains("apollo-has:fixture_agent\n"), "{stdout:?}");
+        assert!(!stdout.contains("apollo-has:missing"), "{stdout:?}");
         let out = home.run(launch(vec!["fixture_agent".into(), "a 'quoted' task; $(not-a-command)".into(), "".into()]), Some(shell));
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(stdout.contains("<a 'quoted' task; $(not-a-command)>\n<>\n"), "{stdout:?}");
@@ -163,11 +205,31 @@ mod tests {
     fn missing_shell_keeps_working_with_sh() {
         let home = Home::new();
         let out = home.run(check(&["printf".into()]), None);
-        assert!(String::from_utf8(out.stdout).unwrap().contains("herdr-has:printf\n"));
+        assert!(String::from_utf8(out.stdout).unwrap().contains("apollo-has:printf\n"));
         let out = home.run(launch(vec!["/usr/bin/printf".into(), "%s".into(), "literal 'argument'".into()]), None);
         // The account's own shell may still greet (zsh on macOS runners).
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert_eq!(stdout.replace("rc greeting without newline", ""), "literal 'argument'", "{stdout:?}");
+    }
+
+    /// In a terminal or without one: with its aliases and its code, and the latter tells its own text from the greeting.
+    fn runs_a_line(shell: &str) {
+        let home = Home::new();
+        const TEXT: &str = r#"missing_agent "it's $HOME"; fixture_agent 'a b' '\\server\share' "[$APOLLO_LINE]" && (echo wrong >&2; exit 7)"#;
+        for (argv, greeting) in [(line(), true), (background(), false)] {
+            let out = home.command(argv, Some(shell)).env(LINE, TEXT).output().unwrap();
+            let (stdout, stderr) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+            assert_eq!(out.status.code(), Some(7), "{shell}: {stdout:?} {stderr:?}");
+            assert!(stdout.contains("greeting") && stderr.ends_with("wrong\n"), "{shell}: {stdout:?} {stderr:?}");
+            if greeting { assert!(stdout.ends_with("alias<loaded>\n<a b>\n<\\\\server\\share>\n<[]>\n"), "{shell}: {stdout:?}"); }
+            else { assert_eq!((written(&stdout), written(&stderr)), ("alias<loaded>\n<a b>\n<\\\\server\\share>\n<[]>\n", "wrong\n"), "{shell}"); }
+        }
+    }
+
+    #[test]
+    fn a_persons_line_runs_as_if_typed_in_their_shell() {
+        runs_a_line("/bin/bash");
+        if cfg!(target_os = "macos") { runs_a_line("/bin/zsh"); }
     }
 
     #[test]
@@ -186,7 +248,7 @@ mod tests {
         symlink("/bin/bash", &shell).unwrap();
         let shell = shell.to_str().unwrap();
         let out = home.run(check(&["fixture_agent".into()]), Some(shell));
-        assert!(String::from_utf8(out.stdout).unwrap().contains("herdr-has:fixture_agent\n"));
+        assert!(String::from_utf8(out.stdout).unwrap().contains("apollo-has:fixture_agent\n"));
         let out = home.run(launch(vec!["fixture_agent".into(), "literal".into()]), Some(shell));
         assert!(String::from_utf8(out.stdout).unwrap().contains("<loaded>\n<literal>\n"));
     }
@@ -197,7 +259,7 @@ mod tests {
         let home = Home::new();
         std::fs::write(home.0.join(".tcshrc"), "# scratch shell home\n").unwrap();
         let out = home.run(check(&["printf".into()]), Some("/bin/tcsh"));
-        assert!(String::from_utf8(out.stdout).unwrap().contains("herdr-has:printf\n"));
+        assert!(String::from_utf8(out.stdout).unwrap().contains("apollo-has:printf\n"));
         let out = home.run(launch(vec!["/usr/bin/printf".into(), "%s".into(), "literal 'argument'".into()]), Some("/bin/tcsh"));
         assert!(String::from_utf8(out.stdout).unwrap().contains("literal 'argument'"));
     }

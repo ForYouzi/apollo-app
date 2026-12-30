@@ -5,16 +5,24 @@ mod alert;
 mod badge;
 mod bench;
 mod brand;
+mod check;
 mod commands;
+mod completion;
 mod control;
 mod core_bin;
 mod files;
-mod hc;
+mod github_mods;
+mod apc;
+mod history;
+mod hooks;
+mod import;
 mod install_folder;
+mod integration;
 mod keys;
 mod layout;
 mod layout_sync;
 mod links;
+mod logs;
 mod model;
 mod mirror;
 mod mirror_sync;
@@ -27,58 +35,73 @@ mod macos;
 mod macos_check;
 mod mods;
 mod mod_files;
-mod process_cwd;
+mod names;
+#[cfg(test)]
+mod on_core;
 mod programs;
 mod project_mods;
 mod remote_shell;
+mod report;
 mod resume;
 mod settings;
 mod setup;
+mod shared;
 mod sound;
 mod spawn;
 mod sprites;
-mod telemetry;
-mod feedback;
 mod terminal;
+mod typing;
 mod update;
 mod update_notes;
 mod vt;
 mod win32_keys;
 mod window;
+mod worktree;
 mod wsl;
 
 use gpui::*;
 
 const HELP: &str = concat!("\
-herdr-app: the ", brand::name!(), " desktop app. With no arguments it opens the window.
+apollo-app: the ", brand::name!(), " desktop app. With no arguments it opens the window.
 
 Usage:
-  herdr-app                        open the window
-  herdr-app ls                     spaces, their tabs and terminals, in the open window
-  herdr-app do <command> [args]    run a command: --name api --argv '[\"pi\"]', or one JSON object
-  herdr-app feedback <text>        draft feedback for the person to review and send
-  herdr-app commands               every command, its arguments, what it does
-  herdr-app status                 what the window shows, and any errors
-  herdr-app shot [file.png]        save the current window frame (default: herdr-shot.png)
-  herdr-app check <mod folder>     load a mod once and report what's wrong
-  herdr-app --skill                Agent Skill: driving the window, and where hc fits
-  herdr-app --version
+  apollo-app                        open the window
+  apollo-app ls                     spaces, their tabs and terminals, in the open window
+                                    --space <id or name>: only that one; --mine: the one your
+                                    terminal is in; --table: a line for each terminal
+  apollo-app do <command> [args]    run a command: --name api --argv '[\"pi\"]', or one JSON object
+  apollo-app commands               every command, its arguments, what it does
+                                    --schema: their types and answers, as JSON Schema
+  apollo-app status                 what the window shows, and any errors
+  apollo-app shot [file.png]        save the current window frame (default: apollo-shot.png)
+  apollo-app check <mod folder>     load a mod once and report what's wrong
+  apollo-app check-settings         say what is wrong in settings, keys, programs, themes and layouts
+  apollo-app report                 versions, system and counts for a report about a bug, nothing private
+  apollo-app mod install <owner/repo[@tag]>   a mod from GitHub: says what it is, asks, checks it
+  apollo-app mod update|remove|list     the mods that came from GitHub (--yes: don't ask)
+  apollo-app integration install|uninstall <agent>   the hook that brings an agent back in its conversation
+  apollo-app integration update|status       every hook; --machine <name>: those on another machine
+  apollo-app import <folder>       bring settings, keys, layouts, themes and mods from another home, once
+  apollo-app completion <shell>     a script that completes these in zsh, bash, fish or powershell
+  apollo-app --skill                Agent Skill: driving the window, and where apc fits
+  apollo-app --version
 
-The terminals run in herdr-core (`hc`), which keeps them alive when the
-window closes. `hc --help`: start, read, wait on and talk to terminals and
+The terminals run in apollo-core (`apc`), which keeps them alive when the
+window closes. `apc --help`: start, read, wait on and talk to terminals and
 agents. The app shows them and arranges them in spaces and tabs.
 
-Home: ~/.config/herdr-app (HERDR_APP_HOME picks another).
-On Windows the command is `apollo-app`.
+Home: ~/.config/apollo-app (APOLLO_APP_HOME picks another).
 ");
 
-/// The folder tests put their scratch data in: `HERDR_TEST_TMPDIR` if set, else /var/tmp.
+/// The folder tests put their scratch data in: `APOLLO_TEST_TMPDIR` if set, else /var/tmp.
 #[cfg(test)]
 fn test_tmp() -> std::path::PathBuf {
-    std::env::var_os("HERDR_TEST_TMPDIR").map_or_else(|| "/var/tmp".into(), Into::into)
+    let folder = std::env::var_os("APOLLO_TEST_TMPDIR").unwrap_or_else(|| "/var/tmp".into());
+    // With its drive on Windows: Git's own shell has another /var/tmp.
+    std::path::absolute(folder).unwrap()
 }
 
-/// A Windows window app has no console: answers to `herdr-app ls` and the
+/// A Windows window app has no console: answers to `apollo-app ls` and the
 /// like go to the terminal it was started from. Output already piped (agents,
 /// scripts) keeps its pipes.
 #[cfg(windows)]
@@ -92,19 +115,23 @@ fn attach_console() {
 }
 
 fn link_check_path(args: &[String]) -> Option<&std::path::Path> {
-    let mut paths = args.iter().filter(|arg| !matches!(arg.as_str(), "--print-spec" | "--watch" | "--dev"));
+    let mut paths = args.iter().filter(|arg| !matches!(arg.as_str(), "--print-spec"));
     let path = paths.next()?;
     (!path.starts_with('-') && paths.next().is_none()).then(|| std::path::Path::new(path))
 }
 
-fn prepare_wsl_check() -> Result<(), String> {
-    if !cfg!(windows) || !settings::path().try_exists().map_err(|e| e.to_string())? { return Ok(()); }
-    let Ok(choices) = settings::load_connection_choices() else { return Ok(()) };
+/// A check runs real mod operations: with the window's core, never another program called `apc`.
+fn prepare_check() -> Result<(), String> {
+    if std::env::var_os(mods::HELD).is_some() {
+        core_bin::use_none();
+        return Ok(());
+    }
+    let choices = settings::load_connection_choices().unwrap_or_default();
     wsl::init(choices.wsl);
-    if let Some(distro) = wsl::active() {
-        // A check runs real mod operations. Never fall back to an unvalidated `hc`.
-        let bin = core_bin::find(choices.core.as_deref())?.ok_or_else(|| format!("No guest herdr-core found in WSL ({distro}); install it in Setup before checking mods."))?;
-        core_bin::use_core(bin);
+    match (core_bin::find(choices.core.as_deref())?, wsl::active()) {
+        (Some(bin), _) => core_bin::use_core(bin),
+        (None, Some(distro)) => return Err(format!("No guest apollo-core found in WSL ({distro}); install it in Setup before checking mods.")),
+        (None, None) => core_bin::use_none(),
     }
     Ok(())
 }
@@ -113,24 +140,23 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     #[cfg(target_os = "macos")]
     macos_check::startup(&args);
-    // Before it joins a console: it is for the pane's (src/resume/windows.rs).
-    #[cfg(windows)]
-    if args.get(1).is_some_and(|a| a == resume::windows::REPORT) {
-        std::process::exit(resume::windows::helper(&args[2..]));
-    }
     #[cfg(windows)]
     if args.len() > 1 {
         attach_console();
     }
-    // `herdr-app check <mod>` / `herdr-app types <mod>`: gpui-shell's own checker, with Herdr's module installed.
+    // `apollo-app check <mod>` / `apollo-app types <mod>`: gpui-shell's own checker, with Apollo's module installed.
     if matches!(args.get(1).map(String::as_str), Some("check" | "types")) {
-        if args[1] == "check" && let Err(error) = prepare_wsl_check() {
-            eprintln!("herdr-app check: {error}");
+        if args[1] == "check" && let Err(error) = prepare_check() {
+            eprintln!("apollo-app check: {error}");
             std::process::exit(1);
         }
         mods::install_check_policy();
         if args[1] == "check" && let Some(path) = link_check_path(&args[2..]) {
             let dir = if path.is_file() { path.parent().unwrap_or(path) } else { path };
+            if let Err(error) = hooks::check(dir) {
+                eprintln!("apollo-app check: {error}");
+                std::process::exit(1);
+            }
             match mods::check_link_mod(dir) {
                 Ok(true) if dir.join("link.js").is_file() && !dir.join("main.js").is_file() => {
                     println!("check passed: {}", dir.display());
@@ -138,16 +164,34 @@ fn main() {
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    eprintln!("herdr-app check: {error:#}");
+                    eprintln!("apollo-app check: {error:#}");
                     std::process::exit(1);
                 }
             }
         }
-        herdr_shell::host::main_with_components(herdr_shell::FrozenComponentRegistry::default());
+        apollo_shell::host::main();
         return;
     }
-    if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "feedback" | "shot")) {
+    if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "shot")) {
         std::process::exit(control::client(&args[1..]));
+    }
+    if args.get(1).is_some_and(|a| a == "import") {
+        std::process::exit(import::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "check-settings") {
+        std::process::exit(check::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "report") {
+        std::process::exit(report::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "completion") {
+        std::process::exit(completion::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "integration") {
+        std::process::exit(integration::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "mod") {
+        std::process::exit(github_mods::run(&args[2..]));
     }
     // Anything else from a shell answers in the shell; only a bare launch opens the window.
     match args.get(1).map(String::as_str) {
@@ -156,43 +200,46 @@ fn main() {
         None => {}
         Some("-h" | "--help" | "help") => return print!("{HELP}"),
         Some("--skill") => return print!("{}", include_str!("SKILL.md")),
-        Some("-V" | "--version" | "version") => return println!("herdr-app {}", env!("CARGO_PKG_VERSION")),
+        Some("-V" | "--version" | "version") => return println!("apollo-app {}", env!("CARGO_PKG_VERSION")),
         Some(other) => {
-            eprint!("herdr-app: unknown argument {other:?}\n\n{HELP}");
+            eprint!("apollo-app: unknown argument {other:?}\n\n{HELP}");
             std::process::exit(2);
         }
     }
 
+    logs::start();
     #[cfg(target_os = "macos")]
     core_bin::fill_path();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("HERDR_APP_LOG")
-                // Keep gpui_shell=info for JS console logs (SCRIPT_TARGET = "gpui_shell::script").
-                .unwrap_or_else(|_| "warn,herdr_app=info,herdr_shell=info,gpui_shell=info".into()),
-        )
-        .init();
-
     install_folder::leave();
     // A first start sizes the app to the screen and the system's text size.
     let fresh = !settings::path().exists();
     let person = settings::load_person();
+    logs::set_level(settings::log_setting(&person));
+    logs::info!("started, {} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
     update::set_mode(settings::updates_setting(&person).unwrap_or_default());
 
-    telemetry::clock();
     // The core people installed; without one, the setup screen installs it.
     let choices = settings::load_connection_choices().unwrap_or_default();
     wsl::init(choices.wsl);
-    let core: Result<std::sync::Arc<hc::Core>, setup::Need> = match core_bin::find(choices.core.as_deref()) {
-        Err(error) => Err(setup::Need::Connect(error)),
-        Ok(None) => Err(setup::Need::Install),
+    let core: Result<std::sync::Arc<apc::Core>, setup::Need> = match core_bin::find(choices.core.as_deref()) {
+        Err(error) => {
+            logs::error!("cannot look for apollo-core: the window says why");
+            Err(setup::Need::Connect(error))
+        }
+        Ok(None) => {
+            logs::info!("there is no apollo-core yet");
+            Err(setup::Need::Install)
+        }
         Ok(Some(bin)) => {
             core_bin::use_core(bin);
-            match hc::Core::connect() {
+            match apc::Core::connect() {
                 // One that can't serve this app gets the screen that fixes it.
-                Ok(core) => hc::check(&core.hello).map(|()| core).map_err(setup::Need::Fix),
+                Ok(core) => apc::check(&core.hello).map(|()| core).map_err(|why| {
+                    logs::error!("the apollo-core that runs cannot serve this app");
+                    setup::Need::Fix(why)
+                }),
                 Err(e) => {
-                    eprintln!("herdr-app: {e:#}");
+                    logs::error!("cannot connect to apollo-core: {}", logs::why(e.as_ref()));
                     Err(setup::Need::connection(e))
                 }
             }
@@ -201,20 +248,19 @@ fn main() {
     #[cfg(target_os = "macos")]
     core_bin::install_cli_link();
     update::start();
-    telemetry::start(settings::telemetry_setting(&person));
     bench::start();
     if let Err(e) = mods::write_workspace() {
-        eprintln!("herdr-app: cannot write {}: {e}", mods::app_dir().display());
+        logs::error!("cannot write the app's own files in {}: {}", mods::app_dir().display(), logs::why(&e));
     }
 
     gpui_platform::application()
         // Mods run programs already; the user's own links (dotfiles, Nix) may point out.
-        .with_assets(herdr_shell::AppAssets::new(mods::app_dir()).following_links())
+        .with_assets(apollo_shell::AppAssets::new(mods::app_dir()).following_links())
         .run(move |cx| {
             cx.set_app_identity(brand::BUNDLE_ID, brand::NAME);
             let fonts = settings::BUNDLED_FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect();
-            if let Err(e) = cx.text_system().add_fonts(fonts) {
-                tracing::warn!("bundled fonts not loaded: {e:#}");
+            if cx.text_system().add_fonts(fonts).is_err() {
+                logs::error!("cannot load the fonts that come with the app");
             }
             settings::note_fonts(cx.text_system().all_font_names());
             settings::load_home_fonts(cx);
@@ -237,7 +283,7 @@ fn main() {
                     }
                 }
                 mods::finish_shared();
-                telemetry::quit();
+                logs::info!("ended: it was quit");
                 async {}
             })
             .detach();
@@ -248,7 +294,7 @@ fn main() {
                 let width = cx.primary_display().map(|d| f32::from(d.bounds().size.width));
                 let zoom = settings::first_zoom(width);
                 if zoom != 1.0 {
-                    let _ = settings::write_person(&settings::Person { zoom, ..Default::default() });
+                    let _ = settings::change_person(|person| person.zoom = zoom);
                 }
             }
             let requests = mods::install_policy();
@@ -259,11 +305,12 @@ fn main() {
                 Ok(core) => open_main(core, requests, cx),
                 Err(need) => setup::open(need, requests, cx),
             }
+            logs::opened();
         });
 }
 
 /// The main window, on a connected core.
-pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiver<mods::Request>, cx: &mut App) {
+pub fn open_main(core: std::sync::Arc<apc::Core>, requests: async_channel::Receiver<mods::Request>, cx: &mut App) {
             let (window_bounds, display_id) = place::initial(cx);
             let options = WindowOptions {
                 window_bounds: Some(window_bounds),
@@ -281,8 +328,8 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
                 // system's off on the first render, while KWin maps the window, shrinks
                 // it to 20x20; turning it on later (a "system" layout) is fine.
                 window_decorations: Some(WindowDecorations::Client),
-                // Herdr Dev and other side-by-side builds get their own dock icon.
-                app_id: Some(std::env::var("HERDR_APP_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| crate::brand::APP_ID.into())),
+                // Apollo Dev and other side-by-side builds get their own dock icon.
+                app_id: Some(std::env::var("APOLLO_APP_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| crate::brand::APP_ID.into())),
                 ..Default::default()
             };
             cx.open_window(options, |window, cx| cx.new(|cx| window::AppWindow::new(core, requests, window, cx)))

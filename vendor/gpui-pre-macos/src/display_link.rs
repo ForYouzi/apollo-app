@@ -1,6 +1,6 @@
 //! Frame pacing for macOS windows.
 //!
-//! HERDR: from zed #67486 (replace CAMetalDisplayLink with CADisplayLink).
+//! APOLLO: from zed #67486 (replace CAMetalDisplayLink with CADisplayLink).
 //! On macOS 14 and later a window is paced by its view's `CADisplayLink`
 //! ([`gpui_apple::display_link::DisplayLink`]). Earlier systems use the shared
 //! `CVDisplayLink` registry described below ([`WindowFrameSource`]).
@@ -293,7 +293,7 @@ fn unsubscribe(display_id: CGDirectDisplayID, subscriber_id: SubscriberId) {
     }
 }
 
-/// HERDR: A coalescing source that calls `callback(data)` on the main queue for
+/// APOLLO: A coalescing source that calls `callback(data)` on the main queue for
 /// each `merge_data` (used to wake parked legacy CVDisplayLink windows on macOS <= 13).
 pub fn main_queue_source(
     data: *mut c_void,
@@ -349,7 +349,7 @@ impl WindowFrameSource {
         })
     }
 
-    // HERDR: lets an idle legacy CVDisplayLink window park its frames (window.rs `step`).
+    // APOLLO: lets an idle legacy CVDisplayLink window park its frames (window.rs `step`).
     pub fn is_running(&self) -> bool {
         self.registration.is_some()
     }

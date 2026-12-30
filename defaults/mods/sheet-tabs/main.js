@@ -1,7 +1,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { machines, spaces, panes, checking, hc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
-import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, adoptOldFold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, layout, settings } from "apollo";
+import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -11,14 +11,15 @@ const TAB_HEIGHT = 28;
 // An automatic tab name follows the pane's name, then the agent's live title.
 function label(tab, lead) {
   const prog = lead?.program?.name;
+  if (tab.agent_name) return tab.agent_name; // The agent in its focused pane; null when the person named the tab.
   const base = tab.named ? tab.name : prog ?? "Terminal";
-  if (lead?.name && (tab.name === prog || !tab.named)) return lead.name;
+  if (lead?.name && (!tab.named || (tab.automatic && tab.name === prog))) return lead.name;
   if (!lead?.program?.agent) return base;
   const live = clean(lead.title);
   // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (tab.name === prog || !tab.named) && telling ? live : base;
+  return (!tab.named || (tab.automatic && tab.name === prog)) && telling ? live : base;
 }
 
 // Windows: whether the core, and so every terminal on this computer, runs as administrator.
@@ -73,7 +74,7 @@ export default class Tabs extends View {
     if (checking()) return;
     if (window()?.platform === "windows") {
       const check = async cx => {
-        const result = await hc(["exec", "--timeout", "5", "whoami", "/groups"]).catch(() => null);
+        const result = await apc(["exec", "--timeout", "5", "whoami", "/groups"]).catch(() => null);
         const admin = result?.code === 0 && elevated(result.stdout);
         if (admin !== Boolean(this.admin)) { this.admin = admin; cx.notify(); }
       };
@@ -261,7 +262,6 @@ export default class Tabs extends View {
     const selected = shown[active]?.id;
     const allPanes = panes();
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
-    adoptOldFold(sidebar);
     this.settleSidebar(sidebar?.size?.px, cx);
     this.syncSidebar(sidebar);
     // With the sidebar gone the sheet would touch the window's edge: give it the same margin as on the right.

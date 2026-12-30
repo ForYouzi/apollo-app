@@ -3427,12 +3427,12 @@ impl PrepaintState {
 
 /// Align a caret's x origin to whole device pixels while preserving its logical width.
 ///
-/// HERDR (B17): snapping `origin.x` keeps the caret sharp, while preserving
+/// APOLLO (B17): snapping `origin.x` keeps the caret sharp, while preserving
 /// `bounds.size.width` keeps master's per-OS thickness (1.5px macOS, 2px
 /// Linux/Windows) unchanged across display scales.
 fn snap_caret_to_device_pixels(bounds: Bounds<Pixels>, scale_factor: f32) -> Bounds<Pixels> {
     let x = (bounds.origin.x * scale_factor).round() / scale_factor;
-    // HERDR (B17): snap caret x to device pixels, but preserve exact logical caret
+    // APOLLO (B17): snap caret x to device pixels, but preserve exact logical caret
     // width across scales (1.5px macOS, 2px Linux/Windows; matching 1ccf011).
     Bounds::new(point(x, bounds.origin.y), bounds.size)
 }
@@ -4248,7 +4248,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         );
         let line_decoration_layout = self.layout_line_decorations(&last_layout, cx);
         let hitbox = window.insert_hitbox(input_bounds, HitboxBehavior::Normal);
-        // HERDR (B25): focusing an input must not auto-scroll ancestor containers
+        // APOLLO (B25): focusing an input must not auto-scroll ancestor containers
         // (matching 1ccf011).
         let _ = (&cursor_infos, cursor_scroll_offset, line_height);
 
@@ -6293,7 +6293,7 @@ mod tests {
         assert!(at_top());
         assert!(!revealed(&mut cx));
 
-        // HERDR (B25): gaining focus must not auto-scroll ancestor scroll containers.
+        // APOLLO (B25): gaining focus must not auto-scroll ancestor scroll containers.
         cx.update(|window, cx| input.update(cx, |state, cx| state.focus(window, cx)));
         draw(&mut cx);
         draw(&mut cx);

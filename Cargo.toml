@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/ghostty-sys", "crates/herdr-shell"]
+members = ["crates/ghostty-sys", "crates/apollo-shell"]
 exclude = ["vendor/gpui-kit", "vendor/gpui-pre", "vendor/gpui-pre-wgpu", "vendor/gpui-pre-apple", "vendor/gpui-pre-linux", "vendor/gpui-pre-macos", "vendor/gpui-pre-windows", "vendor/quickjs-jit-runtime", "vendor/zed-xim", "vendor/xim-ctext"]
 resolver = "2"
 
@@ -9,8 +9,8 @@ license = "Apache-2.0"
 publish = false
 
 [package]
-name = "herdr-app"
-version = "0.2.5"
+name = "apollo-app"
+version = "1.0.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -19,25 +19,30 @@ publish.workspace = true
 ghostty-sys = { path = "crates/ghostty-sys" }
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["render-to-image"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
-herdr-shell = { path = "crates/herdr-shell" }
+apollo-shell = { path = "crates/apollo-shell" }
+apollo-layout = { git = "https://github.com/ForYouzi/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21" }
+apollo-agents = { git = "https://github.com/ForYouzi/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21", default-features = false }
+apollo-hooks = { git = "https://github.com/ForYouzi/apollo-core", rev = "a0be5d9507fb91f21e80b49de06573e1b713fa21" }
 gpui-base = { path = "vendor/gpui-kit/crates/base" }
 anyhow = "1"
 async-channel = "2"
-base64 = "0.22"
+base64 = "0.23"
 image = { version = "0.25", default-features = false, features = ["png", "tiff", "bmp"] }
-png = "0.17"
+png = "0.18"
 ttf-parser = "0.25"
 smallvec = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+jiff = "1.0"
+log = "0.4"
 unicode-bidi = "0.3.18"
-fancy-regex = "0.19"
+fancy-regex = "0.22"
 unicode-general-category = "1.1"
+unicode-width = "0.2"
 regex = "1"
-notify = "7"
-sha2 = "0.10"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+notify = "9"
+sha2 = "0.11"
 
 [[test]]
 name = "shot_pixels"
@@ -57,13 +62,19 @@ harness = false
 [dev-dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["test-support"] }
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
-herdr-shell = { path = "crates/herdr-shell", features = ["render-test-support"] }
+apollo-shell = { path = "crates/apollo-shell", features = ["render-test-support"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_wgpu = { package = "gpui-pre-wgpu", path = "vendor/gpui-pre-wgpu", features = ["test-support"] }
 skrifa = "=0.44.0"
 swash = "=0.2.10"
 tiny-skia = { version = "=0.11.4", default-features = false, features = ["std", "simd"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { package = "gpui-pre-apple", version = "=0.3.14", features = ["font-kit"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+gpui_windows = { package = "gpui-pre-windows", version = "=0.3.14", features = ["test-support"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_linux = { package = "gpui-pre-linux", version = "=0.3.14", features = ["render-to-image"] }
@@ -81,29 +92,29 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["N
 gpui_windows = { package = "gpui-pre-windows", version = "=0.3.14", features = ["render-to-image"] }
 uds_windows = "1.2"
 raw-window-handle = "0.6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_System_Com", "Win32_Media_Multimedia", "Wdk_System_Threading", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Kernel", "Win32_System_Threading"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Console", "Win32_System_Com", "Win32_Media_Multimedia", "Wdk_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Threading"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
 [patch.crates-io]
-# HERDR: production frame capture without test-support dependencies.
+# APOLLO: production frame capture without test-support dependencies.
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
-# Our copy: an idle window stops waking every vsync (patches marked HERDR:).
+# Our copy: an idle window stops waking every vsync (patches marked APOLLO:).
 gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
-# Our copy: snapping a maximized window to a half kept its old size (HERDR:).
+# Our copy: snapping a maximized window to a half kept its old size (APOLLO:).
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
-# HERDR: XIM's Latin-1/COMPOUND_TEXT must decode without panicking.
+# APOLLO: XIM's Latin-1/COMPOUND_TEXT must decode without panicking.
 zed-xim = { path = "vendor/zed-xim" }
 xim-ctext = { path = "vendor/xim-ctext" }
-# Our copy: Windows completes dead keys through native text input (HERDR:).
+# Our copy: Windows completes dead keys through native text input (APOLLO:).
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 
 # Our copy: the JIT copied all its call feedback on every refresh scan and
 # threw it away, ~40% of the main thread with a mod of many small
-# object-returning functions (longbridge/quickjs-jit#38, HERDR:).
+# object-returning functions (longbridge/quickjs-jit#38, APOLLO:).
 [patch."https://github.com/longbridge/quickjs-jit"]
 quickjs-jit-runtime = { path = "vendor/quickjs-jit-runtime" }
 
@@ -117,5 +128,5 @@ strip = "none"
 opt-level = 2
 
 # Workspace members are excluded from `"*"`; keep the mod runtime optimized in dev/sandbox builds.
-[profile.dev.package.herdr-shell]
+[profile.dev.package.apollo-shell]
 opt-level = 2

@@ -1,7 +1,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, hc, keys, layout, machineLabel, machines, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
-import { AgentList, agentsTall, awayOf, groupedBySpace, machineOf } from "./agents.js";
+import { agents, checking, apc, directKey, layout, machineLabel, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
+import { AgentList, agentsTall, awayOf, groupedBySpace, homes, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
@@ -29,7 +29,7 @@ export default class SheetSide extends View {
           this.loadingHerd = true;
           cx.spawn(async cx => {
             try {
-              const result = await hc(["--json", "network", "status"]);
+              const result = await apc(["--json", "network", "status"]);
               let status = null;
               try { status = JSON.parse(result.stdout || result.stderr); } catch {}
               if (result.code !== 0) {
@@ -58,11 +58,11 @@ export default class SheetSide extends View {
   }
 
   search(t, mac, width) {
-    const hint = formatShortcut(keys().find(k => k.section === "global" && k.action === "app.palette")?.keys, mac);
+    const hint = formatShortcut(directKey("app.palette"), mac);
     return h_flex().id("sheet-search").h(28).flex_1().min_w(0).items_center().px(9).gap(8).rounded(7)
       .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))
-      .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
+      .child(image("frame/welcome/apollo.png").size(16).rounded(4).flex_none())
       .child(div().flex_1().min_w(0).truncate().text_size("normal").child("Search or run"))
       .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size("small").child(hint)));
   }
@@ -161,7 +161,7 @@ export default class SheetSide extends View {
 
   // What each machine's box holds beside its spaces.
   boxes(t, folded, sp) {
-    const list = agents(), of = m => list.filter(a => machineOf(a) === m);
+    const list = agents(), home = homes(list), of = m => list.filter(a => home.get(a.address) === m);
     const names = [null, ...this.spaces.remotes(sp, list.map(machineOf))];
     const rows = this.agents.rows(t, folded, names);
     return {
@@ -187,6 +187,7 @@ export default class SheetSide extends View {
     const searchRow = mac && !folded && !window()?.fullscreen;
     const allSpaces = spaces();
     this.spaces.narrow = width < 200;
+    if (this.agents) this.agents.narrow = width < 200;
     const spaceRows = this.spaces.rows(t, folded, allSpaces, boxed ? this.boxes(t, folded, allSpaces) : null);
     if (!boxed) this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34, folded);
     const active = allSpaces.find(s => s.active)?.id;

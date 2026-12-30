@@ -1,42 +1,48 @@
 #!/usr/bin/env bash
-# The whole way round, in CI: a stand-in for Claude Code in a terminal of a real herdr-core,
-# whose crash it must come back from in its conversation (src/resume.rs).
+# The whole way round: a stand-in for Claude Code, installed as npm does, in a terminal of a real
+# apollo-core, whose crash it must come back from in its conversation (src/resume.rs).
 #
-# usage: CI=1 scripts/test-resume cargo test <what the suite was built with>
+#   scripts/test-resume cargo test <what the suite was built with>
 #
-# It installs the stand-in with `npm install -g`, over a real Claude Code: not for your own
-# computer. There, run the ignored test it names by hand.
+# It gets the release of apollo-core in distribution/core-version and checks its SHA-256. APC_BIN
+# is a folder with apollo-core and apc to use instead. On macOS and Linux everything is in folders
+# of its own, which stay there: it prints where. On Windows the stand-in is installed over a real
+# Claude Code: only in CI.
 set -euo pipefail
-[[ -n "${CI:-}" ]] || { echo "test-resume: this replaces an installed Claude Code; CI only" >&2; exit 2; }
+unset APC_SOCKET APC_SESSION APC_TERMINAL_ID APC_TERMINAL_SOCKET
 
-VERSION=0.1.23
-case "$(uname -s)" in
-  Linux) file=herdr-core-linux-x86_64.tar.gz sha=c2779a183d8dae5183e08a3492b7fcb24e95d5da26386428365a884a9c02066d ;;
-  MINGW* | MSYS*) file=herdr-core-windows-x86_64.zip sha=453e31fdb4827b087ae0e8e596e73882fe66be0d6c9e9d27afe4a90f8b31d723 ;;
-  *) echo "test-resume: not for $(uname -s)" >&2; exit 2 ;;
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) file=apollo-core-linux-x86_64.tar.gz ;;
+  Linux-aarch64) file=apollo-core-linux-aarch64.tar.gz ;;
+  Darwin-arm64) file=apollo-core-macos-aarch64.tar.gz ;;
+  MINGW* | MSYS*) file=apollo-core-windows-x86_64.zip ;;
+  *) echo "test-resume: not for $(uname -sm)" >&2; exit 2 ;;
 esac
-dir=$(mktemp -d)
-export HC_SESSION="test-resume-$$"
-mkdir "$dir/core" "$dir/package"
-curl -sSfL --retry 3 -o "$dir/$file" "https://releases.herdr.dev/core/$VERSION/$file"
-echo "$sha  $dir/$file" | sha256sum -c -
-if [[ "$file" == *.zip ]]; then
-  /c/Windows/System32/tar.exe -xf "$(cygpath -w "$dir/$file")" -C "$(cygpath -w "$dir/core")"
-  cp "$dir/core/herdr-core.exe" "$dir/core/hc.exe"
-else
-  tar xzf "$dir/$file" -C "$dir/core"
-  ln -s "$(find "$dir/core" -name herdr-core -type f)" "$dir/core/hc"
-  export XDG_STATE_HOME="$dir/state"
-  mkdir -m 700 "$XDG_STATE_HOME"
-fi
-export PATH="$dir/core:$PATH"
-trap 'hc server stop >/dev/null 2>&1 || true; npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true; rm -rf "$dir" || true' EXIT
+windows=; [[ "$file" != *.zip ]] || windows=1
+[[ -z "$windows" || -n "${CI:-}" ]] || { echo "test-resume: this replaces an installed Claude Code; CI only" >&2; exit 2; }
+version=$(tr -d '[:space:]' <"$(dirname "$0")/../distribution/core-version")
 
-# The core brings nothing back for an administrator, which CI's Windows user is.
-if [[ "$file" == *.zip ]]; then
-  powershell -NoProfile -ExecutionPolicy Bypass -File "$(dirname "$0")/unelevated.ps1" "$(cygpath -w "$dir/core/hc.exe") server start"
-  for _ in $(seq 60); do hc server status >/dev/null 2>&1 && break; sleep 0.5; done
+# Short, for the core's socket.
+if [[ -n "$windows" ]]; then dir=$(mktemp -d); else dir=$(mktemp -d /var/tmp/apollo-resume.XXXX); fi
+export APC_SESSION="test-resume-$$"
+trap 'apc server stop >/dev/null 2>&1 || true; [[ -z "$windows" ]] || npm uninstall -g @anthropic-ai/claude-code >/dev/null 2>&1 || true; echo "left behind: $dir"' EXIT
+mkdir "$dir/core" "$dir/package"
+
+core=${APC_BIN:-}
+if [[ -z "$core" ]]; then
+  from="https://github.com/ForYouzi/apollo-core/releases/download/v$version"
+  for name in SHA256SUMS "$file"; do curl -sSfL --retry 3 -o "$dir/$name" "$from/$name"; done
+  sums() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+  # `*` marks a file read as binary. No line for it: no check, so nothing is run.
+  (cd "$dir" && grep -E " [ *]$file\$" SHA256SUMS | sums -c -)
+  if [[ -n "$windows" ]]; then
+    /c/Windows/System32/tar.exe -xf "$(cygpath -w "$dir/$file")" -C "$(cygpath -w "$dir/core")"
+  else
+    tar xzf "$dir/$file" -C "$dir/core"
+  fi
+  core=$dir/core
 fi
+export PATH="$core:$PATH"
 
 cat >"$dir/package/package.json" <<'JSON'
 { "name": "@anthropic-ai/claude-code", "version": "0.0.0", "bin": { "claude": "cli.js" } }
@@ -55,7 +61,24 @@ fs.writeFileSync(path.join(sessions, `${process.pid}.json`), JSON.stringify({ pi
 console.log(`stand-in ${id}`);
 setInterval(() => {}, 1000);
 JS
-(cd "$dir/package" && npm pack --silent >/dev/null && npm install -g --silent ./*.tgz)
+(cd "$dir/package" && npm pack --silent >/dev/null)
+
+if [[ -n "$windows" ]]; then
+  npm install -g --silent "$dir"/package/*.tgz
+  # The core brings nothing back for an administrator, which CI's Windows user is.
+  RESUME_UNELEVATED=$(cygpath -wa "$(dirname "$0")/unelevated.ps1"); export RESUME_UNELEVATED
+  powershell -NoProfile -ExecutionPolicy Bypass -File "$RESUME_UNELEVATED" "$(cygpath -w "$(command -v apc)") server start"
+  for _ in $(seq 60); do apc server status >/dev/null 2>&1 && break; sleep 0.5; done
+else
+  npm install -g --silent --prefix "$dir/npm" "$dir"/package/*.tgz
+  # A home of its own, whose shells find the stand-in and this core whatever the system's files set.
+  export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+  export HOME="$dir/home" XDG_CONFIG_HOME="$dir/config" XDG_STATE_HOME="$dir/state" XDG_RUNTIME_DIR="$dir/run"
+  unset ZDOTDIR ENV BASH_ENV CLAUDE_CONFIG_DIR
+  mkdir -m 700 "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
+  export PATH="$dir/npm/bin:$PATH"
+  for rc in .profile .bash_profile .bashrc .zprofile .zshrc; do printf 'export PATH=%q\n' "$PATH" >"$HOME/$rc"; done
+fi
 
 export RESUME_LIVE='claude --model opus --permission-mode plan "the first message"'
 "$@" claude_returns_to_its_conversation -- --ignored --nocapture --test-threads 1

@@ -1,10 +1,10 @@
 // The changed files of one repository, kept up to date. No drawing here.
-import { spaces, panes, focused, exec, watchFolder, window } from "herdr";
+import { spaces, panes, focused, exec, watchFolder, window } from "apollo";
 import { chunkPath, newFile, order, parseFile, patchOf, replaced, splitDiff, tidy, unquote } from "./diff.js";
 import { script } from "./git.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
-const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+const scans = globalThis[Symbol.for("apollo.repoStatus.v2")] ??= new Map();
 
 async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
   const repo = JSON.stringify([on, root]), now = Date.now();

@@ -870,7 +870,7 @@ float4 opaque_quad_fragment(OpaqueQuadFragmentInput input): SV_Target {
     return input.color;
 }
 
-// HERDR: Solid unrounded borderless translucent quads (opaque rectangles are
+// APOLLO: Solid unrounded borderless translucent quads (opaque rectangles are
 // already drawn by opaque_quad_pipeline and culled here identically to quad_vertex).
 OpaqueQuadFragmentInput plain_quad_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
     uint quad_id = batch_start_index + instance_id;
@@ -1030,7 +1030,7 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
     return input.color * float4(1., 1., 1., alpha);
 }
 
-// HERDR: on a CPU rasterizer, blend the two blurred rectangle edges with
+// APOLLO: on a CPU rasterizer, blend the two blurred rectangle edges with
 // the rounded shape's distance instead of raising each corner to a power.
 ShadowFragmentInput shadow_software_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
     return shadow_vertex(vertex_id, instance_id);

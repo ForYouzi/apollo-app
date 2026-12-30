@@ -201,7 +201,7 @@ pub struct X11ClientState {
 
     pub(crate) scale_factor: f32,
 
-    // HERDR: dynamically loaded libxkbcommon-x11 symbols.
+    // APOLLO: dynamically loaded libxkbcommon-x11 symbols.
     xkb_x11: XkbX11,
     xkb_context: xkbc::Context,
     pub(crate) xcb_connection: Rc<XCBConnection>,
@@ -812,7 +812,7 @@ impl X11Client {
 
     pub fn enable_ime(&self) {
         let mut state = self.0.borrow_mut();
-        // HERDR: reuse existing XIM IC once connected instead of leaking new ICs per FocusIn.
+        // APOLLO: reuse existing XIM IC once connected instead of leaking new ICs per FocusIn.
         if !state.has_xim()
             || !state.xim_handler.as_ref().is_some_and(|handler| handler.connected)
         {
@@ -1076,7 +1076,7 @@ impl X11Client {
                 // Set last scroll values to `None` so that a large delta isn't created if scrolling is done outside the window (the valuator is global)
                 reset_all_pointer_device_scroll_positions(&mut state.pointer_device_states);
                 state.keyboard_focused_window = None;
-                // HERDR: unset XIM focus on FocusOut while keeping the IC alive.
+                // APOLLO: unset XIM focus on FocusOut while keeping the IC alive.
                 if state.has_xim()
                     && let Some((mut ximc, mut handler)) = state.take_xim()
                 {
@@ -1209,7 +1209,7 @@ impl X11Client {
                         }
                         let composing = compose_state.status() == xkbc::Status::Composing;
                         state.compose_state = Some(compose_state);
-                        // HERDR: a dead key's physical US key must not reach Kitty input.
+                        // APOLLO: a dead key's physical US key must not reach Kitty input.
                         if composing {
                             return Some(());
                         }
@@ -1218,7 +1218,7 @@ impl X11Client {
                 };
                 drop(state);
                 if let Some(text) = composed_text {
-                    // HERDR: Commit through IME so the marked accent is replaced and cleared.
+                    // APOLLO: Commit through IME so the marked accent is replaced and cleared.
                     window.handle_ime_commit(text);
                 } else {
                     window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {

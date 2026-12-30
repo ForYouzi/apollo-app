@@ -1,7 +1,7 @@
 //! Shipped JS descriptions and native rendering regressions.
 use super::*;
 use gpui::TestAppContext;
-use herdr_shell::{ShellRuntime, plugin::DescriptionSession, policy::Policy};
+use apollo_shell::{ShellRuntime, plugin::DescriptionSession, policy::Policy};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
@@ -15,7 +15,7 @@ use std::{
 fn mod_text_selection_stays_in_its_shell_root(cx: &mut TestAppContext) {
     use gpui::*;
     use gpui_base::{SelectableText, TextSelection, TextView, TextViewState};
-    use herdr_shell::ShellRoot;
+    use apollo_shell::ShellRoot;
 
     struct Column {
         texts: Vec<Entity<TextViewState>>,
@@ -38,7 +38,7 @@ fn mod_text_selection_stays_in_its_shell_root(cx: &mut TestAppContext) {
             }))
         }
     }
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let mut texts = Vec::new();
     let (_, cx) = cx.add_window_view(|window, cx| {
         let roots = ["LEFT", "CENTER", "RIGHT"].into_iter().map(|label| {
@@ -85,7 +85,7 @@ fn mod_text_selection_stays_in_its_shell_root(cx: &mut TestAppContext) {
 fn mod_clipboard_shortcuts_follow_focus_and_reload(cx: &mut TestAppContext) {
     use gpui::*;
     use gpui_base::{TextView, TextViewState, input::{Input, InputState}};
-    use herdr_shell::ShellRoot;
+    use apollo_shell::ShellRoot;
 
     struct Content {
         input: Entity<InputState>,
@@ -103,8 +103,8 @@ fn mod_clipboard_shortcuts_follow_focus_and_reload(cx: &mut TestAppContext) {
     struct Root(Entity<ShellRoot>);
     impl Render for Root {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().key_context("Herdr layout=main").size_full()
-                .on_action(|action: &herdr_shell::action::ShellAction, _, app| {
+            div().key_context("Apollo layout=main").size_full()
+                .on_action(|action: &apollo_shell::action::ShellAction, _, app| {
                     assert_eq!(action.id(), "app.help");
                     app.write_to_clipboard(ClipboardItem::new_string("override".into()));
                 })
@@ -112,7 +112,7 @@ fn mod_clipboard_shortcuts_follow_focus_and_reload(cx: &mut TestAppContext) {
         }
     }
     let install = |keys: &str, app: &mut App| crate::keys::install(crate::keys::parse(keys, app).unwrap(), app);
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     cx.update(|app| install(crate::keys::DEFAULTS, app));
     let text = cx.new(|cx| TextViewState::markdown("selected", cx));
     let plain = cx.update(|app| app.focus_handle());
@@ -181,7 +181,7 @@ impl Staged {
     fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let path = crate::test_tmp().join(format!(
-            "herdr-render-{}-{}",
+            "apollo-render-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -211,7 +211,7 @@ impl Staged {
     fn wrapper(&self, entry: &str, setup: &str) -> PathBuf {
         let dir = self.0.clone();
         std::fs::write(dir.join("main.js"), format!(
-            "import Real from './{entry}/main.js'; import * as herdr from 'herdr'; export default class Scenario extends Real {{ init(props, cx) {{ super.init(props, cx); {setup} }} }}"
+            "import Real from './{entry}/main.js'; import * as apollo from 'apollo'; export default class Scenario extends Real {{ init(props, cx) {{ super.init(props, cx); {setup} }} }}"
         )).unwrap();
         dir
     }
@@ -250,6 +250,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("props".into(), props),
         ("checking".into(), json!(false)),
         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
+        ("machineRecords".into(), Value::Null),
         ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("terminalRows".into(), Value::Null), ("panes".into(), json!([])), ("focused".into(), Value::Null),
         ("layout".into(), serde_json::from_str(include_str!("../../defaults/layouts/main.json")).unwrap()),
         ("layoutOptions".into(), json!({})),
@@ -258,7 +259,6 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("settings".into(), serde_json::to_value(crate::settings::Settings::default()).unwrap()),
         ("themes".into(), json!([{"name":"graphite", "colors": &*crate::settings::theme()}])),  ("fonts".into(), json!(["Monospace", "Sans"])),
         ("updates".into(), update),
-        ("telemetry".into(), json!({"enabled":true,"setting":true,"sends":true,"off_because":null,"endpoint":"https://invalid.example", "draft":{},"queued":[],"last_sent":null})),
         ("window".into(), json!({"platform":"linux","titlebar":"none","buttons":true,"maximized":false,"fullscreen":false,"active":true,"visible":true})),
         ("placement".into(), Value::Null),
         ("home".into(), json!("/fixture")), ("appHome".into(), json!("/fixture/app")),
@@ -283,15 +283,15 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
 
 fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostModule {
     let settings_frame = values.contains_key("unavailableLayoutOptions");
-    let mut module = HostModule::new("herdr");
+    let mut module = HostModule::new("apollo");
+    let bound: Vec<(String, String, String)> = values["keys"].as_array().into_iter().flatten().map(|k| { let field = |name: &str| k[name].as_str().unwrap().to_owned(); (field("section"), field("keys"), field("action")) }).collect();
+    module = module.function("directKey", move |a| {
+        let actions: Vec<String> = (0..2).filter_map(|i| a.get(i)?.as_str().map(str::to_owned)).collect();
+        Ok(crate::keys::direct_in(bound.clone(), &actions).map_or(HostValue::Null, HostValue::from))
+    });
     for (name, value) in values {
         module = module.function(name, move |_| Ok(to_host(&value)));
     }
-    module = module.function("feedbackPreview", |a| {
-        Ok(to_host(
-            &json!({"available":false,"body":{"message":a.string(0)?,"email":a.string(1)?}}),
-        ))
-    });
     let shared = calls.clone();
     module = module.function("shared", move |a| {
         Ok(shared.borrow().shared.get(a.string(0)?).map(to_host).unwrap_or(HostValue::Null))
@@ -326,20 +326,17 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
             })
         });
     }
-    for name in ["feedbackPasteImage", "feedbackClearImages", "feedbackAttachImages"] {
-        module = module.function(name, |_| Ok(HostValue::Null));
-    }
-    module = module.async_function("feedbackPickImages", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("knownAgents", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("highlightCode", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("pasteText", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("sendText", |_| Ok(async { Ok(HostValue::Null) }));
+    module = module.async_function("ask", |_| Ok(async { Ok(to_host(&json!({ "repo": null, "folder": "/fixture/repo", "home": "/fixture", "worktrees": [] }))) }));
     module = module.async_function("pickFolder", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("pickFiles", |_| Ok(async { Ok(HostValue::Null) }));
-    module = module.async_function("nextCommand", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
-    module = module.async_function("nextSystemNotificationClick", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
-    module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
-    for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback"] {
+    module = module.async_function("nextCommand", |_| Ok(std::future::pending::<apollo_shell::HostResult>()));
+    module = module.async_function("nextSystemNotificationClick", |_| Ok(std::future::pending::<apollo_shell::HostResult>()));
+    module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<apollo_shell::HostResult>()));
+    for name in ["exec", "apc", "readTextFile", "writeTextFile"] {
         let calls = calls.clone();
         module = module.async_function(name, move |a| {
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
@@ -352,20 +349,23 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                     .and_then(|p| p.strip_suffix(".json"))
                     .filter(|n| crate::window::shipped_layouts().contains(n))
                     .map(|_| json!("{}")),
-                "hc" if first == json!(["machine", "ls", "--json"]) => {
+                "apc" if first == json!(["machine", "ls", "--json"]) => {
                     Some(json!({"code":0,"stdout":"{\"machines\":[{\"name\":\"remote\",\"state\":\"online\"}]}","stderr":""}))
                 }
-                "exec" if first == "hc" && a.get(1).map(from_host) == Some(json!(["machine", "add", "--json", "--", "host"])) => {
-                    Some(json!({"code":1,"stdout":"{\"error\":{\"kind\":\"hc_missing\",\"message\":\"hc is not installed on host\"}}","stderr":""}))
+                "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["machine", "ls", "--json"])) => {
+                    Some(json!({"code":0,"stdout":"{\"machines\":[]}","stderr":""}))
                 }
-                "exec" if first == "hc" && a.get(1).map(from_host) == Some(json!(["--version"])) => Some(json!({"code":0,"stdout":"hc 0.1.23\n","stderr":""})),
-                "hc" if first == json!(["--json", "network", "status"]) => {
+                "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["machine", "add", "--json", "--", "host"])) => {
+                    Some(json!({"code":1,"stdout":"{\"error\":{\"kind\":\"apc_missing\",\"message\":\"apc is not installed on host\"}}","stderr":""}))
+                }
+                "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["--version"])) => Some(json!({"code":0,"stdout":"apollo-core 0.1.23\n","stderr":""})),
+                "apc" if first == json!(["--json", "network", "status"]) => {
                     Some(json!({"code":0,"stdout":"{\"joined\":false,\"admin\":false}","stderr":""}))
                 }
-                "exec" if first == "hc" && a.get(1).map(from_host) == Some(json!(["--json", "network", "status"])) => {
+                "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["--json", "network", "status"])) => {
                     Some(json!({"code":0,"stdout":"{\"joined\":false,\"admin\":false}","stderr":""}))
                 }
-                "exec" if first == "hc" && a.get(1).map(from_host) == Some(json!(["--json", "server", "status"])) => {
+                "exec" if first == "apc" && a.get(1).map(from_host) == Some(json!(["--json", "server", "status"])) => {
                     Some(json!({"code":0,"stdout":"{\"core\":{\"name\":\"desktop\"}}","stderr":""}))
                 }
                 // The files panel lists a folder with sh: kind and name pairs.
@@ -411,7 +411,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
 
 #[gpui::test]
 fn mod_copies_share_code_without_sharing_props_state_or_lifetime(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let root = staged.0.join("cache");
     std::fs::create_dir_all(&root).unwrap();
@@ -419,7 +419,6 @@ fn mod_copies_share_code_without_sharing_props_state_or_lifetime(cx: &mut TestAp
 import { View, div } from 'gpui-kit';
 import { props, mark, next } from 'copy';
 const evaluation = mark();
-const row = globalThis.__template(value => div().child(value));
 export default class Panel extends View {
   init(_, cx) {
     if (props() === 'bad') throw Error('bad props');
@@ -428,7 +427,7 @@ export default class Panel extends View {
     this.async = 'waiting';
     cx.spawn(async cx => { await next(); this.async = props(); cx.notify(); });
   }
-  render() { return row(props() + ':' + this.count + ':' + evaluation + ':' + this.async); }
+  render() { return div().child(props() + ':' + this.count + ':' + evaluation + ':' + this.async); }
 }
 "#).unwrap();
     let marks = Rc::new(Cell::new(0));
@@ -472,13 +471,13 @@ export default class Panel extends View {
 /// plain text and each kind of code, on added and removed lines and on their changed words.
 #[gpui::test]
 fn code_in_a_diff_can_be_read_in_every_shipped_theme(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let dir = std::env::temp_dir().join(format!("apollo-paint-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("paint.js"), include_str!("../../defaults/mods/changes/paint.js")).unwrap();
     std::fs::write(dir.join("main.js"), r#"
         import { View, div } from "gpui-kit";
-        import { themes } from "herdr";
+        import { themes } from "apollo";
         import { contrast, over, paint } from "./paint.js";
         export default class extends View {
           render() {
@@ -526,7 +525,7 @@ fn code_in_a_diff_can_be_read_in_every_shipped_theme(cx: &mut TestAppContext) {
 fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx: &mut TestAppContext) {
     use std::time::Duration;
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     for started in [false, true] {
         for reload in [false, true] {
             let staged = Staged::new();
@@ -548,7 +547,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
             let reads = preview_reads.clone();
             let mut values = fixture(true, Value::Null, updates("current", "current"));
             values.insert("focused".into(), Value::Null);
-            let herdr = module(values, Rc::new(RefCell::new(Calls::default())))
+            let apollo = module(values, Rc::new(RefCell::new(Calls::default())))
                 .async_function("exec", move |a| {
                     let args = strings(a.get(1));
                     let (output, blocked) = if a.string(0)? == "sh" {
@@ -580,9 +579,9 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                 Ok((executor.now().duration_since(epoch).as_millis() as f64).into())
             });
             let policy = Policy::new()
-                .with_host_module(herdr).unwrap()
+                .with_host_module(apollo).unwrap()
                 .with_host_module(clock).unwrap();
-            herdr_shell::policy::set_default(policy);
+            apollo_shell::policy::set_default(policy);
 
             let window = cx.add_window(|_, _| Empty);
             let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
@@ -592,7 +591,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
             visual.run_until_parked();
             let changes = visual.update(|window, cx| {
                 let root = runtime.try_load(staged.0.join("mods/changes"), window, cx).unwrap();
-                let view: gpui::Entity<herdr_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap();
+                let view: gpui::Entity<apollo_shell::ScriptView> = root.read(cx).content().clone().downcast().unwrap();
                 window.replace_root(cx, |_, _| RootedView(root));
                 view
             });
@@ -636,7 +635,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
 
 #[gpui::test]
 fn mod_code_revisions_share_successes_and_failures_without_poisoning_old_copies(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let root = staged.0.join("cache");
     std::fs::create_dir_all(&root).unwrap();
@@ -684,7 +683,7 @@ export default class Panel extends View { render() { return div().child('version
 
 #[gpui::test]
 fn mod_host_imports_keep_sync_async_and_missing_export_surfaces_distinct(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let root = staged.0.join("cache");
     std::fs::create_dir_all(&root).unwrap();
@@ -772,7 +771,7 @@ fn props() -> Value {
 
 #[gpui::test]
 fn shipped_initial_descriptions(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let start = Instant::now();
     let staged = Staged::new();
     let entries = staged.entries();
@@ -800,14 +799,16 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
 /// person named keeps its name, and a cleared name shows the agent's title again.
 #[gpui::test]
 fn a_named_pane_keeps_its_name_over_the_agent_title(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     const LIVE: &str = "Claude Code: session title";
     // `name`: the pane's name, or none; `tab`: the tab's name and whether someone gave it.
     let values = |name: Option<&str>, tab: (&str, bool)| {
+        // As the app calls one after its program (`tab.automatic`).
         let mut v = fixture(true, props(), updates("current", "current"));
         v.get_mut("spaces").unwrap()[0]["tabs"][0]["name"] = json!(tab.0);
         v.get_mut("spaces").unwrap()[0]["tabs"][0]["named"] = json!(tab.1);
+        v.get_mut("spaces").unwrap()[0]["tabs"][0]["automatic"] = json!(tab.0 == "Pi");
         for item in v.get_mut("panes").unwrap().as_array_mut().unwrap() {
             item["title"] = json!(LIVE);
             item["name"] = Value::Null;
@@ -844,12 +845,17 @@ fn a_named_pane_keeps_its_name_over_the_agent_title(cx: &mut TestAppContext) {
     for entry in lists {
         let cleared = render(entry, values(None, ("1", false)));
         assert!(cleared.contains("session title"), "{entry}: {cleared}");
-        // A tab the person named keeps its name over the pane's.
+        // A tab the person named keeps its name over the pane's; an agent is called as its pane is.
         let tab = render(entry, values(Some("Kept name"), ("Release", true)));
-        assert!(tab.contains("Release") && !tab.contains("Kept name"), "{entry}: {tab}");
+        let bar = entry.ends_with("tabs");
+        assert_eq!((tab.contains("Release"), tab.contains("Kept name")), (bar, !bar), "{entry}: {tab}");
         // A tab named after its program (an automatic name) follows the pane's name.
         let program = render(entry, values(Some("Kept name"), ("Pi", true)));
         assert!(program.contains("Kept name"), "{entry}: {program}");
+        // Unless it was a person who called it that.
+        let mut own = values(None, ("Pi", true));
+        own.get_mut("spaces").unwrap()[0]["tabs"][0]["automatic"] = json!(false);
+        assert!(!render(entry, own).contains("session title"), "{entry}");
     }
     // Two agents in one tab: each row reads its own pane's name (agents()[i].pane_name).
     let mut many = values(None, ("1", false));
@@ -870,33 +876,42 @@ fn a_named_pane_keeps_its_name_over_the_agent_title(cx: &mut TestAppContext) {
     }
 }
 
+/// The name someone gave the agent, then the pane's own, then what the agent says, then the name every pane has.
 #[gpui::test]
-fn sheet_helpers_follow_saved_choices_then_layout_defaults_unless_blocked(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+fn a_pane_is_called_by_the_first_name_there_is(cx: &mut TestAppContext) {
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
-    for (default, saved, status, visible) in [
-        ("show", None, "working", true),
-        ("folded", None, "working", false),
-        ("folded", Some(false), "working", true),
-        ("show", Some(true), "working", false),
-        ("folded", Some(true), "blocked", true),
+    let (agent, shell) = (json!({"key":"claude","name":"Claude Code","agent":true}), json!({"key":"shell","name":"zsh","shell":true}));
+    let named = "Fix Login \u{b7} \u{4fee}\u{590d}";
+    for (given, pane, program, expected) in [
+        (json!(named), json!("server"), &agent, named),
+        (Value::Null, json!("server"), &agent, "server"),
+        (Value::Null, Value::Null, &agent, "Checking the tests"),
+        (Value::Null, json!("server"), &shell, "server"),
+        // Its agent has ended.
+        (Value::Null, Value::Null, &shell, "storefront #2"),
     ] {
-        let mut v = fixture(true, json!({"part":"agents"}), updates("current", "current"));
-        v.insert("checking".into(), json!(true));
-        v.insert("layoutOptions".into(), json!({"helpers":default}));
-        v.get_mut("terminals").unwrap().as_array_mut().unwrap().push(json!({
-            "parent":"t1", "address":"t3", "name":"Helper task", "state":"live", "status":status
-        }));
-        let setup = saved.map(|folded| format!(r#"localStorage.setItem('helpers.folded', '{{"t1":{folded}}}');"#));
-        let tree = describe_with_values(cx, &staged, "mods/sheet-side", v, setup.as_deref()).unwrap();
-        assert!(tree.contains("helper-fold-t1"), "{tree}");
-        assert_eq!(tree.contains("Helper task"), visible, "{default}/{saved:?}/{status}: {tree}");
+        let runs = program["agent"] == true;
+        for header in ["mods/sheet-pane", "mods/pane", "mods/terminals-pane", "mods/peek"] {
+            // These two show the agent's program there, as they always did.
+            let expected = if expected == "Checking the tests" && matches!(header, "mods/pane" | "mods/peek") { "Claude Code" } else { expected };
+            let mut values = fixture(true, json!({"pane":"p1","terminal":"t1"}), updates("current", "current"));
+            values.insert("machines".into(), json!([]));
+            let title = if runs { "Checking the tests" } else { "vim" };
+            values.insert("panes".into(), json!([{"pane":"p1","tab":"c1","terminal":"t1","focused":true,"status":runs.then_some("idle"),"cwd":"/x",
+                "name":pane,"agent_name":given,"agent_terminal":"t1","default_name":"storefront #2","title":title,"program":program}]));
+            values.insert("terminals".into(), json!([{"address":"t1","agent_name":given,"title":title,"program":program}]));
+            values.insert("agents".into(), if runs { json!([{"address":"t1","pane":"p1","status":"idle"}]) } else { json!([]) });
+            let tree = describe_with_values(cx, &staged, header, values, None).unwrap();
+            let shown: Vec<&str> = [named, "server", "Checking the tests", "Claude Code", "storefront #2", "zsh", "vim"].into_iter().filter(|name| tree.contains(&format!("text \"{name}\""))).collect();
+            assert_eq!(shown, [expected], "{header}: {tree}");
+        }
     }
 }
 
 #[gpui::test]
-fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+fn apollo_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (props, expected) in [
         (json!({"part":"spaces"}), "Spaces"),
@@ -936,7 +951,7 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
 /// A pane on another machine names it and the space, and claims no status while that is away.
 #[gpui::test]
 fn a_pane_on_another_machine_says_so(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (terminal, layout, named, needs) in [("t1", "ready", false, true), ("devbox/t1", "ready", true, true), ("devbox/t1", "unavailable", true, false)] {
         let mut values = fixture(true, json!({"pane":"p1"}), updates("current", "current"));
@@ -953,7 +968,7 @@ fn a_pane_on_another_machine_says_so(cx: &mut TestAppContext) {
 /// says how it is now.
 #[gpui::test]
 fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     // Two and a half minutes before each drawing: on a slow machine this test takes longer than the half.
     let since = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 - 150_000;
@@ -998,7 +1013,7 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
         v.get_mut("agents").unwrap().as_array_mut().unwrap().insert(0, second);
     });
     order(&two, &["\"agent-devbox/t1\"", "\"agent-devbox/t2\""]);
-    // The window knows first: hc's list can still say it is connected.
+    // The window knows first: apc's list can still say it is connected.
     let early = tree(cx, 268, "unreachable", "working", "this.spaces.machines[0].state = 'connected';");
     assert!(early.contains("away 2m") && early.contains("text \"Was working\""), "{early}");
     let trying = tree(cx, 268, "connecting", "working", "");
@@ -1015,19 +1030,15 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
         assert!(list.contains("Was working") && !list[list.find("\"agent-devbox/t1\"").unwrap()..].contains("text \"Working\""), "{px}: {list}");
     }
     // What an agent here started there is in its own machine's box, whatever this one shows.
-    let helper = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t1","parent":"t1","state":"live"}])); };
+    let helper = |v: &mut BTreeMap<String, Value>| {
+        v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t1","parent":"t1","state":"live","name":"review"}]));
+        let child = &mut v.get_mut("agents").unwrap()[0];
+        for (key, value) in [("pane", ""), ("tab", ""), ("space", "s1"), ("space_name", "Local")] { child[key] = json!(value); }
+    };
     let across = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &helper);
     order(&across, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);
-    assert!(!across.contains("\"helper-t1-devbox/t1\""), "{across}");
-    // Also with a helper between them that has no row of its own.
-    let between = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t9","parent":"t1","state":"live"},{"address":"devbox/t1","parent":"devbox/t9","state":"live"}])); };
-    let deep = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &between);
-    order(&deep, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);
-    // A helper here that needs you is no status of its parent there while that is away.
-    let kid = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"devbox/t1","state":"live"},{"address":"t8","parent":"devbox/t1","state":"live","status":"error"}])); };
-    let tile = part(cx, "machines", 56, "unreachable", "idle", "", &|v| { kid(v); v.get_mut("theme").unwrap()["blocked"] = json!("#123456"); });
-    assert!(!tile[tile.find("\"agent-devbox/t1\"").unwrap()..].contains(".bg[Str(\"#123456\")]"), "{tile}");
-    // The window is connected, whatever hc's last list said of it: nothing to repair, and its work shows.
+    assert!(across.contains("text \"review\""), "{across}");
+    // The window is connected, whatever apc's last list said of it: nothing to repair, and its work shows.
     for old in ["{name:'devbox', state:'unreachable', why:'a different core answers there (\"new\")'}", "{name:'devbox', state:'needs_login'}", ""] {
         let back = tree(cx, 268, "connected", "working", &format!("this.spaces.machines = [{old}];"));
         assert!(!back.contains("machine-connect-devbox") && !back.contains("needs a login") && !back.contains("asleep"), "{old}: {back}");
@@ -1043,14 +1054,13 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     // Its heading lights up with round corners, like every other row.
     let head = off.lines().find(|line| line.contains("Str(\"machine-devbox\")")).unwrap();
     assert!(head.contains(".rounded[Number(7.0)]") && head.contains(":hover"), "{head}");
-    let record = "this.spaces.machines = []; Object.defineProperty(this.spaces, 'reconnecting', { value: { devbox: { machine: { name: 'devbox' }, removed: true, busy: 0, error: 'cannot reach it' } } });";
-    let failed = part(cx, "machines", 268, "connected", "idle", record, &|v| {
-        v.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null}]));
+    let record = "Object.defineProperty(this.spaces, 'reconnecting', { value: { devbox: { busy: 0, error: 'cannot reach it' } } });";
+    let failed = part(cx, "machines", 268, "unreachable", "idle", record, &|v| {
         v.insert("spaces".into(), json!([]));
         v.insert("agents".into(), json!([]));
     });
     order(&failed, &["\"machine-devbox\"", "text \"devbox\"", "text \"failed \u{b7}\"", "\"machine-connect-devbox\"", "\"machine-error-devbox\"", "text \"cannot reach it\""]);
-    // Its box is there even when `hc machine ls` has not answered.
+    // Its box is there even when `apc machine ls` has not answered.
     let silent = part(cx, "machines", 268, "unreachable", "idle", "this.spaces.machines = [];", &|v| { v.insert("spaces".into(), json!([])); v.insert("agents".into(), json!([])); });
     assert!(silent.contains("\"machine-devbox\"") && silent.contains("away 2m"), "{silent}");
     // Folded: the same boxes as icons.
@@ -1067,7 +1077,7 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
 /// staged folder's drop recreates it, and the folder outlives the test.
 #[gpui::test]
 fn a_described_mod_leaves_no_folder_behind(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let path = staged.0.clone();
     describe(cx, &staged, "mods/agents", true, props(), updates("current", "current"), None).unwrap();
@@ -1080,7 +1090,7 @@ fn a_described_mod_leaves_no_folder_behind(cx: &mut TestAppContext) {
 /// (`app.ready` is always null now: nothing is downloaded).
 #[gpui::test]
 fn settings_row_dots_a_newer_release(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut p = props();
     p["footer"] = json!(true);
@@ -1093,7 +1103,7 @@ fn settings_row_dots_a_newer_release(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn brand_leaves_room_for_macos_traffic_lights_only_outside_full_screen(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (fullscreen, inset) in [(false, true), (true, false)] {
         let mut values = fixture(true, props(), updates("current", "current"));
@@ -1106,7 +1116,7 @@ fn brand_leaves_room_for_macos_traffic_lights_only_outside_full_screen(cx: &mut 
 
 #[gpui::test]
 fn tabs_leave_room_for_macos_traffic_lights(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (platform, titlebar, fullscreen, width, lights, zoom, expected) in [
         ("macos", "none", false, 44, true, 1.0, 32),
@@ -1139,7 +1149,7 @@ fn tabs_leave_room_for_macos_traffic_lights(cx: &mut TestAppContext) {
 /// The macOS window buttons keep their size when the rest gets smaller.
 #[gpui::test]
 fn nothing_is_drawn_under_macos_window_buttons_at_a_small_zoom(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (platform, fullscreen, zoom, inset, narrow_toggle) in [("macos", false, 1.0, "74", true), ("macos", false, 0.5, "154", false), ("macos", true, 0.5, "", true), ("linux", false, 0.5, "", true)] {
         let mut values = fixture(true, json!({"part":"top"}), updates("current", "current"));
@@ -1163,8 +1173,8 @@ fn nothing_is_drawn_under_macos_window_buttons_at_a_small_zoom(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+fn apollo_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut TestAppContext) {
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for platform in ["linux", "windows"] {
         for (width, sidebar, panels) in [(640, 268, true), (530, 268, false), (420, 268, false), (420, 44, true)] {
@@ -1185,8 +1195,8 @@ fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut
 }
 
 #[gpui::test]
-fn herdr_tabs_clear_the_native_traffic_lights_on_a_rail(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+fn apollo_tabs_clear_the_native_traffic_lights_on_a_rail(cx: &mut TestAppContext) {
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (fullscreen, sidebar, inset) in [(false, 44, 32), (false, 268, 11), (true, 44, 11)] {
         let mut values = fixture(true, props(), updates("current", "current"));
@@ -1201,7 +1211,7 @@ fn herdr_tabs_clear_the_native_traffic_lights_on_a_rail(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn windows_tab_buttons_use_matching_vector_icons(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for platform in ["windows", "linux"] {
         for maximized in [false, true] {
@@ -1222,7 +1232,7 @@ fn windows_tab_buttons_use_matching_vector_icons(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn font_pickers_contain_scroll_on_the_wrapper(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for which in ["font", "ui_font"] {
         let mut p = props();
@@ -1238,7 +1248,7 @@ fn font_pickers_contain_scroll_on_the_wrapper(cx: &mut TestAppContext) {
     }
 }
 
-struct RootedView(gpui::Entity<herdr_shell::ShellRoot>);
+struct RootedView(gpui::Entity<apollo_shell::ShellRoot>);
 impl gpui::Render for RootedView {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
         self.0.clone()
@@ -1249,7 +1259,7 @@ impl gpui::Render for RootedView {
 fn a_mod_hears_a_pinch_only_over_its_element(cx: &mut TestAppContext) {
     use gpui::{Modifiers, PinchEvent, TouchPhase, VisualTestContext, point, px};
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r#"
 import { View, div } from "gpui-kit";
@@ -1272,7 +1282,7 @@ export default class Demo extends View {
     });
     let mut context = VisualTestContext::from_window(window.into(), cx);
     context.update(|window, cx| window.draw(cx).clear(cx));
-    let view: gpui::Entity<herdr_shell::ScriptView> = window
+    let view: gpui::Entity<apollo_shell::ScriptView> = window
         .root(&mut context)
         .unwrap()
         .read_with(&context, |root, cx| root.0.read(cx).content().clone().downcast().unwrap());
@@ -1293,7 +1303,7 @@ export default class Demo extends View {
     context.update(|window, cx| window.draw(cx).clear(cx));
 
     let tree = context.update(|_, cx| {
-        view.read(cx).snapshot().map(herdr_shell::RenderSnapshot::debug_tree).unwrap_or_default()
+        view.read(cx).snapshot().map(apollo_shell::RenderSnapshot::debug_tree).unwrap_or_default()
     });
     assert!(tree.contains("log=0.5:moved:20:true -0.25:ended:30:false"), "{tree}");
 }
@@ -1302,7 +1312,7 @@ export default class Demo extends View {
 fn a_mod_hears_mouse_back_and_forward_buttons(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, NavigationDirection, VisualTestContext, point, px};
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r#"
 import { View, div } from "gpui-kit";
@@ -1357,7 +1367,7 @@ export default class Demo extends View {
     });
     let mut context = VisualTestContext::from_window(window.into(), cx);
     context.update(|window, cx| window.draw(cx).clear(cx));
-    let view: gpui::Entity<herdr_shell::ScriptView> = window
+    let view: gpui::Entity<apollo_shell::ScriptView> = window
         .root(&mut context)
         .unwrap()
         .read_with(&context, |root, cx| root.0.read(cx).content().clone().downcast().unwrap());
@@ -1388,7 +1398,7 @@ export default class Demo extends View {
     context.update(|window, cx| window.draw(cx).clear(cx));
 
     let tree = context.update(|_, cx| {
-        view.read(cx).snapshot().map(herdr_shell::RenderSnapshot::debug_tree).unwrap_or_default()
+        view.read(cx).snapshot().map(apollo_shell::RenderSnapshot::debug_tree).unwrap_or_default()
     });
     assert!(
         tree.contains(
@@ -1404,7 +1414,7 @@ fn a_mod_reads_a_text_view_selection_once_it_settles(cx: &mut TestAppContext) {
         Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext, point, px,
     };
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r#"
 import { View, div } from "gpui-kit";
@@ -1431,7 +1441,7 @@ export default class Demo extends View {
     });
     let mut context = VisualTestContext::from_window(window.into(), cx);
     context.update(|window, cx| window.draw(cx).clear(cx));
-    let view: gpui::Entity<herdr_shell::ScriptView> = window
+    let view: gpui::Entity<apollo_shell::ScriptView> = window
         .root(&mut context)
         .unwrap()
         .read_with(&context, |root, cx| root.0.read(cx).content().clone().downcast().unwrap());
@@ -1450,7 +1460,7 @@ export default class Demo extends View {
 
     let snapshot = |context: &VisualTestContext| {
         view.read_with(context, |view, _| {
-            view.snapshot().map(herdr_shell::RenderSnapshot::debug_tree).unwrap_or_default()
+            view.snapshot().map(apollo_shell::RenderSnapshot::debug_tree).unwrap_or_default()
         })
     };
 
@@ -1495,7 +1505,7 @@ fn a_mod_can_show_literal_html_in_a_markdown_text_view(cx: &mut TestAppContext) 
     use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
     use gpui_base::TextSelection;
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r#"
 import { View, div } from "gpui-kit";
@@ -1548,7 +1558,7 @@ export default class Demo extends View {
 fn a_mod_highlights_a_markdown_source_range(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, VisualTestContext, point, px};
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     std::fs::write(staged.0.join("main.js"), r##"
 import { View, div } from "gpui-kit";
@@ -1609,7 +1619,7 @@ export default class Demo extends View {
 
 #[gpui::test]
 fn theme_tiles_show_the_full_name_on_hover(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let long = "catppuccin-macchiato";
     let mut p = props();
@@ -1627,7 +1637,7 @@ fn theme_tiles_show_the_full_name_on_hover(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn settings_lists_agents_with_a_toggle_and_installs_the_missing_ones(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut p = props();
     p["section"] = json!("agents");
@@ -1644,7 +1654,7 @@ fn settings_lists_agents_with_a_toggle_and_installs_the_missing_ones(cx: &mut Te
 
 #[gpui::test]
 fn confirm_dialog_background_follows_the_frame_corners(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut p = props();
     p["title"] = json!("Close space?");
@@ -1656,7 +1666,7 @@ fn confirm_dialog_background_follows_the_frame_corners(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn pane_header_divider_faces_the_terminal(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (position, reveal) in [("bottom", "always"), ("top", "always"), ("", "always"), ("bottom", "hover"), ("top", "hover")] {
         let mut values = fixture(true, props(), updates("current", "current"));
@@ -1685,7 +1695,7 @@ fn pane_header_divider_faces_the_terminal(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn check_materializes_retained_elements_in_a_rendered_view(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for body in [
         "v_flex().h(400).child(v_virtual_list('rows', 0, 28, (i) => 'a', () => { throw new Error('deferred rows ran'); }))",
@@ -1708,7 +1718,7 @@ fn check_materializes_retained_elements_in_a_rendered_view(cx: &mut TestAppConte
 
 #[gpui::test]
 fn long_space_names_use_the_sidebar_width(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let name = "quarterly infrastructure cost review";
     let mut values = fixture(true, props(), updates("current", "current"));
@@ -1717,8 +1727,8 @@ fn long_space_names_use_the_sidebar_width(cx: &mut TestAppContext) {
     // A worktree of the first space's repo, drawn nested under it.
     spaces.insert(1, json!({"id":"s3","index":2,"name":"portal rewrite","folder":"/fixture/portal","machine":null,"branch":null,"active":false,"status":"idle","tabs":[]}));
     // The remote space is on main in a repo named after it: its tail has nothing to show.
-    let git = "this.git[JSON.stringify([null, '/fixture/project'])] = { name: 'herdr', branch: 'feature/rate-limiting', ahead: 0, behind: 0, repo: JSON.stringify([null, '/fixture/project/.git']), linked: false };
-        this.git[JSON.stringify([null, '/fixture/portal'])] = { name: 'herdr', branch: 'portal-rewrite', ahead: 0, behind: 0, repo: JSON.stringify([null, '/fixture/project/.git']), linked: true };
+    let git = "this.git[JSON.stringify([null, '/fixture/project'])] = { name: 'apollo', branch: 'feature/rate-limiting', ahead: 0, behind: 0, repo: JSON.stringify([null, '/fixture/project/.git']), linked: false };
+        this.git[JSON.stringify([null, '/fixture/portal'])] = { name: 'apollo', branch: 'portal-rewrite', ahead: 0, behind: 0, repo: JSON.stringify([null, '/fixture/project/.git']), linked: true };
         this.git[JSON.stringify(['remote', '/remote/project'])] = { name: 'remote', branch: 'main', ahead: 0, behind: 0, repo: JSON.stringify(['remote', '/remote/project/.git']), linked: false };";
     let tree = describe_with_values(cx, &staged, "mods/spaces", values, Some(git)).unwrap();
     let lines: Vec<&str> = tree.lines().collect();
@@ -1739,7 +1749,7 @@ fn long_space_names_use_the_sidebar_width(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn rebuilt_machine_offers_connect_only_for_identity_mismatch(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (state, why, offered) in [
         ("unreachable", "a different core answers there (\"new-id\")", true),
@@ -1761,7 +1771,7 @@ fn rebuilt_machine_offers_connect_only_for_identity_mismatch(cx: &mut TestAppCon
 
 #[gpui::test]
 fn machine_logout_warning_tracks_current_remote_state(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for state in ["false", "true", "null", "undefined"] {
         let setup = format!("this.tab = 'ssh'; this.hosts = []; this.added = [{{name:'cloud', target:'host', keeps_running_after_logout:{state}, logout_linger_user:'-alice'}}];");
@@ -1777,7 +1787,7 @@ fn machine_logout_warning_tracks_current_remote_state(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn machine_picker_keeps_long_lists_scrollable(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let tree = describe(
         cx, &staged, "mods/machine-add", false, props(), updates("current", "current"),
@@ -1792,7 +1802,7 @@ fn machine_picker_keeps_long_lists_scrollable(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_machine_without_the_core_is_offered_the_install_and_nothing_else_happens(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let calls = Rc::new(RefCell::new(Calls::default()));
     let policy = Policy::new().with_host_module(module(fixture(false, props(), updates("current", "current")), calls.clone())).unwrap();
@@ -1804,30 +1814,30 @@ fn a_machine_without_the_core_is_offered_the_install_and_nothing_else_happens(cx
     cx.run_until_parked();
     window.update(cx, |_, window, cx| {
         let tree = session.describe(window, cx).unwrap();
-        for text in ["herdr-core isn't on host yet", "This puts version 0.1.23 in your home folder on host.", "Not now", "Install and add"] {
+        for text in ["apollo-core isn't on host yet", "This puts version 0.1.23 in your home folder on host.", "Not now", "Install and add"] {
             assert!(tree.contains(text), "{text}: {tree}");
         }
-        assert!(!tree.contains("hc machine add"), "no command to copy: {tree}");
+        assert!(!tree.contains("apc machine add"), "no command to copy: {tree}");
         window.remove_window();
     }).unwrap();
     let calls = calls.borrow();
-    // An install would be `hc run`, which the fixture does not expect.
+    // An install would be `apc run`, which the fixture does not expect.
     assert!(calls.unexpected.is_empty(), "{:?}", calls.unexpected);
     assert!(!calls.effects.iter().any(|(name, _)| name == "openOverlay" || name == "closeOverlay"), "it stays in the dialog");
 }
 
 #[gpui::test]
 fn every_step_of_a_setup_draws_with_its_words_and_buttons(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let asking = |kind: &str, text: &str| json!({"at":"asking","screen":"s","again":false,"question":{"kind":kind,"text":text,"algorithm":"ED25519","fingerprint":"SHA256:abc"}});
     let password = "sam@lisbon's password:";
     for (step, login, shows, hides) in [
         (json!({"at":"connecting"}), false, vec!["Connecting to lisbon…", "Cancel"], vec!["ma-field", "Show terminal"]),
         (json!({"at":"signing"}), false, vec!["Signing in to lisbon…", "Show terminal"], vec!["ma-field"]),
-        (json!({"at":"missing","outdated":true}), false, vec!["herdr-core on lisbon is too old", "Update and add"], vec!["Show terminal"]),
-        (json!({"at":"installing"}), false, vec!["Installing herdr-core on lisbon…", "Connected", "Close"], vec!["Cancel", "Show terminal"]),
-        (json!({"at":"installing","began":1}), false, vec!["Installing herdr-core on lisbon…", "Show terminal"], vec![]),
+        (json!({"at":"missing","outdated":true}), false, vec!["apollo-core on lisbon is too old", "Update and add"], vec!["Show terminal"]),
+        (json!({"at":"installing"}), false, vec!["Installing apollo-core on lisbon…", "Connected", "Close"], vec!["Cancel", "Show terminal"]),
+        (json!({"at":"installing","began":1}), false, vec!["Installing apollo-core on lisbon…", "Show terminal"], vec![]),
         (asking("trust", "?"), false, vec!["First time connecting to lisbon", "Compare this ED25519 fingerprint", "SHA256:abc", "Trust and connect"], vec!["ma-field"]),
         (asking("password", password), false, vec!["lisbon wants your password", "lisbon asks:", password, "ma-field", "Goes only to SSH. Apollo doesn't keep it.", "Sign in"], vec!["on this computer"]),
         (asking("code", "(sam@lisbon) Verification code:"), false, vec!["lisbon wants a code", "lisbon asks:"], vec!["on this computer"]),
@@ -1852,13 +1862,13 @@ fn every_step_of_a_setup_draws_with_its_words_and_buttons(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_machine_that_needs_a_login_has_a_sign_in_button_everywhere(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let machines = "this.machines = [{name:'cloud', state:'needs_login', target:'host'}];";
     for (dir, frame, setup, button) in [("mods/spaces", false, machines, "machine-login-cloud"), ("frame/welcome", true, "this.page = 2; this.machines = [{name:'cloud', state:'needs_login', target:'host'}];", "w-login-cloud")] {
         let tree = describe(cx, &staged, dir, frame, props(), updates("current", "current"), Some(setup)).unwrap();
         assert!(tree.contains(button) && tree.contains("Sign in") && tree.contains("Needs a login"), "{dir}: {tree}");
-        assert!(!tree.contains("hc machine login"), "{dir}: {tree}");
+        assert!(!tree.contains("apc machine login"), "{dir}: {tree}");
     }
     // The bar over the live terminal, when the person answers there.
     let mut bar = props();
@@ -1866,32 +1876,14 @@ fn a_machine_that_needs_a_login_has_a_sign_in_button_everywhere(cx: &mut TestApp
     let tree = describe(cx, &staged, "mods/machine-add", false, bar, updates("current", "current"), None).unwrap();
     assert!(tree.contains("Answer lisbon here") && tree.contains("ma-terminal-close") && !tree.contains("Add a machine"), "{tree}");
     let mut toast = props();
-    toast["body"] = json!("cloud needs login; run hc machine login cloud");
+    toast["body"] = json!("cloud needs login; run apc machine login cloud");
     let tree = describe(cx, &staged, "mods/toast", false, toast, updates("current", "current"), None).unwrap();
-    assert!(tree.contains("cloud needs a login") && tree.contains("toast-login") && !tree.contains("hc machine login"), "{tree}");
-}
-
-#[gpui::test]
-fn privacy_says_why_usage_data_is_off(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let staged = Staged::new();
-    for (why, says) in [("APOLLO", "Off: Apollo collects no usage data."), ("DO_NOT_TRACK", "Off for now: DO_NOT_TRACK is set where Apollo started.")] {
-        let mut p = props();
-        p["section"] = json!("privacy");
-        let mut values = fixture(true, p, updates("current", "current"));
-        values.insert("telemetry".into(), json!({"enabled":false,"setting":true,"sends":why != "APOLLO","off_because":why,"endpoint":"https://invalid.example","draft":null,"queued":[],"last_sent":null}));
-        let tree = describe_with_values(cx, &staged, "frame/settings", values, None).unwrap();
-        assert!(tree.contains(says), "{why}: {tree}");
-        if why == "APOLLO" {
-            assert!(!tree.contains("Off for now") && !tree.contains("built from source"), "{why}: {tree}");
-            assert!(tree.contains("Apollo never sends usage data."), "{why}: {tree}");
-        }
-    }
+    assert!(tree.contains("cloud needs a login") && tree.contains("toast-login") && !tree.contains("apc machine login"), "{tree}");
 }
 
 #[gpui::test]
 fn palette_lists_the_entries_mods_declare_in_their_mod_json(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let probe = staged.0.join("mods/probe");
     std::fs::create_dir_all(&probe).unwrap();
@@ -1923,7 +1915,7 @@ fn palette_lists_the_entries_mods_declare_in_their_mod_json(cx: &mut TestAppCont
 
 #[gpui::test]
 fn option_key_settings_are_only_shown_on_macos(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for platform in ["linux", "windows", "macos"] {
         let mut p = props();
@@ -1940,10 +1932,10 @@ fn option_key_settings_are_only_shown_on_macos(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn settings_sections_and_updates(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let start = Instant::now();
     let staged = Staged::new();
-    for section in ["look", "alerts", "privacy", "updates"] {
+    for section in ["look", "alerts", "updates"] {
         let mut p = props();
         p["section"] = json!(section);
         describe(cx, &staged, "frame/settings", true, p, updates("current", "current"), None).unwrap();
@@ -1955,7 +1947,7 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
             let tree = describe(cx, &staged, "frame/settings", true, p, updates(app, core), None)
                 .unwrap_or_else(|e| panic!("updates/{app}/{core}: {e:#}"));
             assert_eq!(tree.matches("st-check-updates").count(), usize::from(app != "source"), "{tree}");
-            assert!(tree.contains("herdr-core") && tree.contains("0.1.5"), "{app}/{core}: {tree}");
+            assert!(tree.contains("apollo-core") && tree.contains("0.1.5"), "{app}/{core}: {tree}");
             assert!(tree.contains("st-app-update") && tree.contains("Releases"), "{app}/{core}: {tree}");
             assert_eq!(tree.contains("Apollo 0.1.1 is out"), app == "latest", "{app}/{core}: {tree}");
             assert_eq!(tree.contains("st-core-update"), core == "ready", "{app}/{core}: {tree}");
@@ -1986,14 +1978,14 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
         ("off", "current", false, "Automatic checks are off."),
         ("auto", "current", false, "Notify only"),
         ("notify", "latest", false, "Apollo 0.1.1 is out"),
-        ("off", "source", true, "HERDR_APP_NO_UPDATE"),
+        ("off", "source", true, "APOLLO_APP_NO_UPDATE"),
     ] {
         let mut p = props();
         p["section"] = json!("updates");
         let mut u = updates(app, "current");
         u["mode"] = json!(mode);
         u["checked"] = Value::Null;
-        u["off_because"] = json!(disabled.then_some("HERDR_APP_NO_UPDATE"));
+        u["off_because"] = json!(disabled.then_some("APOLLO_APP_NO_UPDATE"));
         let tree = describe(cx, &staged, "frame/settings", true, p, u, None).unwrap();
         assert!(tree.contains(expected), "updates/{mode}/{app}: {tree}");
         assert_eq!(tree.contains("st-check-updates"), !disabled, "{tree}");
@@ -2004,12 +1996,12 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn settings_can_check_again_when_both_updates_are_available(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut update = updates("latest", "ready");
     update["mode"] = json!("off");
     let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"updates"}), update, None).unwrap();
-    for label in ["Download", "Update herdr-core", "Check now"] {
+    for label in ["Download", "Update apollo-core", "Check now"] {
         assert!(tree.contains(label), "{label}: {tree}");
     }
     assert_eq!(tree.matches("st-check-updates").count(), 1, "{tree}");
@@ -2017,7 +2009,7 @@ fn settings_can_check_again_when_both_updates_are_available(cx: &mut TestAppCont
 
 #[gpui::test]
 fn update_dots_follow_new_apollo_releases_in_every_mode(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for (mode, app) in [("auto", "current"), ("auto", "latest"), ("notify", "latest"), ("off", "latest")] {
         let mut u = updates(app, "current");
@@ -2039,7 +2031,7 @@ fn animated_images_advance_with_explicit_and_implicit_ids(cx: &mut TestAppContex
     use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
     use std::{sync::Arc, time::Duration};
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let mut bytes = Vec::new();
     {
         let mut encoder = GifEncoder::new(&mut bytes);
@@ -2121,7 +2113,7 @@ fn animated_images_advance_with_explicit_and_implicit_ids(cx: &mut TestAppContex
 
 #[gpui::test]
 fn settings_link_to_the_releases_page(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut p = props();
     p["section"] = json!("updates");
@@ -2131,7 +2123,7 @@ fn settings_link_to_the_releases_page(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn local_state_and_overlay_initial_descriptions(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let start = Instant::now();
     let staged = Staged::new();
     for page in 1..=4 {
@@ -2146,31 +2138,7 @@ fn local_state_and_overlay_initial_descriptions(cx: &mut TestAppContext) {
         )
         .unwrap();
         let expected = ["Apollo runs your terminals in the background", "Add your other machines", "Choose your panels", "Make it yours"][page - 1];
-        assert!(tree.contains(expected) && !tree.contains("Send feedback"), "welcome page {page}: {tree}");
-    }
-    for setup in ["", "this.sent = true;", "this.error = 'Fixture error';"] {
-        let tree = describe(
-            cx,
-            &staged,
-            "frame/feedback",
-            true,
-            props(),
-            updates("current", "current"),
-            Some(setup),
-        )
-        .unwrap();
-        assert!(tree.contains("Apollo does not send feedback.") && !tree.contains("feedback-send"), "{tree}");
-        if setup.is_empty() {
-            assert!(
-                tree.contains("Input #") && tree.contains("Textarea #") && tree.contains("A prefilled message"),
-                "{tree}"
-            );
-        } else {
-            assert!(
-                tree.contains(if setup.contains("sent") { "Sent. Thanks" } else { "Fixture error" }),
-                "{tree}"
-            );
-        }
+        assert!(tree.contains(expected) && !tree.contains("Coming from"), "welcome page {page}: {tree}");
     }
     for query in ["settings", "no-such-command"] {
         let tree = describe(
@@ -2222,7 +2190,7 @@ fn local_state_and_overlay_initial_descriptions(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn duplicate_element_negative_control(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let dir = staged.0.join("negative");
     std::fs::create_dir(&dir).unwrap();
@@ -2305,7 +2273,7 @@ fn shipped_layouts_and_keys(cx: &mut gpui::TestAppContext) {
 
 #[gpui::test]
 fn picker_scrolls_the_selection_into_view(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut values = fixture(true, props(), updates("current", "current"));
     let tabs: Vec<Value> = (1..=12)
@@ -2325,7 +2293,7 @@ fn picker_scrolls_the_selection_into_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn status_bar_shows_the_real_palette_key(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut bound = fixture(true, props(), updates("current", "current"));
     bound.insert("keys".into(), json!([{"section":"global","keys":"ctrl-p","action":"app.palette"}]));
@@ -2333,15 +2301,18 @@ fn status_bar_shows_the_real_palette_key(cx: &mut TestAppContext) {
     assert!(tree.contains("Ctrl P  commands"), "hint must show the real binding: {tree}");
     assert!(!tree.contains("⇧ P"), "stale hardcoded hint: {tree}");
 
-    let mut unbound = fixture(true, props(), updates("current", "current"));
-    unbound.insert("keys".into(), json!([{"section":"global","keys":"ctrl-k","action":"app.help"}]));
-    let tree = describe_with_values(cx, &staged, "mods/workspace-status", unbound, None).unwrap();
-    assert!(tree.contains("text \"commands\""), "unbound hint still offers commands without inventing a key: {tree}");
+    // The palette's own key can need another one first: that is no hint.
+    for keys in [json!([{"section":"global","keys":"ctrl-k","action":"app.help"}]), json!([{"section":"global","keys":"ctrl-b p","action":"app.palette"}])] {
+        let mut unbound = fixture(true, props(), updates("current", "current"));
+        unbound.insert("keys".into(), keys);
+        let tree = describe_with_values(cx, &staged, "mods/workspace-status", unbound, None).unwrap();
+        assert!(tree.contains("text \"commands\""), "unbound hint still offers commands without inventing a key: {tree}");
+    }
 }
 
 #[gpui::test]
 fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut p = props();
     p["section"] = json!("machines");
@@ -2426,7 +2397,7 @@ fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
     .unwrap();
     assert!(tree4.contains("Restart to switch to Ubuntu"), "pending distro must be explicit: {tree4}");
     assert!(tree4.contains("st-wsl-button") && tree4.contains("Ubuntu (WSL)"), "selector must show the saved choice: {tree4}");
-    assert!(tree4.contains("Connected · hc"), "active connection must remain visible: {tree4}");
+    assert!(tree4.contains("Connected · apc"), "active connection must remain visible: {tree4}");
     let mut local_lines = tree4.lines().skip_while(|line| !line.contains("st-local-machine"));
     let local_row = local_lines.next().expect("This computer row");
     let indent = local_row.len() - local_row.trim_start().len();
@@ -2436,7 +2407,7 @@ fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn settings_wsl_list_error_keeps_selected_or_active_picker(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     for active in [false, true] {
         let mut p = props();
@@ -2453,7 +2424,7 @@ fn settings_wsl_list_error_keeps_selected_or_active_picker(cx: &mut TestAppConte
 
 #[gpui::test]
 fn settings_wsl_distinguishes_active_and_pending_distros(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let mut p = props();
     p["section"] = json!("machines");
@@ -2475,7 +2446,7 @@ fn settings_wsl_distinguishes_active_and_pending_distros(cx: &mut TestAppContext
 
 #[gpui::test]
 fn status_bar_counts_agents_in_the_singular_and_the_plural(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let staged = Staged::new();
     let agent = |n: u32| json!({"address":format!("t{n}"),"pane":format!("p{n}"),"space":"s1","space_name":"Local","tab":"tab1","tab_index":1,"tab_name":"Build","status":"blocked","app":"pi","program":null,"title":"Build","seq":n,"focused":n==1});
 

@@ -2,22 +2,22 @@
 
 [简体中文](Home-zh-CN)
 
-Apollo is a desktop app for terminals and coding agents, a fork of [herdr-app](https://github.com/herdrdev/herdr-app).
+Apollo is a desktop app for terminals and coding agents.
 **Start with [Install](Install)**, then [Usage](Usage).
 
 ### User guide
 
-- [Install](Install) — download, first launch, Windows without a GPU, herdr-core and updates
+- [Install](Install) — download, first launch, Windows without a GPU, apollo-core and updates
 - [Usage](Usage) — spaces, tabs and panes, agents, files and changes, links, other machines
 - [Customize](Customize) — settings, layouts, themes and keys
 - [Layouts and Mods](Layouts-and-Mods) — change the whole window with layouts and JavaScript mods
-- [Security and Privacy](Security-and-Privacy) — what mods can do, what stays on disk, updates and telemetry
+- [Security and Privacy](Security-and-Privacy) — what mods can do, what stays on disk, and updates
 
 ### Reference
 
 - [Commands](Commands) — every app command and its arguments
 - [For Agents](For-Agents) — how agents inspect and drive the window
-- [Labels](Labels) — seen and pinned state shared between Herdr clients
+- [Labels](Labels) — what Apollo clients share about an agent: seen, pinned and its name
 
 ### Build and contribute
 

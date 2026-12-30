@@ -1,4 +1,4 @@
-import { appHome, notify, readTextFile, writeTextFile } from "herdr";
+import { appHome, notify, readTextFile, writeTextFile } from "apollo";
 
 const path = () => `${appHome()}/settings.json`;
 

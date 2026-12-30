@@ -1,7 +1,7 @@
 //! The app's shared world, the same for every layout: spaces, each with
 //! tabs (named pieces of work), each tab holding its terminals and
 //! how they're split. Plus which pane has focus and agent attention (done vs
-//! seen) with Herdr's rollup. Pure data; the window drives it.
+//! seen) with Apollo's rollup. Pure data; the window drives it.
 
 use crate::layout::{Axis, Content, Node};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 pub struct Tab {
     pub id: String,
     pub name: String,
+    /// The app gave it its name, after what was started there: nobody named it.
+    pub automatic: bool,
     /// The arrangement: a row/column tree of terminal blocks. Its id is the tab's.
     pub root: Node,
     pub focused: Option<String>,
@@ -22,9 +24,6 @@ pub struct Tab {
     /// Put away (ms since the epoch): out of the lists, still running. Comes
     /// back when it's shown or one of its agents needs the person.
     pub settled: Option<u64>,
-    /// Fields of its document entry this build doesn't read (a newer build's),
-    /// written back as they were.
-    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A place to work, plus the folder its new terminals start in.
@@ -32,17 +31,14 @@ pub struct Tab {
 pub struct Space {
     pub id: String,
     /// The name someone gave it; empty: named after where its first
-    /// terminal is (Herdr's way, `Model::space_name`).
+    /// terminal is (Apollo's way, `Model::space_name`).
     pub name: String,
     pub folder: String,
-    /// The machine its terminals run on (`hc machine ls`); None: this one.
+    /// The machine its terminals run on (`apc machine ls`); None: this one.
     pub machine: Option<String>,
     pub tabs: Vec<Tab>,
     /// The selected tab.
     pub active: Option<String>,
-    /// Fields of its document entry this build doesn't read (a newer build's),
-    /// written back as they were.
-    pub rest: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A closed space, so opening it again doesn't ask for its name.
@@ -75,7 +71,7 @@ pub struct Agent {
     pub seen: bool,
     /// Core's turn counter: goes up each time it stops working.
     pub turn: u64,
-    /// The last turn a person looked at on any client (`herdr.seen`, wiki/Labels.md).
+    /// The last turn a person looked at on any client (`apollo.seen`, wiki/Labels.md).
     /// None: no client shares it yet, so `seen` decides.
     pub seen_turn: Option<u64>,
     /// Bumped on every state change (for "most recent" ordering).
@@ -98,7 +94,7 @@ pub struct Model {
     pub folder_info: HashMap<String, FolderInfo>,
 }
 
-/// Herdr's attention priority: blocked > done > working > idle > nothing.
+/// Apollo's attention priority: blocked > done > working > idle > nothing.
 pub fn priority(status: Option<&str>) -> u8 {
     match status {
         Some("blocked") => 4,
@@ -120,12 +116,12 @@ impl Tab {
         Tab {
             id: id.to_owned(),
             name: name.to_owned(),
+            automatic: false,
             focused: Some(pane.id.clone()),
             before: Vec::new(),
             root: Node::container(id, Axis::Row, vec![pane]),
             zoomed: None,
             settled: None,
-            rest: Default::default(),
         }
     }
 
@@ -271,7 +267,7 @@ impl Model {
 
     /// Adds a space at the end and selects it.
     /// What a space is called: its name, else its first terminal's checkout
-    /// (a worktree's own folder; outside git its folder), as Herdr names workspaces.
+    /// (a worktree's own folder; outside git its folder), as Apollo names workspaces.
     pub fn space_name(&self, p: &Space, home: &str) -> String {
         if !p.name.is_empty() {
             return p.name.clone();
@@ -291,74 +287,10 @@ impl Model {
         (p.tabs.iter().position(|x| x.id == c.id).unwrap_or(0) + 1).to_string()
     }
 
-    pub fn add_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab) {
-        self.insert_space(id, name, folder, ctx, true);
-    }
-
-    /// Adds a space without showing it; with no space shown yet, it is shown.
-    pub fn add_space_unshown(&mut self, id: &str, name: &str, folder: &str, ctx: Tab) {
-        self.insert_space(id, name, folder, ctx, false);
-    }
-
-    fn insert_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab, show: bool) {
-        let show = show || self.active_index().is_none();
-        let active = Some(ctx.id.clone());
-        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, tabs: vec![ctx], active, rest: Default::default() });
-        self.recent.retain(|r| r.name != name);
-        if show {
-            self.active = Some(id.to_owned());
-        }
-    }
-
-    /// Adds a tab after the space's selected one and selects it (not the space).
-    pub fn add_tab(&mut self, space: &str, ctx: Tab) -> bool {
-        self.insert_tab(space, ctx, true)
-    }
-
-    /// Adds a tab at the end of the space, so several keep their order; its selected tab stays.
-    pub fn add_tab_unselected(&mut self, space: &str, ctx: Tab) -> bool {
-        self.insert_tab(space, ctx, false)
-    }
-
-    fn insert_tab(&mut self, space: &str, ctx: Tab, select: bool) -> bool {
-        let Some(p) = self.space_mut(space) else { return false };
-        if !select {
-            p.tabs.push(ctx);
-            return true;
-        }
-        let at = p.active.as_deref().and_then(|a| p.tabs.iter().position(|c| c.id == a)).map_or(p.tabs.len(), |i| i + 1);
-        p.active = Some(ctx.id.clone());
-        p.tabs.insert(at, ctx);
-        true
-    }
-
-    /// Splits `target` (a pane) with a new terminal pane and focuses it.
-    pub fn split(&mut self, target: &str, axis: Axis, new_pane: &str, address: &str) -> bool {
-        self.split_with(target, axis, pane(new_pane, address))
-    }
-
-    pub fn split_terminal_unfocused(&mut self, target: &str, axis: Axis, new_pane: &str, address: &str) -> bool {
-        self.insert_split(target, axis, pane(new_pane, address), false)
-    }
-
-    /// Splits a pane with any block: a terminal, or a mod (a viewer beside the shell).
-    pub fn split_with(&mut self, target: &str, axis: Axis, block: Node) -> bool {
-        self.insert_split(target, axis, block, true)
-    }
-
-    fn insert_split(&mut self, target: &str, axis: Axis, block: Node, focus: bool) -> bool {
-        let machine = self.space_of(target).and_then(|s| s.machine.clone());
-        let container = self.fresh_id_on("s", machine.as_deref());
-        let new_pane = block.id.clone();
-        let Some(c) = self.tab_of_mut(target) else { return false };
-        if !c.root.split(target, axis, block, container) {
-            return false;
-        }
-        if focus {
-            c.zoomed = None;
-            c.focus(&new_pane);
-        }
-        true
+    /// What a pane is called while nobody gave it or its agent a name: its space and its number there
+    /// (`storefront #1`).
+    pub fn default_pane_name(&self, p: &Space, pane: &Node, home: &str) -> String {
+        format!("{} #{}", self.space_name(p, home), pane.number.unwrap_or_default())
     }
 
     /// Rearranges existing panes in one tab without changing their terminal addresses.
@@ -556,7 +488,7 @@ impl Model {
         }
     }
 
-    /// Applies a status word from core (Herdr's seen rules).
+    /// Applies a status word from core (Apollo's seen rules).
     pub fn set_word(&mut self, address: &str, word: Option<String>, app: Option<String>, looking: bool) -> bool {
         let a = self.agents.entry(address.to_owned()).or_insert_with(|| Agent { seen: true, ..Default::default() });
         a.app = app.or(a.app.take());
@@ -577,7 +509,7 @@ impl Model {
         true
     }
 
-    /// Herdr's attention rule for a change of 7501 word: needing you always
+    /// Apollo's attention rule for a change of 7501 word: needing you always
     /// alerts; finishing alerts only if the person wasn't looking.
     pub fn alert(prev: Option<&str>, new: Option<&str>, looking: bool) -> Option<Alert> {
         let blocked = |w: Option<&str>| matches!(w, Some("blocked" | "error"));
@@ -589,16 +521,6 @@ impl Model {
         } else {
             None
         }
-    }
-
-    /// `alert` for one terminal: only ours ring. A sub-agent reports to its
-    /// parent; a terminal in none of the spaces (another machine's, another
-    /// app's) isn't the person's business here.
-    pub fn alert_for(&self, addr: &str, sub_agent: bool, prev: Option<&str>, new: Option<&str>, looking: bool) -> Option<Alert> {
-        if sub_agent || self.pane_of(addr).is_none() {
-            return None;
-        }
-        Self::alert(prev, new, looking)
     }
 
     /// Marks what the person is looking at as seen.
@@ -694,7 +616,7 @@ pub struct FolderInfo {
 }
 
 /// A space as mods see it. `name` is what to call it; `named`: someone gave it
-/// (else it's Herdr's automatic name, which a mod may show its own way).
+/// (else it's Apollo's automatic name, which a mod may show its own way).
 pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home: &str) -> Value {
     let active = p.active_tab().map(|c| c.id.clone());
     let tabs: Vec<Value> = p
@@ -707,6 +629,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
                 "index": i + 1,
                 "name": Model::tab_name(p, c),
                 "named": !c.name.is_empty(),
+                "automatic": c.automatic,
                 "active": Some(&c.id) == active.as_ref(),
                 "status": m.rollup(&addresses(&c.root)),
                 "panes": c.root.panes().len(),
@@ -731,6 +654,76 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
         "status": m.rollup(&all),
         "tabs": tabs,
     })
+}
+
+/// Tests put a model together with these. The window gets its spaces from the layout (`shared`).
+#[cfg(test)]
+impl Model {
+    pub fn add_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab) {
+        self.insert_space(id, name, folder, ctx, true);
+    }
+
+    /// Adds a space without showing it; with no space shown yet, it is shown.
+    pub fn add_space_unshown(&mut self, id: &str, name: &str, folder: &str, ctx: Tab) {
+        self.insert_space(id, name, folder, ctx, false);
+    }
+
+    fn insert_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab, show: bool) {
+        let show = show || self.active_index().is_none();
+        let active = Some(ctx.id.clone());
+        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, tabs: vec![ctx], active });
+        self.recent.retain(|r| r.name != name);
+        if show {
+            self.active = Some(id.to_owned());
+        }
+    }
+
+    /// Adds a tab after the space's selected one and selects it (not the space).
+    pub fn add_tab(&mut self, space: &str, ctx: Tab) -> bool {
+        self.insert_tab(space, ctx, true)
+    }
+
+    /// Adds a tab at the end of the space, so several keep their order; its selected tab stays.
+    pub fn add_tab_unselected(&mut self, space: &str, ctx: Tab) -> bool {
+        self.insert_tab(space, ctx, false)
+    }
+
+    fn insert_tab(&mut self, space: &str, ctx: Tab, select: bool) -> bool {
+        let Some(p) = self.space_mut(space) else { return false };
+        if !select {
+            p.tabs.push(ctx);
+        } else {
+            let at = p.active.as_deref().and_then(|a| p.tabs.iter().position(|c| c.id == a)).map_or(p.tabs.len(), |i| i + 1);
+            p.active = Some(ctx.id.clone());
+            p.tabs.insert(at, ctx);
+        }
+        true
+    }
+
+    /// Splits `target` (a pane) with a new terminal pane and focuses it.
+    pub fn split(&mut self, target: &str, axis: Axis, new_pane: &str, address: &str) -> bool {
+        self.split_with(target, axis, pane(new_pane, address))
+    }
+
+    /// Splits a pane with any block: a terminal, or a mod (a viewer beside the shell).
+    pub fn split_with(&mut self, target: &str, axis: Axis, block: Node) -> bool {
+        self.insert_split(target, axis, block, true)
+    }
+
+    fn insert_split(&mut self, target: &str, axis: Axis, block: Node, focus: bool) -> bool {
+        let machine = self.space_of(target).and_then(|s| s.machine.clone());
+        let container = self.fresh_id_on("s", machine.as_deref());
+        let new_pane = block.id.clone();
+        let Some(c) = self.tab_of_mut(target) else { return false };
+        if !c.root.split(target, axis, block, container) {
+            return false;
+        }
+        if focus {
+            c.zoomed = None;
+            c.focus(&new_pane);
+        }
+        true
+    }
 }
 
 #[cfg(test)]
@@ -759,10 +752,10 @@ mod tests {
     }
 
     #[test]
-    fn folders_name_as_in_herdr_on_every_system() {
+    fn folders_name_as_in_apollo_on_every_system() {
         assert_eq!(folder_name("/home/can", "/home/can"), "~");
         assert_eq!(folder_name("/home/can/", "/home/can"), "~");
-        assert_eq!(folder_name("/Users/can/Projects/herdr", "/Users/can"), "herdr");
+        assert_eq!(folder_name("/Users/can/Projects/apollo", "/Users/can"), "apollo");
         assert_eq!(folder_name("/", "/home/can"), "/");
         assert_eq!(folder_name("", "/home/can"), "~");
         assert_eq!(folder_name(r"C:\Users\can\src\api", r"C:\Users\can"), "api");
@@ -780,8 +773,8 @@ mod tests {
         assert_eq!(m.space_name(&p, "/home/me"), "~");
         m.pane_folders.insert("x1".into(), "/src/notes".into());
         assert_eq!(m.space_name(&p, "/home/me"), "notes");
-        m.folder_info.insert("t1".into(), FolderInfo { top: "/src/herdr".into(), branch: Some("main".into()) });
-        assert_eq!(m.space_name(&p, "/home/me"), "herdr");
+        m.folder_info.insert("t1".into(), FolderInfo { top: "/src/apollo".into(), branch: Some("main".into()) });
+        assert_eq!(m.space_name(&p, "/home/me"), "apollo");
         let names: Vec<String> = p.tabs.iter().map(|c| Model::tab_name(&p, c)).collect();
         assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), ["1", "review", "3"]);
         m.space_mut("p1").unwrap().name = "api".into();
@@ -789,7 +782,7 @@ mod tests {
     }
 
     #[test]
-    fn alerts_follow_herdr() {
+    fn alerts_follow_apollo() {
         let alert = Model::alert;
         assert_eq!(alert(Some("working"), Some("blocked"), true), Some(Alert::Blocked));
         assert_eq!(alert(Some("blocked"), Some("error"), false), None);
@@ -798,18 +791,6 @@ mod tests {
         assert_eq!(alert(Some("working"), Some("idle"), true), None);
         assert_eq!(alert(None, Some("idle"), false), None);
         assert_eq!(alert(Some("working"), None, false), None);
-    }
-
-    #[test]
-    fn only_our_own_agents_alert() {
-        let m = model_with_one();
-        // In a space: it rings.
-        assert_eq!(m.alert_for("t1", false, Some("working"), Some("done"), false), Some(Alert::Done));
-        // Another machine's, or another app's, in none of the spaces: quiet.
-        assert_eq!(m.alert_for("vps/t7", false, Some("working"), Some("done"), false), None);
-        assert_eq!(m.alert_for("t9", false, Some("working"), Some("blocked"), false), None);
-        // A sub-agent reports to its parent, not to the person.
-        assert_eq!(m.alert_for("t1", true, Some("working"), Some("blocked"), false), None);
     }
 
     #[test]

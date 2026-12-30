@@ -113,7 +113,7 @@ impl InstanceBufferPool {
     }
 }
 
-// HERDR: from zed #67486 (removed DisplayLinkMode; CADisplayLink uses layer.nextDrawable).
+// APOLLO: from zed #67486 (removed DisplayLinkMode; CADisplayLink uses layer.nextDrawable).
 pub struct MetalRenderer {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
     layer: Option<Retained<CAMetalLayer>>,
@@ -561,7 +561,7 @@ impl MetalRenderer {
     ///
     /// Note: This requires a layer-backed renderer. For headless rendering,
     /// use `render_scene_to_image()` instead.
-    // HERDR: expose offscreen frame capture under render-to-image.
+    // APOLLO: expose offscreen frame capture under render-to-image.
     #[cfg(any(test, feature = "test-support", feature = "render-to-image"))]
     pub fn render_to_image(&mut self, scene: &Scene) -> Result<RgbaImage> {
         let layer = self
@@ -641,7 +641,7 @@ impl MetalRenderer {
 
         command_buffer.commit();
         command_buffer.waitUntilCompleted();
-        // HERDR: fail explicitly if the GPU rejected or aborted screenshot rendering.
+        // APOLLO: fail explicitly if the GPU rejected or aborted screenshot rendering.
         anyhow::ensure!(
             command_buffer.status() == MTLCommandBufferStatus::Completed,
             "GPU did not complete screenshot rendering: {:?}",

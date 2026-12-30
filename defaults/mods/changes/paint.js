@@ -1,4 +1,4 @@
-// Colors for the diff, from the theme. Pure: no herdr or gpui-kit imports.
+// Colors for the diff, from the theme. Pure: no apollo or gpui-kit imports.
 
 const channels = (color) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
 const alphaOf = (color) => color.length > 7 ? parseInt(color.slice(7, 9), 16) / 255 : 1;

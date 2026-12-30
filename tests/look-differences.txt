@@ -1,0 +1,50 @@
+# Where v1.0.0 may look different from v0.2.5 (scripts/look, src/window/look.rs):
+#   <picture>: <x>,<y>,<width>,<height> ... | <why: the line of U2 in ForYouzi/apollo-core#7>
+#   <picture>: gone | <why>
+#   <picture>: new | <why>
+# settings-* is for all screens that start so. "macos: " or "linux: " before it: only there.
+# In pixels of the picture. A name without -dark, -light, -small or -big is for each of them.
+double-click-header: 961,590,71,27 880,733,198,25 946,803,141,24 | U2, G6: with an agent in the pane the field is for the agent's name, not the pane's
+menu-agent: 777,432,71,27 542,790,548,226 | U2: "Rename agent" in place of "Rename"; the owner, #137: one entry more, "Keep in the background", and "Close" moves down
+menu-machine-connected: 365,754,138,28 | U2: apollo-core
+menu-machine-unreachable: 365,754,138,28 | U2: apollo-core
+menu-pane: 972,430,32,24 777,432,71,27 634,490,157,31 958,492,46,25 628,553,28,28 733,554,68,29 936,554,68,25 628,616,173,28 890,616,114,25 628,677,376,30 542,728,548,226 | U2: one entry more, "Rename agent"; the others move down
+menu-tab: 542,398,60,100 1030,398,60,100 612,367,5,5 1015,367,5,5 674,394,5,5 542,570,548,198 | the owner, #137: one entry more, "Close, keep agents"; with it the shadow
+palette: 646,697,161,36 649,757,160,37 649,821,175,41 651,885,24,7 1682,821,68,25 1684,885,67,7 1704,757,46,25 | the owner, #139: every action is in it, so "Tab" has more entries
+palette-big: 647,676,209,120 649,817,226,48 650,881,32,11 1634,877,116,15 1638,813,112,39 1677,749,72,39 | the owner, #139: every action is in it, so "Tab" has more entries
+palette-rename: 648,525,413,29 649,589,300,29 649,653,316,29 649,717,300,29 652,781,181,29 652,845,168,29 1582,781,169,25 1586,845,165,28 1673,525,78,29 1673,653,78,28 1676,590,75,28 1690,718,61,27 | the owner, #139: every action is in it, so other entries follow the four that fit best
+peek: 348,174,318,28 | U2, G4: the name a person gave the pane
+rename-agent: 880,733,198,25 | U2, G1: an agent's own name is apart from its pane's, and this one has none
+settings-big: 2098,530,16,22 714,1124,1352,251 724,1398,135,17 | U2, G10: "Helpers" is gone, what follows moves up
+settings-look: 2098,652,16,22 714,951,1352,223 714,1188,1352,227 | U2, G10: "Helpers" is gone, what follows moves up
+settings-look-end: 2098,945,16,22 | U2, G10: the scrollbar of a page with a row less
+settings-look-end-1: 2098,709,16,31 2098,1167,16,13 | U2, G10: the scrollbar of a page with a row less
+settings-look-end-2: 1766,204,239,75 745,207,157,28 805,250,782,29 2098,474,16,39 2098,932,16,22 | U2, G10: "Helpers" is gone, what follows moves up
+settings-machines: 892,365,110,28 | U2: apc
+settings-machines-devbox: 892,365,110,28 1147,496,110,28 | U2: apc
+settings-updates: 718,462,139,27 744,532,208,28 744,575,918,28 | U2: apollo-core, APOLLO_APP_NO_UPDATE
+setup-connect: 503,259,138,28 | U2: apollo-core and how to install it
+setup-install: 383,259,138,28 98,364,1000,28 598,589,526,29 98,628,878,29 | U2: apollo-core and how to install it
+setup-missing: 484,278,138,28 157,382,964,29 227,487,175,80 355,609,136,27 | U2: apollo-core and how to install it
+setup-newer: 572,278,139,28 157,382,959,29 | U2: apollo-core and how to install it
+setup-old: 484,298,138,28 227,468,175,80 355,590,136,27 | U2: apollo-core and how to install it
+terminals-layout: 1281,131,292,27 | U2, G4: the name a person gave the pane
+welcome: 1838,274,16,626 1499,373,235,29 845,697,666,29 1096,820,705,29 586,1173,1232,71 | U2, N12, G10: apollo-core, helpers are in the list, the question about the app before is gone and with it the scrollbar
+worktree-new: 1062,383,619,29 | U2, N6: ~/.apollo/worktrees
+# The list of pages: Linux has no Keyboard, so it is a row shorter there.
+settings-*: 567,145,63,25 | the version of the app
+settings-big: 527,138,103,38 | the version of the app
+settings-small: 227,81,63,25 | the version of the app
+settings-updates: 832,322,63,25 | the version of the app
+macos: settings-*: 319,605,134,30 | U2, N11: "Privacy" is gone
+linux: settings-*: 319,541,134,30 | U2, N11: "Privacy" is gone
+macos: settings-big: 319,604,160,35 | U2, N11: "Privacy" is gone
+linux: settings-big: 319,540,159,34 | U2, N11: "Privacy" is gone
+macos: settings-small: 63,541,134,19 | U2, N11: "Privacy" is gone
+linux: settings-small: 63,477,134,30 | U2, N11: "Privacy" is gone
+# Keys have words there, not signs, so they reach further left.
+linux: menu-pane: 905,494,55,84 | U2: one entry more, "Rename agent"; the others move down
+linux: setup-install: 974,635,6,17 | U2: apollo-core and how to install it
+linux: palette: 1651,758,50,23 1655,822,50,23 1659,886,50,6 1703,769,1,2 | the owner, #139: every action is in it, so "Tab" has more entries
+linux: palette-big: 1583,751,166,37 1589,815,160,37 1591,879,159,13 | the owner, #139: every action is in it, so "Tab" has more entries
+linux: palette-rename: 1556,846,195,27 | the owner, #139: every action is in it, so other entries follow the four that fit best

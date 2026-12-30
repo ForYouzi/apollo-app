@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, machineLabel, panes, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout } from "herdr";
+import { spaces, machines, machineLabel, machineRecords, panes, run, openOverlay, exec, apc, theme, shared, setShared, watchFolder, window, layout } from "apollo";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -40,7 +40,7 @@ const repoName = (common) => {
   const own = base(common);
   return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
 };
-// Changes made outside Herdr (an editor's save, a commit in another app): looked
+// Changes made outside Apollo (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
 // Places looked at together (two git runs each). All at once, a few hundred spaces
@@ -69,11 +69,11 @@ function spaceAvatar(name) {
 }
 
 // A space speaks up only when something in it needs you.
-export function glyph(status) {
+function glyph(status) {
   return status === "blocked" || status === "done" ? "●" : "·";
 }
 
-export function tone(t, status) {
+function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
@@ -103,7 +103,6 @@ export default class Spaces extends View {
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
@@ -167,9 +166,22 @@ export default class Spaces extends View {
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
   }
 
+  // Those the person disconnected are the window's to tell: `off` in machines().
+  list(records) { this.machines = records.filter((m) => !m.temporary && m.state !== "disconnected"); }
+
+  // The machines as apollo-core told them since they were asked for.
+  followMachines() {
+    const records = machineRecords(), told = JSON.stringify(records);
+    if (!records || told === this.told) return;
+    this.told = told;
+    this.list(records);
+  }
+
   refreshMachines(cx) {
+    const told = JSON.stringify(machineRecords());
     cx.spawn(async cx => {
-      try { const r = await hc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary); } catch {}
+      // What was told meanwhile is newer than the answer.
+      try { const r = await apc(["machine", "ls", "--json"]); if (r.code === 0 && (!machineRecords() || JSON.stringify(machineRecords()) === told)) this.list(JSON.parse(r.stdout).machines ?? []); } catch {}
       cx.notify();
     });
   }
@@ -179,35 +191,29 @@ export default class Spaces extends View {
   }
 
   reconnect(machine, cx) {
+    if (!machine) return; // apollo-core's list is on its way.
     const name = machine.name;
     if (this.reconnecting[name]?.busy) return;
-    const state = this.reconnecting[name] ??= { machine, removed: false };
+    const state = this.reconnecting[name] ??= {};
     state.busy = true;
     state.error = null;
     localStorage.setItem("machines.reconnecting", JSON.stringify(this.reconnecting));
     cx.notify();
     cx.spawn(async cx => {
       try {
-        const ask = async args => {
-          const r = await hc([...args, "--json"]);
-          if (r.code !== 0) {
-            let error;
-            try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
-            throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
-          }
-        };
-        if (!state.removed) {
-          await ask(["machine", "rm", name]);
-          state.removed = true;
-          localStorage.setItem("machines.reconnecting", JSON.stringify(this.reconnecting));
-        }
+        // In one step: when it fails, the machine stays in the list as it was.
         const args = ["machine", "add"];
         if (machine.via) args.push("--via", machine.target);
         else args.push(machine.target);
-        args.push("--name", name);
+        args.push("--name", name, "--replace", name);
         if (machine.session) args.push("--session", machine.session);
-        if (machine.temporary) args.push("--temp");
-        await ask(args);
+        if (machine.temporary) args.push("--hidden");
+        const r = await apc([...args, "--json"]);
+        if (r.code !== 0) {
+          let error;
+          try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
+          throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
+        }
         this.folded.delete(name);
         localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
         delete this.reconnecting[name];
@@ -352,13 +358,14 @@ export default class Spaces extends View {
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
+    this.followMachines();
     const rows = this.ordered();
     const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
     let before = 0;
-    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...machines().filter(m => m.off).map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
+    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...machines().filter(m => m.off).map(m => m.name)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
@@ -374,7 +381,7 @@ export default class Spaces extends View {
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
-      const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
+      const machine = this.machines.find(k => k.name === m);
       const off = machines().some(k => k.name === m && k.off), title = m ? machineLabel(m) : "This computer";
       const connected = !m || (!off && machine?.state === "connected");
       const connect = () => run("machine.connect", { machine: m });
@@ -435,7 +442,7 @@ export default class Spaces extends View {
     });
   }
 
-  // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
+  // Only what's unusual, after the name: "apollo \u00b7 spike \u21912 \u21931". The repo or
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every space is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.

@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, theme, home, layout, openOverlay, settings, window as win } from "herdr";
+import { spaces, panes, run, theme, home, layout, openOverlay, settings, window as win } from "apollo";
 
 const C = {
   tray: "#1d1f22",
@@ -128,7 +128,7 @@ export default class TerminalsBar extends View {
             .min_w(0)
             .gap(6)
             .truncate()
-            .child(div().flex_none().text_color(c.active ? C.text : "#c4c6ca").child(c.name))
+            .child(div().flex_none().text_color(c.active ? C.text : "#c4c6ca").child(c.agent_name || c.name))
             .when(Boolean(where), (el) => el.child(div().truncate().text_color(C.dim).child(where))),
         );
     };

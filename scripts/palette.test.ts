@@ -28,8 +28,11 @@ let app: Record<string, any> = {};
 const ran: any[] = [];
 let disk: Record<string, string> = {};
 const shipped = [["graphite", false], ["ink", false], ["moss", false], ["paper", true], ["atom-one-dark", false], ["mine-light", true], ["apollo", false]];
+// What the search line calls.
+const handlers: Record<string, any> = {};
+const opened = () => { const view = new Palette(); view.init({}, { timer: { after() {} }, focus_handle: () => ({}), spawn() {}, notify() {} }); return view; };
 const values = {
-  View: class {}, div: element, svg: (path: string) => { icons.push(path); return element(); }, v_flex: element, h_flex: element, Input: { new: element }, theme: () => ({}), keys: () => [], win: () => ({ platform }),
+  View: class {}, div: element, svg: (path: string) => { icons.push(path); return element(); }, v_flex: element, h_flex: element, Input: { new: element }, InputState: { new: () => ({ on(name: string, handler: () => void) { handlers[name] = handler; }, focus() {}, value: () => "" }) }, knownAgents: async () => [], theme: () => ({}), keys: () => app.keys ?? [], win: () => ({ platform }),
   commands: () => [
     { name: "app.theme", args: [{ name: "name", required: true }], about: "Use a theme." },
     { name: "mod.open", args: [{ name: "name", required: true }], about: "Open a mod." },
@@ -37,10 +40,12 @@ const values = {
     { name: "tab.rename", args: [{ name: "id", required: false }, { name: "name", required: true }], about: "Rename a tab." },
     { name: "layout.resize", args: [{ name: "id", required: true }, { name: "px", required: false }], about: "Resize." },
     { name: "tab.new", args: [{ name: "name", required: false }], about: "New tab." },
+    { name: "shell.run", args: [{ name: "line", required: true }, { name: "place", required: false }], about: "Run a line." },
     { name: "machine.add", args: [{ name: "target", required: false }], about: "Add a machine." },
     { name: "machine.rename", args: [{ name: "machine", required: false }], about: "Name a machine." },
+    ...["agent.rename", "agent.interrupt", "pane.close"].map((name) => ({ name, args: [], about: "" })),
   ], layouts: () => ["main", "apollo"], shared: (key: string) => key === "agents.sort" ? app.sort : "main", ...Object.fromEntries(["agents", "machines", "panes", "spaces", "terminals"].map((k) => [k, () => app[k] ?? []])),
-  focused: () => app.focused ?? null, layout: () => app.layout ?? {}, machineLabel: (name: string) => ({ devbox: "DevBox" } as any)[name] ?? name,
+  machineRecords: () => app.records ?? null, focused: () => app.focused ?? null, layout: () => app.layout ?? {}, machineLabel: (name: string) => ({ devbox: "DevBox" } as any)[name] ?? name,
   setShared: (...args: unknown[]) => ran.push(args), run: (...args: unknown[]) => ran.push(args), openOverlay: (spec: unknown) => ran.push(spec), closeOverlay() {}, props: () => ({}),
   localStorage: { getItem: () => null, setItem() {} },
   themes: () => shipped.map(([name, light]) => ({ name, light })), settings: () => ({ dark }),
@@ -60,8 +65,7 @@ const values = {
 };
 const body = source
   .replace(/^import .*;\n/gm, "")
-  .replace("export default class Palette", "class Palette")
-  .replace("export async function modPalettes", "async function modPalettes");
+  .replace("export default class Palette", "class Palette");
 const { Palette, projectEntries, modPalettes, keyOf, formatShortcut, entries } = new Function(...Object.keys(values), `${body}\nreturn { Palette, projectEntries, modPalettes, keyOf, formatShortcut, entries };`)(...Object.values(values));
 
 test("project commands keep a way to open the view", () => {
@@ -111,7 +115,7 @@ test("palette follows small pixel movements and converted wheel deltas", () => {
   for (const delta of [-1, -3.9, -4, -48]) {
     const view = new Palette();
     view.query = "command"; view.at = 0; view.scroll = 0; view.input = {}; view.handle = {};
-    view.rows = () => Array.from({ length: 50 }, (_, i) => ({ e: { name: "test", title: `Command ${i}`, args: {} } }));
+    view.rows = () => Array.from({ length: 50 }, (_, i) => ({ e: { id: `test-${i}`, name: "test", title: `Command ${i}`, args: {} } }));
     const list = find(view.render(), "palette-rows");
     expect(list).toBeDefined();
     list!.calls.on_scroll_wheel[0]({ delta: { y: delta } }, { notify() {} });
@@ -134,7 +138,7 @@ test("palette scrolls past group titles with small movements", () => {
   for (const delta of [-3, -16, -25]) {
     const view = new Palette();
     view.query = ""; view.at = 0; view.scroll = 0; view.input = {}; view.handle = {};
-    view.rows = () => Array.from({ length: 30 }, (_, i) => ({ head: `Group ${Math.floor(i / 6)}`, e: { name: "test", title: `Command ${i}`, args: {} } }));
+    view.rows = () => Array.from({ length: 30 }, (_, i) => ({ head: `Group ${Math.floor(i / 6)}`, e: { id: `test-${i}`, name: "test", title: `Command ${i}`, args: {} } }));
     for (let step = 0; step < 400 && (step === 0 || view.scroll < view.maxScroll); step++) {
       const list = find(view.render(), "palette-rows");
       const before = view.scroll;
@@ -269,6 +273,20 @@ test("the palette deduplicates equivalent arguments and shows the binding for th
   ])).toBe("f7");
 });
 
+test("the palette lists the lines of the person's own keys", () => {
+  const bound = [
+    { section: "global", keys: "cmd-g", action: "shell.run:lazygit" },
+    { section: "global", keys: "f6", action: '{"args":{"place":"background","name":"Sync notes","line":"cd notes && git push"},"command":"shell.run"}' },
+    { section: "terminal", keys: "f7", action: "shell.run:lazygit" },
+    { section: "global", keys: "f8", action: '{"command":"shell.run","args":{"line":3}}' },
+  ];
+  app = { keys: bound };
+  const own = entries().filter((e: any) => e.name === "shell.run");
+  expect(own.map((e: any) => [e.title, e.group, keyOf(e, bound)])).toEqual([["Run lazygit", "Terminal", "cmd-g"], ["Sync notes", "Terminal", "f6"]]);
+  expect(own[1].args).toEqual({ line: "cd notes && git push", place: "background", name: "Sync notes" });
+  app = {};
+});
+
 test("the palette does what the right-click menus do, for what is shown", () => {
   app = {
     spaces: [{ id: "a" }, { id: "b", active: true, named: true }, { id: "devbox/c", machine: "devbox" }],
@@ -280,23 +298,63 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   };
   const list = entries(), titles = list.map((e: any) => e.title), by = (title: string) => list.find((e: any) => e.title === title);
   for (const title of ["Move space up", "Use folder name for space", "Space color: blue", "New worktree…", "Pin agent to the top", "Keep helper as a tab: tests", "Group agents by space",
-    "New space on DevBox", "Disconnect DevBox", "Rename DevBox", "Update herdr-core on DevBox", "Remove DevBox", "Connect lab", "Rename lab", "Remove lab", "Add a machine", "Hide sidebar", "Interrupt helper: tests", "End helper: tests", "Send right-clicks to pane"]) expect(titles).toContain(title);
+    "New space on DevBox", "Disconnect DevBox", "Rename DevBox", "Update apollo-core on DevBox", "Remove DevBox", "Connect lab", "Rename lab", "Remove lab", "Add a machine", "Hide sidebar", "Interrupt helper: tests", "End helper: tests", "Send right-clicks to pane"]) expect(titles).toContain(title);
   for (const title of ["Move space down", "Disconnect lab", "New space on lab", "Connect DevBox", "Rename machine", "New space on this computer"]) expect(titles).not.toContain(title);
   expect([by("Disconnect DevBox").name, by("Disconnect DevBox").args]).toEqual(["machine.disconnect", { machine: "devbox" }]);
   const view = Object.assign(new Palette(), { recent: [] }), does = (title: string) => { ran.length = 0; view.go(by(title)); return [...ran]; };
   expect(does("Rename lab")).toEqual([["machine.rename", { machine: "lab" }]]);
+  app.records = [{ name: "lab", network: true }]; // Its name comes from the network.
+  const offered = entries().map((e: any) => e.title);
+  expect(["Rename lab", "Remove lab", "Rename DevBox"].map((title) => offered.includes(title))).toEqual([false, true, true]);
+  app.records = null;
   expect(does("Show files")).toEqual([["layout.select", { stack: "body", child: "files" }], ["layout.show", { id: "panel" }], ["files.open", {}]]);
   expect(does("Show Git changes")).toEqual([["layout.select", { stack: "center", child: "changes" }], ["changes.open", {}]]);
+  // The name someone gave it comes first.
+  app.terminals[1].agent_name = "Second Look";
+  expect(entries().map((e: any) => e.title)).toContain("End helper: Second Look");
+  app.terminals[1].agent_name = null;
+  // One that waits for its folder can start elsewhere.
+  expect(titles).not.toContain("Start in another folder…");
+  app.terminals[0].waiting = true;
+  const elsewhere: any = entries().find((e: any) => e.title === "Start in another folder…");
+  expect([elsewhere.name, elsewhere.args]).toEqual(["terminal.start_again", { terminal: "t1" }]);
+  app.terminals[0].waiting = false;
+  // An agent another one started has its sign; a program an agent started is no agent.
+  const signs = () => entries().filter((e: any) => e.title.includes("helper")).map((e: any) => e.child);
+  expect(signs()).toEqual([false, false, false, false]);
+  app.agents.push({ address: "t2", pane: "", starter: "t1" });
+  expect(signs()).toEqual([true, true, true, true, true]);
+  icons.length = 0;
+  Object.assign(view, { query: "end helper" }).render();
+  expect(icons.filter((path: string) => path.includes("corner-down-right"))).toHaveLength(1);
+  app.agents.pop();
   // Two helpers of one name say which is which.
   app.terminals.push({ address: "devbox/t9", parent: "t1", state: "live", name: "tests" });
   const same = entries().map((e: any) => e.title).filter((title: string) => title.startsWith("End helper"));
   expect(same).toEqual(["End helper: tests (t2)", "End helper: tests (devbox/t9)"]);
   app.terminals.pop();
+  // Agents in the background, and what sends one there.
+  app.agents = [{ address: "t1", pane: "p1", tab: "x" }, { address: "t5", pane: "", tab: "", background: true, title: "Fix the flaky test", program: { name: "Codex" } }, { address: "t6", pane: "", tab: "", background: true, title: "t6", starter: "t5" }];
+  app.terminals.push({ address: "t5", state: "live", program: { name: "Codex" } }, { address: "t6", parent: "t5", state: "live", name: "review" });
+  app.spaces[1].tabs = [{ id: "w" }, { id: "x", active: true }];
+  const runs = (title: string) => { const e = entries().find((e: any) => e.title === title); return e && [e.name, e.args]; };
+  expect(runs("Keep agent in the background")).toEqual(["agent.background", { terminal: "t1" }]);
+  expect(runs("Close tab, keep agents")).toEqual(["tab.close", { id: "x", keep_agents: true }]);
+  expect(runs("Peek at agent in the background: Fix the flaky test")).toEqual(["terminal.peek", { terminal: "t5" }]);
+  expect(runs("Bring agent back from the background: Fix the flaky test")).toEqual(["terminal.keep", { terminal: "t5" }]);
+  expect(runs("Rename agent in the background: Fix the flaky test")).toEqual(["agent.rename", { terminal: "t5" }]);
+  expect(runs("Go to agent: Fix the flaky test")).toEqual(["agent.focus", { terminal: "t5" }]);
+  expect(runs("End agent in the background: Fix the flaky test")).toEqual(["terminal.kill", { terminal: "t5" }]);
+  expect(runs("End helper: review")).toEqual(["terminal.kill", { terminal: "t6" }]); // One that it started is its helper.
+  app.spaces[1].tabs[1].active = false;
+  app.agents = [{ address: "t1", pinned: false }];
+  app.terminals.splice(-2);
+  expect(runs("Close tab, keep agents")).toBeUndefined();
   // Open already: they can be hidden, and the keyboard can go there.
   const [, center, panel] = app.layout.children;
   center.active = "changes"; panel.hidden = false;
   const open = entries().map((e: any) => e.title);
-  for (const title of ["Hide files", "Go to files", "Hide Git changes", "Find in Git changes…", "Next changed file", "Previous changed file"]) expect(open).toContain(title);
+  for (const title of ["Hide files", "Go to files", "Hide Git changes", "Find in Git changes…", "Next changed file", "Previous changed file", "Git changes: actions for this line…"]) expect(open).toContain(title);
   center.active = "main"; panel.hidden = true;
   expect(does("Group agents by space")).toEqual([["agent.sort", { by: "space" }]]);
   expect(does("New worktree…")).toEqual([{ mod: "worktree", kind: "dialog", width: 440, height: 260, props: { space: "b", action: "new" } }]);
@@ -304,6 +362,155 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   app.machines = [{ name: "lab", connected: false, off: false }];
   app.spaces = [{ id: "lab/a", machine: "lab", active: true }];
   const now = entries().map((e: any) => e.title);
-  for (const title of ["Update herdr-core on lab", "Connect lab", "Disconnect lab", "New space on this computer"]) expect(now).toContain(title);
+  for (const title of ["Update apollo-core on lab", "Connect lab", "Disconnect lab", "New space on this computer"]) expect(now).toContain(title);
+  app = {};
+});
+
+// The rows of a list that is drawn, by what each says it is, and the one that is chosen.
+const all = (root: any, prefix: string): any[] => !root?.nodes ? [] : [...(String(root.calls.id?.[0] ?? "").startsWith(prefix) ? [root] : []), ...root.nodes.flatMap((child: any) => all(child, prefix))];
+const chosen = (root: any, prefix: string) => all(root, prefix).filter((row) => row.calls.bg?.[0] === "chosen").map((row) => String(row.calls.id[0]).slice(prefix.length));
+const colors = { selected: "chosen" };
+
+test("the choice in the palette is an action, not a row: once that is gone, nothing runs", () => {
+  const helper = (address: string) => ({ address, parent: "t1", state: "live", name: address });
+  app = { terminals: [{ address: "t1", state: "live" }, helper("t2"), helper("t3")], focused: { pane: "p1", terminal: "t1" }, panes: [{ pane: "p1", terminal: "t1" }] };
+  const view = Object.assign(opened(), { query: "end helper" });
+  const draw = () => { const root = view.render(); return { root, on: all(root, "pl-").map((row) => String(row.calls.id[0]))[view.at] }; };
+  const press = (key: string) => view.render().calls.on_key_down[0]({ key }, { notify() {}, stop_propagation() {} });
+  const end = (terminal: string) => `pl-terminal.kill:${JSON.stringify({ terminal })}`;
+  const enter = () => { ran.length = 0; handlers.submit(); return [...ran]; };
+  press("down");
+  expect(draw().on).toBe(end("t3"));
+  // One above it goes, and one comes: it is still the choice, wherever it is.
+  app.terminals.splice(1, 1);
+  expect(draw().on).toBe(end("t3"));
+  app.terminals.splice(1, 0, helper("t2"), helper("t4"));
+  expect(draw().on).toBe(end("t3"));
+  expect(enter()).toEqual([["terminal.kill", { terminal: "t3" }]]);
+  // It ends itself. Its row is another one's now: Enter and a click on what was there do nothing.
+  const click = all(view.render(), end("t3"))[0].calls.on_click[0];
+  app.terminals.splice(3, 1);
+  ran.length = 0;
+  click();
+  expect([...ran, ...enter()]).toEqual([]);
+  view.render();
+  expect(enter()).toEqual([]);
+  // Until the person chooses again.
+  press("up");
+  expect(enter()).toEqual([["terminal.kill", { terminal: "t2" }]]);
+  app = {};
+});
+
+test("what the palette reads late never chooses for the person", async () => {
+  const helper = (address: string) => ({ address, parent: "t1", state: "live", name: address });
+  let typed = "";
+  const work: Promise<void>[] = [];
+  const cx: any = { timer: { after() {} }, focus_handle: () => ({}), notify() {}, stop_propagation() {}, spawn: (task: any) => work.push(task(cx)) };
+  // It opens, `then` happens, and only then what it reads is there: an entry of a mod, the last one that ran.
+  const opens = async (recent: string[], then: (view: any) => void) => {
+    app = { terminals: [{ address: "t1", state: "live" }, helper("t2"), helper("t3")], focused: { pane: "p1", terminal: "t1" }, panes: [{ pane: "p1", terminal: "t1" }] };
+    disk = { [`${home}/mods/late/mod.json`]: JSON.stringify({ palette: [{ title: "End helper late", command: "late.toggle" }] }) };
+    const view = new Palette();
+    view.init({}, cx);
+    view.input.value = () => typed;
+    view.recent = recent;
+    view.render();
+    then(view);
+    await Promise.all(work.splice(0));
+    view.render();
+    ran.length = 0;
+    handlers.submit();
+    disk = {}; app = {};
+    return [...ran];
+  };
+  const type = (text: string) => { typed = text; (handlers.change as any)({}, cx); };
+  const kill = (terminal: string) => `terminal.kill:${JSON.stringify({ terminal })}`, end = (terminal: string) => [["terminal.kill", { terminal }]];
+  // Typed: it is on the first of them. That one ends itself.
+  expect(await opens([], (view) => { type("end helper"); view.render(); app.terminals.splice(1, 1); view.render(); })).toEqual([]);
+  // Still there, and a better one comes.
+  expect(await opens(["late.toggle:{}"], (view) => { type("end helper"); view.render(); })).toEqual(end("t2"));
+  // Moved away and back to the first row.
+  expect(await opens([kill("t2"), kill("t3")], (view) => { for (const key of ["down", "up"]) view.render().calls.on_key_down[0]({ key }, cx); view.render(); })).toEqual(end("t2"));
+  // Untouched, it is on the first row, whatever that is by then. One that is gone has no stand-in there either.
+  expect(await opens(["late.toggle:{}", kill("t2")], () => {})).toEqual([["late.toggle", {}]]);
+  expect(await opens([kill("t2"), kill("t3")], (view) => { app.terminals.splice(1, 1); view.render(); })).toEqual([]);
+});
+
+test("the palette is about what was in front when it opened", () => {
+  const child = { address: "t3", pane: "", tab: "", starter: "t1", pinned: false, focused: true }, starter = { address: "t1", pane: "p", tab: "t", pinned: false, focused: false };
+  const base = { panes: [{ pane: "p", tab: "t", terminal: "t1" }], terminals: [{ address: "t1", state: "live" }, { address: "t3", parent: "t1", state: "live" }], spaces: [{ id: "s", active: true, tabs: [{ id: "t", active: true }] }] };
+  for (const [agents, focused] of [
+    [[starter, child], { pane: null, terminal: "t3", shown: null }], // Over the tab.
+    [[starter, child], { pane: "p", terminal: "t1", shown: null }], // In a block for agents.
+    [[{ ...starter, focused: true }, { ...child, focused: false }], { pane: "p", terminal: "t1", shown: "t3" }], // In its starter's pane.
+  ]) {
+    app = { ...base, agents, focused };
+    const view = opened();
+    // While it is open, the list says what has the keyboard without it.
+    app.focused = { pane: "p", terminal: "t1", shown: null };
+    const entry = (title: string) => view.rows().map((r: any) => r.e).find((e: any) => e.title === title);
+    const does = (title: string) => { ran.length = 0; view.go(entry(title)); return [...ran]; };
+    expect(does("Pin agent to the top")).toEqual([["terminal.pin", { terminal: "t3", pinned: true }]]);
+    expect(entry("Keep agent in the background")).toBeUndefined(); // It has no pane to take away,
+    expect(view.rows().filter((r: any) => r.e.title.startsWith("Send back to"))).toEqual([]); // and is with its starter already.
+    expect(does("Interrupt agent")).toEqual([["agent.interrupt", { terminal: "t3" }]]);
+    expect(does("Rename agent")).toEqual([["agent.rename", { terminal: "t3" }]]);
+    expect(does("Close pane")).toEqual([["pane.close", {}]]); // The window knows what that was for.
+  }
+  app = {};
+});
+
+test("the choice in a menu is an action, not a row: once that is gone, nothing runs", async () => {
+  const source = (await readFile(new URL("../defaults/mods/menu/main.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace("export default class Menu", "return class Menu");
+  const globals = { ...values, theme: () => colors, props: () => ({ tab: "agent", target: { terminal: "t1" } }), window: () => ({}), directKey: () => null, exec() {} };
+  const Menu = new Function(...Object.keys(globals), source)(...Object.values(globals));
+  const agent = { address: "t1", pane: "p1", tab: "x", status: "working" }, cx = { notify() {}, focus_handle: () => ({ focus() {} }), spawn() {} };
+  const open = () => { app = { agents: [{ ...agent }], terminals: [{ address: "t1", state: "live" }], panes: [{ pane: "p1", terminal: "t1" }] }; const view = new Menu(); view.init({}, cx); return view; };
+  const press = (view: any, ...keys: string[]) => { for (const key of keys) view.render().calls.on_key_down[0]({ key }, cx); };
+  const on = (view: any) => chosen(view.render(), "mi-");
+  const keep = JSON.stringify(["agent.background", { terminal: "t1" }]);
+  // What is above it goes: what is chosen moves up with the list.
+  let view = open();
+  for (let i = 0; i < 20 && on(view)[0] !== keep; i++) press(view, "down");
+  app.agents[0].status = "idle"; // No "Interrupt" now.
+  expect(on(view)).toEqual([keep]);
+  ran.length = 0;
+  press(view, "enter");
+  expect(ran).toEqual([["agent.background", { terminal: "t1" }]]);
+  // It is there no more, and "Send back" has its row: nothing is chosen, and nothing runs.
+  view = open();
+  for (let i = 0; i < 20 && on(view)[0] !== keep; i++) press(view, "down");
+  const click = all(view.render(), `mi-${keep}`)[0].calls.on_click[0];
+  app.terminals = [{ address: "t1", state: "live", parent: "t2" }, { address: "t2", state: "live" }];
+  ran.length = 0;
+  click();
+  press(view, "enter", "enter");
+  expect([...ran, ...on(view)]).toEqual([]);
+  press(view, "down", "enter");
+  expect(ran).toEqual([["pane.close", { pane: "p1" }]]);
+  app = {};
+});
+
+test("the menu of a space keeps its choice when git says what else it can do", async () => {
+  const source = (await readFile(new URL("../defaults/mods/sheet-side/menus.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
+  const globals = { ...values, window: () => ({}), directKey: () => null, exec() {}, DEFAULT_COLOR: "", PALETTE: [], markFill() {}, coreMachines: async () => [], place: () => null, ScrollHandle: { new: () => ({}) } };
+  const { SidebarMenu } = new Function(...Object.keys(globals), `${source}\nreturn { SidebarMenu };`)(...Object.values(globals));
+  const cx = { notify() {}, stop_propagation() {}, focus_handle: () => ({ focus() {} }), spawn() {} };
+  app = { spaces: [{ id: "a", active: true, tabs: [] }] };
+  const menu = new SidebarMenu({ menu: "space", space: "a" }, cx), on = () => chosen(menu.render(colors), "menu-item-");
+  menu.render(colors).calls.on_key_down[0]({ key: "up" }, cx);
+  expect(on()).toEqual(["Close"]);
+  menu.git = "linked";
+  expect(on()).toEqual(["Close"]);
+  ran.length = 0;
+  menu.render(colors).calls.on_key_down[0]({ key: "enter" }, cx);
+  expect(ran).toEqual([["space.close", { id: "a" }]]);
+  // One that is gone runs nothing.
+  menu.at = 4;
+  expect(on()).toEqual(["Remove worktree"]);
+  menu.git = null;
+  ran.length = 0;
+  menu.render(colors).calls.on_key_down[0]({ key: "enter" }, cx);
+  expect([...ran, ...on()]).toEqual([]);
   app = {};
 });

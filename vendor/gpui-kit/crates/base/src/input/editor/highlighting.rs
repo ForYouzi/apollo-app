@@ -145,7 +145,7 @@ impl InputEditorStyle {
         let or = |value: Hsla, fallback: Hsla| if unset(value) { fallback } else { value };
 
         let foreground = or(self.foreground, colors.foreground);
-        // HERDR: use the palette's own selection colour, so an input's
+        // APOLLO: use the palette's own selection colour, so an input's
         // highlight matches the terminal's and a text view's. The text paints
         // after it, so the highlight cannot hide the glyphs it selects.
         let selection = or(self.selection, colors.selection);
@@ -226,7 +226,7 @@ mod tests {
     fn a_selection_takes_the_palette_selection_token() {
         let tokens = dark();
         let resolved = InputEditorStyle::default().resolved(&tokens);
-        // HERDR: not the accent — in a real palette that is a hover wash, often
+        // APOLLO: not the accent — in a real palette that is a hover wash, often
         // the same value as the surface, so a selected range looked unselected.
         assert_eq!(resolved.selection, tokens.colors.selection);
         assert_ne!(resolved.selection, tokens.colors.accent);

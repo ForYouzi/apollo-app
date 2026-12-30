@@ -1,8 +1,8 @@
 # Shared state in labels
 
-Herdr clients (the desktop app, the phone app, a terminal UI) share two
-things through herdr-core terminal labels: which agents a person has seen,
-and which are pinned. Look at an agent on one client and it stops being
+Apollo clients (this desktop app and Apollo TUI) share three things through
+apollo-core terminal labels: which agents a person has seen, which are pinned,
+and what a person calls them. Look at an agent on one client and it stops being
 "done" on all of them; pin it on one and it's pinned everywhere.
 
 Labels live on the terminal, so this state ends with it. Every client
@@ -13,7 +13,7 @@ and each `labels` event carries the whole map. Remote terminals
 Clients that don't know these labels keep working: everything here is
 optional, and a missing label falls back to what the client did before.
 
-## `herdr.seen=<turn>`: the last turn a person looked at
+## `apollo.seen=<turn>`: the last turn a person looked at
 
 `turn` is core's counter: it goes up each time the terminal stops working.
 
@@ -21,15 +21,15 @@ Showing an agent:
 
 1. `blocked` or `error`: needs you.
 2. `working`: working.
-3. Otherwise (`idle`, `done`, ...): **done** when `turn > herdr.seen`,
+3. Otherwise (`idle`, `done`, ...): **done** when `turn > apollo.seen`,
    else **idle**.
 
-With no `herdr.seen` label, use your own seen rules for that terminal.
+With no `apollo.seen` label, use your own seen rules for that terminal.
 A missing label is not `0`.
 
 Writing it:
 
-- When a person is looking at an agent, write `herdr.seen=<turn>`. Write
+- When a person is looking at an agent, write `apollo.seen=<turn>`. Write
   only to raise it, and also when it's missing (so terminals started
   elsewhere join).
 - "Looking" means really in front of someone: the window or app in the
@@ -41,9 +41,9 @@ Writing it:
   watches. Looking again later raises it again.
 - A turn ends with a `status` event first, then a `turn` event. Decide on
   the `turn` event.
-- Mark unread is the one lower write: `herdr.seen=<turn - 1>`. At turn 0
+- Mark unread is the one lower write: `apollo.seen=<turn - 1>`. At turn 0
   nothing has finished yet, so there is nothing to mark.
-- A terminal a client starts gets `herdr.seen=0`.
+- A terminal a client starts gets `apollo.seen=0`.
 
 Last writer wins. Turn counts observed progress: an agent that goes from
 blocked to idle without working again keeps its turn.
@@ -51,18 +51,83 @@ blocked to idle without working again keeps its turn.
 How long a done row stays in place while you look at it is up to each
 client.
 
-## `herdr.pinned=1`: pinned
+## `apollo.pinned=1`: pinned
 
 Present and non-empty: pinned. Unpin by writing it empty
-(`herdr.pinned=`), which removes it. Pinned agents go first, in the
+(`apollo.pinned=`), which removes it. Pinned agents go first, in the
 client's usual order.
 
 In the desktop app, mods pin with `terminal.pin {terminal, pinned}` and
-read `pinned` from `agents()`; they never write the label themselves.
+read `pinned` from `agents()`.
+
+## `apollo.name=<text>`, `apollo.name-kind=<kind>`: an agent's name
+
+What a person calls the agent, exactly as typed: one line of any text, at most
+1024 bytes. The names are in the document `apollo.names` of the machine's core, where
+one name means one agent; the labels follow it. The page
+[Agents](https://github.com/ForYouzi/apollo-core/wiki/Agents) has its rules. A name that a program writes only
+as a label is taken over, with a number when another agent has it.
+
+`apollo.name-kind` is the kind of agent it was given to: its word on that page
+(`claude`), else the app the agent reports, else its program's name. Show the
+name only while an agent of that kind runs in the terminal; without a kind, don't
+show it. Write both in one `terminal.label` call.
+
+In the desktop app, mods name with `agent.rename {terminal, name}` and read
+`agent_name` from `agents()`; they never write the labels themselves.
+
+## `apollo.conversation`, `apollo.resume`: how an agent comes back
+
+The hook of an agent writes `apollo.conversation`, `apollo.conversation-pid` and
+`apollo.conversation-folder`; the first client that sees the agent writes `apollo.resume`. They count
+only for the process that they name. The page
+[Agents](https://github.com/ForYouzi/apollo-core/wiki/Agents) describes them. Other programs don't write them.
+
+## `apollo.pane-name`, `apollo.space-name`: where a terminal is
+
+What the pane that shows the terminal is called without its agent's name, such as
+`server` or `storefront #1`, and what its space is called. The core names the
+terminal by them in its log. Both clients write them, with the other labels of the
+shared [layout](https://github.com/ForYouzi/apollo-core/wiki/Layout): `apollo.pane`, `apollo.op`, `apollo.by`, `apollo.detached`
+and `where`.
+
+## `apollo.space=<id or name>`, `apollo.tab=<id or name>`: a place for a program
+
+A program that somebody starts with `apollo.space` gets a pane in that space, and with
+`apollo.tab` in that tab. A name that is no id makes a new one, and the next program
+with this name finds it. Once it has its pane, both labels are removed.
+
+## `apollo.untied=1`: a helper that got a pane
+
+A helper that an agent started with `apc run` ends with that agent. In a pane
+of its own it goes on: the client calls `terminal.keep {outlive_parent: true}`
+and sets this label. When the helper is sent back, the client calls
+`terminal.keep {outlive_parent: false}` and removes the label. A client that finds the
+label on a program without a pane does the same: the one that sent it back is gone. Without the
+label it was started to go on by itself, and stays that way.
+
+## `apollo.popup=<writer>`: a command over the tabs
+
+A person's own command that a window of the desktop app shows over its tabs. It is in no
+layout. The value says which window it is, as JSON: `{computer, pid, started_ms}`, the writer of the
+shared [layout](https://github.com/ForYouzi/apollo-core/wiki/Layout). When that window is
+gone, the next one on that computer ends the command. When the command gets a pane, the label is removed.
+
+## Terminals of Apollo TUI
+
+The panes of Apollo TUI are in the shared layout, so the desktop app shows them like
+its own. A terminal with the label `tui.popup` or `tui.helper`, and
+everything it started, belongs to one window of Apollo TUI. The desktop app can show
+it in a pane, but it doesn't take it into a space, bring its agent back or end it.
+The one label a person can put on it there is the agent's name.
+
+Every other label that starts with `tui.` is only a note. A pane that Apollo TUI imported has
+`tui.import.run` and waits without a program. The first window that shows it starts the program,
+an agent with its conversation and options, and removes this label.
 
 ## Adding more
 
-Labels suit small values that change at human speed. Use the `herdr.`
+Labels suit small values that change at human speed. Use the `apollo.`
 prefix. Bigger or app-wide state belongs in documents (`doc.get`,
 `doc.set`), and state for one device stays on that device.
 

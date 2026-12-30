@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { chunkPath, newFile, order, parseFile, replaced, splitDiff, tidy, unquote } from "../defaults/mods/changes/diff.js";
 
 const source = await readFile(new URL("../defaults/mods/changes/repo.js", import.meta.url), "utf8");
+const editorsSource = await readFile(new URL("../defaults/mods/changes/editors.js", import.meta.url), "utf8");
 const filesSource = await readFile(new URL("../defaults/mods/files/main.js", import.meta.url), "utf8");
 
 // A timer turn runs every promise continuation that is ready.
@@ -27,7 +28,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
     () => [{ active: true, folder: at.cwd, machine: null }], () => [], () => null,
-    async (command: string, args: string[], { cwd }: { cwd: string }) => {
+    async (command: string, args: string[], { cwd }: { cwd: string } = { cwd: "" }) => {
       if (command === "sh") return { code: 0, stdout: [...directoryEntries].map(entry => `f\0${entry}\0`).join(""), stderr: "" };
       const repo = /^\/repo-[ab]/.exec(cwd)?.[0];
       if (!repo) return { code: 128, stdout: "", stderr: "not a git repository" };
@@ -246,4 +247,31 @@ test("Files and Changes space out watch scans, pause while unfocused and catch u
   expect(h.files.marks).toEqual({ "/repo-a/a.txt": "A" });
   await h.poll();
   expect(h.asked).toEqual(["/repo-a", "/repo-a"]);
+});
+
+test("an editor in a terminal opens on the machine of the files", async () => {
+  let open: { id: string; active?: boolean; machine: string | null }[] = [];
+  const ran: unknown[][] = [];
+  const { openIn } = new Function("exec", "run", "spaces", editorsSource.replace(/^import .*;\n/gm, "").replace(/^export /gm, "") + "\nreturn { openIn };")(
+    null, (...call: unknown[]) => ran.push(call), () => open);
+  const vim = { path: "/usr/bin/vim", term: true, at: (file: string, line: number) => [`+${line}`, file] };
+  const opened = async (on: string | null, space?: string) => {
+    ran.length = 0;
+    expect(await openIn(vim, { root: "/srv/my app", path: "src/a.rs", line: 3, on, space })).toBeNull();
+    expect(ran).toHaveLength(1);
+    expect(ran[0][1]).toMatchObject({ folder: "/srv/my app", argv: ["/usr/bin/vim", "+3", "/srv/my app/src/a.rs"] });
+    return ran[0];
+  };
+  const local = { id: "a", active: true, machine: null }, other = { id: "b", machine: null }, far = { id: "far/c", machine: "far" };
+  open = [local, other, far];
+  expect(await opened(null)).toEqual(["tab.new", expect.objectContaining({ space: "a", name: "a.rs" })]);
+  expect(await opened(null, "b")).toEqual(["tab.new", expect.objectContaining({ space: "b" })]);
+  expect(await opened("far")).toEqual(["tab.new", expect.objectContaining({ space: "far/c" })]);
+  expect(await opened("far", "a")).toEqual(["tab.new", expect.objectContaining({ space: "far/c" })]);
+  expect(await opened(null, "far/c")).toEqual(["tab.new", expect.objectContaining({ space: "a" })]);
+  // No space there yet: it gets one.
+  open = [local];
+  expect(await opened("far")).toEqual(["space.new", expect.objectContaining({ machine: "far", tab: "a.rs" })]);
+  open = [];
+  expect(await opened(null)).toEqual(["space.new", expect.objectContaining({ machine: "", tab: "a.rs" })]);
 });

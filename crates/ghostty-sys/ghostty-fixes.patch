@@ -1,0 +1,551 @@
+Fixes that Ghostty made from 1e5cdb865807abc990181efb8ebfa9122955cce2 (what
+apollo-core is built from, so what its snapshots need) to
+291fd050b9e9c293c8adb6a140742649b7e42d3a, for what the app uses of it. None
+changes what is in a snapshot. apollo-core and Apollo TUI stay on that commit for
+core v0.1.0; right after it all three move to 291fd05 or newer together, and this
+file goes.
+
+--- a/src/input/paste.zig
++++ b/src/input/paste.zig
+@@ -163,8 +163,13 @@ pub fn encodeWriter(
+ /// Returns true if the data looks safe to paste. Data is considered
+ /// unsafe if it contains any of the following:
+ ///
+-/// - `\n`: Newlines can be used to inject commands.
+-/// - `\x1b[201~`: This is the end of a bracketed paste. This cane be used
++/// - `\n` or `\r`: Line terminators can be used to inject commands.
++///   A carriage return is what the Enter key sends, and an unbracketed
++///   paste converts newlines to carriage returns anyway, so the two are
++///   equivalent on the input stream. Other terminals that warn on
++///   multi-line pastes (iTerm2, Windows Terminal, kitty) treat both
++///   bytes as line terminators as well.
++/// - `\x1b[201~`: This is the end of a bracketed paste. This can be used
+ ///   to exit a bracketed paste and inject commands.
+ ///
+ /// We consider any scenario unsafe regardless of current terminal state.
+@@ -173,7 +178,7 @@ pub fn encodeWriter(
+ /// should raise suspicion that the producer of the paste data is
+ /// acting strangely.
+ pub fn isSafe(data: []const u8) bool {
+-    return std.mem.indexOf(u8, data, "\n") == null and
++    return std.mem.indexOfAny(u8, data, "\r\n") == null and
+         std.mem.indexOf(u8, data, "\x1b[201~") == null;
+ }
+ 
+@@ -181,7 +186,7 @@ pub fn isSafe(data: []const u8) bool {
+ /// encoded. This is the terminal-state-aware counterpart of `isSafe`:
+ ///
+ /// - Bracketed (mode 2004 on): the program receives the data as one
+-///   framed unit, so newlines are fine. The data is unsafe only if it
++///   framed unit, so line terminators are fine. The data is unsafe only if it
+ ///   contains the end of the frame (`\x1b[201~`), which would let the
+ ///   rest of the data escape the frame and inject commands.
+ /// - Unbracketed: the same rule as `isSafe`.
+@@ -196,23 +201,35 @@ pub fn isSafeWith(data: []const u8, opts: Options) bool {
+ test isSafe {
+     const testing = std.testing;
+     try testing.expect(isSafe("hello"));
++    try testing.expect(isSafe("hello\tworld"));
+     try testing.expect(!isSafe("hello\n"));
+     try testing.expect(!isSafe("hello\nworld"));
+     try testing.expect(!isSafe("he\x1b[201~llo"));
++
++    // A carriage return is the Enter key on the input stream, so it
++    // can execute a command exactly like a newline.
++    try testing.expect(!isSafe("hello\r"));
++    try testing.expect(!isSafe("hello\rworld"));
++    try testing.expect(!isSafe("hello\r\nworld"));
++    try testing.expect(!isSafe("\r"));
+ }
+ 
+ test isSafeWith {
+     const testing = std.testing;
+ 
+-    // Bracketed: newlines are fine, the frame terminator is not.
++    // Bracketed: line terminators are fine, the frame terminator is not.
+     try testing.expect(isSafeWith("hello", .{ .bracketed = true }));
+     try testing.expect(isSafeWith("hello\nworld", .{ .bracketed = true }));
++    try testing.expect(isSafeWith("hello\rworld", .{ .bracketed = true }));
++    try testing.expect(isSafeWith("hello\r\nworld", .{ .bracketed = true }));
+     try testing.expect(!isSafeWith("he\x1b[201~llo", .{ .bracketed = true }));
+     try testing.expect(!isSafeWith("hello\n\x1b[201~", .{ .bracketed = true }));
+ 
+     // Unbracketed: the conservative rule.
+     try testing.expect(isSafeWith("hello", .{ .bracketed = false }));
+     try testing.expect(!isSafeWith("hello\nworld", .{ .bracketed = false }));
++    try testing.expect(!isSafeWith("hello\rworld", .{ .bracketed = false }));
++    try testing.expect(!isSafeWith("hello\r", .{ .bracketed = false }));
+     try testing.expect(!isSafeWith("he\x1b[201~llo", .{ .bracketed = false }));
+ }
+ 
+--- a/src/terminal/Screen.zig
++++ b/src/terminal/Screen.zig
+@@ -659,7 +659,23 @@ pub fn increaseCapacity(
+     // capacity below it will be short the ref count on our
+     // current style and hyperlink, so we need to init those.
+     const new_node = try self.pages.increaseCapacity(node, adjustment);
+-    const new_page: *Page = new_node.page();
++    assert(self.cursor.page_pin.node == new_node);
++    self.cursorPageReplaced();
++
++    return new_node;
++}
++
++/// Rebuild the cursor state that lives in page memory after the page the
++/// cursor was on has been destroyed and PageList moved the tracked cursor
++/// pin onto another page. This happens when increaseCapacity replaces the
++/// cursor page or when scrollback pruning removes it.
++///
++/// The cursor style and hyperlink IDs, as well as the cached row and cell
++/// pointers, all refer to the destroyed page, so this never touches it.
++/// The style and hyperlink are added to the page the pin now points to and
++/// then the cursor is reloaded.
++fn cursorPageReplaced(self: *Screen) void {
++    const new_page: *Page = self.cursor.page_pin.node.page();
+ 
+     // Re-add the style, if the page somehow doesn't have enough
+     // memory to add it, we emit a warning and gracefully degrade
+@@ -671,7 +687,7 @@ pub fn increaseCapacity(
+         ) catch |err| id: {
+             // TODO: Should we increase the capacity further in this case?
+             log.warn(
+-                "(Screen.increaseCapacity) Failed to add cursor style back to page, err={}",
++                "(Screen.cursorPageReplaced) Failed to add cursor style back to page, err={}",
+                 .{err},
+             );
+ 
+@@ -693,7 +709,7 @@ pub fn increaseCapacity(
+         self.startHyperlinkOnce(link.*) catch |err| {
+             // TODO: Should we increase the capacity further in this case?
+             log.warn(
+-                "(Screen.increaseCapacity) Failed to add cursor hyperlink back to page, err={}",
++                "(Screen.cursorPageReplaced) Failed to add cursor hyperlink back to page, err={}",
+                 .{err},
+             );
+         };
+@@ -706,8 +722,6 @@ pub fn increaseCapacity(
+     // Reload the cursor information because the pin changed.
+     // So our page row/cell and so on are all off.
+     self.cursorReload();
+-
+-    return new_node;
+ }
+ 
+ /// Clone the cells in columns [x_start, x_end) of a source row into
+@@ -1002,19 +1016,30 @@ pub fn cursorDownScroll(self: *Screen) !void {
+         // allocate, prune scrollback, whatever.
+         _ = try self.pages.grow();
+ 
++        // If our pin page changed, then grow() pruned the page our cursor
++        // was on. This can only happen with a single row active area. With
++        // more rows, the old cursor row is still in the active area after
++        // growing and pruning stops at the page containing the active top.
++        //
++        // The pruned page took the cursor's cached row and cell pointers
++        // and its style and hyperlink references with it, so none of those
++        // may be used until they're rebuilt on the new page.
++        const pruned = old_pin.node != self.cursor.page_pin.node;
++
+         const new_pin = new_pin: {
+             // Calculate this before cursorChangePin because that function may
+             // adjust the underlying page and invalidate references to its pin.
+ 
+-            // If our pin page change it means that the page that the pin
+-            // was on was pruned. In this case, grow() moves the pin to
+-            // the top-left of the new page. This effectively moves it by
+-            // one already, we just need to fix up the x value.
+-            const page_pin = if (old_pin.node == self.cursor.page_pin.node)
++            // If our page was pruned, grow() moved the pin to the top-left
++            // of the new page. This effectively moves it by one already, we
++            // just need to fix up the x value. Pruning also marks the pin as
++            // garbage, but it now points exactly where the cursor belongs.
++            const page_pin = if (!pruned)
+                 self.cursor.page_pin.down(1).?
+             else reuse: {
+                 var pin = self.cursor.page_pin.*;
+                 pin.x = self.cursor.x;
++                pin.garbage = false;
+                 break :reuse pin;
+             };
+ 
+@@ -1032,7 +1057,12 @@ pub fn cursorDownScroll(self: *Screen) !void {
+             break :new_pin page_pin;
+         };
+ 
+-        if (self.cursor.page_pin.node == new_pin.node) {
++        if (pruned) {
++            // The old page no longer exists, so we can't go through
++            // cursorChangePin (which releases references from it).
++            self.cursor.page_pin.* = new_pin;
++            self.cursorPageReplaced();
++        } else if (self.cursor.page_pin.node == new_pin.node) {
+             // Scrolling normally stays within one page. Resolve the page once
+             // while refreshing the cursor pointers. The cursor already holds
+             // live row and cell pointers into this mapping, and grow does not
+--- a/src/terminal/Terminal.zig
++++ b/src/terminal/Terminal.zig
+@@ -1535,9 +1535,13 @@ pub fn print(self: *Terminal, c: u21) !void {
+     // We have a printable character, save it
+     self.previous_char = c;
+ 
+-    // If we're soft-wrapping, then handle that first.
+-    if (self.screens.active.cursor.pending_wrap and self.modes.get(.wraparound)) {
+-        try self.printWrap();
++    if (self.screens.active.cursor.pending_wrap) {
++        if (self.modes.get(.wraparound)) {
++            try self.printWrap();
++        } else {
++            // Match xterm's consumption of a pending wrap.
++            self.screens.active.cursor.pending_wrap = false;
++        }
+     }
+ 
+     // If we have insert mode enabled then we need to handle that. We
+@@ -3669,9 +3673,15 @@ pub fn eraseDisplay(
+                         .prompt_continuation,
+                         => break,
+ 
+-                        // If we have command output, then we're most certainly not
+-                        // at a prompt.
+-                        .none => break :at_prompt,
++                        .none => {
++                            // Blank rows below the prompt tell us nothing,
++                            // keep searching for the last non-empty row.
++                            if (!Cell.hasTextAny(p.cells(.all))) continue;
++
++                            // If we have command output, then we're most
++                            // certainly not at a prompt.
++                            break :at_prompt;
++                        },
+                     }
+                 } else break :at_prompt;
+ 
+@@ -5028,6 +5081,9 @@ pub fn softReset(self: *Terminal) void {
+     screen.cursor.style = .{};
+     screen.manualStyleUpdate() catch unreachable;
+     screen.cursor.protected = false;
++    // xterm also forgets which protection mode was used last, so erasing
++    // after a soft reset no longer skips ISO (SPA) protected cells.
++    screen.protected_mode = .off;
+     screen.charset = .{};
+ 
+     // A saved cursor now restores to the home position with the defaults.
+--- a/src/terminal/device_status.zig
++++ b/src/terminal/device_status.zig
+@@ -112,6 +112,9 @@ const Entry = struct {
+ const entries: []const Entry = &.{
+     .{ .name = "operating_status", .value = 5 },
+     .{ .name = "cursor_position", .value = 6 },
++    // DECXCPR: the "?" form of value 6 reports the extended cursor position
++    // (adds a page number) rather than the plain CPR.
++    .{ .name = "cursor_position_extended", .value = 6, .question = true },
+     .{ .name = "color_scheme", .value = 996, .question = true },
+     .{ .name = "visibility", .value = 998, .question = true },
+ };
+--- a/src/terminal/kitty/clipboard_write.zig
++++ b/src/terminal/kitty/clipboard_write.zig
+@@ -73,7 +73,22 @@ pub const WriteState = struct {
+     const Alias = struct {
+         /// Owned by the transaction arena.
+         alias: []const u8,
+-        target: []const u8,
++
++        /// The target is stored inline rather than in the arena
++        /// because it can be overwritten by any number of walias
++        /// packets, and the arena can't reclaim superseded copies.
++        target_buf: [max_mime_len]u8 = undefined,
++        target_len: usize = 0,
++
++        fn target(self: *const Alias) []const u8 {
++            return self.target_buf[0..self.target_len];
++        }
++
++        fn setTarget(self: *Alias, v: []const u8) void {
++            assert(v.len <= max_mime_len);
++            @memcpy(self.target_buf[0..v.len], v);
++            self.target_len = v.len;
++        }
+     };
+ 
+     /// Begin a transaction from a type=write packet.
+@@ -206,21 +221,6 @@ pub const WriteState = struct {
+         if (!decoded.isValidUtf8()) return error.Invalid;
+         var it = decoded.mimeIterator();
+ 
+-        // Copy the target only if at least one valid alias exists.
+-        const target: []const u8 = target: {
+-            while (it.next()) |name| {
+-                if (name.len > max_mime_len) continue;
+-                break :target try self.arena.allocator().dupe(u8, meta.mime);
+-            }
+-
+-            // If we didn't find a target then ignore it.
+-            return;
+-        };
+-
+-        // Rewind so the alias that satisfied the check above is
+-        // associated too.
+-        it.reset();
+-
+         // Associate the aliases
+         while (it.next()) |name| {
+             if (name.len > max_mime_len) continue;
+@@ -228,7 +228,7 @@ pub const WriteState = struct {
+             // A repeated alias overwrites its previous target.
+             for (self.aliases.items) |*a| {
+                 if (std.mem.eql(u8, a.alias, name)) {
+-                    a.target = target;
++                    a.setTarget(meta.mime);
+                     break;
+                 }
+             } else {
+@@ -237,10 +237,11 @@ pub const WriteState = struct {
+                     return;
+                 }
+ 
+-                try self.aliases.append(alloc, .{
++                var a: Alias = .{
+                     .alias = try self.arena.allocator().dupe(u8, name),
+-                    .target = target,
+-                });
++                };
++                a.setTarget(meta.mime);
++                try self.aliases.append(alloc, a);
+             }
+         }
+     }
+@@ -298,7 +299,7 @@ pub const WriteState = struct {
+         for (self.aliases.items) |*a| {
+             const target: Content = target: {
+                 for (contents.items) |c| {
+-                    if (std.mem.eql(u8, c.mime, a.target)) {
++                    if (std.mem.eql(u8, c.mime, a.target())) {
+                         break :target c;
+                     }
+                 }
+--- a/src/terminal/kitty/graphics_image.zig
++++ b/src/terminal/kitty/graphics_image.zig
+@@ -504,6 +504,13 @@ pub const LoadingImage = struct {
+         if (isPathInDir("/dev/shm", path)) return true;
+         if (isPathInDir(dir, path)) return true;
+ 
++        // On macOS /tmp is a symlink to /private/tmp, and the path is
++        // canonical (see validatedFilePath), so files in /tmp only
++        // match the canonical directory.
++        if (comptime builtin.os.tag.isDarwin()) {
++            if (isPathInDir("/private/tmp", path)) return true;
++        }
++
+         // The temporary dir is sometimes a symlink. On macOS for
+         // example /tmp is /private/var/... On Windows the directory a
+         // host passes (typically GetTempPath output) regularly differs
+--- a/src/terminal/modes.zig
++++ b/src/terminal/modes.zig
+@@ -81,7 +81,8 @@ pub const ModeState = struct {
+     }
+ 
+     /// Return a DECRPM report for the given mode tag. If the tag does
+-    /// not correspond to a known mode, the report state is .not_recognized.
++    /// not correspond to a known mode, the report state is .not_recognized,
++    /// except for the permanently-reset modes below.
+     pub fn getReport(self: *const ModeState, tag: Report.Tag) Report {
+         // DECECM (Erase Color Mode, DEC private mode 117) controls whether erasing
+         // and scrolling use the default background or the active background color.
+@@ -96,6 +97,28 @@ pub const ModeState = struct {
+         if (!tag.ansi and tag.value == 117) {
+             return .{ .tag = tag, .state = .permanently_reset };
+         }
++
++        // These unimplemented ANSI modes report fixed reset, matching
++        // xterm: GATM, SRTM, VEM, HEM, PUM, FEAM, FETM, MATM, TTM, SATM,
++        // TSM, EBM. Report permanently_reset instead of not_recognized so
++        // DECRQM callers hear "unsupported" rather than "unknown".
++        if (tag.ansi) {
++            switch (tag.value) {
++                inline 1, 5, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19 => |v| {
++                    comptime for (entries) |entry| {
++                        if (entry.ansi and entry.value == v) @compileError(
++                            std.fmt.comptimePrint(
++                                "ANSI mode {} is in the mode table and " ++
++                                    "must not be reported as permanently reset",
++                                .{v},
++                            ),
++                        );
++                    };
++                    return .{ .tag = tag, .state = .permanently_reset };
++                },
++                else => {},
++            }
++        }
+         const mode = modeFromInt(tag.value, tag.ansi) orelse return .{
+             .tag = tag,
+             .state = .not_recognized,
+--- a/src/terminal/render.zig
++++ b/src/terminal/render.zig
+@@ -893,7 +893,14 @@ pub const RenderState = struct {
+             // Grab the inefficient data we need from the selection. At
+             // least we can cache it.
+             const tl = s.pages.pointFromPin(.screen, cache.tl_pin).?.screen;
+-            const br = s.pages.pointFromPin(.screen, cache.br_pin).?.screen;
++
++            // Not cached since the cell contents may change.
++            const br_pin: PageList.Pin = if (!sel.rectangle and
++                cache.br_pin.rowAndCell().cell.wide == .spacer_head)
++                cache.br_pin.rightWrap(1) orelse cache.br_pin
++            else
++                cache.br_pin;
++            const br = s.pages.pointFromPin(.screen, br_pin).?.screen;
+ 
+             // We need to determine if our selection is within the viewport.
+             // The viewport is generally very small so the efficient way to
+@@ -903,23 +910,38 @@ pub const RenderState = struct {
+             for (
+                 row_pins[range.start..range.end],
+                 row_sels[range.start..range.end],
+-            ) |pin, *sel_bounds| {
++                row_dirties[range.start..range.end],
++            ) |pin, *sel_bounds, *dirty| {
+                 const p = s.pages.pointFromPin(.screen, pin).?.screen;
+                 const row_sel = sel.containedRowCached(
+                     s,
+                     cache.tl_pin,
+-                    cache.br_pin,
++                    br_pin,
+                     pin,
+                     tl,
+                     br,
+                     p,
+-                ) orelse continue;
++                ) orelse {
++                    if (sel_bounds.* != null) {
++                        sel_bounds.* = null;
++                        dirty.* = true;
++                        any_dirty = true;
++                    }
++                    continue;
++                };
+                 const start = row_sel.start();
+                 const end = row_sel.end();
+                 assert(start.node == end.node);
+                 assert(start.x <= end.x);
+                 assert(start.y == end.y);
+-                sel_bounds.* = .{ start.x, end.x };
++
++                const start_x = if (start.x > 0 and
++                    start.rowAndCell().cell.wide == .spacer_tail)
++                    start.x - 1
++                else
++                    start.x;
++
++                sel_bounds.* = .{ start_x, end.x };
+             }
+         }
+ 
+--- a/src/terminal/snapshot/page.zig
++++ b/src/terminal/snapshot/page.zig
+@@ -103,6 +103,7 @@ const record = @import("record.zig");
+ const style = @import("style.zig");
+ const terminal_hyperlink = @import("../hyperlink.zig");
+ const terminal_page = @import("../page.zig");
++const max_page_size = @import("../size.zig").max_page_size;
+ const terminal_style = @import("../style.zig");
+ 
+ // Frequent constants we use
+@@ -559,6 +560,7 @@ pub const Header = struct {
+ 
+     pub const CapacityError = error{
+         InvalidDimensions,
++        PageTooLarge,
+     };
+ 
+     /// Validate native allocation requirements and produce the page capacity.
+@@ -567,7 +569,7 @@ pub const Header = struct {
+             return error.InvalidDimensions;
+         }
+ 
+-        return .{
++        const cap: TerminalPageCapacity = .{
+             .cols = self.columns,
+             .rows = self.rows,
+             .styles = self.style_capacity,
+@@ -575,6 +577,13 @@ pub const Header = struct {
+             .grapheme_bytes = self.grapheme_capacity_bytes,
+             .string_bytes = self.string_capacity_bytes,
+         };
++
++        const page_layout = TerminalPage.layout(cap);
++        if (page_layout.total_size > max_page_size) {
++            return error.PageTooLarge;
++        }
++
++        return cap;
+     }
+ 
+     fn computeLen() usize {
+--- a/src/terminal/stream.zig
++++ b/src/terminal/stream.zig
+@@ -2010,6 +2010,7 @@ pub fn Stream(comptime H: type) type {
+                 'g' => switch (input.intermediates.len) {
+                     0 => {
+                         const mode: csi.TabClear = switch (input.params.len) {
++                            0 => .current,
+                             1 => std.enums.fromInt(csi.TabClear, input.params[0]) orelse {
+                                 log.warn("invalid tab clear mode: {}", .{input.params[0]});
+                                 return;
+--- a/src/terminal/stream_terminal.zig
++++ b/src/terminal/stream_terminal.zig
+@@ -1707,21 +1707,24 @@ pub const Handler = struct {
+         self.writePty(written);
+     }
+ 
++    /// The cursor position for a CPR/DECXCPR report, honoring origin mode
++    /// (relative to the scrolling region when DECOM is set).
++    fn cursorReportPos(self: *Handler) struct { x: usize, y: usize } {
++        return if (self.terminal.modes.get(.origin)) .{
++            .x = self.terminal.screens.active.cursor.x -| self.terminal.scrolling_region.left,
++            .y = self.terminal.screens.active.cursor.y -| self.terminal.scrolling_region.top,
++        } else .{
++            .x = self.terminal.screens.active.cursor.x,
++            .y = self.terminal.screens.active.cursor.y,
++        };
++    }
++
+     fn deviceStatus(self: *Handler, req: device_status.Request) void {
+         switch (req) {
+             .operating_status => self.writePty("\x1B[0n"),
+ 
+             .cursor_position => {
+-                const pos: struct {
+-                    x: usize,
+-                    y: usize,
+-                } = if (self.terminal.modes.get(.origin)) .{
+-                    .x = self.terminal.screens.active.cursor.x -| self.terminal.scrolling_region.left,
+-                    .y = self.terminal.screens.active.cursor.y -| self.terminal.scrolling_region.top,
+-                } else .{
+-                    .x = self.terminal.screens.active.cursor.x,
+-                    .y = self.terminal.screens.active.cursor.y,
+-                };
++                const pos = self.cursorReportPos();
+ 
+                 var buf: [64]u8 = undefined;
+                 const resp = std.fmt.bufPrintZ(&buf, "\x1B[{};{}R", .{
+@@ -1731,6 +1734,19 @@ pub const Handler = struct {
+                 self.writePty(resp);
+             },
+ 
++            // DECXCPR: extended cursor position adds a page number. Ghostty has
++            // no page memory, so the page is always 1.
++            .cursor_position_extended => {
++                const pos = self.cursorReportPos();
++
++                var buf: [64]u8 = undefined;
++                const resp = std.fmt.bufPrintZ(&buf, "\x1B[?{};{};1R", .{
++                    pos.y + 1,
++                    pos.x + 1,
++                }) catch return;
++                self.writePty(resp);
++            },
++
+             .color_scheme => {
+                 const func = self.effects.color_scheme orelse return;
+                 const scheme = func(self) orelse return;

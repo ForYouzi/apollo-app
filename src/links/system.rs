@@ -64,7 +64,7 @@ fn open_argv(arg: &OsStr) -> [OsString; 2] {
 fn shell_open(arg: &OsStr, _folder: bool) {
     let argv = open_argv(arg);
     if let Err(e) = spawn_reaped(argv.to_vec(), || {}) {
-        tracing::warn!("cannot start a thread for {}: {e}", argv[0].display());
+        crate::logs::error!("cannot open a link: {}", crate::logs::why(&e));
     }
 }
 
@@ -75,7 +75,7 @@ fn shell_open(arg: &OsStr, folder: bool) {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
     let Some(wide) = shell_target(&arg.encode_wide().collect::<Vec<u16>>()) else {
-        tracing::warn!("cannot open a link containing a NUL");
+        crate::logs::error!("cannot open a link: it has a NUL");
         return;
     };
     let started = on_sta_thread(move || {
@@ -85,11 +85,11 @@ fn shell_open(arg: &OsStr, folder: bool) {
         // SAFETY: `wide` and `verb` are NUL-terminated and outlive the call.
         let result = unsafe { ShellExecuteW(std::ptr::null_mut(), verb, wide.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) } as isize;
         if result <= 32 {
-            tracing::warn!("cannot open link: ShellExecuteW returned {result}");
+            crate::logs::error!("cannot open a link: ShellExecuteW says {result}");
         }
     });
     if let Err(e) = started {
-        tracing::warn!("cannot start a thread to open a link: {e}");
+        crate::logs::error!("cannot open a link: {}", crate::logs::why(&e));
     }
 }
 
@@ -204,7 +204,7 @@ impl Opener for SystemOpener {
         let fallback = safe_folder(item.parent().unwrap_or(item));
         on_sta_thread(move || {
             if let Err(e) = select_in_folder(&RealShell, &w) {
-                tracing::warn!("cannot reveal: HRESULT {e:#x}");
+                crate::logs::debug!("cannot show a file in its folder: HRESULT {e:#x}");
                 SystemOpener.open_folder(&fallback);
             }
         })?;

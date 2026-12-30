@@ -3,8 +3,8 @@
     "Cargo.lock",
     "Cargo.toml",
     "crates/ghostty-sys/Cargo.toml",
-    "crates/herdr-shell/Cargo.toml",
-    "crates/herdr-shell/LICENSE-APACHE",
+    "crates/apollo-shell/Cargo.toml",
+    "crates/apollo-shell/LICENSE-APACHE",
     "defaults/icons/LICENSES.md",
     "vendor/gpui-kit/Cargo.toml",
     "vendor/gpui-kit/LICENSE-APACHE",
@@ -31,7 +31,9 @@
     "licenses/inventory.json",
     "licenses/README.md",
     "crates/ghostty-sys/build.rs",
+    "crates/ghostty-sys/ghostty-fixes.patch",
     "crates/ghostty-sys/kitty-upload.patch",
+    "crates/ghostty-sys/msvc-2026.patch",
     "vendor/ghostty/build.zig.zon",
     "vendor/ghostty/src/build/GhosttyZig.zig",
     "vendor/ghostty/src/build/GhosttyLibVt.zig",
@@ -44,7 +46,7 @@
   "components": [
     {
       "name": "Ghostty (libghostty-vt)",
-      "source": "https://github.com/ghostty-org/ghostty/tree/291fd050b9e9c293c8adb6a140742649b7e42d3a",
+      "source": "https://github.com/ghostty-org/ghostty/tree/1e5cdb865807abc990181efb8ebfa9122955cce2",
       "files": [
         "vendor/ghostty/LICENSE"
       ]
@@ -57,10 +59,10 @@
       ]
     },
     {
-      "name": "gpui-kit shell (origin of crates/herdr-shell)",
+      "name": "gpui-kit shell (origin of crates/apollo-shell)",
       "source": "https://github.com/longbridge/gpui-kit/tree/1ccf011/crates/shell",
       "files": [
-        "crates/herdr-shell/LICENSE-APACHE"
+        "crates/apollo-shell/LICENSE-APACHE"
       ]
     },
     {
@@ -193,13 +195,6 @@
       "source": "https://github.com/ryanoasis/nerd-fonts",
       "files": [
         "assets/fonts/LICENSE-SymbolsNerdFont.txt"
-      ]
-    },
-    {
-      "name": "Herdr logo artwork",
-      "source": "Ram path adapted from https://github.com/herdrdev/herdr/blob/HEAD/assets/logo.svg (Apache-2.0).",
-      "files": [
-        "LICENSE"
       ]
     }
   ]

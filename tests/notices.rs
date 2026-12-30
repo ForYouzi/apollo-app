@@ -46,10 +46,10 @@ fn manifest_inputs(manifest: &str) -> String {
 
 #[test]
 fn lock_fingerprint_tracks_third_party_packages_only() {
-    let workspace = BTreeSet::from(["herdr-app"]);
+    let workspace = BTreeSet::from(["apollo-app"]);
     let lock = r#"
 [[package]]
-name = "herdr-app"
+name = "apollo-app"
 version = "0.1.7"
 [[package]]
 name = "registry-dep"
@@ -146,7 +146,7 @@ fn third_party_notices_are_current_and_complete() {
         } else {
             content
         };
-        let hash = format!("{:x}", Sha256::digest(content.as_bytes()));
+        let hash = Sha256::digest(content.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         assert!(
             notices
                 .lines()

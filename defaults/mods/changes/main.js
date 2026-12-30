@@ -4,7 +4,7 @@
 // right-click menu and editors.js opens files.
 import { View, div, list, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, ListScrollHandle, Scrollbar, ScrollHandle, SelectableText, Textarea, TextareaState } from "gpui-base";
-import { agents, focused, highlightCode, nextCommand, panes, pasteText, layout, props, run, settings, setShared, shared, spaces, terminals, theme, window as appWindow } from "herdr";
+import { agents, focused, highlightCode, nextCommand, pasteText, layout, props, run, settings, setShared, shared, spaces, terminals, theme, window as appWindow } from "apollo";
 import { buildRows, changeOf, codeSides, colorFull, colorLines, findIn, follow, language, markWords, mergeRuns, overlay, patchOf, rangesOf } from "./diff.js";
 import { FOLDERS, installed, openDefault, openIn, reveal } from "./editors.js";
 import { menuInit, menuRender, openMenu, pickMenu } from "./menu.js";
@@ -22,7 +22,7 @@ const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f
 // A line's text on screen: a very long one is cut.
 const shown = (text) => text.length > CUT ? `${text.slice(0, CUT)}… (line cut)` : text;
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
-const nameOf = (agent) => agent.pane_name || agent.program?.name || agent.app || "the agent";
+const nameOf = (agent) => agent.agent_name || agent.pane_name || agent.program?.name || agent.app || "the agent";
 
 // The page of the layout that takes the terminals' place: { stack, tab, on }, or null when this is a panel or a tab.
 function findPage(node) {
@@ -86,6 +86,10 @@ export default class Changes extends View {
         else if (command === "find") this.openFind(cx);
         else if (command.startsWith("pick-")) { try { pickMenu(command.slice(5), cx); } catch (e) { this.note = String(e.message ?? e); } cx.notify(); }
         else if (command === "focus") this.handle.focus();
+        // The right-click menu, for the row the keys are on.
+        else if (command === "menu") { const row = this.rows[this.cursor]; if (row?.file) cx.spawn((cx) => this.menuFor(row, this.picking !== row, cx)); }
+        else if (command === "wrap") { this.toggleWrap(); cx.notify(); }
+        else if (command === "split") this.toggleSplit(cx);
         else if (command === "next" || command === "previous") this.go(this.find(command === "next" ? 1 : -1, (r) => r.type === "file"), cx, true);
       }
     });
@@ -941,7 +945,7 @@ export default class Changes extends View {
     if (this.menu) return menuRender(this);
     this.back = focused()?.terminal ?? this.back;
     this.sync(cx);
-    const t = theme(), { files, error, waiting, loading, root, limited } = this.repo, bare = props()?.bare === true;
+    const t = theme(), { error, waiting, loading, root, limited } = this.repo, bare = props()?.bare === true;
     const size = settings().font_size, under = contrast(t.foreground, t.background) >= 4.5 ? t.background : t.surface;
     if (this.painted?.under !== under || this.painted.theme !== JSON.stringify(t)) this.painted = { under, theme: JSON.stringify(t), colors: paint(t, under) };
     const numbers = this.width === 0 || this.width >= 240;

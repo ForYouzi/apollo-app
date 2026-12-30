@@ -282,7 +282,7 @@ declare module "gpui-kit" {
 
   /**
    * A pointer button, for `on_mouse_down`, `on_mouse_up` and which one opens
-   * a `Popover`. HERDR: `back` and `forward` are the mouse's side buttons.
+   * a `Popover`. APOLLO: `back` and `forward` are the mouse's side buttons.
    */
   export type MouseButton = "left" | "right" | "middle" | "back" | "forward";
 
@@ -1082,7 +1082,7 @@ declare module "gpui-kit" {
      * the id it was built with — which is the same place a `Scrollbar` named
      * after that id looks, so the bar works either way.
      *
-     * HERDR: `list` takes a `ListScrollHandle`. `uniform_list` always keeps its
+     * APOLLO: `list` takes a `ListScrollHandle`. `uniform_list` always keeps its
      * own position: a handle passed to it is ignored (the app logs a warning),
      * so pair a `Scrollbar` of the same name instead. `v_virtual_list` and
      * `h_virtual_list` use a `VirtualListScrollHandle`.
@@ -20773,7 +20773,7 @@ declare module "gpui-base" {
   export const Checkbox: ComponentType;
   /** A controlled switch. No styling. */
   export const Switch: ComponentType;
-  /** HERDR: a settled selection in a TextView. */
+  /** APOLLO: a settled selection in a TextView. */
   export interface TextViewSelection {
     /** The selected text in this view, trimmed as when copying it. */
     text: string;
@@ -20791,13 +20791,13 @@ declare module "gpui-base" {
     /** Overrides TextView's default URL opening and reports the resolved URL. */
     on_link_click(handler: (url: string, cx: Context) => void): this;
     /**
-     * HERDR: called when a selection settles (the pointer is released, a
+     * APOLLO: called when a selection settles (the pointer is released, a
      * double or triple click, select-all), and with `null` when a reported
      * selection is cleared. Whitespace alone reports as `null`.
      */
     on_selection_change(handler: (selection: TextViewSelection | null, cx: Context) => void): this;
     /**
-     * HERDR: paints `color` behind the text rendered from `[start, end)`,
+     * APOLLO: paints `color` behind the text rendered from `[start, end)`,
      * UTF-16 offsets into the Markdown source, like `selection.range`. Chain once
      * per range; later ones paint over earlier ones. Markdown only.
      */
@@ -20815,14 +20815,14 @@ declare module "gpui-base" {
     html(id: string, html: string): TextViewElement;
     markdown(id: string, markdown: string): TextViewElement;
   };
-  /** HERDR: how a part of a `SelectableText` is drawn. */
+  /** APOLLO: how a part of a `SelectableText` is drawn. */
   export interface TextRunStyle {
     color?: Color;
     background?: Color;
     underline?: Color;
   }
   /**
-   * HERDR: plain text that wraps, can be selected and copied, and whose parts have their own
+   * APOLLO: plain text that wraps, can be selected and copied, and whose parts have their own
    * colors. Runs are `[start, end, style]` in UTF-16 offsets, in order and apart, or it throws;
    * one that goes past the text ends with it.
    * Unlike most elements it may be made in a list's row renderer: `id` names it across frames.
@@ -21476,7 +21476,7 @@ declare module "gpui-base" {
   };
 
   /**
-   * HERDR: where a `list` is. Create it in `init()` and hand it to the list with
+   * APOLLO: where a `list` is. Create it in `init()` and hand it to the list with
    * `track_scroll`. Requests wait for the list's next frame, so they may name rows that
    * frame adds; ask for one with `cx.notify()`.
    */
@@ -21629,7 +21629,7 @@ declare module "gpui-base" {
   /** The frame around retained multi-line text state. */
   export const Textarea: { new: (state: TextareaState) => NativeElement };
 
-  // HERDR: built-in source editing and read-only code viewing.
+  // APOLLO: built-in source editing and read-only code viewing.
   export interface EditorState {
     value(): string;
     /** Programmatic replacement works even in readonly mode. */
@@ -21658,7 +21658,7 @@ declare module "gpui-base" {
     new: (options?: {
       language?: string;
       value?: string;
-      /** HERDR: concrete code font; defaults to the shell theme's mono font. */
+      /** APOLLO: concrete code font; defaults to the shell theme's mono font. */
       font_family?: string;
       /** Font size in pixels; defaults to the theme's mono_md size. */
       font_size?: number;
@@ -22330,7 +22330,7 @@ interface Console {
  * `gpui.log`, which bought a name and nothing else.
  *
  * Needs no capability — a script that runs may say something — and output goes
- * to `tracing` under the `gpui_shell::script` target.
+ * to whoever checks the application. A host's log never has it.
  */
 declare const console: Console;
 declare module "console" {

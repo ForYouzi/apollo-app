@@ -4,18 +4,18 @@
 //! multiple frames, fires hover, click, pinch, checkbox, key, bound-action,
 //! focus/blur, input change, scroll, and async close events, and fails on JS
 //! errors in view lifecycle/handlers/`cx.spawn`/timers/`close`, render/materialization
-//! errors, or shell `WARN`s ("draws nothing", "drives nothing", `View.close`
+//! errors, or shell advice ("draws nothing", "drives nothing", `View.close`
 //! failures, etc.). Note: bare detached `Promise.reject(...)` outside `cx.spawn`
-//! is not logged by `herdr-shell`.
+//! is not logged by `apollo-shell`.
 //!
 //! Coverage split (kept explicit):
 //! - Static coverage (every non-style `NativeElement` method, interface method,
 //!   value export, default export, object type alias, and `View` method) is
 //!   enforced by the TypeScript compiler in `scripts/api-lock.test.ts`.
-//! - Runtime execution here verifies zero JS/render/shell-WARN diagnostics,
+//! - Runtime execution here verifies zero JS/render/shell diagnostics,
 //!   exact event payloads in the rendered `events:...` line, bounded completion
-//!   of the async `herdr` chain and timers, and execution of every exported
-//!   function in `defaults/herdr.d.ts` (against deterministic in-memory stubs;
+//!   of the async `apollo` chain and timers, and execution of every exported
+//!   function in `defaults/apollo.d.ts` (against deterministic in-memory stubs;
 //!   real `src/mods.rs` handlers are tested separately).
 
 use gpui::{
@@ -23,8 +23,8 @@ use gpui::{
     PinchEvent, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
     WindowBounds, WindowOptions, bounds, point, px, size,
 };
-use herdr_shell::{
-    Capabilities, HostModule, HostValue, RenderSnapshot, ScriptView, ShellRoot, ShellRuntime,
+use apollo_shell::{
+    Capabilities, HostModule, HostValue, RenderSnapshot, ScriptView, ShellRoot, ShellRuntime, logs,
     policy::Policy,
 };
 use serde_json::{Value, json};
@@ -32,69 +32,25 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-struct DiagnosticCollector {
-    issues: Arc<Mutex<Vec<String>>>,
+thread_local! {
+    /// What the runtime said was wrong in this test: each runs on a thread of its own.
+    static ISSUES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-impl tracing::Subscriber for DiagnosticCollector {
-    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
-        *metadata.level() <= tracing::Level::WARN
+fn collect(report: &logs::Report) {
+    if matches!(report.kind, logs::Kind::Printed | logs::Kind::Debug) {
+        return;
     }
-
-    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-        tracing::span::Id::from_u64(1)
+    let msg = format!("{}: {}", report.text, report.quote.map(ToString::to_string).unwrap_or_default());
+    if report.from == logs::SCRIPT
+        && (msg.contains("kitchen-sink:expected-console-error")
+            || msg.contains("kitchen-sink:expected-console-warn"))
+    {
+        return;
     }
-
-    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
-
-    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
-
-    fn event(&self, event: &tracing::Event<'_>) {
-        let level = *event.metadata().level();
-        if level > tracing::Level::WARN {
-            return;
-        }
-        let target = event.metadata().target();
-        if !target.starts_with("herdr_shell") && !target.starts_with("gpui_shell") {
-            return;
-        }
-        struct Visitor(String);
-        impl tracing::field::Visit for Visitor {
-            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                if field.name() == "message" {
-                    self.0.push_str(&format!("{value:?}"));
-                } else {
-                    self.0.push_str(&format!(" {}={value:?}", field.name()));
-                }
-            }
-            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-                if field.name() == "message" {
-                    self.0.push_str(value);
-                } else {
-                    self.0.push_str(&format!(" {}={value}", field.name()));
-                }
-            }
-        }
-        let mut visitor = Visitor(String::new());
-        event.record(&mut visitor);
-        let msg = visitor.0;
-        if target == "gpui_shell::script"
-            && (msg.contains("kitchen-sink:expected-console-error")
-                || msg.contains("kitchen-sink:expected-console-warn"))
-        {
-            return;
-        }
-        self.issues
-            .lock()
-            .unwrap()
-            .push(format!("[{level} {target}] {msg}"));
-    }
-
-    fn enter(&self, _span: &tracing::span::Id) {}
-    fn exit(&self, _span: &tracing::span::Id) {}
+    ISSUES.with_borrow_mut(|issues| issues.push(format!("[{:?} {}] {msg}", report.kind, report.from)));
 }
 
 fn to_host(value: &Value) -> HostValue {
@@ -129,12 +85,12 @@ struct StubState {
     called: BTreeSet<String>,
 }
 
-/// Deterministic in-memory stub for the `herdr` host module, validated against
-/// `defaults/herdr.d.ts` via `HostModule::declarations`. This exercises the
+/// Deterministic in-memory stub for the `apollo` host module, validated against
+/// `defaults/apollo.d.ts` via `HostModule::declarations`. This exercises the
 /// JS -> host binding path without spawning real processes or touching disk;
 /// production `src/mods.rs` handlers are tested separately by unit tests.
-fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
-    let declarations = include_str!("../defaults/herdr.d.ts");
+fn build_apollo_stub(state: Rc<RefCell<StubState>>) -> HostModule {
+    let declarations = include_str!("../defaults/apollo.d.ts");
     let program = json!({
         "key": "pi",
         "name": "Pi",
@@ -151,6 +107,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("appHome", json!("/fixture/app")),
         ("checking", json!(false)),
         ("machines", json!([{ "name": null, "layout": "ready" }])),
+        ("machineRecords", json!([])),
         (
             "spaces",
             json!([{
@@ -274,28 +231,13 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
                 "checking": false
             }),
         ),
-        (
-            "telemetry",
-            json!({
-                "enabled": false,
-                "setting": false,
-                "sends": false,
-                "off_because": "test",
-                "endpoint": "https://invalid.example",
-                "draft": {},
-                "queued": [],
-                "last_sent": null
-            }),
-        ),
         ("settings", json!({ "dark": true, "zoom": 1.0 })),
         ("keys", json!([{ "section": "spaces", "keys": "ctrl-tab", "action": "space.next" }])),
+        ("directKey", json!(null)),
         ("props", json!({ "overlay": "ks-overlay" })),
-        ("feedbackPasteImage", Value::Null),
-        ("feedbackAttachImages", json!([])),
-        ("feedbackClearImages", Value::Null),
     ];
 
-    let mut module = HostModule::new("herdr").declarations(declarations);
+    let mut module = HostModule::new("apollo").declarations(declarations);
 
     for (name, value) in sync_values {
         let state = state.clone();
@@ -306,16 +248,6 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         });
     }
 
-    {
-        let state = state.clone();
-        module = module.function("feedbackPreview", move |a| {
-            state.borrow_mut().called.insert("feedbackPreview".into());
-            Ok(to_host(&json!({
-                "available": true,
-                "body": { "message": a.string(0)?, "email": a.string(1)? }
-            })))
-        });
-    }
     {
         let labels = state.clone();
         module = module.function("machineLabel", move |a| {
@@ -370,17 +302,16 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
 
     let async_replies: Vec<(&str, Value)> = vec![
         ("exec", json!({ "code": 0, "stdout": "ok\n", "stderr": "" })),
-        ("hc", json!({ "code": 0, "stdout": "0.1.22\n", "stderr": "" })),
+        ("apc", json!({ "code": 0, "stdout": "0.1.22\n", "stderr": "" })),
         ("readTextFile", json!("{}")),
         ("highlightCode", json!([[[0, 2, "keyword"]]])),
         ("pasteText", Value::Null),
         ("sendText", Value::Null),
         ("writeTextFile", Value::Null),
         ("knownAgents", json!([])),
+        ("ask", json!({ "ok": true })),
         ("pickFolder", Value::Null),
         ("pickFiles", Value::Null),
-        ("feedbackPickImages", json!([])),
-        ("sendFeedback", Value::Null),
         ("nextCommand", json!("focus")),
         ("nextSystemNotificationClick", json!({ "tag": "ks" })),
     ];
@@ -400,7 +331,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
             HostValue::Array(vec![]),
             move |_| {
                 state.borrow_mut().called.insert("watchFolder".into());
-                Ok(std::future::pending::<herdr_shell::HostResult>())
+                Ok(std::future::pending::<apollo_shell::HostResult>())
             },
         );
     }
@@ -415,7 +346,7 @@ impl ScratchDir {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "herdr-kitchen-sink-{tag}-{}-{}",
+            "apollo-kitchen-sink-{tag}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
@@ -444,8 +375,8 @@ fn parse_events(tree: &str) -> BTreeSet<String> {
     panic!("missing `\"events:...\"` text node in render tree:\n{tree}");
 }
 
-fn declared_herdr_functions() -> BTreeSet<String> {
-    let dts = include_str!("../defaults/herdr.d.ts");
+fn declared_apollo_functions() -> BTreeSet<String> {
+    let dts = include_str!("../defaults/apollo.d.ts");
     let mut names = BTreeSet::new();
     for line in dts.lines() {
         let trimmed = line.trim();
@@ -458,19 +389,16 @@ fn declared_herdr_functions() -> BTreeSet<String> {
     }
     assert!(
         !names.is_empty(),
-        "failed to parse exported functions from defaults/herdr.d.ts"
+        "failed to parse exported functions from defaults/apollo.d.ts"
     );
     names
 }
 
 #[gpui::test]
 fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
-    let issues = Arc::new(Mutex::new(Vec::<String>::new()));
-    let _guard = tracing::subscriber::set_default(DiagnosticCollector {
-        issues: issues.clone(),
-    });
+    logs::listen(collect);
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
 
     let stub_state = Rc::new(RefCell::new(StubState::default()));
     let scratch = ScratchDir::new("main");
@@ -483,9 +411,9 @@ fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
                 .clipboard_write(true),
         )
         .with_shared_storage_path(scratch.0.join("store.json"))
-        .with_host_module(build_herdr_stub(stub_state.clone()))
-        .expect("herdr stub matches defaults/herdr.d.ts");
-    herdr_shell::policy::set_default(policy);
+        .with_host_module(build_apollo_stub(stub_state.clone()))
+        .expect("apollo stub matches defaults/apollo.d.ts");
+    apollo_shell::policy::set_default(policy);
 
     let fixture_src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kitchen-sink");
     // Stage into a scratch directory so ShellRuntime::try_load does not write
@@ -536,7 +464,7 @@ fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
     let assert_clean = |ctx: &mut VisualTestContext| {
         let build_err = ctx.update(|_, cx| view.read(cx).build_error().map(str::to_owned));
         assert!(build_err.is_none(), "render/build error: {build_err:?}");
-        let logged = issues.lock().unwrap().clone();
+        let logged = ISSUES.with_borrow(Clone::clone);
         assert!(
             logged.is_empty(),
             "JS/render errors or shell warnings logged:\n{}",
@@ -627,7 +555,7 @@ fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
 
     assert_clean(&mut context);
 
-    // Wait (with a bounded virtual-clock timeout) for timers and the async herdr
+    // Wait (with a bounded virtual-clock timeout) for timers and the async apollo
     // chain to finish and re-render `events:...`.
     let mut tree = String::new();
     let mut events = BTreeSet::new();
@@ -648,12 +576,12 @@ fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
             break;
         }
     }
-    let expected_herdr_fns = declared_herdr_functions();
+    let expected_apollo_fns = declared_apollo_functions();
     let called_so_far = stub_state.borrow().called.clone();
-    let missing_so_far: Vec<_> = expected_herdr_fns.difference(&called_so_far).cloned().collect();
+    let missing_so_far: Vec<_> = expected_apollo_fns.difference(&called_so_far).cloned().collect();
     assert!(
         async_settled,
-        "timed out waiting for async herdr chain (`async-done`) and timer (`timer-after`) to complete; recorded events: {events:?}; missing herdr calls: {missing_so_far:?}"
+        "timed out waiting for async apollo chain (`async-done`) and timer (`timer-after`) to complete; recorded events: {events:?}; missing apollo calls: {missing_so_far:?}"
     );
 
     // Confirm the previously conditional Select popup content (`aria_selected` /
@@ -706,15 +634,15 @@ fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
         "expected async close(cx) to run to completion"
     );
 
-    // Confirm every single exported function in defaults/herdr.d.ts was executed.
-    let expected_herdr_fns = declared_herdr_functions();
+    // Confirm every single exported function in defaults/apollo.d.ts was executed.
+    let expected_apollo_fns = declared_apollo_functions();
     let called = stub_state.borrow().called.clone();
-    let missing: Vec<_> = expected_herdr_fns.difference(&called).cloned().collect();
+    let missing: Vec<_> = expected_apollo_fns.difference(&called).cloned().collect();
     assert!(
         missing.is_empty(),
-        "kitchen-sink did not execute all declared `herdr` functions; missing: {missing:?} (called {}/{})",
+        "kitchen-sink did not execute all declared `apollo` functions; missing: {missing:?} (called {}/{})",
         called.len(),
-        expected_herdr_fns.len()
+        expected_apollo_fns.len()
     );
 
     assert_clean(&mut context);
@@ -723,29 +651,26 @@ fn kitchen_sink_mod_loads_renders_and_handles_events(cx: &mut TestAppContext) {
 }
 
 /// Negative test: proves that a JS exception thrown inside `async close(cx)`
-/// (which `herdr-shell` logs at `WARN`) is captured by `DiagnosticCollector`
+/// (which `apollo-shell` reports) is captured by `collect`
 /// even if the mod already wrote its completion marker before throwing.
 #[gpui::test]
 fn close_js_error_is_captured_by_harness(cx: &mut TestAppContext) {
-    let issues = Arc::new(Mutex::new(Vec::<String>::new()));
-    let _guard = tracing::subscriber::set_default(DiagnosticCollector {
-        issues: issues.clone(),
-    });
+    logs::listen(collect);
 
-    cx.update(herdr_shell::init);
+    cx.update(apollo_shell::init);
     let stub_state = Rc::new(RefCell::new(StubState::default()));
     let policy = Policy::new()
         .with_application("kitchen-sink-close-err")
-        .with_host_module(build_herdr_stub(stub_state.clone()))
-        .expect("herdr stub valid");
-    herdr_shell::policy::set_default(policy);
+        .with_host_module(build_apollo_stub(stub_state.clone()))
+        .expect("apollo stub valid");
+    apollo_shell::policy::set_default(policy);
 
     let scratch = ScratchDir::new("close-err");
     std::fs::write(
         scratch.0.join("main.js"),
         r#"
 import { View, div } from "gpui-kit";
-import { setShared } from "herdr";
+import { setShared } from "apollo";
 export default class BrokenClose extends View {
   async close() {
     setShared("ks-closed", true);
@@ -775,7 +700,7 @@ export default class BrokenClose extends View {
     context.run_until_parked();
 
     assert_eq!(stub_state.borrow().shared.get("ks-closed"), Some(&json!(true)));
-    let logged = issues.lock().unwrap().clone();
+    let logged = ISSUES.with_borrow(Clone::clone);
     assert!(
         logged.iter().any(|m| m.contains("close exploded")),
         "expected DiagnosticCollector to capture View.close JS error, got: {logged:#?}"

@@ -427,7 +427,7 @@ fn powerline(c: char, (x, y, w, h): (f32, f32, f32, f32), line: f32, color: Hsla
     let Some((svg, pad)) = powerline_svg(c, [0.0, 0.0, tw, th], line) else { return };
     // The atlas keys a mask by this path and its size, so the line width,
     // which the size doesn't capture, is part of the path.
-    let key = format!("herdr-sprites/powerline/{:x}/{line}", c as u32);
+    let key = format!("apollo-sprites/powerline/{:x}/{line}", c as u32);
     let bounds = Bounds::new(
         point(px((left - pad) / scale), px((top - pad) / scale)),
         size(px((tw + 2.0 * pad) / scale), px((th + 2.0 * pad) / scale)),

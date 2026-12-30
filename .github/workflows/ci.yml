@@ -13,14 +13,14 @@ on:
 permissions:
   contents: read
 
-# A newer push cancels older runs, on a PR and on main: PRs were tested
-# before merging, so only main's newest commit needs a run.
+# A newer push cancels the runs before it, on a PR and on main. It never runs for a tag.
+# A last commit with [skip ci] in its message starts none (AGENTS.md).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
-  RUST_TOOLCHAIN: 1.95.0
+  RUST_TOOLCHAIN: 1.101.0
   # In the cache key: ghostty-sys can't tell when Zig changes.
   ZIG_VERSION: 0.16.0
   # File/line backtraces without full debug info: smaller target, faster cache.
@@ -57,17 +57,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Match release's glibc floor and native platform runners.
-          - { platform: linux-x86_64, runner: ubuntu-22.04 }
-          - { platform: macos-aarch64, runner: macos-15 }
-          - { platform: macos-x86_64, runner: macos-15-intel }
-          - { platform: windows-x86_64, runner: windows-2022 }
+          # Always the newest image of each system (AGENTS.md).
+          - { platform: linux-x86_64, runner: ubuntu-latest }
+          - { platform: windows-x86_64, runner: windows-latest }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # Linux also builds and draws v0.2.5, half an hour when that isn't in the cache.
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &tests
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -93,8 +92,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ci-v2-${{ matrix.platform }}-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', 'scripts/gpui-base.Cargo.lock', '.github/workflows/ci.yml') }}
-          restore-keys: ci-v2-${{ matrix.platform }}-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
+          key: ci-v3-${{ matrix.platform }}-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', 'scripts/gpui-base.Cargo.lock', '.github/workflows/ci.yml') }}
+          restore-keys: ci-v3-${{ matrix.platform }}-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         # A stuck package mirror fails here in minutes, not at the job's limit.
@@ -111,20 +110,14 @@ jobs:
         run: scripts/ci-sources restore
       # Compile the screenshot harness everywhere, even without a desktop.
       # Disable optimized dev dependencies in CI to reduce test compile time.
-      # herdr-shell's own tests run on Linux only until their macOS and
-      # Windows failures (which predate running them anywhere) are sorted out.
       - name: Pick packages
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            echo "PKGS=-p herdr-app -p herdr-shell" >>"$GITHUB_ENV"
-          else
-            echo "PKGS=-p herdr-app" >>"$GITHUB_ENV"
-          fi
+        run: echo "PKGS=-p apollo-app -p apollo-shell" >>"$GITHUB_ENV"
       - name: Build tests
+        id: build
         run: |
           cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --no-run
           if [ "$RUNNER_OS" = Linux ]; then
             bash scripts/test-base --no-opt --no-run
@@ -146,7 +139,7 @@ jobs:
               name=$(basename "$t" .rs)
               [ "$name" = shot_pixels ] || only+=(--test "$name")
             done
-            only+=(--bins)
+            only+=(--bins --lib)
           fi
           threads=()
           if [ "$RUNNER_OS" = Linux ]; then
@@ -154,19 +147,70 @@ jobs:
           fi
           cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0' \
-            "${only[@]}" "${threads[@]}"
-      # A real herdr-core, crashed. By hand on a Mac: the test's comment says how.
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-fail-fast "${only[@]}" "${threads[@]}"
+      # After a failed test too: one push shows everything that is wrong. The job fails all the same.
+      - name: Restore apollo-core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
+        id: core
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core
+          key: core-${{ matrix.platform }}-${{ hashFiles('scripts/ci-core') }}
+      - name: Build apollo-core
+        id: build-core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' && steps.core.outputs.cache-hit != 'true' }}
+        run: scripts/ci-core target/core
+      - name: Save apollo-core
+        if: ${{ !cancelled() && steps.build-core.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core
+          key: ${{ steps.core.outputs.cache-primary-key }}
+      # A real apollo-core, crashed. By hand on a Mac.
       - name: Claude Code comes back after a crash
-        if: runner.os != 'macOS'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
         timeout-minutes: 10
         run: |
-          scripts/test-resume cargo test --locked $PKGS \
+          APC_BIN="$PWD/target/core" scripts/test-resume cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --bins
+      # The core for Linux that the app installs there. TODO: goes with scripts/ci-core.
+      - name: Restore apollo-core for WSL
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        id: core-wsl
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core-wsl
+          key: core-wsl-${{ hashFiles('scripts/ci-core') }}
+      - name: The app on a real WSL
+        id: wsl
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        timeout-minutes: 25
+        run: |
+          program=$(cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1 | tr -d '\r')
+          APC_BIN="$PWD/target/core" scripts/on-wsl "$(cygpath -u "$program")" target/debug/apollo-app.exe target/core-wsl target/wsl
+      - name: Keep the picture
+        if: ${{ !cancelled() && steps.wsl.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wsl
+          path: target/wsl
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Save apollo-core for WSL
+        if: ${{ !cancelled() && steps.core-wsl.outputs.cache-hit != 'true' && hashFiles('target/core-wsl/core.tar') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core-wsl
+          key: ${{ steps.core-wsl.outputs.cache-primary-key }}
       - name: Test Windows installer and uninstaller
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         shell: powershell
         run: |
           ./scripts/test-install-windows.ps1
@@ -175,25 +219,72 @@ jobs:
       # runs its tests. The runner has no GPU: its WARP device is the software
       # renderer people without one get.
       - name: Windows renderer tests (WARP)
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p gpui-pre-windows --lib
-      # Windows runners lack an interactive desktop and the Intel macOS runner
-      # has no Metal GPU. Linux uses headless Vulkan in the suite above; Apple
-      # silicon macOS exercises the native window renderer here.
+      # Windows runners lack an interactive desktop. Linux uses headless Vulkan in the suite above;
+      # macOS exercises the native window renderer here.
       - name: Screenshot pixels
-        if: matrix.platform == 'macos-aarch64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'macos-aarch64' }}
         timeout-minutes: 5
         env:
-          HERDR_SHOT_NATIVE_TEST: "1"
+          APOLLO_SHOT_NATIVE_TEST: "1"
         run: |
           cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --test shot_pixels
+      - name: Windows of Apollo on a real apollo-core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
+        timeout-minutes: 15
+        run: |
+          program=$(cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1)
+          APC_BIN="$PWD/target/core" scripts/on-core "$program"
+      # v1.0.0 must look like v0.2.5 (ForYouzi/apollo-core#7, U1): both are drawn here and compared.
+      - name: Restore the old version's pictures program
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
+        id: look
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/look/before-*
+          key: look-${{ matrix.platform }}-${{ hashFiles('scripts/look', 'src/window/look/scenes.rs') }}
+      - name: Build the old version's pictures program
+        id: build-old
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' && steps.look.outputs.cache-hit != 'true' }}
+        run: |
+          scripts/look old \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0'
+      - name: Save the old version's pictures program
+        if: ${{ !cancelled() && steps.build-old.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/look/before-*
+          key: ${{ steps.look.outputs.cache-primary-key }}
+      - name: The window looks as in v0.2.5
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
+        run: |
+          scripts/look ci \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0'
+      - name: Keep the pictures
+        if: always() && matrix.platform == 'linux-x86_64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: look
+          path: |
+            target/look/old
+            target/look/new
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Test vendored gpui-base
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: bash scripts/test-base --no-opt -- --test-threads 4
       - name: Install Bun
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           if [ "$RUNNER_OS" = Windows ]; then # Its installer needs unzip, which is not there.
             curl -fsSLo "$RUNNER_TEMP/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip
@@ -203,26 +294,55 @@ jobs:
             curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
             echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
           fi
+      # Rust: what nothing on this system uses, with every public item of our crates counted.
+      # Mods: a file, export, import or method without a user.
+      - name: Nothing unused
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python=python3
+          if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+          $python scripts/dead-code.py test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run
+          bun install --frozen-lockfile
+          bun test scripts/unused.test.ts
       # What the Changes page has git do to a person's files, with each system's own git and shell.
       - name: Test Changes on real repositories
-        if: matrix.platform != 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform != 'linux-x86_64' }}
         run: bun test scripts/changes-repo.test.ts --timeout 60000
       - name: Test Bun scripts
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
           bun install --frozen-lockfile
           bun run test:scripts
+      - name: Only one name
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
+        run: scripts/check-name
       - name: Check documentation
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
           bun test scripts/docs.test.ts scripts/mac-notarize.test.ts
           bun scripts/docs.ts check
+
+  # The same on a Mac. GitHub has too few of them, so nothing waits for this job (AGENTS.md).
+  mac-tests:
+    strategy:
+      matrix:
+        include:
+          - { platform: macos-aarch64, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps: *tests
 
   # Win64 QuickJS typed-array lengths regressed only with optimized dependencies.
   # Its own job and cache: the optimized build took over half the Windows job
   # above, whose cache is saved before it and has no room for it.
   windows-optimized:
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 45
     defaults:
       run:
@@ -247,14 +367,14 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: ci-v2-windows-optimized-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', '.github/workflows/ci.yml') }}
-          restore-keys: ci-v2-windows-optimized-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
+          key: ci-v3-windows-optimized-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', '.github/workflows/ci.yml') }}
+          restore-keys: ci-v3-windows-optimized-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
       - name: Windows build dependencies
         run: printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
       - name: Keep unchanged sources fresh
         run: scripts/ci-sources restore
       - name: Test the optimized Windows mod runtime
-        run: cargo test --release --locked -p herdr-app --test kitchen_sink
+        run: cargo test --release --locked -p apollo-app --test kitchen_sink
       - name: Note the sources the cache was built from
         if: env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true'
         run: scripts/ci-sources record
@@ -265,11 +385,68 @@ jobs:
           path: target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  # Keep the required check name stable while requiring every platform and the dependency check.
+  # The tests of windows on a real core, as Linux runs them above. On Windows they take 25 minutes: their
+  # own job, which builds only what they need.
+  windows-real-core:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Seed Zig packages
+        run: scripts/zig-seed
+      # What the Windows job above saved. This one saves nothing.
+      - name: Restore build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-v3-windows-x86_64-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', 'scripts/gpui-base.Cargo.lock', '.github/workflows/ci.yml') }}
+          restore-keys: ci-v3-windows-x86_64-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
+      - name: Windows build dependencies
+        run: printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - name: Keep unchanged sources fresh
+        run: scripts/ci-sources restore
+      - name: Build tests
+        run: |
+          program=$(cargo test --locked -p apollo-app -p apollo-shell \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --bins --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1 | tr -d '\r')
+          echo "PROGRAM=$(cygpath -u "$program")" >>"$GITHUB_ENV"
+      - name: Restore apollo-core
+        id: core
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core
+          key: core-windows-x86_64-${{ hashFiles('scripts/ci-core') }}
+      - name: Build apollo-core
+        if: steps.core.outputs.cache-hit != 'true'
+        run: scripts/ci-core target/core
+      - name: Windows of Apollo on a real apollo-core
+        timeout-minutes: 40
+        run: APC_BIN="$PWD/target/core" scripts/on-core "$PROGRAM"
+
+  # Keep the required check name stable while requiring every platform but the Mac, and the dependency check.
   test:
-    needs: [platform-tests, windows-optimized, dependencies]
+    needs: [platform-tests, windows-optimized, windows-real-core, dependencies]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: '[ "${{ needs.platform-tests.result }}" = success ] && [ "${{ needs.windows-optimized.result }}" = success ] && [ "${{ needs.dependencies.result }}" = success ]'
+      - run: '[ "${{ needs.platform-tests.result }}" = success ] && [ "${{ needs.windows-optimized.result }}" = success ] && [ "${{ needs.windows-real-core.result }}" = success ] && [ "${{ needs.dependencies.result }}" = success ]'

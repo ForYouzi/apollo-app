@@ -1,4 +1,4 @@
-//! ~/.config/herdr-app/keys.json: string or object actions, reloaded live.
+//! ~/.config/apollo-app/keys.json: string or object actions, reloaded live.
 //!
 //! ```json
 //! {
@@ -18,14 +18,14 @@
 
 use gpui::{App, KeyBinding, KeyBindingContextPredicate, NoAction};
 use std::rc::Rc;
-use herdr_shell::action::ShellAction;
+use apollo_shell::action::ShellAction;
 use std::collections::BTreeMap;
 
 /// The reserved shortcut that restores the default layout and keys.
 pub const ESCAPE_HATCH: &str = "ctrl-alt-shift-escape";
 
 /// The shipped keys: prefix-free; plain ctrl+letter always stays with the
-/// program. Herdr uses ctrl+shift (defaults/keys.json), or cmd on macOS
+/// program. Apollo uses ctrl+shift (defaults/keys.json), or cmd on macOS
 /// (defaults/keys.macos.json, with Mac terminal editing keys).
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULTS: &str = include_str!("../defaults/keys.json");
@@ -47,6 +47,7 @@ const SHIPPED_MACOS_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.5-keys.macos.json"),
     include_str!("keys/shipped/v0.1.15-keys.macos.json"),
     include_str!("keys/shipped/v0.1.16-keys.macos.json"),
+    include_str!("keys/shipped/v0.2.5-keys.macos.json"),
 ];
 
 #[derive(serde::Deserialize)]
@@ -73,14 +74,13 @@ impl CommandBinding {
         }
         let name = self.value.get("command").and_then(Value::as_str)
             .ok_or("key binding command must be a string")?;
-        let name = current(name);
-        let command = crate::commands::find(&name).ok_or_else(|| format!("unknown key binding command {name:?}"))?;
+        let command = crate::commands::find(name).ok_or_else(|| format!("unknown key binding command {name:?}"))?;
         let args = self.value.get("args").cloned().unwrap_or_else(|| json!({}));
         if !args.is_object() {
             return Err(format!("{name}: key binding args must be an object"));
         }
         crate::commands::validate_args(command, &args)?;
-        Ok((name, args))
+        Ok((name.to_owned(), args))
     }
 }
 
@@ -96,18 +96,22 @@ pub fn listing() -> Vec<(String, String, String)> {
     for (s, keys) in sections {
         for (k, a) in keys {
             match a {
-                Binding::String(a) => {
-                    let a = current(&a);
-                    if !gone_mod(&a) {
-                        out.push((s.clone(), k, a));
-                    }
-                }
+                Binding::String(a) => if !gone_mod(&a) { out.push((s.clone(), k, a)) },
                 Binding::Object(a) => out.push((s.clone(), k, serde_json::Value::Object(a).to_string())),
             }
         }
     }
     out.push(("global".into(), ESCAPE_HATCH.into(), "app.reset".into()));
     out
+}
+
+/// The key that a menu, a button or a hint shows for one of these actions: one press, everywhere in
+/// the window. A key that needs another one before it (`ctrl-b x`) is only in the command palette and
+/// the lists of keys.
+pub fn direct(actions: &[String]) -> Option<String> { direct_in(listing(), actions) }
+
+pub(crate) fn direct_in(listing: Vec<(String, String, String)>, actions: &[String]) -> Option<String> {
+    listing.into_iter().find(|(section, keys, action)| section == "global" && actions.contains(action) && keys.split_whitespace().count() == 1).map(|(_, keys, _)| keys)
 }
 
 /// Display a binding using the native platform's modifier labels.
@@ -166,7 +170,7 @@ pub fn path() -> std::path::PathBuf {
 fn tab(section: &str) -> Result<KeyBindingContextPredicate, String> {
     use KeyBindingContextPredicate::{Equal, Identifier};
     match section {
-        "global" => Ok(Identifier("Herdr".into())),
+        "global" => Ok(Identifier("Apollo".into())),
         "terminal" => Ok(Identifier("Terminal".into())),
         s => match (s.strip_prefix("mod:"), s.strip_prefix("layout:")) {
             (Some(p), _) if !p.is_empty() => Ok(Equal("mod".into(), p.to_owned().into())),
@@ -177,26 +181,7 @@ fn tab(section: &str) -> Result<KeyBindingContextPredicate, String> {
     }
 }
 
-/// 0.1.0's words in a keys.json from then (installed once, so still theirs):
-/// projects became spaces, contexts tabs, the start popup the new tab.
-pub(crate) fn current(action: &str) -> String {
-    if action == "mod.open:start" {
-        return "tab.new".into();
-    }
-    let command = |a: &str| crate::commands::find(a.split_once(':').map_or(a, |(n, _)| n)).is_some();
-    for (old, new) in [("project.", "space."), ("context.", "tab.")] {
-        if let Some(rest) = action.strip_prefix(old) {
-            let renamed = format!("{new}{rest}");
-            // Only a command that was renamed: a mod named `project` keeps its own.
-            if command(&renamed) && !command(action) {
-                return renamed;
-            }
-        }
-    }
-    action.to_owned()
-}
-
-/// A mod's command whose mod is gone (0.1.x's `ribbon.next`): bound to nothing.
+/// A mod's command whose mod is gone: bound to nothing.
 fn gone_mod(action: &str) -> bool {
     let name = action.split_once(':').map_or(action, |(n, _)| n);
     crate::commands::find(name).is_none()
@@ -236,9 +221,31 @@ fn load_text(path: &std::path::Path, defaults: &str, originals: &[&str]) -> Resu
     Ok(text)
 }
 
-pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
+/// What is wrong in a keys.json, also without an app that runs. A key for a command that is gone is
+/// left out in silence by the window; here it is told, as it can be a name that is spelled wrong.
+pub fn check(text: &str) -> Result<Vec<String>, String> {
+    use gpui::OperatingSystem::{Linux, Mac, Windows};
     let sections: Sections = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let fields = Some(Rc::new(KeyBindingContextPredicate::parse("Herdr && !Terminal").unwrap()));
+    let mut wrong: Vec<String> = sections.iter().flat_map(|(section, keys)| keys.iter().filter_map(move |(keys, action)| {
+        let action = match action {
+            Binding::String(action) => action,
+            // The window binds it all the same, and says this when the key is pressed.
+            Binding::Object(value) => return CommandBinding { value: value.clone() }.command().err().map(|why| format!("{section}.{keys}: {why}")),
+        };
+        let ours = action.split_once('.').is_some_and(|(name, _)| crate::mods::ships_mod(name));
+        (gone_mod(action) && !ours).then(|| format!("{section}.{keys}: there is no command {action:?}, and no mod that could have it"))
+    })).collect();
+    wrong.extend(parse_on(text, if cfg!(target_os = "macos") { Mac } else if cfg!(windows) { Windows } else { Linux }).err());
+    Ok(wrong)
+}
+
+pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
+    parse_on(text, cx.platform_info().os)
+}
+
+fn parse_on(text: &str, os: gpui::OperatingSystem) -> Result<Vec<KeyBinding>, String> {
+    let sections: Sections = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let fields = Some(Rc::new(KeyBindingContextPredicate::parse("Apollo && !Terminal").unwrap()));
     let mut aliases = Vec::new();
     let mut out = Vec::new();
     let mut problems = Vec::new();
@@ -252,7 +259,7 @@ pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
         };
         for (keys, action) in keys {
             let mut string = match action {
-                Binding::String(action) => Some(current(action)),
+                Binding::String(action) => Some(action.clone()),
                 Binding::Object(_) => None,
             };
             if let Some(action) = &string {
@@ -286,7 +293,7 @@ pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
                 let native: Option<Box<dyn gpui::Action>> = None;
                 native.unwrap_or_else(|| Box::new(ShellAction::new(action.clone())))
             };
-            let load = |action, context| KeyBinding::load_with_dummy_mapper(keys, action, context, false, None, cx.platform_info().os);
+            let load = |action, context| KeyBinding::load_with_dummy_mapper(keys, action, context, false, None, os);
             match load(action, predicate.clone()) {
                 Ok(b) => out.push(b),
                 Err(e) => {
@@ -304,7 +311,7 @@ pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
             let mut bind = |action| target.push(load(action, context.clone()).expect("same validated keystrokes"));
             match string.as_deref() {
                 Some("terminal.copy") => {
-                    bind(Box::new(herdr_shell::root::Copy));
+                    bind(Box::new(apollo_shell::root::Copy));
                     bind(Box::new(gpui_base::input::Copy));
                 }
                 Some("terminal.paste") => bind(Box::new(gpui_base::input::Paste)),
@@ -369,8 +376,18 @@ mod tests {
     }
 
     #[test]
+    fn hints_show_only_keys_that_need_no_other_before_them() {
+        let listing = || [("global", "ctrl-b x", "pane.close"), ("terminal", "ctrl-k", "terminal.clear"), ("global", "ctrl-b %", "pane.split:right"), ("global", "ctrl-shift-o", "pane.split:right")]
+            .map(|(section, keys, action)| (section.to_owned(), keys.to_owned(), action.to_owned())).into();
+        let direct = |actions: &[&str]| super::direct_in(listing(), &actions.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+        assert_eq!(direct(&["pane.close"]), None, "it needs ctrl-b first");
+        assert_eq!(direct(&["pane.split", "pane.split:right"]).as_deref(), Some("ctrl-shift-o"));
+        assert_eq!(direct(&["terminal.clear"]), None, "not everywhere in the window");
+    }
+
+    #[test]
     fn only_byte_identical_shipped_keys_are_upgraded() {
-        let dir = std::env::temp_dir().join(format!("herdr-keys-migration-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("apollo-keys-migration-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("keys.json");
         for (defaults, originals) in [
@@ -399,11 +416,19 @@ mod tests {
     }
 
     #[test]
-    fn keys_from_0_1_0_mean_the_same_now() {
-        assert_eq!(super::current("project.select:2"), "space.select:2");
-        assert_eq!(super::current("context.new"), "tab.new");
-        assert_eq!(super::current("mod.open:start"), "tab.new");
-        assert_eq!(super::current("pane.zoom"), "pane.zoom");
+    fn a_wrong_key_is_told_also_when_its_action_is_an_object() {
+        let wrong = |action: serde_json::Value| super::check(&serde_json::json!({ "global": { "f6": action } }).to_string()).unwrap();
+        for (action, why) in [
+            (serde_json::json!("nothere.go"), "there is no command \"nothere.go\""),
+            (serde_json::json!({"command":"unknown"}), "unknown key binding command \"unknown\""),
+            (serde_json::json!({"command":"pane.split","args":{"typo":1}}), "typo"),
+            (serde_json::json!({"command":"pane.split","arg":{}}), "\"arg\""),
+            (serde_json::json!({}), "must be a string"),
+        ] {
+            let told = wrong(action);
+            assert!(told.len() == 1 && told[0].starts_with("global.f6: ") && told[0].contains(why), "{told:?}");
+        }
+        assert!(wrong(serde_json::json!({"command":"pane.split","args":{"direction":"right"}})).is_empty());
     }
 
     #[cfg(target_os = "macos")]
@@ -511,7 +536,7 @@ mod tests {
             "hello:world", "", "3", "-1", "true", "null", "[]", "[broken", r#""name""#] {
             let action = format!("space.new:{value}");
             let bindings = cx.read(|cx| super::parse(&json!({"global":{"f6":action}}).to_string(), cx)).unwrap();
-            let bound = bindings[0].action().as_any().downcast_ref::<herdr_shell::action::ShellAction>().unwrap();
+            let bound = bindings[0].action().as_any().downcast_ref::<apollo_shell::action::ShellAction>().unwrap();
             assert_eq!(bound.id(), action);
             let (name, payload) = bound.id().split_once(':').unwrap();
             assert_eq!(crate::commands::shorthand(crate::commands::find(name).unwrap(), payload), json!({"name":value}));

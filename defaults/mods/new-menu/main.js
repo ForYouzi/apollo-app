@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, settings, shared, setShared } from "herdr";
+import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, directKey, settings, shared, setShared } from "apollo";
 
 // The last agents each machine reported, shown at once while knownAgents() checks again.
 const KNOWN = "new-menu.agents", INSTALLING = "agents.installing";
@@ -53,8 +53,7 @@ function formatShortcut(keys, mac) {
 }
 
 function shortcut(name) {
-  const k = keys().find(b => b.section === "global" && b.action === name);
-  return formatShortcut(k?.keys, window()?.platform === "macos");
+  return formatShortcut(directKey(name), window()?.platform === "macos");
 }
 
 export default class NewMenu extends View {

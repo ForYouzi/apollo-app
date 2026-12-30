@@ -4,7 +4,7 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { machineLabel, props, closeOverlay, openOverlay, run, theme } from "herdr";
+import { machineLabel, props, closeOverlay, openOverlay, run, theme } from "apollo";
 
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
@@ -12,7 +12,7 @@ export default class Toast extends View {
   render(cx) {
     const t = theme();
     const p = props() ?? {};
-    const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
+    const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run apc machine login \1$/.exec(p.body ?? "");
     const text = (value) => p.fitHeight
       ? div().child(value)
       : div().truncate().child(typeof value === "string" ? value.split("\n", 1)[0] : value);

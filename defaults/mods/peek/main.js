@@ -1,12 +1,11 @@
 // The bar on top of a peeked agent (an overlay the agents list opens for a
 // sub-agent, or a terminal address link): who it is and how it's doing, ↗ to
-// go to its pane (or, without one, keep it as a tab in a space on its machine:
-// the shown one, else its nearest ancestor's, else the first), ✕ to close.
+// go to its pane (or, without one, keep it as a tab: `terminal.keep`), ✕ to close.
 // Props: { terminal, overlay }.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, terminals, panes, spaces, run, theme, props, closeOverlay } from "herdr";
+import { agents, terminals, panes, spaces, run, theme, props, closeOverlay } from "apollo";
 
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 // The icon from the app's program table: a one-color glyph or a picture.
@@ -26,28 +25,7 @@ export default class Peek extends View {
 
   status() {
     const addr = props()?.terminal;
-    return agents().find((a) => a.address === addr)?.status ?? this.term()?.status ?? null;
-  }
-
-  // A pane stays on its terminal's machine (terminal.keep refuses another one's space).
-  keepSpace(terminal, parent) {
-    const machine = terminal?.includes("/") ? terminal.split("/")[0] : null;
-    const all = spaces();
-    const shown = all.find((s) => s.active) ?? all[0];
-    if ((shown?.machine ?? null) === machine) return shown;
-    const there = all.filter((s) => (s.machine ?? null) === machine);
-    if (there.length < 2) return there[0];
-    const allPanes = panes();
-    const allTerminals = terminals();
-    const seen = new Set();
-    while (parent && !seen.has(parent)) {
-      seen.add(parent);
-      const tab = allPanes.find((p) => p.terminal === parent)?.tab;
-      const space = there.find((s) => s.tabs.some((c) => c.id === tab));
-      if (space) return space;
-      parent = allTerminals.find((t) => t.address === parent)?.parent;
-    }
-    return there[0];
+    return agents().find((a) => a.pane && a.address === addr)?.status ?? this.term()?.status ?? null;
   }
 
   button(t, id, label, onClick) {
@@ -70,8 +48,18 @@ export default class Peek extends View {
     const st = this.status();
     const pic = icon(k?.program, 14, t.foreground);
     const parent = k?.parent ? terminals().find((p) => p.address === k.parent) : null;
-    const home = panes().some((p) => p.terminal === terminal);
-    const space = home ? null : this.keepSpace(terminal, k?.parent);
+    const pane = panes().find((p) => p.terminal === terminal), home = Boolean(pane);
+    const given = (k) => k?.agent_name || panes().find((p) => p.terminal === k?.address)?.name;
+    // What an agent says it is at work on, without its status glyph, as its card shows it.
+    const doing = (k) => k.program?.agent && k.title !== k.address ? (k.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim() : "";
+    // A pane stays on its terminal's machine: without a space there, nothing can keep it. One in the
+    // background gets a new space.
+    const listed = agents().find((a) => a.address === terminal), background = Boolean(listed?.background);
+    // Its card calls it by what its pane and its tab were called, or by what it is at work on.
+    const was = background && !listed.starter ? listed.pane_name || (listed.tab_name !== k?.program?.name && listed.tab_name) || doing(k) : "";
+    const machine = terminal?.includes("/") ? terminal.split("/")[0] : null, room = home || background || spaces().some((s) => (s.machine ?? null) === machine);
+    // One that another agent started: "↳ tests · working · from claude".
+    const child = !home && Boolean(listed?.starter), dot = () => div().flex_none().text_color(t.dim).child("·");
     const glyph = st === "working" ? SPIN[0] : st === "idle" ? "○" : st ? "●" : "·";
     return h_flex()
       .size_full()
@@ -82,16 +70,18 @@ export default class Peek extends View {
       .border_b(1)
       .border_color(t.border)
       .text_size("small")
-      .child(div().w(12).flex_none().text_color(t[st] ?? t.dim).when(st === "working", (el) => el.frames(SPIN, 90)).child(glyph))
+      .when(!child, (el) => el.child(div().w(12).flex_none().text_color(t[st] ?? t.dim).when(st === "working", (el) => el.frames(SPIN, 90)).child(glyph)))
+      .when(child, (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).flex_none().text_color(t.dim)))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().truncate().font_semibold().text_color(t.foreground).child(k?.name || k?.template || k?.program?.name || terminal || ""))
+      .child(div().truncate().font_semibold().text_color(t.foreground).child(given(k) || was || (!st && pane?.default_name) || k?.name || k?.template || k?.program?.name || terminal || ""))
+      .when(child, (el) => el.child(dot()))
       .when(Boolean(st), (el) => el.child(div().flex_none().text_color(t[st] ?? t.dim).child(WORDS[st] ?? st)))
-      .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${parent.name || parent.address}`)))
+      .when(child && Boolean(parent), (el) => el.child(dot()))
+      .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${given(parent) || parent.name || doing(parent) || parent.program?.name || parent.address}`)))
       .child(div().flex_1())
-      .when(home || Boolean(space), (el) =>
+      .when(room, (el) =>
         el.child(
           this.button(t, "keep", home ? "↗ go to" : "↗ keep", () => {
-            if (space && !space.active) run("space.select", { id: space.id });
             run(home ? "pane.focus" : "terminal.keep", { terminal });
             closeOverlay(overlay);
           }),

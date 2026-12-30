@@ -1,8 +1,6 @@
-import { div, svg, image } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { run, theme, themes, fonts, settings, layout, layoutOptions, unavailableLayoutOptions, layouts, shared, appHome, readTextFile } from "herdr";
-
-const I = (name) => `frame/settings/${name}.svg`;
+import { run, themes, fonts, settings, layout, layoutOptions, unavailableLayoutOptions, layouts, shared, appHome, readTextFile } from "apollo";
 
 const LOOKS = { main: "Apollo", terminals: "Terminals" };
 const APPEARANCES = [

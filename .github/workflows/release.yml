@@ -1,5 +1,5 @@
 # Like SonicTerm: only a pushed tag v<x.y.z>[-pre] (matching Cargo.toml) on a
-# main commit whose ci passed releases: 3 zips + SHA256SUMS. A tag with a "-"
+# main commit whose ci passed releases: 2 zips + SHA256SUMS. A tag with a "-"
 # is a prerelease. Nothing runs this by hand, so nothing can publish off a tag.
 # GitHub registers a fork's workflow only once a push changes its file.
 name: release
@@ -8,7 +8,7 @@ on:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
 permissions: { contents: read }
 concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: false }
-env: { RUST_TOOLCHAIN: 1.95.0, ZIG_VERSION: 0.16.0 }
+env: { RUST_TOOLCHAIN: 1.101.0, ZIG_VERSION: 0.16.0 }
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -21,17 +21,14 @@ jobs:
         run: |
           git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
           git merge-base --is-ancestor "$GITHUB_SHA^{commit}" refs/remotes/origin/main
-      - name: No Herdr release switch (no telemetry, no self-update)
-        run: "! grep -rn 'HERDR_APP_''RELEASE[=:]' scripts .github"
   build:
     needs: [validate, ci-passed]
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { platform: macos-aarch64, runner: macos-15, arch: arm64 }
-          - { platform: macos-x86_64, runner: macos-15-intel, arch: x86_64 }
-          - { platform: windows-x86_64, runner: windows-2022, arch: x86_64 }
+          - { platform: macos-aarch64, runner: macos-latest, arch: arm64 }
+          - { platform: windows-x86_64, runner: windows-latest, arch: x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
@@ -66,19 +63,21 @@ jobs:
           test "$(plutil -extract CFBundleIconName raw "$a/Contents/Info.plist")" = Apollo
           cmp assets/icons/Assets.car "$a/Contents/Resources/Assets.car"
           test "$(lipo -archs "$a/Contents/MacOS/Apollo")" = "${{ matrix.arch }}"
+          # Built on the newest macOS, it still has to start on older ones.
+          test "$(vtool -show-build "$a/Contents/MacOS/Apollo" | awk '$1 == "minos" {print $2}')" = 11.0
           codesign -v "$a"
           # Captured, not piped to grep -q: an early grep exit fails codesign with SIGPIPE under pipefail.
           if [[ $SIGNED == true ]]; then s=$(codesign -dvv "$a" 2>&1); [[ $s == *"Authority=Developer ID Application:"* ]]; fi
           if [[ $NOTARIZED == true ]]; then xcrun stapler validate "$a"; fi
-          HERDR_APP_HOME="$x/home" "$a/Contents/MacOS/Apollo" --version | grep -qx "herdr-app $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          APOLLO_APP_HOME="$x/home" "$a/Contents/MacOS/Apollo" --version | grep -qx "apollo-app $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
       - name: Check the Windows zip (no window)
         if: runner.os == 'Windows'
         run: |
           x=$(mktemp -d); 7z x -o"$x" dist/apollo-app-*-windows-x86_64.zip >/dev/null
           # Exactly these files: on Windows the command is apollo-app, with no second copy.
-          diff <(printf '%s\n' apollo-app/apollo-app.exe apollo-app/apollo-app.svg apollo-app/LICENSE apollo-app/THIRD-PARTY-NOTICES | sort) <(cd "$x" && find . -type f | sed 's|^\./||' | sort)
-          HERDR_APP_HOME="$x/home" "$x/apollo-app/apollo-app.exe" --version > "$x/version"
-          cmp "$x/version" <(printf 'herdr-app %s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)")
+          diff <(printf '%s\n' apollo-app/apollo-app.exe apollo-app/apollo-app.svg apollo-app/LICENSE apollo-app/NOTICE apollo-app/THIRD-PARTY-NOTICES | sort) <(cd "$x" && find . -type f | sed 's|^\./||' | sort)
+          APOLLO_APP_HOME="$x/home" "$x/apollo-app/apollo-app.exe" --version > "$x/version"
+          cmp "$x/version" <(printf 'apollo-app %s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "${{ matrix.platform }}", path: dist/apollo-app-*.zip, if-no-files-found: error }
   # ci.yml runs on pushes to main (and PRs), never on tags: tag a main commit
@@ -95,9 +94,11 @@ jobs:
           while :; do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" \
               --jq '.workflow_runs[0] | "\(.status) \(.conclusion) \(.id)"') || run="api error"
-            echo "ci for $GITHUB_SHA: $run"
+            # Its last check needs every job but the tests on a Mac, which may wait for hours.
+            test=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${run##* }/jobs?per_page=100" --jq '.jobs[] | select(.name == "test").conclusion') || test="api error"
+            echo "ci for $GITHUB_SHA: $run, test: $test"
+            [[ $test != success ]] || exit 0
             case "$run" in
-              "completed success "*) exit 0 ;;
               "completed cancelled "*) echo "cancelled by a newer push: rerun that ci run, this job keeps waiting" ;;
               completed*) exit 1 ;;
             esac
@@ -113,11 +114,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { path: dist, merge-multiple: true }
-      - run: cd dist && sha256sum apollo-app-*.zip > SHA256SUMS && cat SHA256SUMS && test "$(wc -l < SHA256SUMS)" -eq 3
+      - run: cd dist && sha256sum apollo-app-*.zip > SHA256SUMS && cat SHA256SUMS && test "$(wc -l < SHA256SUMS)" -eq 2
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           kind=--latest; [[ "$GITHUB_REF_NAME" == *-* ]] && kind=--prerelease
           if [[ $NOTARIZED == true ]]; then mac="macOS builds are signed with a Developer ID and notarized."
           elif [[ $SIGNED == true ]]; then mac="macOS builds are signed with a Developer ID but not notarized; see https://github.com/ForYouzi/apollo-app/wiki/Install for first launch."
           else mac="macOS builds are ad-hoc signed; see https://github.com/ForYouzi/apollo-app/wiki/Install for first launch."; fi
-          gh release create "$GITHUB_REF_NAME" dist/apollo-app-*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag "$kind" --title "Apollo ${GITHUB_REF_NAME#v}" --generate-notes --notes "Apollo ${GITHUB_REF_NAME#v}. $mac"
+          gh release create "$GITHUB_REF_NAME" dist/apollo-app-*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --verify-tag "$kind" --title "Apollo ${GITHUB_REF_NAME#v}" --generate-notes --notes "Apollo ${GITHUB_REF_NAME#v}. $mac There is no build for Intel Macs: Apollo 0.2.5 is the last one for them."

@@ -38,8 +38,10 @@ pub struct Offer {
     files: Files,
 }
 
+pub(crate) fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
+
 fn key(repo: &str) -> String {
-    format!("{:x}", Sha256::digest(repo.as_bytes()))[..16].into()
+    hex(&Sha256::digest(repo.as_bytes()))[..16].into()
 }
 
 fn generation(home: &Path, repo: &str, digest: &str) -> PathBuf {
@@ -166,13 +168,13 @@ fn hash(files: &Files) -> String {
             h.update(part);
         }
     }
-    format!("{:x}", h.finalize())
+    hex(&h.finalize())
 }
 
 pub fn offer(repo: &str, record: &Record) -> Result<Option<Offer>> {
     let mut root = PathBuf::from(repo);
     let mut files = Files::new();
-    for part in [".herdr", "mods"] {
+    for part in [".apollo", "mods"] {
         root.push(part);
         match checked(&root) {
             Err(e) if e.kind() == ErrorKind::NotFound => break,
@@ -301,7 +303,7 @@ pub fn retire(home: &Path, repo: &str, old: Record) -> Vec<Result<PathBuf>> {
             match installed_hash(&path) {
                 Ok(hash) if hash == expected => {
                     if let Err(e) = fs::remove_dir_all(&path) {
-                        tracing::warn!("cannot remove old project mod {}: {e}", path.display());
+                        crate::logs::debug!("cannot remove {}: {}", path.display(), crate::logs::why(&e));
                     }
                 }
                 Ok(_) => notices.push(Ok(path)),
@@ -319,7 +321,7 @@ mod tests {
 
     fn scratch(test: &str) -> PathBuf {
         let base = if cfg!(target_os = "linux") { crate::test_tmp() } else { std::env::temp_dir() };
-        let root = base.join(format!("herdr-project-{test}-{}", std::process::id()));
+        let root = base.join(format!("apollo-project-{test}-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         root
     }
@@ -328,7 +330,7 @@ mod tests {
     fn approval_installs_the_offer_and_removal_keeps_edits() -> Result<()> {
         let home = scratch("approval");
         let repo = home.join("repo");
-        let root = repo.join(".herdr/mods");
+        let root = repo.join(".apollo/mods");
         let repo = repo.to_str().unwrap();
         for name in ["demo", "other"] {
             fs::create_dir_all(root.join(name))?;
@@ -371,10 +373,10 @@ mod tests {
         use std::os::unix::fs::symlink;
         let home = scratch("links");
         let repo = home.to_str().unwrap();
-        symlink(&home, home.join(".herdr"))?;
+        symlink(&home, home.join(".apollo"))?;
         assert!(offer(repo, &Record::default()).is_err());
-        fs::remove_file(home.join(".herdr"))?;
-        let dir = home.join(".herdr/mods/demo");
+        fs::remove_file(home.join(".apollo"))?;
+        let dir = home.join(".apollo/mods/demo");
         fs::create_dir_all(&dir)?;
         symlink(home.join("outside"), dir.join("main.js"))?;
         assert!(offer(repo, &Record::default()).is_err());
@@ -405,7 +407,7 @@ mod tests {
     fn generated_files_only_at_mod_roots_are_ignored() -> Result<()> {
         let home = scratch("generated");
         let repo = home.to_str().unwrap();
-        let dir = home.join(".herdr/mods/demo");
+        let dir = home.join(".apollo/mods/demo");
         fs::create_dir_all(dir.join("nested"))?;
         fs::write(dir.join("main.js"), "v1")?;
         let generated = ["jsconfig.json", "gpui-kit.d.ts"];
@@ -447,7 +449,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let home = scratch("exec");
         let repo = home.to_str().unwrap();
-        let dir = home.join(".herdr/mods/demo");
+        let dir = home.join(".apollo/mods/demo");
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("main.js"), "")?;
         let script = dir.join("run.sh");
@@ -467,7 +469,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let home = scratch("retire");
         let repo = home.to_str().unwrap();
-        let dir = home.join(".herdr/mods/demo");
+        let dir = home.join(".apollo/mods/demo");
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("main.js"), "demo")?;
         let (approved, _) = offer(repo, &Record::default())?.unwrap().decide(&home, true)?;

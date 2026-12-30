@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-// HERDR: cloneable CachedLoad for per-window image asset ownership and refresh.
+// APOLLO: cloneable CachedLoad for per-window image asset ownership and refresh.
 #[derive(Clone)]
 pub(crate) struct CachedLoad<T> {
     state: Rc<RefCell<CachedLoadState<T>>>,
@@ -133,7 +133,7 @@ pub trait Asset: 'static {
     /// The loaded asset
     type Output: Clone + Send;
 
-    /// HERDR: Identity used to share an asset load, without changing its source.
+    /// APOLLO: Identity used to share an asset load, without changing its source.
     fn cache_key(source: &Self::Source, _cx: &App) -> u64 {
         hash(source)
     }

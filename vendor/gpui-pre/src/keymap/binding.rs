@@ -47,7 +47,7 @@ impl KeyBinding {
         .unwrap()
     }
 
-    /// HERDR (G11): Load a keybinding using `DummyKeyboardMapper` and an explicit
+    /// APOLLO (G11): Load a keybinding using `DummyKeyboardMapper` and an explicit
     /// `OperatingSystem` so Windows bindings keep master's unmapped behavior instead
     /// of going through `WindowsKeyboardMapper`.
     pub fn load_with_dummy_mapper(

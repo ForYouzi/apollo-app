@@ -220,7 +220,7 @@ pub struct TextSelectionRegistration {
     bounds: Bounds<Pixels>,
     scroll_offset: Point<Pixels>,
     scope: TextSelectionScopeId,
-    // HERDR: confines drags to one host surface (e.g. a single mod's ShellRoot).
+    // APOLLO: confines drags to one host surface (e.g. a single mod's ShellRoot).
     boundary: Option<EntityId>,
     document_order: u64,
     paint_order: bool,
@@ -899,12 +899,12 @@ impl TextSelectionHandle {
         self.0.read(cx).snapshot()
     }
 
-    /// HERDR (B19): keep drags starting in a Markdown/HTML table cell unconfined
+    /// APOLLO (B19): keep drags starting in a Markdown/HTML table cell unconfined
     /// so both highlighting and Copy extend across cells and following blocks
     /// (matching 1ccf011).
     pub(crate) fn record_table_cell(&self, _bounds: Bounds<Pixels>, _cx: &App) {}
 
-    /// HERDR (B19): always returns `None` so table drags are not confined to one
+    /// APOLLO (B19): always returns `None` so table drags are not confined to one
     /// cell or narrowed to a single block during scrollable Copy (matching 1ccf011).
     pub(crate) fn table_cell_selection(&self, _cx: &App) -> Option<Bounds<Pixels>> {
         None
@@ -960,7 +960,7 @@ impl TextSelectionHandle {
         if let Some(scope) = current_text_selection_scope(window.window_handle().window_id(), cx) {
             registration.scope = scope;
         }
-        // HERDR: inherit the enclosing host surface boundary, if any.
+        // APOLLO: inherit the enclosing host surface boundary, if any.
         registration.boundary =
             current_text_selection_boundary(window.window_handle().window_id(), cx);
         let Some(state) = WindowSelectionState::existing(window, cx) else {
@@ -1005,7 +1005,7 @@ impl TextSelectionHandle {
         *self.0.read(cx).runs.borrow_mut() = runs.to_vec();
     }
 
-    /// HERDR (B20): delegates to `hold_unit`, which is a no-op so dragging
+    /// APOLLO (B20): delegates to `hold_unit`, which is a no-op so dragging
     /// after a double or triple click leaves the selection unchanged (matching
     /// 1ccf011).
     pub(crate) fn hold_multi_click(
@@ -2150,7 +2150,7 @@ impl WindowSelectionState {
         };
         let anchor = self.endpoint(anchor_point, None, cx);
         let drag = EdgeDrag::begin(edge, snapshot.edge(edge), finger);
-        // HERDR: confine edge drags to the anchor's host surface boundary.
+        // APOLLO: confine edge drags to the anchor's host surface boundary.
         let boundary = anchor.entity_id().and_then(|id| {
             self.participants
                 .borrow()
@@ -2300,11 +2300,11 @@ impl WindowSelectionState {
         })
     }
 
-    /// HERDR (B20): no-op so `is_selecting` stays `false` and moving the mouse
+    /// APOLLO (B20): no-op so `is_selecting` stays `false` and moving the mouse
     /// before releasing a double or triple click leaves the selection unchanged
     /// (matching 1ccf011).
     fn hold_unit(&mut self, _unit: SelectionUnit, _cx: &mut App) {
-        // HERDR (B20): exact 1ccf011 behavior — after a double/triple-click,
+        // APOLLO (B20): exact 1ccf011 behavior — after a double/triple-click,
         // `is_selecting` stays `false` so moving the mouse before release does
         // not alter the selection, while Shift-click keeps master's behavior.
         self.unit = None;
@@ -2431,7 +2431,7 @@ impl WindowSelectionState {
             .inside
             .then(|| endpoint.participant.clone())
             .flatten();
-        // HERDR: shift-click only extends an anchor within the same host surface boundary.
+        // APOLLO: shift-click only extends an anchor within the same host surface boundary.
         let boundary_of = |endpoint: &SelectionEndpoint| {
             endpoint.entity_id().and_then(|id| {
                 self.participants
@@ -2447,7 +2447,7 @@ impl WindowSelectionState {
         self.cursor = Some(endpoint.clone());
         self.did_hit_text = anchor.inside_text || endpoint.inside_text;
         self.is_selecting = true;
-        // HERDR (B20): shift-click extension after double/triple-click stays
+        // APOLLO (B20): shift-click extension after double/triple-click stays
         // per-character instead of snapping to the unit (matching 1ccf011).
         let _ = extend;
         if let Some(participant) = focus_participant.and_then(|participant| participant.upgrade()) {
@@ -2462,12 +2462,12 @@ impl WindowSelectionState {
         if !self.is_selecting {
             return;
         }
-        // HERDR: keep drags inside the anchor's host surface boundary.
+        // APOLLO: keep drags inside the anchor's host surface boundary.
         let boundary = self
             .anchor_registration()
             .map(|(_, registration)| registration.boundary);
         let endpoint = self.endpoint_in_boundary(position, window, boundary, cx);
-        // HERDR (B20): keep dragging after double/triple-click extending per character
+        // APOLLO (B20): keep dragging after double/triple-click extending per character
         // rather than snapping by word/line/paragraph (matching 1ccf011).
         self.did_hit_text |= endpoint.inside_text;
         self.cursor = Some(endpoint);
@@ -2486,7 +2486,7 @@ impl WindowSelectionState {
         self.endpoint_in_boundary(position, window, None, cx)
     }
 
-    // HERDR: resolve selection endpoints restricted to `boundary` when set.
+    // APOLLO: resolve selection endpoints restricted to `boundary` when set.
     fn endpoint_in_boundary(
         &mut self,
         position: Point<Pixels>,
@@ -2660,7 +2660,7 @@ impl WindowSelectionState {
         let Some(cursor_registration) = self.participants.borrow().get(&cursor).cloned() else {
             return false;
         };
-        // HERDR: participants in another host surface boundary never join the selection.
+        // APOLLO: participants in another host surface boundary never join the selection.
         if registration.registration.boundary != anchor_registration.registration.boundary {
             return false;
         }
@@ -2772,7 +2772,7 @@ impl WindowSelectionState {
         let mut bottom = None::<Pixels>;
         for participant in self.participants.borrow().values() {
             let registration = &participant.registration;
-            // HERDR: ignore clipped text in other host surface boundaries.
+            // APOLLO: ignore clipped text in other host surface boundaries.
             if registration.scope != self.active_scope || registration.boundary != anchor.boundary {
                 continue;
             }
@@ -2862,7 +2862,7 @@ struct PendingTextSelectionScopes(HashMap<gpui::WindowId, TextSelectionScopeId>)
 impl Global for PendingTextSelectionScopes {}
 
 #[derive(Default)]
-// HERDR: stack carries both selection scopes and host surface boundaries.
+// APOLLO: stack carries both selection scopes and host surface boundaries.
 struct TextSelectionScopeStacks(HashMap<gpui::WindowId, Vec<TextSelectionContext>>);
 
 #[derive(Clone, Copy, Default)]
@@ -2961,7 +2961,7 @@ fn with_text_selection_context<T>(
 pub struct TextSelection;
 
 impl TextSelection {
-    /// HERDR: keeps a drag within one host surface while allowing its text blocks to join.
+    /// APOLLO: keeps a drag within one host surface while allowing its text blocks to join.
     #[doc(hidden)]
     pub fn boundary(id: EntityId, element: impl IntoElement) -> impl IntoElement {
         TextSelectionScopeMarker {
@@ -3680,7 +3680,7 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
 
     let mouse_up_state = state.downgrade();
     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-        // HERDR: a control can consume the release during bubble after selection began.
+        // APOLLO: a control can consume the release during bubble after selection began.
         if phase.capture()
             && let Some(state) = mouse_up_state.upgrade()
         {
@@ -6162,7 +6162,7 @@ mod tests {
 
     #[gpui::test]
     fn double_click_drag_leaves_selection_unchanged(cx: &mut TestAppContext) {
-        // HERDR (B20): measured 1ccf011 behavior — moving the mouse before releasing
+        // APOLLO (B20): measured 1ccf011 behavior — moving the mouse before releasing
         // a double-click does not change the selected word.
         let (_, cx) = cx.add_window_view(|_, _| SelectableTextsView {
             texts: vec!["one two three", "four five six"],
@@ -6194,7 +6194,7 @@ mod tests {
 
     #[gpui::test]
     fn triple_click_drag_leaves_selection_unchanged(cx: &mut TestAppContext) {
-        // HERDR (B20): measured 1ccf011 behavior — moving the mouse before releasing
+        // APOLLO (B20): measured 1ccf011 behavior — moving the mouse before releasing
         // a triple-click does not change the selected line.
         let text = "first line\nsecond line\nthird line";
         let (_, cx) = cx.add_window_view(|_, _| SelectableTextsView { texts: vec![text] });
@@ -6210,7 +6210,7 @@ mod tests {
 
     #[gpui::test]
     fn shift_click_after_a_double_click_extends_per_character(cx: &mut TestAppContext) {
-        // HERDR (B20): measured 1ccf011 behavior — Shift-click after double-click
+        // APOLLO (B20): measured 1ccf011 behavior — Shift-click after double-click
         // extends per character from the word's start anchor.
         let text = "one two three";
         let (_, cx) = cx.add_window_view(|_, _| SelectableTextsView { texts: vec![text] });
@@ -6232,9 +6232,9 @@ mod tests {
     }
 }
 
-// HERDR: verify host-surface selection boundary containment.
+// APOLLO: verify host-surface selection boundary containment.
 #[cfg(test)]
-mod herdr_boundary_tests {
+mod apollo_boundary_tests {
     use gpui::{
         Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
         MouseUpEvent, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, point,
@@ -6329,9 +6329,9 @@ mod herdr_boundary_tests {
     }
 }
 
-// HERDR: verify capture-phase mouse-up ends shared text selection even when a control stops propagation.
+// APOLLO: verify capture-phase mouse-up ends shared text selection even when a control stops propagation.
 #[cfg(test)]
-mod herdr_mouse_up_tests {
+mod apollo_mouse_up_tests {
     use gpui::{
         Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
         MouseUpEvent, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, point,

@@ -2,14 +2,14 @@
 
 # Commands
 
-Inspect the window with `herdr-app ls` and `herdr-app status`.
-`herdr-app commands` lists the app actions below, even without an open window.
+Inspect the window with `apollo-app ls` and `apollo-app status`.
+`apollo-app commands` lists the app actions below, even without an open window.
 
-Run an action in the open window with `herdr-app do`:
+Run an action in the open window with `apollo-app do`:
 
 ```sh
-herdr-app do pane.split --direction right
-herdr-app do pane.split '{"direction":"right"}'
+apollo-app do pane.split --direction right
+apollo-app do pane.split '{"direction":"right"}'
 ```
 
 Arguments can be named flags or one JSON object. Required arguments are marked below.
@@ -19,7 +19,7 @@ Mods can add their own actions, which are not listed here.
 
 ## `space.new`
 
-Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`hc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown).
+Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`apc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown). env: variables its program starts with, {"NAME": "value"}.
 
 | Argument | Required |
 |---|---|
@@ -30,6 +30,7 @@ Make a space: its name (default: none, so it's called after where its first term
 | `task` | no |
 | `machine` | no |
 | `focus` | no |
+| `env` | no |
 
 ## `space.close`
 
@@ -67,9 +68,65 @@ Move a space to a position (1 = first).
 | `id` | yes |
 | `index` | yes |
 
+## `worktree.list`
+
+List the git worktrees of a repository: the one that a space (default: the shown one) or a folder is in; `apollo-app do` in a shell takes the folder it runs in. Answers repo (null outside git), main and folder (the main checkout and this one), linked (this one is a worktree), directory (where new ones go) and worktrees: each with path, branch, main, committed (seconds), locked (why) and the space that shows it.
+
+| Argument | Required |
+|---|---|
+| `space` | no |
+| `folder` | no |
+| `machine` | no |
+
+## `worktree.new`
+
+Make a git worktree and a space in it, of the repository a space or folder is in (as worktree.list). A branch that exists is checked out; a new one starts at from (a branch, tag or commit; default: the current commit). Without branch a key asks, and a script gets a suggested name, such as worktree/calm-river-3f2a. path is its folder (default: worktrees.directory in settings.json, then repository and branch). name, tab, argv, task and focus are as in space.new. Answers path and branch too.
+
+| Argument | Required |
+|---|---|
+| `branch` | no |
+| `from` | no |
+| `path` | no |
+| `name` | no |
+| `space` | no |
+| `folder` | no |
+| `machine` | no |
+| `tab` | no |
+| `argv` | no |
+| `task` | no |
+| `focus` | no |
+
+## `worktree.open`
+
+Show the space of a git worktree, by its branch or path, or make a space in it when no space shows it (a key without both asks). focus false keeps the shown space.
+
+| Argument | Required |
+|---|---|
+| `branch` | no |
+| `path` | no |
+| `space` | no |
+| `folder` | no |
+| `machine` | no |
+| `focus` | no |
+
+## `worktree.remove`
+
+Remove a git worktree, by its space, path or branch, and close its space. Its branch stays; files that git ignores go with it. A key asks first. For a script it refuses, and says why, when the worktree is locked, when a space would close and its terminals end without confirmed true, and when uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost without force true. check true removes nothing and says what would be lost.
+
+| Argument | Required |
+|---|---|
+| `space` | no |
+| `path` | no |
+| `branch` | no |
+| `folder` | no |
+| `machine` | no |
+| `confirmed` | no |
+| `force` | no |
+| `check` | no |
+
 ## `tab.new`
 
-Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new).
+Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). env as in space.new.
 
 | Argument | Required |
 |---|---|
@@ -81,15 +138,17 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 | `mod` | no |
 | `props` | no |
 | `focus` | no |
+| `env` | no |
 
 ## `tab.close`
 
-Close a tab and end its terminals.
+Close a tab and end its terminals. A person is asked first while agents that it started are working or blocked, unless confirmed. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
 | `id` | no |
 | `confirmed` | no |
+| `keep_agents` | no |
 
 ## `tab.rename`
 
@@ -112,7 +171,7 @@ Move a tab (the active one if no id) to a position in its space (1 = first), or 
 
 ## `pane.split`
 
-Split a pane (default: the focused one) "right" or "down" with a new terminal, or with a mod (`mod`, its `props`) beside it.
+Split a pane (default: the focused one) "right" or "down" with a new terminal, or with a mod (`mod`, its `props`) beside it. ratio: the part that the split pane keeps, between 0 and 1 (default 0.5; 0.7 gives the new one 30%). focus false leaves the keyboard where it is. env as in space.new.
 
 | Argument | Required |
 |---|---|
@@ -121,18 +180,33 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 | `argv` | no |
 | `mod` | no |
 | `props` | no |
+| `ratio` | no |
+| `focus` | no |
+| `env` | no |
+
+## `pane.move`
+
+Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. place: "right" (default) or "down" of the pane it goes beside. It stays on its machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
+
+| Argument | Required |
+|---|---|
+| `to` | no |
+| `pane` | no |
+| `place` | no |
+| `focus` | no |
 
 ## `pane.close`
 
-Close a pane and end its terminal.
+Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, unless confirmed. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
 | `pane` | no |
+| `confirmed` | no |
 
 ## `terminal.open`
 
-Start a terminal: as a new tab (place "tab", default), or "right"/"down" of the focused pane.
+Start a terminal: as a new tab (place "tab", default), or "right"/"down" of the focused pane. ratio and focus as in pane.split, env as in space.new.
 
 | Argument | Required |
 |---|---|
@@ -140,10 +214,26 @@ Start a terminal: as a new tab (place "tab", default), or "right"/"down" of the 
 | `folder` | no |
 | `place` | no |
 | `name` | no |
+| `ratio` | no |
+| `focus` | no |
+| `env` | no |
+
+## `shell.run`
+
+Run a line in the person's shell, on the shown space's machine and in its folder: over the tab (place "popup", default; width and height up to 1 are shares of the window, more are px), as a "tab", "right" or "down" of the focused pane, or in the "background", where only a failure shows. APOLLO_ACTIVE_WORKSPACE_ID, _TAB_ID, _PANE_ID, _TERMINAL_ID and _PANE_CWD tell it what was in front.
+
+| Argument | Required |
+|---|---|
+| `line` | yes |
+| `place` | no |
+| `folder` | no |
+| `name` | no |
+| `width` | no |
+| `height` | no |
 
 ## `terminal.keep`
 
-Give a running terminal without a pane (a sub-agent) a pane: a new tab, or "right"/"down".
+Give a running terminal without a pane (a sub-agent, an agent in the background) a pane: a new tab in the space of the agent that started it, or "right"/"down". One in the background goes back to the space it came from, while that is there.
 
 | Argument | Required |
 |---|---|
@@ -157,6 +247,15 @@ Take a terminal's pane away and disable core keep; it keeps running (a sub-agent
 | Argument | Required |
 |---|---|
 | `terminal` | yes |
+
+## `terminal.start_again`
+
+Start a terminal that waits because its folder is gone, with its conversation: in this folder (asks the person when no folder). Default: the focused one. It starts by itself when its folder is back.
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+| `folder` | no |
 
 ## `terminal.right_click`
 
@@ -178,11 +277,12 @@ Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pi
 
 ## `terminal.kill`
 
-End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a herdr.space label. Core still applies parent-lifetime rules.
+End a terminal and its sub-agents. A person is asked first while agents that it started are working or blocked, unless confirmed. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.
 
 | Argument | Required |
 |---|---|
 | `terminal` | yes |
+| `confirmed` | no |
 
 ## `space.select`
 
@@ -261,7 +361,7 @@ Name a pane (default: the focused one; asks the person when no name; an empty na
 
 ## `pane.focus`
 
-Focus a pane (or the pane showing a terminal).
+Focus a pane (or the pane showing a terminal). With both, a sub-agent that is shown in the pane for now stays there.
 
 | Argument | Required |
 |---|---|
@@ -276,15 +376,42 @@ Focus the pane or focusable mod to the "left", "right", "up" or "down".
 |---|---|
 | `direction` | yes |
 
+## `pane.next`
+
+Focus the next pane of the tab, and after the last one the first.
+
+No arguments.
+
+## `pane.prev`
+
+Focus the previous pane of the tab.
+
+No arguments.
+
+## `pane.last`
+
+Go back to the pane that was focused before, also in another tab or space. Again: back to this one.
+
+No arguments.
+
 ## `pane.resize`
 
-Move the border of a pane (default: the focused one) "left", "right", "up" or "down" by px (default 40), like dragging the divider.
+Move the border of a pane (default: the focused one) "left", "right", "up" or "down" by px (default 40), like dragging the divider; or give the pane a share (0 to 1) of the split in that direction, also in a tab in the back.
 
 | Argument | Required |
 |---|---|
 | `direction` | yes |
 | `pane` | no |
 | `px` | no |
+| `share` | no |
+
+## `pane.info`
+
+Say where a pane is in its tab (default: the focused one): its place and size in px and in columns and rows, its share of the splits around it, and the pane on each side.
+
+| Argument | Required |
+|---|---|
+| `pane` | no |
 
 ## `pane.swap`
 
@@ -366,6 +493,22 @@ Scroll a terminal's view of its history (default: the focused one). Give exactly
 | `to` | no |
 | `terminal` | no |
 
+## `terminal.clear`
+
+Empty a terminal (default: the focused one): its screen and its history go, the line you are typing stays. A program that draws its own screen is left alone (cleared false).
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+
+## `terminal.history`
+
+Open everything a terminal (default: the focused one) has printed in an editor, on the machine of that terminal: $VISUAL, else $EDITOR, else the first one found of those that Changes opens files with. One that runs in a terminal opens in a new tab.
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+
 ## `terminal.send_key`
 
 Send one key in keys.json syntax, such as ctrl-b, to a terminal (default: the focused one). It uses the program's current keyboard mode and goes through the same connection as typing. The terminal must have a view.
@@ -395,7 +538,7 @@ No arguments.
 
 ## `agent.focus`
 
-Show an agent (sub-agents too).
+Show an agent, sub-agents too: one without a pane opens over the tab.
 
 | Argument | Required |
 |---|---|
@@ -403,12 +546,36 @@ Show an agent (sub-agents too).
 
 ## `agent.rename`
 
-Name an agent (default: the focused one; asks the person when no name; an empty name: called by its own title again).
+Name an agent, sub-agents too (default: the one shown; asks the person when no name; an empty name: called by its own title again). A name means one agent on its machine, and commands take it as terminal; one that is in use is refused. apollo-core keeps it, so it is back after a restart, in every window and in Apollo TUI. With kind: only if that kind of agent still runs there.
 
 | Argument | Required |
 |---|---|
 | `terminal` | no |
 | `name` | no |
+| `kind` | no |
+
+## `hooks.list`
+
+List the commands that mods and plugins run on events (apollo-plugin.toml), and whether each runs.
+
+No arguments.
+
+## `hooks.runs`
+
+What those commands did in this session, the newest last: how each ended and what it wrote. id: of one mod or plugin. limit: 50 by default, at most 200.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `limit` | no |
+
+## `agent.background`
+
+Take an agent's pane away (default: the one shown). It runs on in the background, also after a restart; terminal.keep brings it back, and terminal.kill ends it.
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
 
 ## `agent.sort`
 
@@ -428,7 +595,7 @@ Press an agent's stop key (default: the focused one).
 
 ## `machine.add`
 
-Add a machine by how ssh reaches it (user@host): a dialog that signs in and installs herdr-core for the person; a script only adds one that is ready.
+Add a machine by how ssh reaches it (user@host): a dialog that signs in and installs apollo-core for the person; a script only adds one that is ready.
 
 | Argument | Required |
 |---|---|
@@ -461,7 +628,7 @@ Name a machine, upper case and spaces too (asks the person when no name). Comman
 
 ## `machine.update`
 
-Copy this computer's herdr-core to a machine. Its terminals keep running.
+Copy this computer's apollo-core to a machine. Its terminals keep running.
 
 | Argument | Required |
 |---|---|
@@ -495,6 +662,12 @@ Show an agent by position (1 = first), in the same navigation order as `agent.ne
 | Argument | Required |
 |---|---|
 | `index` | yes |
+
+## `agent.alert`
+
+Go to the agent of the newest alert that still waits for you, and take its message away.
+
+No arguments.
 
 ## `layout.switch`
 
@@ -615,15 +788,6 @@ Open the GitHub Releases page, which lists what each release changed.
 
 No arguments.
 
-## `app.feedback`
-
-Draft feedback for the person to review and send (from: person or agent).
-
-| Argument | Required |
-|---|---|
-| `message` | no |
-| `from` | no |
-
 ## `app.palette`
 
 Toggle the command palette: every command by name, with its key; calling again closes it.
@@ -632,7 +796,7 @@ No arguments.
 
 ## `app.settings`
 
-Open Settings. Sections are look, machines, agents, alerts, updates, privacy, and keyboard (macOS only).
+Open Settings. Sections are look, machines, agents, alerts, updates, and keyboard (macOS only).
 
 | Argument | Required |
 |---|---|
@@ -640,7 +804,7 @@ Open Settings. Sections are look, machines, agents, alerts, updates, privacy, an
 
 ## `app.check_updates`
 
-Look for a newer herdr-core and Apollo release now. Apollo never updates itself: new versions are on the Releases page.
+Look for a newer apollo-core and Apollo release now. Apollo never updates itself: new versions are on the Releases page.
 
 No arguments.
 
@@ -650,6 +814,16 @@ Open the Releases page to download the app manually, like app.update. No files a
 
 No arguments.
 
+## `app.notify`
+
+Show a message, as Settings > Alerts says how: a title and a line of text (body). level is info (default), success, warning or error.
+
+| Argument | Required |
+|---|---|
+| `title` | yes |
+| `body` | no |
+| `level` | no |
+
 ## `app.test_notification`
 
 Send a test system notification now (macOS asks for permission the first time).
@@ -658,7 +832,7 @@ No arguments.
 
 ## `app.update_core`
 
-Update herdr-core to its latest release of this generation; terminals keep running.
+Update apollo-core to its latest release of this generation; terminals keep running.
 
 No arguments.
 
@@ -732,7 +906,7 @@ No arguments.
 
 ## `window.close`
 
-Close the window (on Linux, quits).
+Close the window: quits, and on macOS hides the app (as the red button).
 
 No arguments.
 

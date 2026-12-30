@@ -1,4 +1,4 @@
-import { layout, layoutOptions, run, setShared, shared } from "herdr";
+import { layout, layoutOptions, run, setShared, shared } from "apollo";
 
 export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;
@@ -13,7 +13,7 @@ const widthKey = () => JSON.stringify(["sidebar.width", shared("layout")]);
 const resize = px => run("layout.resize", { ...SIDEBAR, px });
 // What unfolding brings back.
 export const rememberWidth = width => { if (unfolded(width) && shared(widthKey()) !== width) setShared(widthKey(), width); };
-export function fold() {
+function fold() {
   rememberWidth(node()?.size?.px);
   resize(FOLDED_WIDTH);
 }
@@ -27,15 +27,6 @@ export const showSidebar = () => { run("layout.show", SIDEBAR); run("layout.hide
 // A width saved by an earlier version can be too wide for icons and too narrow for the rest. Gives the one to go to.
 export const snapped = width => width > FOLDED_WIDTH && width < NARROWEST ? NARROWEST : null;
 export const resizeSidebar = resize;
-
-// Earlier versions folded to 44 or 76 pixels, or kept the width and only remembered the fold.
-export function adoptOldFold(sidebar) {
-  const old = JSON.stringify(["sidebar.folded", shared("layout")]);
-  if (shared(old) === true) {
-    setShared(old, null);
-    if (!isFolded()) fold();
-  } else if ([44, 76].includes(sidebar?.size?.px)) resize(FOLDED_WIDTH);
-}
 
 export function findNode(node, id) {
   if (node?.id === id) return node;

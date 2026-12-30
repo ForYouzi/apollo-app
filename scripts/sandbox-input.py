@@ -1,14 +1,11 @@
 # Fake pointer input for the sandbox's private X display (XTest). Coordinates
-# are in the Herdr window, px. Run through `scripts/sandbox`, not directly.
+# are in the Apollo window, px. Run through `scripts/sandbox`, not directly.
 #   move x0 y0 x1 y1        glide the pointer, no buttons
 #   click x y [button]      button: 1 left (default), 3 right
 #   drag x0 y0 x1 y1        press, glide, release
 #   hold|release <keysym>...   keep keys down across commands, e.g. `hold Control_L`
 #   type <text>             type it (keys of the X keymap; shift as needed)
 #   key <keysym> [mods...]  one key, e.g. `key Return`, `key l Control_L`
-import json
-import os
-from pathlib import Path
 import sys
 import time
 
@@ -20,7 +17,7 @@ root = d.screen().root
 
 
 def find(w):
-    if w.get_wm_name() == "Herdr":
+    if w.get_wm_name() == "Apollo":
         return w
     for c in w.query_tree().children:
         r = find(c)
@@ -31,30 +28,14 @@ def find(w):
 
 win = find(root)
 if win is None:
-    sys.exit("no Herdr window on this display")
+    sys.exit("no Apollo window on this display")
 pos = win.translate_coords(root, 0, 0)
 ox, oy = -pos.x, -pos.y
 
 
-cursor = "arrow"
-pointer_file = os.environ.get("HERDR_NOTES_POINTER_FILE")
-pointer = (0, 0)
-
-
-def publish_pointer():
-    if pointer_file:
-        file = Path(pointer_file)
-        temp = file.with_suffix(".new")
-        temp.write_text(json.dumps({"x": pointer[0], "y": pointer[1], "cursor": cursor}))
-        temp.replace(file)
-
-
 def to(x, y):
-    global pointer
     xtest.fake_input(d, X.MotionNotify, x=int(ox + x), y=int(oy + y))
     d.sync()
-    pointer = (int(x), int(y))
-    publish_pointer()
 
 
 def glide(x0, y0, x1, y1, steps=24):
@@ -80,40 +61,6 @@ def key(sym, mods=()):
     d.sync()
     time.sleep(0.03)
 
-
-if sys.argv[1] == "sequence":
-    # Xwayland resets the virtual device on disconnect; one connection keeps
-    # pointer hover and held modifiers alive across a whole scripted scene.
-    to(650, 400)
-    time.sleep(0.15)
-    to(650, 400)
-    for action in json.loads(sys.argv[2]):
-        cmd, *args = action
-        if cmd == "sleep":
-            time.sleep(args[0])
-        elif cmd == "move":
-            glide(*args)
-        elif cmd == "click":
-            to(*args)
-            time.sleep(0.2)
-            button(1, True)
-            time.sleep(0.1)
-            button(1, False)
-        elif cmd in ("hold", "release"):
-            cursor = "pointer" if cmd == "hold" and "Control_L" in args else "arrow"
-            publish_pointer()
-            for sym in args:
-                code = d.keysym_to_keycode(XK.string_to_keysym(sym))
-                xtest.fake_input(d, X.KeyPress if cmd == "hold" else X.KeyRelease, code)
-            d.sync()
-        elif cmd in ("press", "lift"):
-            cursor = "grab" if cmd == "press" else "arrow"
-            publish_pointer()
-            button(1, cmd == "press")
-        else:
-            sys.exit(f"unknown sequence command {cmd}")
-    time.sleep(0.1)
-    sys.exit(0)
 
 # Let Xwayland activate its virtual device before positioning it.
 to(0, 0)

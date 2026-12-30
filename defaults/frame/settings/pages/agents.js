@@ -1,6 +1,6 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { home, knownAgents, run, setShared, shared, spaces } from "herdr";
+import { home, knownAgents, run, setShared, shared, spaces } from "apollo";
 
 // Shared with the + menu: the last agents each machine reported.
 const KNOWN = "new-menu.agents";

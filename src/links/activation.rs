@@ -85,7 +85,7 @@ pub fn activate(target: &Target, opener: &dyn Opener) {
     match activation(target) {
         Activation::Reveal(item) => {
             if let Err(e) = opener.reveal(&item) {
-                tracing::warn!("cannot reveal {}: {e}", item.display());
+                crate::logs::debug!("cannot show a file in its folder: {}", crate::logs::why(&e));
                 opener.open_folder(&safe_folder(item.parent().unwrap_or(&item)));
             }
         }

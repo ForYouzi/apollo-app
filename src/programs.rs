@@ -5,6 +5,7 @@
 //! rewritten when they change). Mods read the result as `program` on
 //! panes, agents and terminals.
 
+use apollo_agents::{Agent, Elsewhere, ForegroundJob, ForegroundProcess, identify_agent_in_job, is_shell};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -46,9 +47,9 @@ struct Entry {
     /// The vendor's own command that installs it, for Settings → Agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     install: Option<Install>,
-    /// Only what an agent itself reports: another program has the same name on disk.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    reported: bool,
+    /// Only in the person's table: without `run` it is no agent to them.
+    #[serde(skip)]
+    own: bool,
 }
 
 /// A line for a Unix shell and one for PowerShell; an agent may have only one.
@@ -96,7 +97,6 @@ impl Entry {
             self.run = mine.run;
         }
         self.install = mine.install.or(self.install.take());
-        self.reported = mine.reported;
     }
 }
 
@@ -169,17 +169,17 @@ fn installed_here(shell: &str, commands: &[String]) -> Result<Vec<String>, Strin
 
 fn installed_result(commands: &[String], result: Result<(i32, String, String), String>) -> Result<Vec<String>, String> {
     let (code, out, err) = result?;
-    if code != 0 || !out.lines().any(|line| line == "herdr-check-complete") {
+    if code != 0 || !out.lines().any(|line| line == "apollo-check-complete") {
         return Err(format!("could not check installed agents (exit {code}): {}", err.trim()));
     }
-    let found: std::collections::HashSet<&str> = out.split("herdr-has:").skip(1).filter_map(|s| s.split_whitespace().next()).collect();
+    let found: std::collections::HashSet<&str> = out.split("apollo-has:").skip(1).filter_map(|s| s.split_whitespace().next()).collect();
     Ok(commands.iter().filter(|c| found.contains(c.as_str())).cloned().collect())
 }
 
 fn installed_powershell(commands: &[String]) -> Vec<String> {
     let list = commands.iter().map(|c| powershell_quote(c)).collect::<Vec<_>>().join(",");
     let script = format!(
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); foreach($c in @({list})){{ if(Get-Command $c -ErrorAction SilentlyContinue){{ \"herdr-has:$c\" }} }}; \"herdr-check-complete\""
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); foreach($c in @({list})){{ if(Get-Command $c -ErrorAction SilentlyContinue){{ \"apollo-has:$c\" }} }}; \"apollo-check-complete\""
     );
     vec!["-NoLogo".into(), "-Command".into(), script]
 }
@@ -191,11 +191,11 @@ fn installed_line(commands: &[String], fish: bool) -> String {
         .map(|c| {
             let word = format!("'{}'", c.replace('\'', "'\\''"));
             let unalias = if fish { String::new() } else { format!("unalias -- {word} 2>/dev/null; ") };
-            format!("{unalias}command -v {word} >/dev/null 2>&1 && printf 'herdr-has:%s\\n' {word};")
+            format!("{unalias}command -v {word} >/dev/null 2>&1 && printf 'apollo-has:%s\\n' {word};")
         })
         .collect::<Vec<_>>()
         .join(" ");
-    format!("{checks} printf '\\nherdr-check-complete\\n'")
+    format!("{checks} printf '\\napollo-check-complete\\n'")
 }
 
 thread_local! {
@@ -229,7 +229,7 @@ pub fn load() -> Result<(), String> {
                 table.shells.extend(mine.shells);
                 table.interpreters.extend(mine.interpreters);
                 for (key, entry) in mine.programs {
-                    table.programs.entry(key).or_default().over(entry);
+                    table.programs.entry(key).or_insert_with(|| Entry { own: true, ..Entry::default() }).over(entry);
                 }
                 Ok(())
             }
@@ -251,49 +251,86 @@ pub fn name(app: &str) -> String {
     TABLE.with(|t| find(&t.borrow(), app).map(|(key, e)| e.name.clone().unwrap_or_else(|| key.to_owned()))).unwrap_or_else(|| app.to_owned())
 }
 
-/// An agent's 7501 `app` as a name Herdr ships (`claude` for `claude-code`),
-/// else `other` (`unknown` when it gave none): never the person's own words.
-pub fn agent_name(app: Option<&str>) -> String {
-    static NAMES: std::sync::OnceLock<BTreeMap<String, String>> = std::sync::OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        let table: Table = serde_json::from_str(BUILT_IN).expect("defaults/programs.json");
-        let mut names = BTreeMap::new();
-        for (key, e) in &table.programs {
-            for alias in &e.also {
-                names.insert(alias.to_lowercase(), key.clone());
-            }
-            names.insert(key.to_lowercase(), key.clone());
-        }
-        // Cursor's CLI is `agent`; keep that alias over the generic `agent` key.
-        if let Some(cursor) = table.programs.get("cursor") {
-            for alias in &cursor.also {
-                names.insert(alias.to_lowercase(), "cursor".into());
-            }
-        }
-        names
-    });
-    match app.map(str::trim).filter(|a| !a.is_empty()) {
-        None => "unknown".into(),
-        Some(a) => names.get(&a.to_lowercase()).cloned().unwrap_or_else(|| "other".into()),
-    }
-}
-
-/// Whether the program in front (`argv` of the foreground process) is an agent
-/// people start: argv[0] resolves exactly as the display does (key first, then
-/// `match` names) to an entry with `run`, so the list shows that entry. Only
-/// the program itself: an interpreter's or shell's script isn't guessed at, so
-/// `bash --rcfile /tmp/claude` or `node server.js claude` never count.
+/// Whether the program in front (`argv` of the foreground process) is an agent: one that
+/// `apollo-agents` finds there, or one of the person's or the app's own table that people start
+/// (`run`). `bash --rcfile /tmp/claude` or `node server.js claude` never count.
 pub fn runs_agent(argv: &[String]) -> bool {
     TABLE.with(|t| runs_agent_in(&t.borrow(), argv))
 }
 
+/// The agent that `apollo-agents` finds in this command, as both clients do. Not behind a shell: one
+/// that was started for an agent stays when that has ended (PowerShell's `-NoExit`).
+fn agent_in(argv: &[String]) -> Option<Agent> {
+    let of_cmd = run_by_cmd(argv);
+    let argv = of_cmd.as_ref().map_or(argv, std::slice::from_ref);
+    let name = argv.first()?.rsplit(['/', '\\']).next().filter(|name| !is_shell(name))?.to_owned();
+    let process = ForegroundProcess { pid: 1, name, argv0: argv.first().cloned(), argv: Some(argv.to_vec()), cmdline: None };
+    identify_agent_in_job(&ForegroundJob { process_group_id: 1, processes: vec![process] }, &Elsewhere).map(|(agent, _)| agent)
+}
+
+/// What a `cmd` of Windows was started for, such as npm's `claude.cmd`: it ends with that. A path with
+/// spaces comes in several words.
+fn run_by_cmd(argv: &[String]) -> Option<String> {
+    argv.first().filter(|program| base(program).eq_ignore_ascii_case("cmd"))?;
+    let at = argv.iter().position(|word| ["/c", "/k"].iter().any(|flag| word.eq_ignore_ascii_case(flag))).filter(|at| argv[*at].eq_ignore_ascii_case("/c"))?;
+    let line = argv[at + 1..].join(" ");
+    let small = line.to_ascii_lowercase();
+    let end = [".cmd", ".bat", ".exe"].iter().filter_map(|end| Some(small.find(end)? + end.len())).min().or_else(|| line.find(' ')).unwrap_or(line.len());
+    Some(line[..end].to_owned())
+}
+
+/// Whether two words mean one kind of agent: the table's keys are not everywhere the words of
+/// `apollo-agents`, which labels, documents and hooks have.
+pub fn same_agent(one: &str, other: &str) -> bool {
+    one == other || Agent::parse(one).is_some_and(|agent| Agent::parse(other) == Some(agent))
+}
+
+/// Which agent it is, so that what is kept for one isn't taken for another's: the key of one Apollo
+/// knows, else the name it reports, else its program. None when that is only a shell or interpreter.
+pub fn agent_kind(app: Option<&str>, argv: &[String]) -> Option<String> {
+    TABLE.with(|t| agent_kind_in(&t.borrow(), app, argv))
+}
+
+/// Interpreters and wrappers that are no agent either. Not in `interpreters` of `programs.json`:
+/// that decides how a row looks, too.
+const RUNNERS: &[&str] = &[
+    "ash", "mksh", "rbash", "busybox", "nodejs", "tsx", "ts-node", "npm", "pythonw", "pypy", "ipython", "py", "pipx", "poetry", "perl", "raku", "php",
+    "lua", "luajit", "tclsh", "wish", "expect", "awk", "gawk", "osascript", "julia", "R", "Rscript", "java", "dotnet", "erl", "escript", "iex", "elixir", "ghci", "runghc", "ocaml", "groovy", "scala", "kotlin",
+    "nohup", "doas", "setsid", "stdbuf", "caffeinate", "xargs",
+];
+
+/// Whether a program only runs others or scripts, in any version of it (`python3.12`, `zsh-5.9`).
+fn only_runs(t: &Table, name: &str) -> bool {
+    let digit = |c: char| c.is_ascii_digit();
+    let plain = name.strip_suffix('t').filter(|n| n.ends_with(digit)).unwrap_or(name).trim_end_matches(|c| digit(c) || c == '.').trim_end_matches('-');
+    t.shells.iter().chain(&t.interpreters).map(String::as_str).chain(RUNNERS.iter().copied()).any(|l| l.eq_ignore_ascii_case(name) || l.eq_ignore_ascii_case(plain))
+}
+
+fn agent_kind_in(t: &Table, app: Option<&str>, argv: &[String]) -> Option<String> {
+    let known = |entry: Option<(&str, &Entry)>| entry.map(|(key, _)| key.to_owned()).filter(|key| !matches!(key.as_str(), "agent" | "program" | "shell"));
+    let kind = |name: &str, entry| {
+        if name.is_empty() || only_runs(t, name) { return None; }
+        // `irb` is known as `ruby`, which is no agent either.
+        let key = known(entry).unwrap_or_else(|| name.to_owned());
+        (!only_runs(t, &key)).then_some(key)
+    };
+    let program = || match agent_in(argv) {
+        Some(agent) => kind(agent.label(), find(t, agent.label())),
+        None => argv.first().map(|a| base(a)).and_then(|name| kind(name, find(t, name))),
+    };
+    app.and_then(|app| kind(app, find(t, app))).or_else(program)
+}
+
 fn runs_agent_in(t: &Table, argv: &[String]) -> bool {
     let Some(name) = argv.first().map(|a| base(a)) else { return false };
-    if t.shells.iter().chain(&t.interpreters).any(|l| l.eq_ignore_ascii_case(name)) {
-        return false;
+    let any = |list: &[String]| list.iter().any(|l| l.eq_ignore_ascii_case(name));
+    if any(&t.shells) { return agent_in(argv).is_some(); }
+    if any(&t.interpreters) { return agent_in(argv).is_some(); }
+    match find(t, name) {
+        // The entry the display shows: a person's own one without `run` isn't an agent.
+        Some((_, e)) if e.own || !e.run.is_empty() => !e.run.is_empty(),
+        _ => agent_in(argv).is_some(),
     }
-    // The entry the display shows (a person's own entry without `run` isn't an agent).
-    find_program(t, name).is_some_and(|(_, e)| !e.run.is_empty())
 }
 
 fn base(s: &str) -> &str {
@@ -353,18 +390,9 @@ fn powershell_words(line: &str) -> Option<Vec<String>> {
 }
 
 fn find<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
-    find_among(t, name, |_| true)
-}
-
-/// An entry for the name of a program on disk.
-fn find_program<'a>(t: &'a Table, name: &str) -> Option<(&'a str, &'a Entry)> {
-    find_among(t, name, |e| !e.reported)
-}
-
-fn find_among<'a>(t: &'a Table, name: &str, counts: impl Fn(&Entry) -> bool) -> Option<(&'a str, &'a Entry)> {
     let lower = name.to_lowercase();
-    let by_key = t.programs.iter().find(|(k, e)| counts(e) && (k.as_str() == name || k.to_lowercase() == lower));
-    let by_match = t.programs.iter().find(|(_, e)| counts(e) && e.also.iter().any(|a| a == name || a.to_lowercase() == lower));
+    let by_key = t.programs.iter().find(|(k, _)| k.as_str() == name || k.to_lowercase() == lower);
+    let by_match = t.programs.iter().find(|(_, e)| e.also.iter().any(|a| a == name || a.to_lowercase() == lower));
     // An explicit key wins — including a person's own `programs.json` entry —
     // except the generic `agent` fallback, which yields to a `match` (Cursor's
     // CLI process is named `agent`).
@@ -407,16 +435,17 @@ fn resolve(t: &Table, app: Option<&str>, argv: &[String]) -> Value {
     };
     // `node .../vite.js dev`, `npx vite`, `uv run pytest`: the program they run, when it's known.
     if t.interpreters.iter().any(|i| i == first) {
+        if let Some((key, e)) = agent_in(argv).and_then(|agent| find(t, agent.label())) { return shown(key, e, None, false, false); }
         for arg in argv[1..].iter().filter(|a| !a.starts_with('-')) {
             // A script's name without its extension (`vite.js`), never a module path (`http.server`).
             let name = base(arg);
             let stem = [".js", ".mjs", ".cjs", ".ts", ".py", ".rb"].iter().find_map(|x| name.strip_suffix(x)).unwrap_or(name);
-            if let Some((key, e)) = find_program(t, stem).filter(|(k, _)| !t.interpreters.iter().any(|i| i == k)) {
+            if let Some((key, e)) = find(t, stem).filter(|(k, e)| !t.interpreters.iter().any(|i| i == k) && (e.own || Agent::parse(k).is_none())) {
                 return shown(key, e, None, false, false);
             }
         }
     }
-    if let Some((key, e)) = find_program(t, first) {
+    if let Some((key, e)) = find(t, first).or_else(|| find(t, agent_in(argv)?.label())) {
         return shown(key, e, None, false, false);
     }
     if t.shells.iter().any(|s| s == first) {
@@ -479,20 +508,31 @@ mod tests {
         assert_eq!(claude.install.as_ref().unwrap().here(false).unwrap()["command"], "brew install --cask claude-code");
     }
 
-    /// Kilo is also an editor, and a script can be called droid.py.
+    /// Both clients find the same agents, and each has its entry here with a name and an icon.
     #[test]
-    fn a_name_two_programs_share_is_the_agent_only_when_it_says_so() {
-        for name in ["cline", "devin", "droid", "kilo", "letta", "maki", "qwen"] {
-            assert_eq!(key(Some(name), &[name]), name);
-            assert_eq!(key(None, &[name]), "program", "{name}");
+    fn every_agent_of_the_crate_is_one_here_and_a_script_with_its_name_is_not() {
+        let t = t();
+        for agent in Agent::ALL {
+            let (name, program) = (agent.label(), agent.command(apollo_agents::Os::Linux));
+            let (entry, _) = find(&t, name).unwrap_or_else(|| panic!("{name} has no entry"));
+            assert!(same_agent(entry, name) && !same_agent(entry, "goose"), "{entry} {name}");
+            for argv in [program.to_owned(), format!("/opt/bin/{program}")] {
+                assert_eq!((key(None, &[&argv]), key(Some(name), &["zsh"])), (entry.to_owned(), entry.to_owned()));
+                assert!(runs_agent_in(&t, &[argv.clone()]), "{name}");
+                assert_eq!(agent_kind_in(&t, None, &[argv]).as_deref(), Some(entry));
+            }
             assert_eq!(key(None, &["python3", &format!("{name}.py")]), "python", "{name}");
         }
-        let mut t = t();
-        t.programs.insert("my-editor".into(), serde_json::from_str(r#"{"name":"My Editor","match":["kilo"]}"#).unwrap());
-        assert_eq!(resolve(&t, None, &["kilo".into()])["name"], "My Editor");
-        assert_eq!(resolve(&t, Some("kilo"), &["kilo".into()])["name"], "Kilo Code");
-        t.programs.get_mut("kilo").unwrap().over(serde_json::from_str(r#"{"name":"My Kilo"}"#).unwrap());
-        assert_eq!(resolve(&t, None, &["kilo".into()])["name"], "My Kilo", "a person's own entry counts for both");
+        // What npm and others start.
+        for (argv, entry) in [(["node", "/lib/node_modules/@qwen-code/qwen-code/dist/index.js"], "qwen"), (["node", "/usr/local/bin/codex"], "codex"), (["bun", "/home/me/.bun/bin/opencode"], "opencode")] {
+            assert_eq!(key(None, &argv), entry);
+            assert!(runs_agent_in(&t, &argv.map(String::from)));
+        }
+        // Another name for it changes nothing else.
+        let mut mine = t;
+        mine.programs.get_mut("kilo").unwrap().over(serde_json::from_str(r#"{"name":"My Kilo"}"#).unwrap());
+        assert_eq!(resolve(&mine, None, &["kilo".into()])["name"], "My Kilo");
+        assert!(runs_agent_in(&mine, &["kilo".into()]));
     }
 
     /// The agents list keeps a running agent whose status the core reset: only
@@ -531,7 +571,7 @@ mod tests {
         mine.programs.insert("bare".into(), Entry { run: vec!["my-bare".into()], ..Entry::default() });
         assert!(!runs(&mine, &["my-bare"]));
         // A person's own entry without `run` wins over a built-in alias, as on display.
-        mine.programs.insert("cursor-agent".into(), Entry { name: Some("My tool".into()), ..Entry::default() });
+        mine.programs.insert("cursor-agent".into(), Entry { name: Some("My tool".into()), own: true, ..Entry::default() });
         assert!(!runs(&mine, &["cursor-agent"]));
     }
 
@@ -554,7 +594,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn powershell_finds_installed_commands() {
-        let commands = ["cmd.exe".into(), "herdr_missing_agent_440".into()];
+        let commands = ["cmd.exe".into(), "apollo_missing_agent_440".into()];
         let result = crate::mods::run_blocking("powershell.exe", &installed_powershell(&commands), None, std::time::Duration::from_secs(30));
         assert_eq!(installed_result(&commands, result).unwrap(), ["cmd.exe"]);
     }
@@ -620,7 +660,7 @@ mod tests {
     fn the_check_runs_in_the_persons_shell_and_falls_back_to_sh_only_when_it_cannot() {
         use std::os::unix::fs::PermissionsExt;
         let temp = if cfg!(target_os = "linux") { std::path::PathBuf::from("/var/tmp") } else { std::env::temp_dir() };
-        let dir = temp.join(format!("herdr-other-shell-check-{}", std::process::id()));
+        let dir = temp.join(format!("apollo-other-shell-check-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("rc")).unwrap();
         let script = |name: &str, body: &str| {
             let path = dir.join(name);
@@ -640,12 +680,35 @@ mod tests {
         assert_eq!(nu.unwrap(), ["sh"]);
     }
 
+    /// npm's agents are `.cmd` files on Windows. Core lists the `cmd` that runs one, with the words that
+    /// Windows makes of its line: PowerShell writes `cmd /c ""C:\...\claude.cmd" --model opus"`.
+    #[test]
+    fn an_agent_that_npm_installed_on_windows_is_one() {
+        const CMD: &str = r"C:\Windows\System32\cmd.exe";
+        for (argv, agent) in [
+            (&[CMD, "/c", r"C:\Users\me\AppData\Roaming\npm\claude.cmd --model opus"][..], "claude"),
+            (&[CMD, "/c", r"C:\Users\Jane", r"Doe\AppData\Roaming\npm\claude.cmd"], "claude"),
+            (&["cmd.exe", "/d", "/s", "/C", r"C:\npm\prefix\codex.CMD", "fix it"], "codex"),
+            (&["cmd.exe", "/c", "claude"], "claude"),
+        ] {
+            let words: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+            assert!(runs_agent_in(&t(), &words), "{argv:?}");
+            assert_eq!((agent_kind_in(&t(), None, &words).as_deref(), key(None, argv).as_str()), (Some(agent), agent), "{argv:?}");
+        }
+        // It stays when what it started has ended, or starts something else.
+        for argv in [&[CMD][..], &["cmd.exe", "/k", "claude.cmd"], &["cmd.exe", "/c", r"C:\npm\prefix\vite.cmd claude"], &["cmd.exe", "/c", "echo", "claude"]] {
+            let words: Vec<String> = argv.iter().map(|a| a.to_string()).collect();
+            assert!(!runs_agent_in(&t(), &words), "{argv:?}");
+            assert_eq!(key(None, argv), "shell", "{argv:?}");
+        }
+    }
+
     #[test]
     fn installed_check_failures_are_not_missing_agents() {
         let commands = ["claude".into()];
-        assert_eq!(installed_result(&commands, Ok((0, "\nherdr-check-complete\n".into(), String::new()))).unwrap(), Vec::<String>::new());
+        assert_eq!(installed_result(&commands, Ok((0, "\napollo-check-complete\n".into(), String::new()))).unwrap(), Vec::<String>::new());
         assert!(installed_result(&commands, Err("machine offline".into())).unwrap_err().contains("machine offline"));
-        for (code, output) in [(1, "herdr-check-complete\n"), (0, ""), (0, "herdr-has:claude\n")] {
+        for (code, output) in [(1, "apollo-check-complete\n"), (0, ""), (0, "apollo-has:claude\n")] {
             assert!(installed_result(&commands, Ok((code, output.into(), "shell failed".into()))).is_err());
         }
     }
@@ -672,5 +735,27 @@ mod tests {
                 assert!(a.max(b) / a.min(b) >= 2.5, "{k}: {color} on {tile}");
             }
         }
+    }
+
+    #[test]
+    fn an_agents_kind_never_stands_for_another_agent() {
+        let kind = |app: Option<&str>, argv: &[&str]| super::agent_kind(app, &argv.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert_eq!(kind(Some("claude-code"), &["node", "cli.js"]).as_deref(), Some("claude"), "the key, however it is reported");
+        assert_eq!(kind(None, &["/opt/bin/claude", "--resume"]).as_deref(), Some("claude"));
+        // Agents Apollo doesn't know share a look, never a kind.
+        assert_eq!(kind(Some("nova"), &[]).as_deref(), Some("nova"));
+        assert_eq!(kind(Some("node"), &["/usr/bin/nova"]).as_deref(), Some("nova"));
+        assert_eq!(kind(None, &["/usr/bin/nova"]).as_deref(), Some("nova"));
+        for unclear in [&["zsh"][..], &["-bash"], &["node", "nova.js"], &["python3"], &[]] {
+            assert_eq!(kind(None, unclear), None, "{unclear:?}");
+        }
+        // Whatever runs scripts, in any version: two scripts are not one agent.
+        for unclear in ["perl", "perl5.34", "/usr/bin/python3.12", "python3.13t", "Python3.exe", "node18", "zsh-5.9", "ruby3.3", "lua5.4", "php8.4", "tsx", "ts-node", "java", "osascript", "nohup",
+            // Known by the name of what they are a part of.
+            "jshell", "irb", "iex", "mix", "rails", "pip3", "erl", "ghci"] {
+            assert_eq!((kind(None, &[unclear, "watch.x"]), kind(Some(base(unclear)), &[])), (None, None), "{unclear}");
+        }
+        // A number in an agent's own name is part of it.
+        assert_eq!(kind(None, &["nova2"]).as_deref(), Some("nova2"));
     }
 }

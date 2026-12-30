@@ -167,7 +167,7 @@ impl ScrollBounce {
         }
     }
 
-    /// HERDR (B15): Whether scroll areas bounce unless told otherwise.
+    /// APOLLO (B15): Whether scroll areas bounce unless told otherwise.
     /// Kept off by default on all platforms (including macOS), matching 1ccf011.
     pub const fn enabled_by_default() -> bool {
         false
@@ -380,7 +380,7 @@ impl Element for ScrollBounce {
                     let max = max_scroll_extent(handle.as_ref());
                     if max > px(0.) {
                         let delta = event.delta.pixel_delta(window.line_height());
-                        // HERDR: only claim scroll when bounce is enabled or the handle
+                        // APOLLO: only claim scroll when bounce is enabled or the handle
                         // still has room to move in the wheel's direction.
                         let can_scroll = (enabled && !cx.reduce_motion())
                             || (delta.y.abs() >= delta.x.abs()
@@ -608,7 +608,7 @@ impl Element for ScrollBounce {
                 };
                 let scrolled = handle.offset() != before;
                 drop(state);
-                // HERDR: only stop propagation when ScrollBounce actually scrolled or bounced,
+                // APOLLO: only stop propagation when ScrollBounce actually scrolled or bounced,
                 // so reaching the edge chains the wheel to enclosing scroll containers.
                 if changed || scrolled {
                     cx.stop_propagation();

@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { machineLabel, spaces, agents, theme, run, window, keys } from "herdr";
+import { machineLabel, spaces, agents, theme, run, window, directKey } from "apollo";
 
 function formatShortcut(keys, mac) {
   const labels = mac
@@ -53,8 +53,7 @@ export default class WorkspaceStatus extends View {
   // The palette key as actually bound, not a hardcoded one; without a
   // binding the hint stays useful ("commands") instead of lying.
   hint(t) {
-    const b = keys().find((k) => k.section === "global" && k.action === "app.palette");
-    const key = formatShortcut(b?.keys, window()?.platform === "macos");
+    const key = formatShortcut(directKey("app.palette"), window()?.platform === "macos");
     return key ? `${key}  commands` : "commands";
   }
 

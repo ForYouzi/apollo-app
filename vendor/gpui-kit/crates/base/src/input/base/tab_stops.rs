@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui::{Font, LineLayout, Pixels, ShapedGlyph, ShapedLine, ShapedRun, WindowTextSystem, px};
 
-/// HERDR (B28): Whether input/editor tab-stop expansion runs on this OS.
+/// APOLLO (B28): Whether input/editor tab-stop expansion runs on this OS.
 /// Only Windows DirectWrite shapes `\t` at zero width and needs expansion;
 /// macOS keeps CoreText's native stops and Linux keeps cosmic-text's 4-space
 /// stops (matching 1ccf011).
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn tab_expansion_runs_only_on_windows() {
-        // HERDR (B28): keep macOS CoreText and Linux cosmic-text native tab stops
+        // APOLLO (B28): keep macOS CoreText and Linux cosmic-text native tab stops
         // while retaining the Windows DirectWrite zero-width fix.
         assert!(expands_tabs_for_os(gpui::OperatingSystem::Windows));
         assert!(!expands_tabs_for_os(gpui::OperatingSystem::Mac));

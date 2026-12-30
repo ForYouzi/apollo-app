@@ -136,13 +136,13 @@ pub struct TextViewState {
     pub(super) table_actions: Option<std::sync::Arc<TableActionsFn>>,
     pub(super) image_source: Option<std::sync::Arc<super::text_view::ImageSourceFn>>,
     pub(super) link_click_handler: Option<std::sync::Arc<LinkClickHandlerFn>>,
-    // HERDR: only views with a selection handler build reports.
+    // APOLLO: only views with a selection handler build reports.
     reports_selection: bool,
-    /// HERDR: a selection settled or was cleared since the last paint.
+    /// APOLLO: a selection settled or was cleared since the last paint.
     pub(super) selection_report_pending: bool,
-    /// HERDR: whether the last report was a selection, so clearing it is reported.
+    /// APOLLO: whether the last report was a selection, so clearing it is reported.
     reported_selection: bool,
-    /// HERDR: the source highlights last applied, and the revision they were mapped at.
+    /// APOLLO: the source highlights last applied, and the revision they were mapped at.
     applied_source_highlights: Option<(usize, Vec<(Range<usize>, gpui::Hsla)>)>,
     pub(super) link_hook: Option<std::sync::Arc<LinkFn>>,
     pub(super) link_tooltip: Option<std::sync::Arc<super::text_view::LinkTooltipFn>>,
@@ -745,7 +745,7 @@ impl TextViewState {
         Ok(())
     }
 
-    /// HERDR: maps highlights given as Markdown source ranges onto the
+    /// APOLLO: maps highlights given as Markdown source ranges onto the
     /// rendered text and applies them, only when they or the text changed.
     pub(super) fn apply_source_highlights(
         &mut self,
@@ -966,7 +966,7 @@ impl TextViewState {
     }
 
     pub(super) fn reset_selection(&mut self) {
-        // HERDR: a programmatic reset clears any selection the handler saw.
+        // APOLLO: a programmatic reset clears any selection the handler saw.
         if self.reported_selection {
             self.mark_selection_for_report();
         }
@@ -1007,7 +1007,7 @@ impl TextViewState {
         self.selected_text_override = None;
         self.select_all = true;
         self.is_selecting = false;
-        // HERDR: select-all settles at once.
+        // APOLLO: select-all settles at once.
         self.mark_selection_for_report();
         self.auto_scroll.stop();
         self.selection_adapter.set_local_selection(true, cx);
@@ -1036,7 +1036,7 @@ impl TextViewState {
         self.selected_text_override = Some(selected_text);
         self.select_all = false;
         self.is_selecting = false;
-        // HERDR: report the word or paragraph once it has painted.
+        // APOLLO: report the word or paragraph once it has painted.
         self.mark_selection_for_report();
         self.auto_scroll.stop();
         self.selection_adapter.set_local_selection(true, cx);
@@ -1102,7 +1102,7 @@ impl TextViewState {
         self.selection_adapter.selection_points(cx)
     }
 
-    /// [`Self::selection_points`] for the text that paints now (HERDR B19
+    /// [`Self::selection_points`] for the text that paints now (APOLLO B19
     /// disables table-cell confinement so drags starting in a cell still paint
     /// across cells).
     pub(crate) fn painted_selection_points(
@@ -1147,7 +1147,7 @@ impl TextViewState {
         self.select_all
     }
 
-    // HERDR: attach or detach selection reporting with the handler.
+    // APOLLO: attach or detach selection reporting with the handler.
     pub(super) fn set_selection_reporting(&mut self, enabled: bool) {
         self.reports_selection = enabled;
         if !enabled {
@@ -1156,12 +1156,12 @@ impl TextViewState {
         }
     }
 
-    // HERDR: queue a report for this view's next paint.
+    // APOLLO: queue a report for this view's next paint.
     pub(super) fn mark_selection_for_report(&mut self) {
         self.selection_report_pending = self.reports_selection;
     }
 
-    /// HERDR: the settled selection to report, once painting has resolved it
+    /// APOLLO: the settled selection to report, once painting has resolved it
     /// (a double or triple click is only turned into a range while its text
     /// paints). `None` when there is nothing new to report, `Some(None)` when
     /// a reported selection was cleared.

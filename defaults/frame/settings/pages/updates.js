@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, updates } from "herdr";
+import { run, updates } from "apollo";
 
 export const updatesPage = {
   stopUpdateCheck() {
@@ -50,7 +50,7 @@ export const updatesPage = {
     const action = (id, label, callback) =>
       this.button(t, id, label, callback, a.latest ? "secondary" : "primary");
     const core = u.off_because
-      ? ["HERDR_APP_NO_UPDATE disables update checks and herdr-core updates.", null]
+      ? ["APOLLO_APP_NO_UPDATE disables update checks and apollo-core updates.", null]
       : c.managed
         ? [`Managed by ${c.managed}.${c.ready ? ` ${c.ready} is available.` : ""}`, null]
         : c.updating
@@ -58,7 +58,7 @@ export const updatesPage = {
           : c.error
             ? [`The update failed: ${c.error}`, action("st-core-retry", "Try again", () => run("app.update_core"))]
             : c.ready
-              ? [`${c.ready} is available. Your terminals keep running through the update.`, action("st-core-update", "Update herdr-core", () => run("app.update_core"))]
+              ? [`${c.ready} is available. Your terminals keep running through the update.`, action("st-core-update", "Update apollo-core", () => run("app.update_core"))]
               : checks
                 ? [null, null]
                 : ["This build does not check for new core releases.", null];
@@ -69,7 +69,7 @@ export const updatesPage = {
     const mode = u.mode === "off" ? "off" : "notify";
     return v_flex().w_full().gap(20)
       .when(checks, (el) => el.child(this.group(t, "Update mode", [
-        this.row(t, "Apollo and herdr-core", mode === "off" ? "Checks only when you choose Check now." : "Checks hourly and notifies you of new releases.",
+        this.row(t, "Apollo and apollo-core", mode === "off" ? "Checks only when you choose Check now." : "Checks hourly and notifies you of new releases.",
           this.segmented(t, "st-updates", [["notify", "Notify only"], ["off", "Off"]], mode,
             (value, cx) => this.change(p => { p.updates = value; }, cx, "updates")), "updates"),
         this.row(t, "Check for updates", result, check),
@@ -78,8 +78,8 @@ export const updatesPage = {
         this.row(t, version("Apollo", a.version), app, h_flex().max_w_full().flex_wrap().gap(8)
           .child(this.button(t, "st-app-update", a.latest ? "Download" : "GitHub Releases", () => run("app.update"), a.latest ? "primary" : "secondary"))),
       ]))
-      .child(this.group(t, "herdr-core", [
-        this.row(t, version("herdr-core", c.version), core[0], core[1]),
+      .child(this.group(t, "apollo-core", [
+        this.row(t, version("apollo-core", c.version), core[0], core[1]),
       ]));
   },
 };

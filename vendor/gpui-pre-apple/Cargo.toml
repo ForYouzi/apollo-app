@@ -32,7 +32,7 @@ zed-version = "0.1.0"
 zed-rev = "f126950f9d3b62666f97437ae5d4ccac2272c4db"
 
 [features]
-# HERDR: frame capture is a production API, independent of test infrastructure.
+# APOLLO: frame capture is a production API, independent of test infrastructure.
 render-to-image = ["gpui/render-to-image"]
 bench-support = ["gpui/bench-support"]
 default = []
@@ -247,7 +247,7 @@ default-features = false
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-quartz-core]
 version = "0.3.2"
-# HERDR: from zed #67486 (CADisplayLink replaces CAMetalDisplayLink).
+# APOLLO: from zed #67486 (CADisplayLink replaces CAMetalDisplayLink).
 features = [
     "std",
     "CADisplayLink",

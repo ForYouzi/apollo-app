@@ -50,7 +50,7 @@ pub struct WindowsWindowState {
     pub border_offset: WindowBorderOffset,
     pub appearance: Cell<WindowAppearance>,
     pub background_appearance: Cell<WindowBackgroundAppearance>,
-    /// HERDR: what the app asked for; `background_appearance` is what is drawn
+    /// APOLLO: what the app asked for; `background_appearance` is what is drawn
     /// (see `software_background`), recomputed when the renderer changes.
     pub requested_background_appearance: Cell<WindowBackgroundAppearance>,
     pub scale_factor: Cell<f32>,
@@ -260,7 +260,7 @@ impl WindowsWindowState {
 }
 
 impl WindowsWindowInner {
-    /// HERDR: draws the requested background, as `software_background` maps it
+    /// APOLLO: draws the requested background, as `software_background` maps it
     /// for the current renderer. Called again after the device is recreated,
     /// which can move the window between a GPU and a CPU rasterizer.
     pub(crate) fn apply_background_appearance(&self) {
@@ -1061,7 +1061,7 @@ impl PlatformWindow for WindowsWindow {
             .log_err();
     }
 
-    // HERDR: expose offscreen frame capture under render-to-image.
+    // APOLLO: expose offscreen frame capture under render-to-image.
     #[cfg(any(test, feature = "test-support", feature = "render-to-image"))]
     fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
         self.state
@@ -1760,7 +1760,7 @@ mod tests {
     }
 }
 
-/// HERDR: whether text may use ClearType. Not on a CPU rasterizer (software
+/// APOLLO: whether text may use ClearType. Not on a CPU rasterizer (software
 /// mode): that means a VM or Remote Desktop, where the screen reaching the
 /// person is compressed (RDP subsamples color) and its subpixel order is
 /// unknown, so ClearType's colored edges smear into blurred text. Grayscale
@@ -1780,7 +1780,7 @@ mod subpixel_text_tests {
     }
 }
 
-/// HERDR: a CPU rasterizer (software mode) draws an opaque window instead of
+/// APOLLO: a CPU rasterizer (software mode) draws an opaque window instead of
 /// acrylic: DWM's blur costs most without a GPU. Text there is grayscale
 /// either way (see `subpixel_text`).
 fn software_background(

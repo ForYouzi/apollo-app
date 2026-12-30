@@ -149,7 +149,7 @@ impl Link {
 pub(crate) type LinkClickHandlerFn =
     dyn Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync;
 
-/// HERDR: a selection a person finished making in a [`TextView`], as
+/// APOLLO: a selection a person finished making in a [`TextView`], as
 /// [`TextView::on_selection_change`] reports it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextViewSelection {
@@ -296,7 +296,7 @@ pub struct TextView {
     reveal_handler: Option<Rc<RevealHandlerFn>>,
     markdown_extensions: Arc<MarkdownExtensions>,
     motion: Option<TextViewMotion>,
-    // HERDR: source-range highlights and settled selection reporting.
+    // APOLLO: source-range highlights and settled selection reporting.
     source_highlights: Vec<(std::ops::Range<usize>, gpui::Hsla)>,
     selection_change_handler: Option<Rc<SelectionChangeHandlerFn>>,
 }
@@ -484,7 +484,7 @@ impl TextView {
         self
     }
 
-    /// HERDR: paint `background` behind the text rendered from `range`, a
+    /// APOLLO: paint `background` behind the text rendered from `range`, a
     /// byte range of the Markdown source, through
     /// [`TextViewState::set_range_highlights`]. Call once per range; later
     /// ones paint over earlier ones. Ranges that render nothing are skipped.
@@ -498,7 +498,7 @@ impl TextView {
         self
     }
 
-    /// HERDR: called when a selection settles (the pointer is released, or a
+    /// APOLLO: called when a selection settles (the pointer is released, or a
     /// double or triple click selects a word or paragraph) with what was
     /// selected, and with `None` when a reported selection is cleared.
     pub fn on_selection_change<F>(mut self, handler: F) -> Self
@@ -1008,7 +1008,7 @@ impl Element for TextView {
                 state.set_motion(motion.clone());
             }
             state.selectable = self.selectable;
-            // HERDR: only track reports while a selection handler is attached.
+            // APOLLO: only track reports while a selection handler is attached.
             state.set_selection_reporting(self.selection_change_handler.is_some());
             state.hover_cursor = self.style.mouse_cursor;
             state.selection_format = self.selection_format;
@@ -1021,7 +1021,7 @@ impl Element for TextView {
             if let Some(text) = &self.text {
                 state.set_element_text(text, cx);
             }
-            // HERDR: apply Markdown source-range highlights.
+            // APOLLO: apply Markdown source-range highlights.
             state.apply_source_highlights(&self.source_highlights, cx);
         });
 
@@ -1195,7 +1195,7 @@ impl Element for TextView {
         }
         GlobalState::global(cx).pop_text_view_state();
 
-        // HERDR: a multi-click becomes a range only as its text paints, so
+        // APOLLO: a multi-click becomes a range only as its text paints, so
         // the selection is read after the document has painted.
         if let Some(handler) = &self.selection_change_handler
             && state.read(cx).selection_report_pending
@@ -2179,7 +2179,7 @@ mod tests {
         );
     }
 
-    /// HERDR (B19): a drag that starts in a table cell extends across
+    /// APOLLO (B19): a drag that starts in a table cell extends across
     /// neighboring cells and rows (matching 1ccf011).
     #[gpui::test]
     fn table_drag_from_a_cell_extends_across_cells(cx: &mut TestAppContext) {
@@ -2221,7 +2221,7 @@ mod tests {
             (selected.trim().to_string(), copied.trim().to_string())
         };
 
-        // HERDR (B19): dragging out of a table cell extends into neighboring cells.
+        // APOLLO (B19): dragging out of a table cell extends into neighboring cells.
         let below = point(table.right() - px(2.), table.bottom() - px(1.));
         let (selected, copied) = drag(start_of(cell_a), below);
         for text in ["Cell A", "Cell B", "Cell C", "Cell D"] {
@@ -2236,7 +2236,7 @@ mod tests {
             assert!(copied.contains(text), "{text} not in {copied:?}");
         }
 
-        // HERDR (B19): pre-paint Copy projects the live endpoints across cells too.
+        // APOLLO (B19): pre-paint Copy projects the live endpoints across cells too.
         cx.simulate_mouse_down(start_of(cell_a), MouseButton::Left, Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.simulate_mouse_move(end_of(cell_a), MouseButton::Left, Modifiers::default());
@@ -2382,10 +2382,10 @@ mod tests {
         cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(inside, MouseButton::Left, Modifiers::default());
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        // HERDR (B19): dragging past the table cell leaves the logical block range unconstrained.
+        // APOLLO (B19): dragging past the table cell leaves the logical block range unconstrained.
         cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        // HERDR (B19): dragging past a table cell in a scrollable TextView copies
+        // APOLLO (B19): dragging past a table cell in a scrollable TextView copies
         // the exact highlighted text across the table and following paragraphs, matching 1ccf011.
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let selected = root.read_with(cx, |root, cx| root.text_view.read(cx).selected_text());
@@ -4988,7 +4988,7 @@ mod tests {
         fn multi_click_drag_leaves_selection_unchanged_and_shift_click_matches_master(
             cx: &mut TestAppContext,
         ) {
-            // HERDR (B20): measured 1ccf011 behavior in TextView — dragging before
+            // APOLLO (B20): measured 1ccf011 behavior in TextView — dragging before
             // releasing a double/triple-click leaves the word/paragraph selected,
             // and Shift-click afterwards clears the local multi-click selection.
             let first = "alpha beta gamma";
@@ -5554,9 +5554,9 @@ mod tests {
     }
 }
 
-// HERDR: verify settled selection reporting and Markdown source-range highlights.
+// APOLLO: verify settled selection reporting and Markdown source-range highlights.
 #[cfg(test)]
-mod herdr_selection_and_highlights {
+mod apollo_selection_and_highlights {
     use std::{cell::RefCell, rc::Rc};
 
     use gpui::{

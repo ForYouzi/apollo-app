@@ -28,7 +28,7 @@ struct FontKey {
     family: SharedString,
     features: FontFeatures,
     fallbacks: Option<FontFallbacks>,
-    // HERDR: allow emoji-only faces in explicit user_fallback_chain.
+    // APOLLO: allow emoji-only faces in explicit user_fallback_chain.
     is_fallback: bool,
 }
 
@@ -58,7 +58,7 @@ type ColorFallback = Vec<(Range<usize>, FontId)>;
 struct CosmicTextSystemState {
     font_system: FontSystem,
     scratch: ShapeBuffer,
-    // HERDR: COLRv1/empty-color fallback cache and single-slot pending glyph image.
+    // APOLLO: COLRv1/empty-color fallback cache and single-slot pending glyph image.
     color_fallbacks: HashMap<(FontId, u32, String), Option<ColorFallback>>,
     swash_scale_context: ScaleContext,
     pending_glyph_image: Option<(RenderGlyphParams, swash::scale::image::Image)>,
@@ -108,7 +108,7 @@ impl FontMatchProperties {
 }
 
 impl CosmicTextSystem {
-    // HERDR: test probe counting glyph rasterizations for COLRv1 caching tests.
+    // APOLLO: test probe counting glyph rasterizations for COLRv1 caching tests.
     #[cfg(feature = "test-support")]
     pub fn glyph_image_render_count(&self) -> usize {
         self.0.read().glyph_image_renders
@@ -193,7 +193,7 @@ impl CosmicTextSystem {
 }
 
 impl PlatformTextSystem for CosmicTextSystem {
-    // HERDR: report whether a color glyph uses the run foreground color.
+    // APOLLO: report whether a color glyph uses the run foreground color.
     fn glyph_uses_foreground(&self, params: &RenderGlyphParams) -> bool {
         if !params.is_emoji {
             return false;
@@ -282,7 +282,7 @@ impl PlatformTextSystem for CosmicTextSystem {
         self.0.write().prewarm_fonts(font_ids);
     }
 
-    // HERDR: expose raw OpenType tables for terminal cell metrics.
+    // APOLLO: expose raw OpenType tables for terminal cell metrics.
     fn font_table(&self, font_id: FontId, tag: [u8; 4]) -> Option<Vec<u8>> {
         let state = self.0.read();
         let font = &state.loaded_font(font_id).font;
@@ -508,7 +508,7 @@ impl CosmicTextSystemState {
             // and emoji fonts often have no Latin glyphs, and they are exactly
             // what cosmic-text falls back to when the primary font lacks a
             // glyph.
-            // HERDR: primary fonts supply cell metrics; emoji-only faces remain valid as explicit fallbacks.
+            // APOLLO: primary fonts supply cell metrics; emoji-only faces remain valid as explicit fallbacks.
             if !is_fallback
                 && font.as_swash().charmap().map('m') == 0
                 && !allowed_bad_font_names.contains(&postscript_name.as_str())
@@ -551,7 +551,7 @@ impl CosmicTextSystemState {
     }
 
     fn raster_bounds(&mut self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        // HERDR: Policy discovery may already have rendered this exact variant.
+        // APOLLO: Policy discovery may already have rendered this exact variant.
         if !self
             .pending_glyph_image
             .as_ref()
@@ -598,7 +598,7 @@ impl CosmicTextSystemState {
             }
             swash::scale::image::Content::Mask => {
                 if params.is_emoji {
-                    // HERDR: tint mask glyphs in emoji runs with the run foreground color.
+                    // APOLLO: tint mask glyphs in emoji runs with the run foreground color.
                     let [r, g, b, a] = params.foreground;
                     let expanded = image
                         .data
@@ -637,7 +637,7 @@ impl CosmicTextSystemState {
         let glyph_id: u16 = params.glyph_id.0.try_into()?;
         let pixels_per_em = (pixel_size * params.scale_factor) as u16;
 
-        // HERDR: Swash panics decoding alpha bitmaps with zero width or height.
+        // APOLLO: Swash panics decoding alpha bitmaps with zero width or height.
         if !params.is_emoji
             && alpha_bitmap(font_ref, glyph_id, pixels_per_em).is_some_and(|bitmap| {
                 bitmap.pixels_per_em == pixels_per_em && (bitmap.width == 0 || bitmap.height == 0)
@@ -646,7 +646,7 @@ impl CosmicTextSystemState {
             return Ok(swash::scale::image::Image::new());
         }
 
-        // HERDR: rasterize COLRv1 vector color glyphs with foreground palette support.
+        // APOLLO: rasterize COLRv1 vector color glyphs with foreground palette support.
         if params.is_emoji
             && let Some(image) = crate::colr::render_with_foreground(
                 font_ref.data,
@@ -836,7 +836,7 @@ impl CosmicTextSystemState {
         layout.descent = layout.descent.max(segment.descent);
     }
 
-    // HERDR: detect empty/broken color glyphs and resolve a drawable fallback face.
+    // APOLLO: detect empty/broken color glyphs and resolve a drawable fallback face.
     fn empty_color_glyph(&mut self, glyph: &cosmic_text::LayoutGlyph) -> bool {
         let std::result::Result::Ok(font_id) = self.font_id_for_cosmic_id(glyph.font_id) else {
             return false;
@@ -1093,7 +1093,7 @@ impl CosmicTextSystemState {
             };
         };
 
-        // HERDR: Resolve fonts first, then shape the entire line again. Cosmic-text
+        // APOLLO: Resolve fonts first, then shape the entire line again. Cosmic-text
         // owns advances, bidi positioning and ascent/descent, not the repair.
         let mut repairs = Vec::new();
         let mut start = 0;
@@ -1338,7 +1338,7 @@ impl CosmicTextSystemState {
     }
 }
 
-// HERDR: inspect EBLC/EBDT bitmap strike dimensions before calling swash.
+// APOLLO: inspect EBLC/EBDT bitmap strike dimensions before calling swash.
 fn alpha_bitmap<'a>(
     font: swash::FontRef<'a>,
     glyph_id: u16,
