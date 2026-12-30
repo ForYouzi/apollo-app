@@ -58,7 +58,8 @@ fn llrt_pure_modules_execute_inside_the_shell_runtime(cx: &mut TestAppContext) {
             .map(crate::RenderSnapshot::debug_tree)
             .unwrap_or_default()
     });
-    let joined_path = format!("a{}b", std::path::MAIN_SEPARATOR);
+    // The tree shows a backslash as two.
+    let joined_path = if cfg!(windows) { r"a\\b" } else { "a/b" };
     let expected = format!(
         "7368656c6c|{joined_path}|example.com|shell|\
          ce635c4eabff5e4f56dba8fb1e39ca235530aa2b6b18533eef1af3862016c577"

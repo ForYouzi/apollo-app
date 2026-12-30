@@ -585,12 +585,13 @@ mod tests {
     #[test]
     fn windows_timeout_terminates_the_job() {
         let started = Instant::now();
+        // It never ends, and needs no other program: without PATH none is found.
         let error = run_bounded(
             "cmd.exe",
             &[
                 "/D".into(),
                 "/C".into(),
-                "ping.exe -n 20 127.0.0.1 >NUL".into(),
+                "for /L %i in (1,0,2) do @rem".into(),
             ],
             Limits::for_test(Duration::from_millis(100), 1024),
             Cancellation::new(),
@@ -612,7 +613,7 @@ mod tests {
             &[
                 "/D".into(),
                 "/C".into(),
-                "ping.exe -n 20 127.0.0.1 >NUL".into(),
+                "for /L %i in (1,0,2) do @rem".into(),
             ],
             Limits::for_test(Duration::from_secs(2), 1024),
             cancellation,
