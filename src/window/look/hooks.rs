@@ -83,4 +83,16 @@ fn hooks_of_a_mod_run_with_and_without_a_window_on_a_real_core() {
     let script = || core.call("terminal.get", json!({ "terminal": "apollo-hooks" })).is_ok_and(|t| t["state"] == "live");
     let end = Instant::now() + Duration::from_secs(30);
     while script() { look.wait(); assert!(Instant::now() < end, "the script goes with the last hook"); }
+    // One that comes now is too late for the start of this session.
+    let late = mods::app_dir().join("mods/late");
+    std::fs::create_dir_all(&late).unwrap();
+    std::fs::write(late.join("apollo-plugin.toml"), format!("[[startup]]\ncommand = {tell}\n[[events]]\non = \"tab.created\"\ncommand = {tell}\n")).unwrap();
+    look.edit(|this, _, cx| this.read_hooks(cx));
+    let end = Instant::now() + Duration::from_secs(30);
+    while !script() { look.wait(); assert!(Instant::now() < end, "the script runs for it"); }
+    let before = std::fs::read_to_string(&heard).unwrap();
+    look.run("tab.new", json!({ "argv": sleeper() }));
+    until(&mut look, "its own event", |_| std::fs::read_to_string(&heard).unwrap() != before);
+    let new = std::fs::read_to_string(&heard).unwrap()[before.len()..].to_owned();
+    assert!(new.starts_with("tab.created ") && !new.contains("startup"), "{new}");
 }
