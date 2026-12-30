@@ -87,7 +87,7 @@ impl BackgroundExecutor {
     pub fn new(dispatcher: Arc<dyn PlatformDispatcher>) -> Self {
         #[cfg(any(test, feature = "test-support"))]
         let scheduler: Arc<dyn Scheduler> = if let Some(test_dispatcher) = dispatcher.as_test() {
-            test_dispatcher.scheduler().clone()
+            test_dispatcher.background_scheduler()
         } else {
             Arc::new(PlatformScheduler::new(dispatcher.clone()))
         };

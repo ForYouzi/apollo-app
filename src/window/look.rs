@@ -52,7 +52,7 @@ const AGE: u64 = 7 * 12 * 3_600_000;
 
 fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
     let hello = json!({
-        "version": "9.9.9", "generation": 1, "core": { "id": "here", "name": "here" },
+        "version": "9.9.9", "generation": 2, "core": { "id": "here", "name": "here" },
         "methods": crate::apc::USES,
     });
     let mut channel = 0;
@@ -534,7 +534,7 @@ fn an_update_keeps_terminals_and_the_window_on_a_real_core() {
     unsafe { std::env::set_var("APC_RELEASES_URL", format!("file://{}", site.display())) };
     let release = |sha: &str| {
         let target = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
-        let list = json!({ "version": "99.0.0", "generation": 1, "notes": "v99.0.0", "targets": { target: { "url": format!("file://{}", archive.display()), "sha256": sha } } });
+        let list = json!({ "version": "99.0.0", "generation": 2, "notes": "v99.0.0", "targets": { target: { "url": format!("file://{}", archive.display()), "sha256": sha } } });
         std::fs::write(site.join("core/latest.json"), serde_json::to_string_pretty(&list).unwrap()).unwrap();
     };
     mods::write_workspace().unwrap();

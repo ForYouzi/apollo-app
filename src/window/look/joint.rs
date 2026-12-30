@@ -58,6 +58,8 @@ fn does(look: &mut Look, order: &Value) -> Value {
 #[::std::prelude::v1::test]
 fn plays_along() {
     if std::env::var_os("APOLLO_JOINT").is_none() { return; }
+    // Its calls go out at the same time, as in the app: what they take is measured.
+    unsafe { std::env::set_var("GPUI_TEST_THREADS", "1"); }
     let Some((mut look, _)) = start() else { panic!("APOLLO_ON_CORE is not set") };
     let (tell, orders) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
