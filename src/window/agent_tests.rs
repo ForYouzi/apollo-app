@@ -263,7 +263,7 @@ fn peek_field(cx: &mut gpui::TestAppContext) {
     assert_eq!(text(cx), "one\n\n\ntwo");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo"})], ""));
+    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo","if_front":null})], ""));
     // Nothing to send.
     cx.simulate_keystrokes("space enter");
     cx.run_until_parked();
