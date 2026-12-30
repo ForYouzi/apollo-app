@@ -3,7 +3,7 @@
 ## Mods have your access
 
 A mod is trusted JavaScript running inside Apollo. It can run programs with your environment, fetch URLs and read files.
-The built-in file API limits writes to the app home, but a mod can run a program to write elsewhere. That is not a security boundary.
+The `fs/promises` module writes only in the app home, but `writeTextFile` and any program a mod runs can write elsewhere. That is not a security boundary.
 Mods can also run programs on connected machines.
 
 There is no permission prompt for each program or network request. Read a mod before installing it, and treat it like a shell script you would run yourself.

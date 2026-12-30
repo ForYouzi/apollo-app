@@ -63,8 +63,8 @@ Agents that other agents started are in it too; one without a pane opens over th
 
 `agent.rename --terminal t7 --name "Fix login"` names an agent; an empty name takes it away.
 apollo-core keeps it for that kind of agent, so it is there after a restart and in every window.
-`ls` prints it as `agent_name` for each terminal, `null` without one; `started` has the terminals an
-agent started that have no pane. Its address and its `apc run --name` stay as they are.
+`ls` prints it as `agent_name` for each terminal, `null` without one, and `status` for the agent that is
+shown. In `ls`, `started` has the terminals an agent started that have no pane. Its address and its `apc run --name` stay as they are.
 
 For a remote space:
 
@@ -171,7 +171,8 @@ always follows the sub-agent tree, and stops at children with a pane or an
 A helper that `terminal.keep` gave a pane outlives the agent that started it;
 `terminal.park` ties it to that agent again, unless it was started to outlive it.
 Terminals of Apollo TUI (a `tui.` label, and what they started) can be shown in a
-pane, but Apollo never ends or labels them.
+pane, but Apollo never ends them. The only label it puts on them is a name a
+person gives the agent.
 
 ## Customize layouts, keys, or mods
 
@@ -197,8 +198,8 @@ those files or the generated guide. The app rewrites them on start.
   An enclosing container cover takes precedence.
 - Apollo (`main`) offers Pane gaps, Sidebar button and Space marks
   in Settings > Look.
-  Pane gaps can be off or 4, 8 or 12 pixels. The sidebar button can fold
-  the sidebar to a narrow list of names or hide it. Space marks use colors or letters.
+  Pane gaps can be off or 2, 4, 8 or 12 pixels. The sidebar button can fold
+  the sidebar to a strip of icons or hide it. Space marks use colors or letters.
 - A layout can declare switches and short choices with root `options`.
   Settings > Look shows them for the active layout. Choices live in
   `settings.json` under `layouts.<layout name>`. Mods read the resolved
@@ -214,7 +215,7 @@ those files or the generated guide. The app rewrites them on start.
   `~/.apollo/worktrees`; checkouts use `<directory>/<repo>/<branch>` (slashes in
   branches become dashes). Use an absolute path or `~` / `~/...`, resolved on the
   space's machine. Read on dialog open; existing checkouts stay put. No clones
-  needed, and the app does not read the TUI's config.toml.
+  needed, and the app does not read Apollo TUI's config.toml.
 - Mods live in `mods/<name>/` with `main.js` for a view or `link.js` for
   Ctrl/Cmd-clicked terminal links. They are trusted JavaScript with command
   and network access. `mod.json` declares link rules. A personal layout's
