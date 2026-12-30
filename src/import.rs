@@ -1,0 +1,290 @@
+//! `apollo-app import <folder>`: a person's settings from another app home, once. Apollo is a fork
+//! of herdr's app and had its home and its mod module; this is the one place that knows those names
+//! (with the check of the Windows installer and the wiki's page on installing).
+//!
+//! It copies into an empty home and changes nothing in the folder it reads. Only what the person
+//! made or changed comes along: shipped mods, layouts and themes are Apollo's own to write.
+
+use crate::mods::{self, Installed};
+use serde_json::{Map, Value};
+use std::io;
+use std::path::Path;
+
+/// The module mods imported before, and what a mod that still does is told.
+pub const MODULE: &str = "herdr";
+pub const RENAMED: &str = "this module is called \"apollo\" now, and its hc() is apc(): write `import { ... } from \"apollo\"`";
+
+/// Of the values all mods share: the ones that mean the same in a new home. Not the machines, or
+/// colors and folded lists of spaces that aren't there.
+const SHARED: &[&str] = &["agents.sort", "frame.welcomed", "layout", "sidebar.collapsed", "sidebar.width", "workspace.panels"];
+
+pub fn run(args: &[String]) -> i32 {
+    let [from] = args else {
+        eprintln!("apollo-app import: give the folder to read, such as ~/.config/another-app");
+        return 2;
+    };
+    match import(Path::new(from), &mods::app_dir()) {
+        Ok(report) => {
+            print!("{report}");
+            0
+        }
+        Err(error) => {
+            eprintln!("apollo-app import: {error}");
+            1
+        }
+    }
+}
+
+fn import(from: &Path, home: &Path) -> io::Result<String> {
+    if !from.is_dir() {
+        return Err(io::Error::other(format!("{} is not a folder", from.display())));
+    }
+    if from.canonicalize()? == home.canonicalize().unwrap_or_else(|_| home.to_owned()) {
+        return Err(io::Error::other("that is this home"));
+    }
+    if std::fs::read_dir(home).is_ok_and(|mut entries| entries.next().is_some()) {
+        return Err(io::Error::other(format!("{} is not empty. Quit {}, move that folder aside, and try again.", home.display(), crate::brand::NAME)));
+    }
+    let installed: Installed = std::fs::read_to_string(from.join("installed.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    std::fs::create_dir_all(home)?;
+    let mut report = Report::default();
+
+    if let Some(mut settings) = read_object(&from.join("settings.json"), &mut report) {
+        // The other app's core.
+        settings.remove("core");
+        write(&home.join("settings.json"), pretty(settings).as_bytes())?;
+        report.copied("settings.json");
+    }
+    for name in ["keys.json", "programs.json", "AGENTS.local.md"] {
+        if let Ok(bytes) = std::fs::read(from.join(name)) {
+            write(&home.join(name), &bytes)?;
+            report.copied(name);
+        }
+    }
+    if let Some(shared) = read_object(&from.join("shared.json"), &mut report) {
+        // Each layout keeps its sidebar under a key of its own: ["sidebar.width","main"].
+        let per_layout = |key: &str| serde_json::from_str::<Vec<String>>(key).is_ok_and(|k| k[0].starts_with("sidebar."));
+        let kept: Map<String, Value> = shared.into_iter().filter(|(key, _)| SHARED.contains(&key.as_str()) || per_layout(key)).collect();
+        if !kept.is_empty() { write(&home.join("shared.json"), pretty(kept).as_bytes())?; }
+    }
+    layouts(from, home, &installed, &mut report)?;
+    themes(from, home, &mut report)?;
+    if from.join("fonts").is_dir() {
+        copy_dir(&from.join("fonts"), &home.join("fonts"), &mut |_, bytes| bytes)?;
+        report.copied("fonts");
+    }
+    own_mods(from, home, &installed, &mut report)?;
+    Ok(report.text(from, home))
+}
+
+#[derive(Default)]
+struct Report { copied: Vec<String>, notes: Vec<String>, unsure: Vec<String> }
+
+impl Report {
+    fn copied(&mut self, what: impl Into<String>) { self.copied.push(what.into()); }
+
+    fn text(&self, from: &Path, home: &Path) -> String {
+        let list = |title: &str, lines: &[String]| if lines.is_empty() { String::new() } else { format!("\n{title}\n  {}\n", lines.join("\n  ")) };
+        let head = if self.copied.is_empty() { format!("Nothing of yours to bring from {}.\n", from.display()) }
+            else { format!("Copied from {} to {}. Nothing was changed there.\n", from.display(), home.display()) };
+        head + &list("Copied:", &self.copied) + &list("Notes:", &self.notes) + &list("Look at these lines yourself: they name the old app, and were left as they are.", &self.unsure)
+    }
+}
+
+fn pretty(object: Map<String, Value>) -> String {
+    serde_json::to_string_pretty(&object).unwrap() + "\n"
+}
+
+fn read_object(path: &Path, report: &mut Report) -> Option<Map<String, Value>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    match serde_json::from_str(&text) {
+        Ok(Value::Object(object)) => Some(object),
+        _ => {
+            report.notes.push(format!("{} was left out: it isn't valid JSON", path.file_name()?.to_string_lossy()));
+            None
+        }
+    }
+}
+
+fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(path, bytes)
+}
+
+/// Links are followed: what they lead to is copied, so the two homes share nothing.
+fn copy_dir(from: &Path, to: &Path, change: &mut impl FnMut(&Path, Vec<u8>) -> Vec<u8>) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let (path, target) = { let e = entry?; (e.path(), to.join(e.file_name())) };
+        if path.is_dir() {
+            if path.canonicalize().is_ok_and(|real| from.canonicalize().is_ok_and(|here| here.starts_with(real))) { continue; }
+            copy_dir(&path, &target, change)?;
+        } else if path.is_file() {
+            let bytes = change(&path, std::fs::read(&path)?);
+            std::fs::write(&target, bytes)?;
+        }
+    }
+    Ok(())
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect();
+    names.sort();
+    names
+}
+
+fn layouts(from: &Path, home: &Path, installed: &Installed, report: &mut Report) -> io::Result<()> {
+    let dir = home.join("layouts");
+    for file in names(&from.join("layouts")) {
+        let Some(name) = file.strip_suffix(".json") else { continue };
+        let text = std::fs::read_to_string(from.join("layouts").join(&file))?;
+        let shipped = crate::window::shipped_layouts().contains(&name);
+        // What the person clicked in a layout is kept beside it, for a shipped one too.
+        let clicks = from.join("layouts/.state").join(&file);
+        let to = if installed.get(&format!("layout:{name}")).is_some_and(|was| mods::layout_as_installed(&text, was)) {
+            if !shipped { continue }
+            name.to_owned()
+        } else {
+            let to = if shipped { format!("{name}-edited") } else { name.to_owned() };
+            write(&dir.join(format!("{to}.json")), text.as_bytes())?;
+            report.copied(format!("layouts/{to}.json"));
+            to
+        };
+        if clicks.is_file() { write(&dir.join(".state").join(format!("{to}.json")), &std::fs::read(clicks)?)?; }
+    }
+    Ok(())
+}
+
+fn themes(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
+    for file in names(&from.join("themes")) {
+        let bytes = std::fs::read(from.join("themes").join(&file))?;
+        if crate::settings::written_theme(&file, &bytes) { continue; }
+        write(&home.join("themes").join(&file), &bytes)?;
+        report.copied(format!("themes/{file}"));
+    }
+    Ok(())
+}
+
+fn own_mods(from: &Path, home: &Path, installed: &Installed, report: &mut Report) -> io::Result<()> {
+    let old = from.join("mods");
+    for name in names(&old) {
+        let source = old.join(&name);
+        if !source.is_dir() || installed.get(&name).is_some_and(|was| mods::as_shipped(&source, was)) { continue; }
+        // A shipped mod somebody edited is a copy of theirs, as after an update.
+        let to = if mods::ships_mod(&name) { format!("{name}-edited") } else { name.clone() };
+        let mut unsure = Vec::new();
+        copy_dir(&source, &home.join("mods").join(&to), &mut |path, bytes| {
+            // Written again for this version when the mod loads.
+            if !path.extension().is_some_and(|e| e == "js" || e == "mjs" || e == "ts") || path.to_string_lossy().ends_with(".d.ts") { return bytes; }
+            let Ok(text) = String::from_utf8(bytes.clone()) else { return bytes };
+            let (mut text, lines) = convert(&text);
+            if to != name { text = mods::rewrite_mod(&text, &name, &to, &to); }
+            let file = path.strip_prefix(&source).unwrap_or(path).display().to_string();
+            unsure.extend(lines.into_iter().map(|(n, line)| format!("mods/{to}/{file}:{n}: {line}")));
+            text.into_bytes()
+        })?;
+        report.copied(format!("mods/{to}"));
+        report.unsure.extend(unsure);
+    }
+    Ok(())
+}
+
+/// A mod's code with the new names, and the lines that may still mean the old app.
+fn convert(source: &str) -> (String, Vec<(usize, String)>) {
+    let re = |pattern: &str| regex::Regex::new(pattern).unwrap();
+    let mut text = source.to_owned();
+    // `import * as h from "herdr"`, `const h = await import("herdr")`: the names it goes by.
+    let spaces: Vec<String> = re(r#"(?:\*\s*as\s+([\w$]+)\s+from\s*|\b(?:const|let|var)\s+([\w$]+)\s*=\s*await\s+import\(\s*)["']herdr["']"#).captures_iter(&text)
+        .filter_map(|c| Some(c.get(1).or(c.get(2))?.as_str().to_owned())).collect();
+    // The core's command by name: `hc` stays what the code calls it, `apc` is what it imports.
+    text = re(r#"(?s)\b((?:import|export)\s*(?:[\w$]+\s*,\s*)?\{[^}]*\}\s*from\s*)(["'])herdr["']"#).replace_all(&text, |c: &regex::Captures| {
+        let names = re(r"\bhc\b(\s+as\b)?").replace_all(&c[1], |n: &regex::Captures| match (n.get(0).unwrap(), n.get(1)) {
+            (_, Some(alias)) => format!("apc{}", alias.as_str()),
+            _ => "apc as hc".into(),
+        }).into_owned();
+        // `x as hc` got a second alias.
+        format!("{}{q}apollo{q}", names.replace("as apc as hc", "as hc"), q = &c[2])
+    }).into_owned();
+    text = re(r#"(\{[^{}]*)\bhc\b(\s*:)?([^{}]*\}\s*=\s*await\s+import\(\s*["'])herdr(["'])"#)
+        .replace_all(&text, |c: &regex::Captures| format!("{}{}{}apollo{}", &c[1], if c.get(2).is_some() { "apc:" } else { "apc: hc" }, &c[3], &c[4])).into_owned();
+    text = re(r#"(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])herdr["']"#).replace_all(&text, "$1${2}apollo${2}").into_owned();
+    text = re(r#"(\(\s*await\s+import\(\s*["']apollo["']\s*\)\s*\)\s*\.\s*)hc\b"#).replace_all(&text, "${1}apc").into_owned();
+    for name in spaces {
+        let name = regex::escape(&name);
+        text = re(&format!(r"(?P<n>(?:^|[^\w$.])(?:{name})\s*(?:\?\.|\.)\s*)hc\b")).replace_all(&text, "${n}apc").into_owned();
+        text = re(&format!(r"(\{{[^{{}}]*)\bhc\b(\s*:)?([^{{}}]*\}}\s*=\s*{name}\b)"))
+            .replace_all(&text, |c: &regex::Captures| format!("{}{}{}", &c[1], if c.get(2).is_some() { "apc:" } else { "apc: hc" }, &c[3])).into_owned();
+    }
+    for (old, new) in [("herdr-core", "apollo-core"), ("hc", "apc"), ("herdr-app", "apollo-app")] {
+        text = re(&format!(r#"(\bexec\(\s*)(["'`]){old}["'`]"#)).replace_all(&text, format!("$1${{2}}{new}${{2}}")).into_owned();
+    }
+    text = re(r#"(["'`])herdr\.(space|tab|seen|pinned|launch|right-click)\b"#).replace_all(&text, "${1}apollo.$2").into_owned();
+    text = text.replace("frame/welcome/herdr.png", "frame/welcome/apollo.png");
+
+    let left = re(r#"(?i)herdr|["'`]hc["' `]|\bHC_[A-Z]"#);
+    let unsure = text.lines().enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with("//") && !line.trim_start().starts_with('*') && left.is_match(line))
+        .map(|(i, line)| (i + 1, line.trim().chars().take(160).collect())).collect();
+    (text, unsure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mods_code_gets_the_new_names_and_the_rest_is_listed() {
+        for (old, new) in [
+            (r#"import { run, hc } from "herdr";"#, r#"import { run, apc as hc } from "apollo";"#),
+            (r#"import {hc as core, run} from 'herdr';"#, r#"import {apc as core, run} from 'apollo';"#),
+            ("import {\n  hc,\n  run as hcRun,\n} from \"herdr\";", "import {\n  apc as hc,\n  run as hcRun,\n} from \"apollo\";"),
+            (r#"import { run as hc } from "herdr";"#, r#"import { run as hc } from "apollo";"#),
+            (r#"export { hc } from "herdr";"#, r#"export { apc as hc } from "apollo";"#),
+            (r#"import "herdr";"#, r#"import "apollo";"#),
+            ("import * as h from \"herdr\";\nh.hc([\"ls\"]); this.h.hc(1); const { hc, run } = h;", "import * as h from \"apollo\";\nh.apc([\"ls\"]); this.h.hc(1); const { apc: hc, run } = h;"),
+            ("const h = await import('herdr'); await h?.hc([]);", "const h = await import('apollo'); await h?.apc([]);"),
+            ("const { hc: core } = await import(\"herdr\");", "const { apc: core } = await import(\"apollo\");"),
+            ("(await import(\"herdr\")).hc([]);", "(await import(\"apollo\")).apc([]);"),
+            (r#"exec("hc", ["ls"]); exec('herdr-core', []); exec("git", ["hc"]);"#, r#"exec("apc", ["ls"]); exec('apollo-core', []); exec("git", ["hc"]);"#),
+            (r#"t.labels?.["herdr.space"]; hc(["label", a, `herdr.pinned=1`]);"#, r#"t.labels?.["apollo.space"]; hc(["label", a, `apollo.pinned=1`]);"#),
+            (r#"image("frame/welcome/herdr.png")"#, r#"image("frame/welcome/apollo.png")"#),
+        ] {
+            assert_eq!(convert(old).0, new);
+        }
+        let (text, unsure) = convert("// herdr in a comment\nconst home = `${dir}/.config/herdr-app`;\nconst ok = 1;\nconst c = [\"hc\", \"ls\"];\n");
+        assert_eq!(text.lines().count(), 4);
+        assert_eq!(unsure.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [2, 4]);
+    }
+
+    struct Empty;
+    impl gpui::Render for Empty {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl gpui::IntoElement { gpui::div() }
+    }
+
+    #[gpui::test]
+    fn a_mod_of_the_old_module_says_what_to_do_and_runs_once_it_is_brought_over(cx: &mut gpui::TestAppContext) {
+        cx.update(apollo_shell::init);
+        let root = crate::test_tmp().join(format!("apollo-import-mods-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let old = root.join("old");
+        let view = "export default class extends View { render() { if (typeof call !== \"function\" || typeof run !== \"function\") throw new Error(\"missing\"); return div(); } }";
+        let kinds = [
+            ("named", r#"import { run, hc } from "herdr"; const call = hc;"#),
+            ("alias", "import { hc as call, run } from 'herdr';"),
+            ("space", r#"import * as h from "herdr"; const run = h.run, call = h.hc;"#),
+            ("later", r#"const { hc: call, run } = await import("herdr");"#),
+        ];
+        for (name, imports) in kinds {
+            write(&old.join("mods").join(name).join("main.js"), format!("import {{ View, div }} from \"gpui-kit\";\n{imports}\n{view}\n").as_bytes()).unwrap();
+        }
+        let _requests = mods::install_policy();
+        let runtime = apollo_shell::ShellRuntime::new_isolated().unwrap();
+        let window = cx.add_window(|_, _| Empty);
+        let load = |dir: std::path::PathBuf, cx: &mut gpui::TestAppContext| window.update(cx, |_, window, cx| runtime.try_load(&dir, window, cx).map(|_| ()).map_err(|e| format!("{e:#}"))).unwrap();
+        let why = load(old.join("mods/named"), cx).unwrap_err();
+        assert!(why.contains("is called \"apollo\" now"), "{why}");
+        import(&old, &root.join("new")).unwrap();
+        for (name, _) in kinds { assert_eq!(load(root.join("new/mods").join(name), cx), Ok(()), "{name}"); }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

@@ -325,6 +325,15 @@ impl LayoutFingerprint {
     }
 }
 
+/// Whether a layout is as the app that wrote `was` installed it.
+pub(crate) fn layout_as_installed(text: &str, was: &Files) -> bool {
+    layout_fingerprint(text).matches(was)
+}
+
+pub(crate) fn ships_mod(name: &str) -> bool {
+    DEFAULT_MODS.iter().any(|(path, _)| path.split('/').next() == Some(name))
+}
+
 fn layout_fingerprint(text: &str) -> LayoutFingerprint {
     let Ok(mut value) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else {
         let sorted = fingerprint(text.as_bytes());
@@ -490,7 +499,7 @@ pub(crate) fn file_names(path: &Path, name: &str) -> bool {
 }
 
 /// Exactly as installed: every file unchanged and none added.
-fn as_shipped(dir: &Path, files: &Files) -> bool {
+pub(crate) fn as_shipped(dir: &Path, files: &Files) -> bool {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             if e.file_name().to_string_lossy().starts_with('.') {
@@ -512,9 +521,9 @@ fn as_shipped(dir: &Path, files: &Files) -> bool {
 }
 
 /// File path (inside the mod) to content fingerprint.
-type Files = std::collections::BTreeMap<String, String>;
+pub(crate) type Files = std::collections::BTreeMap<String, String>;
 /// Default mods Apollo installed, with the files as installed.
-type Installed = std::collections::BTreeMap<String, Files>;
+pub(crate) type Installed = std::collections::BTreeMap<String, Files>;
 
 /// FNV-1a: stable across builds, unlike std's hasher.
 fn fingerprint(bytes: &[u8]) -> String {
@@ -1940,6 +1949,7 @@ pub fn install_check_policy() {
 
 /// What mods may touch, and the `apollo` module they import.
 pub fn install_policy() -> async_channel::Receiver<Request> {
+    apollo_shell::host_modules::explain_missing(crate::import::MODULE, crate::import::RENAMED);
     apollo_shell::policy::update_default(|p| {
         p.with_capabilities(capabilities())
             .with_host_module(module(Instance { name: String::new(), props: Value::Null }, 0, None))

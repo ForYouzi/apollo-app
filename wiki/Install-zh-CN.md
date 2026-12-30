@@ -26,7 +26,7 @@ xattr -dr com.apple.quarantine /Applications/Apollo.app
 
 把 `apollo-app` 文件夹解压到任意位置；`apollo-app.exe` 用来打开应用。
 把该文件夹加入 PATH 后，就能使用 `apollo-app` 命令。
-升级时，先退出 Apollo，再替换整个 `apollo-app` 文件夹；直接解压覆盖会留下旧版本的文件，例如 `apollo-app.exe`。
+升级时，先退出 Apollo，再替换整个 `apollo-app` 文件夹；直接解压覆盖会留下旧版本的文件。
 
 如果你是用 `just install` 从源码安装的 Apollo，请在**设置 → 应用 → 安装的应用**中卸载。你的设置、mod 和 apollo-core 会保留。zip 不会注册卸载程序；请退出 Apollo，然后删除解压出的文件夹。
 
@@ -45,7 +45,32 @@ xattr -dr com.apple.quarantine /Applications/Apollo.app
 
 Apollo 在 [apollo-core](https://github.com/ForYouzi/apollo-core) 中运行你的终端。缺少 apollo-core 时 Apollo 会安装它，也可以更新无法使用的 apollo-core。
 
-Apollo 与 Apollo 共用设置目录 `~/.config/apollo-app` 和同一个 core，因此会原样使用你的 Apollo 配置。
+Apollo 的设置保存在 `~/.config/apollo-app`，它不使用其他 core。
+
+## 从 0.2 版本或 herdr 迁移
+
+v0.2.5 及之前的 Apollo 使用 herdr 的设置目录，并在 herdr-core 中运行终端。这个版本有自己的目录和自己的 core，与旧的并存，不改动它们的任何内容。
+
+**设置。** 在第一次打开新的 Apollo 之前，把你的设置带过来一次：
+
+```sh
+apollo-app import ~/.config/herdr-app
+```
+
+- 它会复制你的设置、按键、主题、字体，以及你自己制作或修改过的布局和 mod。在 Windows 上，该目录是 `%USERPROFILE%\.config\herdr-app`。
+- 它会在 mod 中替换 Apollo 改过的名称，例如它们导入的模块，并列出它不能确定的行。
+- 新目录必须为空。如果你已经打开过新的 Apollo，请先退出它，并把 `~/.config/apollo-app` 移到别处。
+- 在 macOS 上，首次启动后才有这个命令。在此之前，请运行 `/Applications/Apollo.app/Contents/MacOS/Apollo import ~/.config/herdr-app`。
+
+**正在运行的终端**继续在 herdr-core 中运行，新的 Apollo 不显示它们。请用旧应用查看，或在终端中使用 `hc ls` 和 `hc attach`。
+
+**空间和标签页**不会迁移，因为它们的终端在另一个 core 中。请重新创建。
+
+**其他机器**需要各重新添加一次。你的 SSH 设置保持不变。Apollo 会提出在那里安装 apollo-core，与已有的 core 并存。
+
+**你写的 mod** 现在从 `"apollo"` 导入，`hc()` 改名为 `apc()`。
+
+**在 Windows 上用 `just install` 安装的版本**会自动从 `Programs\herdr-app` 移到 `Programs\apollo-app`，PATH 条目和快捷方式也一起移动。
 
 ## 更新
 

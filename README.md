@@ -26,7 +26,7 @@
 
 - **Spaces, tabs and panes.** Keep each project in its own space, and split terminals side by side.
 - **See which agent needs you.** Agents show as working, blocked or done, across every space.
-- **Terminals outlive the window.** [herdr-core](https://github.com/ForYouzi/apollo-core) runs them; close the window and come back later, even over SSH.
+- **Terminals outlive the window.** [apollo-core](https://github.com/ForYouzi/apollo-core) runs them; close the window and come back later, even over SSH.
 - **Clickable everything.** Hold Ctrl (Cmd on macOS) over a link to see where it goes; click to open the URL or go to the file's folder, even when a program wraps the link.
 - **Make it yours.** Layouts, themes and JavaScript mods change the whole window, not just its colors.
 
@@ -50,26 +50,26 @@
     <td width="50%"><a href="assets/screenshots/remote-away.png"><img src="assets/screenshots/remote-away.png" alt="The same window with the connection lost: the devbox box is red and says away 2m, its agents say what they were doing, and a note over the dimmed terminals says Apollo keeps trying" width="100%"/></a><br/><sub><b>Connection lost</b> — see what was going on there, while Apollo keeps trying.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="assets/screenshots/setup.png"><img src="assets/screenshots/setup.png" alt="Add a machine: build-box is connected, herdr-core isn't there yet, and a button installs it and adds the machine" width="100%"/></a><br/><sub><b>A new machine</b> — sign in and install what it needs, without a terminal.</sub></td>
+    <td width="50%"><a href="assets/screenshots/setup.png"><img src="assets/screenshots/setup.png" alt="Add a machine: build-box is connected, apollo-core isn't there yet, and a button installs it and adds the machine" width="100%"/></a><br/><sub><b>A new machine</b> — sign in and install what it needs, without a terminal.</sub></td>
     <td width="50%"><a href="assets/screenshots/link.png"><img src="assets/screenshots/link.png" alt="An underlined file name in a terminal on devbox, with a small box over it that shows its full path there" width="100%"/></a><br/><sub><b>Links</b> — see where one goes before you click, also on other machines.</sub></td>
   </tr>
 </table>
 
 ## Get started
 
-Download the [latest release](https://github.com/ForYouzi/apollo-app/releases/latest) for your platform and open it. Apollo shares Herdr's settings in `~/.config/herdr-app`, so an existing Herdr setup just works. See [Install](wiki/Install.md) for first-launch steps.
+Download the [latest release](https://github.com/ForYouzi/apollo-app/releases/latest) for your platform and open it. It installs apollo-core, which runs your terminals, when you say so. See [Install](wiki/Install.md) for first-launch steps and for bringing settings from an older version.
 
 After a reboot or core crash, kept panes return in their last folders. Programs that tell the terminal how to resume them ([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume)) start again there; other panes get a fresh shell.
 
-Apollo never updates itself. See [Updates](wiki/Install.md#updates) for release notifications and separate herdr-core updates.
+Apollo never updates itself. See [Updates](wiki/Install.md#updates) for release notifications and separate apollo-core updates.
 
 ## Documentation
 
 [Install](wiki/Install.md) · [Usage](wiki/Usage.md) · [Customize](wiki/Customize.md) · [Layouts and Mods](wiki/Layouts-and-Mods.md) · [Commands](wiki/Commands.md) · [For Agents](wiki/For-Agents.md) · [Security and Privacy](wiki/Security-and-Privacy.md) · [Building](wiki/Building.md)
 
-## Thanks, Herdr
+## Thanks, herdr
 
-Apollo is a fork of [herdr-app](https://github.com/herdrdev/herdr-app), the Herdr desktop app, and runs its terminals in [herdr-core](https://github.com/ForYouzi/apollo-core). It takes Herdr's changes before every release.
+Apollo is a fork of [herdr-app](https://github.com/herdrdev/herdr-app), whose terminals ran on [herdr-core](https://github.com/herdrdev/herdr-core). Thank you to everyone who built them. Apollo keeps their [license](LICENSE); [NOTICE](NOTICE) says what changed.
 
 ## License
 

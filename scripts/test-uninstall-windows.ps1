@@ -69,7 +69,7 @@ try {
     $envKey.SetValue('Path', "$kept;$destination", 'ExpandString')
     Register-ApolloUninstall $destination '1.2.3' "$registry\Uninstall"
     New-Item -ItemType Directory -Path $destination | Out-Null
-    foreach ($file in 'apollo-app.exe', 'uninstall.ps1', 'personal.txt') {
+    foreach ($file in 'other-app.exe', 'uninstall.ps1', 'personal.txt') {
         New-Item -ItemType File -Path "$destination\$file" | Out-Null
     }
     Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment"
@@ -84,7 +84,7 @@ try {
     }
     Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment"
     Assert (-not (Test-Path "$destination\apollo-app.exe")) 'Apollo remains in mixed folder'
-    foreach ($file in 'apollo-app.exe', 'uninstall.ps1', 'personal.txt') {
+    foreach ($file in 'other-app.exe', 'uninstall.ps1', 'personal.txt') {
         Assert (Test-Path "$destination\$file") "Removed $file from mixed folder"
     }
     $raw = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)

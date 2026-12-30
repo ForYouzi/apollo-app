@@ -2,7 +2,7 @@
 
 [English](Home)
 
-Apollo 是一款用于终端和编程智能体的桌面应用，是 [apollo-app](https://github.com/herdrdev/herdr-app) 的一个分支。
+Apollo 是一款用于终端和编程智能体的桌面应用。
 **先看[安装](Install-zh-CN)**，再看[使用](Usage-zh-CN)。
 
 ### 用户指南

@@ -194,13 +194,6 @@
       "files": [
         "assets/fonts/LICENSE-SymbolsNerdFont.txt"
       ]
-    },
-    {
-      "name": "Herdr logo artwork",
-      "source": "Ram path adapted from https://github.com/herdrdev/herdr/blob/HEAD/assets/logo.svg (Apache-2.0).",
-      "files": [
-        "LICENSE"
-      ]
     }
   ]
 }

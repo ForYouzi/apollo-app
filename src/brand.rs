@@ -38,12 +38,10 @@ mod tests {
         assert!(include_bytes!("../assets/icons/apollo-app.ico").starts_with(&[0, 0, 1, 0]));
     }
 
-    /// welcome and workspace-chrome show `frame/welcome/apollo.png` (the name
-    /// stays so user mods keep working): it is the Apollo icon at 160x160, not the ram.
+    /// The welcome and the sidebar show `frame/welcome/apollo.png`: the icon at 160x160.
     #[test]
     fn shipped_welcome_image_is_the_apollo_icon() {
         let bytes = include_bytes!("../defaults/frame/welcome/apollo.png");
-        assert_ne!(crate::update::sha256(bytes), "a9e6710a7c41bc2d9cd16b08ae44e0e79fc99fd3ee4494dfa1b3d80c0867f167", "still the Apollo ram");
         let shipped = image::load_from_memory(bytes).unwrap().to_rgba8();
         assert_eq!(shipped.dimensions(), (160, 160));
         let icon = image::load_from_memory(include_bytes!("../assets/icons/apollo-ui-icon.png")).unwrap();
@@ -120,7 +118,7 @@ if [[ $os == windows ]]; then
   mkdir -p "$dir"
   cp "$bin/apollo-app.exe" "$dir/apollo-app.exe"
   cp assets/icons/apollo.svg "$dir/apollo-app.svg"
-  cp LICENSE THIRD-PARTY-NOTICES "$dir/"
+  cp LICENSE NOTICE THIRD-PARTY-NOTICES "$dir/"
   cmp "$dir/THIRD-PARTY-NOTICES" THIRD-PARTY-NOTICES
   (cd "$work" && 7z a -tzip "$out" apollo-app >/dev/null)"#, "scripts/package's Windows branch: only apollo-app.exe, its icon, LICENSE and notices");
         // The release checks the zip holds exactly these files and runs the version it was tagged with.
@@ -132,7 +130,7 @@ if [[ $os == windows ]]; then
         run: |
           x=$(mktemp -d); 7z x -o"$x" dist/apollo-app-*-windows-x86_64.zip >/dev/null
           # Exactly these files: on Windows the command is apollo-app, with no second copy.
-          diff <(printf '%s\n' apollo-app/apollo-app.exe apollo-app/apollo-app.svg apollo-app/LICENSE apollo-app/THIRD-PARTY-NOTICES | sort) <(cd "$x" && find . -type f | sed 's|^\./||' | sort)
+          diff <(printf '%s\n' apollo-app/apollo-app.exe apollo-app/apollo-app.svg apollo-app/LICENSE apollo-app/NOTICE apollo-app/THIRD-PARTY-NOTICES | sort) <(cd "$x" && find . -type f | sed 's|^\./||' | sort)
           APOLLO_APP_HOME="$x/home" "$x/apollo-app/apollo-app.exe" --version > "$x/version"
           cmp "$x/version" <(printf 'apollo-app %s\n' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)")
       "#, "release.yml's Windows zip check");
@@ -162,7 +160,7 @@ if [[ $os == windows ]]; then
         for (from, icons) in [("scripts/package", &zip_icons), ("scripts/install-windows.ps1", &script_icons)] {
             assert!(!icons.is_empty(), "{from} copies no icon beside the exe");
             for i in icons {
-                assert!(crate::install_folder::ICONS.contains(&i.as_str()), "{from} ships {i}, which install_folder doesn't recognise");
+                assert!(crate::install_folder::ICON == i, "{from} ships {i}, which install_folder doesn't recognise");
             }
         }
         let readme = include_str!("../wiki/Install.md").replace("\r\n", "\n");

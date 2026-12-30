@@ -178,6 +178,11 @@ fn remove_written(home: &std::path::Path, files: &[(&str, &[&str])]) {
     }
 }
 
+/// Whether a theme file is one the app wrote, now or before.
+pub(crate) fn written_theme(file: &str, bytes: &[u8]) -> bool {
+    THEMES.iter().chain(PREVIOUS_THEMES).any(|(name, text)| file == format!("{name}.json") && text.as_bytes() == bytes)
+}
+
 fn install_theme(path: &std::path::Path, name: &str, text: &str) {
     let previous = PREVIOUS_THEMES.iter().find(|(n, _)| *n == name).map(|(_, s)| *s);
     if !path.exists() || std::fs::read_to_string(path).ok().as_deref().is_some_and(|s| Some(s) == previous) {

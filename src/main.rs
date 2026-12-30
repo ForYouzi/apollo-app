@@ -10,6 +10,7 @@ mod control;
 mod core_bin;
 mod files;
 mod apc;
+mod import;
 mod install_folder;
 mod keys;
 mod layout;
@@ -61,6 +62,7 @@ Usage:
   apollo-app status                 what the window shows, and any errors
   apollo-app shot [file.png]        save the current window frame (default: apollo-shot.png)
   apollo-app check <mod folder>     load a mod once and report what's wrong
+  apollo-app import <folder>       bring settings, keys, layouts, themes and mods from another home, once
   apollo-app --skill                Agent Skill: driving the window, and where apc fits
   apollo-app --version
 
@@ -147,6 +149,9 @@ fn main() {
     }
     if matches!(args.get(1).map(String::as_str), Some("do" | "status" | "ls" | "commands" | "feedback" | "shot")) {
         std::process::exit(control::client(&args[1..]));
+    }
+    if args.get(1).is_some_and(|a| a == "import") {
+        std::process::exit(import::run(&args[2..]));
     }
     // Anything else from a shell answers in the shell; only a bare launch opens the window.
     match args.get(1).map(String::as_str) {

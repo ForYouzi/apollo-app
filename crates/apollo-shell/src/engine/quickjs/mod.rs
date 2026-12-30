@@ -5685,6 +5685,9 @@ impl Resolver for AppModules {
             // runtime does have is the difference between "you typed it wrong"
             // and "this binary is older than the script it is loading" — and
             // the second is what a moved module looks like from here.
+            if let Some(why) = crate::host_modules::missing(name) {
+                return Err(Exception::throw_message(ctx, &format!("cannot resolve module `{name}`: {why}")));
+            }
             if !name.starts_with('.') && !name.contains('/') {
                 return Err(Exception::throw_message(
                     ctx,

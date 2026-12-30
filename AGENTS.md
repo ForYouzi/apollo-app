@@ -1,18 +1,21 @@
 # Apollo
 
-Apollo is a fork of [apollo-app](https://github.com/herdrdev/herdr-app)
-(Apache-2.0): the Apollo desktop app, a native GPUI client of
-[apollo-core](https://github.com/ForYouzi/apollo-core), renamed and with its
-own releases. It lives at
-[ForYouzi/apollo-app](https://github.com/ForYouzi/apollo-app), a GitHub
-fork whose `main` builds on apollo-app's history. To take Apollo changes, add
-the `upstream` remote (`git remote add upstream
-https://github.com/herdrdev/herdr-app.git`) and merge `upstream/master` (or a
-release tag) on a branch.
+Apollo is a native GPUI desktop app for terminals and coding agents. It runs
+its terminals in [apollo-core](https://github.com/ForYouzi/apollo-core). It
+began as a fork (see `NOTICE`), and the two projects are separate now: a fix
+from there is ported by hand, never merged.
 
 If AGENTS.local.md exists, read it too: the maintainer's local rules.
 
-## What Apollo keeps from Apollo
+## Names
+
+There is one name. The command is `apollo-app` on every system, the settings
+home is `~/.config/apollo-app` (`APOLLO_APP_HOME` picks another), the
+variables are `APOLLO_*`, mods import from `"apollo"`, and labels are
+`apollo.*`. The core's command is `apc`. Labels are shared with Apollo TUI, so
+their meaning and spelling change in both or not at all.
+`scripts/check-name` fails when an old name shows up anywhere but in the places
+it lists.
 
 The brand (name, bundle id, icon, executable) lives in `src/brand.rs`;
 `scripts/brand-plist` renders the macOS Info.plist from
@@ -20,24 +23,21 @@ The brand (name, bundle id, icon, executable) lives in `src/brand.rs`;
 Composer), compiled into the committed `assets/icons/Assets.car` by
 `scripts/mac-icon`; its Dark look keeps the yellow. Rerun the script after
 editing the icon. The agents' icons (`defaults/icons/`)
-are apollo-tui's glyphs, in the brand's color where it has one (`tint: false` in `defaults/programs.json`). Internal apollo names stay on purpose: the
-`apollo-app` command (on Windows the zip ships only `apollo-app.exe`, so the
-command there is `apollo-app`), the settings home `~/.config/apollo-app`, apollo-core,
-and the `APOLLO_*` environment variables, so Apollo shares a Apollo setup.
+are apollo-tui's glyphs, in the brand's color where it has one (`tint: false` in `defaults/programs.json`).
 
 Apollo never updates itself (`src/update.rs`). Release builds (`APOLLO_RELEASE`
 set at build time) check GitHub for new Apollo releases. `app.download_update`
 and `app.update` only open the GitHub Releases page. `app.restart` just
 relaunches Apollo. The shared `updates` modes `auto` and `notify` both notify
 only; `off` leaves manual checks. Only apollo-core can be updated in place.
-`APOLLO_APP_NO_UPDATE=1` disables checks and updates. Never set
-`APOLLO_APP_RELEASE`: it would turn on Apollo's telemetry and feedback
-endpoints. The release workflow fails if a script sets it.
+`APOLLO_APP_NO_UPDATE=1` disables checks and updates.
 
 ## Compatibility
 
-Preserve compatibility with installed user data: Apollo reads and writes
-the same `~/.config/apollo-app` as Apollo and talks to the same apollo-core.
+Preserve compatibility with installed user data in `~/.config/apollo-app`, and
+with layout documents and labels in core that other Apollo windows wrote.
+Apollo works with apollo-core `distribution/core-version` or newer of the same
+generation, and with no other core.
 
 The mod API (`gpui-kit.d.ts` and `defaults/apollo.d.ts`) is locked in `api/`
 and `api/released/`. Run `just api-update` after additions so they appear in
@@ -133,18 +133,6 @@ Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 `build:`, `chore:`, `docs:`).
 
 ## Releases
-
-**Merge upstream first.** Before every release, merge Apollo's latest
-`upstream/master` into `main`: `git fetch upstream`, then on a branch
-`git merge upstream/master` (pick its newest commit whose ci passed if the
-tip is red), resolve conflicts keeping what Apollo keeps from Apollo (above),
-and land it through a pull request with a **merge commit**, never a squash,
-so the next merge only sees new upstream commits. Apollo has no changelog: when
-Git reports Apollo's `CHANGELOG.md`, `defaults/frame/whatsnew/`,
-`scripts/notes-media*` or `scripts/notes-clips/` as changed there and deleted
-here, keep them deleted. The same goes for the Apollo 98 layout: `defaults/mods/win98/`,
-`defaults/layouts/win98.*`, `defaults/themes/win98.json`,
-`scripts/win98-url.test.ts` and `licenses/CC-BY-SA-3.0.txt`. Only then bump and tag.
 
 Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.

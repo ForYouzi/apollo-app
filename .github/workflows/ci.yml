@@ -242,6 +242,9 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run test:scripts
+      - name: Only one name
+        if: matrix.platform == 'linux-x86_64'
+        run: scripts/check-name
       - name: Check documentation
         if: matrix.platform == 'linux-x86_64'
         run: |

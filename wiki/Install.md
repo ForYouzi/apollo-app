@@ -26,7 +26,7 @@ xattr -dr com.apple.quarantine /Applications/Apollo.app
 
 Unzip the `apollo-app` folder anywhere; `apollo-app.exe` opens the app.
 Adding the folder to your PATH gives you the `apollo-app` command.
-To upgrade, quit Apollo and replace the whole `apollo-app` folder; unzipping over it would keep files an older release had, such as `apollo-app.exe`.
+To upgrade, quit Apollo and replace the whole `apollo-app` folder; unzipping over it would keep files an older release had.
 
 If you installed Apollo from source with `just install`, uninstall it from **Settings → Apps → Installed apps**. This keeps your settings, mods and apollo-core. The zip doesn't register an uninstaller; quit Apollo and delete the extracted folder instead.
 
@@ -45,7 +45,32 @@ Set `GPUI_SOFTWARE_RENDER` to `force` to draw that way on a GPU too, or `off` to
 
 Apollo runs your terminals in [apollo-core](https://github.com/ForYouzi/apollo-core). It installs the core when it is missing, and can update a core it cannot use.
 
-Apollo shares Apollo's settings home, `~/.config/apollo-app`, and its core, so it uses your Apollo setup as is.
+Apollo keeps its settings in `~/.config/apollo-app` and works with no other core.
+
+## Coming from version 0.2 or from herdr
+
+Up to v0.2.5 Apollo used herdr's settings folder and ran its terminals in herdr-core. This version has its own folder and its own core, beside the old ones. It changes nothing of theirs.
+
+**Settings.** Bring yours along once, before you open the new Apollo for the first time:
+
+```sh
+apollo-app import ~/.config/herdr-app
+```
+
+- It copies your settings, keys, themes, fonts, and the layouts and mods you made or changed. On Windows the folder is `%USERPROFILE%\.config\herdr-app`.
+- In mods it changes the names Apollo has changed, such as the module they import. It lists the lines it isn't sure of.
+- The new folder must be empty. If you have opened the new Apollo already, quit it and move `~/.config/apollo-app` aside first.
+- On macOS the command is there after the first start. Before it, run `/Applications/Apollo.app/Contents/MacOS/Apollo import ~/.config/herdr-app`.
+
+**Running terminals** keep running in herdr-core, and the new Apollo doesn't show them. Look at them with the old app, or with `hc ls` and `hc attach` in a terminal.
+
+**Spaces and tabs** aren't moved, because their terminals are in the other core. Make them again.
+
+**Other machines** are added again, once each. Your SSH settings stay as they are. Apollo offers to install apollo-core there, beside a core that is there already.
+
+**Mods you wrote** import from `"apollo"` now, and `hc()` is `apc()`.
+
+**A build installed with `just install` on Windows** moves from `Programs\herdr-app` to `Programs\apollo-app` by itself, with its PATH entry and its shortcut.
 
 ## Updates
 
