@@ -614,8 +614,8 @@ pub struct AppWindow {
     documents: std::collections::BTreeMap<String, crate::mirror_sync::Slot>,
     /// What each listed machine is called, by its core's id: a new name for the same id is a rename.
     machine_names: HashMap<String, String>,
-    /// Machines being disconnected: until a listing leaves one out, it says nothing about coming back.
-    machines_leaving: HashMap<String, Instant>,
+    /// The machines a person disconnected, as the core listed them last. They have no document.
+    machines_off: std::collections::BTreeMap<String, Value>,
     initial_view: Option<crate::mirror::View>,
     pointer: Point<Pixels>,
     /// Where a press on a `window_drag` node started, until it moves the window.
@@ -750,7 +750,7 @@ impl AppWindow {
                 [(String::new(), local)].into()
             },
             machine_names: HashMap::new(),
-            machines_leaving: HashMap::new(),
+            machines_off: Default::default(),
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
             pointer: Point::default(),
             drag_from: None,
@@ -2321,7 +2321,9 @@ impl AppWindow {
         let machines = self.documents.iter().map(|(name, slot)| json!({
             "name": (!name.is_empty()).then_some(name), "layout": slot.layout(), "connected": slot.connected, "since": slot.connected_since,
             "off": false,
-        })).chain(machines::disconnected(|name| self.documents.contains_key(name))).collect();
+        })).chain(self.machines_off.keys().map(|name| json!({
+            "name": name, "layout": "unavailable", "connected": false, "since": null, "off": true,
+        }))).collect();
         let mut changed = mods::publish_machines(Value::Array(machines));
         changed |= mods::publish_spaces(Value::Array(spaces));
         changed |= mods::publish_agents(Value::Array(agents));
@@ -2549,7 +2551,8 @@ impl AppWindow {
         if let Some(machines) = machines {
             // Temporary machines are agents' short-lived sandboxes: the app leaves them out.
             let kept = || machines["machines"].as_array().into_iter().flatten().filter(|m| m["temporary"] != true);
-            let states = kept().filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
+            let off = machines::disconnected(kept());
+            let states = kept().filter(|m| m["state"] != "disconnected").filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
             let names = kept().filter_map(|m| Some((m["id"].as_str()?.to_owned(), m["name"].as_str()?.to_owned()))).collect::<HashMap<_, _>>();
             // Only the last listing counts: a name can go to another machine in between.
             let before = std::mem::replace(&mut self.machine_names, names.clone());
@@ -2558,7 +2561,9 @@ impl AppWindow {
             for (id, old) in before.iter().filter(|(id, old)| names.get(*id) != Some(*old)) {
                 let taken = names.values().any(|name| name == old);
                 if !names.contains_key(id) && !taken { continue; } // Gone: below.
-                let Some(slot) = self.documents.remove(old) else { continue };
+                // None: disconnected. What was open there is still kept under its name.
+                let slot = self.documents.remove(old);
+                if slot.is_none() && !names.contains_key(id) { continue; }
                 changed = true;
                 let on = |address: &str, machine: &str| address.split_once('/').is_some_and(|(m, _)| m == machine);
                 // A view stays with the terminal it was opened on, which may answer to another address now.
@@ -2578,10 +2583,10 @@ impl AppWindow {
             machines::recolor(|old| before.iter().find(|(_, name)| *name == old).and_then(|(id, _)| names.get(id)).map(String::as_str));
             for (between, new, slot) in moved {
                 self.rename_machine(&between, new);
-                self.documents.insert(new.clone(), slot);
+                if let Some(slot) = slot { self.documents.insert(new.clone(), slot); }
             }
             for machine in kept() {
-                let Some(name) = machine["name"].as_str() else { continue };
+                let Some(name) = machine["name"].as_str().filter(|name| states.contains_key(name)) else { continue };
                 let state = machine["state"].as_str().unwrap_or("unavailable");
                 let reason = (state != "connected").then(|| machine["why"].as_str().map(str::to_owned).unwrap_or_else(|| match state {
                     "needs_update" => format!("{name} needs a core update; run apc machine update {name}"),
@@ -2601,7 +2606,8 @@ impl AppWindow {
                 self.initial_view = Some(view);
             }
             self.documents.retain(|m, _| m.is_empty() || states.contains_key(m.as_str()));
-            changed |= machines::returned(&mut self.machines_leaving, |m| states.contains_key(m));
+            changed |= !off.keys().eq(self.machines_off.keys());
+            self.machines_off = off;
             let before = self.model.spaces.len();
             self.model.spaces.retain(|s| s.machine.as_deref().is_none_or(|m| states.contains_key(m)));
             changed |= before != self.model.spaces.len();
@@ -2623,7 +2629,7 @@ impl AppWindow {
     /// A link to a file on another machine: a tab there in its folder, or in the folder itself.
     /// Beside the terminal it was in, else in the first space on that machine.
     fn go_to_folder(&mut self, space: Option<String>, machine: &str, path: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = if folder { path } else { path.rsplit_once('/').map_or("/", |(up, _)| if up.is_empty() { "/" } else { up }) };
+        let folder = if folder { path.to_owned() } else { crate::links::remote::folder_of(path) };
         let there = |s: &&model::Space| s.machine.as_deref() == Some(machine);
         let space = space.and_then(|id| self.model.space(&id)).filter(there).or_else(|| self.model.spaces.iter().find(there)).map(|s| s.id.clone());
         match space {
@@ -3100,7 +3106,7 @@ impl AppWindow {
             Some(slot) if slot.available => Ok(()),
             Some(slot) => Err(slot.error.clone().unwrap_or_else(|| "This machine's layout is unavailable. Try again when it reconnects.".into())),
             None => Err(match machine {
-                Some(m) => format!("{app} has no machine called {m}. See apc machine ls; machines added with --temp stay out of {app}.", app = crate::brand::NAME),
+                Some(m) => format!("{app} has no machine called {m}. See apc machine ls; machines added with --hidden stay out of {app}.", app = crate::brand::NAME),
                 None => "This machine's layout is unavailable. Try again when it reconnects.".into(),
             }),
         }
@@ -10167,8 +10173,10 @@ export default class extends View {
             if !method.starts_with("machine.") { return Some(Ok(json!({}))); }
             send.send((method.clone(), request["params"].clone())).unwrap();
             Some(match method.as_str() {
-                "machine.list" => Ok(json!({"machines":[{"name":"devbox","target":"sam@devbox","via":false,"session":null}]})),
-                "machine.add" if request["params"]["target"] == "new" => Err(json!({"message":"apc is not installed on new","data":{"kind":"apc_missing"}})),
+                "machine.add" => Err(json!({"message":"apc is not installed on new","data":{"kind":"apc_missing"}})),
+                "machine.connect" if request["params"]["machine"] == "bare" => Ok(json!({"name":"bare","state":"unreachable","why":"apc is not installed on bare"})),
+                "machine.connect" if request["params"]["machine"] == "old" => Ok(json!({"name":"old","state":"needs_update"})),
+                "machine.update" => Err(json!({"message":"on old: No space left on device","data":{"kind":"install_failed","hint":"nothing was changed there"}})),
                 _ => Ok(json!({"name":"devbox","state":"connected"})),
             })
         });
@@ -10196,49 +10204,58 @@ export default class extends View {
         assert_eq!((super::machines::label("big-lab"), super::machines::label("lab")), ("Big Lab".into(), "lab".into()));
         assert!(run(cx, "machine.remove", json!({"machine":123,"confirmed":true}))["error"].as_str().unwrap().contains("name"), "never another one");
 
-        // Disconnected, it stays known, also when an older listing comes in late.
+        // Disconnected: the core keeps the machine, and only its listing says so.
         assert!(run(cx, "machine.disconnect", json!({"machine":"DevBox"})).get("error").is_none());
-        assert_eq!(asked().iter().map(|(m, _)| m.clone()).collect::<Vec<_>>(), ["machine.list", "machine.rm"]);
-        let off = || super::machines::disconnected(|_| false).map(|m| m["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        for names in [&["devbox", "lab"][..], &["lab"]] {
-            view.update_in(cx, |this, window, cx| { this.documents_updated(listed(names), Vec::new(), window, cx); });
-            assert_eq!(off(), ["devbox"]);
-        }
-        // Disconnected, its name is still taken, also for one apollo-core knows.
-        assert!(run(cx, "machine.rename", json!({"machine":"lab","name":"DevBox"}))["error"].as_str().unwrap().contains("already"));
-        assert!(run(cx, "machine.rename", json!({"machine":"devbox","name":"Bad/Host"}))["error"].as_str().unwrap().contains("32"));
-        // Its colors and what was open there go along with a new name, and back.
+        assert_eq!(asked(), [("machine.disconnect".into(), json!({"machine":"devbox"}))]);
+        let states = |list: &[(&str, &str, &str)]| Some(json!({"machines": list.iter().map(|(id, name, state)| json!({"id":id,"name":name,"state":state,"target":format!("sam@{name}")})).collect::<Vec<_>>()}));
+        let off = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |this, _| (this.machines_off.keys().cloned().collect::<Vec<_>>(), this.documents.keys().filter(|m| !m.is_empty()).cloned().collect::<Vec<_>>()));
         crate::mods::set_shared("space.colors".into(), json!({"devbox/s":"ansi5"}));
-        view.update_in(cx, |this, _, _| this.initial_view = Some(serde_json::from_value(json!({"active":"devbox/s","spaces":{"devbox/s":"devbox/t"},"tabs":{},"recent":[],"attention":{}})).unwrap()));
-        run(cx, "machine.rename", json!({"machine":"devbox","name":"Den"}));
-        assert_eq!((off(), crate::mods::shared("space.colors").unwrap()), (vec!["den".into()], json!({"den/s":"ansi5"})));
-        view.update_in(cx, |this, _, _| assert_eq!(serde_json::to_value(&this.initial_view).unwrap()["active"], "den/s"));
-        run(cx, "machine.rename", json!({"machine":"den","name":"DevBox"}));
+        view.update_in(cx, |this, window, cx| {
+            this.documents_updated(listed(&["devbox", "lab"]), Vec::new(), window, cx);
+            this.model.add_space("devbox/s", "work", "", crate::model::Tab::new("devbox/t", "", "devbox/p", "devbox/t1"));
+            this.model.space_mut("devbox/s").unwrap().machine = Some("devbox".into());
+            this.documents_updated(states(&[("devbox", "devbox", "disconnected"), ("lab", "lab", "connected")]), Vec::new(), window, cx);
+            assert!(this.model.space("devbox/s").is_none());
+        });
+        assert_eq!(off(cx), (vec!["devbox".into()], vec!["lab".into()]));
+        assert_eq!(crate::mods::published_machines().as_array().unwrap().last().unwrap(), &json!({"name":"devbox","layout":"unavailable","connected":false,"since":null,"off":true}));
+        assert_eq!(run(cx, "machine.disconnect", json!({"machine":"devbox"})), json!({"ok":true}), "twice is fine");
+        assert!(run(cx, "machine.update", json!({"machine":"devbox"}))["error"].as_str().unwrap().contains("disconnected"));
+        assert!(run(cx, "machine.rename", json!({"machine":"lab","name":"DevBox"}))["error"].as_str().unwrap().contains("already"));
         assert_eq!(asked().len(), 0);
-        run(cx, "machine.connect", json!({"machine":"devbox"}));
-        assert_eq!(asked(), [("machine.add".into(), json!({"name":"devbox","target":"sam@devbox","session":null}))]);
-        assert!(off().is_empty());
-        assert_eq!(super::machines::label("devbox"), "DevBox");
-
-        // Added again from a terminal, it is not disconnected any more.
-        view.update_in(cx, |this, window, cx| { this.documents_updated(listed(&["devbox", "lab"]), Vec::new(), window, cx); });
-        run(cx, "machine.disconnect", json!({"machine":"devbox"}));
-        for (names, left) in [(&["lab"][..], 1), (&["devbox", "lab"], 0)] {
-            view.update_in(cx, |this, window, cx| { this.documents_updated(listed(names), Vec::new(), window, cx); });
-            assert_eq!(off().len(), left);
-        }
+        // Its colors and what was open there go along with a new name.
+        run(cx, "machine.rename", json!({"machine":"devbox","name":"Den"}));
+        assert_eq!(asked(), [("machine.rename".into(), json!({"machine":"devbox","new_name":"den"}))]);
+        view.update_in(cx, |this, window, cx| { this.documents_updated(states(&[("devbox", "den", "disconnected"), ("lab", "lab", "connected")]), Vec::new(), window, cx); });
+        assert_eq!((off(cx).0, crate::mods::shared("space.colors").unwrap()), (vec!["den".into()], json!({"den/s":"ansi5"})));
+        assert_eq!(super::machines::label("den"), "Den");
+        view.update_in(cx, |this, _, _| assert!(serde_json::to_value(&this.initial_view).unwrap()["spaces"].get("den/s").is_some()));
+        // Connected again, here or in a terminal.
+        run(cx, "machine.connect", json!({"machine":"den"}));
+        assert_eq!(asked(), [("machine.connect".into(), json!({"machine":"den"}))]);
+        view.update_in(cx, |this, window, cx| { this.documents_updated(states(&[("devbox", "den", "connecting"), ("lab", "lab", "connected")]), Vec::new(), window, cx); });
+        assert_eq!(off(cx), (vec![], vec!["den".into(), "lab".into()]));
 
         // What the setup dialog can solve opens it for the person, and is an error for a script.
         assert!(run(cx, "machine.add", json!({"target":"new"}))["error"].as_str().unwrap().contains("not installed"));
-        crate::mods::set_shared("machines.off".into(), json!({"new":{"target":"new","via":false,"session":null,"since":1}}));
-        view.update_in(cx, |this, window, cx| { this.run_as("machine.connect", json!({"machine":"new"}), true, window, cx); });
+        view.update_in(cx, |this, window, cx| { this.documents_updated(states(&[("b", "bare", "disconnected"), ("o", "old", "unreachable")]), Vec::new(), window, cx); });
+        assert!(run(cx, "machine.connect", json!({"machine":"bare"}))["error"].as_str().unwrap().contains("not installed"));
+        view.update_in(cx, |this, window, cx| { this.run_as("machine.connect", json!({"machine":"bare"}), true, window, cx); });
         cx.run_until_parked();
         view.update_in(cx, |this, window, cx| {
-            assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Dialog));
-            assert!(this.run_as("machine.remove", json!({"machine":"new"}), false, window, cx)["error"].as_str().unwrap().contains("confirmed"));
+            let dialog = this.overlays.iter().find(|o| o.kind == super::OverlayKind::Dialog).unwrap();
+            assert_eq!(dialog.instance.as_ref().unwrap().props["connect"], json!({"name":"bare","target":"sam@bare"}));
+            assert!(this.run_as("machine.remove", json!({"machine":"bare"}), false, window, cx)["error"].as_str().unwrap().contains("confirmed"));
         });
-        assert_eq!(run(cx, "machine.remove", json!({"machine":"new","confirmed":true})), json!({"ok":true}));
-        assert!(off().is_empty());
+        asked();
+        run(cx, "machine.remove", json!({"machine":"bare","confirmed":true}));
+        assert_eq!(asked(), [("machine.rm".into(), json!({"machine":"bare"}))]);
+        // One that is only too old is updated, and says why it could not be.
+        assert_eq!(run(cx, "machine.update", json!({"machine":"old"}))["error"], "on old: No space left on device");
+        asked();
+        view.update_in(cx, |this, window, cx| { this.run_as("machine.connect", json!({"machine":"old"}), true, window, cx); });
+        cx.run_until_parked();
+        assert_eq!(asked().iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(), ["machine.connect", "machine.update"]);
     }
 
     #[test]
@@ -10492,7 +10509,6 @@ export default class extends View {
 
     #[gpui::test]
     fn remote_link_hover(cx: &mut gpui::TestAppContext) {
-        use base64::Engine as _;
         use gpui::*;
         use serde_json::json;
         if !running_alone("remote_link_hover") { return; }
@@ -10501,17 +10517,17 @@ export default class extends View {
         let mut tabs = 1;
         let core = crate::apc::with_test_rpc(move |request| {
             let params = request["params"].clone();
-            let argv: Vec<_> = params["argv"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
-            send.send((request["method"].as_str().unwrap().to_owned(), params)).unwrap();
-            Some(Ok(if request["method"] == "terminal.run" { { tabs += 1; json!({"address": format!("devbox/t{tabs}")}) } } else if argv.get(2).is_some_and(|s| s == crate::links::remote::PROBE) {
+            send.send((request["method"].as_str().unwrap().to_owned(), params.clone())).unwrap();
+            Some(Ok(match request["method"].as_str().unwrap() {
+                "terminal.run" => { tabs += 1; json!({"address": format!("devbox/t{tabs}")}) }
                 // Only these are there. Nothing of the kind is on this computer.
-                let said: String = argv[5..].iter().map(|text| match text.as_str() {
-                    "~/no-such-proj" => "d /home/sam/no-such-proj\n",
-                    "src/no-such-main.rs" => "f /home/sam/no-such-proj/src/no-such-main.rs\n",
-                    _ => "n\n",
-                }).collect();
-                json!({"code":0, "stdout": base64::engine::general_purpose::STANDARD.encode(said)})
-            } else { json!({"code":40}) }))
+                "file.stat" => match params["path"].as_str().unwrap() {
+                    "~/no-such-proj" => json!({"path":"/home/sam/no-such-proj","exists":true,"kind":"folder"}),
+                    path @ "/home/sam/no-such-proj/src/no-such-main.rs" => json!({"path":path,"exists":true,"kind":"file"}),
+                    path => json!({"path":path,"exists":false}),
+                },
+                _ => json!({}),
+            }))
         });
         let term = view.update_in(cx, |this, window, cx| {
             this.core = core;

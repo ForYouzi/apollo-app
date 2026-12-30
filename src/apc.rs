@@ -633,12 +633,9 @@ impl Core {
         }
     }
 
-    /// What a program prints on another machine; none when it could not run or failed.
-    pub fn output(&self, on: &str, argv: Vec<String>) -> Option<String> {
-        use base64::Engine as _;
-        let result = self.call_timeout("machine.exec", json!({"argv": argv, "on": on, "timeout": 5}), Duration::from_secs(6)).ok()?;
-        if result["code"] != 0 { return None; }
-        String::from_utf8(base64::engine::general_purpose::STANDARD.decode(result["stdout"].as_str()?).ok()?).ok()
+    /// What a path is on another machine (`file.stat`); none when it could not be looked at.
+    pub fn stat(&self, on: &str, path: &str) -> Option<Value> {
+        self.call("file.stat", json!({"path": path, "on": on})).ok()
     }
 
     /// What a terminal adds to the environment of the core it starts on, for the program and

@@ -902,6 +902,8 @@ pub fn publish_unavailable_layout_options(v: Value) -> bool {
 pub fn publish_machines(v: Value) -> bool {
     publish("machines", |s| (std::mem::replace(&mut s.machines, v.clone()), v))
 }
+#[cfg(test)]
+pub fn published_machines() -> Value { SNAPSHOT.with_borrow(|s| s.machines.clone()) }
 pub fn publish_spaces(v: Value) -> bool {
     publish("spaces", |s| (std::mem::replace(&mut s.spaces, v.clone()), v))
 }

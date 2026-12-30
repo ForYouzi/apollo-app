@@ -132,12 +132,13 @@ export const herdPage = {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await apc(["machine", action, machine]);
+        const args = ["machine", action, machine];
+        const r = await (action === "update" ? exec("apc", args, { timeout: 600000 }) : apc(args));
         let payload = null;
         try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
         const message = action === "update"
-          ? `Updated ${machineLabel(machine)}${payload?.version ? ` to apc ${payload.version}` : ""}; its terminals kept running.`
+          ? `Updated ${machineLabel(machine)}${payload?.version ? ` to apc ${payload.version.replace("apollo-core ", "")}` : ""}; its terminals kept running.`
           : `Removed ${machineLabel(machine)}; its terminals keep running there.`;
         if (action === "update") this.machineResults[machine] = { message, ok: true };
         else {
@@ -174,7 +175,8 @@ export const herdPage = {
   },
 
   machineRow(t, m, localVersion) {
-    const busy = this.machineBusy[m.name];
+    // Also an update that was started elsewhere: its machine's record says so.
+    const busy = this.machineBusy[m.name] ?? (m.updating ? "update" : undefined);
     const edit = this.machineEdit?.machine === m.name ? this.machineEdit : null;
     const state = String(m.state ?? "unknown").replace(/[_-]/g, " ");
     const color = ["connected", "online"].includes(m.state) ? t.ansi2 : ["connecting", "reconnecting"].includes(m.state) ? t.working : t.blocked;
@@ -228,7 +230,7 @@ export const herdPage = {
     return row;
   },
 
-  // A machine the person disconnected: apollo-core does not list it, Apollo keeps how to reach it.
+  // A machine the person disconnected.
   offRow(t, { name }) {
     return this.row(t, machineLabel(name), "Disconnected. Its terminals keep running there.", h_flex().flex_none().gap(6).items_center()
       .child(this.button(t, `st-m-on-${name}`, "Connect", () => run("machine.connect", { machine: name }), "primary"))
@@ -527,15 +529,18 @@ export const herdPage = {
           .when(connected, (el) => el.child(statusDot))
       : statusDot;
     const allMachines = this.machineList ?? [];
-    const remote = allMachines.filter(m => !m.temporary && (herdEnabled() || !m.network));
+    const listed = allMachines.filter(m => !m.temporary && (herdEnabled() || !m.network));
+    // The window and apollo-core's list each hear of it first at times.
+    const off = [...new Map([...machines().filter(m => m.off), ...listed.filter(m => m.state === "disconnected")].map(m => [m.name, m])).values()];
+    const isOff = m => off.some(k => k.name === m.name), remote = listed.filter(m => !isOff(m));
     if (!herdEnabled()) {
       const plainRows = [
         this.row(t, "This computer", localAbout, localControl).id("st-local-machine"),
         ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
         ...remote.map(m => this.machineRow(t, m, version)),
-        ...machines().filter(m => m.off).map(m => this.offRow(t, m)),
+        ...off.map(m => this.offRow(t, m)),
       ];
-      const none = this.machineList && remote.length === 0 && !machines().some(m => m.off);
+      const none = this.machineList && remote.length === 0 && !off.length;
       const needsFooter = !this.machineList || none || this.machineError || this.machineNotice;
       const plainFooter = v_flex().w_full().min_h(52).px(16).py(12).gap(8).justify_center()
         .when(this.machineList === null && !this.machineError, (el) => el.child(h_flex().gap(8).items_center().child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)).child(div().text_size("small").text_color(t.muted).child("Reading machines…"))))
@@ -563,12 +568,12 @@ export const herdPage = {
       localRow,
       ...((hasWsl && this.wslListError) || this.settingsErrors?.wsl ? [this.row(t, "WSL", this.wslListError, div(), "wsl")] : []),
       ...remote.filter(m => m.network && !members.some(member => member.key === m.key)).map(m => this.row(t, m.name, "Your herd", div())),
-      ...members.filter(m => !m.is_self && m.inbound !== "nobody" && !m.blocked && !hidden.has(m.key)
+      ...members.filter(m => !m.is_self && m.inbound !== "nobody" && !m.blocked && !hidden.has(m.key) && !isOff(m)
         && !ssh.some(s => s.shadows_network === m.name)).map(m => this.memberRow(t, m, remote)),
       ...ssh.map(m => this.machineRow(t, m, version)),
-      ...machines().filter(m => m.off).map(m => this.offRow(t, m)),
+      ...off.map(m => this.offRow(t, m)),
     ];
-    const none = this.machineList && remote.length === 0 && !machines().some(m => m.off);
+    const none = this.machineList && remote.length === 0 && !off.length;
     const showFooter = (this.machineList === null && !this.machineError)
       || none
       || Boolean(this.machineError)

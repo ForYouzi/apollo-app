@@ -169,7 +169,8 @@ export default class Spaces extends View {
 
   refreshMachines(cx) {
     cx.spawn(async cx => {
-      try { const r = await apc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary); } catch {}
+      // Those the person disconnected are the window's to tell: `off` in machines().
+      try { const r = await apc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary && m.state !== "disconnected"); } catch {}
       cx.notify();
     });
   }
@@ -206,7 +207,7 @@ export default class Spaces extends View {
         else args.push(machine.target);
         args.push("--name", name);
         if (machine.session) args.push("--session", machine.session);
-        if (machine.temporary) args.push("--temp");
+        if (machine.temporary) args.push("--hidden");
         await ask(args);
         this.folded.delete(name);
         localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));

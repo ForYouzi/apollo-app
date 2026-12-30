@@ -112,7 +112,7 @@ export default class Welcome extends View {
   async loadMachines() {
     const r = await apc(["machine", "ls", "--json"]).catch(() => null);
     try {
-      this.machines = r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary) : [];
+      this.machines = r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary && m.state !== "disconnected") : [];
     } catch {
       this.machines = [];
     }

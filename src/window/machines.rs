@@ -1,34 +1,24 @@
 //! The other machines, as commands: a key, the palette, a right-click and a script do the same.
 //!
-//! apollo-core knows a machine by a name in small letters, and can only add or forget one. Two
-//! shared values add what people expect: `machines.names` keeps a name as it was typed, and
-//! `machines.off` keeps how to reach a machine that was disconnected.
+//! apollo-core knows a machine by a name in small letters. The shared value `machines.names` keeps
+//! a name as it was typed.
 use super::*;
 
 pub(crate) const NAMES: &str = "machines.names";
-const OFF: &str = "machines.off";
 const DIAL: Duration = Duration::from_secs(70);
-const COPY: Duration = Duration::from_secs(600);
+/// The core copies for an hour at most, and goes on with it when nobody waits.
+const COPY: Duration = Duration::from_secs(3700);
 
-fn entries(key: &str) -> serde_json::Map<String, Value> {
-    match mods::shared(key) {
+fn names() -> serde_json::Map<String, Value> {
+    match mods::shared(NAMES) {
         Some(Value::Object(map)) => map,
         _ => Default::default(),
     }
 }
 
-fn set_entry(key: &str, name: &str, value: Option<Value>) {
-    let mut map = entries(key);
-    let changed = match value {
-        Some(value) => map.insert(name.to_owned(), value.clone()) != Some(value),
-        None => map.remove(name).is_some(),
-    };
-    if changed { mods::set_shared(key.into(), Value::Object(map)); }
-}
-
 /// What a person calls a machine: the name as they typed it.
 pub(crate) fn label(name: &str) -> String {
-    entries(NAMES).get(name).and_then(Value::as_str).unwrap_or(name).to_owned()
+    names().get(name).and_then(Value::as_str).unwrap_or(name).to_owned()
 }
 
 /// A typed name as apollo-core takes it: small letters, and - for a space.
@@ -36,35 +26,17 @@ pub(crate) fn plain(typed: &str) -> String {
     typed.split_whitespace().collect::<Vec<_>>().join("-").to_lowercase()
 }
 
-/// Keeps how a name was typed, where it says more than apollo-core's own.
+/// Keeps how a name was typed, where it says more than apollo-core's own. Empty forgets it.
 fn set_label(name: &str, typed: &str) {
     let typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
-    set_entry(NAMES, name, (typed != name).then(|| json!(typed)));
+    let mut map = names();
+    let changed = if typed.is_empty() || typed == name { map.remove(name).is_some() } else { map.insert(name.to_owned(), json!(typed)) != Some(json!(typed)) };
+    if changed { mods::set_shared(NAMES.into(), Value::Object(map)); }
 }
 
-/// Why apollo-core would refuse a name, or None. It says so itself, except while a machine is disconnected.
-fn refused(name: &str) -> Option<&'static str> {
-    let known = name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b));
-    let bytes = name.as_bytes();
-    let id = bytes.len() > 1 && bytes[0] == b't' && bytes[1].is_ascii_digit();
-    (!known || id || !(1..=32).contains(&bytes.len()) || !bytes[0].is_ascii_alphanumeric())
-        .then_some("use up to 32 letters, digits, spaces, - _ or . and start with a letter or digit; names like t7 are for terminals")
-}
-
-/// Disconnected machines, as `machines()` lists them, but for those `listed` has.
-pub(super) fn disconnected(listed: impl Fn(&str) -> bool) -> impl Iterator<Item = Value> {
-    entries(OFF).into_iter().filter(move |(name, _)| !listed(name)).map(|(name, how)| json!({
-        "name": name, "layout": "unavailable", "connected": false, "since": how["since"], "off": true,
-    }))
-}
-
-/// A machine that is listed again, by whatever way, is no longer disconnected. True when one was.
-pub(super) fn returned(leaving: &mut HashMap<String, Instant>, listed: impl Fn(&str) -> bool) -> bool {
-    // Listings that were on their way are in within seconds. A later one that still has it is right.
-    leaving.retain(|name, left| listed(name) && left.elapsed() < Duration::from_secs(5));
-    let back: Vec<_> = entries(OFF).into_iter().map(|(name, _)| name).filter(|name| listed(name) && !leaving.contains_key(name)).collect();
-    for name in &back { set_entry(OFF, name, None); }
-    !back.is_empty()
+/// The machines a person disconnected, of a listing: the core keeps them, and does not dial them.
+pub(super) fn disconnected<'a>(machines: impl Iterator<Item = &'a Value>) -> std::collections::BTreeMap<String, Value> {
+    machines.filter(|m| m["state"] == "disconnected").filter_map(|m| Some((m["name"].as_str()?.to_owned(), m.clone()))).collect()
 }
 
 /// Spaces keep their colors when their machine gets another name: `now` gives it.
@@ -86,28 +58,25 @@ fn call(core: &Core, method: &str, params: Value) -> Result<Value, Failure> {
     })
 }
 
-/// Copies this computer's apollo-core there. Only the program can: the core has no call for it.
-fn update(name: &str) -> Result<Value, Failure> {
-    let failed = |message: String| Failure { kind: String::new(), message };
-    let args = ["machine", "update", "--json", "--", name].map(str::to_owned);
-    let (code, out, err) = mods::run_blocking("apc", &args, None, COPY).map_err(failed)?;
-    let answer: Value = [&out, &err].into_iter().find_map(|text| serde_json::from_str(text.trim()).ok()).unwrap_or_default();
-    if code == 0 { return Ok(answer); }
-    Err(failed(answer.pointer("/error/message").and_then(Value::as_str).map_or_else(|| err.trim().to_owned(), str::to_owned)))
+/// Copies this computer's apollo-core there. The machine's record says how far it is.
+fn update(core: &Core, name: &str) -> Result<Value, Failure> {
+    core.call_timeout("machine.update", json!({ "machine": name }), COPY).map_err(|e| Failure {
+        kind: String::new(),
+        message: e.downcast_ref::<crate::apc::RpcError>().and_then(|e| e.0["message"].as_str()).map_or_else(|| format!("{e:#}"), str::to_owned),
+    })
 }
 
-/// Finds a machine and forgets it. What it answers says how to reach it again.
-fn disconnect(core: &Core, name: &str) -> Result<Value, Failure> {
-    let list = call(core, "machine.list", json!({}))?;
-    let machine = list["machines"].as_array().into_iter().flatten().find(|m| m["name"] == name).cloned()
-        .ok_or_else(|| Failure { kind: "machine_unknown".into(), message: format!("no machine {name:?}") })?;
-    call(core, "machine.rm", json!({ "machine": name }))?;
-    Ok(json!({ "target": machine["target"], "via": machine["via"], "session": machine["session"], "since": model::now_ms() }))
+/// Dials a machine, also one that was disconnected. Not connected is a failure, of the kind `state` says.
+fn connect(core: &Core, name: &str) -> Result<Value, Failure> {
+    let view = call(core, "machine.connect", json!({ "machine": name }))?;
+    if view["state"] == "connected" { return Ok(view); }
+    let state = view["state"].as_str().unwrap_or("unreachable");
+    Err(Failure { kind: state.into(), message: view["why"].as_str().map_or_else(|| format!("{name} is {}", state.replace('_', " ")), str::to_owned) })
 }
 
 /// Whether the setup dialog can get further than the core did: it asks what ssh asks, and installs.
 fn can_set_up(failure: &Failure) -> bool {
-    matches!(failure.kind.as_str(), "apc_missing" | "incompatible" | "needs_login") || failure.message.contains("Host key verification failed")
+    matches!(failure.kind.as_str(), "needs_update" | "needs_login") || ["Host key verification failed", "apc is not installed on "].iter().any(|why| failure.message.contains(why))
 }
 
 impl AppWindow {
@@ -129,7 +98,7 @@ impl AppWindow {
 
     /// The machine a command is about, as apollo-core calls it.
     fn machine_arg(&self, args: &Value) -> Result<String, String> {
-        let known: std::collections::BTreeSet<String> = self.documents.keys().filter(|name| !name.is_empty()).cloned().chain(entries(OFF).into_iter().map(|(name, _)| name)).collect();
+        let known: std::collections::BTreeSet<String> = self.documents.keys().filter(|name| !name.is_empty()).cloned().chain(self.machines_off.keys().cloned()).collect();
         if !args["machine"].is_null() && !args["machine"].is_string() { return Err("machine is a name, in quotes".into()); }
         if let Some(asked) = Self::arg(args, "machine").filter(|m| !m.trim().is_empty()) {
             return known.get(asked).or_else(|| known.get(&plain(asked))).cloned().ok_or_else(|| format!("no machine {asked:?}; known: {}", known.iter().cloned().collect::<Vec<_>>().join(", ")));
@@ -160,50 +129,26 @@ impl AppWindow {
             Ok(machine) => machine,
             Err(error) => return json!({ "error": error }),
         };
-        let off = entries(OFF).get(&machine).cloned();
+        let off = self.machines_off.get(&machine).cloned();
         let target = machine.clone();
         match name {
             "machine.connect" => {
-                if let Some(how) = off {
-                    let mut params = json!({ "name": machine, "session": how["session"] });
-                    params[if how["via"] == true { "via" } else { "target" }] = how["target"].clone();
-                    self.machine_job(name, machine, reply, move |core| call(core, "machine.add", params), move |this, result, window, cx| {
-                        match result {
-                            Ok(_) => { set_entry(OFF, &target, None); this.publish(cx); }
-                            Err(failure) if person && can_set_up(failure) && how["via"] != true => {
-                                return Some(this.machine_dialog(json!({ "tab": "ssh", "connect": { "name": target, "target": how["target"], "session": how["session"] } }), window, cx));
-                            }
-                            Err(_) => {}
-                        }
-                        None
-                    }, window, cx);
-                } else {
-                    self.machine_job(name, machine, reply, move |core| {
-                        let view = call(core, "machine.connect", json!({ "machine": target }))?;
-                        if view["state"] == "connected" { return Ok(view); }
-                        let state = view["state"].as_str().unwrap_or("unreachable");
-                        Err(Failure { kind: state.into(), message: view["why"].as_str().map_or_else(|| format!("{target} is {}", state.replace('_', " ")), str::to_owned) })
-                    }, {
-                        let machine = self.machine_arg(args).unwrap_or_default();
-                        move |this, result, window, cx| match result {
-                            Err(failure) if person && failure.kind == "needs_login" => Some(this.machine_dialog(json!({ "login": machine }), window, cx)),
-                            // What it takes to connect: a core this one can talk to.
-                            Err(failure) if person && failure.kind == "needs_update" => Some(this.machine_command("machine.update", &json!({ "machine": machine }), true, &mut None, window, cx)),
-                            _ => None,
-                        }
-                    }, window, cx);
-                }
+                self.machine_job(name, machine, reply, { let machine = target.clone(); move |core| connect(core, &machine) }, move |this, result, window, cx| {
+                    let Err(failure) = result else { return None };
+                    if !person { return None; }
+                    match (failure.kind.as_str(), off) {
+                        (_, Some(how)) if how["via"] == true => None,
+                        (_, Some(how)) if can_set_up(failure) => Some(this.machine_dialog(json!({ "tab": "ssh", "connect": { "name": target, "target": how["target"] } }), window, cx)),
+                        ("needs_login", _) => Some(this.machine_dialog(json!({ "login": target }), window, cx)),
+                        // What it takes to connect: a core this one can talk to.
+                        ("needs_update", _) => Some(this.machine_command("machine.update", &json!({ "machine": target }), true, &mut None, window, cx)),
+                        _ => None,
+                    }
+                }, window, cx);
             }
             "machine.disconnect" => {
                 if off.is_some() { return json!({ "ok": true }); }
-                self.machine_job(name, machine, reply, { let machine = target.clone(); move |core| disconnect(core, &machine) }, move |this, result, _, cx| {
-                    if let Ok(how) = result {
-                        this.machines_leaving.insert(target.clone(), Instant::now());
-                        set_entry(OFF, &target, Some(how.clone()));
-                        this.publish(cx);
-                    }
-                    None
-                }, window, cx);
+                self.machine_job(name, machine, reply, move |core| call(core, "machine.disconnect", json!({ "machine": target })), |_, _, _, _| None, window, cx);
             }
             "machine.rename" => {
                 let Some(typed) = Self::owned(args, "name") else {
@@ -212,23 +157,13 @@ impl AppWindow {
                 };
                 let new = plain(&typed);
                 if new.is_empty() { return json!({ "error": "machine.rename needs name" }); }
-                // apollo-core does not know the disconnected ones, and would give their names away.
-                if new != machine && (self.documents.contains_key(&new) || entries(OFF).contains_key(&new)) { return json!({ "error": format!("another machine is already called {new}") }); }
+                if new != machine && (self.documents.contains_key(&new) || self.machines_off.contains_key(&new)) { return json!({ "error": format!("another machine is already called {new}") }); }
                 if new == machine {
                     set_label(&machine, &typed);
-                } else if let Some(how) = off {
-                    if let Some(why) = refused(&new) { return json!({ "error": why }); }
-                    // What was open there, and its spaces' colors, are kept under its name.
-                    self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(&machine, &new));
-                    recolor(|name| (name == machine).then_some(new.as_str()));
-                    set_entry(OFF, &machine, None);
-                    set_entry(OFF, &new, Some(how));
-                    set_entry(NAMES, &machine, None);
-                    set_label(&new, &typed);
                 } else {
                     let params = json!({ "machine": machine, "new_name": new });
                     self.machine_job(name, machine, reply, move |core| call(core, "machine.rename", params), move |_, result, _, _| {
-                        if result.is_ok() { set_entry(NAMES, &target, None); set_label(&new, &typed); }
+                        if result.is_ok() { set_label(&target, ""); set_label(&new, &typed); }
                         None
                     }, window, cx);
                 }
@@ -237,7 +172,7 @@ impl AppWindow {
             "machine.update" => {
                 if off.is_some() { return json!({ "error": format!("{} is disconnected", label(&machine)) }); }
                 if person { self.layout_notice("Updating apollo-core", &format!("On {}. Its terminals keep running.", label(&machine)), window, cx); }
-                self.machine_job(name, machine, reply, { let machine = target.clone(); move |_| update(&machine) }, move |this, result, window, cx| {
+                self.machine_job(name, machine, reply, { let machine = target.clone(); move |core| update(core, &machine) }, move |this, result, window, cx| {
                     if let Ok(answer) = result && person {
                         let version = answer["version"].as_str().map(|v| format!("{v} on ")).unwrap_or_default();
                         this.layout_notice("Updated apollo-core", &format!("{version}{}. Its terminals kept running.", label(&target)), window, cx);
@@ -251,14 +186,8 @@ impl AppWindow {
                     self.confirm(&format!("Remove {}?", label(&machine)), "Its terminals keep running there. Add it again to see them.", "machine.remove", json!({ "machine": machine, "confirmed": true }), window, cx);
                     return json!({ "ok": true });
                 }
-                if off.is_some() {
-                    set_entry(OFF, &machine, None);
-                    set_entry(NAMES, &machine, None);
-                    self.publish(cx);
-                    return json!({ "ok": true });
-                }
                 self.machine_job(name, machine, reply, { let machine = target.clone(); move |core| call(core, "machine.rm", json!({ "machine": machine })) }, move |_, result, _, _| {
-                    if result.is_ok() { set_entry(NAMES, &target, None); }
+                    if result.is_ok() { set_label(&target, ""); }
                     None
                 }, window, cx);
             }
