@@ -4,44 +4,30 @@ fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::App
     use crate::model::Tab;
     use serde_json::json;
     let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
-    let mut model = crate::model::Model::default();
-    model.add_space("w1", "storefront", "/code/storefront", Tab::new("w1:t1", "", "w1:p1", "t1"));
-    model.split("w1:p1", crate::layout::Axis::Row, "w1:p2", "t2");
-    model.add_tab_unselected("w1", Tab::new("w1:t2", "", "w1:p3", "t3"));
-    model.add_space("w2", "docs", "/code/docs", Tab::new("w2:t1", "", "w2:p1", "t4"));
-    model.add_space("box/w1", "there", "/srv", Tab::new("box/w1:t1", "", "box/w1:p1", "box/t1"));
-    model.space_mut("box/w1").unwrap().machine = Some("box".into());
-    // The layouts that both cores have, and what is written there.
-    let mut documents: std::collections::HashMap<_, _> = [None, Some("box")].map(|on| (on.unwrap_or_default().to_owned(), (1, json!(crate::shared::Shared::of(&model, on, 1).layout())))).into();
-    let terminal = |address: &str| json!({"address":address,"state":"live","title":address,"labels":{},"created_ms":1,"cwd":"/code/storefront","status":{"state":"working","app":"claude-code"},"foreground":{"argv":["claude"],"cwd":"/code/storefront"}});
-    let list: Vec<_> = ["t1", "t2", "t3", "t4", "box/t1"].map(terminal).into();
     let (send, requests) = std::sync::mpsc::channel();
-    let mut live = list.clone();
+    let mut started = 19;
     let core = crate::apc::with_test_rpc(move |request| {
         let (method, params) = (request["method"].as_str().unwrap().to_owned(), request["params"].clone());
         let _ = send.send((method.clone(), params.clone()));
-        let of = params["on"].as_str().unwrap_or_default();
         Some(Ok(match method.as_str() {
-            "doc.get" | "doc.set" if params["name"] == apollo_layout::DOCUMENT => {
-                let (version, value) = documents.get_mut(of).unwrap();
-                if method == "doc.set" { (*version, *value) = (*version + 1, params["value"].clone()); }
-                json!({"version":*version,"value":value.clone()})
-            }
-            "terminal.run" => {
-                live.push(terminal(&format!("t{}", 15 + live.len())));
-                live.last().unwrap().clone()
-            }
-            "terminal.list" => json!({"terminals":live.iter().filter(|t| t["address"].as_str().unwrap().starts_with("box/") == (of == "box")).collect::<Vec<_>>()}),
+            "terminal.run" => { started += 1; json!({"address":format!("t{started}")}) }
             "terminal.clear" => json!({"cleared": params["terminal"] != "t2"}),
-            "terminal.read" => json!({"text":"one\ntwo\n","complete":true,"how":"history"}),
             _ => json!({}),
         }))
     });
     view.update_in(cx, |this, window, cx| {
         this.core = core;
         for machine in ["", "box"] { this.documents.entry(machine.into()).or_default().available = true; }
-        this.model = model;
+        this.model.add_space("w1", "storefront", "/code/storefront", Tab::new("w1:t1", "", "w1:p1", "t1"));
+        this.model.split("w1:p1", crate::layout::Axis::Row, "w1:p2", "t2");
+        this.model.add_tab_unselected("w1", Tab::new("w1:t2", "", "w1:p3", "t3"));
+        this.model.add_space("w2", "docs", "/code/docs", Tab::new("w2:t1", "", "w2:p1", "t4"));
+        this.model.add_space("box/w1", "there", "/srv", Tab::new("box/w1:t1", "", "box/w1:p1", "box/t1"));
+        this.model.space_mut("box/w1").unwrap().machine = Some("box".into());
+        let list: Vec<_> = ["t1", "t2", "t3", "t4", "box/t1"].map(|t| json!({"address":t,"state":"live","title":t,"labels":{},"cwd":"/code/storefront","status":{"state":"working","app":"claude-code"},"foreground":{"argv":["claude"],"cwd":"/code/storefront"}})).into();
         this.terminals_listed(json!({"terminals":list}), window, cx);
+        // The first change makes the layout count from the ids above.
+        for (id, name) in [("w1", "storefront"), ("box/w1", "there")] { this.run("space.rename", json!({"id":id,"name":name}), window, cx); }
         this.run("pane.focus", json!({"pane":"w1:p1"}), window, cx);
     });
     cx.run_until_parked();
