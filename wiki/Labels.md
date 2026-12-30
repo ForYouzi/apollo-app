@@ -68,6 +68,12 @@ and sets this label. When the helper is sent back, the client calls
 `terminal.keep {outlive_parent: false}` and removes the label. Without the
 label it was started to go on by itself, and stays that way.
 
+## Terminals of Apollo TUI
+
+A terminal with a label that starts with `tui.`, and everything it started,
+belongs to Apollo TUI. The desktop app can show it in a pane, but it doesn't
+write labels on it, take it into a space, bring its agent back or end it.
+
 ## Adding more
 
 Labels suit small values that change at human speed. Use the `apollo.`

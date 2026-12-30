@@ -164,6 +164,8 @@ always follows the sub-agent tree, and stops at children with a pane or an
 `apollo.space` label. Core still applies parent-lifetime rules to every exit.
 A helper that `terminal.keep` gave a pane outlives the agent that started it;
 `terminal.park` ties it to that agent again, unless it was started to outlive it.
+Terminals of Apollo TUI (a `tui.` label, and what they started) can be shown in a
+pane, but Apollo never ends or labels them.
 
 ## Customize layouts, keys, or mods
 

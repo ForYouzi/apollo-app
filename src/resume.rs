@@ -104,7 +104,7 @@ pub struct Told {
 pub fn pane(record: &Value, live: &HashMap<String, Value>) -> Option<Pane> {
     let address = record["address"].as_str().filter(|a| !a.contains('/'))?;
     let ours = record.pointer("/labels/apollo.space").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
-    if !ours || record["state"] != "live" || record["keep"] != true || of_the_tui(record, live) {
+    if !ours || record["state"] != "live" || record["keep"] != true || crate::apc::of_apollo_tui(address, live) {
         return None;
     }
     let front = || {
@@ -112,18 +112,6 @@ pub fn pane(record: &Value, live: &HashMap<String, Value>) -> Option<Pane> {
         Some((u32::try_from(record.pointer("/foreground/pid")?.as_u64()?).ok()?, argv))
     };
     Some(Pane { address: address.to_owned(), front: front() })
-}
-
-/// Apollo TUI started it, or something it started did: it brings those back itself.
-fn of_the_tui(record: &Value, live: &HashMap<String, Value>) -> bool {
-    let (mut at, mut seen) = (Some(record), HashSet::new());
-    while let Some(record) = at.filter(|r| seen.insert(r["address"].as_str())) {
-        if record["labels"].as_object().is_some_and(|labels| labels.keys().any(|k| k.starts_with("tui."))) {
-            return true;
-        }
-        at = record["parent"].as_str().and_then(|parent| live.get(parent));
-    }
-    false
 }
 
 /// The program `argv` runs, its folder with a `/` at each end, and where it stands: npm

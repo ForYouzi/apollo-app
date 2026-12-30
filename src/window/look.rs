@@ -2,6 +2,8 @@
 //! real renderer into an image, on a stand-in core. Nothing opens on a screen.
 //!
 //! `scripts/look` runs it for two versions and compares what they draw.
+mod on_core;
+
 use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext};
 use std::sync::Mutex;
@@ -34,7 +36,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             "events.subscribe" => {
                 channel += 1;
                 w.events = Some(channel);
-                json!({ "channel": channel, "seq": w.seq, "terminals": w.terminals })
+                json!({ "channel": channel, "seq": w.seq, "terminals": w.terminals, "machines": w.machines["machines"] })
             }
             "machine.list" => w.machines.clone(),
             "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).cloned().unwrap_or(Value::Null) }),
