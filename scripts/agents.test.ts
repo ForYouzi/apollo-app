@@ -359,3 +359,28 @@ test("a title's leading emoji stays, a status glyph before it goes", () => {
   expect(row("🔴")).toBe("🔴");
   expect(row("🔴 claude")).toBe("🔴 claude");
 });
+
+test("a double-click on a pane's header names the agent that is shown there", async () => {
+  // Every call answers with the element; what a handler was given is kept by the name of its call.
+  const calls: Record<string, any> = {};
+  const element = (): any => new Proxy({}, { get: (_, key: string) => (...args: any[]) => { if (key === "on_mouse_down" || key === "on_click") calls[key] ??= args.at(-1); return element(); } });
+  const header = (await readFile(new URL("../defaults/mods/sheet-pane/main.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace("export default class", "return class");
+  const pane: any = { pane: "p", terminal: "t1", tab: "t", title: "", agent_terminal: "t3" };
+  const ran: unknown[] = [];
+  const Pane = new Function("View", "div", "svg", "image", "h_flex", "machineLabel", "machines", "panes", "props", "run", "spaces", "theme", "home", header)(
+    class {}, element, element, element, element, (m: string) => m, () => [], () => [pane], () => ({ pane: "p" }), (...args: unknown[]) => ran.push(args), () => [], () => ({}), () => "/home/me");
+  const click = (count: number) => { calls.on_mouse_down({ click_count: count }); calls.on_click({}); };
+  new Pane().render();
+  // The first click keeps the child there, so that the second is for it too.
+  click(1);
+  expect(ran).toEqual([["pane.focus", { pane: "p", terminal: "t3" }]]);
+  click(2);
+  expect(ran[1]).toEqual(["agent.rename", { terminal: "t3" }]);
+  // A shell: its pane.
+  pane.agent_terminal = null;
+  delete calls.on_mouse_down; delete calls.on_click;
+  new Pane().render();
+  ran.length = 0;
+  click(2);
+  expect(ran).toEqual([["pane.rename", { pane: "p" }], ["pane.focus", { pane: "p" }]]);
+});

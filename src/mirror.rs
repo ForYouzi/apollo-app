@@ -33,6 +33,8 @@ struct SharedTab {
     id: String,
     #[serde(default)]
     name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    automatic: bool,
     #[serde(default = "empty_root")]
     root: Node,
     /// Fields this build doesn't read, kept so a newer build's survive this one's write.
@@ -119,7 +121,7 @@ impl Document {
                         .map(|t| {
                             let mut root = t.root.clone();
                             map_node(&mut root, &map);
-                            SharedTab { id: map(&t.id), name: t.name.clone(), root, rest: t.rest.clone() }
+                            SharedTab { id: map(&t.id), name: t.name.clone(), automatic: t.automatic, root, rest: t.rest.clone() }
                         })
                         .collect(),
                     rest: s.rest.clone(),
@@ -146,7 +148,7 @@ impl Document {
                 .map(|t| {
                     let mut root = t.root.clone();
                     map_node(&mut root, &map);
-                    Tab { id: map(&t.id), name: t.name.clone(), root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
+                    Tab { id: map(&t.id), name: t.name.clone(), automatic: t.automatic, root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
                 })
                 .collect(),
             rest: s.rest.clone(),
