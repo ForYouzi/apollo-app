@@ -100,7 +100,7 @@ test("a failed agent check keeps cached launchable agents and shows an error ins
     const globals = {
       View: class {}, spaces: () => [], shared: () => ({ "": agents }), setShared: (...args: unknown[]) => writes.push(args),
       knownAgents: async () => { throw Error("shell failed"); },
-      theme: () => ({}), props: () => ({}), keys: () => [], window: () => ({ platform: "macos" }), panes: () => [], settings: () => ({}),
+      theme: () => ({}), props: () => ({}), keys: () => [], directKey: () => null, window: () => ({ platform: "macos" }), panes: () => [], settings: () => ({}),
       div: element, svg: element, image: element, h_flex: element, v_flex: element,
     };
     const NewMenu = new Function(...Object.keys(globals), `${menuSource}; return NewMenu;`)(...Object.values(globals));
@@ -126,7 +126,7 @@ test("the + menu leaves out the agents turned off in Settings", async () => {
     View: class {}, spaces: () => [{ id: "s1", active: true, machine }], shared: (key: string) => key === "agents.installing" ? installing : null,
     setShared: (key: string, value: string[]) => { if (key === "agents.installing") installing = value; },
     knownAgents: async (options: unknown) => { asked = options; return found; }, settings: () => ({ hidden_agents: hidden }), run: (...args: unknown[]) => ran.push(args), closeOverlay: () => {},
-    theme: () => ({}), props: () => ({}), keys: () => [], window: () => ({ platform: "macos" }), panes: () => [],
+    theme: () => ({}), props: () => ({}), keys: () => [], directKey: () => null, window: () => ({ platform: "macos" }), panes: () => [],
     div: element, svg: element, image: element, h_flex: element, v_flex: element,
   };
   const NewMenu = new Function(...Object.keys(globals), `${menuSource}; return NewMenu;`)(...Object.values(globals));

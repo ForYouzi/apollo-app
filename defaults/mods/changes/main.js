@@ -86,6 +86,10 @@ export default class Changes extends View {
         else if (command === "find") this.openFind(cx);
         else if (command.startsWith("pick-")) { try { pickMenu(command.slice(5), cx); } catch (e) { this.note = String(e.message ?? e); } cx.notify(); }
         else if (command === "focus") this.handle.focus();
+        // The right-click menu, for the row the keys are on.
+        else if (command === "menu") { const row = this.rows[this.cursor]; if (row?.file) cx.spawn((cx) => this.menuFor(row, this.picking !== row, cx)); }
+        else if (command === "wrap") { this.toggleWrap(); cx.notify(); }
+        else if (command === "split") this.toggleSplit(cx);
         else if (command === "next" || command === "previous") this.go(this.find(command === "next" ? 1 : -1, (r) => r.type === "file"), cx, true);
       }
     });

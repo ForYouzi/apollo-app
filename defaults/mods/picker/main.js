@@ -2,7 +2,7 @@
 // something that needs you come first, quiet spaces (no agent running)
 // fold into "earlier". Type to filter, ↑/↓ and Enter to go, ctrl+d to close
 // a tab, Esc to leave. Last rows: new work (a tab here, a space on this
-// computer or on each connected machine).
+// computer or on each connected machine). With props { move: pane } it asks where that pane goes.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
@@ -91,7 +91,8 @@ function matches(words, visible, groups) {
 export default class Picker extends View {
   init(_props, cx) {
     this.filter = "";
-    this.input = InputState.new({ placeholder: "Go to a tab, space or agent…" });
+    this.move = props()?.move;
+    this.input = InputState.new({ placeholder: this.move ? "Move the pane to a tab or space…" : "Go to a tab, space or agent…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value().trim();
       this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => ["ctx", "agent"].includes(r.kind))) : 0;
@@ -142,9 +143,12 @@ export default class Picker extends View {
       }
       return result;
     }
-    const groups = spaces().map((w) => {
+    // A pane goes to another tab, on its own machine.
+    const from = this.move && allPanes.find((p) => p.pane === this.move)?.tab, home = from && spaces().find((s) => s.tabs.some((c) => c.id === from));
+    const groups = spaces().filter((w) => !this.move || (w.machine ?? null) === (home?.machine ?? null)).map((w) => {
       const ctxs = [];
       for (const ctx of w.tabs) {
+        if (this.move && ctx.id === from) continue;
         const mine = all.get(ctx.id) ?? [];
         const own = perTab.get(ctx.id) ?? [];
         const first = own.find((p) => p.program?.agent) ?? own[0], name = label(ctx, first);
@@ -188,6 +192,7 @@ export default class Picker extends View {
         }
         let team = 0;
         for (const a of mine) team += descendants(a.address, false).length;
+        if (this.move) found.length = Math.min(found.length, 1); // It is about the tab, not about who is in it.
         found.forEach(({ hint, agent, is, own }, i) => ctxs.push({ id: i ? `${ctx.id}-${agent}` : ctx.id, w, ctx, name, who, hint, agent, is, own, team }));
       }
       return { w, ctxs };
@@ -205,7 +210,7 @@ export default class Picker extends View {
     const out = [];
     // Those in the background have no tab to go to: a row for each.
     const names = new Map();
-    const back = agents().filter((a) => a.background).map((a) => {
+    const back = agents().filter((a) => a.background && !this.move).map((a) => {
       const k = terms.get(a.address) ?? a, name = a.agent_name || a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || clean(a.title !== a.address ? a.title : "") || called(k);
       names.set(name, (names.get(name) ?? 0) + 1);
       return { kind: "agent", id: `agent-${a.address}`, agent: a.address, status: a.status, name, who: a.program?.name ?? "agent", hint: a.space_name, says: [k.name, k.title] };
@@ -225,6 +230,12 @@ export default class Picker extends View {
     if (!words.length && quiet.length) out.push({ kind: "earlier", count: quiet.length });
     if (this.showEarlier || words.length) for (const group of quiet) add(group, false);
     if (words.length) for (const group of [...busy, ...quiet]) add(group, true);
+    if (this.move) {
+      const named = groups.map(({ w }) => w).filter((w) => words.every((word) => w.name.toLowerCase().includes(word)));
+      for (const w of named) out.push({ kind: "new", w });
+      out.push({ kind: "space", machine: null });
+      return out;
+    }
     out.push({ kind: "new" });
     out.push({ kind: "space", machine: null });
     for (const m of this.machines) out.push({ kind: "space", machine: m });
@@ -241,7 +252,8 @@ export default class Picker extends View {
       return;
     }
     this.close();
-    if (r.kind === "ctx") {
+    if (this.move) run("pane.move", { pane: this.move, to: r.kind === "ctx" ? r.ctx.id : r.kind === "new" ? r.w.id : "space" });
+    else if (r.kind === "ctx") {
       run("tab.select", { id: r.ctx.id });
       // Found by an agent the tab alone doesn't show: on to that one.
       if (r.agent) run("agent.focus", { terminal: r.agent });
@@ -321,9 +333,9 @@ export default class Picker extends View {
       }
       const on = r === sel;
       if (r.kind === "new" || r.kind === "space") {
-        const label = r.kind === "new" ? "new tab" : r.machine ? `new space on ${machineLabel(r.machine)}` : "new space";
+        const label = r.kind === "new" ? (r.w ? `new tab in ${r.w.name}` : "new tab") : r.machine ? `new space on ${machineLabel(r.machine)}` : "new space";
         return h_flex()
-          .id(r.kind === "new" ? "pk-new" : `pk-space-${r.machine ?? "here"}`)
+          .id(r.kind === "new" ? `pk-new${r.w ? `-${r.w.id}` : ""}` : `pk-space-${r.machine ?? "here"}`)
           .mx(4)
           .when(r.kind === "new", (el) => el.mt(4))
           .px(10)
@@ -375,7 +387,7 @@ export default class Picker extends View {
         if (k === "escape") return this.close();
         if (k === "down") this.at = (this.at + 1) % pickable.length;
         else if (k === "up") this.at = (this.at + pickable.length - 1) % pickable.length;
-        else if (k === "d" && e.modifiers.control) {
+        else if (k === "d" && e.modifiers.control && !this.move) {
           // Not from an agent's row: it would end the others in that tab, too.
           if (sel?.kind === "ctx" && (sel.own || !sel.agent)) {
             this.close();
@@ -385,7 +397,7 @@ export default class Picker extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().items_center().child(div().flex_1().text_size("big").font_semibold().text_color(t.foreground).child("Go to…")).child(div().id("picker-esc").px(6).py(2).rounded(5).text_size("small").text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
+      .child(h_flex().items_center().child(div().flex_1().text_size("big").font_semibold().text_color(t.foreground).child(this.move ? "Move pane to…" : "Go to…")).child(div().id("picker-esc").px(6).py(2).rounded(5).text_size("small").text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
       .child(
         h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
           .child(svg("mods/workspace-chrome/search.svg").size(15).text_color(t.dim))

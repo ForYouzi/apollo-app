@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, keys, machineLabel, machines, openOverlay, panes, props, run, shared, spaces, window } from "apollo";
+import { closeOverlay, directKey, exec, machineLabel, machines, openOverlay, panes, props, run, shared, spaces, window } from "apollo";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
@@ -129,8 +129,7 @@ export class SidebarMenu {
       closeOverlay(props().overlay);
       run(name, args);
     } });
-    const command = (label, icon, name) => ({ label, icon, hint: formatShortcut(keys().find(b => b.section === "global"
-      && (b.action === name || b.action === `${name}:${id}`))?.keys, window()?.platform === "macos"), action: () => {
+    const command = (label, icon, name) => ({ label, icon, hint: formatShortcut(directKey(name, `${name}:${id}`), window()?.platform === "macos"), action: () => {
       closeOverlay(props().overlay);
       run(name, { id });
     } });

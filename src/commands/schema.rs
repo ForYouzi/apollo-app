@@ -9,6 +9,11 @@ fn arg(command: &str, name: &str) -> Option<Value> {
     let words = |list: &[&str]| json!({ "type": "string", "enum": list });
     let cell = || json!({ "type": "object", "properties": { "row": { "type": "integer", "minimum": 0 }, "col": { "type": "integer", "minimum": 0 } }, "required": ["row", "col"] });
     Some(match (command, name) {
+        ("pane.move", "place") => words(&["right", "down"]),
+        ("pane.move", "to") => json!({ "type": "string", "description": "tab, space, or the id of a space, tab or pane." }),
+        ("app.notify", "level") => words(&["info", "success", "warning", "error"]),
+        (_, "ratio") => json!({ "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }),
+        (_, "env") => json!({ "type": "object", "additionalProperties": { "type": "string" } }),
         ("terminal.open" | "terminal.keep", "place") => words(&["tab", "right", "down"]),
         ("shell.run", "place") => words(&["popup", "tab", "right", "down", "background"]),
         ("pane.split", "direction") => words(&["right", "down"]),
@@ -32,7 +37,7 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         (_, "props") => json!({ "description": "Any JSON: the mod says what it takes." }),
         (_, "layout") => json!({ "type": "object", "description": "A layout tree, as in layouts/<name>.json." }),
         (_, "name" | "folder" | "tab" | "task" | "machine" | "id" | "space" | "pane" | "terminal" | "target" | "kind" | "mod" | "as" | "line" | "branch" | "from" | "path"
-            | "stack" | "child" | "section" | "keys" | "color") => json!({ "type": "string" }),
+            | "stack" | "child" | "section" | "keys" | "color" | "title" | "body") => json!({ "type": "string" }),
         _ => return None,
     })
 }
@@ -81,6 +86,11 @@ fn answer(command: &str) -> Value {
         "pane.split" => object(&[("pane", text()), ("terminal?", text())]),
         "terminal.open" => object(&[("terminal", text()), ("space?", text()), ("tab?", text()), ("pane?", text())]),
         "shell.run" => json!({ "anyOf": [done(), object(&[("terminal", text()), ("space?", text()), ("tab?", text()), ("pane?", text())])] }),
+        "pane.move" => object(&[("space", text()), ("tab", text()), ("pane", text())]),
+        // An editor with a window of its own is just opened; one in a terminal gets a tab.
+        "terminal.history" => json!({ "anyOf": [done(), object(&[("space", text()), ("tab", text()), ("terminal", text())])] }),
+        "terminal.clear" => object(&[("cleared", yes())]),
+        "app.notify" => object(&[("message", text())]),
         "terminal.keep" => object(&[("pane", text()), ("tab?", text()), ("terminal?", text()), ("pending?", yes())]),
         "terminal.park" => object(&[("terminal", text()), ("pending", yes())]),
         "pane.info" => object(&[
@@ -175,8 +185,8 @@ pub fn hold(what: &str, value: &Value) {
     let document = document();
     let schema = document["commands"].get(what).map(|c| &c["answer"]).or_else(|| document.get(what));
     let (Some(schema), None, None) = (schema, value.get("error"), value.get("asked")) else { return };
-    // A launch answers twice: that it began, then what it made.
-    if value == &json!({ "ok": true }) && ["space.new", "tab.new", "pane.split", "terminal.open"].contains(&what) { return; }
+    // These answer twice: that it began, then what it made or did.
+    if value == &json!({ "ok": true }) && ["space.new", "tab.new", "pane.split", "terminal.open", "terminal.clear"].contains(&what) { return; }
     if let Some(why) = misfit(schema, value) { panic!("{what} answers what its schema doesn't say: {why}"); }
 }
 
@@ -200,5 +210,8 @@ mod tests {
         let pane = json!({ "pane": "p1", "terminal": "t1" });
         assert_eq!(misfit(&document["commands"]["pane.split"]["answer"], &pane), None);
         assert!(misfit(&document["commands"]["pane.split"]["answer"], &json!({ "terminal": "t1" })).is_some());
+        for history in [json!({ "ok": true }), json!({ "space": "w1", "tab": "w1:t2", "terminal": "t2" })] {
+            assert_eq!(misfit(&document["commands"]["terminal.history"]["answer"], &history), None);
+        }
     }
 }

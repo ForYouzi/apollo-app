@@ -13,6 +13,7 @@ mod core_bin;
 mod files;
 mod github_mods;
 mod apc;
+mod history;
 mod import;
 mod install_folder;
 mod keys;

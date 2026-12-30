@@ -6,6 +6,8 @@
 #[cfg(unix)]
 mod background;
 #[cfg(unix)]
+mod commands;
+#[cfg(unix)]
 mod day;
 #[cfg(unix)]
 mod joint;

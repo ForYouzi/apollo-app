@@ -27,7 +27,9 @@ fn reply_timeout(cmd: &Value) -> Duration {
         if action == "agent.rename" { return Duration::from_secs(15); }
         // A start by the core, also on another machine.
         if action == "terminal.start_again" { return Duration::from_secs(135); }
-        if action == "agent.interrupt" { return Duration::from_secs(75); }
+        if matches!(action, "agent.interrupt" | "terminal.clear") { return Duration::from_secs(75); }
+        // Reads all of it, and asks the shell there which editor.
+        if action == "terminal.history" { return Duration::from_secs(135); }
         if action == "machine.update" { return Duration::from_secs(605); }
         // Git may write a whole checkout, and the space's terminal starts after it.
         if matches!(action, "worktree.new" | "worktree.remove") { return Duration::from_secs(760); }

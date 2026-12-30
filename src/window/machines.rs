@@ -62,9 +62,9 @@ pub(super) fn recolor<'a>(now: impl Fn(&str) -> Option<&'a str>) {
     if renamed != colors { mods::set_shared("space.colors".into(), Value::Object(renamed)); }
 }
 
-struct Failure { kind: String, message: String }
+pub(super) struct Failure { pub(super) kind: String, pub(super) message: String }
 
-fn call(core: &Core, method: &str, params: Value) -> Result<Value, Failure> {
+pub(super) fn call(core: &Core, method: &str, params: Value) -> Result<Value, Failure> {
     core.call_timeout(method, params, DIAL).map_err(|e| Failure {
         kind: crate::apc::error_kind(&e).unwrap_or_default().to_owned(),
         message: format!("{e:#}"),
@@ -209,7 +209,7 @@ impl AppWindow {
     /// Does `work` off the UI thread, then `then` in the window. What went wrong is the answer to a
     /// script, and a notice for the person, unless `then` takes care of it.
     #[allow(clippy::too_many_arguments)]
-    fn machine_job(
+    pub(super) fn machine_job(
         &mut self, name: &str, machine: String, reply: &mut Option<std::sync::mpsc::Sender<Value>>,
         work: impl FnOnce(&Core) -> Result<Value, Failure> + Send + 'static,
         then: impl FnOnce(&mut Self, &Result<Value, Failure>, &mut Window, &mut Context<Self>) -> Option<Value> + 'static,
@@ -229,12 +229,13 @@ impl AppWindow {
                     }
                     Err(failure) => {
                         // What a new one is reached with was typed.
-                        let on = match name.as_str() { "machine.add" => "a new machine".into(), "agent.interrupt" | "terminal.start_again" => logs::terminal(&machine), _ => logs::machine(&machine) };
+                        let on = match name.as_str() { "machine.add" => "a new machine".into(), "agent.interrupt" | "terminal.clear" | "terminal.history" | "terminal.start_again" => logs::terminal(&machine), _ => logs::machine(&machine) };
                         logs::error!("{name} failed for {on}: {}", if failure.kind.is_empty() { "no reason given" } else { logs::word(&failure.kind) });
                         if reply.is_none() && !this.draining {
                             let what = match name.as_str() {
                                 "machine.connect" => "connect to", "machine.disconnect" => "disconnect", "machine.rename" => "rename",
-                                "machine.update" => "update apollo-core on", "machine.remove" => "remove", "agent.interrupt" => "interrupt", "terminal.start_again" => "start", _ => "add",
+                                "machine.update" => "update apollo-core on", "machine.remove" => "remove", "agent.interrupt" => "interrupt", "terminal.start_again" => "start",
+                                "terminal.clear" => "empty", "terminal.history" => "open the history of", _ => "add",
                             };
                             this.error_notice(&format!("Couldn't {what} {}", label(&machine)), &failure.message, window, cx);
                         }

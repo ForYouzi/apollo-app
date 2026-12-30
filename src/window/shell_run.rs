@@ -88,8 +88,8 @@ impl AppWindow {
                 let program = line.split_whitespace().next().unwrap_or_default().rsplit('/').next().unwrap_or_default().to_owned();
                 Some(self.prepare_tab(None, name.as_deref().unwrap_or(&program), given.clone(), None, None, true, window))
             }
-            "right" => Some(self.prepare_split(None, Axis::Row, None, given.clone(), window)),
-            "down" => Some(self.prepare_split(None, Axis::Column, None, given.clone(), window)),
+            "right" => Some(self.prepare_split(None, Axis::Row, 0.5, None, given.clone(), true, window)),
+            "down" => Some(self.prepare_split(None, Axis::Column, 0.5, None, given.clone(), true, window)),
             _ => return error(format!("shell.run place is \"popup\", \"tab\", \"right\", \"down\" or \"background\", not {place:?}")),
         };
         if let Some(launch) = launch {

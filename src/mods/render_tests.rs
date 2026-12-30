@@ -284,6 +284,11 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
 fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostModule {
     let settings_frame = values.contains_key("unavailableLayoutOptions");
     let mut module = HostModule::new("apollo");
+    let bound: Vec<(String, String, String)> = values["keys"].as_array().into_iter().flatten().map(|k| { let field = |name: &str| k[name].as_str().unwrap().to_owned(); (field("section"), field("keys"), field("action")) }).collect();
+    module = module.function("directKey", move |a| {
+        let actions: Vec<String> = (0..2).filter_map(|i| a.get(i)?.as_str().map(str::to_owned)).collect();
+        Ok(crate::keys::direct_in(bound.clone(), &actions).map_or(HostValue::Null, HostValue::from))
+    });
     for (name, value) in values {
         module = module.function(name, move |_| Ok(to_host(&value)));
     }
@@ -2297,10 +2302,13 @@ fn status_bar_shows_the_real_palette_key(cx: &mut TestAppContext) {
     assert!(tree.contains("Ctrl P  commands"), "hint must show the real binding: {tree}");
     assert!(!tree.contains("⇧ P"), "stale hardcoded hint: {tree}");
 
-    let mut unbound = fixture(true, props(), updates("current", "current"));
-    unbound.insert("keys".into(), json!([{"section":"global","keys":"ctrl-k","action":"app.help"}]));
-    let tree = describe_with_values(cx, &staged, "mods/workspace-status", unbound, None).unwrap();
-    assert!(tree.contains("text \"commands\""), "unbound hint still offers commands without inventing a key: {tree}");
+    // The palette's own key can need another one first: that is no hint.
+    for keys in [json!([{"section":"global","keys":"ctrl-k","action":"app.help"}]), json!([{"section":"global","keys":"ctrl-b p","action":"app.palette"}])] {
+        let mut unbound = fixture(true, props(), updates("current", "current"));
+        unbound.insert("keys".into(), keys);
+        let tree = describe_with_values(cx, &staged, "mods/workspace-status", unbound, None).unwrap();
+        assert!(tree.contains("text \"commands\""), "unbound hint still offers commands without inventing a key: {tree}");
+    }
 }
 
 #[gpui::test]
