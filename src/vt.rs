@@ -86,6 +86,7 @@ pub struct Theme {
     pub cursor: Rgb,
     pub selection_bg: Rgb,
     pub palette16: [Rgb; 16],
+    pub dark: bool,
     pub minimum_contrast: f32,
 }
 
@@ -98,7 +99,7 @@ pub fn theme() -> Theme {
     for (i, c) in palette16.iter_mut().enumerate() {
         *c = get(&format!("ansi{i}"));
     }
-    Theme { fg: get("terminal_foreground"), bg: get("background"), cursor: get("cursor"), selection_bg: get("selection"), palette16, minimum_contrast: crate::settings::get().minimum_contrast }
+    Theme { fg: get("terminal_foreground"), bg: get("background"), cursor: get("cursor"), selection_bg: get("selection"), palette16, dark: crate::settings::get().dark, minimum_contrast: crate::settings::get().minimum_contrast }
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -553,8 +554,6 @@ pub struct Vt {
     pub cols: u16,
     pub rows: u16,
     theme: Theme,
-    /// The built-in 256-color palette, which the theme's 16 colors override.
-    base_palette: [GhosttyColorRgb; 256],
     /// Ghostty's own click/double-click/triple-click/drag selection logic.
     gesture: GhosttySelectionGesture,
     press: GhosttySelectionGestureEvent,
@@ -732,13 +731,58 @@ const SCROLLBACK_MAX_BYTES: usize = 10_000_000;
 /// Units per pixel for selection gestures (see `select`).
 const SUBPIXEL: f32 = 64.0;
 
+/// The snapshots this app can read, as core names them: their format, and the Ghostty commit,
+/// as the format alone promises nothing between commits.
+pub fn snapshot_codec() -> &'static str {
+    static CODEC: OnceLock<String> = OnceLock::new();
+    CODEC.get_or_init(|| {
+        // After eight bytes that say what it is.
+        let blank = Vt::new(1, 1).snapshot();
+        format!("{}-{}", u16::from_le_bytes([blank[8], blank[9]]), ghostty_sys::COMMIT)
+    })
+}
+
 impl Vt {
     pub fn new(cols: u16, rows: u16) -> Vt {
+        let mut term = std::ptr::null_mut();
+        ok(unsafe { ghostty_terminal_new(std::ptr::null(), &mut term, cols.max(1), rows.max(1)) }, "terminal_new");
+        let cluster = GhosttyTerminalModeConfig { mode: GRAPHEME_CLUSTER, value: true };
+        unsafe { ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &cluster as *const _ as *const c_void) };
+        Self::of(term, cols, rows)
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<u8> {
+        let (mut ptr, mut len): (*mut u8, usize) = (std::ptr::null_mut(), 0);
         unsafe {
-            let mut term = std::ptr::null_mut();
-            ok(ghostty_terminal_new(std::ptr::null(), &mut term, cols.max(1), rows.max(1)), "terminal_new");
-            let cluster = GhosttyTerminalModeConfig { mode: GRAPHEME_CLUSTER, value: true };
-            ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &cluster as *const _ as *const c_void);
+            ok(ghostty_snapshot_encode_alloc(self.term, std::ptr::null(), &mut ptr, &mut len), "snapshot_encode");
+            let bytes = std::slice::from_raw_parts(ptr, len).to_vec();
+            ghostty_free(std::ptr::null(), ptr, len);
+            bytes
+        }
+    }
+
+    /// The terminal in a snapshot: its text with all its history and links, both screens, modes
+    /// and the keyboard stack. None when it can't be read. Images come behind it, as output.
+    pub fn restored(snapshot: &[u8]) -> Option<Vt> {
+        let (mut term, mut cols, mut rows): (GhosttyTerminal, u16, u16) = (std::ptr::null_mut(), 0, 0);
+        unsafe {
+            let mut decoder = std::ptr::null_mut();
+            if ghostty_snapshot_decoder_new_buf(std::ptr::null(), &mut decoder, snapshot.as_ptr(), snapshot.len()) != GHOSTTY_SUCCESS { return None; }
+            let read = ghostty_snapshot_decoder_decode(decoder, &mut term);
+            ghostty_snapshot_decoder_free(decoder);
+            if read != GHOSTTY_SUCCESS || term.is_null() { return None; }
+            ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_COLS, &mut cols as *mut _ as *mut c_void);
+            ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_ROWS, &mut rows as *mut _ as *mut c_void);
+        }
+        let mut vt = Self::of(term, cols, rows);
+        vt.shared.title_changed = true;
+        vt.shared.title_changed = vt.take_title().is_some_and(|title| !title.is_empty());
+        Some(vt)
+    }
+
+    /// Everything around a terminal: what draws it, types into it and hears from it.
+    fn of(term: GhosttyTerminal, cols: u16, rows: u16) -> Vt {
+        unsafe {
             let mut state = std::ptr::null_mut();
             ok(ghostty_render_state_new(std::ptr::null(), &mut state), "render_state_new");
             let mut rows_it = std::ptr::null_mut();
@@ -775,9 +819,6 @@ impl Vt {
             ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images as *const _ as *const c_void);
 
             shared.capture(term);
-            let mut colors = GhosttyRenderStateColors { size: std::mem::size_of::<GhosttyRenderStateColors>(), ..Default::default() };
-            ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &mut colors as *mut _ as *mut c_void);
-
             ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &SCROLLBACK_MAX_BYTES as *const _ as *const c_void), "scrollback_max_bytes");
             ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &SCROLLBACK_MAX_LINES as *const _ as *const c_void), "scrollback_max_lines");
 
@@ -810,7 +851,6 @@ impl Vt {
                 cols,
                 rows,
                 theme: theme(),
-                base_palette: colors.palette,
                 gesture,
                 press,
                 drag,
@@ -842,7 +882,9 @@ impl Vt {
         let c = |rgb: Rgb| GhosttyColorRgb { r: rgb.0, g: rgb.1, b: rgb.2 };
         let t = &self.theme;
         let (fg, bg, cur) = (c(t.fg), c(t.bg), c(t.cursor));
-        let mut palette = self.base_palette;
+        // Ghostty's own 256, the first 16 replaced by the theme's.
+        let mut palette = [GhosttyColorRgb::default(); 256];
+        unsafe { ghostty_color_palette_default(palette.as_mut_ptr()) };
         for (i, rgb) in t.palette16.iter().enumerate() {
             palette[i] = c(*rgb);
         }
@@ -2246,6 +2288,61 @@ fn cell_grapheme(reference: &GhosttyGridRef) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_snapshot_brings_all_of_a_terminal_back() {
+        let mut vt = Vt::new(20, 4);
+        vt.resize(20, 4, 8, 16);
+        for n in 0..3000 { vt.write(format!("line {n}\r\n").as_bytes()); }
+        vt.write(b"\x1b]2;a title\x07\x1b]8;;https://example.com/77\x1b\\PR 77\x1b]8;;\x1b\\\r\n\x1b[>1u\x1b[>5u\x1b[?2004h\x1b[38;5;1mred");
+        let mut back = Vt::restored(&vt.snapshot()).unwrap();
+        assert_eq!((back.cols, back.rows), (20, 4));
+        assert_eq!(back.text_rows(0, 1).total, vt.text_rows(0, 1).total, "the whole scrollback");
+        assert!(back.text_rows(0, 1).total > 2900);
+        assert_eq!(back.take_title().as_deref(), Some("a title"));
+        assert_eq!(back.link_at(1, 2, |_, _, _| None).unwrap().target, "https://example.com/77");
+        assert!(back.takes_pastes());
+        assert_eq!(back.kitty_keyboard_flags(), 5);
+        back.write(b"\x1b[<u");
+        assert_eq!(back.kitty_keyboard_flags(), 1, "the keyboard modes below the top one");
+        let mine = theme();
+        let red = mine.palette16[1];
+        assert_eq!(back.frame().rows[3][0].fg, red, "in the colors of this app");
+        back.set_theme(Theme { palette16: [Rgb(1, 2, 3); 16], ..mine });
+        assert_eq!(back.frame().rows[3][0].fg, Rgb(1, 2, 3));
+        assert!(back.take_replies().is_empty());
+    }
+
+    #[test]
+    fn a_snapshot_has_both_screens_and_what_is_broken_is_none() {
+        let mut vt = Vt::new(20, 4);
+        vt.write(b"shell$ \x1b[?1049hfull");
+        let whole = vt.snapshot();
+        let mut back = Vt::restored(&whole).unwrap();
+        assert!(back.alt_screen());
+        assert_eq!(back.take_title(), None, "no title is no news");
+        back.write(b"\x1b[?1049l");
+        assert_eq!(back.frame().rows[0][0].text, "s");
+        assert!(Vt::restored(&whole[..whole.len() / 2]).is_none());
+        assert!(Vt::restored(b"").is_none());
+    }
+
+    #[test]
+    fn the_codec_names_the_ghostty_the_app_is_built_with() {
+        let (version, commit) = snapshot_codec().split_once('-').unwrap();
+        assert!(version.parse::<u16>().unwrap() >= 1);
+        assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()), "{commit}");
+    }
+
+    /// Of ghostty-fixes.patch: without it, half of the character was marked.
+    #[test]
+    fn selecting_from_the_right_marks_the_whole_wide_character() {
+        let mut vt = Vt::new(10, 2);
+        vt.write("a宽b".as_bytes());
+        vt.select_at(Some(CellPosition { row: 0, col: 3 }), Some(CellPosition { row: 0, col: 2 }), "cell").unwrap();
+        let row = vt.frame().rows[0].clone();
+        assert_eq!((0..5).map(|x| row[x].selection_bg.is_some()).collect::<Vec<_>>(), [false, true, true, true, false]);
+    }
 
     #[test]
     fn viewport_row_matches_rendered_graphemes() {

@@ -31,23 +31,38 @@ fn patched_source(src: &Path, out: &Path) -> PathBuf {
         copy(&path, &dst.join(name));
     }
 
-    let patch = "kitty-upload.patch";
-    println!("cargo:rerun-if-changed={patch}");
-    fs::write(out.join(patch), include_str!("kitty-upload.patch").replace("\r\n", "\n")).unwrap();
-    // Git silently skips paths outside the current subdirectory of a checkout.
-    let result = Command::new("git")
-        .current_dir(&dst)
-        .env("GIT_CEILING_DIRECTORIES", out)
-        .args(["apply", "--numstat", "--apply", "--ignore-space-change"])
-        .arg(out.join(patch))
-        .output()
-        .expect("git is required to patch libghostty-vt");
-    assert!(
-        result.status.success() && !result.stdout.is_empty(),
-        "failed to apply {patch}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    for (patch, text) in [("kitty-upload.patch", include_str!("kitty-upload.patch")), ("ghostty-fixes.patch", include_str!("ghostty-fixes.patch"))] {
+        println!("cargo:rerun-if-changed={patch}");
+        fs::write(out.join(patch), text.replace("\r\n", "\n")).unwrap();
+        // Git silently skips paths outside the current subdirectory of a checkout.
+        let result = Command::new("git")
+            .current_dir(&dst)
+            .env("GIT_CEILING_DIRECTORIES", out)
+            .args(["apply", "--numstat", "--apply", "--ignore-space-change"])
+            .arg(out.join(patch))
+            .output()
+            .expect("git is required to patch libghostty-vt");
+        assert!(
+            result.status.success() && !result.stdout.is_empty(),
+            "failed to apply {patch}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     dst
+}
+
+/// The commit checked out in the submodule: snapshots are read only by the Ghostty that wrote them.
+/// `safe.directory`: in a container it may have another owner.
+fn commit(src: &Path) -> String {
+    let git = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(src).args(["-c", "safe.directory=*", "rev-parse"]).args(args).output();
+        String::from_utf8_lossy(&out.expect("git is required to name libghostty-vt's commit").stdout).trim().to_owned()
+    };
+    // Without a checkout of its own, git would answer for this repository.
+    assert!(git(&["--show-prefix"]).is_empty(), "vendor/ghostty is not a git checkout");
+    let commit = git(&["HEAD"]);
+    assert_eq!(commit.len(), 40, "cannot read the commit of vendor/ghostty: {commit:?}");
+    commit
 }
 
 fn copy(src: &Path, dst: &Path) {
@@ -74,6 +89,7 @@ fn main() {
     let src = PathBuf::from(src.to_string_lossy().trim_start_matches(r"\\?\").to_owned());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=ZIG");
+    println!("cargo:rustc-env=GHOSTTY_COMMIT={}", commit(&src));
     let patched = patched_source(&src, &out);
     let zon = fs::read_to_string(src.join("build.zig.zon")).unwrap();
     let version = zon
