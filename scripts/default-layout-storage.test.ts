@@ -9,7 +9,7 @@ async function load(mod: string, file: string, name: string, bindings = {}) {
 
 test("sheet tabs and agent rows keep pane names until cleared, tabs until they are named", async () => {
   const label = await load("sheet-tabs", "main.js", "label", { View: class {} });
-  const tab = { id: "tab", name: "1", named: false };
+  const tab = { id: "tab", name: "1", named: false, automatic: false };
   const pane = { tab: tab.id, terminal: "t1", program: { name: "Pi", agent: true }, title: "Live title", name: "123" };
   const labelsFor = await load("sheet-side", "agents.js", "labelsFor", {
     panes: () => [pane], spaces: () => [{ tabs: [tab] }],
@@ -22,10 +22,14 @@ test("sheet tabs and agent rows keep pane names until cleared, tabs until they a
   expect(labels()).toEqual(["Release", "123"]); // A row is called as its pane is.
   const rows = labelsFor([agent, { ...agent, address: "t2", pane_name: "Other" }]);
   expect([rows.get("t1").detail, rows.get("t2").detail]).toEqual(["123", "Other"]);
+  // The app called it after its program; then a person does, by the same name.
   tab.name = "Pi";
+  tab.automatic = true;
   expect(labels()).toEqual(["123", "123"]);
   pane.name = agent.pane_name = "";
   expect(labels()).toEqual(["Live title", "Live title"]);
+  tab.automatic = false;
+  expect(labels()).toEqual(["Pi", "Pi"]);
   tab.name = "Release";
   expect(labels()).toEqual(["Release", "Release"]);
 });

@@ -119,9 +119,13 @@ fn go_from_child_view(cx: &mut gpui::TestAppContext) {
         assert_eq!(this.agent_in("p").as_deref(), Some("t3"));
         this.run("pane.focus", json!({"pane":"p","terminal":"t1"}), window, cx);
         assert_eq!(this.agent_in("p").as_deref(), Some("t1"));
-        this.run("terminal.show", json!({"terminal":"t3","pane":"p"}), window, cx);
-        this.run("pane.focus", json!({"pane":"p"}), window, cx);
-        assert_eq!(this.agent_in("p").as_deref(), Some("t1"));
+        // As a click on the starter's card, so the picker and the keys that go to it.
+        for (name, args) in [("pane.focus", json!({"pane":"p"})), ("agent.focus", json!({"terminal":"t1"})), ("agent.select", json!({"index":1}))] {
+            this.run("terminal.show", json!({"terminal":"t3","pane":"p"}), window, cx);
+            this.run(name, args, window, cx);
+            assert_eq!(this.agent_in("p").as_deref(), Some("t1"), "{name}");
+            assert!(this.terms["p"].focus.is_focused(window), "{name}");
+        }
     });
 }
 
@@ -208,6 +212,14 @@ fn launch_names(cx: &mut gpui::TestAppContext) {
             assert_eq!(this.model.pane_name(space, node, "/"), pane);
         });
     }
+    // Two at once, in one space: the second counts the one that is on its way.
+    view.update_in(cx, |this, window, cx| for name in ["one", "two"] { this.run_as("tab.new", json!({"name":name}), false, window, cx); });
+    cx.run_until_parked();
+    view.update_in(cx, |this, window, cx| { this.run_as("tab.new", json!({"name":"three"}), false, window, cx); });
+    cx.run_until_parked();
+    let mut names: Vec<_> = requests.try_iter().map(|labels| labels["apollo.pane-name"].as_str().unwrap().to_owned()).collect();
+    names.sort();
+    assert_eq!(names, ["店面 #2", "店面 #3", "店面 #4"]);
 }
 
 #[test]
@@ -248,4 +260,212 @@ fn automatic_tab_names(cx: &mut gpui::TestAppContext) {
         this.run_as("tab.rename", json!({"id":tab,"name":"Claude Code"}), true, window, cx);
         assert!(!this.model.tab(&tab).unwrap().automatic);
     });
+}
+
+/// Who is in front, how it is closed, and what ends. `t` is a tab with the agent t1 (pane p) and the
+/// shell t2 (p2), `u` one with the agent t9. t1 started t3, which has no pane, and t3 started t4.
+/// The menu bar runs what the keys run, and "End helper" in the palette what "End" of the child's card does.
+const ENDS: &[(&str, &str, &str, &str, &str)] = &[
+    // in front, closed by, terminal.kill, only CLOSE, in front after
+    ("shell", "palette pane, key pane, do pane, pane menu, header x", "t2", "", "t1"),
+    ("shell", "palette tab, key tab, do tab, tab x, picker, do tab t", "t1 t2", "", "t9"),
+    ("shell", "starter's card, do pane p", "t1", "", "t2"),
+    ("shell", "child's card, do kill t3", "t3 t4", "", "t2"),
+    ("shell", "palette space, space menu", "", "", "asks: Close space?"),
+    ("shell", "do space", "", "", "refused"),
+    ("shell", "do space s confirmed", "t1 t2 t9", "", "nothing"),
+    ("agent", "palette pane, key pane, do pane, pane menu, header x, starter's card, do pane p", "t1", "", "t2"),
+    ("agent", "palette tab, key tab, do tab, tab x, picker, do tab t", "t1 t2", "", "t9"),
+    ("agent", "child's card, do kill t3", "t3 t4", "", "t1"),
+    ("agent", "palette space, space menu", "", "", "asks: Close space?"),
+    ("agent", "do space", "", "", "refused"),
+    ("agent", "do space s confirmed", "t1 t2 t9", "", "nothing"),
+    ("agent in the last tab", "palette pane, key pane, pane menu, header x, starter's card, palette tab, key tab, tab x, picker", "", "", "asks: Close space?"),
+    ("agent in the last tab", "do pane, do pane p, do tab, do tab t", "", "", "refused"),
+    ("child over the tab", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
+    ("child over the tab", "palette space", "", "", "asks: Close space?"),
+    ("child over the tab", "do space", "", "", "refused"),
+    ("child over the tab", "picker, do tab t", "t1 t2", "", "t9"),
+    ("child over the tab", "do pane p", "t1", "", "t2"),
+    ("child over the tab", "do kill t3", "t3 t4", "", "t1"),
+    ("child over the tab", "do space s confirmed", "t1 t2 t9", "", "nothing"),
+    ("child in its starter's pane", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x, starter's card", "", "t3", "t1"),
+    ("child in its starter's pane", "palette space, space menu", "", "", "asks: Close space?"),
+    ("child in its starter's pane", "do space", "", "", "refused"),
+    ("child in its starter's pane", "tab x, picker, do tab t", "t1 t2", "t3", "t9"),
+    ("child in its starter's pane", "do pane p", "t1", "t3", "t2"),
+    ("child in its starter's pane", "do kill t3, child's card", "t3 t4", "", "t1"),
+    ("child in its starter's pane", "do space s confirmed", "t1 t2 t9", "t3", "nothing"),
+    ("child in a block", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
+    ("child in a block", "palette space, space menu", "", "", "asks: Close space?"),
+    ("child in a block", "do space", "", "", "refused"),
+    ("child in a block", "starter's card, do pane p", "t1", "", "t9"),
+    ("child in a block", "picker, do tab t", "t1 t2", "", "t9"),
+    ("child in a block", "do kill t3, child's card", "t3 t4", "", "t1"),
+    ("child in a block", "do space s confirmed", "t1 t2 t9", "", "nothing"),
+    ("child over the tab, stopped", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
+    ("child over the tab, stopped", "palette space", "", "", "asks: Close space?"),
+    ("child over the tab, stopped", "do space", "", "", "refused"),
+    ("child over the tab, stopped", "picker, do tab t", "t1 t2", "", "t9"),
+    ("child over the tab, stopped", "do pane p", "t1", "", "t2"),
+    ("child over the tab, stopped", "do kill t3", "t3 t4", "", "t1"),
+    ("child over the tab, stopped", "do space s confirmed", "t1 t2 t9", "", "nothing"),
+    ("child in its starter's pane, stopped", "palette pane, key pane, do pane, palette tab, key tab, do tab, pane menu, header x, starter's card", "", "t3", "t1"),
+    ("child in its starter's pane, stopped", "palette space, space menu", "", "", "asks: Close space?"),
+    ("child in its starter's pane, stopped", "do space", "", "", "refused"),
+    ("child in its starter's pane, stopped", "tab x, picker, do tab t", "t1 t2", "t3", "t9"),
+    ("child in its starter's pane, stopped", "do pane p", "t1", "t3", "t2"),
+    ("child in its starter's pane, stopped", "do kill t3", "t3 t4", "", "t1"),
+    ("child in its starter's pane, stopped", "do space s confirmed", "t1 t2 t9", "t3", "nothing"),
+    ("child in a block, stopped", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
+    ("child in a block, stopped", "palette space, space menu", "", "", "asks: Close space?"),
+    ("child in a block, stopped", "do space", "", "", "refused"),
+    ("child in a block, stopped", "starter's card, do pane p", "t1", "", "t9"),
+    ("child in a block, stopped", "picker, do tab t", "t1 t2", "", "t9"),
+    ("child in a block, stopped", "do kill t3", "t3 t4", "", "t1"),
+    ("child in a block, stopped", "do space s confirmed", "t1 t2 t9", "", "nothing"),
+    ("child over the tab, ended", "palette pane, key pane, do pane, palette tab, key tab, do tab", "", "t3", "t1"),
+    ("child over the tab, stream over", "palette pane, key pane, do pane", "t1", "", "t2"),
+    ("child in its starter's pane, ended", "palette pane, key pane, do pane, header x", "t1", "", "t2"),
+    ("child in its starter's pane, stream over", "palette pane, key pane, do pane, header x", "t1", "", "t2"),
+    ("child in a block, ended", "palette pane, key pane, do pane", "t1", "", "t9"),
+    ("child in a block, stream over", "palette pane, key pane, do pane", "", "t3", "t1"),
+    ("agent in a block, tab u chosen", "palette pane, key pane, do pane", "t1", "", "t9"),
+    ("agent in a block, tab u chosen", "palette tab, key tab, do tab", "t1 t2", "", "t9"),
+];
+
+#[test]
+fn only_what_a_person_closes_ends() {
+    in_own_process("what_ends");
+}
+
+#[gpui::test]
+fn what_ends(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("what_ends") { return; }
+    let tab = json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]});
+    let block = json!({"id":"test","type":"column","children":[{"id":"one","type":"block","content":{"agent":"focused"}}]});
+    let (view, cx) = open_window(cx, "unused", "", tab.clone());
+    // What the core is told, in words: `kill t1`, `close t3`.
+    let (send, told) = std::sync::mpsc::channel();
+    let streams: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let (attached, send_close) = (streams.clone(), send.clone());
+    let core = crate::apc::with_test_closes(move |request| {
+        let terminal = request["params"]["terminal"].as_str().unwrap_or_default().to_owned();
+        Some(Ok(match request["method"].as_str().unwrap() {
+            "terminal.attach" => { let mut all = attached.lock().unwrap(); all.push(terminal); json!({"channel":all.len()}) }
+            "terminal.kill" => { let _ = send.send(format!("kill {terminal}")); json!({}) }
+            _ => json!({}),
+        }))
+    }, move |channel| { let _ = send_close.send(format!("close {}", streams.lock().unwrap()[channel as usize - 1])); });
+    view.update_in(cx, |this, _, _| {
+        this.core = core;
+        this.documents.entry(String::new()).or_default().available = true;
+    });
+    let settle = |cx: &mut gpui::VisualTestContext| for _ in 0..3 {
+        cx.run_until_parked();
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        cx.run_until_parked();
+    };
+    let mut wrong = Vec::new();
+    let mut row = 0;
+    for &(front, ways, kills, closes, after) in ENDS { for way in ways.split(", ") {
+        row += 1;
+        // Every row has terminals, panes and tabs of its own.
+        let own = format!("r{row}-");
+        let id = |s: &str| format!("{own}{s}");
+        let record = |address: &str, parent: Option<&str>, argv: &str| json!({"address":id(address),"parent":parent.map(id),"state":"live","title":"","labels":{},"created_ms":1,
+            "status":if argv == "zsh" { json!(null) } else { json!({"state":"working","app":"claude-code"}) },"foreground":{"argv":[argv]}});
+        let mut live = vec![record("t1", None, "claude"), record("t2", None, "zsh"), record("t3", Some("t1"), "claude"), record("t4", Some("t3"), "claude"), record("t9", None, "claude")];
+        let last = front.contains("last tab");
+        view.update_in(cx, |this, window, cx| {
+            for o in this.overlays.iter().map(|o| o.id.clone()).collect::<Vec<_>>() { this.close_overlay(&o, window, cx); }
+            for s in this.model.spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>() { this.model.remove_space(&s); }
+            this.swapped.clear();
+            this.closing_terminals.clear();
+            this.agent = None;
+            this.chrome = serde_json::from_value(if front.contains("block") { block.clone() } else { tab.clone() }).unwrap();
+            this.model.add_space(&id("s"), "local", "", crate::model::Tab::new(&id("t"), "", &id("p"), &id("t1")));
+            if !last {
+                this.model.split(&id("p"), crate::layout::Axis::Row, &id("p2"), &id("t2"));
+                this.model.add_tab_unselected(&id("s"), crate::model::Tab::new(&id("u"), "", &id("p9"), &id("t9")));
+            }
+            this.model.focus_pane(&id(if front == "shell" { "p2" } else { "p" }));
+            this.terminals_listed(json!({"terminals":live}), window, cx);
+        });
+        settle(cx);
+        view.update_in(cx, |this, window, cx| {
+            let child = json!({"terminal":id("t3")});
+            if front.starts_with("child over the tab") || front.starts_with("child in a block") { this.run("agent.focus", child, window, cx); }
+            else if front.starts_with("child in its starter's pane") { this.run("terminal.show", json!({"terminal":id("t3"),"pane":id("p")}), window, cx); }
+            else if front == "agent in a block, tab u chosen" { this.run("agent.focus", json!({"terminal":id("t1")}), window, cx); this.run("tab.select", json!({"id":id("u")}), window, cx); }
+        });
+        settle(cx);
+        // The child is stopped with Ctrl+Z; its end is known; only its stream has ended yet.
+        if front.ends_with("stopped") { (live[2]["suspended"], live[2]["foreground"]["argv"]) = (true.into(), json!(["zsh"])); }
+        if front.ends_with("ended") { live.drain(2..4); }
+        view.update_in(cx, |this, window, cx| {
+            this.terminals_listed(json!({"terminals":live}), window, cx);
+            this.sync(window, cx);
+            if front.ends_with("stream over") {
+                let slot = this.terms.iter().find(|(_, t)| t.address == id("t3")).unwrap().0.clone();
+                this.terminal_ended(&slot, window, cx);
+                this.sync(window, cx);
+            }
+        });
+        settle(cx);
+        told.try_iter().count();
+
+        let pane = id(if front == "shell" { "p2" } else { "p" });
+        let answer = view.update_in(cx, |this, window, cx| {
+            // A click, the palette and a menu ask as the person; `do` doesn't.
+            let mut person = |name: &str, args: Value| { this.handle(super::Request::Run { name: name.into(), args }, window, cx); Value::Null };
+            match way {
+                "palette pane" => person("pane.close", json!({})),
+                "palette tab" => person("tab.close", json!({})),
+                "palette space" => person("space.close", json!({})),
+                "pane menu" | "header x" => person("pane.close", json!({"pane":pane})),
+                "starter's card" => person("pane.close", json!({"pane":id("p")})),
+                "child's card" => person("terminal.kill", json!({"terminal":id("t3")})),
+                "picker" | "tab x" => person("tab.close", json!({"id":id("t")})),
+                "space menu" => person("space.close", json!({"id":id("s")})),
+                "key pane" => { this.run_action("pane.close", window, cx); Value::Null }
+                "key tab" => { this.run_action("tab.close", window, cx); Value::Null }
+                "do pane" => this.run_as("pane.close", json!({}), false, window, cx),
+                "do tab" => this.run_as("tab.close", json!({}), false, window, cx),
+                "do space" => this.run_as("space.close", json!({}), false, window, cx),
+                "do pane p" => this.run_as("pane.close", json!({"pane":id("p")}), false, window, cx),
+                "do tab t" => this.run_as("tab.close", json!({"id":id("t")}), false, window, cx),
+                "do space s confirmed" => this.run_as("space.close", json!({"id":id("s"),"confirmed":true}), false, window, cx),
+                "do kill t3" => this.run_as("terminal.kill", json!({"terminal":id("t3")}), false, window, cx),
+                _ => panic!("{way}"),
+            }
+        });
+        settle(cx);
+        let mut told: Vec<String> = told.try_iter().collect();
+        told.sort();
+        let of = |what: &str| told.iter().filter_map(|t| t.strip_prefix(what)?.strip_prefix(own.as_str())).map(str::to_owned).collect::<Vec<_>>();
+        let killed = of("kill ");
+        let closed: Vec<_> = of("close ").into_iter().filter(|t| !killed.contains(t)).collect();
+        // What the core does then: they end, and those they started that have no pane.
+        let gone = |t: &str| killed.iter().any(|k| k == t) || matches!(t, "t3" | "t4") && killed.iter().any(|k| k == "t1" || k == "t3");
+        live.retain(|r| !gone(r["address"].as_str().unwrap().strip_prefix(own.as_str()).unwrap()));
+        let now = view.update_in(cx, |this, window, cx| {
+            let ended: Vec<_> = this.terms.iter().filter(|(_, t)| gone(t.address.strip_prefix(own.as_str()).unwrap_or_default())).map(|(slot, _)| slot.clone()).collect();
+            this.terminals_listed(json!({"terminals":live}), window, cx);
+            for slot in ended { this.terminal_ended(&slot, window, cx); }
+            this.sync(window, cx);
+            let named = |t: Option<String>| t.map_or("nothing".to_owned(), |t| t.strip_prefix(own.as_str()).unwrap().to_owned());
+            if answer["error"].is_string() { return "refused".to_owned(); }
+            if let Some(o) = this.overlays.iter().find(|o| o.instance.as_ref().is_some_and(|i| i.name == "confirm")) {
+                return format!("asks: {}", o.instance.as_ref().unwrap().props["title"].as_str().unwrap());
+            }
+            if let Some(o) = this.overlays.iter().find(|o| o.id == super::PEEK) { return format!("{} over the tab", named(o.layout.as_ref().unwrap().terminals()[0].terminal().map(str::to_owned))); }
+            if this.shows_agent() { return named(this.shown_agent()); }
+            named(this.model.focused_pane().and_then(|p| this.terminal_in(&p)))
+        });
+        let got = (killed.join(" "), closed.join(" "), now);
+        if got != (kills.to_owned(), closes.to_owned(), after.to_owned()) { wrong.push(format!("{front} | {way} | kill {:?} | close {:?} | after {:?}, not {:?}", got.0, got.1, got.2, (kills, closes, after))); }
+    } }
+    assert!(wrong.is_empty(), "{} of {row}\n{}", wrong.len(), wrong.join("\n"));
 }

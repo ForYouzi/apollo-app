@@ -21,7 +21,7 @@ test("an unnamed tab's row reads its terminal's title, not the tab number", () =
   const title = new Function("View", "localStorage", "props", "run", `${source}; return title;`)(class {}, {}, () => ({}), () => {});
   const claude = { program: { name: "claude", key: "claude" }, title: "Apollo session names" };
   expect(title({ name: "3", named: false }, claude)).toBe("Apollo session names");
-  expect(title({ name: "claude", named: true }, claude)).toBe("Apollo session names");
+  expect(title({ name: "claude", named: true, automatic: true }, claude)).toBe("Apollo session names");
   expect(title({ name: "fix login", named: true }, claude)).toBe("fix login");
   expect(title({ name: "3", named: false }, { ...claude, title: "claude" })).toBe("3");
 });
@@ -166,7 +166,7 @@ for (const sort of ["priority", "grouped"]) test(`${sort} render reads panes onc
   const { agents } = harness({
     agents: () => list, terminals: () => list.map(a => ({ ...a, state: "live" })),
     panes: () => { reads++; return structuredClone(snapshot); }, focused: () => null,
-    spaces: () => [{ tabs: list.map(a => ({ id: a.tab, name: "Claude", named: true })) }],
+    spaces: () => [{ tabs: list.map(a => ({ id: a.tab, name: "Claude", named: true, automatic: true })) }],
     layout: () => ({ id: "sidebar", size: { px: 268 } }), shared: () => sort,
     theme: () => ({}), setAgentOrder: (order: string[]) => orders.push(order),
     div: element, v_flex: element, h_flex: element, svg: element, image: element,

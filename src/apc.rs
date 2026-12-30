@@ -963,11 +963,18 @@ pub(crate) fn test_core(closed: bool) -> (Arc<Core>, mpsc::Receiver<Vec<u8>>) {
 }
 
 #[cfg(test)]
-pub fn with_test_rpc(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static) -> Arc<Core> {
+pub fn with_test_rpc(rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static) -> Arc<Core> {
+    with_test_closes(rpc, |_| {})
+}
+
+/// As `with_test_rpc`; `closed` hears of each stream the app closes.
+#[cfg(test)]
+pub fn with_test_closes(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static, mut closed: impl FnMut(u32) + Send + 'static) -> Arc<Core> {
     let (core, frames) = test_core(false);
     let (routes, writer) = (core.routes.clone(), mpsc::channel().0);
     std::thread::spawn(move || {
         for frame in frames {
+            if frame[4] == CLOSE { closed(u32::from_le_bytes(frame[..4].try_into().unwrap())); }
             if frame[..5] != [0, 0, 0, 0, DATA] { continue; }
             let request: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
             let id = request["id"].as_u64().unwrap();

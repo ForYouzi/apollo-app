@@ -152,10 +152,12 @@ test("opening an agent from the + menu leaves the tab label free to follow the s
 });
 
 test("a tab Apollo named after its agent follows the agent's session title", () => {
-  expect(label({ name: "Claude Code", named: true }, claude)).toBe("my-task");
+  expect(label({ name: "Claude Code", named: true, automatic: true }, claude)).toBe("my-task");
   expect(label({ name: "", named: false }, claude)).toBe("my-task");
   expect(label({ name: "", named: false }, { ...claude, title: "✦ [web] login" })).toBe("[web] login");
-  expect(label({ name: "Claude Code", named: true }, { ...claude, title: "renamed-task" })).toBe("renamed-task");
+  expect(label({ name: "Claude Code", named: true, automatic: true }, { ...claude, title: "renamed-task" })).toBe("renamed-task");
+  // One it named otherwise keeps that, as before.
+  expect(label({ name: "reviewer", named: true, automatic: true }, claude)).toBe("reviewer");
 });
 
 test("an empty OSC title published as the terminal address keeps the program label", () => {
@@ -168,8 +170,20 @@ test("an empty OSC title published as the terminal address keeps the program lab
   }
 });
 
-test("a name the person gave stays", () => {
+test("a name the person gave stays", async () => {
   expect(label({ name: "fix login", named: true }, claude)).toBe("fix login");
+  // Also the program's own, in every bar and list, whatever its pane is called.
+  const read = async (mod: string, name: string) => {
+    const text = await readFile(new URL(`../defaults/mods/${mod}`, import.meta.url), "utf8");
+    return new Function(`${/^const clean = .*$/m.exec(text)![0]}\n${new RegExp(`^function ${name}\\(tab[^]*?\\n}`, "m").exec(text)![0]}; return ${name};`)();
+  };
+  for (const [mod, name] of [["tabs/main.js", "label"], ["sheet-tabs/main.js", "label"], ["picker/main.js", "label"], ["agents/main.js", "title"]]) {
+    const call = await read(mod, name);
+    for (const lead of [claude, { ...claude, name: "server" }]) {
+      expect([mod, call({ name: "Claude Code", named: true, automatic: false }, lead)]).toEqual([mod, "Claude Code"]);
+      expect([mod, call({ name: "Claude Code", named: true, automatic: true }, lead)]).toEqual([mod, (lead as { name?: string }).name ?? "my-task"]);
+    }
+  }
 });
 
 test("a title that says nothing new keeps the tab's own name", () => {
