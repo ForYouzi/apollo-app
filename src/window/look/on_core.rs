@@ -322,11 +322,7 @@ fn a_line_typed_while_core_is_killed_comes_whole_on_a_real_core() {
         let pid = core.call("server.status", json!({})).unwrap()["pid"].as_u64().unwrap();
         assert!(std::process::Command::new("kill").args(["-s", "KILL", &pid.to_string()]).status().unwrap().success());
     };
-    for (line, came) in lines_typed_while(false, kill).unwrap_or_default() {
-        // The key that core was passing on when it was killed can come twice.
-        let once = came.iter().map(|got| { let mut keys: Vec<_> = got.chars().collect(); keys.dedup(); String::from_iter(keys) }).collect::<Vec<_>>();
-        assert!(once == [line.clone()] && came[0].len() <= line.len() + 1, "{line}: {came:?}");
-    }
+    for (line, came) in lines_typed_while(false, kill).unwrap_or_default() { assert_eq!(came, [line]); }
 }
 
 /// Another machine: a second core in folders of its own beside the first, reached by a command.
