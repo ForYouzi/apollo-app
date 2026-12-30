@@ -4,7 +4,7 @@
 #   scripts/ci-core <folder>          apollo-core and apc, built from a pinned commit
 #   scripts/ci-core <folder> <url>    the same on Linux, also as a release that installers get from <url> (APC_RELEASES_URL)
 set -euo pipefail
-commit=1a69149e84afa58370aebf356430ea407fcf3bfd
+commit=10e2c09f131d928110a99f8be0beb4fd29819544
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 source=$(mktemp -d)
