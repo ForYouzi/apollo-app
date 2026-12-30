@@ -123,10 +123,12 @@ impl AppWindow {
         self.shared_too(machine.as_deref(), Intent::Detach { pane: local(pane, machine.as_deref()).to_owned(), now_ms: model::now_ms() });
     }
 
-    /// The panes of a tab whose agents a person keeps. One that isn't known yet can be an agent.
+    /// The panes of a tab whose agents a person keeps, also one that is stopped behind its shell. One
+    /// that isn't known yet can be an agent.
     pub(super) fn agent_panes(&self, tab: &str) -> Vec<String> {
         let panes = self.model.tab(tab).map(|t| t.root.terminals()).unwrap_or_default();
-        panes.into_iter().filter(|p| p.terminal().is_some_and(|t| !self.live.contains_key(t) || self.model.status(t).is_some()) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
+        let is_agent = |t: &str| self.live.get(t).is_none_or(|r| r["suspended"] == true) || self.model.status(t).is_some();
+        panes.into_iter().filter(|p| p.terminal().is_some_and(is_agent) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
             .map(|p| p.id.clone()).collect()
     }
 
@@ -139,8 +141,10 @@ impl AppWindow {
         ends.retain(|t| !agents.contains(t));
         self.closing(ends, person);
         for pane in &kept { self.detach(pane); }
-        // The last pane that went took it along.
-        if self.model.tab(tab).is_some() { self.share_close(tab, What::Tab); }
+        // The last pane that went took it along, unless something else is in it.
+        let machine = on(tab);
+        let left = self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.shared.layout().workspaces.iter().flat_map(|s| &s.tabs).any(|t| t.id == local(tab, machine)));
+        if left { self.share_close(tab, What::Tab); }
     }
 
     /// Where one in the background goes when it gets a tab again: back into its space, else into the one

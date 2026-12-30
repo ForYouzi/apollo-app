@@ -286,3 +286,32 @@ fn helpers_with_a_place(cx: &mut gpui::TestAppContext) {
     ended.sort();
     assert_eq!(ended, ["t1", "t5"]);
 }
+
+#[test]
+fn a_tab_closes_without_an_agent_or_with_a_stopped_one() {
+    in_own_process("close_and_keep_more");
+}
+
+#[gpui::test]
+fn close_and_keep_more(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_and_keep_more") { return; }
+    let (view, cx, requests) = with_a_child(cx, "unused", "", serde_json::from_str(TAB_ONLY).unwrap());
+    let shell = json!({"status":null,"foreground":{"argv":["zsh"]}});
+    // Ctrl+Z: the shell is in front, and the agent is still there.
+    for (stopped, ends, kept) in [(true, vec!["t2"], vec![("t1", "s")]), (false, vec!["t9"], vec![("t1", "s")])] {
+        view.update_in(cx, |this, window, cx| {
+            let mut live = vec![agent("t1", shell.clone()), agent("t2", shell.clone()), agent("t9", shell.clone())];
+            live[0]["suspended"] = true.into();
+            this.terminals_listed(json!({"terminals":live}), window, cx);
+            // The second one has only a shell.
+            let args = json!({"id": if stopped { "t" } else { "u" }, "keep_agents": true, "confirmed": true});
+            assert_eq!(this.run_as("tab.close", args, false, window, cx), json!({"ok":true}));
+        });
+        cx.run_until_parked();
+        let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(ended, ends);
+        view.update_in(cx, |this, _, _| assert_eq!((detached(this), this.model.tabs().count()), (kept, usize::from(stopped))));
+    }
+    view.update_in(cx, |this, _, _| assert!(this.documents[""].shared.layout().workspaces.is_empty(), "the tab is gone for everybody"));
+}
