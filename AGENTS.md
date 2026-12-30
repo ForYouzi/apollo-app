@@ -185,6 +185,8 @@ Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.
 Settings shows the version, so draw the pictures of `README.md` again after the bump:
 `scripts/look readme <test program> assets/screenshots` (it opens no window).
+Every picture in the docs has "Rec Mono St.Helens" for code and "Rec Sans Mt.Baker" for the
+rest, so both have to be installed. The app's own defaults are other fonts.
 For a manual release on Unix, run `just pre-release` before tagging; it fails if `api/released/`
 is behind `api/` or the API changes are uncommitted. Then push the tag
 `v<version>` on a `main` commit whose ci passed. Only that tag push runs

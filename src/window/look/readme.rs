@@ -7,6 +7,9 @@ pub(super) const WINDOW: Size<Pixels> = Size { width: px(1280.), height: px(760.
 /// The window is drawn at twice its size, and made smaller for the page.
 const PICTURE: (u32, u32) = (1600, 950);
 
+/// What every picture of Apollo is drawn with: code, and everything else. They are on the maintainer's Mac.
+const FONTS: [&str; 2] = ["Rec Mono St.Helens", "Rec Sans Mt.Baker"];
+
 const DEV: &str = "$ bun run dev\r
 \x1b[90m[storefront]\x1b[0m listening on \x1b[4;36mhttp://localhost:3000\x1b[0m\r
 \x1b[90m12:19:03\x1b[0m  \x1b[32m200\x1b[0m  GET  /products         \x1b[90m24ms\x1b[0m\r
@@ -229,7 +232,7 @@ fn readme() {
     let run = std::env::var("APOLLO_LOOK_KIND").unwrap();
     let home = mods::home().to_str().unwrap().to_owned();
     mods::write_workspace().unwrap();
-    std::fs::write(settings::path(), json!({ "appearance": "dark" }).to_string()).unwrap();
+    std::fs::write(settings::path(), json!({ "appearance": "dark", "font": FONTS[0], "ui_font": FONTS[1] }).to_string()).unwrap();
     // Since when each agent does what it does.
     let start = Instant::now();
     let (mut world, since) = if run == "readme-here" {
@@ -244,6 +247,8 @@ fn readme() {
     if run != "readme-here" { devbox(&mut world, "connected", 90); }
     let mut look = open("readme", out, Arc::new(Mutex::new(world)), |world| core(world.clone()));
     look.wait();
+    let have = look.edit(|_, _, cx| cx.text_system().all_font_names());
+    for font in FONTS { assert!(have.iter().any(|name| name == font), "{font} has to be installed"); }
     match run.as_str() {
         "readme-here" => on_this_computer(&mut look, &home),
         "readme-devbox" => on_devbox(&mut look),
@@ -338,7 +343,7 @@ fn on_devbox(look: &mut Look) {
     // The key that shows where a link goes.
     let modifiers = gpui::Modifiers { platform: cfg!(target_os = "macos"), control: !cfg!(target_os = "macos"), ..Default::default() };
     look.cx.update_window(look.window, |_, window, cx| window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position: point(px(845.), px(178.)), pressed_button: None, modifiers,
+        position: point(px(845.), px(162.)), pressed_button: None, modifiers,
     }), cx)).unwrap();
     look.wait();
     shoot(look, "link");
