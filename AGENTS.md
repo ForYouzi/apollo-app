@@ -162,6 +162,9 @@ Always milestone, then issue, then pull request:
    The whole suite on the maintainer's Mac on that same commit counts, and the pull request says
    so in one line. A `mac-tests` that ran and failed is looked at first. A release still builds,
    signs and tries the Mac package on GitHub, and publishes nothing without it.
+4. Merge with a squash whose message is written by hand (`gh pr merge <n> --squash --subject …
+   --body-file …`). GitHub would copy every commit message into it, and `[skip ci]` anywhere in
+   it stops CI and the Wiki on `main`, and the release for a tag on that commit.
 
 CI and release jobs run on the newest image of each system: `ubuntu-latest`, `macos-latest`,
 `windows-latest`, and `ubuntu-26.04-arm` where ARM Linux is needed, since that has no such name.
