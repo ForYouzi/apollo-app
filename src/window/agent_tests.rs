@@ -257,13 +257,22 @@ fn peek_field(cx: &mut gpui::TestAppContext) {
 
     open(cx);
     assert_eq!(keys(cx), (true, false), "it opens with the cursor in the field");
+    // Core doesn't say yet which process is in front: what is written waits in the field.
+    cx.simulate_input("too early");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!((sent.try_iter().count(), text(cx).as_str()), (0, "too early"));
+    view.update_in(cx, |this, window, cx| {
+        this.live.get_mut("t3").unwrap()["foreground"]["pid"] = json!(10);
+        this.set_peek_text("t3", "", window, cx);
+    });
     cx.simulate_input("one");
     for key in ["shift-enter", "alt-enter", "ctrl-j"] { cx.simulate_keystrokes(key); }
     cx.simulate_input("two");
     assert_eq!(text(cx), "one\n\n\ntwo");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
-    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo","if_front":null})], ""));
+    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo","if_front":10})], ""));
     // Nothing to send.
     cx.simulate_keystrokes("space enter");
     cx.run_until_parked();

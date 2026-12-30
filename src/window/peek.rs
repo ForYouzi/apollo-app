@@ -8,7 +8,7 @@ pub(super) struct PeekField {
     input: Entity<TextareaState>,
     /// On their way, one after the other: core waits until the program can take the next one. Each with
     /// the process that was in front when it was written.
-    sending: VecDeque<(String, Option<u64>)>,
+    sending: VecDeque<(String, u64)>,
     _typed: Subscription,
 }
 
@@ -80,7 +80,8 @@ impl AppWindow {
     /// Enter in the field. A question is answered with keys, so an agent that asks one gets nothing.
     pub(super) fn send_from_peek(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.model.status(agent) == Some("blocked") { return; }
-        let front = self.live.get(agent).and_then(|r| r["foreground"]["pid"].as_u64());
+        // Until core says which process is in front, nobody knows who would get it.
+        let Some(front) = self.live.get(agent).and_then(|r| r["foreground"]["pid"].as_u64()) else { return };
         let Some(field) = self.peek_fields.get_mut(agent) else { return };
         let text = field.input.read(cx).value().trim_end().to_owned();
         if text.is_empty() { return; }

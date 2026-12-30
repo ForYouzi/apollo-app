@@ -71,6 +71,8 @@ fn peek_field(look: &mut Look) {
         look.edit(|this, _, _| this.core_generation += 1);
         look.wait();
     };
+    // As core lists it: the process in front, which the message is for.
+    look.edit(|this, _, _| this.live.get_mut("t5").unwrap()["foreground"]["pid"] = json!(5));
     look.keys("enter");
     status(look, "blocked");
     look.take("new-peek-asks");
