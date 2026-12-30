@@ -8,7 +8,7 @@ on:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
 permissions: { contents: read }
 concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: false }
-env: { RUST_TOOLCHAIN: 1.95.0, ZIG_VERSION: 0.16.0 }
+env: { RUST_TOOLCHAIN: 1.101.0, ZIG_VERSION: 0.16.0 }
 jobs:
   validate:
     runs-on: ubuntu-latest

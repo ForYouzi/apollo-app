@@ -6,7 +6,7 @@ case "$1" in
     echo '{"was":"apollo-core 0.1.1","now":"apollo-core 0.1.2","updated":true}' ;;
   connect)
     read -r hello
-    echo '{"jsonrpc":"2.0","id":0,"result":{"generation":1,"version":"9.9.9","methods":["terminal.run"]}}'
+    echo '{"jsonrpc":"2.0","id":0,"result":{"generation":2,"version":"9.9.9","methods":["terminal.run"]}}'
     exec cat >/dev/null ;;
   *) echo 'apollo-core 0.1.1' ;;
 esac

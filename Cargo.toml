@@ -20,7 +20,7 @@ ghostty-sys = { path = "crates/ghostty-sys" }
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["render-to-image"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 apollo-shell = { path = "crates/apollo-shell" }
-apollo-layout = { git = "https://github.com/ForYouzi/apollo-core", rev = "6d32389f303e90b7008140e98dab7d1346a1b57c" }
+apollo-layout = { git = "https://github.com/ForYouzi/apollo-core", rev = "75b1318b8a585cf442a32f3db98f478f2f9b48ec" }
 gpui-base = { path = "vendor/gpui-kit/crates/base" }
 anyhow = "1"
 async-channel = "2"

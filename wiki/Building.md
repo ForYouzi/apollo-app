@@ -2,7 +2,7 @@
 
 For bugs, mod API requests and code contributions, see [Contributing](https://github.com/ForYouzi/apollo-app/blob/main/CONTRIBUTING.md).
 
-Clone the repo with its submodules. Use Rust 1.95.0 and Zig 0.16.0, the versions used in [CI](https://github.com/ForYouzi/apollo-app/blob/main/.github/workflows/ci.yml).
+Clone the repo with its submodules. Use Rust 1.101.0 and Zig 0.16.0, the versions used in [CI](https://github.com/ForYouzi/apollo-app/blob/main/.github/workflows/ci.yml).
 Linux needs the development packages listed in that workflow.
 
 ```sh
