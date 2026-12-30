@@ -1,5 +1,5 @@
 // Opens a file in an editor that is installed, at a line. No drawing here.
-import { exec, run } from "apollo";
+import { exec, run, spaces } from "apollo";
 
 // `at(file, line)`: how to ask for a line. `term`: it runs in a terminal. `app`: its name in macOS'
 // Applications folders, with the program inside it.
@@ -53,7 +53,14 @@ const answer = async (command, args, options) => { const r = await exec(command,
 // Opens `path` of the repository at `root`. Gives an error text, or null.
 export async function openIn(editor, { root, path, line = 1, on, space }) {
   const file = `${root}/${path}`;
-  if (editor.term) { run("tab.new", { ...space && { space }, name: path.split("/").pop(), folder: root, argv: [editor.path, ...editor.at(file, line)] }); return null; }
+  if (editor.term) {
+    // A tab runs on its space's machine: the page's own or the shown space if that is the files', else the first one there.
+    const name = path.split("/").pop(), tab = { folder: root, argv: [editor.path, ...editor.at(file, line)] };
+    const there = spaces().filter((s) => (s.machine ?? null) === (on ?? null)), to = there.find((s) => space ? s.id === space : s.active) ?? there[0];
+    if (to) run("tab.new", { ...tab, name, space: to.id });
+    else run("space.new", { ...tab, tab: name, machine: on ?? "" });
+    return null;
+  }
   return /\.(cmd|bat)$/i.test(editor.path) ? answer("cmd", ["/c", editor.path, ...editor.at(file, line)], { cwd: root, on }) : answer(editor.path, editor.at(file, line), { cwd: root, on });
 }
 
