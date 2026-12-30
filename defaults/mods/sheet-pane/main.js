@@ -80,7 +80,8 @@ export default class Pane extends View {
       .when(!background, el => el.bg(t.background))
       .text_size("normal")
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
-      .on_click(() => run("pane.focus", { pane }))
+      // With the agent that is shown: the first click of a double-click keeps a child of its agent there.
+      .on_click(() => run("pane.focus", { pane, ...(p.agent_terminal && { terminal: p.agent_terminal }) }))
       .on_mouse_down("left", e => { if (e.click_count === 2) p.agent_terminal ? run("agent.rename", { terminal: p.agent_terminal }) : run("pane.rename", { pane }); })
       .when(Boolean(machine), el => el.child(h_flex().id(`ph-machine-${pane}`).flex_none().max_w(180).min_w(0).gap(6).items_center()
         .text_color(away ? t.blocked : t.muted).tooltip(away ? `${machineLabel(machine)} is away` : `Runs on ${machineLabel(machine)}`)

@@ -84,7 +84,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end its terminals.
+Close a tab and end its terminals. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
@@ -124,7 +124,7 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 
 ## `pane.close`
 
-Close a pane and end its terminal.
+Close a pane and end its terminal. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
@@ -261,7 +261,7 @@ Name a pane (default: the focused one; asks the person when no name; an empty na
 
 ## `pane.focus`
 
-Focus a pane (or the pane showing a terminal).
+Focus a pane (or the pane showing a terminal). With both, a sub-agent that is shown in the pane for now stays there.
 
 | Argument | Required |
 |---|---|

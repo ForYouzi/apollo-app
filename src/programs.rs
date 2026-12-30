@@ -266,9 +266,24 @@ pub fn agent_kind(app: Option<&str>, argv: &[String]) -> Option<String> {
     TABLE.with(|t| agent_kind_in(&t.borrow(), app, argv))
 }
 
+/// Interpreters and wrappers that are no agent either. Not in `interpreters` of `programs.json`:
+/// that decides how a row looks, too.
+const RUNNERS: &[&str] = &[
+    "ash", "mksh", "rbash", "busybox", "nodejs", "tsx", "ts-node", "npm", "pythonw", "pypy", "ipython", "py", "pipx", "poetry", "perl", "raku", "php",
+    "lua", "luajit", "tclsh", "wish", "expect", "awk", "gawk", "osascript", "julia", "R", "Rscript", "java", "dotnet", "escript", "elixir", "groovy", "scala", "runghc",
+    "nohup", "doas", "setsid", "stdbuf", "caffeinate", "xargs",
+];
+
+/// Whether a program only runs others or scripts, in any version of it (`python3.12`, `zsh-5.9`).
+fn only_runs(t: &Table, name: &str) -> bool {
+    let digit = |c: char| c.is_ascii_digit();
+    let plain = name.strip_suffix('t').filter(|n| n.ends_with(digit)).unwrap_or(name).trim_end_matches(|c| digit(c) || c == '.').trim_end_matches('-');
+    t.shells.iter().chain(&t.interpreters).map(String::as_str).chain(RUNNERS.iter().copied()).any(|l| l.eq_ignore_ascii_case(name) || l.eq_ignore_ascii_case(plain))
+}
+
 fn agent_kind_in(t: &Table, app: Option<&str>, argv: &[String]) -> Option<String> {
     let known = |entry: Option<(&str, &Entry)>| entry.map(|(key, _)| key.to_owned()).filter(|key| !matches!(key.as_str(), "agent" | "program" | "shell"));
-    let agent = |name: &&str| !name.is_empty() && !t.shells.iter().chain(&t.interpreters).any(|l| l.eq_ignore_ascii_case(name));
+    let agent = |name: &&str| !name.is_empty() && !only_runs(t, name);
     if let Some(app) = app.filter(agent) { return Some(known(find(t, app)).unwrap_or_else(|| app.to_owned())); }
     let name = argv.first().map(|a| base(a)).filter(agent)?;
     Some(known(find_program(t, name)).unwrap_or_else(|| name.to_owned()))
@@ -673,5 +688,11 @@ mod tests {
         for unclear in [&["zsh"][..], &["-bash"], &["node", "nova.js"], &["python3"], &[]] {
             assert_eq!(kind(None, unclear), None, "{unclear:?}");
         }
+        // Whatever runs scripts, in any version: two scripts are not one agent.
+        for unclear in ["perl", "perl5.34", "/usr/bin/python3.12", "python3.13t", "Python3.exe", "node18", "zsh-5.9", "ruby3.3", "lua5.4", "php8.4", "tsx", "ts-node", "java", "osascript", "nohup"] {
+            assert_eq!((kind(None, &[unclear, "watch.x"]), kind(Some(base(unclear)), &[])), (None, None), "{unclear}");
+        }
+        // A number in an agent's own name is part of it.
+        assert_eq!(kind(None, &["nova2"]).as_deref(), Some("nova2"));
     }
 }
