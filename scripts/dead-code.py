@@ -19,7 +19,10 @@ command = sys.argv[1:] or sys.exit(__doc__)
 
 
 def output(*args):
-    return subprocess.run(args, cwd=root, stdout=subprocess.PIPE, check=True).stdout.decode("utf-8")
+    done = subprocess.run(args, cwd=root, stdout=subprocess.PIPE)
+    if done.returncode:
+        sys.exit(f"dead-code: {args[0]} failed")
+    return done.stdout.decode("utf-8")
 
 
 host = re.search(r"^host: (\S+)", output("rustc", "-vV"), re.M)[1]
