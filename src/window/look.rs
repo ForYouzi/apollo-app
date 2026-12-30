@@ -51,7 +51,7 @@ const AGE: u64 = 7 * 12 * 3_600_000;
 fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
     let hello = json!({
         "version": "9.9.9", "generation": 1, "core": { "id": "here", "name": "here" },
-        "features": ["size_control", "automatic_input"], "methods": crate::apc::USES,
+        "methods": crate::apc::USES,
     });
     let mut channel = 0;
     crate::apc::stand_in(hello, move |method, params, stream| {

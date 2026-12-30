@@ -508,7 +508,7 @@ impl TerminalView {
                 vt: Vt::new(size_hint.0.max(2), size_hint.1.max(1)),
                 before: None,
                 fitted: (size_hint.0.max(2), size_hint.1.max(1)),
-                size_control: core.supports_size_control(),
+                size_control: true,
                 leads: None,
                 core: core.clone(),
                 channel: None,
@@ -586,7 +586,7 @@ impl TerminalView {
         let fit_ready = {
             let mut g = self.grid.borrow_mut();
             g.leads = None;
-            g.size_control = core.supports_size_control();
+            g.size_control = true;
             let (cols, rows) = g.fitted;
             // The core repaints the whole screen (and history) on attach.
             let cell = device_cell(g.cell, g.scale);

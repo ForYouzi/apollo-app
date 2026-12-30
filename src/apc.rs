@@ -881,39 +881,17 @@ impl Core {
         Ok((channel, rx, result))
     }
 
-    pub fn supports_size_control(&self) -> bool {
-        self.hello["features"].as_array().is_some_and(|features| features.iter().any(|f| f == "size_control"))
-    }
-
     /// `snapshots`: painted with the whole terminal where its core has the app's Ghostty. `input_id`:
     /// the view's own, by which core counts what it types.
     pub fn attach(&self, terminal: &str, cols: u16, rows: u16, display: Value, resumed: bool, snapshots: bool, input_id: &str) -> Result<Attached> {
-        let size_control = self.supports_size_control();
-        let mut params = json!({"terminal": terminal, "cols": cols, "rows": rows, "history": 2000, "display": display, "input_id": input_id});
+        let mut params = json!({"terminal": terminal, "cols": cols, "rows": rows, "history": 2000, "display": display, "input_id": input_id, "size_control": true, "resumed": resumed});
         if snapshots {
             // The terminal's own core compares: another machine can have another one than this.
             params["paint"] = "snapshot".into();
             params["codec"] = crate::vt::snapshot_codec().into();
         }
-        if size_control {
-            params["size_control"] = true.into();
-            params["resumed"] = resumed.into();
-        }
-        let channel_of = |result: &Value| {
-            result["channel"].as_u64().map(|ch| ch as u32).ok_or_else(|| anyhow!("attach returned no channel"))
-        };
-        let mut result = self.call("terminal.attach", params.clone())?;
-        let mut channel = channel_of(&result)?;
-        if size_control && resumed && result["size_control"] != true {
-            // The fallback paint may use another viewer's grid. Claim before
-            // replay and keep a viewer attached while making the switch.
-            params["resumed"] = false.into();
-            params["size_control"] = false.into();
-            let active = self.call("terminal.attach", params.clone());
-            self.detach(channel);
-            result = active?;
-            channel = channel_of(&result)?;
-        }
+        let result = self.call("terminal.attach", params)?;
+        let channel = result["channel"].as_u64().ok_or_else(|| anyhow!("attach returned no channel"))? as u32;
         let (tx, rx) = async_channel::unbounded();
         let mut r = self.routes.lock().unwrap();
         let mut closed = r.closed;
@@ -924,11 +902,11 @@ impl Core {
         if !closed {
             r.streams.insert(channel, tx);
         }
-        if !closed && self.hello["features"].as_array().is_some_and(|features| features.iter().any(|f| f == "automatic_input")) && result["automatic_input"] == true {
+        if !closed && result["automatic_input"] == true {
             r.automatic_input.insert(channel);
         }
         let unclaimed = Unclaimed(Some((self.routes.clone(), self.writer.clone(), channel)));
-        Ok(Attached { unclaimed, channel, received: result["input_received"].as_u64(), stream: rx, terminal: result["terminal"].clone(), size_control: params["size_control"] == true && result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
+        Ok(Attached { unclaimed, channel, received: result["input_received"].as_u64(), stream: rx, terminal: result["terminal"].clone(), size_control: result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
     }
 
     pub fn input(&self, channel: u32, bytes: &[u8]) {
@@ -1501,46 +1479,6 @@ mod tests {
             if claimed { attached.unclaimed.claim(); } else { drop(attached); }
             assert_eq!(closed(&peer.join().unwrap()), if claimed { vec![] } else { vec![3] });
         }
-    }
-
-    #[test]
-    fn an_older_relay_path_gets_an_active_attach_before_its_paint_is_drawn() {
-        let (writer, frames) = mpsc::channel();
-        let (_lost_tx, lost) = async_channel::bounded(1);
-        let child = std::process::Command::new(std::env::current_exe().unwrap()).arg("--help").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        let routes = Arc::new(Mutex::new(Routes::default()));
-        let core = Core {
-            hello: json!({"features": ["size_control"]}), writer, routes: routes.clone(),
-            next_id: AtomicU64::new(1), child: Mutex::new(child), lost,
-        };
-        let peer = std::thread::spawn(move || {
-            let request = || {
-                let frame = frames.recv_timeout(Duration::from_secs(1)).unwrap();
-                serde_json::from_slice::<Value>(&frame[HEADER..]).unwrap()
-            };
-            let first = request();
-            assert_eq!(first["params"]["resumed"], true);
-            assert_eq!(first["params"]["size_control"], true);
-            let reply = |request: Value, channel, paint: &[u8]| {
-                let mut routes = routes.lock().unwrap();
-                routes.early.insert(channel, vec![Stream::Data(paint.to_vec())]);
-                routes.replies.remove(&request["id"].as_u64().unwrap()).unwrap()
-                    .send(Ok(json!({"channel": channel, "size_control": false}))).unwrap();
-            };
-            reply(first, 7, b"wrong grid");
-            let second = request();
-            assert_eq!(second["params"]["resumed"], false);
-            assert_eq!(second["params"]["size_control"], false);
-            assert_eq!(second["params"]["cols"], 120);
-            assert_eq!(second["params"]["rows"], 40);
-            reply(second, 8, b"fitted grid");
-            assert_eq!(frames.recv_timeout(Duration::from_secs(1)).unwrap(), encode(7, CLOSE, &[]));
-        });
-        let attached = core.attach("older/t1", 120, 40, json!({}), true, true, "view").unwrap();
-        assert!(!attached.size_control);
-        assert_eq!(attached.channel, 8);
-        assert!(matches!(attached.stream.try_recv(), Ok(Stream::Data(bytes)) if bytes == b"fitted grid"));
-        peer.join().unwrap();
     }
 
     #[test]

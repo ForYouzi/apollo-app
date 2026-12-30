@@ -26,6 +26,7 @@ const VERBS: &[(&str, Next, &str)] = &[
     ("check", Next::Folder, "load a mod once and report what's wrong"),
     ("check-settings", Next::Nothing, "say what is wrong in the settings files"),
     ("report", Next::Nothing, "versions, system and counts for a report about a bug"),
+    ("mod", Next::Nothing, "mods from GitHub: install, update, remove, list"),
     ("import", Next::Folder, "bring settings, keys, layouts, themes and mods from another home"),
     ("completion", Next::Shell, "a script that completes these in a shell"),
     ("--skill", Next::Nothing, "Agent Skill: driving the window"),
@@ -253,7 +254,8 @@ mod tests {
 
     #[test]
     fn the_words_are_those_of_the_help() {
-        let of_help: Vec<&str> = crate::HELP.lines().filter_map(|l| l.strip_prefix("  apollo-app ")?.split_whitespace().next()).filter(|w| *w != "open").collect();
+        let mut of_help: Vec<&str> = crate::HELP.lines().filter_map(|l| l.strip_prefix("  apollo-app ")?.split_whitespace().next()).filter(|w| *w != "open").collect();
+        of_help.dedup();
         let ours: Vec<&str> = VERBS.iter().map(|v| v.0).filter(|w| *w != "--help").collect();
         assert_eq!(ours, of_help);
     }

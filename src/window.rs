@@ -10121,7 +10121,7 @@ export default class extends View {
                 _ => json!({}),
             }))
         });
-        std::sync::Arc::get_mut(&mut core).unwrap().hello = json!({"features":["size_control"]});
+        std::sync::Arc::get_mut(&mut core).unwrap().hello = json!({});
         view.update_in(cx, |this, window, cx| {
             this.core = core;
             this.documents.entry(String::new()).or_default().available = true;

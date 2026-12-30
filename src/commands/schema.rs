@@ -24,13 +24,14 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         ("pane.resize", "share") => json!({ "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }),
         ("shell.run", "width" | "height") => json!({ "type": "number", "exclusiveMinimum": 0 }),
         (_, "argv") => json!({ "type": "array", "items": { "type": "string" } }),
-        (_, "focus" | "confirmed" | "pinned") => json!({ "type": "boolean" }),
+        ("worktree.remove", "force") => json!({ "anyOf": [yes(), { "type": "object", "description": "What may be lost, as `loses` of an earlier answer says it." }] }),
+        (_, "focus" | "confirmed" | "pinned" | "check") => json!({ "type": "boolean" }),
         (_, "index") => json!({ "type": "integer", "minimum": 1 }),
         (_, "lines") => json!({ "type": "integer" }),
         (_, "px" | "weight" | "pages") => json!({ "type": "number" }),
         (_, "props") => json!({ "description": "Any JSON: the mod says what it takes." }),
         (_, "layout") => json!({ "type": "object", "description": "A layout tree, as in layouts/<name>.json." }),
-        (_, "name" | "folder" | "tab" | "task" | "machine" | "id" | "space" | "pane" | "terminal" | "target" | "kind" | "mod" | "as" | "line"
+        (_, "name" | "folder" | "tab" | "task" | "machine" | "id" | "space" | "pane" | "terminal" | "target" | "kind" | "mod" | "as" | "line" | "branch" | "from" | "path"
             | "stack" | "child" | "section" | "keys" | "color") => json!({ "type": "string" }),
         _ => return None,
     })
@@ -90,6 +91,13 @@ fn answer(command: &str) -> Value {
             ("left~", text()), ("right~", text()), ("up~", text()), ("down~", text()),
         ]),
         "pane.resize" => json!({ "anyOf": [done(), object(&[("share~", number())])] }),
+        "worktree.list" => object(&[
+            ("repo~", text()), ("main?", text()), ("folder", text()), ("linked?", yes()), ("home", text()), ("directory~", text()), ("directory_error?", text()),
+            ("worktrees", list(object(&[("path", text()), ("branch~", text()), ("space~", text())]))),
+        ]),
+        "worktree.new" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch", text()), ("space?", text()), ("tab?", text()), ("terminal?", text())])] }),
+        "worktree.open" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch~", text()), ("space", text()), ("tab?", text()), ("terminal?", text())])] }),
+        "worktree.remove" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch~", text()), ("loses", json!({ "type": "object" }))])] }),
         "agent.interrupt" => core("terminal.interrupt"),
         "machine.remove" => core("machine.rm"),
         c if c.starts_with("machine.") => core(c),
