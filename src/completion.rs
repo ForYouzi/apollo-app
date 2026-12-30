@@ -31,15 +31,14 @@ const VERBS: &[(&str, Next, &str)] = &[
     ("--help", Next::Nothing, "how to use it"),
 ];
 
-const USAGE: &str = "\
-usage: apollo-app completion zsh|bash|fish|powershell
+const USAGE: &str = r#"usage: apollo-app completion zsh|bash|fish|powershell
 
 It prints a script. Load it when the shell starts:
   zsh         source <(apollo-app completion zsh)         in ~/.zshrc, after compinit
   bash        eval "$(apollo-app completion bash)"         in ~/.bashrc
   fish        apollo-app completion fish | source         in ~/.config/fish/config.fish
   powershell  apollo-app completion powershell | Out-String | Invoke-Expression      in $PROFILE
-";
+"#;
 
 pub fn run(args: &[String]) -> i32 {
     match args {
