@@ -64,8 +64,8 @@ Agents that other agents started are in it too; one without a pane opens over th
 
 `agent.rename --terminal t7 --name "Fix login"` names an agent; an empty name takes it away.
 apollo-core keeps it for that kind of agent, so it is there after a restart and in every window.
-`ls` prints it as `agent_name` for each terminal, `null` without one, and `status` for the agent that is
-shown. In `ls`, `started` has the terminals an agent started that have no pane. Its address and its `apc run --name` stay as they are.
+`ls` and `status` (in `terminals`) print it as `agent_name` for each terminal, `null` without one; `status` also has the
+one of the agent that is shown. In `ls`, `started` has the terminals an agent started that have no pane. Its address and its `apc run --name` stay as they are.
 
 For a remote space:
 

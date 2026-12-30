@@ -490,7 +490,8 @@ pub fn follow_notification_clicks(cx: &mut App) {
 
 enum LaunchTarget {
     Space { name: String, tab_name: String },
-    Tab { name: String },
+    /// `automatic`: the app gives it its name, after what is started.
+    Tab { name: String, automatic: bool },
     Split { target: String, axis: Axis },
 }
 
@@ -3214,6 +3215,7 @@ impl AppWindow {
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
         self.pending_launches.insert(launch.pane.clone());
+        let (pane_name, space_name) = self.launch_names(&launch);
         let job = cx.background_executor().spawn(async move {
             let on = launch.machine.as_deref();
             let argv = launch.argv.as_deref().unwrap_or_default();
@@ -3222,6 +3224,8 @@ impl AppWindow {
                 "apollo.tab": crate::mirror::local(&launch.tab, on),
                 "apollo.seen": "0",
                 "apollo.launch": launch.pane,
+                "apollo.pane-name": pane_name,
+                "apollo.space-name": space_name,
             });
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
                 let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
@@ -3298,11 +3302,11 @@ impl AppWindow {
                 }
                 json!({ "space": space, "tab": tab, "terminal": address })
             }
-            LaunchTarget::Tab { name } => {
+            LaunchTarget::Tab { name, automatic } => {
                 if !self.model.space(&space).is_some_and(|s| s.machine == machine) {
                     return Err("the target space changed during launch".into());
                 }
-                self.add_new_tab(&space, Tab::new(&tab, &name, &pane, address), focus);
+                self.add_new_tab(&space, Tab { automatic, ..Tab::new(&tab, &name, &pane, address) }, focus);
                 json!({ "space": space, "tab": tab, "terminal": address })
             }
             LaunchTarget::Split { target, axis } => {
@@ -3395,7 +3399,7 @@ impl AppWindow {
         let (ctx, pane) = (self.model.fresh_id_on("tb", on.as_deref()), self.model.fresh_id_on("p", on.as_deref()));
         let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
         Ok(TerminalLaunch {
-            target: LaunchTarget::Tab { name: name.trim().to_owned() },
+            target: LaunchTarget::Tab { name: name.trim().to_owned(), automatic: false },
             argv: Self::agent_argv(argv, task, on.as_deref()),
             machine: on, space, tab: ctx, pane, focus, cwd: folder, follow, size,
         })
@@ -3635,7 +3639,7 @@ impl AppWindow {
                     if let Some(target) = destination {
                         self.model.split(&target, axis, &pane, &address);
                     } else {
-                        self.model.add_tab(&space, Tab::new(&tab, &name, &pane, &address));
+                        self.model.add_tab(&space, Tab { automatic: true, ..Tab::new(&tab, &name, &pane, &address) });
                     }
                 }
                 if let Some(pane) = self.model.pane_of(&address) { self.model.focus_pane(&pane); }
@@ -3791,6 +3795,11 @@ impl AppWindow {
         if let Err(error) = crate::commands::validate_args(command, &args) {
             return json!({ "error": error });
         }
+        // What is in front is a terminal's view over the tab: that closes, and nothing ends.
+        if closes_shown(name, &args) && self.shown_overlays().any(|o| o.id == PEEK) {
+            self.close_overlay(PEEK, window, cx);
+            return json!({ "ok": true });
+        }
         // pane.go from a mod block starts at the block, not at the terminal block focused before it.
         if terminal_block(self.shown_chrome(), self.focused_pane.as_deref()).is_some()
             && needs_model_pane(name, &args)
@@ -3823,9 +3832,17 @@ impl AppWindow {
                 return json!({ "ok": true });
             }
             // At once: the command itself may fail, and what is shown must stay what is there.
-            if goes_to_pane(name, &args) && self.uncover_tab() {
-                self.sync(window, cx);
+            if goes_to_pane(name, &args) {
+                // Also from under a terminal's view over the tab, which would go on taking the keys.
+                // To an agent, `switch_to_agent` does that.
+                if !name.starts_with("agent.") { self.close_overlay(PEEK, window, cx); }
+                if self.uncover_tab() { self.sync(window, cx); }
             }
+        }
+        // The view of a child in its starter's pane closes first, too. A script that names the pane means the pane.
+        let named = Self::arg(&args, "pane").filter(|_| person && name == "pane.close");
+        if (named.is_some() || closes_shown(name, &args)) && self.close_shown_view(named, window, cx) {
+            return json!({ "ok": true });
         }
         if name == "space.new" {
             let machine = new_space_machine(&args, person, &self.model);
@@ -3903,10 +3920,12 @@ impl AppWindow {
                     "right" => self.prepare_split(None, Axis::Row, argv, folder, window)?,
                     "down" => self.prepare_split(None, Axis::Column, argv, folder, window)?,
                     _ => {
-                        let title = Self::arg(args, "name")
-                            .or_else(|| argv.as_ref()?.first().map(|p| p.rsplit('/').next().unwrap_or(p)))
+                        let given = Self::arg(args, "name");
+                        let title = given.or_else(|| argv.as_ref()?.first().map(|p| p.rsplit('/').next().unwrap_or(p)))
                             .unwrap_or("shell").to_owned();
-                        self.prepare_tab(None, &title, folder, argv, None, true, window)?
+                        let mut launch = self.prepare_tab(None, &title, folder, argv, None, true, window)?;
+                        if let LaunchTarget::Tab { automatic, .. } = &mut launch.target { *automatic = given.is_none(); }
+                        launch
                     }
                 }
             }
@@ -4038,6 +4057,7 @@ impl AppWindow {
                 let Some(name) = Self::arg(a, "name") else { return self.fail("tab.rename needs name (empty: its number)") };
                 let Some(c) = self.model.tab_mut(&id) else { return self.fail(format!("no tab {id:?}")) };
                 c.name = name.trim().to_owned();
+                c.automatic = false;
             }
             "tab.move" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab") };
@@ -4137,7 +4157,8 @@ impl AppWindow {
                 self.model.focus_pane(&p);
                 self.focused_pane = None;
                 self.agent = self.model.address_of(&p);
-                self.swapped.remove(&p);
+                // With the terminal it shows for now, as its header asks: that one stays.
+                if self.swapped.get(&p).map(String::as_str) != Self::arg(a, "terminal") { self.swapped.remove(&p); }
             }
             "pane.go" => {
                 let dir = Self::arg(a, "direction").unwrap_or_default();
@@ -5115,6 +5136,7 @@ impl AppWindow {
                 "layout": self.layout_name,
                 "agent": self.shown_agent(),
                 "agent_name": self.shown_agent().and_then(|a| self.agent_name(&a).map(str::to_owned)),
+                "terminals": self.names_json(),
                 "floats": self.float_status(),
                 "overlays": self.shown_overlays().map(|o| match &o.layout {
                     Some(_) => Some("layout".to_owned()),
@@ -6077,6 +6099,7 @@ impl AppWindow {
                 let id = id.clone();
                 div().absolute().inset_0().id(SharedString::from(format!("backdrop-{id}")))
                     .when(project_modal || o.kind == OverlayKind::Dialog, |d| d.occlude())
+                    .when(id == PEEK, |d| d.capture_any_mouse_down(|_, _, cx| apollo_shell::watch_press(cx)))
                     .when(!o.modal || o.kind == OverlayKind::Popup, |d| {
                         if id == PEEK {
                             d.on_click(cx.listener(move |this, click: &ClickEvent, w, cx| this.leave_child(click.position(), w, cx)))
@@ -10442,6 +10465,12 @@ export default class extends View {
             (ended.clone(), None),
             (unreported, Some("Fix Login")),
             (claude("t1", json!({"apollo.name":"Fix Login"})), None),
+            // Another program can write the label too: only what could be typed is a name.
+            (claude("t1", named("Fix\nLogin", "claude")), None),
+            (claude("t1", named("Fix \u{1b}[31mLogin", "claude")), None),
+            (claude("t1", named(&"é".repeat(513), "claude")), None),
+            (claude("t1", named("  ", "claude")), None),
+            (claude("t1", named(" Fix Login ", "claude")), Some("Fix Login")),
         ] {
             list(cx, json!([record, shell]));
             assert_eq!(shown(cx).as_deref(), expected, "{record}");
@@ -10450,6 +10479,23 @@ export default class extends View {
         list(cx, json!([ended, shell]));
         assert_eq!(run(cx, json!({"terminal":"t1","name":" "})), json!({"ok":true}));
         assert_eq!(requests.try_iter().collect::<Vec<_>>(), [json!({"terminal":"t1","labels":named("", "")})]);
+        // A field opened for one agent never takes the name of the next, whether that still runs or not.
+        let mut taken = claude("t1", named("Port", "codex"));
+        taken["status"]["app"] = "codex".into();
+        let mut left = taken.clone();
+        (left["status"], left["foreground"]["argv"]) = (Value::Null, json!(["zsh"]));
+        for record in [taken, left] {
+            list(cx, json!([record, shell]));
+            refused(run(cx, json!({"terminal":"t1","kind":"claude","name":""})), "another agent");
+            assert_eq!(requests.try_iter().count(), 0);
+            for args in [json!({"terminal":"t1","name":""}), json!({"terminal":"t1","kind":"codex","name":""})] {
+                assert_eq!(run(cx, args), json!({"ok":true}));
+                assert_eq!(requests.try_iter().count(), 1);
+            }
+        }
+        list(cx, json!([ended, shell]));
+        assert_eq!(run(cx, json!({"terminal":"t1","kind":"claude","name":""})), json!({"ok":true}), "its own, also when it has ended");
+        requests.try_iter().count();
 
         // A tab without a name follows its focused pane, and no other split.
         list(cx, json!([claude("t1", named("Fix Login", "claude")), claude("t2", json!({})), claude("t3", named("Helper", "claude"))]));
@@ -10464,10 +10510,13 @@ export default class extends View {
             assert_eq!((tab(this).as_deref(), this.agent_in("p2").as_deref()), (Some("Helper"), Some("t3")));
             this.swapped.clear();
             this.model.focus_pane("p");
-            for (name, expected) in [("Release", None), ("Claude Code", Some("Fix Login"))] {
-                this.model.tab_mut("t").unwrap().name = name.into();
-                assert_eq!(tab(this).as_deref(), expected, "{name}");
+            // A person's name for the tab stays, also one that is the program's. The one the app gave it doesn't.
+            for name in ["Release", "Claude Code"] {
+                this.run_as("tab.rename", json!({"id":"t","name":name}), true, window, cx);
+                assert_eq!(tab(this), None, "{name}");
             }
+            this.model.tab_mut("t").unwrap().automatic = true;
+            assert_eq!(tab(this).as_deref(), Some("Fix Login"));
             // What mods get: the names people gave, and the one every pane has.
             this.run_as("pane.rename", json!({"pane":"p2","name":"server"}), false, window, cx);
             let names = crate::mods::published("panes").as_array().unwrap().iter().map(|p| json!([p["agent_name"], p["name"], p["default_name"], p["agent_terminal"]])).collect::<Vec<_>>();
@@ -10476,6 +10525,9 @@ export default class extends View {
             assert_eq!(crate::mods::published("agents")[0]["agent_name"], "Fix Login");
             let terminals = &this.world()["spaces"][0]["tabs"][0]["terminals"];
             assert_eq!((&terminals[0]["agent_name"], terminals[1].get("agent_name")), (&json!("Fix Login"), Some(&Value::Null)));
+            let status = this.control(json!({"status":true}), window, cx);
+            assert_eq!(status["terminals"], json!([{"terminal":"t1","agent_name":"Fix Login"},{"terminal":"t2","agent_name":null},{"terminal":"t3","agent_name":"Helper"}]));
+            assert_eq!((&status["agent"], &status["agent_name"]), (&json!("t1"), &json!("Fix Login")));
             // A notice calls it as its pane is called.
             for (terminal, title) in [("t1", "Fix Login needs you"), ("t2", "server needs you")] {
                 this.alert(terminal, crate::model::Alert::Blocked, false, window, cx);
@@ -10497,44 +10549,7 @@ export default class extends View {
         });
     }
 
-    #[test]
-    fn one_click_goes_from_a_childs_view_to_another_agent() {
-        in_own_process("click_through");
-    }
-
-    #[gpui::test]
-    fn click_through(cx: &mut gpui::TestAppContext) {
-        use serde_json::json;
-        if !running_alone("click_through") { return; }
-        let list = r#"import { View, div } from "gpui-kit"; import { run } from "apollo";
-            export default class extends View { render() { return div().id("card").size_full().on_click(() => run("agent.focus", { terminal: "t9" })); } }"#;
-        let (view, cx) = open_window(cx, "agents", list, json!({"id":"test","type":"row","children":[
-            {"id":"list","type":"block","size":{"px":60},"content":{"mod":"agents"}}, {"id":"main","type":"block","content":{"tab":"active"}},
-        ]}));
-        let terminal = |address: &str, parent: serde_json::Value| json!({"address":address,"parent":parent,"state":"live","title":address,"labels":{},"created_ms":1,
-            "status":{"state":"working","app":"claude-code"},"foreground":{"argv":["claude"]}});
-        view.update_in(cx, |this, window, cx| {
-            this.model.add_space("s", "local", "", crate::model::Tab::new("t", "", "p", "t1"));
-            this.model.add_tab_unselected("s", crate::model::Tab::new("u", "", "p9", "t9"));
-            this.documents.entry(String::new()).or_default().available = true;
-            this.terminals_listed(json!({"terminals":[terminal("t1", json!(null)), terminal("t3", json!("t1")), terminal("t9", json!(null))]}), window, cx);
-        });
-        let click = |cx: &mut gpui::VisualTestContext, x: f32| {
-            cx.simulate_click(point(px(x), px(300.)), Default::default());
-            cx.run_until_parked();
-            cx.executor().advance_clock(std::time::Duration::from_millis(60));
-            cx.run_until_parked();
-        };
-        let mut shown = |cx: &mut gpui::VisualTestContext, x: f32| {
-            view.update_in(cx, |this, window, cx| this.run("agent.focus", json!({"terminal":"t3"}), window, cx));
-            cx.run_until_parked();
-            click(cx, x);
-            view.update_in(cx, |this, _, _| (this.overlays.iter().any(|o| o.id == super::PEEK), this.model.active_tab().unwrap().id.clone()))
-        };
-        // Beside the view, over the tab: it closes, and nothing under it gets the click. On the list: on to that agent.
-        assert_eq!(shown(cx, 80.), (false, "t".into()));
-        assert_eq!(shown(cx, 30.), (false, "u".into()));
-    }
+    include!("window/agent_tests.rs");
 
     #[test]
     fn a_person_goes_through_every_agent_also_those_that_agents_started() {

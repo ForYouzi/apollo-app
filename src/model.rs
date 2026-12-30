@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, HashMap};
 pub struct Tab {
     pub id: String,
     pub name: String,
+    /// The app gave it its name, after what was started there: nobody named it.
+    pub automatic: bool,
     /// The arrangement: a row/column tree of terminal blocks. Its id is the tab's.
     pub root: Node,
     pub focused: Option<String>,
@@ -120,6 +122,7 @@ impl Tab {
         Tab {
             id: id.to_owned(),
             name: name.to_owned(),
+            automatic: false,
             focused: Some(pane.id.clone()),
             before: Vec::new(),
             root: Node::container(id, Axis::Row, vec![pane]),

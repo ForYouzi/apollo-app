@@ -850,7 +850,7 @@ The main ones:
   such tabs go last in their space, in the order made. `focus` is a boolean.
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?}` (a new
   terminal, or a mod pane), `pane.close {pane?}`,
-  `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
+  `pane.zoom {pane?}`, `pane.focus {pane | terminal}` (both: a sub-agent `terminal.show` put there stays), `pane.go {direction}`,
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name` and `agents()[i].pane_name`, kept with its tab, so every
   window shows it; its header, the tab bar and agents list show it in place of the title an
@@ -924,7 +924,7 @@ The main ones:
   apollo-core keeps the name exactly as typed (one line, at most 1024 bytes), so it is back after a
   restart and in every window. It belongs to that kind of agent: with none running in the terminal,
   or another kind, it isn't shown, and it is back when that kind runs there again. It answers once
-  core has saved it. With `kind`, it fails when another kind runs there now. Read it as `agent_name`
+  core has saved it. With `kind`, it fails when another kind runs there now, or the name left there is another kind's. Read it as `agent_name`
   on `agents()`, `panes()`, `terminals()` and a space's tabs. It never changes a pane's or tab's
   name, nor the address or `apc run --name` agents talk to it by.
   `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
@@ -944,7 +944,8 @@ The main ones:
   A core started inside tmux or screen has `TMUX`, `TMUX_PANE` or `STY`, and with those
   programs such as Claude Code hide their images. Terminals the app opens start without them.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`. They go to
-  sub-agents too: one without a pane opens over the tab.
+  sub-agents too: one without a pane opens over the tab. `pane.close` and `tab.close` without a target
+  close only that view, and so does the person going to a tab, a space or a pane; the sub-agent runs on.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
   (personal tree edits; on shipped layouts only click/look fields change),
@@ -1003,7 +1004,7 @@ From a shell:
 apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the login bug"
 apollo-app do pane.split:right
 apollo-app ls          # spaces, their tabs and terminals, with `agent_name` (sub-agents under their parent, in `started`)
-apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods
+apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods; `terminals`, each with `agent_name`
 apollo-app commands    # every command and its arguments
 ```
 
@@ -1272,6 +1273,7 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   are Apollo's; duplicate with `mod.clone` before editing.
 
 Go to (`picker`) finds tabs by space, tab, program, pane, terminal and sub-agent names or titles. Words can match in any order.
+Found by an agent the tab doesn't open on (another split, a sub-agent), it goes on to that one; a tab is listed again for each of them.
 
 ### Terminal link handlers
 

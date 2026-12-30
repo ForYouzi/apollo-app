@@ -28,7 +28,8 @@ fn kind(record: &Record) -> Option<String> {
 /// The name of the agent that runs in a terminal now, from a record as `terminals()` lists it.
 pub(super) fn of(record: &Record) -> Option<&str> {
     let label = |key| record.get("labels")?.get(key)?.as_str().filter(|v| !v.is_empty());
-    let name = label(NAME)?;
+    // Another program can write the label too: what nobody could type is no name.
+    let name = typed(label(NAME)?).ok().filter(|name| !name.is_empty())?;
     (label(KIND)? == kind(record)?).then_some(name)
 }
 
@@ -94,10 +95,7 @@ impl AppWindow {
     /// in another split doesn't lend its name to it.
     pub(super) fn tab_agent_name(&self, tab: &model::Tab) -> Option<&str> {
         let terminal = self.terminal_in(&tab.focused_pane()?)?;
-        // A tab made for an agent has its program's name, or the one it was started with.
-        let given = |name: &Value| name == tab.name.as_str();
-        let automatic = tab.name.is_empty() || given(&self.program(&terminal)["name"]) || self.live.get(&terminal).is_some_and(|r| given(&r["name"]));
-        self.agent_name(&terminal).filter(|_| automatic)
+        self.agent_name(&terminal).filter(|_| tab.name.is_empty() || tab.automatic)
     }
 
     /// Names an agent in apollo-core, and answers once it is saved there.
@@ -109,11 +107,17 @@ impl AppWindow {
             Ok(name) => name.to_owned(),
             Err(why) => return error(why),
         };
+        let kind = self.agent_kind(&terminal);
+        if let Some(asked) = Self::arg(args, "kind") {
+            if kind.as_ref().is_some_and(|kind| kind != asked) { return error("another agent runs there now"); }
+            // None runs: the name that is left can be of one that came after the one that was asked about.
+            let left = self.live[&terminal].pointer("/labels/apollo.name-kind").and_then(Value::as_str).filter(|kind| !kind.is_empty());
+            if name.is_empty() && kind.is_none() && left.is_some_and(|kind| kind != asked) { return error("the name there is another agent's now"); }
+        }
         // Taking a name away works at any time, also while it isn't shown.
         let kind = if name.is_empty() { String::new() } else {
             if let Err(why) = self.agent_runs(Some(&terminal)) { return error(&why); }
-            let Some(kind) = self.agent_kind(&terminal) else { return error(concat!(crate::brand::name!(), " can't tell which agent this is yet")) };
-            if Self::arg(args, "kind").is_some_and(|asked| asked != kind) { return error("another agent runs there now"); }
+            let Some(kind) = kind else { return error(concat!(crate::brand::name!(), " can't tell which agent this is yet")) };
             kind
         };
         // One at a time, or an earlier name could be the one that stays.
@@ -174,22 +178,52 @@ impl AppWindow {
         shown.filter(|a| self.model.pane_of(a).is_none() && self.model.status(a).is_some())
     }
 
-    /// A click beside the view of an agent without a pane closes it. On the list of agents that click
-    /// is for the agent under it, so one click goes on to that one.
+    /// Closes the view of another terminal in a pane or an agent block, and ends nothing: what is
+    /// there without it is back. False: there is none in this pane (default: the focused one).
+    pub(super) fn close_shown_view(&mut self, pane: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if pane.is_none() && self.shows_agent() && let Some(child) = self.shown_child() {
+            let starter = self.live.get(&child).and_then(|r| r["parent"].as_str());
+            self.agent = starter.filter(|a| self.model.status(a).is_some()).map(str::to_owned);
+        } else if !pane.map(str::to_owned).or_else(|| self.model.focused_pane()).is_some_and(|p| self.swapped.remove(&p).is_some()) {
+            return false;
+        }
+        self.focused_pane = None;
+        self.sync(window, cx);
+        true
+    }
+
+    /// What the pane and the space of a new terminal are called, for the first thing the core logs
+    /// about it. `write_where` goes on from there.
+    pub(super) fn launch_names(&self, launch: &TerminalLaunch) -> (String, String) {
+        let home = home();
+        let space = self.model.space(&launch.space);
+        let name = match &launch.target {
+            LaunchTarget::Space { name, .. } if name.is_empty() => model::folder_name(&launch.cwd, &home),
+            LaunchTarget::Space { name, .. } => name.clone(),
+            _ => space.map(|s| self.model.space_name(s, &home)).unwrap_or_default(),
+        };
+        let taken: HashSet<_> = space.iter().flat_map(|s| &s.tabs).flat_map(|t| t.root.panes()).filter_map(|p| p.number).collect();
+        let number = (1..).find(|n| !taken.contains(n)).unwrap_or_default();
+        (format!("{name} #{number}"), name)
+    }
+
+    /// Every terminal with the name of its agent, null without one, for `apollo-app status`.
+    pub(super) fn names_json(&self) -> Value {
+        let mut all: Vec<_> = self.live.keys().collect();
+        all.sort();
+        all.into_iter().map(|t| json!({ "terminal": t, "agent_name": self.agent_name(t) })).collect()
+    }
+
+    /// A click beside the view of an agent without a pane closes it. On the card of an agent one click
+    /// goes on to that one; nothing else gets it.
     pub(super) fn leave_child(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.close_overlay(PEEK, window, cx);
-        let lists = |n: &&Node| matches!(&n.kind, Kind::Block { content: Content::Mod { name, .. } } if name == "sheet-side" || name == "agents");
-        let hit = |n: &Node| self.bounds.borrow().get(&n.id).is_some_and(|b| b.contains(&at));
-        if !self.shown_chrome().walk().into_iter().filter(lists).any(hit) { return; }
-        // Once the window is drawn without the view. If it isn't yet, the click gets here again.
-        cx.spawn_in(window, async move |_, cx| {
-            cx.background_executor().timer(Duration::from_millis(50)).await;
-            let _ = cx.update(|window, cx| {
-                let (button, position) = (MouseButton::Left, at);
-                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button, position, click_count: 1, ..Default::default() }), cx);
-                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, click_count: 1, ..Default::default() }), cx);
-            });
-        }).detach();
+        // As the shipped lists name their cards. The one that was pressed: the list may have changed since.
+        let card = apollo_shell::under_press(at).iter().find_map(|id| {
+            let agent = id.strip_prefix("agent-").or_else(|| id.strip_prefix("ag-"))?;
+            self.live.get(agent).and(self.model.status(agent)).map(|_| agent.to_owned())
+        });
+        if let Some(agent) = card { self.run("agent.focus", json!({ "terminal": agent }), window, cx); }
     }
 
     /// Goes to an agent: to its pane, or over the tab when it has none.

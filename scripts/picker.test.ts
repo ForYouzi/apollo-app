@@ -338,3 +338,66 @@ test("visible matches beat earlier hidden matches within and across spaces", () 
   search(view, "falcon");
   expect(view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => r.ctx.id)).toEqual(["b", "c", "a"]);
 });
+
+test("picker reaches every agent, also those in another split, of one name, or named as the tab says", () => {
+  const view = picker(0);
+  const claude = { key: "claude", name: "Claude Code", agent: true }, codex = { key: "codex", name: "Codex", agent: true };
+  testSpaces = [{ id: "s", name: "Studio", status: "working", active: true, tabs: [{ id: "a", name: "Release", named: true, active: true }, { id: "b", name: "Docs", named: true }] }];
+  testPanes = [
+    { pane: "p1", terminal: "t1", tab: "a", title: "One", program: claude, focused: true },
+    { pane: "p2", terminal: "t2", tab: "a", title: "Two", program: codex, agent_name: "Fix login", default_name: "Studio #2", agent_terminal: "t2", focused: false },
+    { pane: "p3", terminal: "t3", tab: "a", title: "zsh", name: "server", agent_terminal: null, focused: false },
+    { pane: "p9", terminal: "t9", tab: "b", title: "Nine", program: claude, agent_name: "Writer", agent_terminal: "t9", focused: false },
+  ];
+  testAgents = [
+    { tab: "a", pane: "p1", address: "t1", program: claude }, { tab: "a", pane: "p2", address: "t2", agent_name: "Fix login", program: codex },
+    { tab: "", pane: "", address: "t4", agent_name: "Reviewer", program: claude }, { tab: "", pane: "", address: "t5", agent_name: "Reviewer", program: claude },
+    { tab: "", pane: "", address: "t6", agent_name: "Release", program: claude }, { tab: "", pane: "", address: "t7", program: claude },
+    { tab: "b", pane: "p9", address: "t9", agent_name: "Writer", program: claude },
+  ];
+  testTerms = [
+    { address: "t1", state: "live", program: claude }, { address: "t2", state: "live", agent_name: "Fix login", program: codex }, { address: "t3", state: "live" },
+    { address: "t4", state: "live", parent: "t1", agent_name: "Reviewer", title: "Checks the api", program: claude }, { address: "t5", state: "live", parent: "t1", agent_name: "Reviewer", title: "Checks the docs", program: claude },
+    { address: "t6", state: "live", parent: "t4", agent_name: "Release", program: claude }, { address: "t7", state: "live", parent: "t1", title: "t7", program: claude },
+    { address: "t9", state: "live", agent_name: "Writer", program: claude },
+  ];
+  const rows = (query: string) => {
+    search(view, query);
+    return view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => [r.ctx.id, r.hint, r.agent]);
+  };
+  const enter = (at: number) => {
+    commands.length = 0;
+    view.at = at;
+    view.input.handlers.submit({}, cx);
+    return commands.map(([name, args]: any) => [name, args.id ?? args.terminal]);
+  };
+  // A split that isn't focused: on to it. The one that is there anyway needs no more than its tab.
+  expect(rows("fix login")).toEqual([["a", "Fix login", "t2"]]);
+  expect(enter(0)).toEqual([["tab.select", "a"], ["agent.focus", "t2"]]);
+  expect(rows("writer")).toEqual([["b", "Writer", null]]);
+  expect(enter(0)).toEqual([["tab.select", "b"]]);
+  // Two of one name: their addresses tell them apart, as in the palette; what else they say, too.
+  expect(rows("reviewer")).toEqual([["a", "Reviewer (t4)", "t4"], ["a", "Reviewer (t5)", "t5"]]);
+  expect(enter(1)).toEqual([["tab.select", "a"], ["agent.focus", "t5"]]);
+  expect(rows("reviewer docs")).toEqual([["a", "Reviewer · Checks the docs", "t5"]]);
+  // Named as the row says already: the tab is first, and the agent is there, too.
+  expect(rows("release")).toEqual([["a", "", null], ["a", "Release", "t6"]]);
+  expect(enter(0)).toEqual([["tab.select", "a"]]);
+  rows("release");
+  expect(enter(1)).toEqual([["tab.select", "a"], ["agent.focus", "t6"]]);
+  // Each row is its own, and nobody's name still finds the tab only.
+  search(view, "reviewer");
+  const drawn = view.render();
+  expect([find(drawn, "pk-a").nodes[2].nodes, find(drawn, "pk-a-t5").nodes[2].nodes]).toEqual([["Reviewer (t4)"], ["Reviewer (t5)"]]);
+  expect(rows("server")).toEqual([["a", "server", null]]);
+  // One without a name goes by what its card says.
+  expect(rows("claude")).toEqual([["a", "", null], ["b", "", null], ["a", "Claude Code", "t7"]]);
+  // The row names its program, but the tab opens on another pane.
+  expect(rows("codex")).toEqual([["a", "", null], ["a", "Fix login", "t2"]]);
+  // By its space's name, the tabs only; by its number there, the agent.
+  expect(rows("studio")).toEqual([["a", "", null], ["b", "", null]]);
+  expect(rows("studio #2")).toEqual([["a", "Studio #2", "t2"]]);
+  // Nothing typed: as it was, a row for each tab.
+  search(view, "");
+  expect(view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => [r.ctx.id, r.hint, r.agent])).toEqual([["a", "", null], ["b", "", null]]);
+});
