@@ -23,7 +23,8 @@ apollo-app commands --schema
 ```
 
 - `--space` takes the id or the name of a space, and `--mine` is the space your own terminal is in. A helper without a pane is in the space of the agent that started it.
-- `--table` prints a line for each terminal, to read; without it `ls` prints JSON.
+- `--table` prints a line for each terminal, to read; without it `ls` prints JSON. An agent in the background has `-` for its space and its tab.
+- With `--space` or `--mine`, agents in the background are left out: they are in no space.
 - `--schema` prints JSON Schema: the type of every argument, and what each command, `ls` and `status` answer.
 
 ```sh

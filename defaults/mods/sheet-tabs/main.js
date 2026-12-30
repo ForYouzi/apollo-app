@@ -1,7 +1,7 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, layout, settings } from "apollo";
-import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, adoptOldFold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -262,7 +262,6 @@ export default class Tabs extends View {
     const selected = shown[active]?.id;
     const allPanes = panes();
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
-    adoptOldFold(sidebar);
     this.settleSidebar(sidebar?.size?.px, cx);
     this.syncSidebar(sidebar);
     // With the sidebar gone the sheet would touch the window's edge: give it the same margin as on the right.

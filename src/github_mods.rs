@@ -5,7 +5,7 @@
 //! After that `apollo-app check` loads it once, with nothing outside in reach (`mods::held`), and only
 //! then it goes to `mods/`. What a person changed there is never overwritten or removed.
 
-use crate::{logs::{one_line, why}, mods, persist};
+use crate::{logs::{one_line, why}, mods::{self, CONFIG, own_config}, persist};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -271,7 +271,7 @@ fn fetch(github: &str, source: &Source, git: &Git) -> Result<Fetched> {
         let Some(path) = path.strip_prefix(&root) else { continue };
         if path.split('/').any(|part| part.starts_with('.') && !matches!(part, "." | "..")) { hidden += 1; continue; }
         // Written next to each mod when it is loaded.
-        if matches!(path, "gpui-kit.d.ts" | "jsconfig.json") { continue; }
+        if matches!(path, "gpui-kit.d.ts" | CONFIG) { continue; }
         if let Some(wrong) = wrong_path(path) { bail!("refused: {} {wrong}", one_line(path)); }
         match mode {
             "120000" => bail!("refused: {path} is a link"),
@@ -429,6 +429,7 @@ impl Mods<'_> {
         let was = self.records()?.remove(name).with_context(|| format!("no mod {:?} from GitHub: apollo-app mod list. One that you wrote is yours: remove its folder", one_line(name)))?;
         let there = self.is_there(name);
         ensure!(!there || !self.is_edited(name, &was), "mods/{name} has changes of yours, so it stays. Remove the folder yourself if you don't need them");
+        ensure!(!own_config(&self.dir().join(name)), "mods/{name}/jsconfig.json is yours, so the mod stays. Remove the folder yourself if you don't need it");
         let mut shown = format!("{name}  from {}  at {}\n", was.source, short(&was.commit));
         let layouts: Vec<_> = std::fs::read_dir(self.home.join("layouts")).into_iter().flatten().flatten().map(|e| e.path())
             .filter(|path| path.extension().is_some_and(|e| e == "json") && mods::file_names(path, name))
@@ -466,7 +467,7 @@ impl Mods<'_> {
                 if moves {
                     std::fs::rename(&target, &old).with_context(|| format!("cannot move mods/{name}"))?;
                     // Looked at once more, where nobody finds it: what a person wrote goes back.
-                    if edited(&old, was) {
+                    if edited(&old, was) || stage.is_none() && own_config(&old) {
                         put_back(&old, &target, scratch)?;
                         bail!("mods/{name} has changes of yours, so it stays");
                     }
@@ -474,7 +475,10 @@ impl Mods<'_> {
             }
             None => ensure!(stage.is_none() || !self.is_there(name), "mods/{name} is there already"),
         }
+        let config = |dir: &Path| dir.join(CONFIG);
+        let keeps = stage.filter(|_| own_config(&old));
         let done = (|| -> Result<()> {
+            if let Some(stage) = keeps { std::fs::rename(config(&old), config(stage)).with_context(|| format!("cannot keep mods/{name}/{CONFIG}"))?; }
             if let Some(stage) = stage { std::fs::rename(stage, &target).with_context(|| format!("cannot write mods/{name}"))?; }
             match record { Some(record) => records.insert(name.to_owned(), record), None => records.remove(name) };
             persist::write_atomic(&self.home.join("github-mods.json"), serde_json::to_string_pretty(&records)? + "\n")?;
@@ -482,6 +486,10 @@ impl Mods<'_> {
         })();
         if done.is_err() && moves {
             if stage.is_some_and(|stage| !stage.exists()) { let _ = std::fs::rename(&target, scratch.0.join("new")); }
+            if let Some(stage) = keeps && std::fs::symlink_metadata(config(&old)).is_err() {
+                let new = if stage.exists() { stage.to_owned() } else { scratch.0.join("new") };
+                let _ = std::fs::rename(config(&new), config(&old));
+            }
             if was.is_some() { put_back(&old, &target, scratch)?; }
         }
         done
@@ -818,6 +826,54 @@ mod tests {
         assert!(world.install(&format!("ann/things/mods/clock@{first}"), &mut yes()).unwrap());
         world.update("clock", &mut yes()).unwrap();
         assert_eq!(world.read("mods/clock/main.js"), "one\ntwo\n");
+    }
+
+    /// The app writes a jsconfig.json next to a mod once. One of the person's own is theirs.
+    #[test]
+    fn a_persons_jsconfig_stays() {
+        let world = World::new("jsconfig");
+        world.commit("ann/clock", &[("main.js", Some("one"))]);
+        world.install("ann/clock", &mut yes()).unwrap();
+        let config = world.home().join("mods/clock/jsconfig.json");
+        std::fs::write(&config, "mine").unwrap();
+        let remove = || world.with(&|_| Ok(()), |mods| mods.remove("clock", &mut yes()));
+
+        world.commit("ann/clock", &[("main.js", Some("two"))]);
+        // Loading it for the check writes the app's own.
+        let checked = |dir: &Path| { std::fs::write(dir.join("jsconfig.json"), apollo_shell::EDITOR_CONFIG)?; Ok(()) };
+        assert!(world.with(&checked, |mods| mods.update("clock", &mut yes())).unwrap());
+        assert_eq!((world.read("mods/clock/main.js").as_str(), world.read("mods/clock/jsconfig.json").as_str()), ("two", "mine"));
+        assert!(error(remove()).contains("jsconfig.json is yours"));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "mine");
+
+        world.commit("ann/clock", &[("main.js", Some("three"))]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            // The list can't be written: the old version is back, with it.
+            let (list, dir) = (world.home().join("github-mods.json"), world.root.join("closed"));
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::rename(&list, dir.join("list")).unwrap();
+            symlink(dir.join("list"), &list).unwrap();
+            std::fs::set_permissions(&dir, PermissionsExt::from_mode(0o500)).unwrap();
+            let done = world.with(&checked, |mods| mods.update("clock", &mut yes()));
+            std::fs::set_permissions(&dir, PermissionsExt::from_mode(0o700)).unwrap();
+            assert!(done.is_err());
+            assert_eq!((world.read("mods/clock/main.js").as_str(), world.read("mods/clock/jsconfig.json").as_str()), ("two", "mine"));
+
+            // A link stays a link, also one that leads nowhere.
+            std::fs::remove_file(&config).unwrap();
+            symlink("../shared.json", &config).unwrap();
+            assert!(world.with(&checked, |mods| mods.update("clock", &mut yes())).unwrap());
+            assert_eq!(std::fs::read_link(&config).unwrap(), Path::new("../shared.json"));
+            assert!(error(remove()).contains("jsconfig.json is yours"));
+        }
+
+        // The app's own goes with the mod.
+        std::fs::remove_file(&config).unwrap();
+        std::fs::write(&config, apollo_shell::EDITOR_CONFIG).unwrap();
+        assert!(remove().unwrap());
+        assert!(!world.home().join("mods/clock").exists());
     }
 
     #[test]

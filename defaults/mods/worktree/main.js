@@ -1,5 +1,6 @@
 // Worktree dialog: { space, action: "new" | "open" | "remove" } or
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
+// To remove another worktree than the space's own: its { path } or { branch }.
 // The `worktree.*` commands do the work; this asks and shows.
 
 import { View, div } from "gpui-kit";
@@ -23,7 +24,8 @@ function answer(r) {
 
 export default class Worktree extends View {
   init(_props, cx) {
-    this.on = this.space()?.machine;
+    this.id = props()?.space; // remove: the space that closes
+    this.on = props()?.machine ?? this.space()?.machine;
     this.opening = props()?.action === "open";
     this.text = props()?.branch ?? "";
     this.list = undefined; // open: the checkouts, once read
@@ -44,7 +46,10 @@ export default class Worktree extends View {
     cx.spawn(async (cx) => {
       const p = props() ?? {}, remove = p.action === "remove";
       try {
-        const r = answer(await ask("worktree.list", { ...(this.space()?.id ? { space: p.space } : {}), folder: p.folder, machine: this.on ?? "" }));
+        const asked = { ...(this.space()?.id ? { space: p.space } : {}), folder: p.folder, machine: this.on ?? "" };
+        const found = remove && (p.path ?? p.branch) != null ? answer(await ask("worktree.remove", { ...asked, path: p.path, branch: p.branch, check: true })) : null;
+        const r = answer(await ask("worktree.list", found ? { folder: found.path, machine: this.on ?? "" } : asked));
+        if (remove && (found || !p.space)) this.id = r.worktrees.find((c) => c.path === r.folder)?.space;
         this.userHome = r.home;
         this.folder = r.folder;
         if (!this.opening && !remove) {
@@ -54,7 +59,7 @@ export default class Worktree extends View {
         // The repo is set last: Enter does nothing until the warnings it consents to are known.
         const repo = r.repo === null ? null : { name: r.repo, top: r.folder, linked: r.linked };
         // What stands in the way shows on Enter.
-        if (repo?.linked && remove) this.loses = (await ask("worktree.remove", { ...this.target(repo), check: true })).loses ?? {};
+        if (repo?.linked && remove) this.loses = (found ?? await ask("worktree.remove", { ...this.target(repo), check: true })).loses ?? {};
         if (repo && this.opening) this.list = r.worktrees;
         this.repo = repo;
         cx.notify();
@@ -63,19 +68,20 @@ export default class Worktree extends View {
         // loading lands on nothing and the dialog stays keyboard-dead.
         this.handle.focus();
         if (!remove) cx.timer.after(100, () => this.input.focus());
-        if (p.branch) await this.work(cx);
+        if (p.branch && !remove) await this.work(cx);
       } catch (error) { this.repo = null; this.error = String(error); cx.notify(); }
     });
   }
 
-  // The folder names the repository also when its space is closed by now.
+  // The folder names the repository also when its space is closed by now. With no space ("") none
+  // may close: one that came since stays.
   target(repo) {
-    return { folder: repo.top, path: repo.top, space: props().space, machine: this.on ?? "" };
+    return { folder: repo.top, path: repo.top, space: this.id ?? "", machine: this.on ?? "" };
   }
 
   space() {
     const p = props() ?? {};
-    return spaces().find((s) => s.id === p.space) ?? (p.folder ? { folder: p.folder, machine: p.machine ?? null, name: "" } : undefined);
+    return spaces().find((s) => s.id === this.id) ?? (p.folder ? { folder: p.folder, machine: p.machine ?? null, name: "" } : undefined);
   }
 
   close() {
@@ -89,7 +95,8 @@ export default class Worktree extends View {
 
   async work(cx) {
     const remove = props()?.action === "remove";
-    if (this.busy || !this.repo || (remove && !this.repo.linked)) return;
+    // The open list never makes one: its rows have a way of their own.
+    if (this.opening || this.busy || !this.repo || (remove && !this.repo.linked)) return;
     this.busy = true;
     this.error = "";
     cx.notify();

@@ -783,7 +783,8 @@ apollo-app mod remove clock
 - It runs `apollo-app check` once before the mod counts, with no programs, network or writes. Nothing else of it runs.
 - `update` shows what changed since the commit you have. A tag or commit you named stays the one you named:
   `install` it again with another one to move.
-- A mod with any change of the person's is never updated or removed. Links, files over 4 MB, a mod
+- A mod with any change of the person's is never updated or removed. A `jsconfig.json` of their own stays
+  when the mod is updated, and it keeps the mod from being removed. Links, files over 4 MB, a mod
   over 16 MB and hidden files don't come along: hidden ones are left out, the others stop the install.
 - `github-mods.json` says what came from where. Don't edit it.
 
@@ -895,8 +896,9 @@ The main ones:
   refuses and says why when the worktree is locked, when a space would close without
   `confirmed: true`, and when work would be lost without `force: true`: uncommitted changes, commits
   on no branch, a submodule's unpushed commits (`loses` in the answer names them; `check: true`
-  only looks). Read what would be lost before you pass `force`. For keys, `worktree.new`,
-  `worktree.open` and `worktree.remove` open their dialogs.
+  only looks). Read what would be lost before you pass `force`. With both `space` and `folder`, only
+  that space may close: when another one is in the worktree now, nothing is removed. For keys,
+  `worktree.new`, `worktree.open` and `worktree.remove` open their dialogs.
 - Other machines: `machine.add {target?}`, `machine.connect {machine?}`, `machine.disconnect {machine?}`,
   `machine.rename {machine?, name}`, `machine.update {machine?}` (copies this computer's
   apollo-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown

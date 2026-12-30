@@ -967,8 +967,9 @@ fn read_updates_setting(path: &std::path::Path) -> Option<UpdateMode> {
     }
 }
 
-pub fn write_person(person: &Person) -> std::io::Result<()> {
-    edit_person_file(&path(), |raw| person_text(person, raw.unwrap_or("{}")).map(Some))
+/// Changes settings.json as it is now: what the app read before can be older.
+pub fn change_person(change: impl Fn(&mut Person)) -> std::io::Result<()> {
+    edit_person_file(&path(), |raw| changed_text(raw.unwrap_or("{}"), &change).map(Some))
 }
 
 pub fn clear_wsl() -> std::io::Result<()> {
@@ -1041,20 +1042,19 @@ fn edit_person_file(path: &std::path::Path, mut edit: impl FnMut(Option<&str>) -
     result
 }
 
-// App look changes keep the latest layout options and mod preferences.
-fn person_text(person: &Person, previous: &str) -> std::io::Result<String> {
-    let old: Person = serde_json::from_str(previous)?;
-    let mut raw: serde_json::Map<String, serde_json::Value> = serde_json::from_str(previous)?;
-    if let serde_json::Value::Object(owned) = serde_json::to_value(old)? {
-        for key in owned.keys() {
-            if key != "layouts" {
-                raw.remove(key);
-            }
+/// Only the fields that `change` gives another value: every other one stays as it is written.
+fn changed_text(previous: &str, change: impl Fn(&mut Person)) -> std::io::Result<String> {
+    let mut raw = validated_person_map(previous)?;
+    let mut person: Person = serde_json::from_str(previous)?;
+    let before = serde_json::to_value(&person)?;
+    change(&mut person);
+    let after = serde_json::to_value(&person)?;
+    for key in before.as_object().into_iter().chain(after.as_object()).flat_map(|fields| fields.keys()) {
+        if before.get(key) == after.get(key) { continue; }
+        match after.get(key) {
+            Some(value) => { raw.insert(key.clone(), value.clone()); }
+            None => { raw.remove(key); }
         }
-    }
-    if let serde_json::Value::Object(mut owned) = serde_json::to_value(person)? {
-        owned.remove("layouts");
-        raw.extend(owned);
     }
     Ok(serde_json::to_string_pretty(&raw)? + "\n")
 }
@@ -1338,13 +1338,14 @@ mod tests {
     #[test]
     fn zoom_writes_preserve_mod_preferences_and_clear_unset_app_fields() {
         let raw = r#"{"zoom":1,"font":"custom","clipboard_write":false,"worktrees":{"directory":"~/Developer/worktrees","future":true},"another_mod":{"enabled":true}}"#;
-        let mut person: Person = serde_json::from_str(raw).unwrap();
-        person.zoom = 1.5;
-        person.font = None;
-        person.clipboard_write = true;
+        let change = |person: &mut Person| {
+            person.zoom = 1.5;
+            person.font = None;
+            person.clipboard_write = true;
+        };
         let mut latest: serde_json::Value = serde_json::from_str(raw).unwrap();
         latest["layouts"] = serde_json::json!({"example":{"compact":false,"retired":["untouched"]}});
-        let saved: serde_json::Value = serde_json::from_str(&person_text(&person, &latest.to_string()).unwrap()).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&changed_text(&latest.to_string(), change).unwrap()).unwrap();
         assert_eq!(saved["layouts"], latest["layouts"]);
         assert_eq!(saved["zoom"], 1.5);
         assert_eq!(saved["worktrees"], serde_json::json!({"directory":"~/Developer/worktrees","future":true}));
@@ -1353,7 +1354,7 @@ mod tests {
         assert!(saved.get("clipboard_write").is_none());
         assert_eq!(serde_json::from_value::<Person>(saved).unwrap().zoom, 1.5);
         for broken in ["{", "null", "[]", r#"{"zoom":"big"}"#] {
-            assert!(person_text(&person, broken).is_err());
+            assert!(changed_text(broken, change).is_err());
         }
     }
 

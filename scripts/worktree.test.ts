@@ -31,7 +31,8 @@ type Asked = [string, any];
 /// The dialog, on answers of its own: what the commands do is tested in src/worktree and on a real core.
 function dialog(props: any, answers: Record<string, any>, spaces: any[] = [{ id: "s", name: "Shop", machine: null }]) {
   const asked: Asked[] = [], ran: Asked[] = [], closed: string[] = [];
-  const input = { value: () => worktree.text, on() {}, focus() {} };
+  const heard: Record<string, any> = {};
+  const input = { value: () => worktree.text, on: (event: string, handler: any) => { heard[event] = handler; }, focus() {} };
   const globals = {
     View: class {}, div: element, v_flex: element, h_flex: element, Input: { new: element }, Scrollbar: { vertical: element },
     InputState: { new: () => input }, theme: () => ({}), spaces: () => spaces,
@@ -46,7 +47,8 @@ function dialog(props: any, answers: Record<string, any>, spaces: any[] = [{ id:
   worktree.init({}, cx);
   return {
     worktree, asked, ran, closed, ready: () => pending, text: () => textOf(worktree.render({}).node), rows: () => rowsOf(worktree.render({}).node),
-    enter: async () => { if (props.action === "new") worktree.go(cx); else worktree.key({ key: "enter" }, cx); await pending; },
+    // A field says that it was submitted, and the key goes on to the dialog too.
+    enter: async () => { worktree.key({ key: "enter" }, cx); if (props.action !== "remove") heard.submit?.({}, cx); await pending; },
   };
 }
 
@@ -78,6 +80,22 @@ test("the open list shows which checkouts have a space, and goes there or makes 
       ["space.new", { folder: "/home/me/trees/b", machine: machine ?? "" }],
     ]);
   }
+});
+
+test("Enter in the open list goes to the row it is on, and never makes a checkout", async () => {
+  const worktrees = [{ path: "/home/me/trees/a", branch: "a", main: false, committed: 5, space: "has" }];
+  for (const [text, ran] of [["a", [["space.select", { id: "has" }]]], ["nowhere", []]] as const) {
+    const d = dialog({ space: "s", action: "open" }, { "worktree.list": repo({ worktrees }), "worktree.new": { path: "/x" } });
+    await d.ready();
+    d.worktree.text = text;
+    await d.enter();
+    expect(d.ran).toEqual(ran as any);
+    expect(d.asked.map(([name]) => name)).toEqual(["worktree.list"]);
+    expect(d.closed).toHaveLength(ran.length);
+  }
+  const d = dialog({ space: "s", action: "open", branch: "topic" }, { "worktree.list": repo({ worktrees }), "worktree.new": { path: "/x" } });
+  await d.ready();
+  expect(d.asked).toHaveLength(1);
 });
 
 test("a new worktree is made in the repository that was shown, on its machine", async () => {
@@ -120,7 +138,7 @@ test("outside git, or with a setting that names no folder, nothing can be made",
 
 test("remove leaves the main checkout alone, also with a branch in the props", async () => {
   for (const branch of [undefined, "main"]) {
-    const d = dialog({ space: "s", action: "remove", branch }, { "worktree.list": repo() });
+    const d = dialog({ space: "s", action: "remove", branch }, { "worktree.list": repo(), "worktree.remove": { error: "This is the repository's main checkout, not a worktree." } });
     await d.ready();
     await d.enter();
     expect(d.text()).toContain("This is the repository's main checkout");
@@ -149,6 +167,37 @@ test("remove shows what would be lost, and agrees to that alone", async () => {
   await d.enter();
   expect(d.asked[3][1].force).toEqual(more);
   expect(d.closed).toEqual(["dialog"]);
+});
+
+test("remove is about the worktree that was asked for, and only a key removes it", async () => {
+  const other = { path: "/srv/trees/b", branch: "b", main: false, committed: 5 }, loses = { uncommitted: true, commits: false, submodules: [] };
+  const spaces = [{ id: "s", name: "Shop", machine: null }, { id: "b", name: "Bees", machine: "box" }];
+  for (const [named, space] of [[{ branch: "b" }, "b"], [{ path: "/srv/trees/b/" }, "b"], [{ branch: "b" }, null]] as const) {
+    const d = dialog({ space: "s", action: "remove", machine: "box", ...named }, {
+      "worktree.remove": { path: other.path, branch: "b", loses },
+      "worktree.list": (args: any) => args.folder === other.path ? repo({ folder: other.path, linked: true, worktrees: [{ ...other, space }] }) : tree,
+    }, spaces);
+    await d.ready();
+    expect(d.asked).toEqual([
+      ["worktree.remove", { space: "s", folder: undefined, machine: "box", path: undefined, branch: undefined, ...named, check: true }],
+      ["worktree.list", { folder: other.path, machine: "box" }],
+    ]);
+    expect(d.closed).toEqual([]);
+    expect(d.text()).toContain(`Remove worktree ${space ? "Bees" : ""}?`);
+    expect(d.text()).toContain("/srv/trees/b. The branch stays.");
+    expect(d.text()).toContain("It has uncommitted changes");
+    await d.enter();
+    // With no space there now, one that comes meanwhile is not closed.
+    expect(d.asked[2]).toEqual(["worktree.remove", { folder: other.path, path: other.path, space: space ?? "", machine: "box", confirmed: true, force: loses }]);
+    expect(d.closed).toEqual(["dialog"]);
+  }
+  for (const branch of ["gone", ""]) {
+    const d = dialog({ space: "s", action: "remove", branch }, { "worktree.list": tree, "worktree.remove": { error: "No worktree of shop has the branch." } });
+    await d.ready();
+    await d.enter();
+    expect(d.text()).toContain("No worktree of shop has the branch.");
+    expect(d.asked).toHaveLength(1);
+  }
 });
 
 test("why a worktree can't be removed shows on Enter", async () => {

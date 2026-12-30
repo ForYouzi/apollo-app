@@ -120,6 +120,14 @@ fn the_worktree_dialog_makes_and_removes_one_on_a_real_core() {
         assert!(this.overlays.is_empty(), "the dialog is gone");
         assert!(this.model.active_space().unwrap().folder.ends_with("/shop/topic"));
     });
+    // One that a key names, from another space: that one goes, and the shown one stays.
+    git(&home.join("shop"), &["worktree", "add", "-q", "-b", "other", "../other"]);
+    person(&mut look, "worktree.remove", json!({ "branch": "other" }));
+    assert!(home.join("other").is_dir(), "it asks first");
+    look.keys("enter");
+    look.wait();
+    assert!(!home.join("other").exists() && made.is_dir());
+    look.edit(|this, _, _| assert_eq!((this.overlays.len(), this.model.spaces.len()), (0, 2)));
     std::fs::write(made.join("new.txt"), "work").unwrap();
     person(&mut look, "worktree.remove", json!({}));
     look.take("worktree-dialog-remove");

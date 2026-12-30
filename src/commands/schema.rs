@@ -42,6 +42,9 @@ fn arg(command: &str, name: &str) -> Option<Value> {
     })
 }
 
+/// Whether an argument is just true or false.
+pub(super) fn is_yes_or_no(command: &str, name: &str) -> bool { arg(command, name) == Some(yes()) }
+
 /// Left out and null are the same.
 fn or_null(mut schema: Value) -> Value {
     if let Some(list) = schema.get_mut("enum").and_then(Value::as_array_mut) { list.push(Value::Null); }
@@ -109,6 +112,7 @@ fn answer(command: &str) -> Value {
         "worktree.open" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch~", text()), ("space", text()), ("tab?", text()), ("terminal?", text())])] }),
         "worktree.remove" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch~", text()), ("loses", json!({ "type": "object" }))])] }),
         "agent.interrupt" => core("terminal.interrupt"),
+        "terminal.start_again" => core("terminal.recover"),
         "machine.remove" => core("machine.rm"),
         c if c.starts_with("machine.") => core(c),
         _ => done(),
@@ -207,6 +211,8 @@ mod tests {
         for wrong in [json!({}), json!({ "line": 3 }), json!({ "line": "x", "place": "left" }), json!({ "line": "x", "typo": 1 })] {
             assert!(misfit(args, &wrong).is_some(), "{wrong}");
         }
+        // The record of the terminal, as core gives it.
+        assert_eq!(misfit(&document["commands"]["terminal.start_again"]["answer"], &json!({ "address": "t1", "state": "live", "pid": 9, "waiting": false })), None);
         let pane = json!({ "pane": "p1", "terminal": "t1" });
         assert_eq!(misfit(&document["commands"]["pane.split"]["answer"], &pane), None);
         assert!(misfit(&document["commands"]["pane.split"]["answer"], &json!({ "terminal": "t1" })).is_some());

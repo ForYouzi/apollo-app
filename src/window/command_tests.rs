@@ -354,3 +354,40 @@ fn shell_with_first_write(cx: &mut gpui::TestAppContext) {
         assert!(this.documents[""].shared.layout().pending.is_empty());
     });
 }
+
+#[test]
+fn a_command_for_a_tab_or_a_pane_takes_the_id_of_nothing_else() {
+    in_own_process("ids_of_their_own_kind");
+}
+
+#[gpui::test]
+fn ids_of_their_own_kind(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("ids_of_their_own_kind") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    // Two panes on top of each other, beside a third: they have a container of their own.
+    let made = view.update_in(cx, |this, window, cx| this.run_as("pane.split", json!({"pane":"w1:p2","direction":"down","mod":"unused","focus":false}), false, window, cx));
+    let of = |this: &super::AppWindow| {
+        let tabs: Vec<_> = this.model.tabs().map(|t| (t.id.clone(), t.name.clone(), t.settled, t.zoomed.clone(), t.root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>())).collect();
+        (tabs, this.model.focused_pane())
+    };
+    let (container, before) = view.update_in(cx, |this, _, _| (this.model.tab("w1:t1").unwrap().root.parent_of(made["pane"].as_str().unwrap()).unwrap().id.clone(), of(this)));
+    assert_ne!(container, "w1:t1");
+    let tab = [("tab.close", json!({"confirmed":true})), ("tab.close", json!({"keep_agents":true,"confirmed":true})), ("tab.rename", json!({"name":"x"})), ("tab.move", json!({"index":1})), ("tab.settle", json!({})), ("tab.unsettle", json!({})), ("tab.select", json!({}))];
+    let pane = [("pane.close", json!({})), ("pane.focus", json!({})), ("pane.zoom", json!({})), ("pane.split", json!({"direction":"right"})), ("pane.split", json!({"direction":"right","mod":"unused"})), ("pane.rename", json!({"name":"x"})),
+        ("pane.move", json!({"to":"tab"})), ("pane.swap", json!({"target":"w1:p1"})), ("pane.resize", json!({"direction":"right","share":0.3})), ("pane.info", json!({})), ("terminal.show", json!({"terminal":"t4"}))];
+    // What it is a command for, and the ids of something else.
+    for (commands, key, ids) in [(&tab[..], "id", vec!["w2:p1", "w1:p1", &container, "w2"]), (&pane[..], "pane", vec!["w2:t1", "w1:t1", &container])] {
+        for (name, args) in commands { for id in &ids { for person in [false, true] {
+            let mut args = args.clone();
+            args[key] = json!(id);
+            view.update_in(cx, |this, window, cx| {
+                let answer = this.run_as(name, args.clone(), person, window, cx);
+                assert!(answer["error"].is_string(), "{name} {args}: {answer}");
+                assert!(of(this) == before && this.overlays.is_empty(), "{name} {args}");
+            });
+        } } }
+    }
+    cx.run_until_parked();
+    assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")));
+}

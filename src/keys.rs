@@ -74,14 +74,13 @@ impl CommandBinding {
         }
         let name = self.value.get("command").and_then(Value::as_str)
             .ok_or("key binding command must be a string")?;
-        let name = current(name);
-        let command = crate::commands::find(&name).ok_or_else(|| format!("unknown key binding command {name:?}"))?;
+        let command = crate::commands::find(name).ok_or_else(|| format!("unknown key binding command {name:?}"))?;
         let args = self.value.get("args").cloned().unwrap_or_else(|| json!({}));
         if !args.is_object() {
             return Err(format!("{name}: key binding args must be an object"));
         }
         crate::commands::validate_args(command, &args)?;
-        Ok((name, args))
+        Ok((name.to_owned(), args))
     }
 }
 
@@ -97,12 +96,7 @@ pub fn listing() -> Vec<(String, String, String)> {
     for (s, keys) in sections {
         for (k, a) in keys {
             match a {
-                Binding::String(a) => {
-                    let a = current(&a);
-                    if !gone_mod(&a) {
-                        out.push((s.clone(), k, a));
-                    }
-                }
+                Binding::String(a) => if !gone_mod(&a) { out.push((s.clone(), k, a)) },
                 Binding::Object(a) => out.push((s.clone(), k, serde_json::Value::Object(a).to_string())),
             }
         }
@@ -187,26 +181,7 @@ fn tab(section: &str) -> Result<KeyBindingContextPredicate, String> {
     }
 }
 
-/// 0.1.0's words in a keys.json from then (installed once, so still theirs):
-/// projects became spaces, contexts tabs, the start popup the new tab.
-pub(crate) fn current(action: &str) -> String {
-    if action == "mod.open:start" {
-        return "tab.new".into();
-    }
-    let command = |a: &str| crate::commands::find(a.split_once(':').map_or(a, |(n, _)| n)).is_some();
-    for (old, new) in [("project.", "space."), ("context.", "tab.")] {
-        if let Some(rest) = action.strip_prefix(old) {
-            let renamed = format!("{new}{rest}");
-            // Only a command that was renamed: a mod named `project` keeps its own.
-            if command(&renamed) && !command(action) {
-                return renamed;
-            }
-        }
-    }
-    action.to_owned()
-}
-
-/// A mod's command whose mod is gone (0.1.x's `ribbon.next`): bound to nothing.
+/// A mod's command whose mod is gone: bound to nothing.
 fn gone_mod(action: &str) -> bool {
     let name = action.split_once(':').map_or(action, |(n, _)| n);
     crate::commands::find(name).is_none()
@@ -252,10 +227,13 @@ pub fn check(text: &str) -> Result<Vec<String>, String> {
     use gpui::OperatingSystem::{Linux, Mac, Windows};
     let sections: Sections = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut wrong: Vec<String> = sections.iter().flat_map(|(section, keys)| keys.iter().filter_map(move |(keys, action)| {
-        let Binding::String(action) = action else { return None };
-        let action = current(action);
+        let action = match action {
+            Binding::String(action) => action,
+            // The window binds it all the same, and says this when the key is pressed.
+            Binding::Object(value) => return CommandBinding { value: value.clone() }.command().err().map(|why| format!("{section}.{keys}: {why}")),
+        };
         let ours = action.split_once('.').is_some_and(|(name, _)| crate::mods::ships_mod(name));
-        (gone_mod(&action) && !ours).then(|| format!("{section}.{keys}: there is no command {action:?}, and no mod that could have it"))
+        (gone_mod(action) && !ours).then(|| format!("{section}.{keys}: there is no command {action:?}, and no mod that could have it"))
     })).collect();
     wrong.extend(parse_on(text, if cfg!(target_os = "macos") { Mac } else if cfg!(windows) { Windows } else { Linux }).err());
     Ok(wrong)
@@ -281,7 +259,7 @@ fn parse_on(text: &str, os: gpui::OperatingSystem) -> Result<Vec<KeyBinding>, St
         };
         for (keys, action) in keys {
             let mut string = match action {
-                Binding::String(action) => Some(current(action)),
+                Binding::String(action) => Some(action.clone()),
                 Binding::Object(_) => None,
             };
             if let Some(action) = &string {
@@ -438,11 +416,19 @@ mod tests {
     }
 
     #[test]
-    fn keys_from_0_1_0_mean_the_same_now() {
-        assert_eq!(super::current("project.select:2"), "space.select:2");
-        assert_eq!(super::current("context.new"), "tab.new");
-        assert_eq!(super::current("mod.open:start"), "tab.new");
-        assert_eq!(super::current("pane.zoom"), "pane.zoom");
+    fn a_wrong_key_is_told_also_when_its_action_is_an_object() {
+        let wrong = |action: serde_json::Value| super::check(&serde_json::json!({ "global": { "f6": action } }).to_string()).unwrap();
+        for (action, why) in [
+            (serde_json::json!("nothere.go"), "there is no command \"nothere.go\""),
+            (serde_json::json!({"command":"unknown"}), "unknown key binding command \"unknown\""),
+            (serde_json::json!({"command":"pane.split","args":{"typo":1}}), "typo"),
+            (serde_json::json!({"command":"pane.split","arg":{}}), "\"arg\""),
+            (serde_json::json!({}), "must be a string"),
+        ] {
+            let told = wrong(action);
+            assert!(told.len() == 1 && told[0].starts_with("global.f6: ") && told[0].contains(why), "{told:?}");
+        }
+        assert!(wrong(serde_json::json!({"command":"pane.split","args":{"direction":"right"}})).is_empty());
     }
 
     #[cfg(target_os = "macos")]
