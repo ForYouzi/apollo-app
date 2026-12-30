@@ -65,6 +65,9 @@ apollo-core 重启时，或与其他机器的连接中断时，程序会继续�
 编号是创建窗格时该空间中最小的空闲编号，在你关闭窗格之前一直属于它。标签页先显示你给标签页起的名称，再显示你给其聚焦窗格中智能体起的名称。
 
 点击一个智能体即可查看它，也可以用切换到下一个和上一个智能体的按键从上到下浏览列表：Alt+↓ 和 Alt+↑，macOS 上是 Cmd+] 和 Cmd+[。没有窗格的智能体会以**速览**（peek）方式打开，浮在你的标签页上方。在底部的输入框里给它写消息：Enter 发送，Shift+Enter、Alt+Enter 或 Ctrl+J 换行。Tab 把按键交给它的程序，用来回答带选项的提问；再按 Tab 回到输入框。正在提问的智能体收不到文字：请用按键回答。在输入框里按 Esc 会关闭速览，没有发送的内容下次打开时还在。关闭速览后它继续运行，用按键、菜单或命令面板的 **Close pane** 关闭也一样。前往某个标签页或空间也会关闭速览。它结束后，你会回到启动它的智能体。想让它和其他工作并排时，把它保留为标签页。右键点击它可以直接保留，也可以结束它。
+
+![以速览方式打开的智能体，浮在启动它的智能体的标签页上方：顶部是它的名称、它正在工作以及由谁启动，中间是它的工作，底部是写有一条消息的输入框](https://raw.githubusercontent.com/ForYouzi/apollo-app/main/assets/screenshots/child.png)
+
 在终端文字中按住 Ctrl 点击一个活动终端的地址即可速览；macOS 上用 Cmd 点击。
 像 `t7` 这样的地址，指与显示它的终端在同一台机器上的终端。`vps/t7` 指另一台机器上的终端。
 
@@ -100,6 +103,8 @@ apollo-app integration uninstall claude
 这些智能体在列表末尾的 **Background** 分组中，它们启动的智能体排在它们下方。置顶的智能体留在 **Pinned** 中。由脚本或 Apollo TUI 留下、没有窗格的智能体也在其中。它们和其他智能体一样计数和提醒，也可以用按键、选择器（**Go to space or tab…**）和命令面板到达。
 
 点击一个即可在**速览**中查看它。右键点击它有更多选项：**Keep as a tab** 把它带回原来的空间，如果该空间已不在，则带到当前显示的空间。**End** 结束它。
+
+![侧边栏：两个智能体缩进排在启动它们的智能体下方，Background 分组中有一个智能体，另一个智能体的菜单中有 Keep in the background](https://raw.githubusercontent.com/ForYouzi/apollo-app/main/assets/screenshots/background.png)
 
 关闭窗口后，以及 apollo-core 或电脑重启后，它们仍然在那里。
 

@@ -1627,7 +1627,7 @@ mod tests {
                         let words: Vec<_> = words.take(2).collect();
                         let method = match words[..] {
                             // Of the program itself, of a network, which few have, or for a person to answer.
-                            ["connect" | "update" | "network" | "invite" | "join", ..] | ["machine"] | ["machine", "login"] | [] => continue,
+                            ["connect" | "update" | "server" | "network" | "invite" | "join", ..] | ["machine"] | ["machine", "login"] | [] => continue,
                             ["exec", ..] => "machine.exec".to_owned(),
                             ["machine", "ls"] => "machine.list".to_owned(),
                             ["machine", what] => format!("machine.{what}"),
