@@ -355,10 +355,13 @@ enum TerminalChange {
     Park,
 }
 
+/// The terminal's address, also when it was asked for by name. Labels, if core had newer ones that
+/// say it is Apollo TUI's.
+type TerminalChanged = Result<(String, Value), String>;
+
 struct PendingTerminalChange {
     change: TerminalChange,
-    /// The terminal's address, also when it was asked for by name.
-    reply: std::sync::mpsc::Receiver<Result<String, String>>,
+    reply: std::sync::mpsc::Receiver<TerminalChanged>,
 }
 
 /// The slot of a terminal shown in a pane in place of its own (`<pane>#swap`).
@@ -903,7 +906,6 @@ impl AppWindow {
                 }) else { break };
                 if generation != subscribed_generation {
                     drop(subscription.take());
-                    event_lines = crate::apc::EventLines::default();
                     subscribed_generation = generation;
                     let local_core = core.clone();
                     let (sub, result) = cx.background_executor().spawn(async move {
@@ -913,10 +915,8 @@ impl AppWindow {
                         });
                         (sub, result)
                     }).await;
-                    subscription = sub.map(|(channel, events, snapshot)| {
-                        event_lines = crate::apc::EventLines::new(&snapshot);
-                        (channel, events)
-                    });
+                    event_lines = event_lines.again(sub.as_ref().map_or(&Value::Null, |(_, _, snapshot)| snapshot));
+                    subscription = sub.map(|(channel, events, _)| (channel, events));
                     (tick, relist) = (0, true);
                     if this.update_in(cx, |this, window, cx| {
                         if generation != this.core_generation { return; }
@@ -938,7 +938,7 @@ impl AppWindow {
                     if sub.is_none() {
                         (&mut pause).await;
                         if let Ok((channel, events, snapshot)) = core.subscribe() {
-                            event_lines = crate::apc::EventLines::new(&snapshot);
+                            event_lines = event_lines.again(&snapshot);
                             sub = Some((channel, events));
                             (refresh, terminals, moved) = (true, true, true);
                         }
@@ -966,7 +966,7 @@ impl AppWindow {
                     // A stream that ended is subscribed to again, with a fresh snapshot.
                     if closed { sub = None; }
                     let machines = event_lines.machines();
-                    let listed = (terminals || moved).then(|| event_lines.live_for(&core.hello, machines.as_ref().unwrap_or(&Value::Null)));
+                    let listed = (terminals || moved).then(|| event_lines.listed());
                     (sub, machines.filter(|_| moved || again), refresh, listed, event_lines)
                 }).await;
                 let watching = sub.is_some();
@@ -2777,10 +2777,6 @@ impl AppWindow {
             obj.remove(crate::apc::AGENT_SINCE);
             obj.remove(crate::apc::OF_APOLLO_TUI);
         }
-        // The core can forget the one that started a helper: whose it was stays true.
-        let orphan = |a: &String, r: &Value| r["parent"].as_str().is_some_and(|p| !live.contains_key(p)) && crate::apc::of_apollo_tui(a, &self.live);
-        let orphans: Vec<String> = live.iter().filter(|(a, r)| orphan(a, r)).map(|(a, _)| a.clone()).collect();
-        for a in orphans { live.get_mut(&a).unwrap()[crate::apc::OF_APOLLO_TUI] = true.into(); }
         self.live = live;
         self.closing_terminals.retain(|addr, completed| !*completed || self.live.contains_key(addr));
         // A new sub-agent changes only this list; mods that show teams need to redraw.
@@ -2793,11 +2789,11 @@ impl AppWindow {
 
     /// What programs copied in terminals without a pane. A pane does it from its own stream.
     fn copy_from_hidden(&self, copied: Vec<(String, String)>, cx: &mut Context<Self>) {
-        for (address, text) in copied {
-            let shown = self.terms.values().any(|t| t.address == address && t.view.read(cx).is_attached());
-            if !shown && settings::get().clipboard_write && !crate::apc::of_apollo_tui(&address, &self.live) {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
+        if !settings::get().clipboard_write { return; }
+        for (address, text) in copied.into_iter().rev() {
+            // The last one counts. Its view writes it, or did and is gone.
+            if self.terms.values().any(|t| t.address == address && t.view.read(cx).is_attached()) || crate::terminal::view_copied(&address, &text) { return; }
+            if !crate::apc::of_apollo_tui(&address, &self.live) { return cx.write_to_clipboard(ClipboardItem::new_string(text)); }
         }
     }
 
@@ -3578,12 +3574,14 @@ impl AppWindow {
         let job = cx.background_executor().spawn(async move {
             let result = (|| {
                 // A pane only shows one of Apollo TUI's: nothing about it changes in the core.
-                if crate::apc::of_apollo_tui(&addr, &live) { return anyhow::Ok(addr); }
+                if crate::apc::of_apollo_tui(&addr, &live) { return anyhow::Ok((addr, Value::Null)); }
                 let record = core.call("terminal.get", json!({"terminal":addr}))?;
                 let addr = record["address"].as_str().map_or(addr, str::to_owned);
-                live.entry(addr.clone()).or_insert_with(|| record.clone());
-                if crate::apc::of_apollo_tui(&addr, &live) { return Ok(addr); }
+                // What is known of it can be older than its label.
+                live.entry(addr.clone()).or_insert_with(|| record.clone())["labels"] = record["labels"].clone();
+                if crate::apc::of_apollo_tui(&addr, &live) { return Ok((addr, record["labels"].clone())); }
                 let mut params = json!({"terminal":addr,"keep":keep});
+                let mut before = json!({"terminal":addr,"keep":record["keep"]});
                 // In a pane of its own it doesn't end with the agent that started it. The label
                 // remembers that, so sending it back ties only one that was tied before.
                 if keep && record["die_with_parent"] == true {
@@ -3591,10 +3589,16 @@ impl AppWindow {
                 } else if !keep && record.pointer("/labels/apollo.untied").is_some() {
                     (params["outlive_parent"], labels["apollo.untied"]) = (false.into(), "".into());
                 }
+                if params["outlive_parent"].is_boolean() { before["outlive_parent"] = (record["die_with_parent"] != true).into(); }
                 // First what an older core can refuse: the labels alone would get it a pane all the same.
                 core.call("terminal.keep", params)?;
-                core.call("terminal.label", json!({"terminal":addr,"labels":labels}))?;
-                Ok(addr)
+                let Err(error) = core.call("terminal.label", json!({"terminal":addr,"labels":labels})) else { return Ok((addr, Value::Null)) };
+                // Without a clear no it may have its labels all the same, and get a pane: then it must not be tied again.
+                if keep && matches!(crate::apc::error_kind(&error), None | Some("unavailable")) { return Err(error); }
+                Err(match core.call("terminal.keep", before) {
+                    Ok(_) => error,
+                    Err(e) => anyhow::anyhow!("{error:#}. What ends it could not be put back: {e:#}"),
+                })
             })().map_err(|e| format!("{e:#}"));
             let _ = tx.send(result);
         });
@@ -3609,10 +3613,13 @@ impl AppWindow {
         }).detach();
     }
 
-    fn apply_terminal_change(&mut self, address: String, change: TerminalChange, result: Result<String, String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_terminal_change(&mut self, address: String, change: TerminalChange, result: TerminalChanged, window: &mut Window, cx: &mut Context<Self>) {
         self.changing_terminals.remove(&address);
         let address = match result {
-            Ok(address) => address,
+            Ok((address, labels)) => {
+                if let Some(known) = self.live.get_mut(&address).filter(|_| labels.is_object()) { known["labels"] = labels; }
+                address
+            }
             Err(error) => {
                 tracing::error!("terminal change for {address} failed: {error}");
                 let title = "Could not change terminal pane";
@@ -9999,12 +10006,14 @@ export default class extends View {
             send.send((request["method"].as_str().unwrap().to_owned(), terminal.clone())).unwrap();
             // A name counts for core as the address does.
             let address = if terminal == "reviewer" { "t5" } else { terminal.as_str() };
-            Some(Ok(json!({"address": address, "state": "live", "keep": true, "labels": {"apollo.space": "s"}})))
+            // The window's own record of t9 is from before Apollo TUI labeled it.
+            let labels = match address { "t5" => json!({"tui.pane": "1", "apollo.space": "s"}), "t9" => json!({"tui.pane": "2"}), _ => json!({"apollo.space": "s"}) };
+            Some(Ok(json!({"address": address, "state": "live", "keep": true, "labels": labels})))
         });
         let agent = |address: &str, parent: Option<&str>, labels| json!({"address": address, "state": "live", "pid": 1, "turn": 2, "keep": true, "parent": parent, "labels": labels, "status": {"state": "idle", "app": "claude-code"}});
         let list = json!({"terminals": [
             agent("t1", None, json!({"apollo.space": "s"})), agent("t2", Some("t1"), json!({})),
-            agent("t5", None, json!({"tui.pane": "1", "apollo.space": "s"})), agent("t6", Some("t5"), json!({"apollo.space": "s"})),
+            agent("t5", None, json!({"tui.pane": "1", "apollo.space": "s"})), agent("t6", Some("t5"), json!({"apollo.space": "s"})), agent("t9", None, json!({})),
         ]});
         view.update_in(cx, |this, window, cx| {
             this.core = core;
@@ -10035,9 +10044,14 @@ export default class extends View {
         for (name, args) in [("terminal.kill", json!({"terminal": "t6"})), ("terminal.pin", json!({"terminal": "t5", "pinned": true})), ("terminal.right_click", json!({"terminal": "t5", "to": "program"}))] {
             assert!(run(cx, name, args)["error"].as_str().unwrap().contains("Apollo TUI"), "{name}");
         }
+        run(cx, "terminal.keep", json!({"terminal": "t9", "place": "right"}));
+        assert_eq!(view.update_in(cx, |this, _, _| this.model.all_addresses()), ["t1", "t9"]);
+        run(cx, "terminal.park", json!({"terminal": "t9"}));
         // Its agent is gone, also from the core's list: the helper it started stays its own.
         let shown = run(cx, "terminal.keep", json!({"terminal": "t6", "place": "right"}));
-        let left = json!({"terminals": [agent("t1", None, json!({"apollo.space": "s"})), agent("t2", Some("t1"), json!({})), agent("t6", Some("t5"), json!({"apollo.space": "s"}))]});
+        let mut helper = agent("t6", Some("t5"), json!({"apollo.space": "s"}));
+        helper[crate::apc::OF_APOLLO_TUI] = true.into(); // as the event stream has it
+        let left = json!({"terminals": [agent("t1", None, json!({"apollo.space": "s"})), agent("t2", Some("t1"), json!({})), helper]});
         for _ in 0..2 { view.update_in(cx, |this, window, cx| this.terminals_listed(left.clone(), window, cx)); }
         cx.run_until_parked();
         assert!(!crate::mods::published_terminals().to_string().contains("of_apollo_tui"), "mods see core's records");
@@ -10046,7 +10060,7 @@ export default class extends View {
         let told: Vec<_> = requests.try_iter().filter(|(method, _)| matches!(method.as_str(), "terminal.label" | "terminal.keep" | "terminal.kill" | "terminal.resume")).collect();
         assert!(told.iter().any(|(method, t)| method == "terminal.label" && t == "t1"), "{told:?}");
         assert_eq!(told.iter().filter(|(method, _)| method == "terminal.kill").map(|(_, t)| t.as_str()).collect::<std::collections::BTreeSet<_>>(), ["t1", "t2"].into());
-        assert!(told.iter().all(|(_, t)| t != "t5" && t != "t6" && t != "reviewer"), "{told:?}");
+        assert!(told.iter().all(|(_, t)| !["t5", "t6", "t9", "reviewer"].contains(&t.as_str())), "{told:?}");
     }
 
     #[test]
@@ -10096,16 +10110,26 @@ export default class extends View {
         cx.executor().advance_clock(std::time::Duration::from_millis(150));
         cx.run_until_parked();
         view.update_in(cx, |this, _, cx| assert!(this.terms["p1"].view.read(cx).is_attached()));
-        let mut copy = |terminal: &str, text: &str| {
-            view.update_in(cx, |this, _, cx| this.copy_from_hidden(vec![(terminal.into(), text.into())], cx));
+        let copies = |cx: &mut gpui::VisualTestContext, all: &[(&str, &str)]| {
+            view.update_in(cx, |this, _, cx| this.copy_from_hidden(all.iter().map(|(terminal, text)| (terminal.to_string(), text.to_string())).collect(), cx));
             cx.read_from_clipboard().and_then(|item| item.text())
         };
-        assert_eq!(copy("t2", "from a helper").as_deref(), Some("from a helper"));
-        assert_eq!(copy("t1", "its pane does it").as_deref(), Some("from a helper"));
-        assert_eq!(copy("t5", "not ours").as_deref(), Some("from a helper"));
+        assert_eq!(copies(cx, &[("t2", "from a helper")]).as_deref(), Some("from a helper"));
+        assert_eq!(copies(cx, &[("t1", "its pane does it")]).as_deref(), Some("from a helper"));
+        assert_eq!(copies(cx, &[("t5", "not ours")]).as_deref(), Some("from a helper"));
+        // Its view did it and is gone before the event is read: it goes over nothing newer.
+        view.update_in(cx, |this, _, cx| {
+            let pane = this.terms.remove("p1").unwrap();
+            pane.view.update(cx, |v, cx| { for copy in ["b25l", "dHdv"] { v.ingest_test_output(format!("\x1b]52;c;{copy}\x07").as_bytes(), cx); } });
+        });
+        assert_eq!(copies(cx, &[("t2", "newer")]).as_deref(), Some("newer"));
+        assert_eq!(copies(cx, &[("t1", "one")]).as_deref(), Some("newer"));
+        assert_eq!(copies(cx, &[("t1", "one"), ("t1", "two")]).as_deref(), Some("newer"));
+        assert_eq!(copies(cx, &[("t1", "two")]).as_deref(), Some("two"), "copied again, without a view");
+        copies(cx, &[("t2", "from a helper")]);
         let person = crate::settings::Person { clipboard_write: false, ..Default::default() };
         crate::settings::set(crate::settings::Settings::compose(&person, &Default::default(), true));
-        assert_eq!(copy("t2", "off").as_deref(), Some("from a helper"));
+        assert_eq!(copies(cx, &[("t2", "off")]).as_deref(), Some("from a helper"));
     }
 
     #[test]
@@ -10293,6 +10317,61 @@ export default class extends View {
             });
             cx.run_until_parked();
             assert_eq!(requests.try_iter().collect::<Vec<_>>(), [sent]);
+        }
+    }
+
+    #[test]
+    fn labels_that_fail_leave_the_lifetime_as_it_was() {
+        in_own_process("lifetime_put_back");
+    }
+
+    #[gpui::test]
+    fn lifetime_put_back(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("lifetime_put_back") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| {
+            let (method, params) = (request["method"].as_str().unwrap(), &request["params"]);
+            let terminal = params["terminal"].as_str().unwrap_or_default();
+            let refused = |message: &str, kind| Err(json!({"message": message, "data": {"kind": kind}}));
+            Some(match method {
+                // t2 has a pane and was tied before. The others are helpers without one.
+                "terminal.get" if terminal == "t2" => Ok(json!({"address":"t2","keep":true,"die_with_parent":false,"labels":{"apollo.untied":"1"}})),
+                "terminal.get" => Ok(json!({"address":terminal,"keep":false,"die_with_parent":true,"labels":{}})),
+                "terminal.keep" => {
+                    send.send(params.clone()).unwrap();
+                    if terminal == "t4" && params["keep"] == false { refused("the disk is full", "unavailable") } else { Ok(json!({})) }
+                }
+                "terminal.label" if terminal == "t5" => refused("no answer from there", "unavailable"),
+                "terminal.label" if terminal != "t1" => refused("no such label", "invalid_params"),
+                _ => Ok(json!({})),
+            })
+        });
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "", "pa", "t1"));
+            this.model.split("pa", crate::layout::Axis::Row, "pb", "t2");
+            for t in ["t1", "t2", "t3", "t4", "t5"] { this.live.insert(t.into(), json!({"state":"live","labels":{}})); }
+            this.run_as("space.select", json!({"id":"s1"}), false, window, cx);
+        });
+        let kept = |t: &str, keep: bool, outlive: bool| json!({"terminal":t,"keep":keep,"outlive_parent":outlive});
+        for (name, terminal, sent, says) in [
+            ("terminal.park", "t2", vec![kept("t2", false, false), kept("t2", true, true)], "no such label"),
+            ("terminal.keep", "t3", vec![kept("t3", true, true), kept("t3", false, false)], "no such label"),
+            ("terminal.keep", "t4", vec![kept("t4", true, true), kept("t4", false, false)], "could not be put back"),
+            // The labels may be there: tied again it would end in a pane of its own.
+            ("terminal.keep", "t5", vec![kept("t5", true, true)], "no answer from there"),
+        ] {
+            assert_eq!(view.update_in(cx, |this, window, cx| this.run_as(name, json!({"terminal":terminal}), false, window, cx))["pending"], true);
+            cx.run_until_parked();
+            assert_eq!(requests.try_iter().collect::<Vec<_>>(), sent, "{terminal}");
+            view.update_in(cx, |this, _, _| {
+                assert_eq!(this.model.all_addresses(), ["t1", "t2"], "{terminal}");
+                let told = this.overlays.last().unwrap().instance.as_ref().unwrap().props["body"].as_str().unwrap().to_owned();
+                assert!(told.contains(says), "{told}");
+            });
         }
     }
 

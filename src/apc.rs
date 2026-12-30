@@ -75,7 +75,7 @@ fn has_tui_label(record: &Value) -> bool {
     record["labels"].as_object().is_some_and(|labels| labels.keys().any(|key| key.starts_with("tui.")))
 }
 
-/// In a live record: Apollo TUI's, by what started it and isn't live any more.
+/// In a live record: Apollo TUI's, by what started it, also when that isn't live any more.
 pub const OF_APOLLO_TUI: &str = "of_apollo_tui";
 
 // Keep inferred times separate from the core's raw status_ms exposed by terminals().
@@ -107,6 +107,10 @@ pub struct EventLines {
     machines: Option<Vec<Value>>,
     /// Texts programs copied (OSC 52) since the last `take_copied`, with their terminals.
     copied: Vec<(String, String)>,
+    /// This core's `id` and `name`: other cores call it so.
+    core: Value,
+    /// Apollo TUI's by what started them, once the core has forgotten the one that did.
+    of_apollo_tui: HashSet<String>,
 }
 
 /// What a push changed.
@@ -119,12 +123,25 @@ pub struct Pushed {
 }
 
 impl EventLines {
+    /// From the next subscription's reply, or null when there is none. What the core has forgotten stays known.
+    pub fn again(mut self, snapshot: &Value) -> Self {
+        self.note_apollo_tui(None);
+        let mut lines = Self::new(snapshot);
+        if snapshot.is_null() {
+            (lines.of_apollo_tui, lines.core) = (self.of_apollo_tui, self.core);
+        } else if lines.core["id"] == self.core["id"] {
+            lines.of_apollo_tui = self.of_apollo_tui;
+            for was in self.machines.iter().flatten() { lines.machine_renamed(was); }
+        }
+        lines
+    }
+
     /// From `events.subscribe`'s reply: its `seq` and `terminals`.
     pub fn new(snapshot: &Value) -> Self {
         let terminals = snapshot["terminals"].as_array().cloned().unwrap_or_default();
         EventLines {
             seq: snapshot["seq"].as_u64().unwrap_or(0), terminals, resynced: true,
-            machines: snapshot["machines"].as_array().cloned(), ..Default::default()
+            machines: snapshot["machines"].as_array().cloned(), core: snapshot["core"].clone(), ..Default::default()
         }
     }
 
@@ -160,39 +177,65 @@ impl EventLines {
 
     /// Parent references from cores may still use host names. All app
     /// consumers need the same addresses as the terminal records themselves.
-    pub fn live_for(&self, hello: &Value, machines: &Value) -> Value {
+    fn parent_of(&self, terminal: &Value) -> Option<String> {
+        let parent = terminal["parent"].as_str()?;
+        let Some((prefix, id)) = parent.split_once('/') else { return Some(parent.to_owned()) };
+        if [self.core["id"].as_str(), self.core["name"].as_str()].contains(&Some(prefix)) { return Some(id.to_owned()); }
+        let known = self.machines.iter().flatten();
+        // Preserve normalized names before considering a core's host name.
+        let machine = known.clone().find(|m| m["name"] == prefix || m["id"] == prefix)
+            .or_else(|| {
+                let mut hosts = known.filter(|m| m["host"] == prefix);
+                match (hosts.next(), hosts.next()) {
+                    (Some(machine), None) => Some(machine),
+                    _ => None,
+                }
+            });
+        Some(machine.and_then(|m| m["name"].as_str()).map_or_else(|| parent.to_owned(), |name| format!("{name}/{id}")))
+    }
+
+    /// Whether Apollo TUI started it, or something that did, also when that has ended.
+    fn by_apollo_tui(&self, terminal: &Value, all: &HashMap<&str, &Value>) -> bool {
+        let mut at = Some(terminal);
+        for _ in 0..32 {
+            let Some(record) = at else { return false };
+            if record["address"].as_str().is_some_and(|a| self.of_apollo_tui.contains(a)) { return true; }
+            at = self.parent_of(record).and_then(|p| all.get(p.as_str()).copied());
+            if at.is_some_and(has_tui_label) { return true; }
+        }
+        false
+    }
+
+    fn by_address(&self) -> HashMap<&str, &Value> {
+        self.terminals.iter().filter_map(|t| Some((t["address"].as_str()?, t))).collect()
+    }
+
+    /// Before terminals are forgotten: whose those are that they started (`of`: only what this one did).
+    fn note_apollo_tui(&mut self, of: Option<&str>) {
+        let all = self.by_address();
+        let its: Vec<String> = self.terminals.iter().filter(|t| of.is_none_or(|of| self.parent_of(t).as_deref() == Some(of)))
+            .filter(|t| self.by_apollo_tui(t, &all)).filter_map(|t| t["address"].as_str().map(str::to_owned)).collect();
+        self.of_apollo_tui.extend(its);
+    }
+
+    /// A machine that is called something else now, or gone: its terminals have other addresses.
+    fn machine_renamed(&mut self, was: &Value) {
+        let Some(old) = was["name"].as_str() else { return };
+        let now = self.machines.iter().flatten().find(|m| m["id"] == was["id"]).and_then(|m| m["name"].as_str()).map(str::to_owned);
+        if now.as_deref() == Some(old) { return; }
+        self.of_apollo_tui = std::mem::take(&mut self.of_apollo_tui).into_iter().filter_map(|a| match a.split_once('/') {
+            Some((machine, id)) if machine == old => now.as_ref().map(|now| format!("{now}/{id}")),
+            _ => Some(a),
+        }).collect();
+    }
+
+    /// `live`, with what the app has to know of each beside the core's record.
+    pub fn listed(&self) -> Value {
         let mut live = self.live();
-        let parent_of = |terminal: &Value| {
-            let parent = terminal["parent"].as_str()?;
-            let Some((prefix, id)) = parent.split_once('/') else { return Some(parent.to_owned()) };
-            let local = [hello["core"]["id"].as_str(), hello["core"]["name"].as_str()].contains(&Some(prefix));
-            if local { return Some(id.to_owned()); }
-            let known = machines["machines"].as_array().into_iter().flatten();
-            // Preserve normalized names before considering a core's host name.
-            let machine = known.clone().find(|m| m["name"] == prefix || m["id"] == prefix)
-                .or_else(|| {
-                    let mut hosts = known.filter(|m| m["host"] == prefix);
-                    match (hosts.next(), hosts.next()) {
-                        (Some(machine), None) => Some(machine),
-                        _ => None,
-                    }
-                });
-            Some(machine.and_then(|m| m["name"].as_str()).map_or_else(|| parent.to_owned(), |name| format!("{name}/{id}")))
-        };
-        // What Apollo TUI started is its own also when the one that started it has ended.
-        let all: HashMap<&str, &Value> = self.terminals.iter().filter_map(|t| Some((t["address"].as_str()?, t))).collect();
-        let by_tui = |terminal: &Value| {
-            let mut parent = parent_of(terminal);
-            for _ in 0..32 {
-                let Some(record) = parent.as_deref().and_then(|p| all.get(p)) else { return false };
-                if has_tui_label(record) { return true; }
-                parent = parent_of(record);
-            }
-            false
-        };
+        let all = self.by_address();
         for terminal in live["terminals"].as_array_mut().into_iter().flatten() {
-            if by_tui(terminal) { terminal[OF_APOLLO_TUI] = true.into(); }
-            if let Some(parent) = parent_of(terminal) { terminal["parent"] = parent.into(); }
+            if self.by_apollo_tui(terminal, &all) { terminal[OF_APOLLO_TUI] = true.into(); }
+            if let Some(parent) = self.parent_of(terminal) { terminal["parent"] = parent.into(); }
         }
         live
     }
@@ -217,10 +260,14 @@ impl EventLines {
             let p = &line["params"];
             match line["method"].as_str() {
                 Some("missed") => {
+                    self.note_apollo_tui(None);
                     self.terminals = p["terminals"].as_array().cloned().unwrap_or_default();
                     self.seq = p["seq"].as_u64().unwrap_or(self.seq);
                     self.resynced = true;
-                    if let Some(machines) = p["machines"].as_array() { self.machines = Some(machines.clone()); }
+                    if let Some(machines) = p["machines"].as_array() {
+                        let before = self.machines.replace(machines.clone());
+                        for was in before.iter().flatten() { self.machine_renamed(was); }
+                    }
                     pushed = Pushed { docs: true, terminals: true, machines: true };
                 }
                 Some("event") if p["seq"].as_u64().is_none_or(|s| s > self.seq) => {
@@ -244,11 +291,13 @@ impl EventLines {
     fn apply_machine(&mut self, record: &Value) {
         let machines = self.machines.get_or_insert_default();
         let at = machines.iter().position(|m| m["id"] == record["id"]);
+        let was = at.map(|i| machines[i].clone());
         match at {
             _ if record["removed"] == true => machines.retain(|m| m["id"] != record["id"]),
             Some(i) => machines[i] = record.clone(),
             None => machines.push(record.clone()),
         }
+        if let Some(was) = was { self.machine_renamed(&was); }
     }
 
     /// What a program did to the person's machine. Bells and notifications do nothing here, as in a pane.
@@ -291,6 +340,7 @@ impl EventLines {
         }
         let Some(i) = at else { return false };
         if kind == "removed" {
+            self.note_apollo_tui(address.as_str());
             self.terminals.remove(i);
             return true;
         }
@@ -705,9 +755,11 @@ impl Core {
         self.send(0, DATA, req.to_string().as_bytes());
         let reply = rx.recv_timeout(timeout).or_else(|_| {
             // Replies are sent under this lock: from here on there is one now, or it finds nobody.
-            let _routes = self.routes.lock().unwrap();
+            let mut routes = self.routes.lock().unwrap();
             let reply = rx.try_recv();
             drop(rx);
+            // Only a stream has to be known when it comes late.
+            if !matches!(method, "terminal.attach" | "events.subscribe") { routes.replies.remove(&id); }
             reply
         });
         match reply {
@@ -767,7 +819,8 @@ impl Core {
     /// One subscription includes local and forwarded remote events.
     /// The event stream, and its snapshot (`seq`, `terminals`, `machines`) to apply it to.
     pub fn subscribe(&self) -> Result<(u32, async_channel::Receiver<Stream>, Value)> {
-        let result = self.call("events.subscribe", json!({"machines": true, "effects": true}))?;
+        let mut result = self.call("events.subscribe", json!({"machines": true, "effects": true}))?;
+        result["core"] = self.hello["core"].clone();
         let channel = result["channel"].as_u64().ok_or_else(|| anyhow!("subscription returned no channel"))? as u32;
         let (tx, rx) = async_channel::unbounded();
         let mut r = self.routes.lock().unwrap();
@@ -1073,7 +1126,7 @@ mod tests {
     #[test]
     fn what_apollo_tui_started_stays_its_own_after_the_one_that_started_it() {
         let record = |address: &str, state: &str, parent: &str, labels: Value| json!({"address": address, "state": state, "parent": parent, "labels": labels});
-        let lines = EventLines::new(&json!({"terminals": [
+        let lines = EventLines::new(&json!({"core": {"name": "here"}, "terminals": [
             record("t1", "finished", "", json!({"tui.pane": "3"})),
             record("t2", "live", "t1", json!({})),
             record("t3", "finished", "here/t2", json!({})),
@@ -1081,9 +1134,54 @@ mod tests {
             record("t5", "finished", "", json!({"apollo.space": "s"})),
             record("t6", "live", "t5", json!({})),
         ]}));
-        let listed = lines.live_for(&json!({"core": {"name": "here"}}), &Value::Null);
+        let listed = lines.listed();
         let live: HashMap<_, _> = listed["terminals"].as_array().unwrap().iter().map(|t| (t["address"].as_str().unwrap().to_owned(), t.clone())).collect();
         assert_eq!(["t2", "t4", "t6"].map(|t| of_apollo_tui(t, &live)), [true, true, false]);
+    }
+
+    #[test]
+    fn whose_a_terminal_is_stays_known_when_its_starter_goes_in_the_same_news() {
+        let record = |address: &str, parent: &str, labels: Value| json!({"address": address, "state": "live", "parent": parent, "labels": labels});
+        let event = |seq: u64, kind: &str, address: &str, data: Value| format!("{}\n", json!({"method": "event", "params": {"seq": seq, "type": kind, "terminal": address, "data": data}}));
+        let machine = |name: &str| json!({"id": "m1", "name": name, "host": "mac"});
+        let snapshot = |terminals: Value, name: &str| json!({"core": {"id": "c1", "name": "here"}, "machines": [machine(name)], "terminals": terminals});
+        let its = |lines: &EventLines| {
+            let live: HashMap<_, _> = lines.listed()["terminals"].as_array().unwrap().iter().map(|t| (t["address"].as_str().unwrap().to_owned(), t.clone())).collect();
+            let mut its: Vec<_> = live.keys().filter(|a| of_apollo_tui(a, &live)).cloned().collect();
+            its.sort();
+            its
+        };
+        let tui = json!({"tui.pane": "1"});
+        for machine_of in ["", "box/"] {
+            let on = |id: &str| format!("{machine_of}{id}");
+            // As its own core names the parent.
+            let by = |id: &str| if machine_of.is_empty() { id.to_owned() } else { format!("mac/{id}") };
+            let mut lines = EventLines::new(&snapshot(json!([record(&on("t1"), "", tui.clone())]), "box"));
+            lines.push([
+                event(1, "created", &on("t2"), record(&on("t2"), &by("t1"), json!({}))),
+                event(2, "created", &on("t3"), record(&on("t3"), &by("t2"), json!({}))),
+                event(3, "created", &on("t4"), record(&on("t4"), "", json!({}))),
+                event(4, "created", &on("t5"), record(&on("t5"), &by("t4"), json!({}))),
+                event(5, "removed", &on("t1"), json!({})), event(6, "removed", &on("t2"), json!({})), event(7, "removed", &on("t4"), json!({})),
+            ].concat().as_bytes());
+            assert_eq!(its(&lines), [on("t3")], "also what a helper of it started");
+            // The core has it from now on without the ones that started it.
+            let left = json!([record(&on("t3"), &by("t2"), json!({})), record(&on("t5"), &by("t4"), json!({}))]);
+            lines.push(format!("{}\n", json!({"method": "missed", "params": {"seq": 9, "terminals": left}})).as_bytes());
+            assert_eq!(its(&lines), [on("t3")]);
+            let mut lines = lines.again(&Value::Null).again(&snapshot(left.clone(), "box"));
+            assert_eq!(its(&lines), [on("t3")], "after a new connection too");
+            if machine_of.is_empty() {
+                assert!(its(&lines.again(&json!({"core": {"id": "c2"}, "terminals": left}))).is_empty(), "another core has other terminals");
+                continue;
+            }
+            // Core gives a renamed machine's terminals other addresses, then tells of the machine.
+            lines.push([event(10, "removed", "box/t3", json!({})), event(11, "created", "den/t3", record("den/t3", "den/t2", json!({})))].concat().as_bytes());
+            lines.push(event(12, "machine", "", machine("den")).as_bytes());
+            assert_eq!(its(&lines), ["den/t3"]);
+            let lines = lines.again(&snapshot(json!([record("hut/t3", "hut/t2", json!({}))]), "hut"));
+            assert_eq!(its(&lines), ["hut/t3"], "also a name it got while nobody listened");
+        }
     }
 
     #[test]
@@ -1149,7 +1247,13 @@ mod tests {
 
     #[test]
     fn parent_addresses_match_the_viewing_cores_terminal_addresses() {
-        let lines = EventLines::new(&json!({"terminals": [
+        let lines = EventLines::new(&json!({"core": {"id": "local-id", "name": "host-local"}, "machines": [
+            {"name": "alpha", "id": "alpha-id", "host": "host-alpha"},
+            {"name": "beta", "id": "beta-id", "host": "host-beta"},
+            {"name": "gamma", "id": "gamma-id", "host": "shared-host"},
+            {"name": "delta", "id": "delta-id", "host": "shared-host"},
+            {"name": "epsilon", "id": "epsilon-id", "host": "beta"}
+        ], "terminals": [
             {"address": "beta/t2", "state": "live", "parent": "host-local/t1"},
             {"address": "beta/t3", "state": "live", "parent": "host-alpha/t4"},
             {"address": "beta/t6", "state": "live", "parent": "t7"},
@@ -1161,17 +1265,8 @@ mod tests {
             {"address": "t15", "state": "live", "parent": "shared-host/t4"},
             {"address": "t16", "state": "live", "parent": "beta/t4"}
         ]}));
-        let hello = json!({"core": {"id": "local-id", "name": "host-local"}});
-        let machines = json!({"machines": [
-            {"name": "alpha", "id": "alpha-id", "host": "host-alpha"},
-            {"name": "beta", "id": "beta-id", "host": "host-beta"},
-            {"name": "gamma", "id": "gamma-id", "host": "shared-host"},
-            {"name": "delta", "id": "delta-id", "host": "shared-host"},
-            {"name": "epsilon", "id": "epsilon-id", "host": "beta"}
-        ]});
-        let parents = |machines: &Value| lines.live_for(&hello, machines)["terminals"].as_array().unwrap()
-            .iter().map(|t| t["parent"].clone()).collect::<Vec<_>>();
-        assert_eq!(parents(&machines), vec![
+        let parents = lines.listed()["terminals"].as_array().unwrap().iter().map(|t| t["parent"].clone()).collect::<Vec<_>>();
+        assert_eq!(parents, vec![
             json!("t1"), json!("alpha/t4"), json!("t7"), json!("alpha/t4"),
             json!("t1"), json!("alpha/t4"), json!("unknown/t1"), Value::Null,
             json!("shared-host/t4"), json!("beta/t4"),
@@ -1301,6 +1396,9 @@ mod tests {
         core.routes.lock().unwrap().answered(&core.writer, 1, Ok(json!({"channel": 3})));
         assert_eq!(closed(&frames), [3]);
         assert!(core.routes.lock().unwrap().early.is_empty(), "what it sends until then is let go");
+        // Nothing else is waited for once its time is over.
+        for method in ["doc.get", "terminal.run"] { core.call_timeout(method, json!({}), Duration::from_millis(1)).unwrap_err(); }
+        assert!(core.routes.lock().unwrap().replies.is_empty());
     }
 
     #[test]
@@ -1478,7 +1576,8 @@ mod tests {
         while let Some(folder) = folders.pop() {
             for path in std::fs::read_dir(folder).unwrap().flatten().map(|e| e.path()) {
                 if path.is_dir() { folders.push(path); continue; }
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                // Git on Windows may write CRLF.
+                let text = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
                 // Tests may run anything.
                 let text = text.split("#[cfg(test)]\nmod tests").next().unwrap();
                 for start in ["call(\"", "call(core, \"", "call(&core, \"", "call_timeout(\""] {
