@@ -146,7 +146,6 @@ const RETIRED: &[(&str, &[&str])] = &[
         "8cc91a0c04b04c33a984848843257138d4c4d91d16128114185ea442c21f1dd0",
         "bc20e7639c9ade1a905fcdde89bb4a57b47ced8d5f84ba10277bb50527f65959",
     ]),
-    ("layouts/win98.svg", &["e678058d704b89dc809d85c9ecfd4b1b011d01a3589ff85d2e056091561b1c45"]),
 ];
 
 /// Removes them once the layout is gone (`mods::sync_layouts`), unless they were
