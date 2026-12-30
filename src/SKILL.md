@@ -13,10 +13,13 @@ apollo-app ls          # spaces > tabs > terminals, including pane IDs
 apollo-app status      # current layout, focus, overlays, zoom and file/mod errors
                        # app.log in the app's home: what failed before, one line each
 apollo-app commands    # available commands, arguments and descriptions
+apollo-app check-settings  # what is wrong in settings, keys, programs, themes and layouts; exits 1 then
+apollo-app report      # versions, system and counts to paste into a bug report; nothing private
 ```
 
 `ls` and `status` talk to the running window, not a new app. `commands`
-prints the built-in command list even without an open window. Do not launch bare
+prints the built-in command list even without an open window; `check-settings` and
+`report` don't need one either. Do not launch bare
 `apollo-app` to inspect it: that opens or raises the window. Do not stop,
 signal or restart the person's app or core. A window closing does not kill
 its terminals.
@@ -97,8 +100,8 @@ The agent menu checks and starts agents in the remote Unix user's
 login/interactive shell (sh, bash, zsh, dash, ksh or fish), including its
 configured PATH. Other shells keep the sh launcher.
 `terminal.open --folder /path --place down` starts the split in that folder,
-including when `--argv` supplies a program. Without `--folder`, it follows the
-focused terminal's folder. If an inherited local folder was deleted, new spaces,
+including when `--argv` supplies a program. Without `--folder`, it starts in
+`start_folder` of settings.json if that is set, else in the focused terminal's folder. If an inherited local folder was deleted, new spaces,
 tabs and splits retry in that machine's home. An explicit invalid folder
 still fails.
 `apc machine ls` lists machines. Use `apc run --on vps ...`, `apc exec --on vps ...`

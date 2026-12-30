@@ -5,7 +5,9 @@ mod alert;
 mod badge;
 mod bench;
 mod brand;
+mod check;
 mod commands;
+mod completion;
 mod control;
 mod core_bin;
 mod files;
@@ -32,6 +34,7 @@ mod mod_files;
 mod programs;
 mod project_mods;
 mod remote_shell;
+mod report;
 mod resume;
 mod settings;
 mod setup;
@@ -62,7 +65,10 @@ Usage:
   apollo-app status                 what the window shows, and any errors
   apollo-app shot [file.png]        save the current window frame (default: apollo-shot.png)
   apollo-app check <mod folder>     load a mod once and report what's wrong
+  apollo-app check-settings         say what is wrong in settings, keys, programs, themes and layouts
+  apollo-app report                 versions, system and counts for a report about a bug, nothing private
   apollo-app import <folder>       bring settings, keys, layouts, themes and mods from another home, once
+  apollo-app completion <shell>     a script that completes these in zsh, bash, fish or powershell
   apollo-app --skill                Agent Skill: driving the window, and where apc fits
   apollo-app --version
 
@@ -147,6 +153,15 @@ fn main() {
     }
     if args.get(1).is_some_and(|a| a == "import") {
         std::process::exit(import::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "check-settings") {
+        std::process::exit(check::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "report") {
+        std::process::exit(report::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "completion") {
+        std::process::exit(completion::run(&args[2..]));
     }
     // Anything else from a shell answers in the shell; only a bare launch opens the window.
     match args.get(1).map(String::as_str) {

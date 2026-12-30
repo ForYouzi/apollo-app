@@ -19,6 +19,29 @@ A layout can override them. Terminals, diffs and the file viewer keep the termin
 
 For right-to-left terminal text, set `"terminal_rtl": true` in `settings.json`. This is off by default.
 
+## Settings only in the file
+
+These have no control in **Settings**. Write them in `~/.config/apollo-app/settings.json`:
+
+```json
+{
+  "notifications": "off",
+  "sounds": { "off_for": ["codex"] },
+  "start_folder": "~/code",
+  "history_mb": 50
+}
+```
+
+| Setting | What it does | Without it |
+| --- | --- | --- |
+| `"notifications": "off"` | Shows no notification when an agent needs you or finishes. The sounds still play, and messages about the app itself still show | They show in Apollo |
+| `off_for` in `sounds` | No sounds for these kinds of agents, by their names in `programs.json`, such as `claude` or `codex` | Every agent makes them |
+| `start_folder` | Where a new space, tab or split starts. `"~"` is your home, on another machine the home there. A folder that is not there gives the home | Where the focused terminal is |
+| `history_mb` | How much history each terminal keeps, from 0 to 1024 MB. It counts for terminals you start after the change, and takes up to that much memory for each | 5 MB in apollo-core, or what its own settings say, and up to 10,000 lines in the window |
+
+Choosing **In-app** or **System** in **Settings → Alerts** takes the place of `"off"`.
+`apollo-app check-settings` says if something in the file is wrong.
+
 ## Layouts and themes
 
 A **layout** arranges the window. The built-in layouts are Apollo and Terminals. Each layout keeps its own light and dark theme.

@@ -245,7 +245,7 @@ fn write_atomic(path: &std::path::Path, text: &str) -> bool {
 }
 
 /// The mods a layout file names that aren't in mods/ (frame mods are always there).
-fn missing_mods(name: &str) -> Vec<String> {
+pub(crate) fn missing_mods(name: &str) -> Vec<String> {
     fn walk(v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Object(o) => o.iter().for_each(|(k, v)| match v {
@@ -1235,6 +1235,7 @@ impl AppWindow {
             match loaded {
                 Ok(p) => {
                     logs::set_level(p.log);
+                    crate::vt::set_history_mb(p.history_mb);
                     self.option_projection_dirty = true;
                     self.person = p;
                     self.applied("settings");
@@ -2921,7 +2922,7 @@ impl AppWindow {
     /// Plays the attention sound and, unless the person is looking at that agent,
     /// posts a notification they can click to go there.
     fn alert(&mut self, addr: &str, alert: model::Alert, looking: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if settings::get().sounds.enabled {
+        if settings::get().sounds.on_for(self.agent_kind(addr).as_deref()) {
             crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" });
         }
         // Needing the person brings a settled tab back.
@@ -2931,7 +2932,7 @@ impl AppWindow {
             self.save();
             self.publish(cx);
         }
-        if looking {
+        if looking || self.person.notifications == settings::NotificationDelivery::Off {
             return;
         }
         let rec = self.live.get(addr);
@@ -3254,6 +3255,19 @@ impl AppWindow {
         here.or_else(|| p.map(|p| p.folder.clone())).unwrap_or_else(home)
     }
 
+    /// Where a terminal starts by `start_folder` in settings.json. None: it isn't set.
+    fn start_folder(&self, on: Option<&str>) -> Option<String> {
+        let folder = self.person.start_folder.as_deref().map(str::trim).filter(|f| !f.is_empty())?;
+        let in_home = folder.strip_prefix('~').filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\'])).map(|rest| rest.trim_start_matches(['/', '\\']));
+        Some(match (in_home, on) {
+            (None, _) => folder.to_owned(),
+            // On another machine a folder begins in the home there, and no folder is that home.
+            (Some(rest), Some(_)) => rest.to_owned(),
+            (Some(""), None) => home(),
+            (Some(rest), None) => format!("{}/{rest}", home()),
+        })
+    }
+
     /// The machine a space's terminals run on, None for this one.
     fn require_document(&self, machine: Option<&str>) -> Result<(), String> {
         match self.documents.get(machine.unwrap_or("")) {
@@ -3456,7 +3470,7 @@ impl AppWindow {
         let here = || self.model.focused_pane().and_then(|p| self.model.address_of(&p))
             .filter(|a| a.split_once('/').map(|(m, _)| m) == on)
             .and_then(|a| self.cwds.get(&a).cloned());
-        let folder = folder.or_else(here).unwrap_or_else(|| if on.is_some() { String::new() } else { home() });
+        let folder = folder.or_else(|| self.start_folder(on)).or_else(here).unwrap_or_else(|| if on.is_some() { String::new() } else { home() });
         let size = self.initial_size(&Tab::new("new", "", "new-pane", "").root, "new-pane", window);
         TerminalLaunch {
             target: LaunchTarget::Space {
@@ -3475,8 +3489,8 @@ impl AppWindow {
             return Err(format!("no space {space:?}"));
         }
         let follow = folder.is_none();
-        let folder = folder.unwrap_or_else(|| self.folder_for(&space));
         let on = self.machine_of(&space);
+        let folder = folder.or_else(|| self.start_folder(on.as_deref())).unwrap_or_else(|| self.folder_for(&space));
         let size = self.initial_size(&Tab::new("new", "", "new-pane", "").root, "new-pane", window);
         Ok(TerminalLaunch {
             target: LaunchTarget::Tab { name: name.trim().to_owned(), automatic: false },
@@ -3511,9 +3525,10 @@ impl AppWindow {
         let (space, ctx, fallback) = (p.id.clone(), c.id.clone(), p.folder.clone());
         let target_addr = self.model.address_of(&target);
         let follow = folder.is_none();
-        let cwd = folder.unwrap_or_else(|| target_addr.as_ref().and_then(|a| self.cwds.get(a).cloned()).unwrap_or(fallback));
         // A split stays on the machine of the pane it splits (else its space's).
         let on = self.split_machine(target_addr.as_deref(), &space);
+        let cwd = folder.or_else(|| self.start_folder(on.as_deref()))
+            .unwrap_or_else(|| target_addr.as_ref().and_then(|a| self.cwds.get(a).cloned()).unwrap_or(fallback));
         let mut root = self.model.tab(&ctx).expect("target tab").root.clone();
         root.split(&target, axis, Node::block("new-pane".to_owned(), Content::Terminal { terminal: String::new() }), "initial-size".into());
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
@@ -9920,6 +9935,65 @@ export default class extends View {
             assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
             assert_eq!((this.veil(Some(0.5), "pa"), this.veil(Some(0.5), "pb")), (None, None), "a zoomed tab isn't veiled");
         }));
+    }
+
+    #[test]
+    fn what_only_settings_json_says_about_folders_and_alerts_counts() {
+        in_own_process("file_settings");
+    }
+
+    #[gpui::test]
+    fn file_settings(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("file_settings") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        view.update_in(cx, |this, window, cx| {
+            // `start_folder` counts only where nobody named a folder.
+            for (setting, on, folder) in [
+                ("~", None, super::home()), ("~/code", None, format!("{}/code", super::home())), ("/srv", None, "/srv".into()),
+                ("~", Some("vps"), String::new()), ("~/code", Some("vps"), "code".into()), ("/srv", Some("vps"), "/srv".into()),
+            ] {
+                this.person.start_folder = Some(setting.into());
+                let mut launch = |folder: Option<&str>| this.prepare_space("", folder.map(str::to_owned), None, None, None, on.map(str::to_owned), true, window);
+                let ours = launch(None);
+                assert_eq!((ours.cwd, ours.follow), (folder, true), "{setting} on {on:?}");
+                assert_eq!(launch(Some("/asked")).cwd, "/asked");
+            }
+            // A tab and a split start there too, not where the focused terminal is.
+            this.person.start_folder = Some("/srv".into());
+            this.model.add_space("s", "", "/tmp", crate::model::Tab::new("t", "", "p", "t1"));
+            this.cwds.insert("t1".into(), "/work".into());
+            let folders = |this: &mut super::AppWindow| (this.prepare_tab(None, "", None, None, None, true, window).unwrap().cwd, this.prepare_split(None, super::Axis::Row, None, None, window).unwrap().cwd);
+            assert_eq!(folders(this), ("/srv".to_owned(), "/srv".to_owned()));
+            this.person.start_folder = None;
+            assert_eq!(folders(this), ("/work".to_owned(), "/work".to_owned()));
+
+            // Notifications off: no alert about an agent. What the app itself has to say shows.
+            let toasts = |this: &super::AppWindow| this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast).count();
+            this.alert("t1", crate::model::Alert::Blocked, false, window, cx);
+            assert_eq!(toasts(this), 1);
+            this.person.notifications = crate::settings::NotificationDelivery::Off;
+            this.alert("t1", crate::model::Alert::Blocked, false, window, cx);
+            assert_eq!(toasts(this), 1);
+            this.error_notice("Cannot do that", "", window, cx);
+            assert_eq!(toasts(this), 2);
+        });
+
+        // Core gets `history_mb` with each terminal that starts, and only when somebody set it.
+        let (send, sent) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| {
+            send.send(request["params"].clone()).unwrap();
+            Some(Ok(json!({"address":"t9"})))
+        });
+        for (text, kept) in [("{\"history_mb\":50}", Some(json!(50))), ("{}", None)] {
+            std::fs::write(crate::settings::path(), text).unwrap();
+            view.update_in(cx, |this, _, cx| {
+                this.watched.settings = None;
+                this.read_config(cx);
+            });
+            core.run(vec![], None, json!({}), None, None, json!({})).unwrap();
+            assert_eq!(sent.try_recv().unwrap().get("history_mb").cloned(), kept);
+        }
     }
 
     #[test]

@@ -93,6 +93,17 @@ fn raise_running_at(path: &std::path::Path) -> bool {
     true
 }
 
+/// Asks the open window one thing.
+pub fn ask(cmd: &Value) -> Result<Value, String> {
+    let mut stream = UnixStream::connect(socket()).map_err(|e| format!("no {} window at {}: {e}", crate::brand::NAME, socket().display()))?;
+    let _ = stream.set_read_timeout(Some(reply_timeout(cmd) + Duration::from_secs(5)));
+    let mut line = String::new();
+    if stream.write_all(format!("{cmd}\n").as_bytes()).is_err() || BufReader::new(&stream).read_line(&mut line).is_err() {
+        return Err("the window hung up".into());
+    }
+    Ok(serde_json::from_str(&line).unwrap_or(Value::Null))
+}
+
 /// The client side; returns the process exit code.
 pub fn client(args: &[String]) -> i32 {
     if args == ["commands"] {
@@ -119,16 +130,10 @@ pub fn client(args: &[String]) -> i32 {
         },
         _ => return fail("usage: apollo-app ls | apollo-app commands | apollo-app status | apollo-app shot [file.png] | apollo-app do <command> [--arg value ... | json]"),
     };
-    let mut stream = match UnixStream::connect(socket()) {
-        Ok(s) => s,
-        Err(e) => return fail(&format!("no {} window at {}: {e}", crate::brand::NAME, socket().display())),
+    let reply = match ask(&cmd) {
+        Ok(reply) => reply,
+        Err(e) => return fail(&e),
     };
-    let _ = stream.set_read_timeout(Some(reply_timeout(&cmd) + Duration::from_secs(5)));
-    let mut line = String::new();
-    if stream.write_all(format!("{cmd}\n").as_bytes()).is_err() || BufReader::new(&stream).read_line(&mut line).is_err() {
-        return fail("the window hung up");
-    }
-    let reply: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
     if args.first().is_some_and(|v| v == "shot") {
         if let Some(error) = reply.get("error") {
             return fail(error.as_str().unwrap_or("screenshot failed"));

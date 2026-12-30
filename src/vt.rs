@@ -729,6 +729,23 @@ const MAX_HOLD: Duration = Duration::from_millis(1000);
 const SCROLLBACK_MAX_LINES: usize = 10_000;
 // Bound memory per terminal; wide or heavily styled rows may hit this first.
 const SCROLLBACK_MAX_BYTES: usize = 10_000_000;
+/// `history_mb` in settings.json.
+static HISTORY_MB: std::sync::Mutex<Option<u16>> = std::sync::Mutex::new(None);
+
+/// For terminals from now on: core gets it with each one that starts, and this window keeps as much.
+pub fn set_history_mb(mb: Option<u16>) {
+    *HISTORY_MB.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = mb;
+}
+
+pub fn history_mb() -> Option<u16> {
+    *HISTORY_MB.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The lines and bytes of history a terminal keeps here. By megabytes the bytes count: no row is as small as its share of the lines.
+fn history_limits(mb: Option<u16>) -> (usize, usize) {
+    mb.map_or((SCROLLBACK_MAX_LINES, SCROLLBACK_MAX_BYTES), |mb| (usize::from(mb) * 10_000, usize::from(mb) << 20))
+}
+
 /// Units per pixel for selection gestures (see `select`).
 const SUBPIXEL: f32 = 64.0;
 
@@ -749,7 +766,8 @@ impl Vt {
         ok(unsafe { ghostty_terminal_new(std::ptr::null(), &mut term, cols.max(1), rows.max(1)) }, "terminal_new");
         let cluster = GhosttyTerminalModeConfig { mode: GRAPHEME_CLUSTER, value: true };
         unsafe { ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &cluster as *const _ as *const c_void) };
-        Self::of(term, cols, rows, SCROLLBACK_MAX_LINES, SCROLLBACK_MAX_BYTES)
+        let (lines, bytes) = history_limits(history_mb());
+        Self::of(term, cols, rows, lines, bytes)
     }
 
     pub(crate) fn snapshot(&self) -> Vec<u8> {
@@ -780,7 +798,8 @@ impl Vt {
             ok(ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, &mut memory as *mut _ as *mut c_void), "memory_usage");
         }
         // What came is kept, also above the limits of a new one. What follows pushes the oldest out.
-        let mut vt = Self::of(term, cols, rows, SCROLLBACK_MAX_LINES.max(history as usize), SCROLLBACK_MAX_BYTES.max(memory.primary_virtual_bytes as usize));
+        let (lines, bytes) = history_limits(history_mb());
+        let mut vt = Self::of(term, cols, rows, lines.max(history as usize), bytes.max(memory.primary_virtual_bytes as usize));
         vt.shared.title_changed = true;
         vt.shared.title_changed = vt.take_title().is_some_and(|title| !title.is_empty());
         Some(vt)
@@ -2690,6 +2709,23 @@ mod tests {
                 vt.scroll_viewport(25);
             }
         }
+    }
+
+    #[test]
+    fn history_mb_sets_how_much_a_terminal_keeps() {
+        assert_eq!(history_limits(None), (10_000, 10_000_000), "as without the setting");
+        let kept = |mb| {
+            let mut term = std::ptr::null_mut();
+            ok(unsafe { ghostty_terminal_new(std::ptr::null(), &mut term, 80, 25) }, "terminal_new");
+            let (lines, bytes) = history_limits(Some(mb));
+            let mut vt = Vt::of(term, 80, 25, lines, bytes);
+            for line in 0..30_000 { vt.write(format!("{line} {}\r\n", "x".repeat(70)).as_bytes()); }
+            vt.text_rows(0, 1).total
+        };
+        let (none, two, forty) = (kept(0), kept(2), kept(40));
+        assert!(none < 1_000, "{none}");
+        assert!(two > none && two < 10_000, "{two}");
+        assert!(forty >= 30_000, "{forty}");
     }
 
     #[test]

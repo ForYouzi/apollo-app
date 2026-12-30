@@ -311,6 +311,15 @@ pub fn theme_exists(name: &str) -> bool {
     palette(name).is_ok()
 }
 
+/// Why a theme can't be shown.
+pub fn theme_problem(name: &str) -> Option<String> {
+    palette(name).err()
+}
+
+pub fn ships_theme(name: &str) -> bool {
+    PRESETS.contains(&name) || THEMES.iter().any(|(n, _)| *n == name)
+}
+
 /// Whether a theme is light (by its background), for picking its half of a pair.
 pub fn theme_is_light(name: &str) -> bool {
     palette(name).map(|(p, _)| is_light(p.background)).unwrap_or(false)
@@ -434,6 +443,12 @@ pub struct Person {
     pub sounds: Sounds,
     #[serde(skip_serializing_if = "NotificationDelivery::is_in_app")]
     pub notifications: NotificationDelivery,
+    /// Where terminals start when nobody said where. Without it: where the focused one is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_folder: Option<String>,
+    /// How much history a terminal keeps, in MB. Without it: core's setting, and 10,000 lines here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history_mb: Option<u16>,
     /// The apollo-core to use, when it isn't where Apollo looks (core_bin.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub core: Option<String>,
@@ -562,6 +577,8 @@ impl Default for Person {
             zoom: 1.0,
             sounds: Sounds::default(),
             notifications: NotificationDelivery::default(),
+            start_folder: None,
+            history_mb: None,
             core: None,
             wsl: None,
             font: None,
@@ -600,6 +617,8 @@ pub enum NotificationDelivery {
     #[default]
     InApp,
     System,
+    /// None about agents. What the app itself says still shows in it.
+    Off,
 }
 
 impl NotificationDelivery {
@@ -673,11 +692,20 @@ pub struct Sounds {
     pub done: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+    /// Kinds of agents that make none, by their keys in programs.json.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off_for: Vec<String>,
 }
 
 impl Default for Sounds {
     fn default() -> Self {
-        Sounds { enabled: true, done: None, blocked: None }
+        Sounds { enabled: true, done: None, blocked: None, off_for: Vec::new() }
+    }
+}
+
+impl Sounds {
+    pub fn on_for(&self, kind: Option<&str>) -> bool {
+        self.enabled && !kind.is_some_and(|kind| self.off_for.iter().any(|off| off.eq_ignore_ascii_case(kind)))
     }
 }
 
@@ -864,6 +892,11 @@ pub(crate) fn try_color(v: &str) -> Option<Hsla> {
     parse_hex(v).or_else(|| theme().get(v).and_then(|value| parse_hex(value)))
 }
 
+/// What is wrong in a settings.json: all of it does not count (an error), or parts of it.
+pub fn check(text: &str) -> Result<Vec<String>, String> {
+    Ok(Settings::compose(&parse_person(text)?, &Default::default(), true).problems())
+}
+
 /// Reads settings.json (writing the defaults if it's missing), or says why it can't be used.
 pub fn load_person() -> Result<Person, String> {
     let p = path();
@@ -895,11 +928,14 @@ fn normalize_wsl(wsl: Option<String>) -> Option<String> {
     wsl.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty())
 }
 
-fn parse_person(text: &str) -> Result<Person, String> {
+pub(crate) fn parse_person(text: &str) -> Result<Person, String> {
     let mut person: Person = serde_json::from_str(text).map_err(|e| e.to_string())?;
     person.wsl = normalize_wsl(person.wsl);
     if !(ZOOM_MIN..=ZOOM_MAX).contains(&person.zoom) {
         return Err(format!("zoom {} is outside {ZOOM_MIN}..{ZOOM_MAX}", person.zoom));
+    }
+    if let Some(mb) = person.history_mb.filter(|mb| *mb > 1024) {
+        return Err(format!("history_mb {mb} is outside 0..1024"));
     }
     Ok(person)
 }
@@ -1516,7 +1552,7 @@ mod tests {
     /// settings.json key.
     #[test]
     fn the_guide_explains_every_setting() {
-        let all = Person { core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), clipboard_write: false, copy_on_select: false, restore_agents: false, hidden_agents: vec![String::new()], appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
+        let all = Person { start_folder: Some(String::new()), history_mb: Some(5), core: Some(String::new()), wsl: Some(String::new()), font: Some(String::new()), font_size: Some(1.0), font_weight: Some(400), font_weight_bold: Some(700), ui_font: Some(String::new()), clipboard_write: false, copy_on_select: false, restore_agents: false, hidden_agents: vec![String::new()], appearance: Appearance::Light, updates: UpdateMode::Off, notifications: NotificationDelivery::System, theme: Some(crate::layout::ThemeChoice::One(String::new())), colors: [("text".into(), String::new())].into(), layouts: serde_json::json!({"example":{"compact":true}}), ..Person::default() };
         let keys: Vec<String> = serde_json::to_value(&all).unwrap().as_object().unwrap().keys().cloned().collect();
         let guide = include_str!("../defaults/AGENTS.md");
         let section = guide.split("## The person").nth(1).and_then(|s| s.split("\n## ").next()).unwrap_or_default();
@@ -1535,6 +1571,27 @@ mod tests {
         let system = parse_person(r#"{"notifications":"system"}"#).unwrap();
         assert_eq!(system.notifications, NotificationDelivery::System);
         assert_eq!(serde_json::to_value(system).unwrap()["notifications"], "system");
+        let off = parse_person(r#"{"notifications":"off"}"#).unwrap();
+        assert_eq!(off.notifications, NotificationDelivery::Off);
+        assert_eq!(serde_json::to_value(off).unwrap()["notifications"], "off");
+    }
+
+    #[test]
+    fn sounds_are_off_for_the_kinds_of_agents_named() {
+        let sounds = parse_person(r#"{"sounds":{"off_for":["Codex"]}}"#).unwrap().sounds;
+        assert!(sounds.on_for(Some("claude")) && sounds.on_for(None) && !sounds.on_for(Some("codex")));
+        assert!(!Sounds { enabled: false, ..sounds }.on_for(Some("claude")));
+        // Written only when somebody chose it.
+        assert_eq!(serde_json::to_value(Sounds::default()).unwrap(), serde_json::json!({"enabled":true}));
+    }
+
+    #[test]
+    fn the_history_is_whole_megabytes_as_core_takes_them() {
+        assert_eq!(parse_person("{}").unwrap().history_mb, None);
+        assert_eq!(parse_person(r#"{"history_mb":0}"#).unwrap().history_mb, Some(0));
+        assert_eq!(parse_person(r#"{"history_mb":1024}"#).unwrap().history_mb, Some(1024));
+        assert!(parse_person(r#"{"history_mb":1025}"#).unwrap_err().contains("0..1024"));
+        assert!(parse_person(r#"{"history_mb":-1}"#).is_err());
     }
 
     #[test]
