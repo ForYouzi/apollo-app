@@ -10,6 +10,9 @@
 #   scripts/look ci <cargo flags>               all of it: builds v0.2.5 and this version, draws both on
 #                                               this machine, and compares
 #
+#   scripts/look readme <test program> <folder> the pictures of README.md, of this version only
+#                                               (src/window/look/readme.rs); assets/screenshots has them
+#
 # The test program is what `cargo test --no-run` built. Every run has the same folders, PATH, time
 # zone and clock, so two runs of one program give the same bytes.
 #
@@ -50,12 +53,18 @@ draw() {
     chmod +x "$root/bin/$core"
   done
   repos "$root/user/code"
+  run "$bin" "$out" "$kind" "$root" pictures
+}
+
+# One test, with nothing of the person's: run <program> <pictures go to> <kind> <its folders> <test>
+run() {
+  local bin=$1 out=$2 kind=$3 root=$4 test=$5
   env -i HOME="$root/user" PATH="$root/bin:/usr/bin:/bin" SHELL=/bin/sh LANG=C.UTF-8 TZ=UTC TMPDIR="$root/tmp" \
     GIT_CONFIG_NOSYSTEM=1 \
     HERDR_APP_HOME="$root/home" APOLLO_APP_HOME="$root/home" \
     HERDR_APP_NO_UPDATE=1 APOLLO_APP_NO_UPDATE=1 HERDR_APP_NO_SOUND=1 APOLLO_APP_NO_SOUND=1 \
     APOLLO_LOOK="$out" APOLLO_LOOK_KIND="$kind" \
-    "$bin" --exact window::look::pictures --nocapture --test-threads=1
+    "$bin" --exact "window::look::$test" --nocapture --test-threads=1
 }
 
 # The projects the terminals are in.
@@ -75,6 +84,101 @@ repos() {
       printf 'notes\n' >notes.txt
     )
   done
+}
+
+readme() {
+  local bin out kind failed=0 runs=() all
+  bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+  out=$(cd "$2" && pwd)
+  rm -rf /tmp/apollo-readme
+  # /tmp is a link on a Mac, and git gives the real name.
+  all=$(cd /tmp && pwd -P)/apollo-readme
+  for kind in readme-here readme-devbox readme-away; do
+    mkdir -p "$all/$kind/user" "$all/$kind/devbox/home/me" "$all/$kind/bin" "$all/$kind/home" "$all/$kind/tmp"
+    projects "$all/$kind"
+    stand_in "$all/$kind"
+    run "$bin" "$out" "$kind" "$all/$kind" readme::readme &
+    runs+=($!)
+  done
+  for kind in "${runs[@]}"; do wait "$kind" || failed=1; done
+  rm -rf /tmp/apollo-readme
+  return $failed
+}
+
+# The projects in the pictures: those of this computer, and what devbox has.
+projects() (
+  export HOME=$1/user GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_DATE='2025-01-01T00:00:00Z' GIT_COMMITTER_DATE='2025-01-01T00:00:00Z'
+  export GIT_AUTHOR_NAME=me GIT_AUTHOR_EMAIL=me@example.com GIT_COMMITTER_NAME=me GIT_COMMITTER_EMAIL=me@example.com
+  while read -r name branch; do
+    mkdir -p "$1/$name"
+    (
+      cd "$1/$name"
+      git init -q -b main
+      echo "# ${name##*/}" >README.md
+      if [[ $name == user/storefront ]]; then
+        mkdir -p src/lib src/routes tests
+        echo '{ "name": "storefront", "type": "module" }' >package.json
+        touch src/server.ts src/routes/cart.ts src/routes/products.ts
+        cat >src/lib/price.ts <<'END'
+export type Item = { price: number; qty: number };
+export const total = (items: Item[]) => items.reduce((s, i) => s + i.price * i.qty, 0);
+END
+        cat >tests/cart.test.ts <<'END'
+import { expect, test } from "bun:test";
+import { total } from "../src/lib/price";
+test("adds up the cart", () => expect(total([{ price: 1200, qty: 2 }])).toBe(2400));
+END
+      fi
+      git add . && git commit -qm 'Start'
+      [[ $branch == main ]] || git switch -qc "$branch"
+      if [[ $name == user/storefront ]]; then
+        cat >src/lib/price.ts <<'END'
+export type Item = { price: number; qty: number };
+
+/** Total in cents, with an optional discount between 0 and 1. */
+export const total = (items: Item[], discount = 0) => {
+  const sum = items.reduce((s, i) => s + i.price * i.qty, 0);
+  return Math.round(sum * (1 - discount));
+};
+END
+        echo 'test("takes a discount off", () => expect(total([{ price: 999, qty: 1 }], 0.1)).toBe(899));' >>tests/cart.test.ts
+      fi
+    )
+  done <<'END'
+user/storefront discount
+user/docs-site main
+user/infra ci-arm64
+devbox/home/me/api login-fix
+devbox/home/me/training main
+END
+)
+
+# apc, as the mods and the window ask it. What runs on devbox runs here, in the folder that is its disk.
+# build-box can be reached, and has no core yet.
+stand_in() {
+  echo '{"machines":[]}' >"$1/bin/machines.json"
+  cat >"$1/bin/apc" <<END
+#!/bin/sh
+disk='$1/devbox' at='$1/devbox'
+case "\$*" in
+  --version) echo 'apollo-core $(<"$here/distribution/core-version")' ;;
+  "machine ls"*) cat '$1/bin/machines.json' ;;
+  "machine add"*) echo '{"error":{"kind":"apc_missing","message":"apc is not installed on build-box"}}'; exit 1 ;;
+  "exec --json --on devbox "*)
+    while [ "\$1" != -- ]; do [ "\$1" != --cwd ] || at=\$disk\$2; shift; done
+    shift
+    for arg; do
+      shift
+      case \$arg in /home/*) arg=\$disk\$arg ;; esac
+      set -- "\$@" "\$arg"
+    done
+    said=\$(cd "\$at" && "\$@" 2>/dev/null) && code=0 || code=\$?
+    said=\$(printf '%s\\n' "\$said" | sed "s|\$disk||g" | base64 | tr -d '\\n')
+    printf '{"code":%s,"stdout":"%s","stderr":""}' "\$code" "\$said" ;;
+  *) echo '{}' ;;
+esac
+END
+  chmod +x "$1/bin/apc"
 }
 
 compare() {
@@ -128,6 +232,6 @@ ci() {
 }
 
 case ${1:-} in
-  take | compare | old | ci) "$@" ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  take | compare | old | ci | readme) "$@" ;;
+  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
