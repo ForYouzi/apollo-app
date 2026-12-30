@@ -22,12 +22,18 @@ pub const FACTS: u8 = 5;
 pub const AUTOMATIC_INPUT: u8 = 6;
 const SIZE_CONTROL: u8 = 7;
 const SNAPSHOT: u8 = 8;
+pub const REATTACHED: u8 = 9;
 
 pub enum Stream {
     Data(Vec<u8>),
     SizeControl { cols: u16, rows: u16, leads: bool },
     /// The next piece of the whole terminal (`Snapshot`), in place of what is shown.
     Snapshot(Vec<u8>),
+    /// The program got so many more bytes of what was sent as DATA.
+    Confirmed(u64),
+    /// The line to its machine is back, for the time of this number, and the program got so many bytes
+    /// in all. Core takes no more until it gets the same frame.
+    Reattached { number: u32, received: u64 },
     /// The core ended the stream; the payload says why (e.g. the program exited).
     Closed(Value),
     /// The connection to the core dropped. The program is most likely still
@@ -543,6 +549,8 @@ pub struct Core {
 
 pub struct Attached {
     pub size_control: bool,
+    /// How many bytes of DATA with this `input_id` the program got. None: its core doesn't count them.
+    pub received: Option<u64>,
     pub channel: u32,
     pub stream: async_channel::Receiver<Stream>,
     pub terminal: Value,
@@ -718,6 +726,10 @@ impl Core {
                         leads: flags & 1 != 0,
                     },
                     SNAPSHOT => Stream::Snapshot(payload),
+                    CREDIT if let Ok(bytes) = payload.as_slice().try_into() => Stream::Confirmed(u32::from_le_bytes(bytes).into()),
+                    REATTACHED if let Some((number, received)) = payload.split_first_chunk() && let Ok(received) = received.try_into() => {
+                        Stream::Reattached { number: u32::from_le_bytes(*number), received: u64::from_le_bytes(received) }
+                    }
                     CLOSE => Stream::Closed(serde_json::from_slice(&payload).unwrap_or(Value::Null)),
                     _ => continue,
                 };
@@ -860,10 +872,11 @@ impl Core {
         self.hello["features"].as_array().is_some_and(|features| features.iter().any(|f| f == "size_control"))
     }
 
-    /// `snapshots`: painted with the whole terminal where its core has the app's Ghostty.
-    pub fn attach(&self, terminal: &str, cols: u16, rows: u16, display: Value, resumed: bool, snapshots: bool) -> Result<Attached> {
+    /// `snapshots`: painted with the whole terminal where its core has the app's Ghostty. `input_id`:
+    /// the view's own, by which core counts what it types.
+    pub fn attach(&self, terminal: &str, cols: u16, rows: u16, display: Value, resumed: bool, snapshots: bool, input_id: &str) -> Result<Attached> {
         let size_control = self.supports_size_control();
-        let mut params = json!({"terminal": terminal, "cols": cols, "rows": rows, "history": 2000, "display": display});
+        let mut params = json!({"terminal": terminal, "cols": cols, "rows": rows, "history": 2000, "display": display, "input_id": input_id});
         if snapshots {
             // The terminal's own core compares: another machine can have another one than this.
             params["paint"] = "snapshot".into();
@@ -902,7 +915,7 @@ impl Core {
             r.automatic_input.insert(channel);
         }
         let unclaimed = Unclaimed(Some((self.routes.clone(), self.writer.clone(), channel)));
-        Ok(Attached { unclaimed, channel, stream: rx, terminal: result["terminal"].clone(), size_control: params["size_control"] == true && result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
+        Ok(Attached { unclaimed, channel, received: result["input_received"].as_u64(), stream: rx, terminal: result["terminal"].clone(), size_control: params["size_control"] == true && result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
     }
 
     pub fn input(&self, channel: u32, bytes: &[u8]) {
@@ -988,12 +1001,18 @@ pub static TEST_DOCUMENTS: Mutex<std::collections::BTreeMap<(String, String), (u
 
 /// As `with_test_rpc`; `closed` hears of each stream the app closes.
 #[cfg(test)]
-pub fn with_test_closes(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static, mut closed: impl FnMut(u32) + Send + 'static) -> Arc<Core> {
+pub fn with_test_closes(rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static, mut closed: impl FnMut(u32) + Send + 'static) -> Arc<Core> {
+    with_test_frames(move |frame| if frame[4] == CLOSE { closed(u32::from_le_bytes(frame[..4].try_into().unwrap())); }, rpc)
+}
+
+/// As `with_test_rpc`; `sent` gets every frame.
+#[cfg(test)]
+pub fn with_test_frames(mut sent: impl FnMut(Vec<u8>) + Send + 'static, mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static) -> Arc<Core> {
     let (core, frames) = test_core(false);
     let (routes, writer) = (core.routes.clone(), mpsc::channel().0);
     std::thread::spawn(move || {
         for frame in frames {
-            if frame[4] == CLOSE { closed(u32::from_le_bytes(frame[..4].try_into().unwrap())); }
+            sent(frame.clone());
             if frame[..5] != [0, 0, 0, 0, DATA] { continue; }
             let request: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
             let id = request["id"].as_u64().unwrap();
@@ -1242,7 +1261,7 @@ mod tests {
                 tx.send(request["params"].clone()).unwrap();
                 Some(Ok(json!({"channel": 3, "terminal": {}, "size_control": false, "paint": given})))
             });
-            let attached = core.attach("box/t1", 80, 24, json!({"graphics": true}), false, wanted).unwrap();
+            let attached = core.attach("box/t1", 80, 24, json!({"graphics": true}), false, wanted, "view").unwrap();
             let asked = rx.recv().unwrap();
             assert_eq!(attached.snapshots, given == "snapshot");
             assert_eq!(asked["codec"].as_str(), wanted.then_some(crate::vt::snapshot_codec()));
@@ -1463,7 +1482,7 @@ mod tests {
                     frames
                 }
             });
-            let attached = core.attach("t1", 80, 24, json!({}), true, false).unwrap();
+            let attached = core.attach("t1", 80, 24, json!({}), true, false, "view").unwrap();
             if claimed { attached.unclaimed.claim(); } else { drop(attached); }
             assert_eq!(closed(&peer.join().unwrap()), if claimed { vec![] } else { vec![3] });
         }
@@ -1502,7 +1521,7 @@ mod tests {
             reply(second, 8, b"fitted grid");
             assert_eq!(frames.recv_timeout(Duration::from_secs(1)).unwrap(), encode(7, CLOSE, &[]));
         });
-        let attached = core.attach("older/t1", 120, 40, json!({}), true, true).unwrap();
+        let attached = core.attach("older/t1", 120, 40, json!({}), true, true, "view").unwrap();
         assert!(!attached.size_control);
         assert_eq!(attached.channel, 8);
         assert!(matches!(attached.stream.try_recv(), Ok(Stream::Data(bytes)) if bytes == b"fitted grid"));
@@ -1548,8 +1567,8 @@ mod tests {
         );
         let result = core.call("terminal.run", json!({"argv": ["sh", "-c", program]})).unwrap();
         let t = result["address"].as_str().unwrap();
-        let idle = core.attach(t, 80, 24, json!({}), false, false).unwrap();
-        let leader = core.attach(t, 100, 30, json!({}), false, false).unwrap();
+        let idle = core.attach(t, 80, 24, json!({}), false, false, "idle").unwrap();
+        let leader = core.attach(t, 100, 30, json!({}), false, false, "leader").unwrap();
         let capable = core.routes.lock().unwrap().automatic_input.contains(&idle.channel);
         let mut idle_vt = crate::vt::Vt::new(80, 24);
         let mut leader_vt = crate::vt::Vt::new(100, 30);

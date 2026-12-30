@@ -902,7 +902,7 @@ The main ones:
   images are converted to PNG before sending,
   `terminal.send_key {keys, terminal?}` (one key in keys.json syntax, defaulting to
   the focused terminal; requires an attached view and uses the terminal's current
-  keyboard mode and typing connection),
+  keyboard mode and typing connection; while apollo-core restarts it is kept as typing is),
   `terminal.right_click {to: "program" | "menu", terminal?}` (where right-clicks go
   when the program takes the mouse; kept as its label `apollo.right-click=program`;
   Shift+right-click is always Apollo's menu),
