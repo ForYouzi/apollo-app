@@ -103,7 +103,7 @@ fn one_in_the_background(cx: &mut gpui::TestAppContext) {
     assert_eq!(run(cx, "agent.background", json!({"terminal":"t1"})), json!({"ok":true}), "it is there already");
     assert!(!requests.try_iter().any(|(method, _)| method == "terminal.kill"));
     // It is an agent like the others: the keys go to it, and it opens over the tab.
-    for at in [None, Some("t1"), Some("t3"), None] {
+    for at in [Some("t1"), Some("t3"), None, Some("t1")] {
         run(cx, "agent.next", json!({}));
         assert_eq!(over(cx).as_deref(), at);
     }

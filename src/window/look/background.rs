@@ -46,7 +46,7 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
     assert!(std::process::Command::new("apc").args(["server", "restart"]).output().unwrap().status.success());
     restarted(&mut look);
     same(&shown(&mut look), &after, true, "core restarted");
-    crash(&core);
+    crash(&Core::connect().unwrap());
     restarted(&mut look);
     in_its_conversation();
     look.wait();
