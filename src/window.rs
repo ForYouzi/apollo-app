@@ -16,6 +16,7 @@ mod pane_commands;
 mod pane_drag;
 mod pane_size;
 mod peek;
+mod presence;
 pub(crate) mod machines;
 mod projects;
 mod shared;
@@ -658,6 +659,7 @@ pub struct AppWindow {
     written_seen: HashMap<String, u64>,
     /// Agents the person is looking at, and the turn they were shared as seen at.
     looked: HashMap<String, u64>,
+    presence: presence::Presence,
     watched: Watched,
     /// Core's terminal records by address.
     live: HashMap<String, Value>,
@@ -819,6 +821,7 @@ impl AppWindow {
             peek_keys: false,
             written_seen: HashMap::new(),
             looked: HashMap::new(),
+            presence: Default::default(),
             watched: Watched::default(),
             live: HashMap::new(),
             listed_once: false,
@@ -895,6 +898,7 @@ impl AppWindow {
             if mods::publish_window(this.window_json(window)) {
                 this.refresh_snapshot_mods(cx);
             }
+            this.tell_presence(window, cx);
         }));
         let closing = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -2130,6 +2134,7 @@ impl AppWindow {
         self.save();
         // Other windows show it as soon as this one does.
         self.flush_documents(false, window, cx);
+        self.tell_presence(window, cx);
         cx.notify();
     }
 
@@ -2580,6 +2585,7 @@ impl AppWindow {
         self.save();
         self.draining = true;
         self.end_popup();
+        self.end_presence();
         QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
         while let Some(address) = self.pending_terminals.keys().next().cloned() {
             let pending = self.pending_terminals.remove(&address).unwrap();
@@ -2990,7 +2996,7 @@ impl AppWindow {
     /// posts a notification they can click to go there.
     fn alert(&mut self, addr: &str, alert: model::Alert, looking: bool, window: &mut Window, cx: &mut Context<Self>) {
         if settings::get().sounds.on_for(self.agent_kind(addr).as_deref()) {
-            crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" });
+            self.if_it_rings(addr, window, cx, move |_, _, _| crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" }));
         }
         // Needing the person brings a settled tab back.
         if let Some(ctx) = self.model.pane_of(&self.root_agent(addr)).and_then(|p| self.model.tab_of(&p)).map(|c| c.id.clone())
@@ -3018,7 +3024,9 @@ impl AppWindow {
             "title": title, "body": place, "level": level,
             "action": { "name": "agent.focus", "args": { "terminal": addr } },
         });
-        self.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
+        let show = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
+        // One in the window disturbs nobody.
+        if self.person.notifications == settings::NotificationDelivery::System { self.if_it_rings(addr, window, cx, show); } else { show(self, window, cx); }
     }
 
     /// What a terminal is called: its agent, its pane, itself, or the program it runs.
@@ -5603,6 +5611,7 @@ impl AppWindow {
                 self.refresh_snapshot_mods(cx);
             }
         }
+        self.tell_presence(window, cx);
         let dark = is_dark(window.appearance());
         if dark != self.system_dark {
             self.system_dark = dark;

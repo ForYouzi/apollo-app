@@ -456,7 +456,7 @@ fn patience(method: &str, params: &Value) -> Duration {
 pub const GENERATION: u64 = 2;
 /// What the app calls on the core: a core without one of them can't run it.
 pub const USES: &[&str] = &[
-    "events.subscribe", "server.status", "doc.get", "doc.set",
+    "events.subscribe", "server.status", "doc.get", "doc.set", "doc.list",
     "terminal.run", "terminal.list", "terminal.get", "terminal.read", "terminal.send", "terminal.interrupt", "terminal.label", "terminal.keep",
     "terminal.kill", "terminal.attach", "terminal.clear", "terminal.processes", "terminal.resume", "terminal.recover",
     "machine.list", "machine.add", "machine.connect", "machine.disconnect", "machine.update", "machine.rename", "machine.rm", "machine.exec",
@@ -633,8 +633,17 @@ fn read_hello(stdin: &mut impl Write, stdout: &mut impl BufRead) -> Result<Value
 impl Core {
     /// Connects to the user's core (starting it if needed) and switches to framed mode.
     pub fn connect() -> Result<Arc<Core>> {
+        Self::connect_with(&["connect"])
+    }
+
+    /// As a client of another machine's own core.
+    pub fn connect_on(machine: &str) -> Result<Arc<Core>> {
+        Self::connect_with(&["connect", "--on", machine])
+    }
+
+    fn connect_with(args: &[&str]) -> Result<Arc<Core>> {
         let mut child = crate::core_bin::command()
-            .arg("connect")
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

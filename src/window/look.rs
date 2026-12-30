@@ -71,6 +71,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             "machine.list" => w.machines.clone(),
             "terminal.list" => json!({ "terminals": w.terminals }),
             "machine.connect" => w.machines["machines"][0].clone(),
+            "doc.get" | "doc.set" if params["name"] != apollo_layout::DOCUMENT => json!({ "version": 1 }),
             "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).map_or(Value::Null, layout) }),
             "doc.set" => {
                 w.documents.insert(on, params["value"].clone());
@@ -388,6 +389,34 @@ fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
         look.cx.advance_clock(Duration::from_millis(100));
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Apollo TUI gives its own size to terminals that nobody looks at, so it has to know this window.
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn other_clients_know_what_this_window_shows_on_a_real_core() {
+    let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
+    assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+    crate::core_bin::use_core(crate::core_bin::find(None).unwrap().expect("apollo-core on PATH"));
+    mods::write_workspace().unwrap();
+    let mut look = open("core", out, Default::default(), |_| Core::connect().unwrap());
+    let core = look.edit(|this, _, _| this.core.clone());
+    let windows = || {
+        let list = core.call("doc.list", json!({ "prefix": "apollo.window." })).unwrap();
+        list["docs"].as_array().unwrap().iter().map(|d| core.call("doc.get", json!({ "name": d["name"] })).unwrap()["value"].clone()).collect::<Vec<_>>()
+    };
+    let shows = |look: &mut Look, what: &str, terminals: &[&str]| until(look, what, |_| matches!(&windows()[..], [one] if one["shows"] == json!(terminals)));
+    look.wait();
+    look.run("space.new", json!({ "name": "storefront", "argv": ["/bin/sleep", "600"] }));
+    shows(&mut look, "the first terminal", &["t1"]);
+    let left = windows()[0]["expires_ms"].as_u64().unwrap().saturating_sub(model::now_ms());
+    assert!((30_000..=60_000).contains(&left), "{left}");
+    look.run("tab.new", json!({ "argv": ["/bin/sleep", "600"] }));
+    shows(&mut look, "the new tab in its place", &["t2"]);
+    look.run("pane.split", json!({ "direction": "right", "argv": ["/bin/sleep", "600"] }));
+    shows(&mut look, "both panes of the tab", &["t2", "t3"]);
+    look.edit(|this, window, cx| this.drain_documents(window, cx));
+    assert!(windows().is_empty(), "the window is closed");
 }
 
 /// Its conversation starts in the folder that a person names, and it waits on when that isn't there.
