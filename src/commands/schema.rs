@@ -38,9 +38,9 @@ fn arg(command: &str, name: &str) -> Option<Value> {
 
 /// Left out and null are the same.
 fn or_null(mut schema: Value) -> Value {
-    if let Some(list) = schema["enum"].as_array_mut() { list.push(Value::Null); }
-    if let Some(kind) = schema["type"].as_str().map(str::to_owned) { schema["type"] = json!([kind, "null"]); }
-    if let Some(list) = schema["anyOf"].as_array_mut() { list.push(json!({ "type": "null" })); }
+    if let Some(list) = schema.get_mut("enum").and_then(Value::as_array_mut) { list.push(Value::Null); }
+    if let Some(kind) = schema.get_mut("type") { *kind = json!([kind.take(), "null"]); }
+    if let Some(list) = schema.get_mut("anyOf").and_then(Value::as_array_mut) { list.push(json!({ "type": "null" })); }
     schema
 }
 
@@ -183,6 +183,8 @@ mod tests {
         }
         let document = document();
         let args = &document["commands"]["shell.run"]["args"];
+        assert_eq!(args["properties"]["place"], json!({ "type": ["string", "null"], "enum": ["popup", "tab", "right", "down", "background", null] }));
+        assert_eq!(document["commands"]["pane.close"]["args"]["properties"], json!({ "pane": { "type": ["string", "null"] } }));
         assert_eq!(misfit(args, &json!({ "line": "lazygit", "place": "popup", "width": null })), None);
         for wrong in [json!({}), json!({ "line": 3 }), json!({ "line": "x", "place": "left" }), json!({ "line": "x", "typo": 1 })] {
             assert!(misfit(args, &wrong).is_some(), "{wrong}");

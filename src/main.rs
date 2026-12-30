@@ -56,9 +56,11 @@ apollo-app: the ", brand::name!(), " desktop app. With no arguments it opens the
 Usage:
   apollo-app                        open the window
   apollo-app ls                     spaces, their tabs and terminals, in the open window
-             [--space <id or name>]  only that space; --mine: the one your terminal is in; --table: as a table
+                                    --space <id or name>: only that one; --mine: the one your
+                                    terminal is in; --table: a line for each terminal
   apollo-app do <command> [args]    run a command: --name api --argv '[\"pi\"]', or one JSON object
-  apollo-app commands               every command, its arguments, what it does; --schema: with every type and answer
+  apollo-app commands               every command, its arguments, what it does
+                                    --schema: their types and answers, as JSON Schema
   apollo-app status                 what the window shows, and any errors
   apollo-app shot [file.png]        save the current window frame (default: apollo-shot.png)
   apollo-app check <mod folder>     load a mod once and report what's wrong
