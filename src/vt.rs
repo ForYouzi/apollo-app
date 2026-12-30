@@ -748,7 +748,7 @@ impl Vt {
         ok(unsafe { ghostty_terminal_new(std::ptr::null(), &mut term, cols.max(1), rows.max(1)) }, "terminal_new");
         let cluster = GhosttyTerminalModeConfig { mode: GRAPHEME_CLUSTER, value: true };
         unsafe { ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &cluster as *const _ as *const c_void) };
-        Self::of(term, cols, rows)
+        Self::of(term, cols, rows, SCROLLBACK_MAX_LINES, SCROLLBACK_MAX_BYTES)
     }
 
     pub(crate) fn snapshot(&self) -> Vec<u8> {
@@ -765,23 +765,28 @@ impl Vt {
     /// and the keyboard stack. None when it can't be read. Images come behind it, as output.
     pub fn restored(snapshot: &[u8]) -> Option<Vt> {
         let (mut term, mut cols, mut rows): (GhosttyTerminal, u16, u16) = (std::ptr::null_mut(), 0, 0);
+        let mut history = 0u64;
+        let mut memory = GhosttyTerminalMemoryUsage { size: size_of::<GhosttyTerminalMemoryUsage>(), ..Default::default() };
         unsafe {
             let mut decoder = std::ptr::null_mut();
             if ghostty_snapshot_decoder_new_buf(std::ptr::null(), &mut decoder, snapshot.as_ptr(), snapshot.len()) != GHOSTTY_SUCCESS { return None; }
             let read = ghostty_snapshot_decoder_decode(decoder, &mut term);
+            ghostty_snapshot_decoder_get(decoder, GHOSTTY_SNAPSHOT_DECODER_DATA_HISTORY_ROWS_PRIMARY, &mut history as *mut _ as *mut c_void);
             ghostty_snapshot_decoder_free(decoder);
             if read != GHOSTTY_SUCCESS || term.is_null() { return None; }
             ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_COLS, &mut cols as *mut _ as *mut c_void);
             ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_ROWS, &mut rows as *mut _ as *mut c_void);
+            ok(ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, &mut memory as *mut _ as *mut c_void), "memory_usage");
         }
-        let mut vt = Self::of(term, cols, rows);
+        // What came is kept, also above the limits of a new one. What follows pushes the oldest out.
+        let mut vt = Self::of(term, cols, rows, SCROLLBACK_MAX_LINES.max(history as usize), SCROLLBACK_MAX_BYTES.max(memory.primary_virtual_bytes as usize));
         vt.shared.title_changed = true;
         vt.shared.title_changed = vt.take_title().is_some_and(|title| !title.is_empty());
         Some(vt)
     }
 
     /// Everything around a terminal: what draws it, types into it and hears from it.
-    fn of(term: GhosttyTerminal, cols: u16, rows: u16) -> Vt {
+    fn of(term: GhosttyTerminal, cols: u16, rows: u16, max_lines: usize, max_bytes: usize) -> Vt {
         unsafe {
             let mut state = std::ptr::null_mut();
             ok(ghostty_render_state_new(std::ptr::null(), &mut state), "render_state_new");
@@ -819,8 +824,8 @@ impl Vt {
             ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images as *const _ as *const c_void);
 
             shared.capture(term);
-            ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &SCROLLBACK_MAX_BYTES as *const _ as *const c_void), "scrollback_max_bytes");
-            ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &SCROLLBACK_MAX_LINES as *const _ as *const c_void), "scrollback_max_lines");
+            ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &max_bytes as *const _ as *const c_void), "scrollback_max_bytes");
+            ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &max_lines as *const _ as *const c_void), "scrollback_max_lines");
 
             let mut gesture = std::ptr::null_mut();
             ok(ghostty_selection_gesture_new(std::ptr::null(), &mut gesture), "selection_gesture_new");
@@ -2311,6 +2316,34 @@ mod tests {
         back.set_theme(Theme { palette16: [Rgb(1, 2, 3); 16], ..mine });
         assert_eq!(back.frame().rows[3][0].fg, Rgb(1, 2, 3));
         assert!(back.take_replies().is_empty());
+    }
+
+    #[test]
+    fn a_snapshot_longer_than_what_a_new_terminal_keeps_is_not_cut() {
+        // As core keeps it: by its size alone, which a person can set.
+        let long = |cols: u16, lines: usize| {
+            let mut vt = Vt::new(cols, 4);
+            for option in [GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES] {
+                ok(unsafe { ghostty_terminal_set(vt.term, option, std::ptr::null()) }, "no limit");
+            }
+            for n in 0..lines { vt.write(format!("line {n}\r\n").as_bytes()); }
+            vt
+        };
+        let first = |vt: &Vt| vt.text_rows(0, 1).rows[0].cells.iter().map(|c| c.text.as_str()).collect::<String>().trim_end().to_owned();
+        // More lines than a new one keeps, then more bytes; also below a full-screen program.
+        for (cols, lines, alt) in [(20, 25_000, false), (20, 25_000, true), (400, 9_000, false)] {
+            let mut vt = long(cols, lines);
+            let total = vt.text_rows(0, 1).total;
+            assert!(total > lines as u64);
+            if alt { vt.write(b"\x1b[?1049h"); }
+            let mut back = Vt::restored(&vt.snapshot()).unwrap();
+            if alt { back.write(b"\x1b[?1049l"); }
+            assert_eq!((back.text_rows(0, 1).total, first(&back)), (total, "line 0".into()), "{cols} columns, {lines} lines, {alt}");
+            // It doesn't grow from there on.
+            for n in 0..lines { back.write(format!("more {n}\r\n").as_bytes()); }
+            let now = back.text_rows(0, 1).total;
+            assert!(now < total + total / 10, "{now} of {total}");
+        }
     }
 
     #[test]

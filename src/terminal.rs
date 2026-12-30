@@ -636,6 +636,7 @@ impl TerminalView {
         cx.notify();
         match attached {
             Ok(attached) => {
+                attached.unclaimed.claim();
                 self.lost = false;
                 // From here, not from the dial, which can take seconds. After it, a
                 // full-screen program is one that has just started. A snapshot has the links.
@@ -4435,7 +4436,7 @@ mod tests {
         let (_tx, stream) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::apc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: false };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
 
             terminal.ingest([super::Stream::SizeControl { cols: 88, rows: 24, leads: false }], cx);
@@ -4471,7 +4472,7 @@ mod tests {
         let (_output, stream) = async_channel::unbounded();
         let row = |terminal: &super::TerminalView| terminal.grid.borrow().vt.viewport_row(0).unwrap().iter().map(|c| c.text.clone()).collect::<String>();
         terminal.update(cx, |terminal, cx| {
-            let attached = crate::apc::Attached { channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: true };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: Value::Null, size_control: true, snapshots: true };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             while frames.try_recv().is_ok() {}
             terminal.ingest([SizeControl { cols: 30, rows: 5, leads: true }, Data(b"old".to_vec())], cx);
@@ -4551,7 +4552,7 @@ mod tests {
             cx.executor().advance_clock(Duration::from_secs(9));
             let (_output, stream) = async_channel::unbounded();
             terminal.update(cx, |terminal, cx| {
-                let attached = crate::apc::Attached { channel: 7, stream, terminal: serde_json::Value::Null, size_control: true, snapshots: false };
+                let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream, terminal: serde_json::Value::Null, size_control: true, snapshots: false };
                 assert!(terminal.attached(Ok(attached), (120, 40), cx).is_some());
             });
             while frames.try_recv().is_ok() {}
@@ -4588,7 +4589,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         terminal.update(cx, |terminal, cx| {
             terminal.fit(114, 30, size(px(8.), px(18.)), 1.);
-            let attached = crate::apc::Attached { channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false, snapshots: false };
+            let attached = crate::apc::Attached { unclaimed: Default::default(), channel: 7, stream: rx, terminal: json!({"title": "outdated replay"}), size_control: false, snapshots: false };
             assert!(terminal.attached(Ok(attached), (120, 40), cx).is_none());
             assert!(terminal.grid.borrow().channel.is_none());
             assert_ne!(terminal.title, "outdated replay");

@@ -440,6 +440,27 @@ mod tests {
     }
 
     #[test]
+    fn unknown_fields_of_a_pane_and_what_holds_it_survive_a_read_and_write() {
+        let mut text = serde_json::json!({"spaces":[{"id":"s","name":"work","folder":"/w","tabs":[{"id":"t","name":"","root":
+            {"id":"t","type":"row","grid":{"columns":2},"children":[
+                {"id":"p","type":"block","content":{"terminal":"t1"},"number":1,"badge":{"text":"new"},"locked":true},
+                {"id":"k","type":"stack","active":"q","folded":["q"],"children":[{"id":"q","type":"block","content":{"terminal":"t2"},"number":2}]}]}}]}]});
+        let read: Document = serde_json::from_value(text.clone()).unwrap();
+        for machine in [None, Some("mac")] {
+            let mut m = Model::default();
+            read.replace(&mut m, machine);
+            assert_eq!(serde_json::to_value(Document::capture(&m, machine)).unwrap(), text, "{machine:?}: nothing to write");
+            let id = |s: &str| qualify(s, machine);
+            m.tab_mut(&id("t")).unwrap().root.find_mut(&id("p")).unwrap().title = Some("login fix".into());
+            let written = serde_json::to_value(Document::capture(&m, machine)).unwrap();
+            let was = &mut text["spaces"][0]["tabs"][0]["root"]["children"][0];
+            was["title"] = "login fix".into();
+            assert_eq!(&written["spaces"][0]["tabs"][0]["root"]["children"][0], &*was);
+            was.as_object_mut().unwrap().remove("title");
+        }
+    }
+
+    #[test]
     fn shared_fields_can_be_omitted() {
         let doc: Document = serde_json::from_value(serde_json::json!({"spaces":[{"id":"s","tabs":[{"id":"t"}]}]})).unwrap();
         assert_eq!(doc.spaces[0].name, "");

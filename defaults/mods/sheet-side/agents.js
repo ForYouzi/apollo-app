@@ -1,6 +1,6 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, panes, spaces, machines, machineLabel, apc, openOverlay, run, setShared, shared, setAgentOrder, window } from "apollo";
+import { agents, terminals, panes, spaces, machines, machineLabel, openOverlay, run, setShared, shared, setAgentOrder, window } from "apollo";
 import { markFill } from "./spaces.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -135,7 +135,6 @@ export class AgentList {
   constructor(cx, persist) {
     this.persist = persist;
     this.pendingPins = new Map();
-    this.writingPins = new Set();
     this.restoringPins = new Set();
     this.changed = this.savedChanges();
 
@@ -175,46 +174,20 @@ export class AgentList {
     if (pending.length !== pins.length) localStorage.setItem("agents.pendingPins", JSON.stringify(pending));
   }
 
+  // The row shows a click at once: until the core has it, or for a few seconds.
   togglePin(agent, cx) {
-    const request = this.pendingPins.get(agent.address);
-    this.writePin(agent.address, !(request?.visible ? request.pinned : agent.pinned), cx);
-  }
-
-  writePin(address, pinned, cx) {
-    const request = { pinned, accepted: false, visible: true };
+    const { address } = agent, before = this.pendingPins.get(address);
+    // While an earlier click is on its way, the row's own pin can still be from before it.
+    const request = { pinned: !(before ?? agent).pinned, first: !before };
     this.pendingPins.set(address, request);
     this.hovered = null;
     cx.notify();
-    // The feedback can expire while an older request still holds up this one.
     cx.timer.after(4000, cx => {
       if (this.pendingPins.get(address) !== request) return;
-      request.visible = false;
-      if (request.accepted) this.pendingPins.delete(address);
+      this.pendingPins.delete(address);
       cx.notify();
     });
-
-    // Use the same core label as terminal.pin, with a result we can check.
-    // Serialize clicks on one row so a slow pin cannot overwrite a newer unpin.
-    if (this.writingPins.has(address)) return;
-    this.writingPins.add(address);
-    cx.spawn(async cx => {
-      try {
-        for (let next = this.pendingPins.get(address); next; next = this.pendingPins.get(address)) {
-          let accepted = false;
-          try {
-            const result = await apc(["label", address, `apollo.pinned=${next.pinned ? "1" : ""}`]);
-            accepted = result.code === 0;
-          } catch {}
-          if (this.pendingPins.get(address) !== next) continue;
-          if (accepted && next.visible) next.accepted = true;
-          else this.pendingPins.delete(address);
-          cx.notify();
-          break;
-        }
-      } finally {
-        this.writingPins.delete(address);
-      }
-    });
+    run("terminal.pin", { terminal: address, pinned: request.pinned });
   }
 
   track(list, now) {
@@ -281,8 +254,8 @@ export class AgentList {
     if (this.persist) this.restorePins(all);
     const list = agents().map(agent => {
       const request = this.pendingPins.get(agent.address);
-      if (!request?.visible) return agent;
-      if (request.accepted && agent.pinned === request.pinned) {
+      if (!request) return agent;
+      if (request.first && agent.pinned === request.pinned) {
         this.pendingPins.delete(agent.address);
         return agent;
       }

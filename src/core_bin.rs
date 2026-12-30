@@ -61,6 +61,11 @@ pub fn use_core(bin: PathBuf) {
     *BIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bin);
 }
 
+/// There is no core here: a mod's `apc()` fails, and runs no other program of that name.
+pub fn use_none() {
+    *BIN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some("apollo-core".into());
+}
+
 /// PATH where `apc` finds `bin`, or None if it already does. The folder goes
 /// just before the first entry that may hold another `apc`, so NixOS keeps
 /// /run/wrappers/bin ahead of it.
@@ -427,6 +432,26 @@ pub(crate) mod tests {
         use_core(core.clone());
         let path = std::env::var_os("PATH").unwrap();
         assert!(std::env::split_paths(&path).next().is_some_and(|first| first == core.parent().unwrap()), "programs find ours first: {path:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_runs_the_core_and_no_other_program_called_apc() {
+        let root = std::env::temp_dir().join(format!("apollo-core-check-{}", std::process::id()));
+        let path = std::env::join_paths([fixtures().join("other"), "/usr/bin".into(), "/bin".into()]).unwrap();
+        if std::env::var_os("APOLLO_TEST_ALONE").is_none() { std::fs::create_dir_all(&root).unwrap(); }
+        if !alone("core_bin::tests::a_check_runs_the_core_and_no_other_program_called_apc", &[("PATH", &path), ("HOME", root.as_os_str()), ("APOLLO_APP_HOME", root.as_os_str())]) {
+            std::fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        let apc = || crate::mods::run_blocking("apc", &["ls".into()], None, Duration::from_secs(20));
+        // SAFETY: this process runs this test only.
+        unsafe { std::env::set_var("APOLLO_CORE_DIRS", fixtures().join("other")) };
+        crate::prepare_check().unwrap();
+        assert!(apc().is_err(), "no core: nothing answers");
+        std::fs::write(crate::settings::path(), serde_json::json!({ "core": fixtures().join("apollo-core") }).to_string()).unwrap();
+        crate::prepare_check().unwrap();
+        assert_eq!(apc().unwrap().1.trim(), "apollo-core 0.1.1", "the one in the settings, as for the window");
     }
 
     #[test]

@@ -368,8 +368,8 @@ fn agent(pane: &Pane, listed: &(u32, Vec<String>), system: &dyn System) -> Optio
 }
 
 /// Tells the core how to bring back the Claude in front in each pane; with `on` false
-/// (`restore_agents`), that none comes back in the terminals it was told about. Off the UI
-/// thread. `generation` counts the cores the app was connected to.
+/// (`restore_agents`), that none comes back there, nor in the terminals it was told about: an
+/// earlier run of the app may have told it. Off the UI thread. `generation` counts the cores the app was connected to.
 pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn System, told: &mut Told) {
     if told.generation != generation {
         told.generation = generation;
@@ -387,9 +387,6 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
             told.words.remove(&pane.address);
             continue;
         }
-        if !on {
-            continue;
-        }
         // One behind another program may change without the core listing it.
         if !told.agents.get(&pane.address).is_some_and(|a| a.listed == *listed && claude(&listed.1).is_some()) {
             // What isn't certain waits for the next pass: a guess could bring the wrong one back.
@@ -403,6 +400,10 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
         }
         let agent = &told.agents[&pane.address];
         let who = (agent.process.pid, agent.process.started_ms);
+        if !on {
+            backs.push((pane.address.clone(), who, None));
+            continue;
+        }
         // Its files can't be read just now: it still has what it had.
         let back = back(agent, home).unwrap_or_else(|| told.words.get(&pane.address).filter(|w| w.who == who).and_then(|w| w.back.clone()));
         backs.push((pane.address.clone(), who, back));
@@ -411,7 +412,7 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
     if on {
         one_of_each(&mut backs, system, told);
     } else {
-        backs.extend(told.words.iter().map(|(address, word)| (address.clone(), word.who, None)));
+        backs.extend(told.words.iter().filter(|(address, _)| !front.contains(*address)).map(|(address, word)| (address.clone(), word.who, None)));
     }
     backs.retain(|(address, who, back)| told.words.get(address).is_none_or(|w| w.old && front.contains(address) || w.who != *who || w.back != *back));
     // What is taken back goes first, so no conversation is ever kept for two terminals.
@@ -1006,9 +1007,13 @@ mod tests {
     fn turned_off_none_comes_back() {
         let home = two("off");
         let mut system = running(&["claude"]);
+        // An earlier run of the app told the core. This one starts turned off, and says it once.
+        system.pass(&home, true, 20, &mut Told::default());
+        assert_eq!(system.back(), resume(ID));
         let mut told = Told::default();
-        system.pass(&home, false, 20, &mut told);
-        assert_eq!(system.told(), 0, "a window started turned off says nothing");
+        for _ in 0..3 { system.pass(&home, false, 20, &mut told); }
+        assert_eq!((system.back(), system.told(), system.asked.get()), (None, 2, 2));
+        system.said.borrow_mut().clear();
         system.pass(&home, true, 20, &mut told);
         std::fs::remove_file(home.join(".claude/sessions/20.json")).unwrap();
         system.busy = true;
@@ -1161,10 +1166,21 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         let second = open(ID, &format!("claude --resume {ID}"));
         let ended = open(OTHER, "claude");
         let alone = open(THIRD, "claude --model opus 'the first message'");
+        // One the app told the core of, before it was started again with this turned off.
+        const OFF: &str = "22222222-3333-4444-5555-666666666666";
+        let off = open(OFF, "claude");
+        let says = |on: bool| until("a word on it", || {
+            let mut told = Told::default();
+            let record = core.call("terminal.get", json!({"terminal": off})).unwrap();
+            tend(&[pane(&record, &HashMap::new())?], on, &home, 1, &Here::new(&core).unwrap(), &mut told);
+            told.words.values().next().filter(|w| w.back.is_some() == on).map(drop)
+        });
+        says(true);
+        says(false);
         let mut told = Told::default();
         let mut pass = || {
             let list = core.call("terminal.list", json!({})).unwrap();
-            let panes: Vec<_> = list["terminals"].as_array().unwrap().iter().filter_map(|t| pane(t, &HashMap::new())).collect();
+            let panes: Vec<_> = list["terminals"].as_array().unwrap().iter().filter(|t| t["address"] != off.as_str()).filter_map(|t| pane(t, &HashMap::new())).collect();
             tend(&panes, true, &home, 1, &Here::new(&core).unwrap(), &mut told);
             told.words.values().filter(|w| w.back.is_some()).count()
         };
@@ -1172,17 +1188,17 @@ while [ ! -e "$HOME/end-$id" ]; do sleep 0.2; done
         std::fs::write(home.join(format!("end-{OTHER}")), "").unwrap();
         // The core lets go of one that ended after two seconds.
         std::thread::sleep(Duration::from_secs(5));
-        assert_eq!(started().len(), 4);
+        assert_eq!(started().len(), 5);
 
         crash(&core);
         let core = until("the core again", || Core::connect().ok());
-        let mut back = until("both agents", || Some(started()).filter(|s| s.len() >= 6))[4..].to_vec();
+        let mut back = until("both agents", || Some(started()).filter(|s| s.len() >= 7))[5..].to_vec();
         until("every shell", || {
             let list = core.call("terminal.list", json!({})).unwrap();
-            [&first, &second, &ended, &alone].iter().all(|a| list["terminals"].as_array().unwrap().iter().any(|t| t["address"] == ***a && t["pid"].is_u64())).then_some(())
+            [&first, &second, &ended, &alone, &off].iter().all(|a| list["terminals"].as_array().unwrap().iter().any(|t| t["address"] == ***a && t["pid"].is_u64())).then_some(())
         });
         std::thread::sleep(Duration::from_secs(2));
-        assert_eq!(started().len(), 6, "{:?}", started());
+        assert_eq!(started().len(), 7, "{:?}", started());
         back.sort();
         let mut expected = [format!("{second} --resume {ID}"), format!("{alone} --model opus --resume {THIRD}")];
         expected.sort();
