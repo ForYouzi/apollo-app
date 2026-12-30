@@ -62,7 +62,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("terminal.start_again", &[opt("terminal"), opt("folder")], "Start a terminal that waits because its folder is gone, with its conversation: in this folder (asks the person when no folder). Default: the focused one. It starts by itself when its folder is back."),
     cmd("terminal.right_click", &[req("to"), opt("terminal")], concat!("Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: \"program\" or \"menu\" (", crate::brand::name!(), "'s, the default). Shift+right-click is always the menu.")),
     cmd("terminal.pin", &[req("terminal"), req("pinned")], "Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every client shows them, and end with it."),
-    cmd("terminal.kill", &[req("terminal")], "End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a apollo.space label. Core still applies parent-lifetime rules."),
+    cmd("terminal.kill", &[req("terminal")], "End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules."),
     // What you see.
     cmd("space.select", &[opt("index"), opt("id")], "Show a space (by position or id)."),
     cmd("space.next", &[], "Show the next space."),

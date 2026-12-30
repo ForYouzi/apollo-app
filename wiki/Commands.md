@@ -276,7 +276,7 @@ Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pi
 
 ## `terminal.kill`
 
-End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a apollo.space label. Core still applies parent-lifetime rules.
+End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.
 
 | Argument | Required |
 |---|---|

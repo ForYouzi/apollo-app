@@ -21,7 +21,7 @@
   "Take a terminal's pane away and disable core keep; it keeps running (a sub-agent shows under its parent again).": "收起一个终端的窗格，并关闭 core 的保留；它继续运行（子智能体会重新显示在它的父级下）。",
   "Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: \"program\" or \"menu\" (Apollo's, the default). Shift+right-click is always the menu.": "当终端（默认：当前聚焦的终端）中的程序接管鼠标时，右键点击交给谁：\"program\"（程序）或 \"menu\"（Apollo 的菜单，默认）。Shift+右键始终打开菜单。",
   "Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every client shows them, and end with it.": "把一个智能体置顶到智能体列表顶部（pinned 为 true），或取消置顶（false）。置顶状态随终端保存，因此每个客户端都会显示，并随终端一起结束。",
-  "End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a apollo.space label. Core still applies parent-lifetime rules.": "结束一个终端及其子智能体。如果某个分支的第一个子智能体有窗格或 apollo.space 标签，则保留该分支。core 仍会应用父级生命周期规则。",
+  "End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.": "结束一个终端及其子智能体。如果某个分支的第一个子智能体有窗格或 apollo.space 标签，则保留该分支。core 仍会应用父级生命周期规则。",
   "Show a space (by position or id).": "显示一个空间（按位置或 id）。",
   "Show the next space.": "显示下一个空间。",
   "Show the previous space.": "显示上一个空间。",
