@@ -27,8 +27,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { platform: macos-aarch64, runner: macos-15, arch: arm64 }
-          - { platform: windows-x86_64, runner: windows-2022, arch: x86_64 }
+          - { platform: macos-aarch64, runner: macos-latest, arch: arm64 }
+          - { platform: windows-x86_64, runner: windows-latest, arch: x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
@@ -63,6 +63,8 @@ jobs:
           test "$(plutil -extract CFBundleIconName raw "$a/Contents/Info.plist")" = Apollo
           cmp assets/icons/Assets.car "$a/Contents/Resources/Assets.car"
           test "$(lipo -archs "$a/Contents/MacOS/Apollo")" = "${{ matrix.arch }}"
+          # Built on the newest macOS, it still has to start on older ones.
+          test "$(vtool -show-build "$a/Contents/MacOS/Apollo" | awk '$1 == "minos" {print $2}')" = 11.0
           codesign -v "$a"
           # Captured, not piped to grep -q: an early grep exit fails codesign with SIGPIPE under pipefail.
           if [[ $SIGNED == true ]]; then s=$(codesign -dvv "$a" 2>&1); [[ $s == *"Authority=Developer ID Application:"* ]]; fi

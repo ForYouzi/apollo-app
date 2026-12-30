@@ -159,6 +159,11 @@ Always milestone, then issue, then pull request:
    suite on the maintainer's Mac on that same commit counts for it, and the pull request says
    so with the commit and the numbers. A macOS job that ran and failed is looked at first.
 
+CI and release jobs run on the newest image of each system: `ubuntu-latest`, `macos-latest`,
+`windows-latest`, and `ubuntu-26.04-arm` where ARM Linux is needed, since that has no such name.
+What people download still runs on older systems: the release checks that the Mac program starts
+from macOS 11.
+
 Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 `build:`, `chore:`, `docs:`).
 
