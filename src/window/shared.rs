@@ -201,7 +201,10 @@ impl AppWindow {
         let core = self.core.clone();
         for (machine, slot) in &mut self.documents {
             if !slot.available || slot.mending || slot.mended.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || !slot.shared.is_saved() { continue; }
-            if mirror_sync::fits(slot.shared.layout(), &core, machine, &self.live, &slot.tried) { continue; }
+            // What this window itself is about to say of its programs is not missing yet.
+            let soon = slot.wrote.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || self.changing_terminals.iter().any(|address| on(address).unwrap_or("") == machine);
+            let layout = slot.shared.layout();
+            if mirror_sync::fits(layout, &core, machine, &self.live, &slot.tried) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
             slot.mending = true;
             let (core, machine) = (core.clone(), machine.clone());
             cx.spawn(async move |this, cx| {

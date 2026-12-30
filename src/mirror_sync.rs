@@ -212,6 +212,21 @@ pub fn fits(layout: &Layout, core: &Core, machine: &str, live: &HashMap<String, 
         && apollo_layout::fits(layout, &seen(layout, core, here().map(|(a, r)| living(a, r)).collect()))
 }
 
+/// The programs with a place that would still end with their starter, or not come back: whoever gave
+/// them the place died before it kept them.
+fn loose(layout: &Layout, machine: &str, live: &HashMap<String, Value>) -> Vec<String> {
+    let placed = layout.terminals();
+    live.iter().filter(|(address, record)| address.split_once('/').map_or("", |(m, _)| m) == machine && placed.contains(local(address))
+        && (record["keep"] == false || record["die_with_parent"] == true) && !apc::of_apollo_tui(address, live))
+        .map(|(address, _)| address.clone()).collect()
+}
+
+/// Whether the programs of the layout have what goes with their places: their labels, and that they go on.
+pub fn kept(layout: &Layout, machine: &str, live: &HashMap<String, Value>) -> bool {
+    let here: Vec<_> = live.iter().filter(|(address, _)| address.split_once('/').map_or("", |(m, _)| m) == machine).map(|(a, r)| living(a, r)).collect();
+    missing_labels(layout, &here).is_empty() && loose(layout, machine, live).is_empty()
+}
+
 /// Brings a machine's layout and its terminals together again, from what the core has now. Every
 /// window and Apollo TUI do that when a core comes back: the first one writes, the others read that
 /// and find nothing to do. Programs that wait start again. Those that did not.
@@ -237,10 +252,9 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         labels.retain(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str()));
         labels.extend(missing_labels(&done.layout, &live));
         label(core, machine, labels);
-        // One that a script started for a space, or for nothing, stays from now on, also when the
-        // agent that started it ends.
-        let placed = |address: &str| done.layout.terminals().contains(local(address)) && !layout.terminals().contains(local(address));
-        for (address, _) in listed.iter().filter(|(address, record)| placed(address) && (record["keep"] == false || record["die_with_parent"] == true)) { keep(core, address); }
+        // Also one that a script started for a space: when the agent that started it ends, it goes on.
+        let records: HashMap<_, _> = listed.iter().map(|(address, record)| ((*address).to_owned(), (*record).clone())).collect();
+        for address in loose(&done.layout, machine, &records) { keep(core, &address, records[&address]["die_with_parent"] == true); }
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
         let folder = |address: &str| listed.iter().find(|(a, _)| *a == address).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
@@ -249,10 +263,11 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
     Ok(Vec::new())
 }
 
-fn keep(core: &Core, address: &str) {
-    if let Err(e) = core.call("terminal.keep", json!({"terminal":address, "keep":true, "outlive_parent":true})) {
-        crate::logs::error!("cannot keep {} over a restart: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
-    }
+/// `tied`: it would have ended with its starter, and does again when a person sends it back.
+fn keep(core: &Core, address: &str, tied: bool) {
+    let kept = core.call("terminal.keep", json!({"terminal":address, "keep":true, "outlive_parent":true}));
+    let noted = kept.and_then(|_| if tied { core.call("terminal.label", json!({"terminal":address, "labels":{"apollo.untied":"1"}})) } else { Ok(Value::Null) });
+    if let Err(e) = noted { crate::logs::error!("cannot keep {} over a restart: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref())); }
 }
 
 /// Core starts it with its resume command, else its shell, in the folder where it was and in no
@@ -403,6 +418,43 @@ mod tests {
             layout = layout.apply(&Intent::Adopt { terminal: terminal.into(), content: Box::new(Pane::new(terminal.into())), to }).unwrap().layout;
         }
         layout
+    }
+
+    /// The window that gave t1 its place died before it said so to core.
+    #[test]
+    fn a_program_with_a_place_goes_on_whoever_died_before_it_was_kept() {
+        for machine in ["", "box"] {
+            let at = |id: &str| crate::mirror::qualify(id, on(machine));
+            let labels = |id: &str| {
+                let missing = missing_labels(&layout(), &[LiveTerminal { id: id.into(), ..Default::default() }]);
+                missing[0].1.iter().filter_map(|(name, value)| Some(((*name).to_owned(), json!(value.as_ref()?)))).collect::<serde_json::Map<_, _>>()
+            };
+            let record = |id: &str, more: &Value| {
+                let mut record = json!({ "address": at(id), "created_ms": 1, "cwd": "/code", "keep": true, "labels": labels(id) });
+                record.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                record
+            };
+            for (more, asked) in [
+                (json!({}), vec![]),
+                (json!({ "keep": false }), vec!["terminal.keep"]),
+                (json!({ "die_with_parent": true }), vec!["terminal.keep", "terminal.label"]),
+                (json!({ "labels": {} }), vec!["terminal.label"]),
+                (json!({ "keep": false, "of_apollo_tui": true }), vec![]),
+            ] {
+                let live: HashMap<_, _> = [record("t1", &more), record("t2", &json!({}))].into_iter().map(|r| (r["address"].as_str().unwrap().to_owned(), r)).collect();
+                let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let (hears, listed) = (calls.clone(), live.values().cloned().collect::<Vec<_>>());
+                let core = apc::with_test_rpc(move |request| Some(Ok(match request["method"].as_str().unwrap() {
+                    "doc.get" => json!({ "version": 1, "value": layout() }),
+                    "terminal.list" => json!({ "terminals": listed }),
+                    method => { hears.lock().unwrap().push((method.to_owned(), request["params"]["terminal"].clone())); json!({}) }
+                })));
+                assert!(fits(&layout(), &core, machine, &live, &HashSet::new()), "its place is right");
+                assert_eq!(kept(&layout(), machine, &live), asked.is_empty(), "{more}");
+                repair(&core, machine).unwrap();
+                assert_eq!(*calls.lock().unwrap(), asked.iter().map(|method| ((*method).to_owned(), json!(at("t1")))).collect::<Vec<_>>(), "{more}");
+            }
+        }
     }
 
     /// Core and another window write between the steps of this one.
