@@ -59,7 +59,6 @@ jobs:
         include:
           # Always the newest image of each system (AGENTS.md).
           - { platform: linux-x86_64, runner: ubuntu-latest }
-          - { platform: macos-aarch64, runner: macos-latest }
           - { platform: windows-x86_64, runner: windows-latest }
     runs-on: ${{ matrix.runner }}
     # Linux also builds and draws v0.2.5, half an hour when that isn't in the cache.
@@ -67,7 +66,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &tests
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
@@ -326,6 +325,19 @@ jobs:
           bun test scripts/docs.test.ts scripts/mac-notarize.test.ts
           bun scripts/docs.ts check
 
+  # The same on a Mac. GitHub has too few of them, so nothing waits for this job (AGENTS.md).
+  mac-tests:
+    strategy:
+      matrix:
+        include:
+          - { platform: macos-aarch64, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps: *tests
+
   # Win64 QuickJS typed-array lengths regressed only with optimized dependencies.
   # Its own job and cache: the optimized build took over half the Windows job
   # above, whose cache is saved before it and has no room for it.
@@ -373,7 +385,7 @@ jobs:
           path: target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  # Keep the required check name stable while requiring every platform and the dependency check.
+  # Keep the required check name stable while requiring every platform but the Mac, and the dependency check.
   test:
     needs: [platform-tests, windows-optimized, dependencies]
     if: always()

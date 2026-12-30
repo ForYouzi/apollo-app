@@ -94,9 +94,11 @@ jobs:
           while :; do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" \
               --jq '.workflow_runs[0] | "\(.status) \(.conclusion) \(.id)"') || run="api error"
-            echo "ci for $GITHUB_SHA: $run"
+            # Its last check needs every job but the tests on a Mac, which may wait for hours.
+            test=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/${run##* }/jobs?per_page=100" --jq '.jobs[] | select(.name == "test").conclusion') || test="api error"
+            echo "ci for $GITHUB_SHA: $run, test: $test"
+            [[ $test != success ]] || exit 0
             case "$run" in
-              "completed success "*) exit 0 ;;
               "completed cancelled "*) echo "cancelled by a newer push: rerun that ci run, this job keeps waiting" ;;
               completed*) exit 1 ;;
             esac

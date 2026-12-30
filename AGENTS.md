@@ -157,10 +157,11 @@ Always milestone, then issue, then pull request:
    `Fixes #n` at the top of its text; one pull request can resolve several. One without an issue
    is not opened and not merged. Look at the links again right before the merge
    (`gh pr view <n> --json closingIssuesReferences`), and after it that the issues are closed.
-3. Merge when every check passes on the exact commit. Never go around a failing check. One
-   exception, while GitHub has too few Macs: when macOS is the only check missing, the whole
-   suite on the maintainer's Mac on that same commit counts for it, and the pull request says
-   so with the commit and the numbers. A macOS job that ran and failed is looked at first.
+3. Merge when every check passes on the exact commit. Never go around a failing check. The tests
+   on a Mac (`mac-tests`) are the exception: GitHub has too few Macs, so nothing waits for them.
+   The whole suite on the maintainer's Mac on that same commit counts, and the pull request says
+   so in one line. A `mac-tests` that ran and failed is looked at first. A release still builds,
+   signs and tries the Mac package on GitHub, and publishes nothing without it.
 
 CI and release jobs run on the newest image of each system: `ubuntu-latest`, `macos-latest`,
 `windows-latest`, and `ubuntu-26.04-arm` where ARM Linux is needed, since that has no such name.
