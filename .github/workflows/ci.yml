@@ -13,8 +13,11 @@ on:
 permissions:
   contents: read
 
-# Each job has a queue of its own per PR or branch: one that has begun runs to its end, so every
-# system gives a full result however often somebody pushes. Of those that wait, only the newest stays.
+# A newer push cancels the runs before it, on a PR and on main. It never runs for a tag.
+# A last commit with [skip ci] in its message starts none (AGENTS.md).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 env:
   RUST_TOOLCHAIN: 1.95.0
@@ -29,9 +32,6 @@ env:
 
 jobs:
   dependencies:
-    concurrency:
-      group: ci-dependencies-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -53,9 +53,6 @@ jobs:
           rust-version: ${{ env.RUST_TOOLCHAIN }}
 
   platform-tests:
-    concurrency:
-      group: ci-tests-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
-      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -307,9 +304,6 @@ jobs:
   # Its own job and cache: the optimized build took over half the Windows job
   # above, whose cache is saved before it and has no room for it.
   windows-optimized:
-    concurrency:
-      group: ci-windows-optimized-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
-      cancel-in-progress: false
     runs-on: windows-latest
     timeout-minutes: 45
     defaults:
@@ -355,9 +349,6 @@ jobs:
 
   # Keep the required check name stable while requiring every platform and the dependency check.
   test:
-    concurrency:
-      group: ci-result-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
-      cancel-in-progress: false
     needs: [platform-tests, windows-optimized, dependencies]
     if: always()
     runs-on: ubuntu-latest
