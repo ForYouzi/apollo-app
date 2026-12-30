@@ -6,6 +6,8 @@
 #[cfg(unix)]
 mod background;
 #[cfg(unix)]
+mod agents;
+#[cfg(unix)]
 mod commands;
 #[cfg(unix)]
 mod day;
@@ -36,6 +38,7 @@ struct World {
     terminals: Vec<Value>,
     screens: HashMap<String, String>,
     documents: HashMap<String, Value>,
+    names: HashMap<String, Value>,
     machines: Value,
     /// A change the event stream has to tell.
     seq: u64,
@@ -71,6 +74,12 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             "machine.list" => w.machines.clone(),
             "terminal.list" => json!({ "terminals": w.terminals }),
             "machine.connect" => w.machines["machines"][0].clone(),
+            // The names of agents. Of other documents only that they are there.
+            "doc.get" if params["name"] == apollo_agents::names::DOCUMENT => json!({ "version": 1, "value": w.names.get(&on) }),
+            "doc.set" if params["name"] == apollo_agents::names::DOCUMENT => {
+                w.names.insert(on, params["value"].clone());
+                json!({ "version": 1 })
+            }
             "doc.get" | "doc.set" if params["name"] != apollo_layout::DOCUMENT => json!({ "version": 1 }),
             "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).map_or(Value::Null, layout) }),
             "doc.set" => {

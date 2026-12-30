@@ -80,9 +80,15 @@ Agents that other agents started are in it too, right after the one that started
 does that for one. `ls` has them in `background`. `terminal.keep --terminal t7` brings one back, and `terminal.kill` ends it.
 
 `agent.rename --terminal t7 --name "Fix login"` names an agent; an empty name takes it away.
-apollo-core keeps it for that kind of agent, so it is there after a restart and in every window.
+A name means one agent on its machine: one that is in use fails. apollo-core keeps it for that kind of
+agent, so it is there after a restart, in every window and in Apollo TUI. Where a command takes
+`--terminal`, that name works too: `apollo-app do agent.focus --terminal "Fix login"`.
 `ls` and `status` (in `terminals`) print it as `agent_name` for each terminal, `null` without one; `status` also has the
 one of the agent that is shown. In `ls`, `started` has the terminals an agent started that have no pane. Its address and its `apc run --name` stay as they are.
+
+After a crash or a restart, agents come back in their conversations when their hook is installed:
+`apollo-app integration status`, `install <agent>`, `update`, `uninstall <agent>`, with `--machine <name>`
+for another machine. It changes the agent's settings: ask the person first.
 
 For work on a branch of its own, make a git worktree with a space. In a shell, the
 commands are about the repository of the folder you run them in:

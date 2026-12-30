@@ -97,7 +97,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("terminal.paste_image", &[], "Ctrl+V: the clipboard's image as a file on the focused terminal's machine, when that's another one; on Windows, paste clipboard text; otherwise Ctrl+V goes to the terminal."),
     cmd("terminal.search", &[], "Search the focused terminal's screen and scrollback; the find bar and query stay with that terminal."),
     cmd("agent.focus", &[req("terminal")], "Show an agent, sub-agents too: one without a pane opens over the tab."),
-    cmd("agent.rename", &[opt("terminal"), opt("name"), opt("kind")], "Name an agent, sub-agents too (default: the one shown; asks the person when no name; an empty name: called by its own title again). apollo-core keeps the name, so it is back after a restart and in every window. With kind: only if that kind of agent still runs there."),
+    cmd("agent.rename", &[opt("terminal"), opt("name"), opt("kind")], concat!("Name an agent, sub-agents too (default: the one shown; asks the person when no name; an empty name: called by its own title again). A name means one agent on its machine, and commands take it as terminal; one that is in use is refused. apollo-core keeps it, so it is back after a restart, in every window and in ", crate::brand::name!(), " TUI. With kind: only if that kind of agent still runs there.")),
     cmd("agent.background", &[opt("terminal")], "Take an agent's pane away (default: the one shown). It runs on in the background, also after a restart; terminal.keep brings it back, and terminal.kill ends it."),
     cmd("agent.sort", &[req("by")], "Order the agent lists: by \"space\", or by \"priority\" (those that need you first)."),
     cmd("agent.interrupt", &[opt("terminal")], "Press an agent's stop key (default: the focused one)."),

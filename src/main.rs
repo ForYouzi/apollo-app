@@ -16,6 +16,7 @@ mod apc;
 mod history;
 mod import;
 mod install_folder;
+mod integration;
 mod keys;
 mod layout;
 mod layout_sync;
@@ -33,6 +34,7 @@ mod macos;
 mod macos_check;
 mod mods;
 mod mod_files;
+mod names;
 mod programs;
 mod project_mods;
 mod remote_shell;
@@ -74,6 +76,8 @@ Usage:
   apollo-app report                 versions, system and counts for a report about a bug, nothing private
   apollo-app mod install <owner/repo[@tag]>   a mod from GitHub: says what it is, asks, checks it
   apollo-app mod update|remove|list     the mods that came from GitHub (--yes: don't ask)
+  apollo-app integration install|uninstall <agent>   the hook that brings an agent back in its conversation
+  apollo-app integration update|status       every hook; --machine <name>: those on another machine
   apollo-app import <folder>       bring settings, keys, layouts, themes and mods from another home, once
   apollo-app completion <shell>     a script that completes these in zsh, bash, fish or powershell
   apollo-app --skill                Agent Skill: driving the window, and where apc fits
@@ -173,6 +177,9 @@ fn main() {
     }
     if args.get(1).is_some_and(|a| a == "completion") {
         std::process::exit(completion::run(&args[2..]));
+    }
+    if args.get(1).is_some_and(|a| a == "integration") {
+        std::process::exit(integration::run(&args[2..]));
     }
     if args.get(1).is_some_and(|a| a == "mod") {
         std::process::exit(github_mods::run(&args[2..]));

@@ -13,11 +13,9 @@
 智能体启动的助手会随该智能体一起结束。给助手一个自己的标签页或窗格，它就会继续运行；**Send back** 会让它重新跟随该智能体。
 重启电脑或 core 崩溃后，保留的窗格会回到各自最后所在的文件夹。通过 [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) 报告了如何恢复的程序会在那里重新启动；其他窗格得到一个新的 shell。
 
-Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢复；对于本机上的 Claude Code，由 Apollo 在窗口打开时处理。Claude Code 会保留启动时的选项，它的第一条消息不会再次发送。如果 Apollo 无法原样带回所有内容，该窗格会得到一个 shell：例如遇到不认识的选项、带换行的值或过长的命令。如果同一个对话在两个终端中打开，它会回到你最后打开它的那个终端；另一个得到一个 shell。在 settings.json 中设置 `"restore_agents": false` 可以关闭 Apollo 负责的部分。
+智能体会回到同一个对话：见[回到对话中](#回到对话中)。
 
 如果智能体要恢复时它的文件夹已不存在，它的窗格会等待并保留对话。一条通知会说明缺少哪个文件夹。文件夹重新出现后，智能体会自动启动。要在另一个文件夹中启动它，请点击该通知，或在命令面板中选择 **Start in another folder…**。智能体可能只能在对话所属的文件夹中找到该对话。
-
-在 Windows 上，apollo-core 以管理员身份运行时，两者都不会恢复；设置了 `CLAUDE_CONFIG_DIR` 时，Claude Code 不会恢复。在 WSL 中，Claude Code 不会恢复。
 
 apollo-core 重启时，或与其他机器的连接中断时，程序会继续运行。这段时间里你输入或粘贴的内容，会在恢复后按顺序全部送到同一个程序。如果超过 10 秒、内容多于 64 KB，或那里运行的已是另一个程序，这些内容会全部丢弃，这样就不会只运行半行命令。`app.log` 会记录这一点。如果其他机器上的 apollo-core 早于 0.1.0，这段时间里输入的内容不会保留。
 
@@ -51,7 +49,11 @@ apollo-core 重启时，或与其他机器的连接中断时，程序会继续�
 
 右键点击智能体或它的窗格并选择 **Rename agent**，可以为它命名。命令面板中也有这一项，用于你当前所在的智能体。每个智能体都可以命名，包括由其他智能体启动的和其他机器上的。右键点击智能体还可以把它连同它启动的智能体固定到顶部、中断它、拆分它的窗格或关闭它；选择 **Use its own title** 会去掉你起的名称。
 
-apollo-core 会原样保存你输入的名称。Apollo、apollo-core 或电脑重启后它仍然在，每个窗口也都会显示它。名称属于这一类智能体：它结束后，或者终端中运行另一类智能体时，显示平常的名称。这类智能体再次在那里运行时，你起的名称会恢复。
+一个名称在它的机器上只指一个智能体。如果那里已有另一个智能体用了它，输入框会显示 **Agent name already in use**。如果两个智能体还是得到了同一个名称，例如两个程序同时命名，较早的那个保留它，后一个得到带编号的名称，例如 `Fix login 2`。
+
+名称由 apollo-core 保存。Apollo、apollo-core 或电脑重启后它仍然在，每个窗口和 Apollo TUI 都会显示它。名称属于这个智能体：它结束后，或者终端中运行另一类智能体时，显示平常的名称，别的智能体也可以使用这个名称。这个智能体再次在那里运行时，你起的名称会恢复。
+
+在 shell 中，需要终端的命令也接受这个名称：`apollo-app do agent.focus --terminal "Fix login"`。像 `t7` 这样的地址优先于名称。对于另一台机器上的智能体，可以写 `box/Fix login`。
 
 窗格的名称是下面各项中最先有的一项：
 
@@ -65,6 +67,31 @@ apollo-core 会原样保存你输入的名称。Apollo、apollo-core 或电脑�
 点击一个智能体即可查看它，也可以用切换到下一个和上一个智能体的按键从上到下浏览列表：Alt+↓ 和 Alt+↑，macOS 上是 Cmd+] 和 Cmd+[。没有窗格的智能体会以**速览**（peek）方式打开，浮在你的标签页上方。在底部的输入框里给它写消息：Enter 发送，Shift+Enter、Alt+Enter 或 Ctrl+J 换行。Tab 把按键交给它的程序，用来回答带选项的提问；再按 Tab 回到输入框。正在提问的智能体收不到文字：请用按键回答。在输入框里按 Esc 会关闭速览，没有发送的内容下次打开时还在。关闭速览后它继续运行，用按键、菜单或命令面板的 **Close pane** 关闭也一样。前往某个标签页或空间也会关闭速览。它结束后，你会回到启动它的智能体。想让它和其他工作并排时，把它保留为标签页。右键点击它可以直接保留，也可以结束它。
 在终端文字中按住 Ctrl 点击一个活动终端的地址即可速览；macOS 上用 Cmd 点击。
 像 `t7` 这样的地址，指与显示它的终端在同一台机器上的终端。`vps/t7` 指另一台机器上的终端。
+
+### 回到对话中
+
+崩溃、重启、更新或关机之后，智能体会回到它打开着的对话中。这适用于本机、其他机器和 WSL。
+
+为此，请在智能体运行的机器上安装一次它的**钩子**（hook）。钩子是一个小脚本，它告诉 apollo-core 哪个对话是打开的：
+
+```sh
+apollo-app integration install claude
+apollo-app integration install codex --machine box
+apollo-app integration status
+apollo-app integration update
+apollo-app integration uninstall claude
+```
+
+- 这些智能体有钩子：`pi`、`omp`、`claude`、`codex`、`copilot`、`devin`、`droid`、`kimi`、`opencode`、`kilo`、`hermes`、`qodercli`、`qwen`、`cursor`、`mastracode`、`antigravity-cli`、`grok` 和 `letta`。
+- `status` 说明哪些钩子已安装并且是最新的。`update` 替换过期的钩子。
+- `install` 把钩子加进智能体的设置，`uninstall` 把它去掉。这些文件中的其他内容保持不变。如果文件在此期间被更改，则什么都不写。
+- Apollo TUI 使用同样的钩子。
+
+没有钩子时，只要 Apollo 开着，本机上的 Claude Code 仍然会恢复。Copilot 和 Pi 也会自己告诉 apollo-core。
+
+智能体恢复时带着启动时的选项，权限绝不会变多，它的第一条消息也不会再次发送。如果做不到，窗格会得到一个 shell：例如遇到 Apollo 不认识的选项、带换行的值或过长的命令。Apollo 认识 Claude Code 和 Codex 的选项。其他智能体只有在启动时没有选项，或者只带选择对话的选项时才会恢复。
+
+在两个终端中打开的同一个对话，会回到较新的那个终端；另一个得到一个 shell。在 Windows 上，apollo-core 以管理员身份运行时，任何智能体都不会恢复；设置了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME` 时，Claude Code 和 Codex 不会恢复。在 settings.json 中设置 `"restore_agents": false`，就不会有智能体恢复。
 
 ### 后台的智能体
 

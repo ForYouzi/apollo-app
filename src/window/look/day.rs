@@ -143,7 +143,7 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     world.lock().unwrap().refused.insert("terminal.run", secret("spawn_failed"));
     run(cx, "space.new", program);
     logged(cx, "cannot start a terminal", 1);
-    world.lock().unwrap().refused.insert("terminal.label", secret("unavailable"));
+    world.lock().unwrap().refused.insert("doc.set", secret("unavailable"));
     run(cx, "agent.rename", json!({ "terminal": "t1", "name": "SECRET-name" }));
     logged(cx, "cannot save the name", 1);
     world.lock().unwrap().refused.clear();

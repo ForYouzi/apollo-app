@@ -544,7 +544,7 @@ Show an agent, sub-agents too: one without a pane opens over the tab.
 
 ## `agent.rename`
 
-Name an agent, sub-agents too (default: the one shown; asks the person when no name; an empty name: called by its own title again). apollo-core keeps the name, so it is back after a restart and in every window. With kind: only if that kind of agent still runs there.
+Name an agent, sub-agents too (default: the one shown; asks the person when no name; an empty name: called by its own title again). A name means one agent on its machine, and commands take it as terminal; one that is in use is refused. apollo-core keeps it, so it is back after a restart, in every window and in Apollo TUI. With kind: only if that kind of agent still runs there.
 
 | Argument | Required |
 |---|---|

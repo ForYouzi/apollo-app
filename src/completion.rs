@@ -27,6 +27,7 @@ const VERBS: &[(&str, Next, &str)] = &[
     ("check-settings", Next::Nothing, "say what is wrong in the settings files"),
     ("report", Next::Nothing, "versions, system and counts for a report about a bug"),
     ("mod", Next::Nothing, "mods from GitHub: install, update, remove, list"),
+    ("integration", Next::Nothing, "the hooks of agents: install, uninstall, update, status"),
     ("import", Next::Folder, "bring settings, keys, layouts, themes and mods from another home"),
     ("completion", Next::Shell, "a script that completes these in a shell"),
     ("--skill", Next::Nothing, "Agent Skill: driving the window"),
