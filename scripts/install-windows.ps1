@@ -1,5 +1,6 @@
 # Builds this checkout of Apollo and installs it for the current Windows user.
-function Install-ApolloAppFiles($Binary, $Icon, $Destination) {
+# $Then runs once the new build is in place; if it fails, the build before it comes back.
+function Install-ApolloAppFiles($Binary, $Icon, $Destination, $Then) {
     $ErrorActionPreference = "Stop"
     $Destination = [IO.Path]::GetFullPath($Destination)
     # Never swap out an unknown or mixed directory.
@@ -29,14 +30,14 @@ function Install-ApolloAppFiles($Binary, $Icon, $Destination) {
         }
         try {
             Rename-Item -LiteralPath $stage -NewName (Split-Path $Destination -Leaf)
+            if ($Then) { & $Then }
         } catch {
             $installError = $_
-            if (Test-Path -LiteralPath $backup) {
-                try {
-                    Rename-Item -LiteralPath $backup -NewName (Split-Path $Destination -Leaf)
-                } catch {
-                    throw "Installation failed: $installError. Could not restore the previous build at ${backup}: $_"
-                }
+            try {
+                if (-not (Test-Path -LiteralPath $stage)) { Rename-Item -LiteralPath $Destination -NewName (Split-Path $stage -Leaf) }
+                if (Test-Path -LiteralPath $backup) { Rename-Item -LiteralPath $backup -NewName (Split-Path $Destination -Leaf) }
+            } catch {
+                throw "Installation failed: $installError. Could not restore the previous build at ${backup}: $_"
             }
             throw $installError
         }
@@ -58,68 +59,97 @@ function Install-ApolloAppFiles($Binary, $Icon, $Destination) {
 # Up to v0.2.5 Apollo was installed in the folder of the app it was forked from.
 $apolloOldFolder = 'Programs\herdr-app'
 
+$apolloFiles = 'apollo-app.exe', 'apollo-app.svg', 'uninstall-apollo.ps1'
+
 # Whether a folder holds an Apollo of ours and nothing else: another app has that name too.
 function Test-ApolloFolder($Folder) {
     if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { return $false }
     if ((Get-Item -LiteralPath $Folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
-    $ours = 'apollo-app.exe', 'apollo-app.svg', 'uninstall-apollo.ps1'
     $files = @(Get-ChildItem -LiteralPath $Folder -Force)
-    return -not ($ours | Where-Object { $_ -notin $files.Name }) -and
-        -not ($files | Where-Object { $_.Name -notin $ours -or $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
+    return -not ($apolloFiles | Where-Object { $_ -notin $files.Name }) -and
+        -not ($files | Where-Object { $_.Name -notin $apolloFiles -or $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })
 }
 
-# Moves PATH, the shortcut and the entry in Installed apps from the old folder to the new one, and
-# only then removes the old folder. If a step fails, all is as before, and the new folder goes.
-function Move-ApolloInstall($Old, $New, $Version, $Menu, $RegistryPath, $EnvironmentPath) {
-    if (-not (Test-ApolloFolder $Old)) { return $false }
+# Installs a build with its shortcut, its entry in Installed apps and its place in PATH. An Apollo in
+# the old folder moves: they lead to the new folder, and only then the old one goes. What can refuse
+# does so before the first change, and if a step fails, all is as before. True if one moved.
+function Install-Apollo($Binary, $Icon, $Old, $New, $Version, $Menu, $RegistryPath, $EnvironmentPath) {
+    $moving = Test-ApolloFolder $Old
+    $ours = @($New; if ($moving) { $Old })
+    if ((Test-Path -LiteralPath $Menu) -and
+        (New-Object -ComObject WScript.Shell).CreateShortcut($Menu).TargetPath -notin @($ours | ForEach-Object { Join-Path $_ 'apollo-app.exe' })) {
+        throw "Another application owns $Menu."
+    }
     $user = [Microsoft.Win32.Registry]::CurrentUser
     $literal = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
-    $environment = $user.CreateSubKey($EnvironmentPath)
-    $path = $environment.GetValue('Path', $null, $literal)
-    $kind = if ($null -ne $path) { $environment.GetValueKind('Path') }
-    $shortcut = if ($Menu -and (Test-Path -LiteralPath $Menu -PathType Leaf)) { [IO.File]::ReadAllBytes($Menu) }
-    $entry = @{}
     $key = $user.OpenSubKey($RegistryPath, $true)
-    if ($key) { foreach ($name in $key.GetValueNames()) { $entry[$name] = @($key.GetValue($name, $null, $literal), $key.GetValueKind($name)) } }
+    $environment = $user.CreateSubKey($EnvironmentPath)
     try {
-        if ($null -ne $path) {
-            $moved = ($path -split ';' | ForEach-Object { if ($_.Trim().TrimEnd('\') -ieq $Old.TrimEnd('\')) { $New } else { $_ } }) -join ';'
-            if ($moved -cne $path) { $environment.SetValue('Path', $moved, $kind) }
+        if ($key -and $key.ValueCount -and ($key.GetValue('DisplayName') -ne 'Apollo' -or $key.GetValue('InstallLocation') -notin $ours)) {
+            throw 'Another installation owns this Installed Apps entry.'
         }
-        if ($shortcut) {
-            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Menu)
-            if ($link.TargetPath -eq (Join-Path $Old 'apollo-app.exe')) {
-                $link.TargetPath = Join-Path $New 'apollo-app.exe'
-                $link.Save()
+
+        # As it is now. PATH keeps its literal %VARIABLES% and its type.
+        $path = $environment.GetValue('Path', $null, $literal)
+        $kind = if ($null -ne $path) { $environment.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+        $shortcut = if (Test-Path -LiteralPath $Menu) { [IO.File]::ReadAllBytes($Menu) }
+        $entry = @{}
+        if ($key) { foreach ($name in $key.GetValueNames()) { $entry[$name] = @($key.GetValue($name, $null, $literal), $key.GetValueKind($name)) } }
+
+        $listed = @("$path" -split ';' | ForEach-Object { if ($moving -and $_.Trim().TrimEnd('\') -ieq $Old.TrimEnd('\')) { $New } else { $_ } })
+        $newPath = $listed -join ';'
+        if (-not ($listed | Where-Object { $_.Trim().TrimEnd('\') -ieq $New.TrimEnd('\') })) {
+            $newPath = if ($path) { "$($path.TrimEnd(';'));$New" } else { $New }
+        }
+        $aside = "$Old.old-$([guid]::NewGuid().ToString('N'))"
+
+        Install-ApolloAppFiles $Binary $Icon $New {
+            try {
+                if ($newPath -cne $path) { $environment.SetValue('Path', $newPath, $kind) }
+                Install-ApolloShortcut $New $Menu $(if ($moving) { $Old })
+                if ($moving -and $key -and $key.ValueCount) { $key.SetValue('InstallLocation', $New) }
+                Register-ApolloUninstall $New $Version $RegistryPath
+                # A folder can be renamed while its app runs, and not deleted.
+                if ($moving) { Rename-Item -LiteralPath $Old -NewName (Split-Path $aside -Leaf) }
+            } catch {
+                $stepError = $_
+                # Each by itself: one that can't be put back doesn't keep the others.
+                $back = @(
+                    { if ($null -ne $path) { $environment.SetValue('Path', $path, $kind) } else { $environment.DeleteValue('Path', $false) } },
+                    { if ($shortcut) { [IO.File]::WriteAllBytes($Menu, $shortcut) } else { [IO.File]::Delete($Menu) } },
+                    {
+                        if ($key) {
+                            foreach ($name in $key.GetValueNames()) { if (-not $entry.ContainsKey($name)) { $key.DeleteValue($name) } }
+                            foreach ($name in $entry.Keys) { $key.SetValue($name, $entry[$name][0], $entry[$name][1]) }
+                        } else { $user.DeleteSubKey($RegistryPath, $false) }
+                    }
+                )
+                foreach ($step in $back) { try { & $step } catch { Write-Warning "Could not put everything back: $_" } }
+                throw $stepError
             }
         }
-        # Another folder's entry isn't ours to take over: Register-ApolloUninstall refuses it then.
-        if ($key -and $key.GetValue('DisplayName') -eq 'Apollo' -and $key.GetValue('InstallLocation') -eq $Old) { $key.SetValue('InstallLocation', $New) }
-        Register-ApolloUninstall $New $Version $RegistryPath
-        # A folder can be renamed while its app runs, and not deleted.
-        $aside = "$Old.old-$([guid]::NewGuid().ToString('N'))"
-        Rename-Item -LiteralPath $Old -NewName (Split-Path $aside -Leaf)
-    } catch {
-        if ($null -ne $path) { $environment.SetValue('Path', $path, $kind) }
-        if ($shortcut) { [IO.File]::WriteAllBytes($Menu, $shortcut) }
-        if ($key) {
-            foreach ($name in $key.GetValueNames()) { if (-not $entry.ContainsKey($name)) { $key.DeleteValue($name) } }
-            foreach ($name in $entry.Keys) { $key.SetValue($name, $entry[$name][0], $entry[$name][1]) }
-        } else { $user.DeleteSubKey($RegistryPath, $false) }
-        Remove-Item -LiteralPath $New -Recurse -Force
-        throw
     } finally {
         $environment.Close()
         if ($key) { $key.Close() }
     }
-    try { Remove-Item -LiteralPath $aside -Recurse -Force }
-    catch { Write-Warning "The previous build remains at $aside. Remove it after quitting Apollo." }
-    return $true
+    if ($moving) {
+        try {
+            foreach ($name in $apolloFiles) { [IO.File]::Delete((Join-Path $aside $name)) }
+            [IO.Directory]::Delete($aside)
+        } catch { Write-Warning "The previous build remains at $aside. Remove it after quitting Apollo." }
+    }
+    if ($EnvironmentPath -eq 'Environment' -and $newPath -cne $path) {
+        # Tells Explorer that the real user PATH changed.
+        [Environment]::SetEnvironmentVariable('APOLLO_INSTALLING', '1', 'User')
+        [Environment]::SetEnvironmentVariable('APOLLO_INSTALLING', $null, 'User')
+    }
+    return $moving
 }
 
-function Install-ApolloShortcut($dir, $menu) {
+function Install-ApolloShortcut($dir, $menu, $old) {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
-    if ((Test-Path -LiteralPath $menu) -and $link.TargetPath -ne "$dir\apollo-app.exe") {
+    if ((Test-Path -LiteralPath $menu) -and $link.TargetPath -ne "$dir\apollo-app.exe" -and
+        -not ($old -and $link.TargetPath -eq "$old\apollo-app.exe")) {
         throw "Another application owns $menu."
     }
     $link.TargetPath = Join-Path $dir "apollo-app.exe"
@@ -140,33 +170,15 @@ try {
     if ($LASTEXITCODE) { throw "Apollo build failed (exit $LASTEXITCODE)." }
     $version = cargo pkgid --locked -p apollo-app
     if ($LASTEXITCODE) { throw "Could not read Apollo's package version (exit $LASTEXITCODE)." }
+    $version = $version -replace '^.*#(?:.*@)?', ''
     $dir = Join-Path $env:LOCALAPPDATA "Programs\apollo-app"
-    Install-ApolloAppFiles "target\release\apollo-app.exe" "assets\icons\apollo.svg" $dir
+    $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Apollo.lnk"
+    if (Install-Apollo "target\release\apollo-app.exe" "assets\icons\apollo.svg" (Join-Path $env:LOCALAPPDATA $apolloOldFolder) $dir $version $menu $apolloUninstallKey 'Environment') {
+        Write-Host "Moved Apollo to $dir."
+    }
 } finally {
     Pop-Location
 }
 
-$version = $version -replace '^.*#(?:.*@)?', ''
-$menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Apollo.lnk"
-if (Move-ApolloInstall (Join-Path $env:LOCALAPPDATA $apolloOldFolder) $dir $version $menu $apolloUninstallKey 'Environment') {
-    Write-Host "Moved Apollo to $dir."
-}
-Register-ApolloUninstall $dir $version
-Install-ApolloShortcut $dir $menu
-
-# Keep literal %VARIABLES% and the existing registry value type in PATH.
-$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
-try {
-    $raw = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $listed = $raw -split ";" | Where-Object { $_.Trim().TrimEnd("\") -ieq $dir.TrimEnd("\") }
-    if (-not $listed) {
-        $kind = if ($key.GetValueNames() -contains "Path") { $key.GetValueKind("Path") } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
-        $key.SetValue("Path", $(if ($raw) { "$($raw.TrimEnd(';'));$dir" } else { $dir }), $kind)
-        [Environment]::SetEnvironmentVariable("APOLLO_INSTALLING", "1", "User")
-        [Environment]::SetEnvironmentVariable("APOLLO_INSTALLING", $null, "User")
-    }
-} finally {
-    $key.Close()
-}
 if (($env:Path -split ";") -notcontains $dir) { $env:Path += ";$dir" }
 Write-Host "Installed Apollo (apollo-app). Quit and reopen Apollo to use the new build."
