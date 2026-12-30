@@ -85,6 +85,16 @@ pub(crate) fn does(core: &Arc<Core>, words: &[&str], on: Option<&str>) -> Result
     There::new(core.clone(), on.map(str::to_owned))?.does(&verb)
 }
 
+/// Somebody else wrote this file since the plan was made.
+#[derive(Debug)]
+struct Changed(String);
+
+impl std::fmt::Display for Changed {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "{} was changed meanwhile: try again", self.0) }
+}
+
+impl std::error::Error for Changed {}
+
 /// A machine, and its files through its core.
 struct There { core: Arc<Core>, on: Option<String>, machine: Machine }
 
@@ -125,7 +135,7 @@ impl There {
     fn does(&self, verb: &Verb) -> Result<Vec<String>> {
         match verb {
             Verb::Install(agent) => self.install(*agent),
-            Verb::Uninstall(agent) => self.carry_out(hooks::remove(*agent, &self.machine, self).map_err(anyhow::Error::msg)?),
+            Verb::Uninstall(agent) => self.follow(|| hooks::remove(*agent, &self.machine, self)),
             Verb::Update => {
                 let mut lines = Vec::new();
                 for (agent, _) in self.states()?.into_iter().filter(|(_, hook)| hook.state == HookState::Outdated) { lines.extend(self.install(agent)?); }
@@ -163,14 +173,25 @@ impl There {
                 needed.check(answer.as_ref().map(|(_, out, _)| crate::remote_shell::written(out))).map_err(anyhow::Error::msg)?
             }
         };
-        let mut lines = self.carry_out(hooks::install(agent, &self.machine, self).map_err(anyhow::Error::msg)?)?;
+        let mut lines = self.follow(|| hooks::install(agent, &self.machine, self))?;
         lines.extend(warning);
         Ok(lines)
     }
 
     fn is_as_before(&self, path: &str, before: &Option<Vec<u8>>) -> Result<()> {
-        if self.read(path).map_err(anyhow::Error::msg)? != *before { bail!("{path} was changed meanwhile: try again"); }
+        if self.read(path).map_err(anyhow::Error::msg)? != *before { return Err(Changed(path.to_owned()).into()); }
         Ok(())
+    }
+
+    /// Makes a plan and does it, and starts again with what is there when somebody else changed a file meanwhile.
+    fn follow(&self, plan: impl Fn() -> Result<hooks::Plan, String>) -> Result<Vec<String>> {
+        for _ in 0..2 {
+            match self.carry_out(plan().map_err(anyhow::Error::msg)?) {
+                Err(e) if e.is::<Changed>() => {}
+                done => return done,
+            }
+        }
+        self.carry_out(plan().map_err(anyhow::Error::msg)?)
     }
 
     /// Does what the plan says. Nothing is written when a file of the person has something else by then.
@@ -186,8 +207,13 @@ impl There {
                     if *program && self.machine.os != Os::Windows { let _ = self.exec(vec!["chmod".into(), "755".into(), path.clone()]); }
                 }
                 Step::Change { path, before, after } => {
-                    self.is_as_before(path, before)?;
-                    self.write(path, after)?;
+                    match before.as_deref().map(std::str::from_utf8) {
+                        Some(Ok(old)) if !old.is_empty() => self.swap(path, old, std::str::from_utf8(after)?)?,
+                        _ => {
+                            self.is_as_before(path, before)?;
+                            self.write(path, after)?;
+                        }
+                    }
                 }
                 Step::Remove { path } => self.remove(path)?,
                 // Somebody may have put something there: then it stays.
@@ -203,6 +229,15 @@ impl There {
 
     fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
         self.core.call_timeout("file.write", json!({"path": path, "data": STANDARD.encode(bytes), "on": self.on}), Duration::from_secs(40)).with_context(|| format!("cannot write {path}")).map(drop)
+    }
+
+    /// Core compares and writes in one go: a change that the person makes meanwhile is never lost.
+    fn swap(&self, path: &str, old: &str, new: &str) -> Result<()> {
+        let edit = json!({"path": path, "edits": [{"old": old, "new": new}], "on": self.on});
+        match self.core.call_timeout("file.edit", edit, Duration::from_secs(40)) {
+            Err(e) if matches!(error_kind(&e), Some("edit_failed" | "not_found")) => Err(Changed(path.to_owned()).into()),
+            done => done.with_context(|| format!("cannot write {path}")).map(drop),
+        }
     }
 
     /// Core has no call for it.
@@ -301,6 +336,20 @@ mod tests {
                     std::fs::write(path, STANDARD.decode(params["data"].as_str().unwrap()).unwrap()).unwrap();
                     json!({})
                 }
+                "file.edit" => {
+                    // Somebody else is quicker, as often as this file says.
+                    let quicker = path.with_file_name("quicker");
+                    if let Ok(times) = std::fs::read_to_string(&quicker) {
+                        let times: usize = times.parse().unwrap();
+                        if times > 1 { std::fs::write(&quicker, (times - 1).to_string()).unwrap(); } else { std::fs::remove_file(&quicker).unwrap(); }
+                        std::fs::write(path, format!("{{\"theirs\": {times}}}")).unwrap();
+                    }
+                    let (text, edit) = (std::fs::read_to_string(path).unwrap(), &params["edits"][0]);
+                    let old = edit["old"].as_str().unwrap();
+                    if text.matches(old).count() != 1 { return Err(json!({"message": "not once in it", "data": {"kind": "edit_failed"}})); }
+                    std::fs::write(path, text.replace(old, edit["new"].as_str().unwrap())).unwrap();
+                    json!({})
+                }
                 "machine.exec" => {
                     let argv: Vec<String> = serde_json::from_value(params["argv"].clone()).unwrap();
                     let done = std::process::Command::new(&argv[0]).args(&argv[1..]).env("SHELL", "/bin/sh").env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME").env_remove("XDG_CONFIG_HOME").output().unwrap();
@@ -358,6 +407,16 @@ mod tests {
         let now = tree(&home);
         assert!(there.carry_out(plan).unwrap_err().to_string().contains("changed meanwhile"));
         assert_eq!(tree(&home), now);
+        // Written between the look and the write: it goes into the newer text, or says so in the end.
+        let quicker = home.join(".claude/quicker");
+        std::fs::write(&quicker, "2").unwrap();
+        there.does(&Verb::Install(Agent::Claude)).unwrap();
+        let settings = std::fs::read_to_string(home.join(".claude/settings.json")).unwrap();
+        assert!(settings.contains("\"theirs\": 1") && settings.contains("apollo-agent-state"), "{settings}");
+        there.does(&Verb::Uninstall(Agent::Claude)).unwrap();
+        std::fs::write(&quicker, "3").unwrap();
+        assert!(there.does(&Verb::Install(Agent::Claude)).unwrap_err().to_string().contains("changed meanwhile"));
+        assert_eq!(std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(), "{\"theirs\": 1}");
 
         assert!(there.does(&Verb::Install(Agent::Droid)).unwrap_err().to_string().contains("droid"), "one that isn't there");
         assert!(There::new(core(&home), Some("gone".into())).err().unwrap().to_string().contains("no machine"));

@@ -5,11 +5,14 @@
 # settings-* is for all screens that start so. "macos: " or "linux: " before it: only there.
 # In pixels of the picture. A name without -dark, -light, -small or -big is for each of them.
 double-click-header: 961,590,71,27 880,733,198,25 946,803,141,24 | U2, G6: with an agent in the pane the field is for the agent's name, not the pane's
-menu-agent: 777,432,71,27 | U2: "Rename agent" in place of "Rename"
+menu-agent: 777,432,71,27 542,790,548,226 | U2: "Rename agent" in place of "Rename"; the owner, #137: one entry more, "Keep in the background", and "Close" moves down
 menu-machine-connected: 365,754,138,28 | U2: apollo-core
 menu-machine-unreachable: 365,754,138,28 | U2: apollo-core
 menu-pane: 972,430,32,24 777,432,71,27 634,490,157,31 958,492,46,25 628,553,28,28 733,554,68,29 936,554,68,25 628,616,173,28 890,616,114,25 628,677,376,30 542,728,548,226 | U2: one entry more, "Rename agent"; the others move down
-palette-rename: 649,845,198,28 | U2, N11: "Feedback" is gone, the next entry moves up
+menu-tab: 542,398,60,100 1030,398,60,100 612,367,5,5 1015,367,5,5 674,394,5,5 542,570,548,198 | the owner, #137: one entry more, "Close, keep agents"; with it the shadow
+palette: 646,697,161,36 649,757,160,37 649,821,175,41 651,885,24,7 1682,821,68,25 1684,885,67,7 1704,757,46,25 | the owner, #139: every action is in it, so "Tab" has more entries
+palette-big: 647,676,209,120 649,817,226,48 650,881,32,11 1634,877,116,15 1638,813,112,39 1677,749,72,39 | the owner, #139: every action is in it, so "Tab" has more entries
+palette-rename: 648,525,413,29 649,589,300,29 649,653,316,29 649,717,300,29 652,781,181,29 652,845,168,29 1582,781,169,25 1586,845,165,28 1673,525,78,29 1673,653,78,28 1676,590,75,28 1690,718,61,27 | the owner, #139: every action is in it, so other entries follow the four that fit best
 peek: 348,174,318,28 | U2, G4: the name a person gave the pane
 rename-agent: 880,733,198,25 | U2, G1: an agent's own name is apart from its pane's, and this one has none
 settings-big: 2098,530,16,22 714,1124,1352,251 724,1398,135,17 | U2, G10: "Helpers" is gone, what follows moves up
