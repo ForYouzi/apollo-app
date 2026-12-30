@@ -65,7 +65,7 @@ pub(super) struct LeftView { at: Instant, pane: Option<String>, front: Option<Sh
 impl AppWindow {
     /// The agent a command is about: the one it names, else the one shown.
     pub(super) fn agent_arg(&self, args: &Value, window: &Window, cx: &App) -> Option<String> {
-        Self::owned(args, "terminal").or_else(|| self.shown_child()).or_else(|| self.focused_terminal(window, cx).map(|t| t.address.clone()))
+        Self::owned(args, "terminal").or_else(|| self.over_tab()?.1).or_else(|| self.shown_child()).or_else(|| self.focused_terminal(window, cx).map(|t| t.address.clone()))
             .or_else(|| self.model.address_of(&self.model.focused_pane()?))
     }
 
@@ -391,11 +391,18 @@ impl AppWindow {
         shown.filter(|a| self.model.pane_of(a).is_none() && self.model.status(a).is_some())
     }
 
+    /// The view of a terminal over the tab that is in front, by the id of its overlay, and that
+    /// terminal. Of two it is the one that opened last.
+    pub(super) fn over_tab(&self) -> Option<(&str, Option<String>)> {
+        let over = self.shown_overlays().rev().find(|o| o.id == PEEK || o.id == shell_run::POPUP)?;
+        Some((&over.id, over.layout.as_ref().and_then(|l| l.terminals().first()?.terminal().map(str::to_owned))))
+    }
+
     /// What this pane shows; without one, what is in front: over the tab, in an agent block or a block
     /// of the layout, or in the focused pane.
     pub(super) fn shown_view(&self, pane: Option<&str>) -> Option<ShownView> {
         if pane.is_none() {
-            let over = self.shown_overlays().find(|o| o.id == PEEK || o.id == shell_run::POPUP).and_then(|o| o.layout.as_ref()?.terminals().first()?.terminal().map(str::to_owned));
+            let over = self.over_tab().and_then(|(_, terminal)| terminal);
             if over.is_some() { return Some(ShownView { terminal: over, pane: None }); }
             if self.shows_agent() && let Some(agent) = self.shown_agent() { return Some(ShownView { pane: self.model.pane_of(&agent), terminal: Some(agent) }); }
             if let Some(block) = terminal_block(self.shown_chrome(), self.focused_pane.as_deref()) { return Some(ShownView { terminal: block.terminal().map(str::to_owned), pane: Some(block.id.clone()) }); }

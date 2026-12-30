@@ -4078,7 +4078,7 @@ impl AppWindow {
             return json!({ "ok": true });
         }
         // What is in front is a terminal's view over the tab: that closes, and nothing ends.
-        let over = self.shown_overlays().map(|o| o.id.clone()).find(|id| id == PEEK || id == shell_run::POPUP);
+        let over = self.over_tab().map(|(id, _)| id.to_owned());
         if closes_shown(name, &args) && let Some(id) = over {
             self.close_overlay(&id, window, cx);
             return json!({ "ok": true });
