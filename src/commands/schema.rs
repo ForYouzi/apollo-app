@@ -42,6 +42,9 @@ fn arg(command: &str, name: &str) -> Option<Value> {
     })
 }
 
+/// Whether an argument is just true or false.
+pub(super) fn is_yes_or_no(command: &str, name: &str) -> bool { arg(command, name) == Some(yes()) }
+
 /// Left out and null are the same.
 fn or_null(mut schema: Value) -> Value {
     if let Some(list) = schema.get_mut("enum").and_then(Value::as_array_mut) { list.push(Value::Null); }

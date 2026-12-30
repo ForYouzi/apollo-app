@@ -181,6 +181,10 @@ pub fn validate_args(c: &Command, args: &Value) -> Result<(), String> {
                 if matches!(key.as_str(), "id" | "pane" | "space" | "terminal" | "target") && !value.is_string() && !value.is_null() {
                     return Err(format!("{}: argument {key} must be a string (or null to omit it)", c.name));
                 }
+                // "true" is no yes, and must not count as a no either: a command would do what it was only asked about.
+                if !value.is_boolean() && !value.is_null() && schema::is_yes_or_no(c.name, key) {
+                    return Err(format!("{} {key} is true or false", c.name));
+                }
             }
             Ok(())
         }
@@ -244,7 +248,7 @@ mod tests {
             assert!(validate_args(c, &Value::Null).is_ok());
             assert!(validate_args(c, &json!({})).is_ok());
             assert!(validate_args(c, &json!(["target"])).is_err());
-            let args: serde_json::Map<String, Value> = c.args.iter().map(|a| (a.name.into(), json!("target"))).collect();
+            let args: serde_json::Map<String, Value> = c.args.iter().map(|a| (a.name.into(), if schema::is_yes_or_no(c.name, a.name) { json!(true) } else { json!("target") })).collect();
             assert!(validate_args(c, &Value::Object(args)).is_ok());
         }
         let close = find("space.close").unwrap();
@@ -266,6 +270,22 @@ mod tests {
                 assert!(validate_args(c, &json!({arg: value})).is_ok());
             }
         }
+    }
+
+    /// A script that passes "true" must not have done what it only asked about.
+    #[test]
+    fn a_text_is_no_yes_and_no_no() {
+        let mut found = std::collections::BTreeSet::new();
+        for c in COMMANDS {
+            for a in c.args.iter().filter(|a| schema::is_yes_or_no(c.name, a.name)) {
+                found.insert(a.name);
+                for wrong in [json!("true"), json!("false"), json!(""), json!(1), json!(0), json!([]), json!({})] {
+                    assert_eq!(validate_args(c, &json!({ a.name: wrong })), Err(format!("{} {} is true or false", c.name, a.name)));
+                }
+                for right in [json!(true), json!(false), Value::Null] { assert_eq!(validate_args(c, &json!({ a.name: right })), Ok(())); }
+            }
+        }
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["check", "confirmed", "focus", "keep_agents", "pinned"]);
     }
 
     #[test]

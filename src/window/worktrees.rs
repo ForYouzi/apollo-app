@@ -51,7 +51,9 @@ impl AppWindow {
             let action = &name["worktree.".len()..];
             let size = if action == "open" { (560, 480) } else { (440, 260) };
             let space = Self::owned(&args, "space").or_else(|| self.model.active.clone().filter(|_| args["folder"].is_null()));
-            let props = json!({ "space": space, "folder": args["folder"], "machine": args["machine"], "action": action });
+            let mut props = json!({ "space": space, "folder": args["folder"], "machine": args["machine"], "action": action });
+            // The one it names, not the one that is shown.
+            if action == "remove" { for key in ["path", "branch"] { props[key] = args[key].clone(); } }
             self.open_overlay(mods::new_overlay_id(), json!({ "mod": "worktree", "kind": "dialog", "width": size.0, "height": size.1, "props": props }), window, cx);
             return json!({ "ok": true });
         }
@@ -144,7 +146,6 @@ async fn space_in(this: &This, path: &str, args: &Value, machine: Option<&str>, 
 }
 
 async fn new(this: &This, args: Value, machine: Option<String>, folder: Option<String>, person: bool, cx: &mut AsyncWindowContext) -> Done {
-    if AppWindow::focus(&args).is_none() { return Err(no("worktree.new focus is true or false")); }
     let new = New { branch: AppWindow::owned(&args, "branch"), from: AppWindow::owned(&args, "from"), path: AppWindow::owned(&args, "path") };
     let (path, branch) = there(machine.clone(), folder, cx, move |place, home, folder| place.create(&place.need(folder)?, &new, home, || directory(home))).await?;
     let mut made = space_in(this, &path, &args, machine.as_deref(), person, cx).await.unwrap_or_else(|why| {
@@ -174,7 +175,6 @@ fn branch(repo: &Repo, all: &[Checkout]) -> Option<String> {
 }
 
 async fn open(this: &This, args: Value, machine: Option<String>, folder: Option<String>, person: bool, cx: &mut AsyncWindowContext) -> Done {
-    let focus = AppWindow::focus(&args).ok_or_else(|| no("worktree.open focus is true or false"))?;
     let asked = args.clone();
     let (repo, all) = there(machine.clone(), folder, cx, move |place, home, folder| {
         let repo = named(place, home, folder, &asked)?;
@@ -183,7 +183,7 @@ async fn open(this: &This, args: Value, machine: Option<String>, folder: Option<
     }).await?;
     let shown = this.update_in(cx, |this, window, cx| {
         let id = this.spaces_in(&repo.top, &all, machine.as_deref()).into_iter().next()?;
-        if focus { this.run_as("space.select", json!({ "id": id }), person, window, cx); }
+        if AppWindow::focus(&args) { this.run_as("space.select", json!({ "id": id }), person, window, cx); }
         Some(json!({ "space": id }))
     }).map_err(closed)?;
     let mut answer = match shown {
@@ -213,11 +213,15 @@ async fn remove(this: &This, args: Value, machine: Option<String>, folder: Optio
     };
     if args["check"] == true { return Ok(answer); }
     if !agreed.allows(&losses) { return Err(refuse(&losses)); }
-    // Named by its space, only that one closes: a person was told of no other.
+    // With a path or branch alone, a space only says which repository. Else it is the one that was confirmed.
+    let confirmed = AppWindow::arg(&args, "space").filter(|_| !args["folder"].is_null() || args["path"].is_null() && args["branch"].is_null());
     let ending = this.update_in(cx, |this, window, cx| {
         let mut spaces = this.spaces_in(&repo.top, &all, machine.as_deref());
         if let Some(own) = AppWindow::arg(&args, "space").filter(|id| spaces.iter().any(|s| s == id)) { spaces = vec![own.to_owned()]; }
         if spaces.is_empty() { return Ok(Vec::new()); }
+        if let Some(own) = confirmed.filter(|id| spaces[0] != **id) {
+            return Err(format!("Nothing was removed: {own} is not in this worktree now, but {} is. Ask again for that one.", spaces.join(", ")));
+        }
         this.require_document(machine.as_deref())?;
         if args["confirmed"] != true { return Err(format!("Its space {} would close, and its terminals end: pass confirmed: true.", spaces.join(", "))); }
         let terminals = spaces.iter().filter_map(|id| this.model.space(id)).flat_map(|s| &s.tabs).flat_map(|tab| tab.root.panes()).filter_map(|pane| pane.terminal().map(str::to_owned)).collect();

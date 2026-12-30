@@ -48,7 +48,7 @@ impl AppWindow {
     pub(super) fn move_pane(&mut self, args: &Value) -> Result<Value, String> {
         let pane = Self::owned(args, "pane").or_else(|| self.model.focused_pane()).ok_or("no pane to move")?;
         let to = Self::arg(args, "to").ok_or("pane.move to is \"tab\", \"space\", or the id of a space, tab or pane")?;
-        let focus = Self::focus(args).ok_or("pane.move focus is true or false")?;
+        let focus = Self::focus(args);
         let axis = match args.get("place").filter(|p| !p.is_null()) {
             None => Axis::Row,
             Some(place) => match place.as_str() { Some("right") => Axis::Row, Some("down") => Axis::Column, _ => return Err(format!("pane.move place is \"right\" or \"down\", not {place}")) },

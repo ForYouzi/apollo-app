@@ -3999,13 +3999,8 @@ impl AppWindow {
         Self::arg(args, k).map(str::to_owned)
     }
 
-    /// Whether a new space or tab is shown: `focus`, true when omitted; None when it isn't a boolean.
-    fn focus(args: &Value) -> Option<bool> {
-        match args.get("focus") {
-            None | Some(Value::Null) => Some(true),
-            Some(v) => v.as_bool(),
-        }
-    }
+    /// Whether a new space or tab is shown: `focus`, true when omitted.
+    fn focus(args: &Value) -> bool { args["focus"] != false }
 
     fn answer(&mut self, r: Result<Value, String>) {
         self.reply = Some(r.unwrap_or_else(|e| json!({ "error": e })));
@@ -4215,13 +4210,13 @@ impl AppWindow {
         let mut launch = match name {
             "space.new" => {
                 let (title, folder, argv, task) = tab_args();
-                let focus = Self::focus(args).ok_or("space.new focus is true or false")?;
+                let focus = Self::focus(args);
                 let machine = Self::owned(args, "machine").filter(|m| !m.is_empty());
                 self.prepare_space(title, folder, Self::arg(args, "tab"), argv, task, machine, focus, window)
             }
             "tab.new" if Self::arg(args, "mod").is_none() => {
                 let (title, folder, argv, task) = tab_args();
-                let focus = Self::focus(args).ok_or("tab.new focus is true or false")?;
+                let focus = Self::focus(args);
                 // A person's new tab with no space open starts one.
                 if person && args.get("space").is_none() && self.model.active_space().is_none() {
                     self.prepare_space("", folder, Some(title), argv, task, None, focus, window)
@@ -4230,13 +4225,13 @@ impl AppWindow {
                 }
             }
             "pane.split" if Self::arg(args, "mod").is_none() => {
-                let focus = Self::focus(args).ok_or("pane.split focus is true or false")?;
+                let focus = Self::focus(args);
                 self.prepare_split(Self::owned(args, "pane"), Self::split_axis(args)?, pane_commands::ratio(args)?, Self::argv(args), None, focus, window)?
             }
             "terminal.open" => {
                 let folder = Self::owned(args, "folder");
                 let argv = Self::argv(args);
-                let (ratio, focus) = (pane_commands::ratio(args)?, Self::focus(args).ok_or("terminal.open focus is true or false")?);
+                let (ratio, focus) = (pane_commands::ratio(args)?, Self::focus(args));
                 match Self::arg(args, "place").unwrap_or("tab") {
                     "right" => self.prepare_split(None, Axis::Row, ratio, argv, folder, focus, window)?,
                     "down" => self.prepare_split(None, Axis::Column, ratio, argv, folder, focus, window)?,
@@ -4361,7 +4356,7 @@ impl AppWindow {
             }
             // ---- tabs
             "tab.new" => {
-                let Some(focus) = Self::focus(a) else { return self.fail("tab.new focus is true or false") };
+                let focus = Self::focus(a);
                 let name = Self::arg(a, "name").unwrap_or_default();
                 let Some(m) = Self::owned(a, "mod") else { return };
                 let r = pane_commands::no_env(a).and_then(|()| self.new_mod_tab(Self::owned(a, "space"), name, m, a.get("props").cloned().unwrap_or(Value::Null), focus));
@@ -4370,11 +4365,7 @@ impl AppWindow {
             "tab.close" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to close") };
                 let Some(p) = self.model.space_of(&id) else { return self.fail(format!("no tab {id:?}")) };
-                let keep = match a.get("keep_agents") {
-                    None | Some(Value::Null) => false,
-                    Some(keep) => match keep.as_bool() { Some(keep) => keep, None => return self.fail("tab.close keep_agents is true or false") },
-                };
-                if keep {
+                if a["keep_agents"] == true {
                     let ends = p.tab(&id).map_or(0, |t| t.root.panes().len()) - self.agent_panes(&id).len();
                     if p.tabs.len() == 1 && ends > 0 && a.get("confirmed").and_then(Value::as_bool) != Some(true) {
                         if !person { return self.fail("the last tab takes its space with it, and what is no agent there ends: pass confirmed: true"); }
@@ -4461,7 +4452,7 @@ impl AppWindow {
                     Err(error) => return self.fail(error),
                 };
                 let Some(name) = Self::owned(a, "mod") else { return };
-                let Some(focus) = Self::focus(a) else { return self.fail("pane.split focus is true or false") };
+                let focus = Self::focus(a);
                 let r = pane_commands::no_env(a).and_then(|()| pane_commands::ratio(a))
                     .and_then(|ratio| self.split_mod(Self::owned(a, "pane"), axis, ratio, name, a.get("props").cloned().unwrap_or(Value::Null), focus));
                 self.answer(r);
@@ -4598,7 +4589,7 @@ impl AppWindow {
                     .detach();
             }
             "terminal.pin" => {
-                let Some(pinned) = a.get("pinned").and_then(Value::as_bool) else { return self.fail("terminal.pin pinned is true or false") };
+                let pinned = a["pinned"] == true;
                 let t = Self::arg(a, "terminal").unwrap_or_default().to_owned();
                 if !self.live.contains_key(&t) {
                     return self.fail(format!("no running terminal {t:?}"));
@@ -6909,7 +6900,7 @@ fn goes_to_pane(name: &str, args: &Value) -> bool {
     match name {
         "space.select" | "space.next" | "space.prev" | "tab.select" | "tab.next" | "tab.prev" | "pane.focus" | "pane.next" | "pane.prev" | "pane.last" | "agent.focus" | "agent.next"
         | "agent.prev" | "agent.select" | "agent.alert" | "terminal.keep" | "terminal.show" => true,
-        "space.new" | "tab.new" | "pane.split" | "pane.move" | "terminal.open" => AppWindow::focus(args) == Some(true),
+        "space.new" | "tab.new" | "pane.split" | "pane.move" | "terminal.open" => AppWindow::focus(args),
         "shell.run" => matches!(AppWindow::arg(args, "place"), Some("tab" | "right" | "down")),
         _ => false,
     }
