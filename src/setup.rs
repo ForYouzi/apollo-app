@@ -17,11 +17,6 @@ use std::sync::Arc;
 
 const ICON: &[u8] = include_bytes!("../assets/icons/apollo-ui-icon.png");
 const APP_INSTALL: &str = crate::brand::RELEASES_PAGE;
-const LINUX_CORE_INSTALL: &str = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
-#[cfg(not(windows))]
-const CORE_INSTALL: &str = LINUX_CORE_INSTALL;
-#[cfg(windows)]
-const CORE_INSTALL: &str = "powershell -c \"irm https://releases.herdr.dev/core/install.ps1 | iex\"";
 const CORE_PLACE: &str = if cfg!(windows) { r"%LOCALAPPDATA%\Programs\apollo-core" } else { "~/.local/bin" };
 
 /// What's missing before the main window can open.
@@ -42,7 +37,14 @@ impl Need {
 
 #[cfg(test)]
 mod tests {
-    use super::Need;
+    use super::{Arc, Image, ImageFormat, Need, Setup, State};
+
+    #[test]
+    fn the_text_a_person_confirms_is_the_command_that_runs() {
+        let icon = Arc::new(Image::from_bytes(ImageFormat::Png, Vec::new()));
+        let (_, _, foot) = Setup { need: Need::Install, state: State::Ready, requests: None, icon }.words();
+        assert!(foot.ends_with(&format!(": {}", crate::core_bin::install_command())), "{foot}");
+    }
 
     #[test]
     fn unreadable_core_connections_offer_installation_instead_of_retry() {
@@ -176,7 +178,7 @@ impl Setup {
     fn words(&self) -> (String, String, String) {
         let app = crate::brand::NAME;
         let wsl = crate::wsl::active();
-        let (place, installer) = if wsl.is_some() { ("~/.local/bin", LINUX_CORE_INSTALL) } else { (CORE_PLACE, CORE_INSTALL) };
+        let place = if wsl.is_some() { "~/.local/bin" } else { CORE_PLACE };
         match &self.need {
             Need::Install => (
                 match wsl {
@@ -187,29 +189,38 @@ impl Setup {
                     Some(d) => format!("apollo-core runs your terminals and agents, and keeps them alive when this window closes. {app} couldn't find it in WSL ({d})."),
                     None => format!("apollo-core runs your terminals and agents, and keeps them alive when this window closes. {app} couldn't find it on this computer."),
                 },
-                format!("Install it for me puts it in {place} (with apc), like its own installer: {installer}"),
+                format!("Install it for me puts it in {place} (with apc), like its own installer: {}", crate::core_bin::install_command()),
             ),
             Need::Connect(error) => (
                 wsl.map_or_else(|| format!("{app} can't connect to apollo-core"), |d| format!("{app} can't reach WSL ({d}) or its apollo-core")),
                 error.clone(),
                 "Once you've resolved this, try again.".into(),
             ),
-            Need::Fix(Mismatch::TooOld { have, need }) => (
-                format!("{} needs a newer apollo-core", crate::brand::NAME),
-                format!("Yours is {have}; this {} needs {need} or newer. Updating keeps your terminals running.", crate::brand::NAME),
-                "Or update it yourself: apc update".into(),
-            ),
-            Need::Fix(Mismatch::Missing(methods)) => (
-                format!("{} needs a newer apollo-core", crate::brand::NAME),
-                format!("Your apollo-core can't do everything this {} needs ({}). Updating keeps your terminals running.", crate::brand::NAME, methods.join(", ")),
-                "Or update it yourself: apc update".into(),
-            ),
-            Need::Fix(Mismatch::Newer { generation }) => (
-                format!("This {} is older than your apollo-core", crate::brand::NAME),
-                format!("Your apollo-core speaks a newer protocol (generation {generation}) than this {0} understands. Update {0}; your terminals keep running.", crate::brand::NAME),
-                format!("Download the new {} from {APP_INSTALL}", crate::brand::NAME),
-            ),
+            Need::Fix(why) => mismatch(why),
         }
+    }
+}
+
+/// Why this core can't serve the app, and what to do: title, body, and the line under it.
+pub fn mismatch(why: &Mismatch) -> (String, String, String) {
+    let app = crate::brand::NAME;
+    let update = "Or update it yourself: apc update".to_owned();
+    match why {
+        Mismatch::TooOld { have, need } => (
+            format!("{app} needs a newer apollo-core"),
+            format!("Yours is {have}; this {app} needs {need} or newer. Updating keeps your terminals running."),
+            update,
+        ),
+        Mismatch::Missing(methods) => (
+            format!("{app} needs a newer apollo-core"),
+            format!("Your apollo-core can't do everything this {app} needs ({}). Updating keeps your terminals running.", methods.join(", ")),
+            update,
+        ),
+        Mismatch::Newer { generation } => (
+            format!("This {app} is older than your apollo-core"),
+            format!("Your apollo-core speaks a newer protocol (generation {generation}) than this {app} understands. Update {app}; your terminals keep running."),
+            format!("Download the new {app} from {APP_INSTALL}"),
+        ),
     }
 }
 
@@ -236,7 +247,7 @@ fn choose_core(bin: PathBuf) -> Result<(PathBuf, Option<String>), String> {
         crate::core_bin::version(&bin)
     };
     if version.is_none() {
-        return Err(format!("{} isn't apollo-core (it should answer `--version` with `apc …`)", bin.display()));
+        return Err(format!("{} isn't apollo-core (it should answer `--version` with `apollo-core …`)", bin.display()));
     }
     let warning = settings::remember_core(&bin.to_string_lossy()).err().map(|e| format!("Cannot save settings: {e}"));
     Ok((bin, warning))

@@ -1,0 +1,3 @@
+#!/bin/sh
+# The core Apollo ran on before: it says another name.
+echo 'h''c 0.1.23'

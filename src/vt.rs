@@ -3480,9 +3480,9 @@ mod tests {
     fn marked_links_win_over_picked_text() {
         let dir = scratch("osc8", &["src/a.rs"]);
         let mut vt = Vt::new(40, 2);
-        vt.write(b"see \x1b]8;;https://herdr.dev\x1b\\src/a.rs\x1b]8;;\x1b\\ now");
+        vt.write(b"see \x1b]8;;https://example.com\x1b\\src/a.rs\x1b]8;;\x1b\\ now");
         let hit = vt.link_at(6, 0, picking(&dir)).unwrap();
-        assert_eq!(hit.target, "https://herdr.dev");
+        assert_eq!(hit.target, "https://example.com");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -3496,9 +3496,9 @@ mod tests {
     #[test]
     fn marked_links_open_their_uri() {
         let mut vt = Vt::new(30, 2);
-        vt.write(b"see \x1b]8;;https://herdr.dev\x1b\\the docs\x1b]8;;\x1b\\ now");
+        vt.write(b"see \x1b]8;;https://example.com\x1b\\the docs\x1b]8;;\x1b\\ now");
         let hit = vt.link_at(6, 0, found).unwrap();
-        assert_eq!(hit.target, "https://herdr.dev");
+        assert_eq!(hit.target, "https://example.com");
         assert_eq!(hit.spans, vec![(0, 4, 11)]);
         assert_eq!(vt.link_at(13, 0, found), None);
     }

@@ -30,9 +30,7 @@ set at build time) check GitHub for new Apollo releases. `app.download_update`
 and `app.update` only open the GitHub Releases page. `app.restart` just
 relaunches Apollo. The shared `updates` modes `auto` and `notify` both notify
 only; `off` leaves manual checks. Only apollo-core can be updated in place.
-`APOLLO_APP_NO_UPDATE=1` disables checks and updates. Never set
-`APOLLO_APP_RELEASE`: it would turn on Apollo's telemetry and feedback
-endpoints. The release workflow fails if a script sets it.
+`APOLLO_APP_NO_UPDATE=1` disables checks and updates.
 
 ## Compatibility
 

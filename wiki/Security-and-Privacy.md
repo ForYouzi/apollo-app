@@ -55,7 +55,7 @@ A checksum published beside the download detects a damaged file; it is not an in
 
 Release builds check GitHub for newer Apollo releases. The shared `updates` modes `"auto"` and `"notify"` both check hourly and only notify you. `"off"` leaves manual checks available. `APOLLO_APP_NO_UPDATE=1` disables in-app checks and updates, including apollo-core updates. On macOS, Finder and Dock launches don't inherit shell environment variables; use `"updates": "off"` in `settings.json` to disable background checks.
 
-apollo-core updates separately. Release builds check `https://releases.herdr.dev` for a newer core of the same generation, and Settings → Updates installs it with the core's own updater (`apc update`). A core a package manager owns is left to that package manager.
+apollo-core updates separately. Release builds read the list of [its latest release](https://github.com/ForYouzi/apollo-core/releases/latest) for a newer core of the same generation, and Settings → Updates installs it with the core's own updater (`apc update`). A core a package manager owns is left to that package manager.
 
 The [release notes](https://github.com/ForYouzi/apollo-app/releases) say whether the macOS builds are ad-hoc signed, signed with a Developer ID, or also notarized. Windows builds are not signed.
 Do not assume a download is notarized or certificate-signed.
