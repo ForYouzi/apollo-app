@@ -67,7 +67,7 @@ async function remoteDirectory(path, on) {
     const { kind, message } = answer?.error ?? {};
     throw new Error((["not_found", "invalid_params"].includes(kind) ? null : message ?? r.stderr) || "Cannot list this folder");
   }
-  return answer.entries.filter(e => e.name !== ".git").map(e => ({ name: e.name, dir: (e.to_kind ?? e.kind) === "folder" }));
+  return answer.entries.filter(e => e.name !== ".git").map(e => ({ name: e.name, dir: (e.to_kind ?? e.kind) === "folder", ...e.unreadable && { unreadable: true } }));
 }
 
 async function directory(path, on) {
@@ -275,13 +275,19 @@ export default class Files extends View {
     else if (key === "up") this.move(i - 1, list, cx);
     else if (key === "home") this.move(0, list, cx);
     else if (key === "end") this.move(list.length - 1, list, cx);
-    else if (key === "right" && row?.dir) { if (row.open) this.move(i + 1, list, cx); else this.toggle(row.path, cx); }
+    else if (key === "right" && row?.dir) { if (row.open) this.move(i + 1, list, cx); else this.pick(row, cx); }
     else if (key === "left" && row) {
       if (row.dir && row.open) this.toggle(row.path, cx);
       else if (row.depth) this.move(list.findIndex(other => row.path.startsWith(other.path + "/") && other.depth === row.depth - 1), list, cx);
-    } else if ((key === "enter" || key === "space") && row) { if (row.dir) this.toggle(row.path, cx); else this.show(row.path, cx, true); }
+    } else if ((key === "enter" || key === "space") && row) this.pick(row, cx, true);
     else return;
     cx.stop_propagation(); cx.notify();
+  }
+
+  // A name that is no text, on another machine, is no path: there is nothing to open.
+  pick({ path, dir, unreadable }, cx, keys) {
+    if (unreadable) return;
+    if (dir) this.toggle(path, cx); else this.show(path, cx, keys);
   }
 
   toggle(path, cx) {
@@ -329,20 +335,21 @@ export default class Files extends View {
   // The rows on show, folders open or not, in order.
   list(prefix = "", depth = 0, out = []) {
     if (out.length >= TOTAL || depth > 40) return out;
-    for (const { name, dir } of this.entries.get(prefix) ?? []) {
+    for (const { name, dir, unreadable } of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${name}` : name, open = this.folders.has(path);
-      out.push({ path, name, dir, open, depth });
+      out.push({ path, name, dir, open, depth, unreadable });
       if (dir && open) this.list(path, depth + 1, out);
     }
     return out;
   }
 
   rows(t) {
-    return this.list().map(({ path, name, dir, open, depth }) => {
+    return this.list().map((row) => {
+      const { path, name, dir, open, depth } = row;
       const mark = this.marks[under(this.root, path)];
       return h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().when(path === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => { if (this.keys) this.at = path; if (dir) this.toggle(path, cx); else this.show(path, cx); })
+        .on_click((_e, cx) => { if (this.keys) this.at = path; this.pick(row, cx); })
         .child(dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files/${dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(name))
