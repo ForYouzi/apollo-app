@@ -188,6 +188,8 @@ function formatShortcut(keys, mac) {
 
 // The key bound to a command, for the hint on the right.
 function shortcut(name, args) {
+  // The key of a rename asks for a name; this one takes it away.
+  if (args?.name === "") return "";
   // `pane.split:right` binds pane.split with { direction: "right" }.
   const value = args && Object.values(args)[0];
   const k = keys().find((b) => b.section === "global" && (b.action === name || b.action === `${name}:${value}`));

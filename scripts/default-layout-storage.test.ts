@@ -532,6 +532,13 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("machine", { machine: null })).toEqual(["New space: space.new", "Add a machine: machine.add"]);
 });
 
+test("an entry that takes a name away shows no key: the key asks for a name", async () => {
+  const shortcut = await load("menu", "main.js", "shortcut", { View: class {}, window: () => ({ platform: "macos" }),
+    keys: () => [["f2", "pane.rename"], ["alt-f2", "tab.rename"]].map(([keys, action]) => ({ section: "global", keys, action })) });
+  expect([shortcut("pane.rename", { pane: "p1" }), shortcut("tab.rename", { id: "b1" })]).toEqual(["F2", "⌥F2"]);
+  expect([shortcut("pane.rename", { pane: "p1", name: "" }), shortcut("tab.rename", { id: "b1", name: "" })]).toEqual(["", ""]);
+});
+
 test("four agents are four cards: one, two it started and one that one of them started", async () => {
   let handlers: Record<string, any> = {}, texts: string[] = [], tips: string[] = [];
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => {
