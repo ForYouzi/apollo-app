@@ -883,6 +883,11 @@ impl Core {
         Ok((channel, rx, result))
     }
 
+    /// Every core sizes its terminals. A test's stand-in without a hello leaves that to the view.
+    pub fn sizes(&self) -> bool {
+        !cfg!(test) || !self.hello.is_null()
+    }
+
     /// `snapshots`: painted with the whole terminal where its core has the app's Ghostty. `input_id`:
     /// the view's own, by which core counts what it types.
     pub fn attach(&self, terminal: &str, cols: u16, rows: u16, display: Value, resumed: bool, snapshots: bool, input_id: &str) -> Result<Attached> {
