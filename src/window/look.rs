@@ -2,6 +2,8 @@
 //! real renderer into an image, on a stand-in core. Nothing opens on a screen.
 //!
 //! `scripts/look` runs it for two versions and compares what they draw.
+mod scenes;
+
 use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext};
 use std::sync::Mutex;
@@ -17,6 +19,9 @@ struct World {
     seq: u64,
     events: Option<u32>,
 }
+
+/// What labels of this version start with.
+const LABELS: &str = "herdr";
 
 /// How long everything lasts already: "3d", for the next half day.
 const AGE: u64 = 7 * 12 * 3_600_000;
@@ -56,22 +61,6 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             _ => json!({}),
         })
     })
-}
-
-fn terminal(address: &str, title: &str, cwd: &str, argv: &[&str], status: Option<(&str, &str)>, labels: Value) -> Value {
-    json!({
-        "address": address, "state": "live", "argv": ["/bin/zsh", "-l"], "cwd": cwd, "title": title,
-        "foreground": { "argv": argv, "cwd": cwd, "name": argv[0] },
-        "status": status.map(|(app, state)| json!({ "app": app, "state": state })),
-        // Long ago: the words for it stay the same however long a run takes.
-        "status_ms": status.map(|_| 1_700_000_000_000u64), "created_ms": 1_700_000_000_000u64,
-        "turn": 1, "labels": labels, "parent": null, "keep": true, "cols": 100, "rows": 30,
-    })
-}
-
-fn tab(id: &str, name: &str, kind: &str, panes: &[(&str, &str)]) -> Value {
-    json!({ "id": id, "name": name, "root": { "id": id, "type": kind,
-        "children": panes.iter().map(|(id, terminal)| json!({ "id": id, "type": "block", "content": { "terminal": terminal } })).collect::<Vec<_>>() } })
 }
 
 /// The real fonts. macOS makes its platform on the main thread only, and a test has another.
@@ -190,14 +179,15 @@ impl Look {
         }
     }
 
-    /// The rest of a page that scrolls, one picture per screenful.
+    /// The rest of a page that scrolls, from its end up, two screenfuls: what is above that is in the
+    /// first picture. From the end, a row less at the top moves nothing.
     fn scroll(&mut self, name: &str, at: Point<Pixels>) {
-        for page in 2..9 {
+        for (page, by) in [("end", -30_000.), ("end-1", 300.), ("end-2", 300.)] {
             let before = self.image().into_raw();
             self.cx.update_window(self.window, |_, window, cx| {
                 window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() }), cx);
                 window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent {
-                    position: at, delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-300.))), ..Default::default()
+                    position: at, delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))), ..Default::default()
                 }), cx);
             }).unwrap();
             // The scrollbar goes away again after a while, by a clock that is not ours.
@@ -215,66 +205,14 @@ impl Look {
     }
 }
 
-fn world(code: &str) -> World {
-    let at = |folder: &str| format!("{code}/{folder}");
-    let label = |space: &str, tab: &str| json!({ "herdr.space": space, "herdr.tab": tab });
-    let mut helper = terminal("t5", "Check the totals", &at("storefront"), &["claude"], Some(("claude-code", "working")), json!({}));
-    helper["parent"] = "t1".into();
-    World {
-        terminals: vec![
-            terminal("t1", "✳ Fix the cart total", &at("storefront"), &["claude"], Some(("claude-code", "working")), label("shop", "work")),
-            terminal("t2", "zsh", &at("storefront"), &["zsh"], None, label("shop", "work")),
-            terminal("t3", "Write the release notes", &at("storefront"), &["codex"], Some(("codex", "blocked")), label("shop", "notes")),
-            terminal("t7", "bun dev", &at("storefront"), &["bun", "dev"], None, label("shop", "logs")),
-            terminal("t8", "zsh", &at("storefront"), &["zsh"], None, label("shop", "logs")),
-            terminal("t4", "nvim", &at("api"), &["nvim", "main.rs"], None, label("api", "edit")),
-            helper,
-            terminal("t6", "Rename the endpoint", &at("api"), &["claude"], Some(("claude-code", "idle")), label("api", "agent")),
-        ],
-        screens: [
-            ("t1", "\x1b[1m Fix the cart total\x1b[0m\r\n\r\n\x1b[38;5;174m●\x1b[0m I'll look at how the total is added up.\r\n\r\n\x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m(src/cart.rs)\r\n  ⎿  Read 84 lines\r\n\r\n│ the discount is taken off twice │\r\n"),
-            ("t2", "\x1b[32m~/code/storefront\x1b[0m \x1b[34mmain\x1b[0m\r\n$ cargo test\r\n   Compiling storefront v0.1.0\r\n\x1b[32mtest result: ok\x1b[0m. 12 passed; 0 failed\r\n\x1b[32m~/code/storefront\x1b[0m \x1b[34mmain\x1b[0m\r\n$ "),
-            ("t3", "\x1b[33m?\x1b[0m Allow \x1b[1mgit push\x1b[0m\r\n  1. Yes\r\n  2. No\r\n"),
-            ("t7", "\x1b[36m$ bun dev\x1b[0m\r\nlistening on http://localhost:3000\r\n\x1b[2mGET /cart 200\x1b[0m\r\n\x1b[41;97m ERROR \x1b[0m GET /total 500\r\n\x1b[7mreversed\x1b[0m \x1b[3mitalic\x1b[0m \x1b[9mgone\x1b[0m \x1b[4:3mwavy\x1b[0m\r\n"),
-            ("t8", "┌──────┬─────┐\r\n│ name │ sum │\r\n├──────┼─────┤\r\n│ 日本  │  12 │\r\n└──────┴─────┘\r\n$ "),
-            ("t4", "fn main() {\r\n    println!(\"hello\");\r\n}\r\n"),
-            ("t6", "Done. The endpoint is \x1b[4m/orders\x1b[0m now.\r\n"),
-        ].map(|(t, s)| (t.to_owned(), s.to_owned())).into(),
-        documents: [(String::new(), json!({ "spaces": [
-            { "id": "shop", "name": "storefront", "folder": at("storefront"), "tabs": [tab("work", "", "row", &[("p1", "t1"), ("p2", "t2")]), tab("notes", "notes", "row", &[("p3", "t3")]), tab("logs", "logs", "column", &[("p7", "t7"), ("p8", "t8")])] },
-            { "id": "api", "name": "", "folder": at("api"), "tabs": [tab("edit", "", "row", &[("p4", "t4")]), tab("agent", "", "row", &[("p6", "t6")])] },
-        ] }))].into(),
-        machines: json!({ "machines": [] }),
-        ..Default::default()
-    }
-}
-
-/// What the other machine has: a space with an agent.
-fn devbox(world: &mut World, state: &str) {
-    let on = |id: &str| format!("devbox/{id}");
-    let labels = json!({ "herdr.space": "infra", "herdr.tab": "deploy" });
-    if world.terminals.iter().all(|t| t["address"] != on("t1")) {
-        world.terminals.push(terminal(&on("t1"), "Move the database", "/srv/infra", &["claude"], Some(("claude-code", "working")), labels));
-        world.screens.insert(on("t1"), "\x1b[32m●\x1b[0m Copying the tables.\r\n".into());
-        world.documents.insert("devbox".into(), json!({ "spaces": [{ "id": "infra", "name": "infra", "folder": "/srv/infra", "tabs": [tab("deploy", "", "row", &[("p1", "t1")])] }] }));
-    }
-    let why = match state {
-        "unreachable" => json!("connect to devbox: timed out"),
-        "needs_login" => json!("devbox needs login"),
-        _ => Value::Null,
-    };
-    world.machines = json!({ "machines": [{ "id": "c1", "name": "devbox", "target": "sam@devbox", "state": state, "why": why, "version": "9.9.9",
-        "since_ms": model::now_ms() - AGE }] });
-    // The command the mods ask answers the same.
-    std::fs::write(mods::home().parent().unwrap().join("bin/machines.json"), world.machines.to_string()).unwrap();
-}
-
 /// Does nothing without `APOLLO_LOOK`, the folder the pictures go to; `scripts/look` sets it, with a
 /// home, a PATH and a clock of its own. One look per process: mods, settings and fonts are process-wide.
 #[::std::prelude::v1::test] // gpui has a `test` of its own
 fn pictures() {
     let Some(out) = std::env::var_os("APOLLO_LOOK").map(PathBuf::from) else { return };
-    let kind = std::env::var("APOLLO_LOOK_KIND").unwrap();
+    // `new-dark` and `new-light`: what only v1.0.0 has.
+    let run = std::env::var("APOLLO_LOOK_KIND").unwrap();
+    let (news, kind) = run.strip_prefix("new-").map_or((false, run.clone()), |kind| (true, kind.to_owned()));
     let code = mods::home().join("code");
     mods::write_workspace().unwrap();
     let mut person = json!({ "appearance": if kind == "light" { "light" } else { "dark" } });
@@ -286,10 +224,11 @@ fn pictures() {
     // The sidebar remembers since when an agent does what it does.
     let store = mods::app_dir().join("data/sheet-side/store-lists.json");
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
-    let since: serde_json::Map<_, _> = [("t1", "working"), ("t3", "blocked"), ("t6", "idle"), ("devbox/t1", "working")].into_iter()
-        .map(|(agent, status)| (agent.to_owned(), json!({ "status": status, "at": model::now_ms() - AGE }))).collect();
+    // t5 an hour longer than the other idle one: of two alike, the later one is first.
+    let since: serde_json::Map<_, _> = [("t1", "working", 0), ("t5", "idle", 3_600_000), ("t3", "blocked", 0), ("t6", "idle", 0), ("devbox/t1", "working", 0)].into_iter()
+        .map(|(agent, status, longer)| (agent.to_owned(), json!({ "status": status, "at": model::now_ms() - AGE - longer }))).collect();
     std::fs::write(store, json!({ "agents.changed": Value::Object(since).to_string() }).to_string()).unwrap();
-    let world = Arc::new(Mutex::new(world(code.to_str().unwrap())));
+    let world = Arc::new(Mutex::new(scenes::world(code.to_str().unwrap(), news)));
     let mut cx = HeadlessAppContext::with_platform(text_system(), Arc::new(herdr_shell::AppAssets::new(mods::app_dir())), gpui_platform::current_headless_renderer);
     cx.allow_parking();
     let requests = cx.update(|cx| {
@@ -300,7 +239,7 @@ fn pictures() {
         mods::init(cx);
         mods::install_policy()
     });
-    if ["dark", "light"].contains(&kind.as_str()) { setup(&mut cx, &out, &kind); }
+    if !news && ["dark", "light"].contains(&kind.as_str()) { setup(&mut cx, &out, &kind); }
     mods::set_shared("frame.welcomed".into(), json!("test"));
     let mut view = None;
     let extent = if kind == "small" { size(px(420.), px(300.)) } else { size(px(1200.), px(760.)) };
@@ -310,21 +249,7 @@ fn pictures() {
         v
     }).unwrap();
     let mut look = Look { cx, window: window.into(), view: view.unwrap(), world, out, kind: kind.clone() };
-    look.wait();
-    look.take("everyday");
-    if ["small", "big"].contains(&kind.as_str()) {
-        look.opens("palette", "app.palette", json!({}));
-        look.opens("settings", "app.settings", json!({}));
-        look.run("layout.toggle", json!({ "id": "sidebar" }));
-        look.take("no-sidebar");
-        return;
-    }
-    windows(&mut look);
-    menus(&mut look);
-    panels(&mut look);
-    machines(&mut look);
-    look.run("layout.switch", json!({ "name": "terminals" }));
-    look.take("terminals-layout");
+    scenes::draw(&mut look, news);
 }
 
 /// The screens shown instead of the window until a core runs.
@@ -350,164 +275,6 @@ fn setup(cx: &mut HeadlessAppContext, out: &std::path::Path, kind: &str) {
         }).unwrap();
         image.save(out.join(format!("setup-{name}-{kind}.png"))).unwrap();
     }
-}
-
-/// The tabs, and what opens over them.
-fn windows(look: &mut Look) {
-    for (name, x, y) in [
-        ("tab", 540., 21.), ("tab-close", 464., 21.), ("tab-new", 716., 21.), ("files", 1064., 21.), ("header-agent", 400., 52.), ("header-plain", 900., 52.),
-        ("search", 120., 49.), ("space", 120., 200.), ("space-new", 235., 117.), ("agent", 120., 278.), ("helper", 120., 362.), ("machine", 120., 89.), ("divider", 729., 400.),
-    ] {
-        look.hover(&format!("hover-{name}"), x, y);
-    }
-    // The keyboard in the sidebar, and in the pane without an agent.
-    look.run("pane.focus", json!({ "pane": "p2" }));
-    look.take("focus-plain-pane");
-    look.run("pane.focus", json!({ "pane": "p1" }));
-    look.run("tab.select", json!({ "index": 2 }));
-    look.take("tab-needs-you");
-    look.run("tab.select", json!({ "index": 3 }));
-    look.take("split-down");
-    look.run("pane.zoom", json!({ "pane": "p8" }));
-    look.take("zoomed");
-    look.run("pane.zoom", json!({ "pane": "p8" }));
-    look.run("tab.select", json!({ "index": 1 }));
-    look.run("terminal.search", json!({}));
-    look.keys("c a r t");
-    look.take("search");
-    look.keys("escape");
-    look.run("pane.focus", json!({ "pane": "p2" }));
-    look.run("terminal.select", json!({ "at": { "row": 1, "col": 2 }, "mode": "word" }));
-    look.take("selection");
-    look.run("terminal.clear_selection", json!({}));
-    look.run("pane.focus", json!({ "pane": "p1" }));
-    look.run("space.select", json!({ "index": 2 }));
-    look.take("other-space");
-    look.run("space.select", json!({ "index": 1 }));
-    look.run("layout.toggle", json!({ "id": "sidebar" }));
-    look.take("sidebar-away");
-    look.run("layout.toggle", json!({ "id": "sidebar" }));
-    // The button in its corner folds the sidebar to a strip, and brings it back.
-    look.settle();
-    look.click(247., 21., 1);
-    look.point(700., 500.);
-    look.take("sidebar-folded");
-    look.click(22., 21., 1);
-    look.point(700., 500.);
-    look.take("sidebar-back");
-    // Two clicks on a name: the field to change it.
-    for (name, x, y) in [("header", 330., 52.), ("tab", 360., 21.)] {
-        look.click(x, y, 1);
-        look.click(x, y, 2);
-        look.point(700., 500.);
-        look.take(&format!("double-click-{name}"));
-        look.close();
-        look.keys("escape");
-    }
-
-    look.run("app.palette", json!({}));
-    look.take("palette");
-    look.keys("r e n a m e");
-    look.take("palette-rename");
-    look.close();
-    look.run("mod.open", json!({ "name": "picker" }));
-    look.take("picker");
-    look.keys("c a r t");
-    look.take("picker-typed");
-    look.close();
-    // An idle one: a working one's sign turns by a timer of its own.
-    look.opens("peek", "terminal.peek", json!({ "terminal": "t6" }));
-    look.opens("help", "app.help", json!({}));
-    for section in ["look", "machines", "agents", "alerts", "updates", "privacy", "keyboard"] {
-        look.run("app.settings", json!({ "section": section }));
-        look.wait();
-        let name = format!("settings-{section}");
-        look.take(&name);
-        look.scroll(&name, point(px(700.), px(420.)));
-        look.close();
-    }
-    look.opens("welcome", "app.welcome", json!({}));
-    for (what, id) in [("pane", "p1"), ("tab", "work"), ("space", "shop")] {
-        let key = if what == "pane" { "pane" } else { "id" };
-        // No name: the person is asked.
-        look.edit(|this, window, cx| this.run(&format!("{what}.rename"), json!({ key: id }), window, cx));
-        look.take(&format!("rename-{what}"));
-        look.close();
-    }
-    look.edit(|this, window, cx| this.run("agent.rename", json!({ "terminal": "t1" }), window, cx));
-    look.take("rename-agent");
-    look.close();
-    look.edit(|this, window, cx| this.run("space.close", json!({ "id": "shop" }), window, cx));
-    look.take("confirm");
-    look.close();
-    for level in ["info", "success", "warning", "error"] {
-        look.overlay(&format!("toast-{level}"), json!({ "kind": "toast", "notification": { "title": "Build finished", "body": "storefront took 12 seconds", "level": level } }));
-    }
-    for action in ["new", "open"] {
-        look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "worktree", "kind": "dialog", "width": 560, "height": 480, "props": { "space": "shop", "action": action } }), window, cx));
-        look.wait();
-        look.take(&format!("worktree-{action}"));
-        look.close();
-    }
-}
-
-fn menus(look: &mut Look) {
-    for (tab, target) in [
-        ("pane", json!({ "pane": "p1", "terminal": "t1" })),
-        ("tab", json!({ "id": "work", "space": "shop" })),
-        ("space", json!({ "id": "shop" })),
-        ("agent", json!({ "terminal": "t1" })),
-        ("helper", json!({ "terminal": "t5" })),
-        ("global", json!({})),
-    ] {
-        look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "menu", "kind": "popup", "at": { "x": 300, "y": 200 }, "width": 216, "height": 320, "props": { "tab": tab, "target": target } }), window, cx));
-        look.wait();
-        look.take(&format!("menu-{tab}"));
-        look.close();
-    }
-    look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "new-menu", "kind": "popup", "at": { "x": 600, "y": 40 }, "width": 250, "height": 512 }), window, cx));
-    look.wait();
-    look.take("menu-new");
-    look.close();
-    look.overlay("menu-sort", json!({ "mod": "agents", "kind": "popup", "at": { "x": 200, "y": 260 }, "width": 200, "height": 140, "props": { "sortMenu": true } }));
-    look.overlay("menu-machines", json!({ "mod": "sheet-side", "kind": "popup", "at": { "x": 20, "y": 400 }, "width": 220, "height": 320, "props": { "menu": "machines" } }));
-}
-
-/// Files beside the terminals, and the Changes page in their place.
-fn panels(look: &mut Look) {
-    look.run("layout.show", json!({ "id": "panel" }));
-    look.wait();
-    look.take("files");
-    look.run("layout.hide", json!({ "id": "panel" }));
-    look.run("layout.select", json!({ "stack": "center", "child": "changes" }));
-    look.wait();
-    look.take("changes");
-    look.run("layout.select", json!({ "stack": "center", "child": "main" }));
-}
-
-fn machines(look: &mut Look) {
-    for state in ["connected", "unreachable", "needs_login"] {
-        devbox(&mut look.world.lock().unwrap(), state);
-        // What the event stream would say.
-        look.edit(|this, _, _| this.core_generation += 1);
-        look.wait();
-        look.take(&format!("machine-{state}"));
-        if state == "needs_login" { continue; }
-        look.run("space.select", json!({ "id": "devbox/infra" }));
-        look.take(&format!("machine-{state}-shown"));
-        look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "menu", "kind": "popup", "at": { "x": 100, "y": 300 }, "width": 216, "height": 320, "props": { "tab": "machine", "target": { "machine": "devbox" } } }), window, cx));
-        look.take(&format!("menu-machine-{state}"));
-        look.close();
-        look.run("space.select", json!({ "id": "shop" }));
-    }
-    look.run("app.settings", json!({ "section": "machines" }));
-    look.wait();
-    look.take("settings-machines-devbox");
-    look.close();
-    look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "machine-add", "kind": "dialog", "width": 620, "modal": true, "props": { "tab": "ssh" } }), window, cx));
-    look.wait();
-    look.take("machine-add");
-    look.close();
 }
 
 /// Compares two folders of pictures (`APOLLO_LOOK_COMPARE=<before>:<after>`), pixel by pixel. What may
