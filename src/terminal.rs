@@ -292,6 +292,19 @@ fn tick_output_clock(clock: usize, cx: &mut gpui::App) {
     }
 }
 
+thread_local! {
+    /// What views put on the clipboard: core tells of it too, maybe when the view is gone.
+    static COPIED: RefCell<Vec<(String, String, Instant)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether a view of this terminal just put this on the clipboard, once for each time it did.
+pub fn view_copied(address: &str, text: &str) -> bool {
+    COPIED.with_borrow_mut(|copied| {
+        copied.retain(|(.., at)| at.elapsed() < Duration::from_secs(5));
+        copied.iter().position(|(a, t, _)| a == address && t == text).map(|i| copied.remove(i)).is_some()
+    })
+}
+
 impl EventEmitter<TerminalEvent> for TerminalView {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -860,6 +873,10 @@ impl TerminalView {
                         g.vt.write(&bytes);
                         let [clipboard, primary] = g.vt.take_clipboard();
                         if let Some(text) = clipboard {
+                            COPIED.with_borrow_mut(|copied| {
+                                copied.retain(|(.., at)| at.elapsed() < Duration::from_secs(5));
+                                copied.push((self.address.clone(), text.clone(), Instant::now()));
+                            });
                             cx.write_to_clipboard(ClipboardItem::new_string(text));
                         }
                         #[cfg(target_os = "linux")]
