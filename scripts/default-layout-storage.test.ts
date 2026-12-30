@@ -465,10 +465,10 @@ test("every agent has its space's color, as the space's card does, and only your
 });
 
 test("the right-click menus of agents, helpers and machines offer what applies", async () => {
-  let agents: any[] = [], machines: any[] = [], panes: any[] = [];
+  let agents: any[] = [], machines: any[] = [], panes: any[] = [], tabs: any[] = [];
   let terminals: any[] = [{ address: "t1" }, { address: "t2", parent: "t1" }];
   const items = await load("menu", "main.js", "items", {
-    View: class {}, agents: () => agents, machines: () => machines, panes: () => panes, terminals: () => terminals,
+    View: class {}, agents: () => agents, machines: () => machines, panes: () => panes, terminals: () => terminals, spaces: () => [{ tabs }],
   });
   const menu = (tab: string, target: any) => items({ tab, target }).map(([label, command]: string[]) => `${label}: ${command}`);
   const agent = { address: "t1", pane: "p1", tab: "b1", status: "idle", pinned: false, agent_name: null };
@@ -476,6 +476,19 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("agent", { terminal: "t1" })).toEqual(["Rename agent: agent.rename", "Use its own title: agent.rename", "Pin to the top: terminal.pin", "Split right: pane.split", "Split down: pane.split", "Close: pane.close"]);
   agents = [{ ...agent, status: "working", pinned: true }];
   expect(menu("agent", { terminal: "t1" })).toEqual(["Rename agent: agent.rename", "Unpin: terminal.pin", "Interrupt: agent.interrupt", "Split right: pane.split", "Split down: pane.split", "Close: pane.close"]);
+  // Its own title is back once the name its card shows is gone: the agent's, else its pane's, else its tab's.
+  const own = () => items({ tab: "agent", target: { terminal: "t1" } }).filter(([label]: string[]) => label === "Use its own title").map(([, ...what]: any[]) => what);
+  tabs = [{ id: "b1", named: true }];
+  agents = [{ ...agent, agent_name: "Fix Login", pane_name: "server" }];
+  expect(own()).toEqual([["agent.rename", { terminal: "t1", name: "" }]]);
+  agents = [{ ...agent, pane_name: "server" }];
+  expect(own()).toEqual([["pane.rename", { pane: "p1", name: "" }]]);
+  agents = [agent];
+  expect(own()).toEqual([["tab.rename", { id: "b1", name: "" }]]);
+  agents = [agent, { ...agent, address: "t9", pane: "p9" }];
+  expect(own()).toEqual([]);
+  [tabs, agents] = [[{ id: "b1", named: false }], [agent]];
+  expect(own()).toEqual([]);
   expect(menu("agent", { terminal: "gone" })).toEqual([]);
   // What an agent started and is no agent has no name to give; an agent without a pane has.
   expect(menu("helper", { terminal: "t2" })).toEqual(["Peek: terminal.peek", "Keep as a tab: terminal.keep", "Interrupt: agent.interrupt", "End: terminal.kill"]);

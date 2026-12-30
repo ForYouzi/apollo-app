@@ -79,9 +79,13 @@ function items(p, git) {
       if (!agent.pane) return items({ tab: "helper", target: tg }, git);
       const { address: terminal, pane } = agent;
       const live = terminals(), parent = live.find((t) => t.address === live.find((t) => t.address === terminal)?.parent);
+      const alone = agents().filter((a) => a.tab === agent.tab).length < 2;
+      // What takes the name off that its card shows.
+      const named = agent.agent_name ? ["agent.rename", { terminal, name: "" }] : agent.pane_name ? ["pane.rename", { pane, name: "" }]
+        : alone && spaces().some((s) => s.tabs.some((c) => c.id === agent.tab && c.named)) ? ["tab.rename", { id: agent.tab, name: "" }] : null;
       return [
         ["Rename agent", "agent.rename", { terminal }],
-        ...(agent.agent_name ? [["Use its own title", "agent.rename", { terminal, name: "" }]] : []),
+        ...(named ? [["Use its own title", ...named]] : []),
         [agent.pinned ? "Unpin" : "Pin to the top", "terminal.pin", { terminal, pinned: !agent.pinned }],
         ...(agent.status === "working" ? [["Interrupt", "agent.interrupt", { terminal }]] : []),
         ["Split right", "pane.split", { direction: "right", pane }],
