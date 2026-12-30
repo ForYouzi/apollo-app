@@ -153,6 +153,16 @@ fn a_machine_is_disconnected_renamed_connected_and_updated_on_a_real_core() {
     assert_ne!(status["pid"], old, "{status}");
     assert_eq!(pid(), running, "its terminals kept running");
     look.until("connected after the update", connected("dev-box"));
+    // Replaced in one step, as the sidebar's Connect does for a machine that was rebuilt. One that
+    // cannot be reached changes nothing.
+    for (target, takes) in [("sam@nowhere", false), ("sam@devbox", true)] {
+        let done = std::process::Command::new(crate::core_bin::path()).args(["machine", "add", target, "--name", "dev-box", "--replace", "dev-box", "--json"]).output().unwrap();
+        assert_eq!(done.status.success(), takes, "{done:?}");
+        look.wait();
+        look.until("still there", connected("dev-box"));
+        look.until("its terminal", |this| this.live.keys().any(|t| t.starts_with("dev-box/")));
+        assert_eq!(pid(), running);
+    }
     // Taken away by the person: it is gone from the core too.
     look.asks("machine.remove", json!({ "machine": "dev-box", "confirmed": true }));
     look.until("removed", |this| this.documents.len() == 1 && this.machines_off.is_empty());

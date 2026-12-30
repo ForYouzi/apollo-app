@@ -215,15 +215,13 @@ test("closing 75 quiet repos cancels each watch, preserving a shown worktree and
 
 const machine = { name: "cloud", id: "old", target: "user@host", session: null, via: false };
 
-test("Connect removes then pairs the same SSH machine, ignoring repeat clicks", async () => {
+test("Connect replaces a rebuilt machine in one step, ignoring repeat clicks", async () => {
   const { view, calls, tasks, cx } = harness();
+  view.reconnect(undefined, cx); // Not listed yet.
   view.reconnect(machine, cx);
   view.reconnect(machine, cx);
   await Promise.all(tasks);
-  expect(calls).toEqual([
-    ["machine", "rm", "cloud", "--json"],
-    ["machine", "add", "user@host", "--name", "cloud", "--json"],
-  ]);
+  expect(calls).toEqual([["machine", "add", "user@host", "--name", "cloud", "--replace", "cloud", "--json"]]);
   expect(view.reconnecting).toEqual({});
   expect(view.folded.has("cloud")).toBe(false);
 });
@@ -232,29 +230,20 @@ test("Connect preserves a via command and nondefault core session", async () => 
   const { view, calls, tasks, cx } = harness();
   view.reconnect({ ...machine, via: true, target: "ssh -p 2222 host", session: "work" }, cx);
   await Promise.all(tasks);
-  expect(calls[1]).toEqual([
-    "machine", "add", "--via", "ssh -p 2222 host", "--name", "cloud", "--session", "work", "--json",
+  expect(calls[0]).toEqual([
+    "machine", "add", "--via", "ssh -p 2222 host", "--name", "cloud", "--replace", "cloud", "--session", "work", "--json",
   ]);
 });
 
-test("a failed removal never adds, and a failed add remains retryable without another removal", async () => {
-  const failure = { code: 1, stdout: "", stderr: '{"error":{"message":"no connection"}}' };
-  const removed = harness([failure]);
-  removed.view.reconnect(machine, removed.cx);
-  await Promise.all(removed.tasks);
-  expect(removed.calls).toHaveLength(1);
-  expect(removed.view.reconnecting.cloud.error).toBe("no connection");
-  expect(removed.view.reconnecting.cloud.removed).toBe(false);
-
-  const added = harness([{ code: 0 }, failure]);
-  added.view.reconnect(machine, added.cx);
-  await Promise.all(added.tasks);
-  expect(added.view.reconnecting.cloud.machine).toEqual(machine);
-  expect(added.view.reconnecting.cloud.busy).toBe(false);
-  added.view.reconnect(machine, added.cx);
-  await Promise.all(added.tasks);
-  expect(added.calls.map(c => c[1])).toEqual(["rm", "add", "add"]);
-  expect(added.view.reconnecting).toEqual({});
+test("one that could not be replaced says why, and can be tried again", async () => {
+  const { view, calls, tasks, cx } = harness([{ code: 1, stdout: "", stderr: '{"error":{"message":"no connection"}}' }]);
+  view.reconnect(machine, cx);
+  await Promise.all(tasks);
+  expect(view.reconnecting).toEqual({ cloud: { busy: false, error: "no connection" } });
+  view.reconnect(machine, cx);
+  await Promise.all(tasks);
+  expect(calls[1]).toEqual(calls[0]);
+  expect(view.reconnecting).toEqual({});
 });
 
 test("apollo-core's list leaves out what the window says is disconnected", async () => {
@@ -291,16 +280,15 @@ test("temporary reconnects remain temporary", async () => {
   const { view, calls, tasks, cx } = harness();
   view.reconnect({ ...machine, temporary: true }, cx);
   await Promise.all(tasks);
-  expect(calls[1]).toContain("--hidden");
+  expect(calls[0]).toContain("--hidden");
 });
 
-test("failed pairing survives a sidebar restart and retries without removal", async () => {
-  const failed = harness([{ code: 0 }, { code: 1, stderr: "core too old" }]);
+test("why it failed survives a sidebar restart, and it can be tried again", async () => {
+  const failed = harness([{ code: 1, stderr: "core too old" }]);
   failed.view.reconnect(machine, failed.cx);
   await Promise.all(failed.tasks);
   const restarted = harness([], failed.storage);
   restarted.view.init({}, restarted.cx);
-  expect(restarted.view.reconnecting.cloud.machine).toEqual(machine);
   expect(restarted.view.reconnecting.cloud.error).toBe("core too old");
   expect(restarted.view.reconnecting.cloud.busy).toBe(false);
   restarted.view.reconnect(machine, restarted.cx);

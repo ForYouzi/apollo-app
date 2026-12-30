@@ -47,8 +47,8 @@ for (const raw of ["{{{not json", "null", "42", '"old shape"', "[]", '{"cloud":n
 test("valid saved state is retained and reconnects are ready to retry", async () => {
   const { view: agents } = await harness("agents", { changed: '{"t1":{"s":"idle","at":123}}' });
   expect(agents.changed).toEqual({ t1: { s: "idle", at: 123 } });
-  const { view: spaces } = await harness("spaces", { "machines.reconnecting": '{"cloud":{"busy":true,"removed":true}}', "machines.folded": '["cloud"]' });
-  expect(spaces.reconnecting).toEqual({ cloud: { busy: false, removed: true } });
+  const { view: spaces } = await harness("spaces", { "machines.reconnecting": '{"cloud":{"busy":true,"error":"refused"}}', "machines.folded": '["cloud"]' });
+  expect(spaces.reconnecting).toEqual({ cloud: { busy: false, error: "refused" } });
   expect([...spaces.folded]).toEqual(["cloud"]);
   const { view: tabs } = await harness("tabs", { panels: '{"s1":"files"}' });
   expect(tabs.panels).toEqual({ s1: "files" });

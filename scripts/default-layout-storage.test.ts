@@ -327,8 +327,8 @@ test("the sidebar is one list, with a box per machine, also with this computer a
 });
 
 test("both pages of the sidebar work on one record of the machines to connect again", async () => {
-  const store: Record<string, any> = { "sidebar.reconnecting": { devbox: { error: "refused", busy: true }, lab: { error: "refused", removed: true } } };
-  let host: any[] = [{ name: null, connected: true }], live = "lists", listed = true, answer: ((r: any) => void) | null = null;
+  const store: Record<string, any> = { "sidebar.reconnecting": { devbox: { error: "refused", busy: true }, lab: { error: "refused" } } };
+  let host: any[] = [{ name: null, connected: true }, { name: "devbox" }, { name: "lab" }], live = "lists", listed = true, answer: ((r: any) => void) | null = null;
   const asked: string[] = [], local = new Map([["machines.folded", '["lab"]']]);
   const page = async (name: string) => {
     const timers: any[] = [], tasks: any[] = [], SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
@@ -366,10 +366,11 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   lists.list.setFold("vps", true); // On the other page, while it is at it.
   await reply({ code: 0, stdout: "{}" });
   expect(JSON.parse(local.get("machines.folded")!)).toEqual(["vps"]); // Only its own box opens.
-  expect([boxes.names(), lists.names()]).toEqual([["devbox"], ["devbox"]]);
+  expect(Object.keys(boxes.list.reconnecting)).toEqual(["devbox"]);
+  expect(boxes.names()).toEqual(["devbox", "lab"]); // Never out of the list.
 
   // Connect, clicked just as it came back by itself, takes nothing out.
-  host = [...host, { name: "devbox", connected: true }];
+  host = [{ name: null, connected: true }, { name: "devbox", connected: true }, { name: "lab", connected: true }];
   boxes.connect("devbox");
   expect(asked.length).toBe(2);
   boxes.tick();
@@ -381,7 +382,7 @@ test("both pages of the sidebar work on one record of the machines to connect ag
   expect(lists.names()).toEqual([]);
 
   // Closed in the middle of it: it can be tried again after a while.
-  store["sidebar.reconnecting"] = { devbox: { machine: {}, removed: true, busy: Date.now() - 121000 } };
+  store["sidebar.reconnecting"] = { devbox: { busy: Date.now() - 121000 } };
   lists.connect("devbox");
   expect(asked.length).toBe(3);
   await reply({ code: 0, stdout: "{}" });

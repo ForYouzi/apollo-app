@@ -1054,9 +1054,8 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     // Its heading lights up with round corners, like every other row.
     let head = off.lines().find(|line| line.contains("Str(\"machine-devbox\")")).unwrap();
     assert!(head.contains(".rounded[Number(7.0)]") && head.contains(":hover"), "{head}");
-    let record = "this.spaces.machines = []; Object.defineProperty(this.spaces, 'reconnecting', { value: { devbox: { machine: { name: 'devbox' }, removed: true, busy: 0, error: 'cannot reach it' } } });";
-    let failed = part(cx, "machines", 268, "connected", "idle", record, &|v| {
-        v.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null}]));
+    let record = "Object.defineProperty(this.spaces, 'reconnecting', { value: { devbox: { busy: 0, error: 'cannot reach it' } } });";
+    let failed = part(cx, "machines", 268, "unreachable", "idle", record, &|v| {
         v.insert("spaces".into(), json!([]));
         v.insert("agents".into(), json!([]));
     });

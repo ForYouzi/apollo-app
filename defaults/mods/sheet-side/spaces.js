@@ -161,7 +161,7 @@ export class SpaceList {
     if (this.persist) localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
   }
 
-  // Machines that are being connected again, or could not be: name -> { machine, removed, busy, error }.
+  // Machines that are being connected again, or could not be: name -> { busy, error }.
   // Read afresh each time: the sidebar's two pages work on the same record, also while one of them is at it.
   get reconnecting() {
     const saved = shared(REPAIRS);
@@ -272,32 +272,27 @@ export class SpaceList {
   }
 
   reconnect(machine, cx) {
+    if (!machine) return; // apollo-core's list is on its way.
     const name = machine.name;
-    // What asked for it can be old: never take out a machine the window is connected to.
+    // What asked for it can be old: never replace a machine the window is connected to.
     if (trying(this.reconnecting[name]) || machines().some(m => m.name === name && m.connected)) return;
-    let state = { removed: false, ...this.reconnecting[name], machine, busy: Date.now(), error: null };
+    const state = { busy: Date.now(), error: null };
     this.setRepair(name, state);
     cx.spawn(async cx => {
       try {
-        const ask = async args => {
-          const r = await apc([...args, "--json"]);
-          if (r.code !== 0) {
-            let error;
-            try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
-            throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
-          }
-        };
-        if (!state.removed) {
-          await ask(["machine", "rm", name]);
-          this.setRepair(name, state = { ...state, removed: true });
-        }
+        // In one step: when it fails, the machine stays in the list as it was.
         const args = ["machine", "add"];
         if (machine.via) args.push("--via", machine.target);
         else args.push(machine.target);
-        args.push("--name", name);
+        args.push("--name", name, "--replace", name);
         if (machine.session) args.push("--session", machine.session);
         if (machine.temporary) args.push("--hidden");
-        await ask(args);
+        const r = await apc([...args, "--json"]);
+        if (r.code !== 0) {
+          let error;
+          try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
+          throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
+        }
         this.setFold(name, false);
         this.setRepair(name, null);
       } catch (e) {
@@ -449,7 +444,7 @@ export class SpaceList {
   // Every other machine with something to show, by name. Which there are, the window says: `this.machines`
   // is apc's last answer, and only adds how each one is.
   remotes(sp, more = []) {
-    return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name), ...Object.keys(this.reconnecting)].filter(Boolean))].sort();
+    return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name)].filter(Boolean))].sort();
   }
 
   // One box around a machine's rows. Each row draws its own piece of the frame, so that the list still
@@ -494,7 +489,7 @@ export class SpaceList {
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
-      const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
+      const machine = this.machines.find(k => k.name === m);
       // The window's own connection has the last word: apc's list is from its last look.
       const known = ms.find(k => k.name === m), off = Boolean(known?.off), title = m ? machineLabel(m) : "This computer";
       const on = known?.connected, away = awayOf(m), connected = !m || (on ?? machine?.state === "connected");

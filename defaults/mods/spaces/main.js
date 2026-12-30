@@ -191,35 +191,29 @@ export default class Spaces extends View {
   }
 
   reconnect(machine, cx) {
+    if (!machine) return; // apollo-core's list is on its way.
     const name = machine.name;
     if (this.reconnecting[name]?.busy) return;
-    const state = this.reconnecting[name] ??= { machine, removed: false };
+    const state = this.reconnecting[name] ??= {};
     state.busy = true;
     state.error = null;
     localStorage.setItem("machines.reconnecting", JSON.stringify(this.reconnecting));
     cx.notify();
     cx.spawn(async cx => {
       try {
-        const ask = async args => {
-          const r = await apc([...args, "--json"]);
-          if (r.code !== 0) {
-            let error;
-            try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
-            throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
-          }
-        };
-        if (!state.removed) {
-          await ask(["machine", "rm", name]);
-          state.removed = true;
-          localStorage.setItem("machines.reconnecting", JSON.stringify(this.reconnecting));
-        }
+        // In one step: when it fails, the machine stays in the list as it was.
         const args = ["machine", "add"];
         if (machine.via) args.push("--via", machine.target);
         else args.push(machine.target);
-        args.push("--name", name);
+        args.push("--name", name, "--replace", name);
         if (machine.session) args.push("--session", machine.session);
         if (machine.temporary) args.push("--hidden");
-        await ask(args);
+        const r = await apc([...args, "--json"]);
+        if (r.code !== 0) {
+          let error;
+          try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
+          throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
+        }
         this.folded.delete(name);
         localStorage.setItem("machines.folded", JSON.stringify([...this.folded]));
         delete this.reconnecting[name];
@@ -371,7 +365,7 @@ export default class Spaces extends View {
     // children, and machine headers, login notes and loading rows count too.
     this.activeAt = -1;
     let before = 0;
-    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...machines().filter(m => m.off).map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
+    const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...machines().filter(m => m.off).map(m => m.name)])].sort();
     const loading = m => {
       const layout = machines().find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
@@ -387,7 +381,7 @@ export default class Spaces extends View {
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m);
       const repair = this.reconnecting[m];
-      const machine = this.machines.find(k => k.name === m) ?? repair?.machine;
+      const machine = this.machines.find(k => k.name === m);
       const off = machines().some(k => k.name === m && k.off), title = m ? machineLabel(m) : "This computer";
       const connected = !m || (!off && machine?.state === "connected");
       const connect = () => run("machine.connect", { machine: m });
