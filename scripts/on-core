@@ -20,6 +20,8 @@ run() {
 stop() {
   [[ -n $root ]] || return 0
   run apc server stop >/dev/null 2>&1 || true
+  # The second machine of a test: the first core may have dialed it again while the test ended.
+  [[ ! -x $root/reach ]] || run "$root/reach" "apc server stop" >/dev/null 2>&1 || true
   echo "left: $root"
   root=''
 }

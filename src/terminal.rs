@@ -7034,7 +7034,7 @@ mod tests {
             ],
         };
         assert_eq!(super::copied_files(&item), Some(vec![shot]));
-        assert_eq!(super::copied_files(&ClipboardItem::new_string("hello".into())), None);
+        for text in ["hello", "/", "/clear", "/etc/hosts"] { assert_eq!(super::copied_files(&ClipboardItem::new_string(text.into())), None, "text stays text"); }
     }
 
     /// A key as the OS hands it over: "shift-;" with what it typed (":"), as
