@@ -314,7 +314,7 @@ dependencies = [
 [[package]]
 name = "apollo-layout"
 version = "0.1.0"
-source = "git+https://github.com/ForYouzi/apollo-core?rev=11f5d997a125378defc0f550b6230f521808222b#11f5d997a125378defc0f550b6230f521808222b"
+source = "git+https://github.com/ForYouzi/apollo-core?rev=5c09020bcae34d690fba30908fbbcb3dee097c07#5c09020bcae34d690fba30908fbbcb3dee097c07"
 dependencies = [
  "libc",
  "serde",

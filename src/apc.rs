@@ -456,7 +456,7 @@ fn patience(method: &str, params: &Value) -> Duration {
 pub const GENERATION: u64 = 2;
 /// What the app calls on the core: a core without one of them can't run it.
 pub const USES: &[&str] = &[
-    "events.subscribe", "server.status", "doc.get", "doc.set",
+    "events.subscribe", "server.status", "doc.get", "doc.set", "doc.list",
     "terminal.run", "terminal.list", "terminal.get", "terminal.read", "terminal.send", "terminal.interrupt", "terminal.label", "terminal.keep",
     "terminal.kill", "terminal.attach", "terminal.clear", "terminal.processes", "terminal.resume", "terminal.recover",
     "machine.list", "machine.add", "machine.connect", "machine.disconnect", "machine.update", "machine.rename", "machine.rm", "machine.exec",
