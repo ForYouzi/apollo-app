@@ -5,15 +5,6 @@ fn read(core: &Core, terminal: &str) -> String {
     core.call("terminal.read", json!({ "terminal": terminal, "lines": 10_000 })).unwrap()["text"].as_str().unwrap().to_owned()
 }
 
-/// Until it is so, while the window goes on.
-fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
-    let end = Instant::now() + Duration::from_secs(30);
-    while !so(look) {
-        assert!(Instant::now() < end, "never: {what}");
-        look.wait();
-    }
-}
-
 impl Look {
     fn started(&mut self, name: &str, machine: &str, script: &str) -> String {
         self.run("space.new", json!({ "name": name, "machine": machine, "argv": ["/bin/sh", "-c", script] }));
