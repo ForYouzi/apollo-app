@@ -84,6 +84,8 @@ struct Seen {
     looked: Option<(Front, [Option<String>; 4])>,
     /// It may change without core listing anything else.
     unsure: bool,
+    /// How often it was looked at while that was so, and when it is again.
+    looks: (u32, Option<std::time::Instant>),
     /// Also while another program is in front.
     agent: Option<(Agent, Owner)>,
     running: Option<Running>,
@@ -342,11 +344,16 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
             seen.told = None;
         }
         let changed = seen.looked.as_ref().is_none_or(|(before, labels)| before != front || *labels != told_by_hook(&pane.labels));
-        if changed || seen.unsure {
+        if changed || !seen.unsure { seen.looks = (0, None); }
+        if changed || seen.unsure && seen.looks.1.is_none_or(|again| std::time::Instant::now() >= again) {
             // A shell alone is no agent, and most of what changes is that one came back.
             let shell = front.1.first().is_some_and(|name| is_shell(name)) && front.1.iter().skip(1).all(|arg| arg.starts_with('-'));
             if shell && seen.agent.is_none() { continue; }
             look(pane, front, os, system, seen);
+            // It can take long (`npx` loads the agent first): then less and less often.
+            let times = seen.looks.0 + 1;
+            let pause = Duration::from_secs((1 << times.saturating_sub(6).min(5)).min(30));
+            seen.looks = (times, (times > 6).then(|| std::time::Instant::now() + pause));
         }
         // For every client, and for when the file can't be read: once there is a message, there is one.
         if seen.running.as_ref().is_some_and(|running| missed_a_message(running, system.is_here(&pane.address), home))
@@ -1239,6 +1246,17 @@ mod tests {
         let mut told = Told::default();
         let mut system = Fake { os: Os::Windows, processes: BTreeMap::new(), ..running(&["x"]) }.with("t1", 10, 1, &["pwsh.exe"]).with("t1", 15, 10, &[r"C:\core\apollo-core.exe", "__resume", "x.json"]).with("t1", 16, 15, &["cmd.exe", "/d", "/c", r"C:\npm\claude.CMD --resume x"]);
         for starts in [true, false] {
+            if starts {
+                // One that takes long is not asked for all the time.
+                let mut told = Told::default();
+                let front = |system: &mut Fake| {
+                    let pane = system.front("t1", 15);
+                    for (process, _) in system.processes.get_mut("t1").unwrap() { process["group"] = Value::Null; }
+                    pane
+                };
+                for _ in 0..50 { let pane = front(&mut system); tend(&[pane], true, &home, 1, &system, &mut told); }
+                assert_eq!(system.asked.replace(0), 7);
+            }
             if !starts { system = system.with("t1", 20, 16, &["node", r"C:\npm\\node_modules\@anthropic-ai\claude-code\cli.js", "--resume", ID]); }
             for _ in 0..2 {
                 let pane = system.front("t1", 15);
