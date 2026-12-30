@@ -465,6 +465,10 @@ const LOCK_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 
 fn git_command() -> Command {
     let mut command = Command::new("git");
+    if cfg!(windows) {
+        // A checkout lies deep in the cache, past the 260 letters that Git for Windows stops at.
+        command.args(["-c", "core.longpaths=true"]);
+    }
     command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "Never")

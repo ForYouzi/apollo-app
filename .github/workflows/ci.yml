@@ -111,15 +111,8 @@ jobs:
         run: scripts/ci-sources restore
       # Compile the screenshot harness everywhere, even without a desktop.
       # Disable optimized dev dependencies in CI to reduce test compile time.
-      # apollo-shell's own tests run on Linux only until their macOS and
-      # Windows failures (which predate running them anywhere) are sorted out.
       - name: Pick packages
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            echo "PKGS=-p apollo-app -p apollo-shell" >>"$GITHUB_ENV"
-          else
-            echo "PKGS=-p apollo-app" >>"$GITHUB_ENV"
-          fi
+        run: echo "PKGS=-p apollo-app -p apollo-shell" >>"$GITHUB_ENV"
       - name: Build tests
         id: build
         run: |

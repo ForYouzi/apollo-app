@@ -58,8 +58,11 @@ fn connect<'js>(ctx: Ctx<'js>, host_name: String, port: u16) -> Result<Promise<'
         let (stream, _) = network_connect::connect_tcp(&host_name, port, TIMEOUT, &operation)?;
         let stream = Async::new(stream)
             .map_err(|error| format!("setting up socket I/O for {operation} failed: {error}"))?;
+        let (open, closed) = async_channel::bounded(1);
         Ok(Socket {
             stream,
+            open,
+            closed,
             read: Mutex::new(()),
             write: Mutex::new(()),
         })
@@ -68,22 +71,38 @@ fn connect<'js>(ctx: Ctx<'js>, host_name: String, port: u16) -> Result<Promise<'
 
 struct Socket {
     stream: Async<TcpStream>,
+    open: async_channel::Sender<()>,
+    /// Ends when the script closes the socket: Windows does not wake what waits for a socket
+    /// that was shut down on this side.
+    closed: async_channel::Receiver<()>,
     read: Mutex<()>,
     write: Mutex<()>,
 }
 
-async fn socket_io<T>(work: impl Future<Output = io::Result<T>>) -> io::Result<T> {
-    future::or(work, async {
-        Timer::after(TIMEOUT).await;
-        Err(io::ErrorKind::TimedOut.into())
-    })
-    .await
+impl Socket {
+    async fn io<T>(&self, work: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+        let ended = async {
+            let _ = self.closed.recv().await;
+            Err(io::ErrorKind::BrokenPipe.into())
+        };
+        let late = async {
+            Timer::after(TIMEOUT).await;
+            Err(io::ErrorKind::TimedOut.into())
+        };
+        future::or(work, future::or(ended, late)).await
+    }
+
+    fn close(&self) {
+        self.open.close();
+        let _ = self.stream.get_ref().shutdown(Shutdown::Both);
+    }
 }
 
-async fn write_all(mut stream: &Async<TcpStream>, mut data: &[u8]) -> io::Result<()> {
+async fn write_all(socket: &Socket, mut data: &[u8]) -> io::Result<()> {
+    let mut stream = &socket.stream;
     // As with SO_SNDTIMEO, each write that makes progress gets a new timeout.
     while !data.is_empty() {
-        match socket_io(stream.write(data)).await {
+        match socket.io(stream.write(data)).await {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(written) => data = &data[written..],
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -121,7 +140,7 @@ impl<'js> IntoJs<'js> for Socket {
                 let stream = writer.clone();
                 scheduler::awaiting(&ctx, "socket.write(data)", async move {
                     let _write = stream.write.lock().await;
-                    write_all(&stream.stream, data.as_bytes())
+                    write_all(&stream, data.as_bytes())
                         .await
                         .map_err(|error| format!("socket write failed: {error}"))
                 })
@@ -143,9 +162,11 @@ impl<'js> IntoJs<'js> for Socket {
                     scheduler::awaiting(&ctx, "socket.read(size)", async move {
                         let _read = stream.read.lock().await;
                         let mut bytes = vec![0; size];
-                        let count = socket_io((&stream.stream).read(&mut bytes))
-                            .await
-                            .map_err(|error| format!("socket read failed: {error}"))?;
+                        let count = match stream.io((&stream.stream).read(&mut bytes)).await {
+                            // Closed here is the end of what comes in, as on macOS and Linux.
+                            Err(_) if stream.closed.is_closed() => 0,
+                            read => read.map_err(|error| format!("socket read failed: {error}"))?,
+                        };
                         if count == 0 {
                             return Ok(ReadChunk(None));
                         }
@@ -158,7 +179,7 @@ impl<'js> IntoJs<'js> for Socket {
         socket.set(
             "close",
             Func::from(move || {
-                let _ = connection.stream.get_ref().shutdown(Shutdown::Both);
+                connection.close();
             }),
         )?;
         Ok(socket.into_value())
