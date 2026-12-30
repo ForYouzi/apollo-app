@@ -982,12 +982,15 @@ pub fn with_test_rpc(rpc: impl FnMut(Value) -> Option<std::result::Result<Value,
     with_test_closes(rpc, |_| {})
 }
 
+/// What `with_test_rpc` keeps, by machine and name, with the version. A test with a window has its own process.
+#[cfg(test)]
+pub static TEST_DOCUMENTS: Mutex<std::collections::BTreeMap<(String, String), (u64, Value)>> = Mutex::new(std::collections::BTreeMap::new());
+
 /// As `with_test_rpc`; `closed` hears of each stream the app closes.
 #[cfg(test)]
 pub fn with_test_closes(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static, mut closed: impl FnMut(u32) + Send + 'static) -> Arc<Core> {
     let (core, frames) = test_core(false);
     let (routes, writer) = (core.routes.clone(), mpsc::channel().0);
-    let mut documents = HashMap::<(String, String), (u64, Value)>::new();
     std::thread::spawn(move || {
         for frame in frames {
             if frame[4] == CLOSE { closed(u32::from_le_bytes(frame[..4].try_into().unwrap())); }
@@ -997,8 +1000,9 @@ pub fn with_test_closes(mut rpc: impl FnMut(Value) -> Option<std::result::Result
             let (method, params) = (request["method"].clone(), request["params"].clone());
             let result = rpc(request).map(|result| match (method.as_str(), result) {
                 // Documents are kept, unless the test answers itself.
-                (Some(method @ ("doc.get" | "doc.set")), Ok(answer)) if answer == json!({}) => {
+                (Some(method @ ("doc.get" | "doc.set")), Ok(answer)) if answer.get("version").is_none() => {
                     let of = |name: &str| params[name].as_str().unwrap_or_default().to_owned();
+                    let mut documents = TEST_DOCUMENTS.lock().unwrap();
                     let (version, value) = documents.entry((of("on"), of("name"))).or_insert((params["version"].as_u64().unwrap_or_default(), Value::Null));
                     if method == "doc.set" { (*version, *value) = (*version + 1, params["value"].clone()); }
                     Ok(json!({ "version": *version, "value": value.clone() }))
@@ -1075,7 +1079,9 @@ mod tests {
         let got = lines.push(missed.as_bytes());
         assert!(got.terminals && got.docs, "missed: everything again");
         assert_eq!(addresses(&lines), ["t9"]);
-        assert!(lines.push(format!("{}\n", json!({"method": "event", "params": {"seq": 21, "type": "doc"}})).as_bytes()).docs);
+        assert!(lines.push(format!("{}\n", json!({"method": "event", "params": {"seq": 21, "type": "doc", "machine": "box", "data": {"name": apollo_layout::DOCUMENT, "version": 4}}})).as_bytes()).docs);
+        assert_eq!(lines.take_layouts(), HashMap::from([("box".to_owned(), 4)]));
+        assert!(!lines.push(format!("{}\n", json!({"method": "event", "params": {"seq": 22, "type": "doc", "data": {"name": "apollo.names", "version": 9}}})).as_bytes()).docs, "another document");
     }
 
     #[test]
@@ -1319,7 +1325,7 @@ mod tests {
 
     #[test]
     fn document_and_missed_events_survive_arbitrary_frame_boundaries() {
-        for line in [b"{\"method\":\"event\",\"params\":{\"type\":\"doc\"}}\n".as_slice(), b"{\"method\":\"missed\",\"params\":{\"terminals\":[]}}\n".as_slice()] {
+        for line in [b"{\"method\":\"event\",\"params\":{\"type\":\"doc\",\"data\":{\"name\":\"apollo.layout\"}}}\n".as_slice(), b"{\"method\":\"missed\",\"params\":{\"terminals\":[]}}\n".as_slice()] {
             for at in 1..line.len() {
                 let mut lines = EventLines::default();
                 assert!(!lines.push(&line[..at]).docs);

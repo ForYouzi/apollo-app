@@ -10,6 +10,7 @@ fn unpainted_hidden_pane(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_window(cx, "size-probe", "export default () => null;", plain);
     view.update_in(cx, |this, window, cx| {
         this.folders.retain(|id, _| id == "size-probe");
+        this.core = crate::apc::offline();
         this.model = crate::model::Model::default();
         let mut tab = super::Tab::new("tab", "", "a", "probe-a");
         tab.root.split("a", super::Axis::Row, crate::model::pane("b", "probe-b"), "split".into());
@@ -38,6 +39,7 @@ fn covered_pane_deadline(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_window(cx, "size-probe", "export default () => null;", plain);
     view.update_in(cx, |this, window, cx| {
         this.folders.retain(|id, _| id == "size-probe");
+        this.core = crate::apc::offline();
         this.model = crate::model::Model::default();
         this.model.add_space("space", "test", "/", super::Tab::new("tab", "", "a", "probe-a"));
         this.sync(window, cx);
@@ -64,6 +66,7 @@ fn agent_only_first_fit(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open_window(cx, "size-probe", "export default () => null;", layout);
     view.update_in(cx, |this, window, cx| {
         this.folders.retain(|id, _| id == "size-probe");
+        this.core = crate::apc::offline();
         this.model = crate::model::Model::default();
         this.model.add_space("space", "test", "/", super::Tab::new("tab", "", "a", "probe-a"));
         this.live.insert("probe-a".into(), serde_json::json!({"state": "live"}));

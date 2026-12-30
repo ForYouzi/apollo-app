@@ -188,7 +188,17 @@ impl Shared {
     }
 
     /// Whether the window shows what is here.
-    pub fn shows(&self, model: &Model, machine: Option<&str>) -> bool { Self::of(model, machine, 0).now.workspaces == self.now.workspaces }
+    pub fn shows(&self, model: &Model, machine: Option<&str>) -> bool {
+        // Not by the sizes, nor by what holds the panes: the layout has them in its own way.
+        fn part(node: &Node) -> Value {
+            if node.is_pane() { return json!([node.id, node.title, node.content()]); }
+            json!([node.axis().map(|a| a == Axis::Row), node.children().iter().map(part).collect::<Vec<_>>()])
+        }
+        let spaces = |model: &Model| model.spaces.iter().filter(|s| s.machine.as_deref() == machine).map(|s| json!([s.id, s.name, s.folder, s.tabs.iter().map(|t| json!([t.id, t.name, t.automatic, part(&t.root)])).collect::<Vec<_>>()])).collect::<Vec<_>>();
+        let mut shown = Model::default();
+        self.show(&mut shown, machine);
+        spaces(&shown) == spaces(model)
+    }
 }
 
 /// What a pane of the layout shows. One that only another program knows is empty.
@@ -221,12 +231,15 @@ pub fn split(axis: Axis) -> Split {
 
 /// The tree of a tab as the window has it: a row of what is side by side, however it was split.
 fn root(tab: &apollo_layout::Tab, id: &impl Fn(&str) -> String) -> Node {
-    let mut children = Vec::new();
+    let (mut children, mut look) = (Vec::new(), None);
     match &tab.layout {
-        Tree::Split { split: Split::Right, .. } => side_by_side(&tab.layout, Split::Right, 1.0, true, tab, id, &mut children),
+        Tree::Split { split: Split::Right, extra, .. } => {
+            side_by_side(&tab.layout, Split::Right, 1.0, true, tab, id, &mut children);
+            look = extra.get(APP);
+        }
         other => children.push(node(other, tab, id)),
     }
-    with_look(Node::container(id(&tab.id), Axis::Row, children), tab.extra.get(APP), id)
+    with_look(Node::container(id(&tab.id), Axis::Row, children), look, id)
 }
 
 fn node(tree: &Tree, tab: &apollo_layout::Tab, id: &impl Fn(&str) -> String) -> Node {
@@ -287,9 +300,11 @@ fn with_look(node: Node, look: Option<&Value>, id: &impl Fn(&str) -> String) -> 
 /// The window's tree as the layout has it. `old` keeps its splits where only sizes changed.
 fn tree(root: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
     let mut kept = old.clone();
-    if refit(&mut kept, root, machine) { return Some(kept); }
+    if root.panes().len() == old.panes().len() && refit(&mut kept, root, machine) { return Some(kept); }
     let shown: Vec<_> = root.children().iter().collect();
-    parts(&shown, root.axis().unwrap_or(Axis::Row), old, machine)
+    let mut tree = parts(&shown, root.axis().unwrap_or(Axis::Row), old, machine)?;
+    if let Tree::Split { split: Split::Right, extra, .. } = &mut tree && shown.len() > 1 { set_look(extra, root, machine); }
+    Some(tree)
 }
 
 fn weight(node: &Node) -> f32 {
@@ -305,7 +320,7 @@ fn refit(tree: &mut Tree, root: &Node, machine: Option<&str>) -> bool {
     match tree {
         Tree::Pane { pane, extra } => {
             let Some(node) = root.panes().into_iter().find(|n| local(&n.id, machine) == pane) else { return false };
-            set_look(extra, look(node), machine);
+            set_look(extra, node, machine);
             true
         }
         Tree::Split { split, ratio, first, second, extra } => {
@@ -314,7 +329,7 @@ fn refit(tree: &mut Tree, root: &Node, machine: Option<&str>) -> bool {
             // The row or column where the two sides part.
             let mut at = root;
             while let Some(child) = at.children().iter().find(|c| holds(c, one, machine) && holds(c, other, machine)) { at = child; }
-            if at.axis() != Some(axis(*split)) || (extra.contains_key(APP) || at.id != root.id) && look(at) != extra.get(APP).cloned() { return false; }
+            if at.axis() != Some(axis(*split)) || local_look(at, machine) != known_look(extra, at) { return false; }
             let side = |panes: &[&str]| -> Option<(usize, usize, f32)> {
                 let of: Vec<_> = at.children().iter().enumerate().filter(|(_, c)| panes.iter().any(|p| holds(c, p, machine))).collect();
                 let whole = of.iter().map(|(_, c)| c.panes().len()).sum::<usize>() == panes.len();
@@ -324,29 +339,48 @@ fn refit(tree: &mut Tree, root: &Node, machine: Option<&str>) -> bool {
             let (Some((_, end, first_share)), Some((start, _, second_share))) = (side(&a), side(&b)) else { return false };
             if end + 1 != start { return false; }
             let new = first_share / (first_share + second_share);
-            // A share is a product of ratios: what comes back from it is not the same to the last digit.
-            if (new - *ratio).abs() > 1e-5 { *ratio = (new * 1e6).round() / 1e6; }
+            // One of a width in pixels has no share. And a share is a product of ratios: what comes back
+            // from it is not the same to the last digit.
+            let fixed = at.children().iter().filter(|c| a.iter().chain(&b).any(|p| holds(c, p, machine))).any(|c| matches!(c.size, Some(Size::Px { .. })));
+            if !fixed && (new - *ratio).abs() > 1e-5 { *ratio = (new * 1e6).round() / 1e6; }
             refit(first, root, machine) && refit(second, root, machine)
         }
     }
 }
 
-fn set_look(extra: &mut Extra, look: Option<Value>, machine: Option<&str>) {
-    let Some(mut look) = look else { extra.remove(APP); return };
+/// The look of a node as the layout has it: without the machine.
+fn local_look(node: &Node, machine: Option<&str>) -> Option<Value> {
+    let mut look = look(node)?;
     if let Some(active) = look.get_mut("active") && let Some(child) = active.as_str() { *active = local(child, machine).into(); }
-    extra.insert(APP.into(), look);
+    Some(look)
+}
+
+/// What the window understood of the look that the layout has for such a node.
+fn known_look(extra: &Extra, node: &Node) -> Option<Value> {
+    let bare = if node.is_pane() { Node::block(String::new(), Content::Terminal { terminal: String::new() }) } else { Node::container(String::new(), Axis::Row, Vec::new()) };
+    look(&with_look(bare, extra.get(APP), &str::to_owned))
+}
+
+/// Fields that this version doesn't know stay.
+fn set_look(extra: &mut Extra, node: &Node, machine: Option<&str>) {
+    let (new, known) = (local_look(node, machine), known_look(extra, node));
+    if new == known { return; }
+    let mut fields = extra.remove(APP).and_then(|app| if let Value::Object(fields) = app { Some(fields) } else { None }).unwrap_or_default();
+    for name in known.iter().flat_map(|known| known.as_object().unwrap().keys()) { fields.remove(name); }
+    if let Some(Value::Object(new)) = new { fields.extend(new); }
+    if !fields.is_empty() { extra.insert(APP.into(), Value::Object(fields)); }
 }
 
 fn part(node: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
     if node.is_pane() {
         let pane = local(&node.id, machine).to_owned();
         let mut extra = leaf_extra(old, &pane).cloned().unwrap_or_default();
-        set_look(&mut extra, look(node), machine);
+        set_look(&mut extra, node, machine);
         return Some(Tree::Pane { pane, extra });
     }
     let shown: Vec<_> = node.children().iter().collect();
     let mut tree = parts(&shown, node.axis().unwrap_or(Axis::Row), old, machine)?;
-    if let Tree::Split { extra, .. } = &mut tree { set_look(extra, look(node), machine); }
+    if let Tree::Split { extra, .. } = &mut tree { set_look(extra, node, machine); }
     Some(tree)
 }
 

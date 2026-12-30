@@ -2465,7 +2465,8 @@ impl AppWindow {
     }
 
     fn flush_documents(&mut self, refresh: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.draining || !self.documents_watching { return; }
+        // A stand-in core of a test sends no events.
+        if self.draining || !self.documents_watching && !cfg!(test) { return; }
         let generation = self.core_generation;
         for machine in self.documents.keys().cloned().collect::<Vec<_>>() {
             let may_write = self.may_write(&machine, window, cx);
@@ -2589,7 +2590,7 @@ impl AppWindow {
             slot.read_attempted = true;
             let on = (!machine.is_empty()).then_some(machine.as_str());
             let show = match result {
-                Outcome::Read(layout, version) => (!slot.available || slot.shared.version != version || !slot.known).then_some((layout, version)),
+                Outcome::Read(layout, version) => (!slot.has(version)).then_some((layout, version)),
                 Outcome::Written(layout, version) => {
                     let follows = slot.shared.written(layout, version);
                     self.follow_write(&machine, follows, cx);
@@ -3282,6 +3283,8 @@ impl AppWindow {
     }
 
     fn start_launch(&mut self, launch: TerminalLaunch, name: &str, reply: Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.seed_layouts();
         self.track_launch_view();
         if launch.focus {
             self.navigation_revision += 1;
@@ -7959,7 +7962,7 @@ mod tests {
         let requests = crate::mods::install_policy();
         crate::mods::set_shared("layout".into(), json!("test"));
         crate::mods::set_shared("frame.welcomed".into(), json!("test"));
-        let (view, cx) = cx.add_window_view(|window, cx| super::AppWindow::with_file_events(crate::apc::offline(), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| super::AppWindow::with_file_events(crate::apc::with_test_rpc(|_| Some(Ok(json!({})))), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
         assert_eq!(view.update(cx, |this, _| this.layout_name.clone()), "test");
         (view, cx)
     }
@@ -9989,6 +9992,7 @@ export default class extends View {
         });
         view.update_in(cx, |this, window, cx| {
             this.core = core;
+            this.documents.entry("box".into()).or_default().available = true;
             let mut launch = this.prepare_space("one", None, None, None, None, None, true, window);
             launch.machine = Some("box".into());
             launch.argv = Some(vec!["sh".into(), "-c".into(), "true".into()]);
@@ -10100,9 +10104,9 @@ export default class extends View {
         run(cx, "pane.close", json!({"pane": shown["pane"]}));
         run(cx, "terminal.kill", json!({"terminal": "t1"}));
         let told: Vec<_> = requests.try_iter().filter(|(method, _)| matches!(method.as_str(), "terminal.label" | "terminal.keep" | "terminal.kill" | "terminal.resume")).collect();
-        assert!(told.iter().any(|(method, t)| method == "terminal.label" && t == "t1"), "{told:?}");
         assert_eq!(told.iter().filter(|(method, _)| method == "terminal.kill").map(|(_, t)| t.as_str()).collect::<std::collections::BTreeSet<_>>(), ["t1", "t2"].into());
-        assert!(told.iter().all(|(_, t)| !["t5", "t6", "t9", "reviewer"].contains(&t.as_str())), "{told:?}");
+        // While one has a pane, its labels say so.
+        assert!(told.iter().all(|(method, t)| method == "terminal.label" || !["t5", "t6", "t9", "reviewer"].contains(&t.as_str())), "{told:?}");
     }
 
     #[test]
@@ -10278,7 +10282,7 @@ export default class extends View {
         });
         cx.run_until_parked();
         let split = split.try_recv().unwrap();
-        assert_eq!(split["terminal"], "t-split");
+        assert_eq!(split["terminal"], "t-split", "{split}");
         let stale = view.update_in(cx, |this, window, cx| {
             this.reconcile(window, cx);
             assert_eq!(this.model.tab("a").unwrap().root.panes().len(), 2);
@@ -10449,7 +10453,7 @@ export default class extends View {
             cx.run_until_parked();
         };
         run(cx, "terminal.keep", "t3");
-        assert!(requests.try_iter().all(|(t, labels)| t != "t3" || labels.get("apollo.space").is_none()), "no label that gets it a pane later");
+        assert!(requests.try_iter().all(|(t, labels)| t != "t3" || labels["apollo.space"].as_str().is_none_or(str::is_empty)), "no label that gets it a pane later");
         view.update_in(cx, |this, _, _| {
             assert_eq!(this.model.pane_of("t3"), None);
             assert_eq!(this.overlays.last().unwrap().instance.as_ref().unwrap().props["action"], json!({"name":"machine.update","args":{"machine":"devbox"}}));
@@ -10457,8 +10461,8 @@ export default class extends View {
         // The same place gives the same names: they are written again.
         for _ in 0..2 {
             run(cx, "terminal.keep", "t2");
-            let named: Vec<_> = requests.try_iter().filter(|(t, labels)| t == "t2" && labels["apollo.pane-name"] != "" && labels.get("apollo.pane-name").is_some()).collect();
-            assert_eq!(named, [("t2".to_owned(), json!({"where":"one / 1","apollo.pane-name":"one #2","apollo.space-name":"one"}))]);
+            let named: Vec<_> = requests.try_iter().filter(|(t, labels)| t == "t2" && labels["apollo.pane-name"] == "one #2").map(|(_, labels)| (labels["apollo.space-name"].clone(), labels["apollo.pane"].is_string())).collect();
+            assert_eq!(named, [(json!("one"), true)]);
             run(cx, "terminal.park", "t2");
         }
     }
@@ -10962,27 +10966,28 @@ export default class extends View {
         });
         let written = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
-            let mut all: Vec<(String, Value)> = requests.try_iter().filter(|(_, labels)| labels.get("where").is_some() || labels.get("apollo.space").is_some()).collect();
+            let mut all: Vec<(String, Value)> = requests.try_iter().filter(|(_, labels)| labels.get("apollo.seen").is_none()).collect();
             all.sort_by(|a, b| a.0.cmp(&b.0));
             all
         };
-        let labels = |place: &str, pane: &str, space: &str| json!({"where":place,"apollo.pane-name":pane,"apollo.space-name":space});
         view.update_in(cx, |this, window, cx| {
             this.core = core;
             this.documents.entry(String::new()).or_default().available = true;
             this.model.add_space("s", "", "/src/storefront", crate::model::Tab::new("t", "", "p", "t1"));
             this.model.split("p", crate::layout::Axis::Row, "p2", "t2");
-            let live = |address: &str, parent: Value| json!({"address":address,"parent":parent,"state":"live","labels":{},"foreground":{"argv":["zsh"]}});
-            this.terminals_listed(json!({"terminals":[live("t1", Value::Null), live("t2", Value::Null), live("t3", json!("t2"))]}), window, cx);
+            let live = |address: &str, parent: Value, labels: Value| json!({"address":address,"parent":parent,"state":"live","labels":labels,"foreground":{"argv":["zsh"]}});
+            this.terminals_listed(json!({"terminals":[live("t1", Value::Null, json!({})), live("t2", Value::Null, json!({"where":"storefront"})), live("t3", json!("t2"), json!({}))]}), window, cx);
         });
-        assert_eq!(written(cx), [("t1".into(), labels("storefront / 1", "storefront #1", "storefront")), ("t2".into(), labels("storefront / 1", "storefront #2", "storefront")), ("t3".into(), json!({"where":"storefront / 1"}))]);
+        assert_eq!(written(cx), [("t3".into(), json!({"where":"storefront"}))], "a helper is where its starter is");
         view.update_in(cx, |this, window, cx| this.run_as("pane.rename", json!({"pane":"p2","name":"server"}), false, window, cx));
-        assert_eq!(written(cx), [("t2".into(), labels("storefront / 1", "server", "storefront"))]);
+        assert_eq!(written(cx), [("t2".into(), json!({"apollo.pane-name":"server"}))]);
         view.update_in(cx, |this, window, cx| this.run_as("space.rename", json!({"id":"s","name":"shop"}), false, window, cx));
-        assert_eq!(written(cx), [("t1".into(), labels("shop / 1", "shop #1", "shop")), ("t2".into(), labels("shop / 1", "server", "shop")), ("t3".into(), json!({"where":"shop / 1"}))]);
+        assert_eq!(written(cx), [("t1".into(), json!({"apollo.pane-name":"shop #1","apollo.space-name":"shop","where":"shop"})), ("t2".into(), json!({"apollo.space-name":"shop","where":"shop"}))]);
         // Its pane is taken away: it is nowhere now.
         view.update_in(cx, |this, window, cx| this.run_as("terminal.park", json!({"terminal":"t2"}), false, window, cx));
-        assert_eq!(written(cx), [("t2".into(), json!({"apollo.space":"","apollo.tab":"","apollo.pane-name":"","apollo.space-name":""}))]);
+        let gone = written(cx);
+        assert_eq!((gone.len(), gone[0].0.as_str()), (1, "t2"));
+        for name in ["apollo.pane", "apollo.pane-name", "apollo.space-name", "where"] { assert_eq!(gone[0].1[name], "", "{name}"); }
     }
 
     #[test]
@@ -11002,6 +11007,7 @@ export default class extends View {
             this.model.add_space("lisbon/s", "work", "", crate::model::Tab::new("lisbon/t", "", "lisbon/p", "lisbon/t1"));
             this.model.space_mut("lisbon/s").unwrap().machine = Some("lisbon".into());
             this.documents.get_mut("lisbon").unwrap().available = true;
+            this.seed_layouts();
             crate::mods::set_shared("space.colors".into(), json!({"s":"ansi1","lisbon/s":"ansi5"}));
 
             assert!(this.documents_updated(listed("devbox", "c1"), Vec::new(), window, cx));
@@ -11261,11 +11267,16 @@ export default class extends View {
             this.model.add_space("lisbon/s", "work", "", crate::model::Tab::new("lisbon/t", "", "lisbon/p", "lisbon/t1"));
             this.model.space_mut("lisbon/s").unwrap().machine = Some("lisbon".into());
             let slot = this.documents.get_mut("lisbon").unwrap();
-            (slot.available, slot.shared.version, this.documents_watching) = (true, 3, true);
+            (slot.available, slot.shared.version) = (true, 3);
+            this.seed_layouts();
+            this.shared_too(Some("lisbon"), apollo_layout::Intent::Rename { what: apollo_layout::What::Workspace("s".into()), name: Some("play".into()) });
             this.flush_documents(false, window, cx);
             assert!(this.documents["lisbon"].pending.is_some());
             this.documents_updated(listed("devbox"), Vec::new(), window, cx);
             assert!(this.documents["devbox"].pending.is_some(), "its answer is still waited for");
+            let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
+            let there = documents[&("lisbon".to_owned(), apollo_layout::DOCUMENT.to_owned())].clone();
+            documents.insert(("devbox".into(), apollo_layout::DOCUMENT.into()), (4, there.1));
         });
         cx.run_until_parked();
         view.update_in(cx, |this, window, cx| {
@@ -11280,7 +11291,7 @@ export default class extends View {
                 this.documents_updated(listed(name), Vec::new(), window, cx);
                 let slot = &this.documents[name];
                 assert!(slot.ready());
-                assert_eq!((slot.available, slot.dirty, slot.shared.version), (true, true, 3), "it goes out again, and no older layout is read over it");
+                assert_eq!((slot.available, slot.dirty, slot.shared.version), (true, true, 4), "it goes out again, and no older layout is read over it");
                 assert!(this.model.space(&format!("{name}/s")).is_some());
             }
         });

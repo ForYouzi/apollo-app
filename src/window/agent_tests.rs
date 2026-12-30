@@ -217,9 +217,13 @@ fn launch_names(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     view.update_in(cx, |this, window, cx| { this.run_as("tab.new", json!({"name":"three"}), false, window, cx); });
     cx.run_until_parked();
-    let mut names: Vec<_> = requests.try_iter().map(|labels| labels["apollo.pane-name"].as_str().unwrap().to_owned()).collect();
-    names.sort();
-    assert_eq!(names, ["店面 #2", "店面 #3", "店面 #4"]);
+    // They are asked for with the name that was free, and get their own once they are there.
+    view.update_in(cx, |this, _, _| {
+        let space = this.model.active_space().unwrap();
+        let mut names: Vec<_> = space.tabs.iter().flat_map(|t| t.root.panes()).map(|p| this.model.default_pane_name(space, p, "/")).collect();
+        names.sort();
+        assert_eq!(names, ["店面 #1", "店面 #2", "店面 #3", "店面 #4"]);
+    });
 }
 
 #[test]

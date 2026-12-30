@@ -5,6 +5,8 @@
 //! are drawn the same way (readme.rs).
 #[cfg(unix)]
 mod day;
+#[cfg(unix)]
+mod joint;
 mod on_core;
 mod readme;
 #[cfg(unix)]
@@ -59,6 +61,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
                 json!({ "channel": channel, "seq": w.seq, "terminals": w.terminals, "machines": w.machines["machines"] })
             }
             "machine.list" => w.machines.clone(),
+            "terminal.list" => json!({ "terminals": w.terminals }),
             "machine.connect" => w.machines["machines"][0].clone(),
             "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).map_or(Value::Null, layout) }),
             "doc.set" => {

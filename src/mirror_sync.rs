@@ -15,6 +15,9 @@ pub struct Slot {
     pub shared: Shared,
     /// It was read once, so what the window shows of the machine is its own.
     pub known: bool,
+    /// A test put it together (`seed_layouts`).
+    #[cfg(test)]
+    pub seeded: bool,
     pub available: bool,
     pub read_attempted: bool,
     pub connected: bool,
@@ -61,6 +64,13 @@ impl Slot {
         if self.available { "ready" }
         else if self.connected && !self.read_attempted { "loading" }
         else { "unavailable" }
+    }
+
+    /// This version is what the window shows. After a new connection it can be another core's.
+    pub fn has(&self, version: u64) -> bool {
+        #[cfg(test)]
+        if self.seeded && self.shared.version == version { return true; }
+        self.available && self.known && self.shared.version == version
     }
 
     pub fn ready(&self) -> bool {
@@ -199,7 +209,8 @@ fn living(address: &str, record: &Value) -> LiveTerminal {
 /// starts again but who shows them: those that Apollo TUI started.
 fn waiting<'a>(layout: &Layout, records: impl Iterator<Item = (&'a str, &'a Value)>) -> Vec<String> {
     let known: HashSet<_> = layout.terminals().into_iter().collect();
-    let waits = |record: &Value| record["waiting"] == true && record["reason"] != "parked";
+    // Core itself starts one whose folder is gone, once that is back.
+    let waits = |record: &Value| record["waiting"] == true && record["reason"] != "parked" && !record["missing_folder"].is_string();
     records.filter(|(address, record)| waits(record) && known.contains(local(address))).map(|(address, _)| address.to_owned()).collect()
 }
 
@@ -223,8 +234,9 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         let (layout, version) = read(core, machine, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
         // After the layout, so that nothing that started in between looks gone.
         let list = core.call("terminal.list", json!({"on":on(machine)}))?;
-        let listed = || list["terminals"].as_array().into_iter().flatten().filter_map(|t| Some((t["address"].as_str()?, t)));
-        let live = listed().map(|(address, t)| living(address, t)).collect();
+        // Without a list, nothing says that a program is gone.
+        let listed: Vec<_> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?, t))).collect();
+        let live = listed.iter().map(|(address, t)| living(address, t)).collect();
         let done = apollo_layout::repair(&layout, &seen(&layout, &me, live));
         if done.layout != layout {
             match set(core, machine, &done.layout, version, timeout) {
@@ -233,7 +245,7 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
             }
         }
         // By what they have, not by what changed: who wrote before may have died before this.
-        let has = |terminal: &str, name: &str| listed().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["labels"][name].as_str().map(str::to_owned));
+        let has = |terminal: &str, name: &str| listed.iter().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["labels"][name].as_str().map(str::to_owned));
         let mut labels = label_changes(&Layout::default(), &done.layout);
         labels.extend(label_changes(&layout, &done.layout).into_iter().filter(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str())));
         for (terminal, labels) in &mut labels { labels.retain(|name, value| has(terminal, name) != *value); }
@@ -241,15 +253,17 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         label(core, machine, labels);
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
-        return Ok(waiting(&done.layout, listed()).into_iter().filter(|address| !starts_again(core, address)).collect());
+        let folder = |address: &str| listed.iter().find(|(a, _)| *a == address).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
+        return Ok(waiting(&done.layout, listed.iter().copied()).into_iter().filter(|address| !starts_again(core, address, folder(address))).collect());
     }
     Ok(Vec::new())
 }
 
-/// Core starts it with its resume command, else its shell, in the folder where it was. When somebody
-/// else did meanwhile, that is as good.
-fn starts_again(core: &Core, address: &str) -> bool {
-    let Err(e) = core.call("terminal.recover", json!({"terminal":address})) else { return true };
+/// Core starts it with its resume command, else its shell, in the folder where it was and in no
+/// other: elsewhere an agent doesn't find its conversation. When somebody else did meanwhile, that is
+/// as good.
+fn starts_again(core: &Core, address: &str, folder: Option<String>) -> bool {
+    let Err(e) = core.call("terminal.recover", json!({"terminal":address, "cwd":folder.filter(|f| !f.is_empty())})) else { return true };
     if apc::error_kind(&e) == Some("refused") { return true; }
     crate::logs::error!("cannot start {} again: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
     false

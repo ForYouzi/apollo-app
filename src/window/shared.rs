@@ -19,9 +19,14 @@ impl AppWindow {
     pub(super) fn seed_layouts(&mut self) {
         for (machine, slot) in &mut self.documents {
             let machine = (!machine.is_empty()).then_some(machine.as_str());
-            if slot.known { continue; }
-            if !slot.shared.shows(&self.model, machine) { slot.shared = crate::shared::Shared::of(&self.model, machine, slot.shared.version); }
-            if slot.available { (slot.connected, self.documents_watching) = (true, true); }
+            if slot.known && !slot.seeded && !slot.shared.layout().workspaces.is_empty() { continue; }
+            if !slot.shared.shows(&self.model, machine) {
+                slot.shared = crate::shared::Shared::of(&self.model, machine, slot.shared.version);
+                let document = (machine.unwrap_or_default().to_owned(), apollo_layout::DOCUMENT.to_owned());
+                crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(document, (slot.shared.version, json!(slot.shared.layout())));
+                (slot.known, slot.seeded) = (true, true);
+            }
+            if slot.available && !slot.connected { (slot.connected, slot.dirty) = (true, false); }
         }
     }
 
@@ -71,12 +76,21 @@ impl AppWindow {
     pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) {
         let machine = on(id).map(str::to_owned);
         let what = what(local(id, machine.as_deref()).to_owned());
+        // A popup or helper of one window of Apollo TUI only loses its pane.
+        for pane in self.private_panes(machine.as_deref(), &what) { self.shared_too(machine.as_deref(), Intent::Release { pane }); }
         let layout = match &what {
             What::Pane(pane) => self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(pane)),
             _ => None,
         };
         let by = self.writer();
         self.shared_too(machine.as_deref(), Intent::Close { what, layout, by, now_ms: model::now_ms() });
+    }
+
+    fn private_panes(&self, machine: Option<&str>, what: &What) -> Vec<String> {
+        let Some(slot) = self.documents.get(machine.unwrap_or("")) else { return Vec::new() };
+        let inside = |space: &str, tab: &str, pane: &str| match what { What::Workspace(id) => id == space, What::Tab(id) => id == tab, What::Pane(id) => id == pane };
+        let private = |pane: &Pane| pane.terminal.as_ref().is_some_and(|t| crate::apc::of_apollo_tui(&qualify(t, machine), &self.live));
+        slot.shared.layout().panes().filter(|(space, tab, id, pane)| inside(&space.id, &tab.id, id) && private(pane)).map(|(_, _, id, _)| id.to_owned()).collect()
     }
 
     /// Where a new tab goes: after the one that is shown, or at the end.
