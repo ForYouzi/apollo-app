@@ -10290,10 +10290,12 @@ export default class extends View {
             assert!(this.documents[""].shared.layout().pending.is_empty());
             let result = launch(this, "pane.split", json!({"pane":"pa","direction":"down","argv":["stale"]}), window, cx);
             this.model.remove_pane("pa");
+            this.share_close("pa", apollo_layout::What::Pane);
             result
         });
         cx.run_until_parked();
-        assert_eq!(stale.try_recv().unwrap()["error"], "the target pane changed during launch");
+        assert_eq!(stale.try_recv().unwrap()["terminal"], "t-stale", "beside the one that is left there");
+        view.update_in(cx, |this, _, _| assert_eq!(this.model.all_addresses(), ["t-split", "t-stale", "tb"]));
 
         for (program, error) in [("error", "program refused to start"), ("timeout", "no reply from core")] {
             let reply = view.update_in(cx, |this, window, cx| {
@@ -10305,7 +10307,7 @@ export default class extends View {
             view.update_in(cx, |this, _, _| {
                 assert!(this.documents[""].shared.layout().pending.is_empty());
                 assert_eq!(this.model.spaces.len(), 2);
-                assert!(this.model.pane_of("t-stale").is_none());
+                assert_eq!(this.model.all_addresses(), ["t-split", "t-stale", "tb"]);
             });
         }
         view.update_in(cx, |this, window, cx| {

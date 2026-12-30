@@ -179,8 +179,8 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     }
 
     // A program that is ended, and a core that goes and is there again.
-    run(cx, "tab.close", json!({ "id": "work", "confirmed": true }));
-    wait(cx, "the end of t1", &|this| this.closing_terminals.get("t1") != Some(&false));
+    run(cx, "tab.close", json!({ "id": "w1:t1", "confirmed": true }));
+    wait(cx, "the end of t1", &|this| this.model.pane_of("t1").is_none() && this.documents[""].shared.layout().closing.is_empty() && this.documents[""].shared.is_saved());
     connected.lose();
     logged(cx, "lost apollo-core", 1);
     let mut again = core(world.clone());

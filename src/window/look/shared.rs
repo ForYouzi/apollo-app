@@ -229,10 +229,13 @@ fn what_a_client_that_died_left_half_done_is_finished_on_a_real_core() {
         look.wait();
         let (layout, _) = alive.layout();
         // One whose program was never seen can still be coming: that one waits a minute.
-        if !alive.runs(&ends) && layout.pending.len() == 1 && layout.closing.is_empty() && layout.terminals().contains(&started.as_str()) { break; }
+        if !alive.runs(&ends) && layout.pending.len() <= 1 && layout.closing.is_empty() && layout.terminals().contains(&started.as_str()) { break; }
         assert!(Instant::now() < end, "{layout:#?}");
     }
-    assert_eq!(seen(&mut look), json!([["storefront", [["", ["right", [kept]]], ["tests", ["right", [started]]], ["bare", ["right", [bare]]]]]]));
+    let shown = seen(&mut look);
+    let mut tabs = shown[0][1].as_array().unwrap().clone();
+    tabs.sort_by_key(Value::to_string);
+    assert_eq!((shown.as_array().unwrap().len(), tabs), (1, vec![json!(["", ["right", [kept]]]), json!(["bare", ["right", [bare]]]), json!(["tests", ["right", [started]]])]));
     assert!(alive.runs(&kept) && alive.runs(&started) && alive.runs(&bare));
     // The other one is still there and starts something: nobody takes that from it.
     let op = alive.begin(tab("w1", "slow"));

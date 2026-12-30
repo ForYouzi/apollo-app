@@ -88,7 +88,7 @@ impl AppWindow {
 
     fn private_panes(&self, machine: Option<&str>, what: &What) -> Vec<String> {
         let Some(slot) = self.documents.get(machine.unwrap_or("")) else { return Vec::new() };
-        let inside = |space: &str, tab: &str, pane: &str| match what { What::Workspace(id) => id == space, What::Tab(id) => id == tab, What::Pane(id) => id == pane };
+        let inside = |space: &str, tab: &str, pane: &str| match what { What::Workspace(id) => id == space, What::Tab(id) => id == tab, What::Pane(id) => id == pane, What::Detached(_) => false };
         let private = |pane: &Pane| pane.terminal.as_ref().is_some_and(|t| crate::apc::of_apollo_tui(&qualify(t, machine), &self.live));
         slot.shared.layout().panes().filter(|(space, tab, id, pane)| inside(&space.id, &tab.id, id) && private(pane)).map(|(_, _, id, _)| id.to_owned()).collect()
     }
