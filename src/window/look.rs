@@ -62,7 +62,10 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
     let mut channel = 0;
     crate::apc::stand_in(hello, move |method, params, stream| {
         let mut w = world.lock().unwrap();
-        let on = params["on"].as_str().unwrap_or_default().to_owned();
+        let on = params["on"].as_str().unwrap_or_default();
+        // By its id or its name, as in core.
+        let known = w.machines["machines"].as_array().into_iter().flatten().find(|m| m["id"] == on);
+        let on = known.map_or(on, |m| m["name"].as_str().unwrap()).to_owned();
         if let Some(error) = w.refused.get(method) { return Err(error.clone()); }
         Ok(match method {
             "events.subscribe" => {
