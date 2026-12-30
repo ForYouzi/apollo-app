@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "apollo";
+import { machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, layout, settings } from "apollo";
 import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, adoptOldFold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 

@@ -4,7 +4,7 @@
 // right-click menu and editors.js opens files.
 import { View, div, list, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, ListScrollHandle, Scrollbar, ScrollHandle, SelectableText, Textarea, TextareaState } from "gpui-base";
-import { agents, focused, highlightCode, nextCommand, panes, pasteText, layout, props, run, settings, setShared, shared, spaces, terminals, theme, window as appWindow } from "apollo";
+import { agents, focused, highlightCode, nextCommand, pasteText, layout, props, run, settings, setShared, shared, spaces, terminals, theme, window as appWindow } from "apollo";
 import { buildRows, changeOf, codeSides, colorFull, colorLines, findIn, follow, language, markWords, mergeRuns, overlay, patchOf, rangesOf } from "./diff.js";
 import { FOLDERS, installed, openDefault, openIn, reveal } from "./editors.js";
 import { menuInit, menuRender, openMenu, pickMenu } from "./menu.js";
@@ -941,7 +941,7 @@ export default class Changes extends View {
     if (this.menu) return menuRender(this);
     this.back = focused()?.terminal ?? this.back;
     this.sync(cx);
-    const t = theme(), { files, error, waiting, loading, root, limited } = this.repo, bare = props()?.bare === true;
+    const t = theme(), { error, waiting, loading, root, limited } = this.repo, bare = props()?.bare === true;
     const size = settings().font_size, under = contrast(t.foreground, t.background) >= 4.5 ? t.background : t.surface;
     if (this.painted?.under !== under || this.painted.theme !== JSON.stringify(t)) this.painted = { under, theme: JSON.stringify(t), colors: paint(t, under) };
     const numbers = this.width === 0 || this.width >= 240;

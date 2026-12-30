@@ -60,8 +60,7 @@ const values = {
 };
 const body = source
   .replace(/^import .*;\n/gm, "")
-  .replace("export default class Palette", "class Palette")
-  .replace("export async function modPalettes", "async function modPalettes");
+  .replace("export default class Palette", "class Palette");
 const { Palette, projectEntries, modPalettes, keyOf, formatShortcut, entries } = new Function(...Object.keys(values), `${body}\nreturn { Palette, projectEntries, modPalettes, keyOf, formatShortcut, entries };`)(...Object.values(values));
 
 test("project commands keep a way to open the view", () => {

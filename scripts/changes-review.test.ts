@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { newFile, parseDiff } from "../defaults/mods/changes/diff.js";
+import { newFile, parseFile, splitDiff } from "../defaults/mods/changes/diff.js";
 import { agentsFor, follow, isViewed, lineId, message, newComment, placeComments, whereNow, prune, readReview, reviewKey, wasViewed } from "../defaults/mods/changes/review.js";
 
+const parseDiff = (text: string) => splitDiff(text).map(parseFile);
 const diff = (body: string, start = 10) => parseDiff(`diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -${start},9 +${start},9 @@\n${body}`)[0];
 const lines = (file: any) => file.hunks.flatMap((h: any) => h.lines);
 const at = (file: any, text: string) => lines(file).find((l: any) => l.text === text);

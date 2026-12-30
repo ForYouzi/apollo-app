@@ -136,7 +136,6 @@ export class AgentList {
     this.persist = persist;
     this.pendingPins = new Map();
     this.writingPins = new Set();
-    this.restoringPins = new Set();
     this.changed = this.savedChanges();
 
     if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
@@ -148,31 +147,6 @@ export class AgentList {
       const saved = JSON.parse(localStorage.getItem("agents.changed") ?? "{}");
       return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
     } catch { return {}; }
-  }
-
-  restorePins(all) {
-    const stored = localStorage.getItem("agents.pendingPins");
-    if (!stored) return;
-    let pins;
-    try { pins = JSON.parse(stored); } catch { return; }
-    if (!Array.isArray(pins) || !pins.length) return;
-
-    const live = new Map(all.filter(terminal => terminal.state === "live").map(terminal => [terminal.address, terminal]));
-    // The core's label is the confirmation, even if the write was sent earlier.
-    const pending = pins.filter(address => {
-      if (typeof address !== "string" || !address) return false;
-      const terminal = live.get(address);
-      if (!terminal || terminal.labels?.["apollo.pinned"]) {
-        this.restoringPins.delete(address);
-        return !terminal;
-      }
-      if (!this.restoringPins.has(address)) {
-        this.restoringPins.add(address);
-        run("terminal.pin", { terminal: address, pinned: true });
-      }
-      return true;
-    });
-    if (pending.length !== pins.length) localStorage.setItem("agents.pendingPins", JSON.stringify(pending));
   }
 
   togglePin(agent, cx) {
@@ -277,8 +251,6 @@ export class AgentList {
 
   // Every agent's rows. With `boxes` (machines), those of each machine's box instead, in that order.
   rows(t, folded, boxes = null) {
-    const all = terminals();
-    if (this.persist) this.restorePins(all);
     const list = agents().map(agent => {
       const request = this.pendingPins.get(agent.address);
       if (!request?.visible) return agent;

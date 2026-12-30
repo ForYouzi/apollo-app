@@ -114,7 +114,7 @@ case ${1:-} in
     magick "$root/full.png" -resize '1100x>' "$out"
     echo "$out"
     ;;
-  move | click | drag | type | key | hold | release | sequence) input "$@" ;;
+  move | click | drag | type | key | hold | release) input "$@" ;;
   log) cat "$root/app.log" ;;
   opened) cat "$root/opened" 2>/dev/null || true ;;
   apc) shift; exec apc "$@" ;;

@@ -5,7 +5,7 @@ import { apc, machineLabel, run, setShared, shared } from "apollo";
 import { iconButton, quietButton, ringed } from "./box.js";
 
 // apollo-core takes small letters and no spaces. Apollo keeps the name as it was typed, and shows that.
-export const cleanName = (text) => text.trim().toLowerCase().replace(/\s+/g, "-");
+const cleanName = (text) => text.trim().toLowerCase().replace(/\s+/g, "-");
 const RULES = "Use up to 32 letters, digits, spaces, - _ or . and start with a letter or digit. Names like t7 are for terminals.";
 const typedName = (text) => text.trim().replace(/\s+/g, " ");
 

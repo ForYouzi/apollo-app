@@ -13,7 +13,7 @@ const widthKey = () => JSON.stringify(["sidebar.width", shared("layout")]);
 const resize = px => run("layout.resize", { ...SIDEBAR, px });
 // What unfolding brings back.
 export const rememberWidth = width => { if (unfolded(width) && shared(widthKey()) !== width) setShared(widthKey(), width); };
-export function fold() {
+function fold() {
   rememberWidth(node()?.size?.px);
   resize(FOLDED_WIDTH);
 }

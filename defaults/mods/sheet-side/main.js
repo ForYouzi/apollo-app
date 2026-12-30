@@ -1,6 +1,6 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, apc, keys, layout, machineLabel, machines, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
+import { agents, checking, apc, keys, layout, machineLabel, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
 import { AgentList, agentsTall, awayOf, groupedBySpace, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
