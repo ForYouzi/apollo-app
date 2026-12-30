@@ -667,7 +667,7 @@ test("Settings saves Windows as no distro", async () => {
   expect(JSON.parse(disk.raw!)).toEqual({ font: "Geist" });
 });
 
-test("Your herd says that relays are paused and gates setup and invites by core state", () => {
+test("Your herd says when relay access is paused, and gates setup and invites by core state", () => {
   const view = new Settings();
   const t = { dim: "#aaa", working: "#aa0", border: "#333", background: "#111" };
   record = true;

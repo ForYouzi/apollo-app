@@ -27,7 +27,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
     () => [{ active: true, folder: at.cwd, machine: null }], () => [], () => null,
-    async (command: string, args: string[], { cwd }: { cwd: string }) => {
+    async (command: string, args: string[], { cwd }: { cwd: string } = { cwd: "" }) => {
       if (command === "sh") return { code: 0, stdout: [...directoryEntries].map(entry => `f\0${entry}\0`).join(""), stderr: "" };
       const repo = /^\/repo-[ab]/.exec(cwd)?.[0];
       if (!repo) return { code: 128, stdout: "", stderr: "not a git repository" };
