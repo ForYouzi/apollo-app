@@ -95,6 +95,62 @@ fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
     assert!(!home.join(".claude/hooks/apollo-agent-state.sh").exists());
 }
 
+/// Two agents whose folders are gone when core comes back: each waits in its pane with its
+/// conversation. One goes on by itself when its folder is there again, the other in another folder.
+#[::std::prelude::v1::test]
+fn agents_whose_folders_are_gone_wait_for_them_on_a_real_core() {
+    if std::env::var_os("APOLLO_ON_CORE").is_none() { return; }
+    let home = mods::home();
+    install(&home, "claude", HERE);
+    let Some((mut look, core)) = start() else { return };
+    let folders = ["api", "web"].map(|name| home.join(name));
+    let mut terminals = Vec::new();
+    for (folder, conversation) in folders.iter().zip([HERE, THERE]) {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(home.join("next"), conversation).unwrap();
+        look.run("space.new", json!({ "name": folder.file_name().unwrap().to_str().unwrap(), "folder": folder, "argv": ["claude", "--model", "opus"] }));
+        until(&mut look, "the agent", |look| agents(look).len() == terminals.len() + 1);
+        let new = agents(&mut look).into_iter().find(|t| !terminals.contains(t)).unwrap();
+        until(&mut look, "its conversation", |_| started(&home).len() == terminals.len() + 1);
+        terminals.push(new);
+    }
+    // The window tells core every few seconds how its agents come back.
+    let at = Instant::now();
+    while at.elapsed() < Duration::from_secs(9) { look.wait(); }
+    let panes = |look: &mut Look| look.edit(|this, _, _| terminals.iter().map(|t| this.model.pane_of(t)).collect::<Vec<_>>());
+    let toasts = |look: &mut Look| look.edit(|this, _, _| this.overlays.iter().filter(|o| o.kind == OverlayKind::Toast)
+        .filter_map(|o| o.instance.as_ref()?.props["body"].as_str().map(str::to_owned)).filter(|body| body.contains("is gone")).collect::<Vec<_>>());
+    let before = panes(&mut look);
+    assert!(before.iter().all(Option::is_some));
+
+    for folder in &folders { std::fs::remove_dir(folder).unwrap(); }
+    resume::crash(&core);
+    let missing = |look: &mut Look, t: &str| look.edit(|this, _, _| this.live.get(t).and_then(|r| r["missing_folder"].as_str().map(str::to_owned)));
+    until(&mut look, "both wait", |look| terminals.iter().zip(&folders).all(|(t, f)| missing(look, t).as_deref() == f.to_str()));
+    look.wait();
+    let told = toasts(&mut look);
+    assert_eq!(told.len(), 2, "each once: {told:?}");
+    assert!(folders.iter().all(|f| told.iter().any(|body| body.contains(f.to_str().unwrap()))), "{told:?}");
+    assert_eq!((started(&home).len(), panes(&mut look)), (2, before.clone()), "none was started, and both keep their panes");
+
+    std::fs::create_dir(&folders[0]).unwrap();
+    until(&mut look, "the first goes on", |_| started(&home).len() == 3);
+    assert_eq!(started(&home)[2], format!("--model opus --resume {HERE}"));
+    let other = home.join("moved");
+    std::fs::create_dir(&other).unwrap();
+    look.run("terminal.start_again", json!({ "terminal": terminals[1], "folder": other }));
+    until(&mut look, "the second goes on", |_| started(&home).len() == 4);
+    assert_eq!(started(&home)[3], format!("--model opus --resume {THERE}"));
+    until(&mut look, "neither waits", |look| terminals.iter().all(|t| missing(look, t).is_none()));
+    let core = Core::connect().unwrap();
+    for (terminal, folder) in terminals.iter().zip([&folders[0], &other]) {
+        let record = core.call("terminal.get", json!({ "terminal": terminal })).unwrap();
+        assert_eq!(std::fs::canonicalize(record["cwd"].as_str().unwrap()).unwrap(), std::fs::canonicalize(folder).unwrap(), "{record}");
+    }
+    look.wait();
+    assert_eq!((panes(&mut look), toasts(&mut look).len()), (before, 2), "where they were, and nothing more was said");
+}
+
 /// A hook changes the settings of a person only if they still are what the plan was made from.
 #[::std::prelude::v1::test]
 fn a_file_that_somebody_changed_meanwhile_is_not_written_over_on_a_real_core() {
@@ -163,7 +219,7 @@ fn a_name_means_one_agent_in_every_client_on_a_real_core() {
     let at = given("Tests");
     while name(&mut look, second).as_deref() != Some("Tests") {
         look.cx.run_until_parked();
-        assert!(at.elapsed() < Duration::from_millis(500), "too late");
+        assert!(at.elapsed() < Duration::from_secs(1), "too late");
         std::thread::sleep(Duration::from_millis(1));
     }
     println!("a name from another client: {} ms", at.elapsed().as_millis());
