@@ -140,12 +140,13 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end its terminals. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
+Close a tab and end its terminals. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
 | `id` | no |
 | `confirmed` | no |
+| `keep_agents` | no |
 
 ## `tab.rename`
 
@@ -212,7 +213,7 @@ Run a line in the person's shell, on the shown space's machine and in its folder
 
 ## `terminal.keep`
 
-Give a running terminal without a pane (a sub-agent) a pane: a new tab in the space of the agent that started it, or "right"/"down".
+Give a running terminal without a pane (a sub-agent, an agent in the background) a pane: a new tab in the space of the agent that started it, or "right"/"down". One in the background goes back to the space it came from, while that is there.
 
 | Argument | Required |
 |---|---|
@@ -497,6 +498,14 @@ Name an agent, sub-agents too (default: the one shown; asks the person when no n
 | `terminal` | no |
 | `name` | no |
 | `kind` | no |
+
+## `agent.background`
+
+Take an agent's pane away (default: the one shown). It runs on in the background, also after a restart; terminal.keep brings it back, and terminal.kill ends it.
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
 
 ## `agent.sort`
 

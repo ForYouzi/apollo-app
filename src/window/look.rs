@@ -4,6 +4,8 @@
 //! `scripts/look` runs it for two versions and compares what they draw. The pictures in README.md
 //! are drawn the same way (readme.rs).
 #[cfg(unix)]
+mod background;
+#[cfg(unix)]
 mod day;
 #[cfg(unix)]
 mod joint;
