@@ -1002,8 +1002,8 @@ impl AppWindow {
             let mut event_lines = crate::apc::EventLines::default();
             let (mut tick, mut relist) = (0u64, false);
             loop {
-                let Ok((core, generation)) = this.update(cx, |this, _| {
-                    (this.core.clone(), this.core_generation)
+                let Ok((core, generation, clock)) = this.update(cx, |this, _| {
+                    (this.core.clone(), this.core_generation, this.documents.entry(String::new()).or_default().clock.clone())
                 }) else { break };
                 if generation != subscribed_generation {
                     drop(subscription.take());
@@ -1012,7 +1012,7 @@ impl AppWindow {
                     let (sub, result) = cx.background_executor().spawn(async move {
                         let sub = local_core.subscribe().ok();
                         let result = crate::mirror_sync::round(&local_core, crate::mirror_sync::Work {
-                            machine: String::new(), write: None,
+                            machine: String::new(), write: None, clock,
                         });
                         (sub, result)
                     }).await;
@@ -2552,7 +2552,7 @@ impl AppWindow {
         if self.draining || !self.documents_watching && !cfg!(test) { return; }
         let generation = self.core_generation;
         for machine in self.documents.keys().cloned().collect::<Vec<_>>() {
-            let may_write = self.may_write(&machine, window, cx);
+            let (may_write, sure) = (self.may_write(&machine, window, cx), self.sure(&machine));
             let slot = self.documents.get_mut(&machine).unwrap();
             slot.dirty |= refresh;
             if !slot.ready() { continue; }
@@ -2564,7 +2564,7 @@ impl AppWindow {
             let request = slot.request;
             // What was written meanwhile by others is read after it.
             if write.is_none() { slot.dirty = false; } else { slot.wrote = Some(Instant::now()); }
-            let work = crate::mirror_sync::Work { machine, write };
+            let work = crate::mirror_sync::Work { machine: sure, write, clock: slot.clock.clone() };
             let core = self.core.clone();
             // Quit can block the foreground before the continuation gets a turn.
             let job = cx.background_executor().spawn(async move {
@@ -2610,7 +2610,7 @@ impl AppWindow {
         }
         let machines = self.documents.keys().cloned().collect::<Vec<_>>();
         for machine in machines {
-            let timeout = Duration::from_secs(if machine.is_empty() { 10 } else { 2 });
+            let (timeout, sure) = (Duration::from_secs(if machine.is_empty() { 10 } else { 2 }), self.sure(&machine));
             let deadline = Instant::now() + timeout;
             loop {
                 let pending = self.documents.get_mut(&machine).and_then(|s| s.pending.take());
@@ -2629,9 +2629,9 @@ impl AppWindow {
                     logs::error!("the layout of {} is not saved: it could not be reached before the end", logs::machine(&machine));
                     break;
                 }
-                let work = crate::mirror_sync::Work { machine: machine.clone(), write: slot.shared.write() };
-                let result = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
-                self.documents_updated(None, vec![result], window, cx);
+                let work = crate::mirror_sync::Work { machine: sure.clone(), write: slot.shared.write(), clock: slot.clock.clone() };
+                let (_, result) = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
+                self.documents_updated(None, vec![(machine.clone(), result)], window, cx);
             }
         }
         self.save_view();
@@ -2683,6 +2683,16 @@ impl AppWindow {
                     None
                 }
                 Outcome::Conflict(layout, version) => Some((layout, version)),
+                Outcome::Refused(why) => {
+                    if let Some(tell) = slot.shared.refused(&why) {
+                        slot.shared.show(&mut self.model, on);
+                        self.still_open(on);
+                        logs::error!("a change of the layout of {} cannot be saved", logs::machine(&machine));
+                        if tell { self.layout_notice("Layout not saved", &format!("{}: {why}", on.unwrap_or("This machine")), window, cx); }
+                        changed = true;
+                    }
+                    continue;
+                }
                 Outcome::Unknown => {
                     // What it was asked goes out again, under the name it has then.
                     slot.shared.not_written();
@@ -2714,7 +2724,8 @@ impl AppWindow {
             slot.blocked = false;
             if slot.connected { slot.error = None; slot.notified_error = None; }
             let Some((layout, version)) = show else { continue };
-            slot.shared.read(layout, version);
+            let follows = slot.shared.found(&layout, version);
+            if follows.is_none() { slot.shared.read(layout, version); }
             let first = !std::mem::replace(&mut slot.known, true);
             let front = self.model.active.clone();
             let gone = self.before_end.as_ref().map_or(0, |b| b.missing(&self.model));
@@ -2725,6 +2736,8 @@ impl AppWindow {
                 before.show(&mut self.model, on, &front);
                 if before.missing(&self.model) == 0 && before.is_whole() { self.before_end = None; }
             }
+            self.still_open(on);
+            if let Some(follows) = follows { self.follow_write(&machine, follows, cx); }
             changed = true;
         }
         if let Some(machines) = machines {
@@ -3361,8 +3374,8 @@ impl AppWindow {
         let slot = self.documents.get(machine.as_deref().unwrap_or(""));
         let layout = slot.and_then(|slot| slot.shared.without(crate::mirror::local(pane, machine.as_deref())));
         self.model.remove_pane(pane);
-        let by = self.writer();
-        self.shared_too(machine.as_deref(), apollo_layout::Intent::Ended { terminal, kept: itself && code != Some(0), layout, by, now_ms: model::now_ms() });
+        let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
+        self.shared_too(machine.as_deref(), apollo_layout::Intent::Ended { terminal, kept: itself && code != Some(0), layout, by, now_ms });
         if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.went(&self.model, pane, model::now_ms()); }
     }
 
@@ -3430,7 +3443,7 @@ impl AppWindow {
             Some(slot) if slot.available => Ok(()),
             Some(slot) => Err(slot.error.clone().unwrap_or_else(|| "This machine's layout is unavailable. Try again when it reconnects.".into())),
             None => Err(match machine {
-                Some(m) => format!("{app} has no machine called {m}. See apc machine ls; machines added with --hidden stay out of {app}.", app = crate::brand::NAME),
+                Some(m) => no_machine(m),
                 None => "This machine's layout is unavailable. Try again when it reconnects.".into(),
             }),
         }
@@ -3461,53 +3474,38 @@ impl AppWindow {
             self.navigation_revision += 1;
         }
         let revision = self.navigation_revision;
-        let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
         // The place of the pane is written before a program starts: whatever happens to this window
-        // then, the program gets it.
+        // then, the program gets it. It starts once, after that.
         let op = self.model.fresh_id("op");
         let (told, written) = async_channel::bounded(1);
+        // Its machine can be gone, or called something else, whenever an answer comes.
+        let sure = launch.machine.as_deref().map(|machine| self.sure(machine));
         let begun = self.begin_launch(&launch, &op, told);
         self.flush_documents(false, window, cx);
-        let start = move |launch: &TerminalLaunch, labels: Value| {
-            let (core, display, launch) = (core.clone(), display.clone(), launch.clone());
-            move || run_launch(&core, &launch, labels, display)
-        };
-        // A plain shell starts meanwhile, which saves a trip to its machine. It has done nothing yet, so
-        // it can go again when its place was taken.
-        let plain = launch.argv.as_ref().is_none_or(Vec::is_empty) && launch.line.is_none();
-        let early = begun.as_ref().ok().filter(|_| plain).map(|labels| {
-            let run = start(&launch, labels.clone());
-            cx.background_executor().spawn(async move { run() })
-        });
-        let kills = self.core.clone();
         let job = cx.spawn(async move |this, cx| {
             let result = async {
-                let labels = begun?;
-                let written = written.recv().await.unwrap_or_else(|_| Err("the window closed during launch".into()));
+                begun?;
+                let closed = || "the window closed during launch".to_owned();
+                written.recv().await.unwrap_or_else(|_| Err(closed())).map_err(|e| format!("cannot start a terminal: {e}"))?;
                 // What it is called now: somebody else may have taken the first name of its pane.
-                let now = this.update(cx, |this, _| this.launch_labels(launch.machine.as_deref(), &op)).ok().filter(|_| written.is_ok());
-                if let Some(early) = early {
-                    let ran = early.await;
-                    if now.as_ref() == Some(&labels) { return ran; }
-                    if let Ok((address, _)) = ran {
-                        cx.background_executor().spawn(async move {
-                            if let Err(e) = kills.call("terminal.kill", json!({ "terminal": address })) { logs::error!("cannot end {}, whose place was taken: {}", logs::terminal(&address), logs::why(e.as_ref())); }
-                        }).await;
-                    }
-                }
-                written.map_err(|e| format!("cannot start a terminal: {e}"))?;
-                let run = start(&launch, now.unwrap_or(labels));
-                cx.background_executor().spawn(async move { run() }).await
+                let (core, labels) = this.update(cx, |this, _| Ok::<_, String>((this.core.clone(), this.launch_labels(this.launch_machine(&launch, sure.as_deref())?.as_deref(), &op)?))).map_err(|_| closed())??;
+                let launch = TerminalLaunch { machine: sure.clone(), ..launch.clone() };
+                cx.background_executor().spawn(async move { run_launch(&core, &launch, labels, display) }).await
             }.await;
-            (launch, op, result)
+            (launch, op, sure, result)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (launch, op, result) = job.await;
+            let (mut launch, op, sure, result) = job.await;
             let result = this.update_in(cx, |this, window, cx| {
-                if result.is_err() { this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() }); }
-                let result = result.and_then(|(address, cwd)| {
+                let result = this.launch_machine(&launch, sure.as_deref()).map_err(NotStarted::from).and_then(|machine| {
+                    launch.machine = machine;
+                    result.map(|(address, cwd)| (crate::mirror::qualify(address.rsplit('/').next().unwrap_or_default(), launch.machine.as_deref()), cwd))
+                });
+                // One that may run all the same keeps its place: a repair gives it that, or finds nothing.
+                if result.as_ref().is_err_and(|e| !e.may_run) { this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() }); }
+                let result = result.map_err(|e| e.why).and_then(|(address, cwd)| {
                     let size = launch.size;
                     this.track_launch_view();
                     match this.commit_launch(launch, op, &address, cwd, revision == this.navigation_revision) {
@@ -3542,8 +3540,8 @@ impl AppWindow {
         }).detach();
     }
 
-    /// Notes in the layout what is about to start, and where it goes. The labels its program gets.
-    fn begin_launch(&mut self, launch: &TerminalLaunch, op: &str, told: async_channel::Sender<Result<(), String>>) -> Result<Value, String> {
+    /// Notes in the layout what is about to start, and where it goes.
+    fn begin_launch(&mut self, launch: &TerminalLaunch, op: &str, told: async_channel::Sender<Result<(), String>>) -> Result<(), String> {
         let machine = launch.machine.as_deref();
         let mut content = apollo_layout::Pane::new(String::new());
         content.terminal = None;
@@ -3555,24 +3553,30 @@ impl AppWindow {
             LaunchTarget::Tab { name, automatic } => self.new_tab_spot(&launch.space, name, *automatic, launch.focus),
             LaunchTarget::Split { target, axis, ratio } => Self::beside(target, *axis, *ratio),
         };
-        let by = self.writer();
-        self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms: model::now_ms() }, Some(told))?;
-        Ok(self.launch_labels(machine, op))
+        let (by, now_ms) = (self.writer(), self.time(machine));
+        self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms }, Some(told)).map(drop)
+    }
+
+    /// What the machine of a launch (`sure`: its id) is called now.
+    fn launch_machine(&self, launch: &TerminalLaunch, sure: Option<&str>) -> Result<Option<String>, String> {
+        sure.map(|sure| self.named(sure).ok_or_else(|| no_machine(launch.machine.as_deref().unwrap_or_default()))).transpose()
     }
 
     /// What a program that is about to start is called, as the layout says it now.
-    fn launch_labels(&self, machine: Option<&str>, op: &str) -> Value {
-        let mut labels = json!(apollo_layout::start_labels(self.documents[machine.unwrap_or("")].shared.layout(), op));
+    fn launch_labels(&self, machine: Option<&str>, op: &str) -> Result<Value, String> {
+        let slot = self.documents.get(machine.unwrap_or("")).ok_or_else(|| no_machine(machine.unwrap_or_default()))?;
+        let mut labels = json!(apollo_layout::start_labels(slot.shared.layout(), op));
         labels["apollo.seen"] = "0".into();
         labels["apollo.by"] = "app".into();
-        labels
+        Ok(labels)
     }
 
     fn commit_launch(&mut self, launch: TerminalLaunch, op: String, address: &str, cwd: String, same_view: bool) -> Result<Value, String> {
         let TerminalLaunch { target, machine, focus, .. } = launch;
         let machine = machine.as_deref();
         let focus = focus && same_view;
-        let made = self.share(machine, apollo_layout::Intent::Started { op, terminal: crate::mirror::local(address, machine).to_owned(), now_ms: model::now_ms() })?;
+        let now_ms = self.time(machine);
+        let made = self.share(machine, apollo_layout::Intent::Started { op, terminal: crate::mirror::local(address, machine).to_owned(), now_ms })?;
         if self.model.pane_of(address).is_none() {
             return Err(match target { LaunchTarget::Split { .. } => "the target pane changed during launch", _ => "the target space changed during launch" }.into());
         }
@@ -3869,6 +3873,8 @@ impl AppWindow {
                 } else if !keep && record.pointer("/labels/apollo.untied").is_some() {
                     (params["outlive_parent"], labels["apollo.untied"]) = (false.into(), "".into());
                 }
+                // It is no longer only over the tab.
+                if keep && record["labels"][crate::mirror_sync::POPUP].is_string() { labels[crate::mirror_sync::POPUP] = "".into(); }
                 if params["outlive_parent"].is_boolean() { before["outlive_parent"] = (record["die_with_parent"] != true).into(); }
                 core.call("terminal.keep", params)?;
                 if labels == json!({}) { return Ok((addr, Value::Null)); }
@@ -3927,7 +3933,7 @@ impl AppWindow {
 
     /// An explicit terminal.kill follows sub-agents until it reaches one placed in the window.
     fn kill_tree(&mut self, address: &str, person: bool, cx: &mut Context<Self>) {
-        let mut doomed = kill_targets(vec![address.to_owned()], &self.model, &self.live);
+        let mut doomed = self.kill_targets(vec![address.to_owned()]);
         if person { self.person_ended = doomed.iter().cloned().collect(); }
         // One that the layout has ends as those in a pane do: when that is written.
         if self.detached(address).is_some() && self.require_document(shared::on(address)).is_ok() {
@@ -3940,7 +3946,7 @@ impl AppWindow {
 
     /// These end when it is written that their panes are gone. The core ends the helpers that go with them.
     fn closing(&mut self, addresses: Vec<String>, person: bool) {
-        if person { self.person_ended = kill_targets(addresses.clone(), &self.model, &self.live).into_iter().collect(); }
+        if person { self.person_ended = self.kill_targets(addresses.clone()).into_iter().collect(); }
         self.closing_terminals.extend(addresses.into_iter().map(|a| (a, false)));
     }
 
@@ -3949,10 +3955,13 @@ impl AppWindow {
         self.closing_terminals.extend(addresses.iter().cloned().map(|a| (a, false)));
         // Off the UI thread: a kill waits for the program to go, and for slow machines.
         let core = self.core.clone();
+        let addresses: Vec<_> = addresses.into_iter().map(|address| {
+            let at = address.split_once('/').map(|(machine, id)| format!("{}/{id}", self.sure(machine)));
+            (at.unwrap_or_else(|| address.clone()), address)
+        }).collect();
         cx.spawn(async move |this, cx| {
-            for address in addresses {
+            for (addr, address) in addresses {
                 let core = core.clone();
-                let addr = address.clone();
                 let result = cx.background_executor().spawn(async move {
                     core.call("terminal.kill", json!({ "terminal": addr }))
                 }).await;
@@ -6991,7 +7000,18 @@ fn reconnect_wait(distro: Option<&str>, failures: u32) -> (Duration, Option<Stri
 }
 
 /// Starts the program of a launch. Its address and its folder. It waits for the machine.
-fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Value) -> Result<(String, String), String> {
+fn no_machine(name: &str) -> String {
+    format!("{app} has no machine called {name}. See apc machine ls; machines added with --hidden stay out of {app}.", app = crate::brand::NAME)
+}
+
+/// Why a launch has no terminal, and whether its program may run all the same.
+struct NotStarted { why: String, may_run: bool }
+
+impl From<String> for NotStarted {
+    fn from(why: String) -> Self { Self { why, may_run: false } }
+}
+
+fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Value) -> Result<(String, String), NotStarted> {
     let on = launch.machine.as_deref();
     let argv = launch.argv.as_deref().unwrap_or_default();
     run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
@@ -7010,7 +7030,7 @@ fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Valu
         }
     }).map_err(|e| {
         logs::error!("cannot start a terminal on {}: {}", logs::machine(on.unwrap_or_default()), logs::why(e.as_ref()));
-        format!("cannot start a terminal: {e:#}")
+        NotStarted { why: format!("cannot start a terminal: {e:#}"), may_run: crate::apc::is_unsure(&e) }
     })
 }
 
@@ -7164,7 +7184,8 @@ async fn next_event(events: &async_channel::Receiver<crate::apc::Stream>, pause:
 
 const OF_APOLLO_TUI: &str = concat!("that terminal belongs to ", crate::brand::name!(), " TUI: change or end it there");
 
-fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, Value>) -> Vec<String> {
+/// These, and the helpers that end with them. One that has a place (`stays`) is never taken along.
+fn kill_targets(mut doomed: Vec<String>, live: &HashMap<String, Value>, stays: impl Fn(&str) -> bool) -> Vec<String> {
     let mut i = 0;
     while i < doomed.len() {
         let parent = doomed[i].clone();
@@ -7172,7 +7193,7 @@ fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, V
         for (addr, rec) in live {
             if rec["parent"].as_str() == Some(parent.as_str())
                 && !doomed.contains(addr)
-                && model.pane_of(addr).is_none()
+                && !stays(addr)
                 // A person put it in the background, where it goes on.
                 && !rec.pointer("/labels/apollo.detached").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
                 && !crate::apc::of_apollo_tui(addr, live)
@@ -7579,10 +7600,10 @@ mod tests {
             ("box/t4", json!({"parent": "box/t1"})),
             ("box/t5", json!({"parent": "box/t4"})),
             ("box/t6", json!({"parent": "box/t1", "labels": {"apollo.space": "other"}})),
-            ("box/t7", json!({"parent": "box/t1", "labels": {"tui.pane": "1"}})),
+            ("box/t7", json!({"parent": "box/t1", "labels": {"tui.popup": "1"}})),
             ("box/t8", json!({"parent": "box/t7"})),
         ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
-        let mut doomed = kill_targets(vec!["box/t1".into()], &model, &live);
+        let mut doomed = kill_targets(vec!["box/t1".into()], &live, |a| model.pane_of(a).is_some());
         doomed.sort();
         assert_eq!(doomed, ["box/t1", "box/t2", "box/t3"]);
     }
@@ -10449,13 +10470,13 @@ export default class extends View {
             // A name counts for core as the address does.
             let address = if terminal == "reviewer" { "t5" } else { terminal.as_str() };
             // The window's own record of t9 is from before Apollo TUI labeled it.
-            let labels = match address { "t5" => json!({"tui.pane": "1", "apollo.space": "s"}), "t9" => json!({"tui.pane": "2"}), _ => json!({"apollo.space": "s"}) };
+            let labels = match address { "t5" => json!({"tui.popup": "1", "apollo.space": "s"}), "t9" => json!({"tui.popup": "2"}), _ => json!({"apollo.space": "s"}) };
             Some(Ok(json!({"address": address, "state": "live", "keep": true, "labels": labels})))
         });
         let agent = |address: &str, parent: Option<&str>, labels| json!({"address": address, "state": "live", "pid": 1, "turn": 2, "keep": true, "parent": parent, "labels": labels, "status": {"state": "idle", "app": "claude-code"}});
         let list = json!({"terminals": [
             agent("t1", None, json!({"apollo.space": "s"})), agent("t2", Some("t1"), json!({})),
-            agent("t5", None, json!({"tui.pane": "1", "apollo.space": "s"})), agent("t6", Some("t5"), json!({"apollo.space": "s"})), agent("t9", None, json!({})),
+            agent("t5", None, json!({"tui.popup": "1", "apollo.space": "s"})), agent("t6", Some("t5"), json!({"apollo.space": "s"})), agent("t9", None, json!({})),
         ]});
         view.update_in(cx, |this, window, cx| {
             this.core = core;
@@ -10545,7 +10566,7 @@ export default class extends View {
         view.update_in(cx, |this, window, cx| {
             this.core = core;
             this.model.add_space("s", "work", "", crate::model::Tab::new("a", "", "p1", "t1"));
-            this.live.insert("t5".into(), json!({"labels": {"tui.pane": "1"}}));
+            this.live.insert("t5".into(), json!({"labels": {"tui.popup": "1"}}));
             this.sync(window, cx);
         });
         cx.executor().allow_parking();
@@ -10647,8 +10668,8 @@ export default class extends View {
             match request.pointer("/params/argv/0").and_then(serde_json::Value::as_str) {
                 Some("split") => Some(Ok(json!({"address":"t-split"}))),
                 Some("stale") => Some(Ok(json!({"address":"t-stale"}))),
-                Some("timeout") => Some(Err(json!({"kind":"unavailable","message":"no reply from core"}))),
-                _ => Some(Err(json!({"kind":"spawn_failed","message":"program refused to start"}))),
+                Some("timeout") => Some(Err(json!({"message":"no reply from core","data":{"kind":"unavailable"}}))),
+                _ => Some(Err(json!({"message":"program refused to start","data":{"kind":"spawn_failed"}}))),
             }
         });
         let launch = |this: &mut super::AppWindow, name: &str, args, window: &mut gpui::Window, cx: &mut gpui::Context<super::AppWindow>| {
@@ -10701,7 +10722,7 @@ export default class extends View {
             let reply = reply.try_recv().unwrap();
             assert!(reply["error"].as_str().unwrap().contains(error), "{reply}");
             view.update_in(cx, |this, _, _| {
-                assert!(this.documents[""].shared.layout().pending.is_empty());
+                assert_eq!(this.documents[""].shared.layout().pending.len(), usize::from(program == "timeout"), "that one may run: a repair looks for it");
                 assert_eq!(this.model.spaces.len(), 2);
                 assert_eq!(this.model.all_addresses(), ["t-split", "t-stale", "tb"]);
             });

@@ -30,6 +30,17 @@ impl AppWindow {
         }
     }
 
+    /// A machine in calls that wait: its id, which core takes for its name. Another one can get the name
+    /// meanwhile.
+    pub(super) fn sure(&self, machine: &str) -> String {
+        self.machine_names.iter().find(|(_, name)| *name == machine).map_or(machine, |(id, _)| id).to_owned()
+    }
+
+    /// The name that a machine has now. None: it is gone.
+    pub(super) fn named(&self, sure: &str) -> Option<String> {
+        self.machine_names.get(sure).cloned().or_else(|| self.documents.contains_key(sure).then(|| sure.to_owned()))
+    }
+
     pub(super) fn share(&mut self, machine: Option<&str>, intent: Intent) -> Result<Made, String> {
         self.share_and_tell(machine, intent, None)
     }
@@ -49,6 +60,11 @@ impl AppWindow {
         if let Err(e) = self.share(machine, intent) { logs::debug!("a change of the layout did not count: {}", logs::why(&std::io::Error::other(e))); }
     }
 
+    /// The time for the layout of a machine: by the clock of its core.
+    pub(super) fn time(&self, machine: Option<&str>) -> u64 {
+        self.documents.get(machine.unwrap_or("")).map_or_else(model::now_ms, |slot| slot.clock.now_ms())
+    }
+
     pub(super) fn writer(&self) -> apollo_layout::Writer { mirror_sync::writer(&self.core) }
 
     /// The tree of a tab was changed here.
@@ -57,6 +73,13 @@ impl AppWindow {
         let Some(root) = self.model.tab(tab).map(|t| t.root.clone()) else { return };
         let Some(slot) = self.documents.get(machine.as_deref().unwrap_or("")) else { return };
         if let Some(intent) = slot.shared.arranged(tab, &root, machine.as_deref()) { self.shared_too(machine.as_deref(), intent); }
+    }
+
+    /// A pane went beside another one of its tab, as it did in the window.
+    pub(super) fn share_move(&mut self, pane: &str, target: &str, edge: crate::layout::Edge) {
+        let machine = on(pane).map(str::to_owned);
+        let (Some(tab), Some(slot)) = (self.model.tab_of(pane), self.documents.get(machine.as_deref().unwrap_or(""))) else { return };
+        for intent in slot.shared.moved(&tab.id, &tab.root, pane, target, edge, machine.as_deref()) { self.shared_too(machine.as_deref(), intent); }
     }
 
     /// Two panes of a tab trade places, as they did in the window.
@@ -72,6 +95,16 @@ impl AppWindow {
         self.shared_too(machine.as_deref(), Intent::Rename { what, name: (!name.is_empty()).then(|| name.to_owned()) });
     }
 
+    /// What ends with these. The layout says what doesn't: its labels may still be on their way.
+    pub(super) fn kill_targets(&self, doomed: Vec<String>) -> Vec<String> {
+        kill_targets(doomed, &self.live, |address| {
+            let machine = on(address);
+            let Some(slot) = self.documents.get(machine.unwrap_or("")) else { return self.model.pane_of(address).is_some() };
+            let (layout, op) = (slot.shared.layout(), self.live[address]["labels"][apollo_layout::OP_LABEL].as_str());
+            self.model.pane_of(address).is_some() || layout.terminals().contains(local(address, machine)) || op.is_some_and(|op| layout.pending.contains_key(op))
+        })
+    }
+
     /// Its programs end when that is written.
     pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) {
         let machine = on(id).map(str::to_owned);
@@ -82,8 +115,8 @@ impl AppWindow {
             What::Pane(pane) => self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(pane)),
             _ => None,
         };
-        let by = self.writer();
-        self.shared_too(machine.as_deref(), Intent::Close { what, layout, by, now_ms: model::now_ms() });
+        let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
+        self.shared_too(machine.as_deref(), Intent::Close { what, layout, by, now_ms });
     }
 
     fn private_panes(&self, machine: Option<&str>, what: &What) -> Vec<String> {
@@ -149,27 +182,36 @@ impl AppWindow {
         false
     }
 
+    /// What was closed here can be there all the same: it was taken back, or somebody else has something
+    /// in it, too.
+    pub(super) fn still_open(&mut self, machine: Option<&str>) {
+        let Some(slot) = self.documents.get(machine.unwrap_or("")) else { return };
+        let there = slot.shared.layout().terminals();
+        self.closing_terminals.retain(|address, _| on(address) != machine || !there.contains(local(address, machine)));
+    }
+
     /// The layout is written: its terminals get their labels, and those that were closed end.
     pub(super) fn follow_write(&mut self, machine: &str, follows: crate::shared::Follows, cx: &mut Context<Self>) {
         if follows == Default::default() { return; }
         let on = (!machine.is_empty()).then_some(machine);
         self.closing_terminals.extend(follows.ends.iter().map(|t| (qualify(t, on), false)));
-        let (core, machine) = (self.core.clone(), machine.to_owned());
+        let (there, machine, sure) = (self.core.clone(), machine.to_owned(), self.sure(machine));
         cx.spawn(async move |this, cx| {
-            let (named, ends) = (follows.ends.clone(), follows.ends);
-            let (at, there) = (machine.clone(), core.clone());
+            let (named, ends, at) = (follows.ends.clone(), follows.ends, sure.clone());
             // Off the UI thread: a kill waits for the program to go, and for slow machines.
             let gone = cx.background_executor().spawn(async move {
                 mirror_sync::label(&there, &at, follows.labels);
                 mirror_sync::end(&there, &at, ends)
             }).await;
             let _ = this.update(cx, |this, _| {
+                let was = (!machine.is_empty()).then_some(machine.as_str());
+                for terminal in &named { this.closing_terminals.remove(&qualify(terminal, was)); }
+                let Some(machine) = this.named(&sure) else { return };
                 let on = (!machine.is_empty()).then_some(machine.as_str());
                 for terminal in named {
                     let address = qualify(&terminal, on);
                     // The live snapshot may still predate the kill's reply.
                     if gone.contains(&terminal) && this.live.contains_key(&address) { this.closing_terminals.insert(address, true); }
-                    else { this.closing_terminals.remove(&address); }
                 }
                 if !gone.is_empty() { this.shared_too(on, Intent::Gone { terminals: gone }); }
             });
@@ -183,17 +225,22 @@ impl AppWindow {
         let core = self.core.clone();
         for (machine, slot) in &mut self.documents {
             if !slot.available || slot.mending || slot.mended.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || !slot.shared.is_saved() { continue; }
-            if mirror_sync::fits(slot.shared.layout(), &core, machine, &self.live, &slot.tried) { continue; }
+            // What this window itself is about to say of its programs is not missing yet.
+            let soon = slot.wrote.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || self.changing_terminals.iter().any(|address| on(address).unwrap_or("") == machine);
+            let (layout, resting) = (slot.shared.layout(), slot.resting());
+            if mirror_sync::fits(layout, &core, machine, &slot.clock, &self.live, &resting) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
             slot.mending = true;
-            let (core, machine) = (core.clone(), machine.clone());
+            // As `sure`, which can't be asked here.
+            let machine = self.machine_names.iter().find(|(_, name)| *name == machine).map_or(machine, |(id, _)| id).clone();
+            let (core, clock) = (core.clone(), slot.clock.clone());
             cx.spawn(async move |this, cx| {
-                let at = machine.clone();
-                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at) }).await;
+                let (at, rests) = (machine.clone(), resting.clone());
+                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at, &clock, &rests) }).await;
                 if let Err(e) = &done { logs::error!("cannot bring the layout of {} and its terminals together: {}", logs::machine(&machine), logs::why(e.as_ref())); }
                 let _ = this.update(cx, |this, _| {
-                    let Some(slot) = this.documents.get_mut(&machine) else { return };
+                    let Some(slot) = this.named(&machine).and_then(|name| this.documents.get_mut(&name)) else { return };
                     (slot.mending, slot.mended, slot.dirty) = (false, Some(Instant::now()), true);
-                    slot.tried.extend(done.into_iter().flatten());
+                    if let Ok(failed) = done { slot.failed(&resting, failed); }
                 });
             }).detach();
         }

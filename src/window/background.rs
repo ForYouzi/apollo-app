@@ -20,7 +20,7 @@ impl AppWindow {
         if self.detached(address).is_some() { return true; }
         // A command of the person's own over the tab ends with that view. A block of the layout around
         // the tabs shows it.
-        if self.popup == shell_run::Popup::Shows(address.to_owned()) || record["labels"]["apollo.popup"] == "1" { return false; }
+        if matches!(&self.popup, shell_run::Popup::Shows(shown) if shown == address) || record["labels"][crate::mirror_sync::POPUP].is_string() { return false; }
         if self.chrome.terminals().iter().any(|n| n.terminal() == Some(address)) { return false; }
         // One that is about to get a pane has a label that says so.
         let coming = ["apollo.pane", "apollo.space"].iter().any(|name| record["labels"][name].as_str().is_some_and(|v| !v.is_empty()));
@@ -120,13 +120,16 @@ impl AppWindow {
 
     fn detach(&mut self, pane: &str) {
         let machine = on(pane).map(str::to_owned);
-        self.shared_too(machine.as_deref(), Intent::Detach { pane: local(pane, machine.as_deref()).to_owned(), now_ms: model::now_ms() });
+        let now_ms = self.time(machine.as_deref());
+        self.shared_too(machine.as_deref(), Intent::Detach { pane: local(pane, machine.as_deref()).to_owned(), now_ms });
     }
 
-    /// The panes of a tab whose agents a person keeps. One that isn't known yet can be an agent.
+    /// The panes of a tab whose agents a person keeps, also one that is stopped behind its shell. One
+    /// that isn't known yet can be an agent.
     pub(super) fn agent_panes(&self, tab: &str) -> Vec<String> {
         let panes = self.model.tab(tab).map(|t| t.root.terminals()).unwrap_or_default();
-        panes.into_iter().filter(|p| p.terminal().is_some_and(|t| !self.live.contains_key(t) || self.model.status(t).is_some()) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
+        let is_agent = |t: &str| self.live.get(t).is_none_or(|r| r["suspended"] == true) || self.model.status(t).is_some();
+        panes.into_iter().filter(|p| p.terminal().is_some_and(is_agent) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
             .map(|p| p.id.clone()).collect()
     }
 
@@ -139,8 +142,10 @@ impl AppWindow {
         ends.retain(|t| !agents.contains(t));
         self.closing(ends, person);
         for pane in &kept { self.detach(pane); }
-        // The last pane that went took it along.
-        if self.model.tab(tab).is_some() { self.share_close(tab, What::Tab); }
+        // The last pane that went took it along, unless something else is in it.
+        let machine = on(tab);
+        let left = self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.shared.layout().workspaces.iter().flat_map(|s| &s.tabs).any(|t| t.id == local(tab, machine)));
+        if left { self.share_close(tab, What::Tab); }
     }
 
     /// Where one in the background goes when it gets a tab again: back into its space, else into the one

@@ -249,6 +249,44 @@ fn what_a_client_that_died_left_half_done_is_finished_on_a_real_core() {
     assert!(look.edit(|this, _, _| this.model.pane_of(&slow).is_some()));
 }
 
+/// Another client died after it wrote a place, and before core heard that this program goes on. And a pane
+/// that Apollo TUI imported waits for its first window.
+#[::std::prelude::v1::test]
+fn a_program_with_a_place_goes_on_and_an_imported_one_starts_once_on_a_real_core() {
+    let Some((mut look, core)) = start() else { return };
+    let mut other = Other::new(None);
+    let (pane, starter) = other.open(workspace("storefront"));
+    let run = |more: Value| {
+        let mut run = json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "literal": true });
+        run.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        core.call("terminal.run", run).unwrap()["address"].as_str().unwrap().to_owned()
+    };
+    let adopt = |terminal: &str| { other.write(&Intent::Adopt { terminal: terminal.into(), content: Box::new(Pane::new(terminal.into())), to: beside(&pane, Split::Right, 0.5) }); };
+    let get = |terminal: &str| core.call("terminal.get", json!({ "terminal": terminal })).unwrap();
+    let helper = run(json!({ "parent": starter, "die_with_parent": true }));
+    assert_eq!((&get(&helper)["keep"], &get(&helper)["die_with_parent"]), (&json!(false), &json!(true)));
+    adopt(&helper);
+    until(&mut look, "it goes on", |_| { let t = get(&helper); t["keep"] == true && t["die_with_parent"] != true && t["labels"]["apollo.untied"] == "1" });
+    other.close(What::Pane(pane.clone())).iter().for_each(|t| drop(core.call("terminal.kill", json!({ "terminal": t })).unwrap()));
+    look.wait();
+    assert!(!other.runs(&starter) && get(&helper)["pid"].is_u64());
+
+    // The app never asks this itself.
+    let park = |terminal: &str| { let method = "terminal.park"; core.call(method, json!({ "terminals": [terminal] })).unwrap(); };
+    let imported = run(json!({ "keep": true, "recovery": "manual", "labels": { "tui.import": "work/w1", "tui.import.run": "x" } }));
+    park(&imported);
+    for _ in 0..3 { look.wait(); }
+    assert_eq!(get(&imported)["waiting"], true, "nothing shows it yet");
+    other.write(&Intent::Adopt { terminal: imported.clone(), content: Box::new(Pane::new(imported.clone())), to: tab("w1", "imported") });
+    until(&mut look, "its program", |_| get(&imported)["pid"].is_u64() && get(&imported)["labels"]["tui.import.run"].is_null());
+    assert!(look.edit(|this, _, _| this.model.pane_of(&imported).is_some()));
+    // A person puts it aside: it waits.
+    park(&imported);
+    let end = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < end { look.wait(); }
+    assert_eq!(get(&imported)["waiting"], true);
+}
+
 /// Core and its holder die while only this window is open: programs of the other client start again,
 /// in their places.
 #[::std::prelude::v1::test]

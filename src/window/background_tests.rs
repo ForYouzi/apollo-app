@@ -255,3 +255,63 @@ fn background_rings(cx: &mut gpui::TestAppContext) {
     let status = |cx: &mut gpui::VisualTestContext| { listed(cx, &view); crate::mods::published("agents").as_array().unwrap().iter().find(|a| a["address"] == "t1").unwrap()["status"].clone() };
     assert_eq!(status(cx), "done", "until the person looks");
 }
+
+#[test]
+fn a_helper_with_a_place_does_not_end_with_its_starter() {
+    in_own_process("helpers_with_a_place");
+}
+
+/// Its labels don't say so yet: core answers late, or this window hears late of it.
+#[gpui::test]
+fn helpers_with_a_place(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("helpers_with_a_place") { return; }
+    let (view, cx, requests) = with_a_child(cx, "unused", "", serde_json::from_str(TAB_ONLY).unwrap());
+    // t3 gets a tab, and goes to the background from there.
+    for name in ["terminal.keep", "agent.background"] {
+        view.update_in(cx, |this, window, cx| { this.run(name, json!({"terminal":"t3"}), window, cx); });
+        cx.run_until_parked();
+    }
+    view.update_in(cx, |this, window, cx| {
+        assert_eq!((detached(this)[0].0, &this.live["t3"]["labels"]), ("t3", &json!({})));
+        // t4 is about to get a pane, and t5 has none.
+        let begin = apollo_layout::Intent::Begin { op: "o".into(), content: Box::default(), to: this.new_tab_spot("s", "", false, false), by: this.writer(), now_ms: 1 };
+        this.share(None, begin).unwrap();
+        this.live.insert("t4".into(), agent("t4", json!({"parent":"t1","labels":{"apollo.op":"o"}})));
+        this.live.insert("t5".into(), agent("t5", json!({"parent":"t1"})));
+        this.run("terminal.kill", json!({"terminal":"t1"}), window, cx);
+    });
+    cx.run_until_parked();
+    let mut ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
+    ended.sort();
+    assert_eq!(ended, ["t1", "t5"]);
+}
+
+#[test]
+fn a_tab_closes_without_an_agent_or_with_a_stopped_one() {
+    in_own_process("close_and_keep_more");
+}
+
+#[gpui::test]
+fn close_and_keep_more(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_and_keep_more") { return; }
+    let (view, cx, requests) = with_a_child(cx, "unused", "", serde_json::from_str(TAB_ONLY).unwrap());
+    let shell = json!({"status":null,"foreground":{"argv":["zsh"]}});
+    // Ctrl+Z: the shell is in front, and the agent is still there.
+    for (stopped, ends, kept) in [(true, vec!["t2"], vec![("t1", "s")]), (false, vec!["t9"], vec![("t1", "s")])] {
+        view.update_in(cx, |this, window, cx| {
+            let mut live = vec![agent("t1", shell.clone()), agent("t2", shell.clone()), agent("t9", shell.clone())];
+            live[0]["suspended"] = true.into();
+            this.terminals_listed(json!({"terminals":live}), window, cx);
+            // The second one has only a shell.
+            let args = json!({"id": if stopped { "t" } else { "u" }, "keep_agents": true, "confirmed": true});
+            assert_eq!(this.run_as("tab.close", args, false, window, cx), json!({"ok":true}));
+        });
+        cx.run_until_parked();
+        let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(ended, ends);
+        view.update_in(cx, |this, _, _| assert_eq!((detached(this), this.model.tabs().count()), (kept, usize::from(stopped))));
+    }
+    view.update_in(cx, |this, _, _| assert!(this.documents[""].shared.layout().workspaces.is_empty(), "the tab is gone for everybody"));
+}

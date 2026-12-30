@@ -3,12 +3,13 @@
 //! its own tree of rows and columns; a tab's tree goes back into the document only when a person
 //! changed it here, so that reading one writes nothing.
 use crate::{
-    layout::{Axis, Content, Kind, Node, Size},
+    layout::{Axis, Content, Edge, Kind, Node, Size},
     mirror::{View, local, qualify},
     model::{Model, Space, Tab},
 };
-use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Tree, label_changes};
+use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Spot, Tree, What, label_changes};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 /// The field of the app on a pane, a tab or a part of its tree: what only the app knows of it.
 const APP: &str = "app";
@@ -23,13 +24,25 @@ pub struct Shared {
     /// Not written yet, oldest first.
     waiting: Vec<Act>,
     last: u64,
-    /// The last one in the write that is under way; none is.
-    sent: Option<u64>,
+    writes: bool,
+    /// What was sent and may be in the core: an answer can be lost.
+    sent: Vec<Sent>,
+    /// The core refused several together: each goes alone, until the one that it doesn't take is found.
+    alone: bool,
+}
+
+/// A layout with all up to this act, made from this version.
+struct Sent {
+    number: u64,
+    version: u64,
+    layout: Layout,
 }
 
 struct Act {
     number: u64,
     intent: Intent,
+    /// What each id in it had (`named`): on a newer layout that id can be somebody else's.
+    about: Vec<Option<HashSet<String>>>,
     /// The terminals that end when it is written.
     ends: Vec<String>,
     /// Who waits until it is written.
@@ -51,30 +64,35 @@ impl Shared {
     /// Does it here at once. It is written with the next `write`; `told` hears then, or that it can't be.
     pub fn act_and_tell(&mut self, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, Refused> {
         let done = self.now.apply(&intent)?;
+        let about = about(&intent, &self.saved, &self.now);
         let changed = done.layout != self.now || !done.kill.is_empty();
         self.now = done.layout;
         if !changed && told.is_none() { return Ok(done.made); }
         // A border that is dragged says where it is many times a second: the last one counts.
         if let (Intent::Arrange { tab, .. }, Some(Act { number, intent: Intent::Arrange { tab: before, .. }, .. })) = (&intent, self.waiting.last())
-            && tab == before && self.sent.is_none_or(|sent| sent < *number)
+            && tab == before && self.sent.iter().all(|sent| sent.number < *number)
         {
             self.waiting.pop();
         }
         self.last += 1;
-        self.waiting.push(Act { number: self.last, intent, ends: done.kill, told });
+        self.waiting.push(Act { number: self.last, intent, about, ends: done.kill, told });
         Ok(done.made)
     }
 
     /// What to write now, if anything is new and no write is under way.
     pub fn write(&mut self) -> Option<(Layout, u64)> {
-        if self.sent.is_some() { return None; }
-        self.sent = Some(self.waiting.last()?.number);
-        Some((self.now.clone(), self.version))
+        if self.writes { return None; }
+        let act = if self.alone { self.waiting.first() } else { self.waiting.last() }?;
+        let layout = self.alone.then(|| self.saved.apply(&act.intent).ok()).flatten().map_or_else(|| self.now.clone(), |done| done.layout);
+        self.sent.push(Sent { number: act.number, version: self.version, layout: layout.clone() });
+        self.writes = true;
+        Some((layout, self.version))
     }
 
     /// The write under way is in the core.
     pub fn written(&mut self, layout: Layout, version: u64) -> Follows {
-        let sent = self.sent.take().unwrap_or_default();
+        self.writes = false;
+        let sent = std::mem::take(&mut self.sent).last().map_or(0, |sent| sent.number);
         let done = self.waiting.iter().take_while(|act| act.number <= sent).count();
         let mut follows = Follows { ends: Vec::new(), labels: label_changes(&self.saved, &layout) };
         for act in self.waiting.drain(..done) {
@@ -82,21 +100,46 @@ impl Shared {
             if let Some(told) = act.told { let _ = told.try_send(Ok(())); }
         }
         (self.saved, self.version) = (layout, version);
+        self.alone &= !self.waiting.is_empty();
         follows
     }
 
-    /// No answer, or a no: it is written again later.
-    pub fn not_written(&mut self) { self.sent = None; }
+    /// Whether what the core has now is what was sent: then it was written, whatever the answer was.
+    pub fn found(&mut self, layout: &Layout, version: u64) -> Option<Follows> {
+        let at = self.sent.iter().rposition(|sent| sent.layout == *layout)?;
+        self.sent.truncate(at + 1);
+        Some(self.written(layout.clone(), version))
+    }
 
-    /// Another layout is in the core. What was done here is done again on it. Whether it shows
-    /// something else now.
+    /// No clear answer, or none was possible: what the core has says what became of it.
+    pub fn not_written(&mut self) { self.writes = false; }
+
+    /// The core never takes this write. The one change in it that is to blame is taken back, once it is
+    /// known: true if nobody waited to hear that.
+    pub fn refused(&mut self, why: &str) -> Option<bool> {
+        self.writes = false;
+        let sent = self.sent.pop()?;
+        if self.waiting.iter().take_while(|act| act.number <= sent.number).count() > 1 {
+            self.alone = true;
+            return None;
+        }
+        self.alone = false;
+        let told = self.waiting.remove(0).told;
+        self.read(self.saved.clone(), self.version);
+        Some(told.is_none_or(|told| told.try_send(Err(why.to_owned())).is_err()))
+    }
+
+    /// Another layout is in the core. What was done here is done again on it, to the same programs
+    /// wherever they are now. Whether it shows something else now.
     pub fn read(&mut self, layout: Layout, version: u64) -> bool {
         let before = std::mem::replace(&mut self.now, layout.clone());
-        (self.saved, self.version, self.sent) = (layout, version, None);
-        self.waiting.retain_mut(|act| match self.now.apply(&act.intent) {
-            Ok(done) => {
+        (self.saved, self.version, self.writes) = (layout, version, false);
+        // One that was made from this version can still arrive.
+        self.sent.retain(|sent| sent.version >= version);
+        self.waiting.retain_mut(|act| match again(&act.intent, &act.about, &self.now).and_then(|intent| Ok((self.now.apply(&intent)?, intent))) {
+            Ok((done, intent)) => {
                 self.now = done.layout;
-                act.ends = done.kill;
+                (act.intent, act.ends) = (intent, done.kill);
                 true
             }
             Err(why) => {
@@ -145,6 +188,23 @@ impl Shared {
         (layout != tab.layout).then(|| Intent::Arrange { tab: tab.id.clone(), layout })
     }
 
+    /// A pane went beside another one of its tab, which has this tree in the window now. What is around
+    /// both stays as the layout has it, with all that this app doesn't know of it.
+    pub fn moved(&self, tab: &str, root: &Node, pane: &str, beside: &str, edge: Edge, machine: Option<&str>) -> Vec<Intent> {
+        let id = |id: &str| local(id, machine).to_owned();
+        let axis = if matches!(edge, Edge::Left | Edge::Right) { Axis::Row } else { Axis::Column };
+        let to = Spot::Beside { pane: id(beside), split: split(axis), ratio: 0.5, before: matches!(edge, Edge::Left | Edge::Top) };
+        let go = Intent::MovePane { pane: id(pane), to };
+        let of = |layout: &Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == id(tab)).map(|t| t.layout.clone());
+        let (Some(old), Ok(done)) = (of(&self.now), self.now.apply(&go)) else { return Vec::new() };
+        let Some(there) = of(&done.layout) else { return Vec::new() };
+        // Its own fields go with it.
+        let mut with = there.clone();
+        if let (Some(new), Some(extra)) = (leaf_extra_mut(&mut with, &id(pane)), leaf_extra(&old, &id(pane))) { new.clone_from(extra); }
+        let layout = tree(root, &with, machine).filter(|layout| *layout != there);
+        std::iter::once(go).chain(layout.map(|layout| Intent::Arrange { tab: id(tab), layout })).collect()
+    }
+
     /// The tree of a tab when this pane is gone: its place goes to the one before it.
     pub fn without(&self, pane: &str) -> Option<Tree> {
         let tab = self.now.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.panes.contains_key(pane))?;
@@ -153,6 +213,79 @@ impl Shared {
         let mut left = tab.clone();
         left.retain(|id| id != pane).then(|| tree(&root, &left.layout, None))?
     }
+}
+
+#[derive(Clone, Copy)]
+enum Thing { Space, Tab, Pane }
+
+/// The ids in an intent, and whether it ends or moves what they name.
+fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
+    fn place(to: &mut Spot) -> Option<(bool, Thing, &mut String)> {
+        match to {
+            Spot::NewWorkspace { .. } => None,
+            Spot::NewTab { workspace, .. } => Some((false, Thing::Space, workspace)),
+            Spot::Beside { pane, .. } | Spot::Again { pane } => Some((false, Thing::Pane, pane)),
+        }
+    }
+    fn thing(ends: bool, what: &mut What) -> Vec<(bool, Thing, &mut String)> {
+        match what {
+            What::Workspace(id) => vec![(ends, Thing::Space, id)],
+            What::Tab(id) => vec![(ends, Thing::Tab, id)],
+            What::Pane(id) => vec![(ends, Thing::Pane, id)],
+            What::Detached(_) => Vec::new(),
+        }
+    }
+    match intent {
+        Intent::Close { what, .. } => thing(true, what),
+        Intent::Rename { what, .. } => thing(false, what),
+        Intent::Detach { pane, .. } | Intent::Release { pane } => vec![(true, Thing::Pane, pane)],
+        Intent::MovePane { pane, to } => std::iter::once((true, Thing::Pane, pane)).chain(place(to)).collect(),
+        Intent::MoveTab { tab, .. } => vec![(true, Thing::Tab, tab)],
+        Intent::MoveWorkspace { workspace, .. } => vec![(true, Thing::Space, workspace)],
+        Intent::Swap { one, other } => vec![(true, Thing::Pane, one), (true, Thing::Pane, other)],
+        Intent::Resize { first, second, .. } => vec![(false, Thing::Pane, first), (false, Thing::Pane, second)],
+        Intent::SetPane { pane, .. } => vec![(false, Thing::Pane, pane)],
+        Intent::SetTab { tab, .. } | Intent::Arrange { tab, .. } => vec![(false, Thing::Tab, tab)],
+        Intent::SetWorkspace { workspace, .. } => vec![(false, Thing::Space, workspace)],
+        Intent::Begin { to, .. } | Intent::Show { to, .. } | Intent::Attach { to, .. } | Intent::Adopt { to, .. } => place(to).into_iter().collect(),
+        Intent::Started { .. } | Intent::Abort { .. } | Intent::Ended { .. } | Intent::Gone { .. } => Vec::new(),
+    }
+}
+
+/// The spaces, tabs or panes with their terminals.
+fn things(layout: &Layout, kind: Thing) -> Vec<(&str, HashSet<&str>)> {
+    fn of(tab: &apollo_layout::Tab) -> impl Iterator<Item = &str> { tab.panes.values().filter_map(|p| p.terminal.as_deref()) }
+    let spaces = layout.workspaces.iter();
+    match kind {
+        Thing::Space => spaces.map(|s| (s.id.as_str(), s.tabs.iter().flat_map(of).collect())).collect(),
+        Thing::Tab => spaces.flat_map(|s| &s.tabs).map(|t| (t.id.as_str(), of(t).collect())).collect(),
+        Thing::Pane => layout.panes().map(|(_, _, id, pane)| (id, pane.terminal.as_deref().into_iter().collect())).collect(),
+    }
+}
+
+/// The terminals of what an intent names. None where the id is enough: it only names that, and the
+/// core has the id already, which nobody else gets then.
+fn about(intent: &Intent, saved: &Layout, now: &Layout) -> Vec<Option<HashSet<String>>> {
+    named(&mut intent.clone()).into_iter().map(|(ends, kind, id)| {
+        if !ends && things(saved, kind).iter().any(|(known, _)| known == id) { return None; }
+        let id = now.resolve(id);
+        things(now, kind).into_iter().find(|(known, _)| *known == id).map(|(_, has)| has.into_iter().map(str::to_owned).collect())
+    }).collect()
+}
+
+/// The intent for a newer layout: about where the same terminals are now. What ends or moves something
+/// counts only when nobody else's are there too.
+fn again(intent: &Intent, about: &[Option<HashSet<String>>], now: &Layout) -> Result<Intent, Refused> {
+    let mut intent = intent.clone();
+    for ((ends, kind, id), had) in named(&mut intent).into_iter().zip(about) {
+        let Some(had) = had else { continue };
+        let is_it = |has: &HashSet<&str>| if had.is_empty() { has.is_empty() } else { has.iter().any(|t| had.contains(*t)) && (!ends || has.iter().all(|t| had.contains(*t))) };
+        let there: Vec<_> = things(now, kind).into_iter().filter(|(_, has)| is_it(has)).map(|(id, _)| id).collect();
+        if there.contains(&now.resolve(id)) { continue; }
+        let Some(at) = there.first().filter(|_| !had.is_empty()) else { return Err(Refused::NotFound(id.clone())) };
+        *id = (*at).to_owned();
+    }
+    Ok(intent)
 }
 
 /// Tests that put a model together by hand get the layout that shows it.
@@ -297,10 +430,10 @@ fn with_look(node: Node, look: Option<&Value>, id: &impl Fn(&str) -> String) -> 
     serde_json::from_value(Value::Object(fields)).unwrap_or(node)
 }
 
-/// The window's tree as the layout has it. `old` keeps its splits where only sizes changed.
+/// The window's tree as the layout has it. What `old` has of the same panes stays as it is there, with
+/// all that this app doesn't know of it.
 fn tree(root: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
-    let mut kept = old.clone();
-    if root.panes().len() == old.panes().len() && refit(&mut kept, root, machine) { return Some(kept); }
+    if root.is_pane() { return part(root, old, machine); }
     let shown: Vec<_> = root.children().iter().collect();
     let mut tree = parts(&shown, root.axis().unwrap_or(Axis::Row), old, machine)?;
     if let Tree::Split { split: Split::Right, extra, .. } = &mut tree && shown.len() > 1 { set_look(extra, root, machine); }
@@ -309,43 +442,6 @@ fn tree(root: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
 
 fn weight(node: &Node) -> f32 {
     match node.size { Some(Size::Weight { weight }) if weight > 0.0 => weight, _ => 1.0 }
-}
-
-fn holds(node: &Node, pane: &str, machine: Option<&str>) -> bool {
-    node.panes().iter().any(|p| local(&p.id, machine) == pane)
-}
-
-/// Gives the splits of `tree` the sizes that the window has, if both have the same places.
-fn refit(tree: &mut Tree, root: &Node, machine: Option<&str>) -> bool {
-    match tree {
-        Tree::Pane { pane, extra } => {
-            let Some(node) = root.panes().into_iter().find(|n| local(&n.id, machine) == pane) else { return false };
-            set_look(extra, node, machine);
-            true
-        }
-        Tree::Split { split, ratio, first, second, extra } => {
-            let (a, b) = (first.panes(), second.panes());
-            let (Some(one), Some(other)) = (a.first(), b.first()) else { return false };
-            // The row or column where the two sides part.
-            let mut at = root;
-            while let Some(child) = at.children().iter().find(|c| holds(c, one, machine) && holds(c, other, machine)) { at = child; }
-            if at.axis() != Some(axis(*split)) || local_look(at, machine) != known_look(extra, at) { return false; }
-            let side = |panes: &[&str]| -> Option<(usize, usize, f32)> {
-                let of: Vec<_> = at.children().iter().enumerate().filter(|(_, c)| panes.iter().any(|p| holds(c, p, machine))).collect();
-                let whole = of.iter().map(|(_, c)| c.panes().len()).sum::<usize>() == panes.len();
-                let (from, to) = (of.first()?.0, of.last()?.0);
-                (whole && to - from + 1 == of.len()).then(|| (from, to, of.iter().map(|(_, c)| weight(c)).sum()))
-            };
-            let (Some((_, end, first_share)), Some((start, _, second_share))) = (side(&a), side(&b)) else { return false };
-            if end + 1 != start { return false; }
-            let new = first_share / (first_share + second_share);
-            // One of a width in pixels has no share. And a share is a product of ratios: what comes back
-            // from it is not the same to the last digit.
-            let fixed = at.children().iter().filter(|c| a.iter().chain(&b).any(|p| holds(c, p, machine))).any(|c| matches!(c.size, Some(Size::Px { .. })));
-            if !fixed && (new - *ratio).abs() > 1e-5 { *ratio = (new * 1e6).round() / 1e6; }
-            refit(first, root, machine) && refit(second, root, machine)
-        }
-    }
 }
 
 /// The look of a node as the layout has it: without the machine.
@@ -384,14 +480,45 @@ fn part(node: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
     Some(tree)
 }
 
-/// Side by side, as splits that each part off the first of what is left.
+/// Side by side, as splits: those that `old` has of just these panes, and for the rest each parts off
+/// the first of what is left.
 fn parts(nodes: &[&Node], direction: Axis, old: &Tree, machine: Option<&str>) -> Option<Tree> {
-    let (first, rest) = nodes.split_first()?;
-    let one = part(first, old, machine);
-    let Some(other) = parts(rest, direction, old, machine) else { return one };
-    let Some(one) = one else { return Some(other) };
-    let all: f32 = nodes.iter().map(|n| weight(n)).sum();
-    Some(Tree::Split { split: split(direction), ratio: (weight(first) / all * 1e6).round() / 1e6, first: Box::new(one), second: Box::new(other), extra: Extra::new() })
+    let nodes: Vec<_> = nodes.iter().copied().filter(|node| !node.panes().is_empty()).collect();
+    if nodes.len() < 2 { return nodes.first().and_then(|node| part(node, old, machine)); }
+    let mut known = Vec::new();
+    splits(old, split(direction), &mut known);
+    let has = |nodes: &[&Node], tree: &[&Tree]| {
+        let panes: HashSet<_> = nodes.iter().flat_map(|node| node.panes()).map(|pane| local(&pane.id, machine)).collect();
+        panes == tree.iter().flat_map(|tree| tree.panes()).collect()
+    };
+    let same = known.iter().find_map(|(ratio, [first, second], extra)| {
+        let at = (1..nodes.len()).find(|at| has(&nodes[..*at], &[first]) && has(&nodes[*at..], &[second]))?;
+        Some((at, *ratio, *extra))
+    });
+    // Else some of them that belong together there.
+    let together = || (2..nodes.len()).rev().find(|at| known.iter().any(|(_, sides, _)| has(&nodes[..*at], sides)));
+    let (one, other) = nodes.split_at(same.map(|(at, ..)| at).or_else(together).unwrap_or(1));
+    let side = |nodes: &[&Node]| {
+        let mut side = parts(nodes, direction, old, machine)?;
+        // Only what is drawn as a part of its own has a look.
+        if nodes.len() > 1 && let Tree::Split { extra, .. } = &mut side { extra.remove(APP); }
+        Some(Box::new(side))
+    };
+    let share = |nodes: &[&Node]| nodes.iter().map(|node| weight(node)).sum::<f32>();
+    let mut ratio = share(one) / (share(one) + share(other));
+    // One of a width in pixels has no share. And a share is a product of ratios: what comes back from it
+    // is not the same to the last digit.
+    let fixed = nodes.iter().any(|node| matches!(node.size, Some(Size::Px { .. })));
+    ratio = match same { Some((_, was, _)) if fixed || (ratio - was).abs() <= 1e-5 => was, _ => (ratio * 1e6).round() / 1e6 };
+    Some(Tree::Split { split: split(direction), ratio, first: side(one)?, second: side(other)?, extra: same.map(|(.., extra)| extra.clone()).unwrap_or_default() })
+}
+
+/// The splits of one direction in a tree: ratio, sides, and what is not known here.
+fn splits<'a>(tree: &'a Tree, direction: Split, out: &mut Vec<(f32, [&'a Tree; 2], &'a Extra)>) {
+    let Tree::Split { split, ratio, first, second, extra } = tree else { return };
+    if *split == direction { out.push((*ratio, [first, second], extra)); }
+    splits(first, direction, out);
+    splits(second, direction, out);
 }
 
 fn leaf_extra<'a>(tree: &'a Tree, id: &str) -> Option<&'a Extra> {
@@ -401,10 +528,17 @@ fn leaf_extra<'a>(tree: &'a Tree, id: &str) -> Option<&'a Extra> {
     }
 }
 
+fn leaf_extra_mut<'a>(tree: &'a mut Tree, id: &str) -> Option<&'a mut Extra> {
+    match tree {
+        Tree::Pane { pane, extra } => (pane == id).then_some(extra),
+        Tree::Split { first, second, .. } => leaf_extra_mut(first, id).or_else(|| leaf_extra_mut(second, id)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apollo_layout::{Spot, What, Writer};
+    use apollo_layout::Writer;
 
     impl Shared {
         fn act(&mut self, intent: Intent) -> Result<Made, Refused> { self.act_and_tell(intent, None) }
@@ -535,6 +669,111 @@ mod tests {
     }
 
     #[test]
+    fn a_write_without_an_answer_is_not_done_twice() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        let (layout, version) = day.shared.write().unwrap();
+        day.shared.written(layout, version + 1);
+        let order = |shared: &Shared| shared.layout().workspaces.iter().flat_map(|s| &s.tabs).map(|t| t.layout.panes().join(" ")).collect::<Vec<_>>();
+        let swap = Intent::Swap { one: a.clone(), other: b.clone() };
+        let tab = Intent::Show { content: Box::new(mod_pane("files", Value::Null)), to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None } };
+        for act in [swap.clone(), tab, Intent::Close { what: What::Pane(b.clone()), layout: None, by: me(), now_ms: 2 }] { day.shared.act(act).unwrap(); }
+        let (sent, version) = day.shared.write().unwrap();
+        day.shared.not_written();
+        let done = [a.clone(), "w1:p3".to_owned()];
+        assert_eq!(order(&day.shared), done);
+        // The next look says that it is there, as the core gives it back.
+        let back = |layout: &Layout| Layout::read(json!(layout)).unwrap();
+        assert_eq!(day.shared.found(&back(&sent), version + 1).unwrap().ends, ["t2"]);
+        assert_eq!((order(&day.shared), day.shared.is_saved(), day.shared.version), (done.to_vec(), true, version + 1));
+        // It was not there, so it is sent again, and then the first one comes late.
+        let c = day.beside(&a, Axis::Row);
+        let (layout, version) = day.shared.write().unwrap();
+        day.shared.written(layout.clone(), version + 1);
+        day.shared.act(Intent::Swap { one: a.clone(), other: c.clone() }).unwrap();
+        let (first, version) = day.shared.write().unwrap();
+        day.shared.not_written();
+        assert!(day.shared.found(&back(&layout), version).is_none());
+        day.shared.read(layout, version);
+        day.shared.act(Intent::Rename { what: What::Pane(c.clone()), name: Some("logs".into()) }).unwrap();
+        day.shared.write().unwrap();
+        assert!(day.shared.found(&back(&first), version + 1).is_some());
+        assert_eq!((order(&day.shared)[0].clone(), day.shared.is_saved()), (format!("{c} {a}"), false), "the name is still to be written");
+    }
+
+    #[test]
+    fn what_the_core_never_takes_is_taken_back_and_the_rest_goes_on() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let (layout, version) = day.shared.write().unwrap();
+        day.shared.written(layout, version + 1);
+        let name = |name: &str| Intent::Rename { what: What::Workspace("w1".into()), name: Some(name.into()) };
+        let (told, hears) = async_channel::bounded(1);
+        day.shared.act(name("shop")).unwrap();
+        day.shared.act_and_tell(Intent::Rename { what: What::Pane(a.clone()), name: Some("too long".into()) }, Some(told)).unwrap();
+        day.shared.act(Intent::Rename { what: What::Tab("w1:t1".into()), name: Some("tests".into()) }).unwrap();
+        // The core: a document with that name is too large for it.
+        let mut core = version + 1;
+        let mut write = |shared: &mut Shared| {
+            let (layout, _) = shared.write().unwrap();
+            if json!(layout).to_string().contains("too long") { return shared.refused("too large"); }
+            core += 1;
+            shared.written(layout, core);
+            None
+        };
+        assert_eq!([(); 4].map(|()| write(&mut day.shared)), [None, None, Some(false), None]);
+        assert_eq!(hears.try_recv(), Ok(Err("too large".into())));
+        let space = &day.shared.layout().workspaces[0];
+        assert_eq!((space.name.as_deref(), space.tabs[0].name.as_deref(), space.tabs[0].panes[&a].label.as_deref()), (Some("shop"), Some("tests"), None));
+        assert!(day.shared.is_saved() && !day.shared.alone);
+    }
+
+    /// Between two writes this window gives ids that another one gives, too: it may have written first.
+    #[test]
+    fn what_was_done_is_done_again_to_the_same_programs() {
+        let close = |what: What| Intent::Close { what, layout: None, by: me(), now_ms: 2 };
+        let tab = |space: &str| Spot::NewTab { workspace: space.into(), name: None, automatic: false, asked_for: None, at: None };
+        let detach = |pane: &str| Intent::Detach { pane: pane.into(), now_ms: 2 };
+        let ids = |shared: &Shared| shared.layout().workspaces[0].tabs.iter().map(|t| t.panes.values().map(|p| p.terminal.clone().unwrap()).collect::<Vec<_>>().join("+")).collect::<Vec<_>>();
+        // `t1` is written, and `t2` in a tab of its own is not. Another window made one with the same ids.
+        let start = |acts: &[Intent], theirs: &[Intent]| {
+            let mut day = Day::new();
+            day.start(space("storefront"));
+            let (saved, version) = day.shared.write().unwrap();
+            day.shared.written(saved.clone(), version + 1);
+            assert_eq!(day.start(tab("w1")), "w1:p2");
+            for act in acts { day.shared.act(act.clone()).unwrap(); }
+            let newer = theirs.iter().fold(saved, |layout, act| layout.apply(act).unwrap().layout);
+            day.shared.read(newer, version + 2);
+            day.shared
+        };
+        let adopt = |terminal: &str, to: Spot| Intent::Adopt { terminal: terminal.into(), content: Box::new(Pane::new(terminal.into())), to };
+        let theirs = [adopt("theirs", tab("w1"))];
+        for what in [What::Tab("w1:t2".into()), What::Pane("w1:p2".into())] {
+            let shared = start(&[close(what)], &theirs);
+            assert_eq!((ids(&shared), shared.layout().closing.keys().map(String::as_str).collect::<Vec<_>>()), (vec!["t1".to_owned(), "theirs".into()], vec!["t2"]));
+            assert_eq!(shared.waiting.last().unwrap().ends, ["t2"]);
+        }
+        let shared = start(&[detach("w1:p2")], &theirs);
+        assert_eq!((ids(&shared), &*shared.layout().detached[0].terminal), (vec!["t1".to_owned(), "theirs".into()], "t2"));
+        assert_eq!(ids(&start(&[Intent::MoveTab { tab: "w1:t2".into(), at: 0 }], &theirs)), ["t2", "t1", "theirs"]);
+        // A name and a place go with them, too.
+        let shared = start(&[Intent::Rename { what: What::Tab("w1:t2".into()), name: Some("mine".into()) }, adopt("t3", Spot::Beside { pane: "w1:p2".into(), split: Split::Right, ratio: 0.5, before: false })], &theirs);
+        assert_eq!(shared.layout().workspaces[0].tabs.iter().map(|t| t.name.as_deref()).collect::<Vec<_>>(), [None, None, Some("mine")]);
+        assert_eq!(ids(&shared), ["t1", "theirs", "t2+t3"]);
+        // Somebody else's program is there now, too: that one does not end.
+        let beside = adopt("theirs", Spot::Beside { pane: "w1:p1".into(), split: Split::Right, ratio: 0.5, before: false });
+        for what in [What::Tab("w1:t1".into()), What::Workspace("w1".into())] {
+            let shared = start(&[close(what)], std::slice::from_ref(&beside));
+            assert_eq!((ids(&shared), shared.layout().closing.len()), (vec!["t1+theirs".to_owned(), "t2".into()], 0));
+        }
+        // One of two is gone: the other is still closed.
+        let shared = start(&[adopt("t3", Spot::Beside { pane: "w1:p1".into(), split: Split::Right, ratio: 0.5, before: false }), close(What::Tab("w1:t1".into()))], &[close(What::Pane("w1:p1".into())), adopt("theirs", Spot::NewWorkspace { cwd: "/".into(), name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None })]);
+        assert!(!shared.layout().closing.contains_key("theirs") && shared.layout().terminals().contains("theirs"), "{:?}", shared.layout());
+    }
+
+    #[test]
     fn a_drag_is_one_change_unless_a_write_took_the_last_one() {
         let mut day = Day::new();
         let a = day.start(space("storefront"));
@@ -553,6 +792,58 @@ mod tests {
         assert_eq!([0.4, 0.3, 0.2].map(|share| to(&mut day.shared, share)), [before + 1; 3]);
         day.shared.write().unwrap();
         assert_eq!([0.6, 0.7].map(|share| to(&mut day.shared, share)), [before + 2; 2]);
+    }
+
+    /// A pane goes elsewhere: what was not touched keeps what another program wrote there.
+    #[test]
+    fn what_the_app_does_not_know_of_a_part_stays_when_others_around_it_change() {
+        // Each part says which panes it had.
+        fn noted(tree: &mut Value) -> String {
+            let name = if let Some(pane) = tree["pane"].as_str() { pane.trim_start_matches("w1:p").to_owned() } else {
+                let sides = ["first", "second"].map(|side| noted(&mut tree[side]));
+                format!("({}{})", sides[0], sides[1])
+            };
+            tree["tui"] = json!({ "was": name });
+            name
+        }
+        fn kept(tree: &Value) -> Vec<String> {
+            let own = if tree["tui"].is_null() { "new".to_owned() } else { tree["tui"]["was"].as_str().unwrap().to_owned() };
+            std::iter::once(own).chain(["first", "second"].into_iter().filter(|side| tree[*side].is_object()).flat_map(|side| kept(&tree[side]))).collect()
+        }
+        let pane = |n: usize| json!({ "pane": format!("w1:p{n}") });
+        let split = |split: &str, first: Value, second: Value| json!({ "split": split, "ratio": 0.4, "first": first, "second": second });
+        // 1 2 | 3 over (4 5), over 6 7.
+        let mut layout = split("down", split("right", split("right", pane(1), pane(2)), split("down", pane(3), split("right", pane(4), pane(5)))), split("right", pane(6), pane(7)));
+        layout["first"]["app"] = json!({ "gap": 4.0 });
+        noted(&mut layout);
+        let panes: serde_json::Map<_, _> = (1..=7).map(|n| (format!("w1:p{n}"), json!({ "terminal": format!("t{n}"), "number": n }))).collect();
+        let document = json!({ "schema": 1, "next_ws": 2, "workspaces": [{ "id": "w1", "cwd": "/code", "next_tab": 2, "next_pane": 8, "tabs": [{ "id": "w1:t1", "root": "w1:p1", "layout": layout, "panes": panes }] }] });
+        for machine in [None, Some("devbox")] {
+            let id = |n: usize| qualify(&format!("w1:p{n}"), machine);
+            for (from, to, edge, now) in [
+                // 5 under 3: only the split between these two is new.
+                (5, 3, Edge::Bottom, "(((12)(3(45)))(67)) ((12)(3(45))) (12) 1 2 (3(45)) new 3 5 4 (67) 6 7"),
+                // 7 left of 6 changes that split alone.
+                (7, 6, Edge::Left, "(((12)(3(45)))(67)) ((12)(3(45))) (12) 1 2 (3(45)) 3 (45) 4 5 new 7 6"),
+                // 6 right of 2.
+                (6, 2, Edge::Right, "(((12)(3(45)))(67)) ((12)(3(45))) (12) 1 new 2 6 (3(45)) 3 (45) 4 5 7"),
+            ] {
+                let mut shared = Shared::default();
+                shared.read(Layout::read(document.clone()).unwrap(), 1);
+                let mut model = Model::default();
+                shared.show(&mut model, machine);
+                assert!(model.move_pane(&id(from), &id(to), Some(edge)));
+                let tab = qualify("w1:t1", machine);
+                let root = &model.tab(&tab).unwrap().root;
+                for intent in shared.moved(&tab, root, &id(from), &id(to), edge, machine) { shared.act(intent).unwrap(); }
+                let tree = json!(shared.layout().workspaces[0].tabs[0].layout);
+                assert_eq!((kept(&tree).join(" ").as_str(), &tree["first"]["app"]), (now, &json!({ "gap": 4.0 })));
+                let mut shown = Model::default();
+                shared.show(&mut shown, machine);
+                let drawn = |root: &Node| (root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>(), [root, &root.children()[0]].map(|part| sizes(part).into_iter().map(|(_, size)| size).collect::<Vec<_>>()));
+                assert_eq!(drawn(&shown.tab(&tab).unwrap().root), drawn(root), "as the window had it");
+            }
+        }
     }
 
     /// However it was split, by whom, and with what the app doesn't know.

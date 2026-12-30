@@ -105,13 +105,24 @@ and sets this label. When the helper is sent back, the client calls
 `terminal.keep {outlive_parent: false}` and removes the label. Without the
 label it was started to go on by itself, and stays that way.
 
+## `apollo.popup=<writer>`: a command over the tabs
+
+A person's own command that a window of the desktop app shows over its tabs. It is in no
+layout. The value says which window it is, as JSON: `{computer, pid, started_ms}`, the writer of the
+shared [layout](https://github.com/ForYouzi/apollo-core/wiki/Layout). When that window is
+gone, the next one on that computer ends the command. When the command gets a pane, the label is removed.
+
 ## Terminals of Apollo TUI
 
 The panes of Apollo TUI are in the shared layout, so the desktop app shows them like
-its own. A terminal with a label that starts with `tui.`, such as a popup, and
+its own. A terminal with the label `tui.popup` or `tui.helper`, and
 everything it started, belongs to one window of Apollo TUI. The desktop app can show
 it in a pane, but it doesn't take it into a space, bring its agent back or end it.
 The one label a person can put on it there is the agent's name.
+
+Every other label that starts with `tui.` is only a note. A pane that Apollo TUI imported has
+`tui.import.run` and waits without a program. The first window that shows it starts the program and
+removes this label.
 
 ## Adding more
 

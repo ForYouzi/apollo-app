@@ -8,6 +8,8 @@
 //! one goes over a line of its own.
 use super::*;
 
+use std::sync::atomic::AtomicBool;
+
 const RENEWED: Duration = Duration::from_secs(20);
 const LASTS_MS: u64 = 60_000;
 
@@ -17,6 +19,8 @@ pub(super) struct Presence {
     used_ms: u64,
     /// By machine; "" is this one.
     places: HashMap<String, Place>,
+    /// The window closes: only its goodbye is still written.
+    over: Arc<AtomicBool>,
 }
 
 /// The document of this window in one core.
@@ -30,16 +34,20 @@ struct Place {
     again: Option<Instant>,
     version: u64,
     /// What was written, or is being written.
-    told: Option<(Vec<String>, bool)>,
+    told: Option<(Vec<String>, bool, bool, Vec<String>)>,
     at: Option<Instant>,
     busy: bool,
 }
 
 fn name(id: &str) -> String { format!("apollo.window.{id}") }
 
-/// The version it has now. Only this window writes it, but a core that restarted has forgotten it.
-fn write(core: &Core, id: &str, version: u64, value: &Value, timeout: Duration) -> anyhow::Result<u64> {
-    let set = |version: u64| core.call_timeout("doc.set", json!({ "name": name(id), "ephemeral": true, "version": version, "value": value }), timeout);
+/// The version it has now. Only this window writes it, but a core that restarted has forgotten it. Once
+/// it is `over`, nothing comes after the goodbye.
+fn write(core: &Core, id: &str, version: u64, value: &Value, timeout: Duration, over: &AtomicBool) -> anyhow::Result<u64> {
+    let set = |version: u64| {
+        if over.load(std::sync::atomic::Ordering::SeqCst) { anyhow::bail!("the window is closed"); }
+        core.call_timeout("doc.set", json!({ "name": name(id), "ephemeral": true, "version": version, "value": value }), timeout)
+    };
     let answer = match set(version) {
         Err(e) if crate::apc::error_kind(&e) == Some("conflict") => {
             let now = core.call_timeout("doc.get", json!({ "name": name(id) }), timeout)?;
@@ -58,10 +66,11 @@ fn others(core: &Core, own: Option<&str>) -> Vec<Value> {
         .filter_map(|name| Some(core.call_timeout("doc.get", json!({ "name": name }), short).ok()?["value"].clone())).collect()
 }
 
-/// Whether the window that has this focus and was used then rings: the one in use does, else the one
-/// that was used last. One whose alerts are off leaves it to the others.
-fn rings(mine: (bool, u64), others: &[Value], now_ms: u64) -> bool {
-    !others.iter().filter(|w| w["rings"] != false && w["expires_ms"].as_u64().is_some_and(|end| end > now_ms))
+/// Whether the window that has this focus and was used then rings for an agent of this kind: the one in
+/// use does, else the one that was used last. One that does nothing for it leaves it to the others.
+fn rings(mine: (bool, u64), others: &[Value], now_ms: u64, kind: Option<&str>) -> bool {
+    let is_off = |w: &Value| w["rings"] == false || w["off_for"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|off| kind.is_some_and(|kind| off.eq_ignore_ascii_case(kind)));
+    !others.iter().filter(|w| !is_off(w) && w["expires_ms"].as_u64().is_some_and(|end| end > now_ms))
         .any(|w| (w["focused"] == true, w["used_ms"].as_u64().unwrap_or_default()) > mine)
 }
 
@@ -90,12 +99,12 @@ impl AppWindow {
 
     fn tell_place(&mut self, machine: String, shows: Vec<String>, cx: &mut Context<Self>) {
         let id = self.presence.id.get_or_insert_with(|| self.model.fresh_id("app")).clone();
-        let (now, used_ms, loud) = ((shows, self.window_active), self.presence.used_ms, self.is_loud());
+        let (loud, off_for) = self.alerts();
+        let (now, used_ms, over) = ((shows, self.window_active, loud, off_for), self.presence.used_ms, self.presence.over.clone());
         let reachable = self.documents.get(&machine).is_some_and(|slot| slot.connected);
         let Some(place) = self.presence.places.get_mut(&machine) else { return };
         if place.line.as_ref().is_some_and(|line| line.gone()) {
-            (place.line, place.told) = (None, None);
-            place.pause();
+            place.lost();
         }
         if place.busy || place.told.as_ref() == Some(&now) && place.at.is_some_and(|at| at.elapsed() < RENEWED) { return; }
         let core = if machine.is_empty() { self.core.clone() } else if let Some(line) = &place.line { line.clone() } else {
@@ -104,19 +113,19 @@ impl AppWindow {
             return self.open_line(machine, cx);
         };
         let ms = |ms| there(ms, place.ahead_ms);
-        let value = json!({ "shows": now.0, "focused": now.1, "rings": loud, "used_ms": ms(used_ms), "expires_ms": ms(model::now_ms() + LASTS_MS) });
+        let value = json!({ "shows": now.0, "focused": now.1, "rings": now.2, "off_for": now.3, "used_ms": ms(used_ms), "expires_ms": ms(model::now_ms() + LASTS_MS) });
         (place.told, place.at, place.busy) = (Some(now), Some(Instant::now()), true);
         let version = place.version;
         cx.spawn(async move |this, cx| {
-            let written = cx.background_executor().spawn(async move { write(&core, &id, version, &value, Duration::from_secs(5)) }).await;
+            let written = cx.background_executor().spawn(async move { write(&core, &id, version, &value, Duration::from_secs(5), &over) }).await;
             let _ = this.update(cx, |this, _| {
                 let Some(place) = this.presence.places.get_mut(&machine) else { return };
                 place.busy = false;
                 match written {
-                    Ok(version) => place.version = version,
-                    // The next look writes it again.
+                    Ok(version) => (place.version, place.failures) = (version, 0),
+                    // The next look writes it again, to another machine over a new line.
                     Err(e) => {
-                        place.told = None;
+                        place.lost();
                         logs::debug!("other windows of {} do not hear of this one: {}", logs::machine(&machine), logs::why(e.as_ref()));
                     }
                 }
@@ -134,7 +143,7 @@ impl AppWindow {
                 match line {
                     Ok(line) => {
                         place.ahead_ms = line.hello["now_ms"].as_u64().map_or(0, |now| now as i64 - model::now_ms() as i64);
-                        (place.line, place.failures, place.version) = (Some(line), 0, 0);
+                        (place.line, place.version) = (Some(line), 0);
                     }
                     Err(e) => {
                         logs::debug!("no line of its own to {}: {}", logs::machine(&machine), logs::why(e.as_ref()));
@@ -146,15 +155,18 @@ impl AppWindow {
         }).detach();
     }
 
-    /// Whether an alert of this window can be heard or seen outside it.
-    fn is_loud(&self) -> bool {
-        settings::get().sounds.on_for(None) || self.person.notifications == settings::NotificationDelivery::System
+    /// Whether an alert of this window can be heard or seen outside it, and the kinds of agents for
+    /// which none can.
+    fn alerts(&self) -> (bool, Vec<String>) {
+        let (sounds, seen) = (&settings::get().sounds, self.person.notifications == settings::NotificationDelivery::System);
+        (seen || sounds.on_for(None), if seen { Vec::new() } else { sounds.off_for.clone() })
     }
 
     /// Does it unless another window, which can be Apollo TUI's, rings for the same alert of this agent.
     pub(super) fn if_it_rings(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>, ring: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
         if !self.core.hello["core"]["id"].is_string() { return ring(self, window, cx); }
         let line = shared::on(agent).and_then(|machine| self.presence.places.get(machine)).and_then(|place| Some((place.line.clone()?, place.ahead_ms)));
+        let kind = self.agent_kind(agent);
         let (cores, own) = ([(self.core.clone(), 0)].into_iter().chain(line).collect::<Vec<_>>(), self.presence.id.as_deref().map(name));
         cx.spawn_in(window, async move |this, cx| {
             let others = cx.background_executor().spawn(async move {
@@ -162,7 +174,7 @@ impl AppWindow {
             }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let (active, used_ms) = (this.window_active, this.presence.used_ms);
-                if others.iter().all(|(others, ahead_ms)| rings((active, there(used_ms, *ahead_ms)), others, there(model::now_ms(), *ahead_ms))) { ring(this, window, cx); }
+                if others.iter().all(|(others, ahead_ms)| rings((active, there(used_ms, *ahead_ms)), others, there(model::now_ms(), *ahead_ms), kind.as_deref())) { ring(this, window, cx); }
             });
         }).detach();
     }
@@ -170,14 +182,21 @@ impl AppWindow {
     /// The window closes: the others need not wait until its documents are too old.
     pub(super) fn end_presence(&mut self) {
         let Some(id) = self.presence.id.take() else { return };
+        self.presence.over.store(true, std::sync::atomic::Ordering::SeqCst);
         for (machine, place) in std::mem::take(&mut self.presence.places) {
             let Some(core) = (if machine.is_empty() { Some(self.core.clone()) } else { place.line }) else { continue };
-            let _ = write(&core, &id, place.version, &Value::Null, Duration::from_secs(1));
+            let _ = write(&core, &id, place.version, &Value::Null, Duration::from_secs(1), &AtomicBool::new(false));
         }
     }
 }
 
 impl Place {
+    /// It hears nothing: the next look tells it again. Its line may be dead without a word.
+    fn lost(&mut self) {
+        self.told = None;
+        if self.line.take().is_some() { self.pause(); }
+    }
+
     fn pause(&mut self) {
         self.again = Some(Instant::now() + reconnect_wait(Some(""), self.failures).0);
         self.failures += 1;
@@ -186,7 +205,7 @@ impl Place {
 
 #[cfg(test)]
 mod tests {
-    use super::rings;
+    use super::{AtomicBool, Duration, Place, rings, write};
     use serde_json::{Value, json};
 
     #[test]
@@ -196,13 +215,42 @@ mod tests {
             w.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             w
         };
-        let on = |mine, others: &[Value]| rings(mine, others, 50);
+        let on = |mine, others: &[Value]| rings(mine, others, 50, Some("codex"));
         assert!(on((false, 0), &[]));
         assert!(!on((false, 9), &[window(true, 1, json!({}))]), "the one in use");
         assert!(on((true, 1), &[window(false, 9, json!({}))]));
         assert!(!on((false, 1), &[window(false, 2, json!({}))]), "the one used last");
         assert!(on((false, 2), &[window(false, 1, json!({}))]));
         assert!(on((false, 1), &[window(true, 9, json!({ "rings": false }))]), "its alerts are off");
+        let off = window(true, 9, json!({ "rings": true, "off_for": ["Codex"] }));
+        assert!(on((false, 1), std::slice::from_ref(&off)), "it does nothing for this kind");
+        assert!(!rings((false, 1), std::slice::from_ref(&off), 50, Some("claude")) && !rings((false, 1), &[off], 50, None));
         assert!(on((false, 1), &[window(true, 9, json!({ "expires_ms": 50 })), json!(null)]), "it is gone");
+    }
+
+    #[test]
+    fn a_line_that_failed_is_opened_again_later() {
+        let mut place = Place { line: Some(crate::apc::offline()), told: Some(Default::default()), ..Place::default() };
+        place.lost();
+        assert!(place.line.is_none() && place.told.is_none() && place.again.is_some() && place.failures == 1);
+        // The core here has its own way back.
+        let mut here = Place { told: Some(Default::default()), ..Place::default() };
+        here.lost();
+        assert!(here.told.is_none() && here.again.is_none());
+    }
+
+    /// The window closes while its document is written: core says no to that, and then has the goodbye.
+    #[test]
+    fn nothing_is_written_after_the_goodbye() {
+        let over = std::sync::Arc::new(AtomicBool::new(false));
+        let (closes, writes) = (over.clone(), std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+        let kept = writes.clone();
+        let core = crate::apc::with_test_rpc(move |request| Some(if request["method"] == "doc.set" {
+            kept.lock().unwrap().push(request["params"]["value"].clone());
+            closes.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err(json!({ "message": "", "data": { "kind": "conflict" } }))
+        } else { Ok(json!({ "version": 4, "value": null })) }));
+        assert!(write(&core, "a", 3, &json!({ "shows": [] }), Duration::from_secs(5), &over).is_err());
+        assert_eq!(*writes.lock().unwrap(), [json!({ "shows": [] })], "not a second time");
     }
 }

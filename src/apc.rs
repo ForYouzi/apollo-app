@@ -63,8 +63,9 @@ impl Snapshot {
     }
 }
 
-/// Whether a terminal is Apollo TUI's, which can share this core: it carries one of its labels
-/// (`tui.`), or something that does started it. The app never adopts, labels, resumes or ends one.
+/// Whether a terminal belongs to one window of Apollo TUI, which can share this core: it is a popup or
+/// a helper there by its label, or something that is started it. The app never adopts, labels, resumes
+/// or ends one. Any other label of Apollo TUI (`tui.`) is only a note.
 pub fn of_apollo_tui(address: &str, live: &HashMap<String, Value>) -> bool {
     let mut at = address;
     // A chain is short; one that goes in a circle ends too.
@@ -78,7 +79,8 @@ pub fn of_apollo_tui(address: &str, live: &HashMap<String, Value>) -> bool {
 }
 
 fn has_tui_label(record: &Value) -> bool {
-    record["labels"].as_object().is_some_and(|labels| labels.keys().any(|key| key.starts_with("tui.")))
+    // A popup of the app is there too: that one ends, and can get a pane.
+    apollo_layout::PRIVATE_LABELS.iter().filter(|label| label.starts_with("tui.")).any(|label| record["labels"][label].is_string())
 }
 
 /// In a live record: Apollo TUI's, by what started it, also when that isn't live any more.
@@ -494,6 +496,12 @@ pub fn error_kind(error: &anyhow::Error) -> Option<&str> {
     error.downcast_ref::<RpcError>().and_then(RpcError::kind)
 }
 
+/// Whether core may have done all the same what this call asked: look before it is asked again.
+pub fn is_unsure(error: &anyhow::Error) -> bool {
+    let Some(no) = error.downcast_ref::<RpcError>() else { return true };
+    matches!(no.kind(), None | Some("unavailable")) || error_data(error, "started") == Some("unknown")
+}
+
 /// The machine an error says to update apollo-core on.
 pub fn outdated(error: &str) -> Option<&str> {
     let (_, name) = error.split_once("apc machine update ")?;
@@ -862,14 +870,19 @@ impl Core {
         if let Some(mb) = crate::vt::history_mb() {
             params["history_mb"] = mb.into();
         }
+        let op = params["labels"]["apollo.op"].clone();
         for (name, value) in more["env"].as_object().into_iter().flatten() { params["env"][name] = value.clone(); }
         if let Some(keep) = more.get("keep") { params["keep"] = keep.clone(); }
         let r = match self.call("terminal.run", params) {
             // The program may be running: use its terminal rather than start a second one.
-            Err(e) if error_data(&e, "started") == Some("unknown") => {
-                let Some(address) = error_data(&e, "terminal").map(str::to_owned) else { return Err(e) };
-                self.call("terminal.get", json!({"terminal": address}))?
-            }
+            Err(e) if is_unsure(&e) => match error_data(&e, "terminal") {
+                Some(address) => self.call("terminal.get", json!({"terminal": address}))?,
+                None if op.is_string() => {
+                    let of_it = self.call("terminal.list", json!({"labels": {"apollo.op": op}, "on": on})).unwrap_or_default();
+                    match of_it["terminals"].get(0) { Some(terminal) => terminal.clone(), None => return Err(e) }
+                }
+                None => return Err(e),
+            },
             r => r?,
         };
         r.get("address")
@@ -1190,11 +1203,11 @@ mod tests {
     #[test]
     fn what_apollo_tui_started_is_its_own() {
         let live = [
-            ("t1", json!({"labels": {"tui.pane": "3"}})),
+            ("t1", json!({"labels": {"tui.helper": "3"}})),
             ("t2", json!({"parent": "t1", "labels": {"apollo.space": "s"}})),
             ("box/t3", json!({"parent": "t2"})),
             ("t4", json!({"labels": {"apollo.space": "s"}, "parent": null})),
-            ("t5", json!({"parent": "t4", "labels": {"tuition": "1"}})),
+            ("t5", json!({"parent": "t4", "labels": {"tui.import": "work/w1", "tui.import.run": "x", "tui.window": "1", "apollo.popup": "1"}})),
             ("t6", json!({"parent": "t7"})),
             ("t7", json!({"parent": "t6"})),
         ].into_iter().map(|(address, record)| (address.to_owned(), record)).collect();
@@ -1206,7 +1219,7 @@ mod tests {
     fn what_apollo_tui_started_stays_its_own_after_the_one_that_started_it() {
         let record = |address: &str, state: &str, parent: &str, labels: Value| json!({"address": address, "state": state, "parent": parent, "labels": labels});
         let lines = EventLines::new(&json!({"core": {"name": "here"}, "terminals": [
-            record("t1", "finished", "", json!({"tui.pane": "3"})),
+            record("t1", "finished", "", json!({"tui.popup": "3"})),
             record("t2", "live", "t1", json!({})),
             record("t3", "finished", "here/t2", json!({})),
             record("t4", "live", "t3", json!({})),
@@ -1230,7 +1243,7 @@ mod tests {
             its.sort();
             its
         };
-        let tui = json!({"tui.pane": "1"});
+        let tui = json!({"tui.popup": "1"});
         for machine_of in ["", "box/"] {
             let on = |id: &str| format!("{machine_of}{id}");
             // As its own core names the parent.
@@ -1449,6 +1462,26 @@ mod tests {
             assert_eq!(core.run(vec![], None, json!({}), Some("box"), None, json!({})).ok().as_deref(), there.then_some("box/t1"));
             assert_eq!(rx.try_iter().filter(|m| m == "terminal.run").count(), 1, "never started twice");
         }
+        // No answer at all: the label of its start finds it.
+        for there in [true, false] {
+            let (tx, rx) = mpsc::channel();
+            let core = with_test_rpc(move |request| {
+                tx.send(request["method"].clone()).unwrap();
+                Some(match request["method"].as_str().unwrap() {
+                    "terminal.run" => Err(json!({"message": "lost box", "data": {"kind": "unavailable"}})),
+                    "terminal.list" => {
+                        assert_eq!(request["params"], json!({"labels": {"apollo.op": "op7"}, "on": "box"}));
+                        Ok(json!({"terminals": if there { json!([{"address": "box/t3"}]) } else { json!([]) }}))
+                    }
+                    other => panic!("{other}"),
+                })
+            });
+            let ran = core.run(vec![], None, json!({"apollo.op": "op7"}), Some("box"), None, json!({}));
+            assert!(ran.as_ref().map_or_else(is_unsure, |address| address == "box/t3") && ran.is_ok() == there);
+            assert_eq!(rx.try_iter().filter(|m| m == "terminal.run").count(), 1);
+        }
+        let no = |data: Value| anyhow::Error::new(RpcError(json!({"message": "", "data": data}))).context("terminal.run");
+        assert!(!is_unsure(&no(json!({"kind": "spawn_failed", "cause": "no_folder"}))) && is_unsure(&no(json!({"kind": "spawn_failed", "started": "unknown"}))));
     }
 
     #[test]

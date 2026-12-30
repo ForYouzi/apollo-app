@@ -1,3 +1,6 @@
+/// What `with_spaces` answers to the next layouts, instead of a yes. "lost": they are written all the same.
+static ANSWERS: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+
 /// Two spaces here and one on `box`: `w1` has a tab with two panes and a tab with one. What core is
 /// asked goes to the receiver.
 fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::AppWindow>, &'a mut gpui::VisualTestContext, std::sync::mpsc::Receiver<(String, serde_json::Value)>) {
@@ -9,6 +12,14 @@ fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::App
     let core = crate::apc::with_test_rpc(move |request| {
         let (method, params) = (request["method"].as_str().unwrap().to_owned(), request["params"].clone());
         let _ = send.send((method.clone(), params.clone()));
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && let Some(answer) = ANSWERS.lock().unwrap().pop() {
+            if answer == "lost" {
+                let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
+                let (version, value) = documents.get_mut(&(String::new(), apollo_layout::DOCUMENT.to_owned())).unwrap();
+                (*version, *value) = (*version + 1, params["value"].clone());
+            }
+            return Some(Err(json!({"message":answer,"data":{"kind": if answer == "lost" { "unavailable" } else { answer }}})));
+        }
         Some(Ok(match method.as_str() {
             "terminal.run" => { started += 1; json!({"address":format!("t{started}")}) }
             "terminal.clear" => json!({"cleared": params["terminal"] != "t2"}),
@@ -289,21 +300,22 @@ fn start_options(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
-fn a_shell_starts_with_the_first_write_and_again_when_its_place_was_taken() {
-    in_own_process("shell_with_first_write");
+fn a_program_starts_once_after_its_place_is_written() {
+    in_own_process("one_start");
 }
 
 /// `taken`: another client got the pane id first, so the write is refused once.
 #[gpui::test]
-fn shell_with_first_write(cx: &mut gpui::TestAppContext) {
+fn one_start(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
-    if !running_alone("shell_with_first_write") { return; }
+    if !running_alone("one_start") { return; }
     let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
     let (send, calls) = std::sync::mpsc::channel();
     let taken = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (take, mut started) = (taken.clone(), 0);
     let core = crate::apc::with_test_rpc(move |request| {
         let (method, params) = (request["method"].as_str().unwrap().to_owned(), &request["params"]);
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT { send.send("write".to_owned()).unwrap(); }
         if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && take.swap(false, std::sync::atomic::Ordering::SeqCst) {
             let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
             let (version, value) = documents.get_mut(&(String::new(), apollo_layout::DOCUMENT.to_owned())).unwrap();
@@ -339,18 +351,18 @@ fn shell_with_first_write(cx: &mut gpui::TestAppContext) {
         cx.run_until_parked();
         calls.try_iter().collect::<Vec<_>>()
     };
-    assert_eq!(split(cx, json!({"direction":"right"})), ["run w1:p2"]);
-    taken.store(true, std::sync::atomic::Ordering::SeqCst);
-    let told = split(cx, json!({"direction":"down"}));
-    assert_eq!(told, ["run w1:p3", "kill t2", "run w1:p4"], "one shell is left, and it knows its pane");
-    // A program of the person's own never runs twice: it waits for the write.
-    taken.store(true, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(split(cx, json!({"direction":"down","argv":["make"]})), ["run w1:p6"]);
+    assert_eq!(split(cx, json!({"direction":"right"})), ["write", "run w1:p2", "write"]);
+    for argv in [json!([]), json!(["make"])] {
+        taken.store(true, std::sync::atomic::Ordering::SeqCst);
+        let told = split(cx, json!({"direction":"down","argv":argv}));
+        let pane = if argv == json!([]) { "run w1:p4" } else { "run w1:p6" };
+        assert_eq!(told, ["write", "write", pane, "write"], "it knows the pane that it got");
+    }
     view.update_in(cx, |this, _, _| {
         let mut all = this.model.all_addresses();
         all.retain(|t| !t.starts_with("theirs"));
         all.sort();
-        assert_eq!(all, ["t0", "t1", "t3", "t4"]);
+        assert_eq!(all, ["t0", "t1", "t2", "t3"]);
         assert!(this.documents[""].shared.layout().pending.is_empty());
     });
 }
@@ -390,4 +402,142 @@ fn ids_of_their_own_kind(cx: &mut gpui::TestAppContext) {
     }
     cx.run_until_parked();
     assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")));
+}
+
+#[test]
+fn a_tab_that_somebody_else_uses_by_now_does_not_close() {
+    in_own_process("close_meets_another");
+}
+
+#[gpui::test]
+fn close_meets_another(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_meets_another") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    // Another window starts something in both tabs, and this one doesn't know it yet.
+    let key = (String::new(), apollo_layout::DOCUMENT.to_owned());
+    let (version, value) = crate::apc::TEST_DOCUMENTS.lock().unwrap()[&key].clone();
+    let mut theirs = apollo_layout::Layout::read(value).unwrap();
+    let to = apollo_layout::Spot::Beside { pane: "w1:p3".into(), split: apollo_layout::Split::Right, ratio: 0.5, before: false };
+    theirs = theirs.apply(&apollo_layout::Intent::Adopt { terminal: "theirs".into(), content: Box::new(apollo_layout::Pane::new("theirs".into())), to }).unwrap().layout;
+    crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(key, (version + 1, json!(theirs)));
+    requests.try_iter().count();
+    ANSWERS.lock().unwrap().push("conflict");
+    run(cx, "tab.close", json!({"id":"w1:t2"}));
+    run(cx, "tab.close", json!({"id":"w1:t1"}));
+    let mut ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
+    ended.sort();
+    assert_eq!(ended, ["t1", "t2"], "not what somebody else works beside");
+    view.update_in(cx, |this, _, _| {
+        assert_eq!(this.model.all_addresses(), ["t3", "theirs", "t4", "box/t1"]);
+        assert!(!this.closing_terminals.contains_key("t3"));
+    });
+}
+
+#[test]
+fn a_lost_answer_does_nothing_twice_and_a_no_for_good_blocks_nothing() {
+    in_own_process("lost_answers");
+}
+
+#[gpui::test]
+fn lost_answers(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("lost_answers") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let run = |cx: &mut gpui::VisualTestContext, answer: &'static str, name: &str, args| {
+        // Each on its own: that a program is gone is written later.
+        view.update_in(cx, |this, window, cx| this.flush_documents(false, window, cx));
+        cx.run_until_parked();
+        ANSWERS.lock().unwrap().push(answer);
+        let said = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        assert!(said.get("error").is_none(), "{name}: {said}");
+        cx.run_until_parked();
+        assert!(ANSWERS.lock().unwrap().is_empty());
+        view.update_in(cx, |this, _, _| {
+            assert!(this.documents[""].available);
+            (this.model.all_addresses().join(" "), this.model.tabs().count())
+        })
+    };
+    let ended = || requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(run(cx, "lost", "pane.swap", json!({"pane":"w1:p1","target":"w1:p2"})), ("t2 t1 t3 t4 box/t1".into(), 4));
+    assert_eq!(run(cx, "lost", "tab.new", json!({"space":"w1","mod":"unused"})).1, 5);
+    assert_eq!(run(cx, "lost", "tab.close", json!({"id":"w1:t2"})), ("t2 t1 t4 box/t1".into(), 4));
+    assert_eq!(ended(), ["t3"]);
+    // Refused for good: the pane is there again, with its program.
+    assert_eq!(run(cx, "invalid_params", "pane.close", json!({"pane":"w1:p1"})).0, "t2 t1 t4 box/t1");
+    assert_eq!(ended(), [""; 0]);
+    view.update_in(cx, |this, _, _| {
+        assert!(!this.closing_terminals.contains_key("t1") && this.documents[""].shared.is_saved());
+        assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Toast), "nobody else tells the person");
+    });
+}
+
+#[test]
+fn a_start_finds_its_machine_by_another_name_and_gives_up_when_it_is_gone() {
+    in_own_process("start_on_a_renamed_machine");
+}
+
+#[gpui::test]
+fn start_on_a_renamed_machine(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("start_on_a_renamed_machine") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let list = |cx: &mut gpui::VisualTestContext, all: &[(&str, &str)]| view.update_in(cx, |this, window, cx| {
+        this.documents_updated(Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})), Vec::new(), window, cx);
+        for (_, name) in all { this.documents.get_mut(*name).unwrap().available = true; }
+        this.sync(window, cx);
+    });
+    let split = |cx: &mut gpui::VisualTestContext, pane: &str| {
+        let (reply, result) = std::sync::mpsc::channel();
+        view.update_in(cx, |this, window, cx| this.handle(super::Request::Control { cmd: json!({"do":"pane.split","args":{"pane":pane,"direction":"right"}}), reply }, window, cx));
+        result
+    };
+    // The machines that core was asked to do something on.
+    let asked = |method: &str| requests.try_iter().filter(|(m, _)| m == method).map(|(_, p)| p["on"].as_str().or(p["terminal"].as_str()).unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    list(cx, &[("m1", "box")]);
+    cx.run_until_parked();
+    asked("");
+    let answer = split(cx, "box/w1:p1");
+    // It is called den now, and another machine box.
+    list(cx, &[("m1", "den"), ("m2", "box")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.run"), ["m1"]);
+    let started = answer.try_recv().unwrap();
+    assert_eq!((&started["terminal"], started["pane"].as_str().map(|p| p.starts_with("den/w1:"))), (&json!("den/t20"), Some(true)), "{started}");
+    // What is closed there ends there, whatever is called so by then.
+    view.update_in(cx, |this, window, cx| { this.run_as("pane.close", json!({"pane":"den/w1:p1"}), false, window, cx); });
+    list(cx, &[("m1", "hut"), ("m2", "den")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.kill"), ["m1/t1"]);
+    // Gone before the start.
+    let answer = split(cx, &format!("hut/{}", started["pane"].as_str().unwrap().trim_start_matches("den/")));
+    list(cx, &[("m2", "hut")]);
+    cx.run_until_parked();
+    assert_eq!(asked("terminal.run"), [""; 0]);
+    assert!(answer.try_recv().unwrap()["error"].is_string());
+    view.update_in(cx, |this, _, _| assert!(!this.model.all_addresses().iter().any(|a| a.starts_with("hut/"))));
+}
+
+#[test]
+fn a_window_that_closes_ends_the_command_that_is_about_to_start_over_it() {
+    in_own_process("closes_before_its_popup");
+}
+
+#[gpui::test]
+fn closes_before_its_popup(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("closes_before_its_popup") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    view.update_in(cx, |this, window, cx| assert_eq!(this.run_as("shell.run", json!({"line":"top"}), false, window, cx), json!({"ok":true})));
+    let labels = requests.recv_timeout(std::time::Duration::from_secs(10)).unwrap().1["labels"].clone();
+    let by: apollo_layout::Writer = serde_json::from_str(labels["apollo.popup"].as_str().unwrap()).unwrap();
+    assert_eq!(by.pid, std::process::id());
+    view.update_in(cx, |this, window, cx| this.drain_documents(window, cx));
+    let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].clone()).collect();
+    assert_eq!(ended, [json!("t20")]);
 }
