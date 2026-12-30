@@ -92,7 +92,7 @@
   "Hide the app (macOS).": "隐藏应用（macOS）。",
   "Hide other apps (macOS).": "隐藏其他应用（macOS）。",
   "Show all apps (macOS).": "显示所有应用（macOS）。",
-  "Close the window (on Linux, quits).": "关闭窗口（在 Linux 上会退出）。",
+  "Close the window: quits, and on macOS hides the app (as the red button).": "关闭窗口：会退出，在 macOS 上则隐藏应用（与红色按钮相同）。",
   "Minimize the window.": "最小化窗口。",
   "Maximize the window, or back.": "最大化窗口，或恢复。",
   "Give a space a color (default: the shown one): cyan, yellow, blue, magenta, green, red, or #rrggbb.": "为空间设置颜色（默认：当前显示的空间）：cyan、yellow、blue、magenta、green、red，或 #rrggbb。",
