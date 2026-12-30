@@ -380,7 +380,7 @@ impl Mods<'_> {
         let new = fetch(self.github, source, &git)?;
         let name = new.source.name();
         ensure!(mods::valid_name(&name) && !name.starts_with("frame-") && !name.starts_with("project-"), "{:?} can't be the name of a mod", one_line(&name));
-        ensure!(!mods::ships_mod(&name), "Apollo has a mod {name} of its own. Copy this one into mods/ under another name");
+        ensure!(!mods::ships_mod(&name), "{} has a mod {name} of its own. Copy this one into mods/ under another name", crate::brand::NAME);
         let was = self.records()?.remove(&name).filter(|_| self.is_there(&name));
         match &was {
             Some(was) => ensure!((&was.source.repo, &was.source.folder) == (&new.source.repo, &new.source.folder), "mods/{name} is from {}. Remove it first: apollo-app mod remove {name}", was.source.place()),
