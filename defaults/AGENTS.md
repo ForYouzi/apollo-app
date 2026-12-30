@@ -780,6 +780,10 @@ shortcuts must then be added by hand.
   `space.new:{work}` names a space `{work}`, and `space.new:{}` names it `{}`.
   Invalid binding objects or rejected arguments show an error toast when pressed;
   the key does not go to the terminal program.
+- The person's own command on a key is `shell.run`: `"cmd-g": "shell.run:lazygit"` opens it over the
+  tab, and `{"command": "shell.run", "args": {"line": "git push", "name": "Push", "place": "background"}}`
+  runs it unseen. The palette and the Keybinds dialog list it by `name`, else by its line. Bind these
+  instead of writing a mod that only starts a program.
 - Plain ctrl+letters go to the program unless bound. Programs rely on
   ctrl+c, ctrl+d, ctrl+l, ctrl+r, ctrl+w, ctrl+a, ctrl+e, ctrl+u, ctrl+k,
   ctrl+z and ctrl+[ (Escape); ctrl+alt is AltGr on Windows; option+digits
@@ -883,9 +887,13 @@ The main ones:
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name` and `agents()[i].pane_name`, kept with its tab, so every
   window shows it; its header, the tab bar and agents list show it in place of the title an
-  agent sets, the tab bar until someone names the tab; the agent's own name comes before it), `pane.resize {direction, pane?, px?}` (moves
+  agent sets, the tab bar until someone names the tab; the agent's own name comes before it), `pane.resize {direction, pane?, px? | share?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard
-  resize mode is a mod that runs it on h/j/k/l).
+  resize mode is a mod that runs it on h/j/k/l; `share`, 0 to 1, instead gives the pane that much of
+  the nearest split on that axis, also in a tab in the back, and answers `{share}`: what it has then),
+  `pane.info {pane?}` (for scripts: `x`, `y`, `width`, `height` in the px of `pane.resize` within
+  `tab_width` and `tab_height`, `columns`, `rows`, `share: {width, height}` of the splits around it, and
+  the pane `left`, `right`, `up` and `down` of it, null at the edge. As split, also while one is zoomed).
   `pane.zoom` also makes the pane its tab's focused one (the tab isn't
   selected); on the zoomed pane it unzooms and focus stays. A tab with one
   pane doesn't zoom, and a zoom ends when its tab is back to one pane.
@@ -907,6 +915,14 @@ The main ones:
   children and keeps children started with `--outlive-parent` running.
 - Terminals: `terminal.open {argv?, folder?, place?, name?}` (`folder` sets the
   starting directory for tabs and right/down splits, with or without `argv`),
+  `shell.run {line, place?, folder?, name?, width?, height?}` (a shell line of the person's own, in
+  their shell with its aliases, on the shown space's machine, in the focused pane's folder, else the
+  space's: `place` `"popup"` (default: over the tab, one at a time; its Keep button makes it a tab,
+  closing it ends the program; `width`, `height` up to 1 are shares of the window, more are px),
+  `"tab"`, `"right"`, `"down"` (these close when the line ends), or `"background"` (no terminal; only a
+  failure shows, as one toast with the code and last lines; an hour at most, and it ends with the
+  window, with all it started). `APOLLO_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID`, `_TERMINAL_ID` and
+  `_PANE_CWD` tell the line what was in front, with the ids that machine has),
   `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}`, `terminal.park {terminal}`
@@ -1035,7 +1051,8 @@ apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the
 apollo-app do pane.split:right
 apollo-app ls          # spaces, their tabs and terminals, with `agent_name` (sub-agents under their parent, in `started`)
 apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods; `terminals`, each with `agent_name`
-apollo-app commands    # every command and its arguments
+                       # --space <id or name>: only that one; --mine: the one your terminal is in; --table: to read
+apollo-app commands    # every command and its arguments; --schema: JSON Schema of them and of every answer
 ```
 
 `apollo-app report` prints what a report about a bug needs: versions, the system, whether the

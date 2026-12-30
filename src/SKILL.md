@@ -10,9 +10,10 @@ Your terminal address is `$APC_TERMINAL_ID`; it is not a pane ID.
 
 ```sh
 apollo-app ls          # spaces > tabs > terminals, including pane IDs
+                       # --space <id or name> or --mine (where your terminal is) for one space; --table to read
 apollo-app status      # current layout, focus, overlays, zoom and file/mod errors
                        # app.log in the app's home: what failed before, one line each
-apollo-app commands    # available commands, arguments and descriptions
+apollo-app commands    # available commands, arguments and descriptions; --schema: types and answers as JSON Schema
 apollo-app check-settings  # what is wrong in settings, keys, programs, themes and layouts; exits 1 then
 apollo-app report      # versions, system and counts to paste into a bug report; nothing private
 ```
@@ -128,6 +129,18 @@ the same tab. Give `direction` or `target`, not both. Focus stays with the same 
 ```sh
 apollo-app do pane.swap '{"pane":"p12","target":"p14"}'
 ```
+
+`pane.info {pane?}` says where a pane is in its tab: `x`, `y`, `width`, `height` in px, `columns`, `rows`,
+its `share` of the splits around it, and the pane on each side (`left`, `right`, `up`, `down`; null at the
+edge), also in a tab in the back. `pane.resize {pane, direction, share}` gives it that share:
+
+```sh
+apollo-app do pane.resize --pane p12 --direction right --share 0.3
+```
+
+`shell.run {line, place?}` runs a line in the person's shell, over the tab, in a `tab`, `right`, `down`, or in
+the `background`, where only a failure shows. It is for the person's own keys in keys.json; for your own
+work use `apc run` or your shell. Its popup takes the keyboard: open one only when asked.
 
 `terminal.send_key {keys, terminal?}` sends one key such as `ctrl-b` in keys.json
 syntax. It defaults to the focused terminal, requires an attached view, and uses

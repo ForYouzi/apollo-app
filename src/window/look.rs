@@ -8,6 +8,8 @@ mod day;
 #[cfg(unix)]
 mod joint;
 mod on_core;
+#[cfg(unix)]
+mod own_commands;
 mod readme;
 #[cfg(unix)]
 mod restore;

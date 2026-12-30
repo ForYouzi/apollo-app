@@ -197,6 +197,19 @@ Start a terminal: as a new tab (place "tab", default), or "right"/"down" of the 
 | `place` | no |
 | `name` | no |
 
+## `shell.run`
+
+Run a line in the person's shell, on the shown space's machine and in its folder: over the tab (place "popup", default; width and height up to 1 are shares of the window, more are px), as a "tab", "right" or "down" of the focused pane, or in the "background", where only a failure shows. APOLLO_ACTIVE_WORKSPACE_ID, _TAB_ID, _PANE_ID, _TERMINAL_ID and _PANE_CWD tell it what was in front.
+
+| Argument | Required |
+|---|---|
+| `line` | yes |
+| `place` | no |
+| `folder` | no |
+| `name` | no |
+| `width` | no |
+| `height` | no |
+
 ## `terminal.keep`
 
 Give a running terminal without a pane (a sub-agent) a pane: a new tab, or "right"/"down".
@@ -334,13 +347,22 @@ Focus the pane or focusable mod to the "left", "right", "up" or "down".
 
 ## `pane.resize`
 
-Move the border of a pane (default: the focused one) "left", "right", "up" or "down" by px (default 40), like dragging the divider.
+Move the border of a pane (default: the focused one) "left", "right", "up" or "down" by px (default 40), like dragging the divider; or give the pane a share (0 to 1) of the split in that direction, also in a tab in the back.
 
 | Argument | Required |
 |---|---|
 | `direction` | yes |
 | `pane` | no |
 | `px` | no |
+| `share` | no |
+
+## `pane.info`
+
+Say where a pane is in its tab (default: the focused one): its place and size in px and in columns and rows, its share of the splits around it, and the pane on each side.
+
+| Argument | Required |
+|---|---|
+| `pane` | no |
 
 ## `pane.swap`
 

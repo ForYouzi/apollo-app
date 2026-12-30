@@ -57,4 +57,40 @@ Apollo 自己的文字（面板、菜单、对话框、链接预览）使用界�
 在 `keys.json` 中更改任意按键；格式见 mod 指南的[按键一节](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#keys-keysjson)，其中包括用 JSON 对象写出带名称和类型的命令参数。
 [命令参考](Commands-zh-CN)列出了可以绑定的每个命令。
 
+### 你自己的命令
+
+按键可以用 `shell.run` 运行你自己的程序：
+
+```json
+{
+  "global": {
+    "cmd-g": "shell.run:lazygit",
+    "cmd-shift-g": {"command": "shell.run", "args": {"line": "npm test; read", "place": "right"}},
+    "f6": {"command": "shell.run", "args": {"name": "Sync notes", "line": "git pull && git push", "place": "background"}}
+  }
+}
+```
+
+| `place` | 在哪里运行 |
+| --- | --- |
+| `popup` | 浮在标签页上，这是默认值。**↗ keep** 把它变成标签页；关闭它会结束程序。同一时间只有一个。 |
+| `tab`、`right`、`down` | 在新标签页中，或在当前聚焦窗格旁边的拆分中。 |
+| `background` | 没有终端。只有失败时才显示：一条消息，包含退出码和最后几行输出。它最多运行一小时，并随 Apollo 一起结束。 |
+
+这一行在你的 shell 中运行，可以使用你的别名，运行在当前显示的空间所在的机器上。它从当前聚焦窗格的文件夹开始，没有时从空间的文件夹开始；`folder` 可以指定另一个。
+程序结束时，浮层、标签页或拆分会关闭。在行尾加上 `; read`，可以先看到最后的输出。
+`width` 和 `height` 设置浮层大小：不超过 1 时是窗口的比例，更大时是像素。`name` 是它在命令面板中的名称，也是标签页的名称。
+
+这一行可以从下面的变量知道当前显示的是什么，和 Apollo TUI 中一样：
+
+| 变量 | 内容 |
+| --- | --- |
+| `APOLLO_ACTIVE_WORKSPACE_ID` | 空间 |
+| `APOLLO_ACTIVE_TAB_ID` | 标签页 |
+| `APOLLO_ACTIVE_PANE_ID` | 当前聚焦的窗格 |
+| `APOLLO_ACTIVE_TERMINAL_ID` | 该窗格中的终端，供 `apc` 使用；只有本应用提供 |
+| `APOLLO_ACTIVE_PANE_CWD` | 这一行开始时所在的文件夹 |
+
+不知道的变量不会设置。在另一台机器上，这些 id 是那台机器上的 id。
+
 [首页](Home-zh-CN) · [English](Customize)

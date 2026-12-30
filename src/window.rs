@@ -16,6 +16,7 @@ mod pane_size;
 pub(crate) mod machines;
 mod projects;
 mod shared;
+mod shell_run;
 mod titlebar;
 mod worktrees;
 
@@ -156,14 +157,18 @@ fn unix_agent_argv(sh: String, cmd: Vec<String>, login: bool) -> Vec<String> {
     run
 }
 
+fn last_lines(output: &str) -> String {
+    let lines = output.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
+    lines[lines.len().saturating_sub(5)..].join("\n")
+}
+
 fn launch_failure(record: &Value, output: &str) -> Option<String> {
     let code = record["exit_code"].as_i64().filter(|c| *c != 0)?;
     let elapsed = record["finished_ms"].as_u64()?.checked_sub(record["created_ms"].as_u64()?)?;
     if record["reason"].as_str() != Some("exited") || elapsed > 2000 {
         return None;
     }
-    let lines = output.lines().filter(|l| !l.trim().is_empty()).collect::<Vec<_>>();
-    let tail = lines[lines.len().saturating_sub(5)..].join("\n");
+    let tail = last_lines(output);
     Some(if tail.is_empty() { format!("Exit code {code}") } else { format!("Exit code {code}\n{tail}") })
 }
 
@@ -385,6 +390,24 @@ const SWAP: &str = "#swap";
 /// The overlay that shows a terminal over the tab.
 const PEEK: &str = "terminal-peek";
 
+/// The height of the bar above it.
+const PEEK_BAR: f32 = 34.0;
+
+fn peek_spec(address: &str) -> Value {
+    json!({
+        "kind": "dialog",
+        "width": 0.8,
+        "height": 0.8,
+        "layout": {
+            "type": "column",
+            "children": [
+                { "type": "block", "size": { "px": PEEK_BAR }, "content": { "mod": "peek", "props": { "terminal": address } } },
+                { "type": "block", "content": { "terminal": address } }
+            ]
+        }
+    })
+}
+
 /// The share of the script VM's heap ceiling past which a mod edit starts a
 /// new VM instead of reloading into the old one (`files_changed`).
 const RESTART_MODS_AT: f64 = 0.75;
@@ -513,6 +536,8 @@ struct TerminalLaunch {
     cwd: String,
     follow: bool,
     size: Option<(u16, u16)>,
+    /// `argv` runs this line of the person's own.
+    line: Option<shell_run::Line>,
 }
 
 struct FreshLaunch<'a> {
@@ -612,6 +637,7 @@ pub struct AppWindow {
     pinning: HashMap<String, bool>,
     /// Who started the agent that is shown over the tab: back to it when that one ends.
     peek_starter: Option<String>,
+    popup: shell_run::Popup,
     /// `apollo.seen` turns written but not yet back from the core.
     written_seen: HashMap<String, u64>,
     /// Agents the person is looking at, and the turn they were shared as seen at.
@@ -765,6 +791,7 @@ impl AppWindow {
             renaming: HashSet::new(),
             pinning: HashMap::new(),
             peek_starter: None,
+            popup: Default::default(),
             written_seen: HashMap::new(),
             looked: HashMap::new(),
             watched: Watched::default(),
@@ -2515,6 +2542,7 @@ impl AppWindow {
         if self.draining { return; }
         self.save();
         self.draining = true;
+        self.end_popup();
         QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
         while let Some(address) = self.pending_terminals.keys().next().cloned() {
             let pending = self.pending_terminals.remove(&address).unwrap();
@@ -3165,6 +3193,7 @@ impl AppWindow {
         }
         if let Some(o) = self.overlays.iter().find(|o| o.layout.as_ref().is_some_and(|l| l.find(block).is_some())) {
             let id = o.id.clone();
+            if id == shell_run::POPUP && let Some(address) = self.terms.get(block).map(|t| t.address.clone()) { self.notify_launch_failure(&address, window, cx); }
             let starter = self.peek_starter.take().filter(|_| id == PEEK);
             self.close_overlay(&id, window, cx);
             // The agent that was shown over the tab is gone: its starter is there again.
@@ -3323,13 +3352,14 @@ impl AppWindow {
             };
             if let Err(e) = written.recv().await.unwrap_or_else(|_| Err("the window closed during launch".into())) { return (launch, op, Err(format!("cannot start a terminal: {e}"))); }
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
-                let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
+                let more = launch.line.as_ref().map_or_else(|| json!({}), |line| json!({ "env": line.env }));
+                let run = |argv, cwd| core.run_with(argv, cwd, labels.clone(), on, launch.size, display.clone(), more.clone());
                 match run(argv.to_vec(), cwd.clone()) {
                     // A machine without sh may have PowerShell instead.
                     Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
                         && crate::apc::error_data(&e, "cause") == Some("no_program") =>
                     {
-                        run(Self::powershell_argv(argv), cwd)
+                        run(launch.line.as_ref().map_or_else(|| Self::powershell_argv(argv), |line| shell_run::powershell("powershell.exe".into(), &line.text)), cwd)
                     }
                     result => result,
                 }
@@ -3368,6 +3398,8 @@ impl AppWindow {
                 }
                 result
             }).unwrap_or_else(|_| Err("the window closed during launch".into()));
+            #[cfg(test)]
+            if let Ok(answer) = &result { crate::commands::schema::hold(&name, answer); }
             if let Some(reply) = reply {
                 let _ = reply.send(result.unwrap_or_else(|error| json!({ "error": error })));
             }
@@ -3478,7 +3510,7 @@ impl AppWindow {
                 tab_name: ctx_name.unwrap_or_default().trim().to_owned(),
             },
             argv: Self::agent_argv(argv, task, on),
-            machine, space: String::new(), focus, cwd: folder, follow, size,
+            machine, space: String::new(), focus, cwd: folder, follow, size, line: None,
         }
     }
 
@@ -3495,7 +3527,7 @@ impl AppWindow {
         Ok(TerminalLaunch {
             target: LaunchTarget::Tab { name: name.trim().to_owned(), automatic: false },
             argv: Self::agent_argv(argv, task, on.as_deref()),
-            machine: on, space, focus, cwd: folder, follow, size,
+            machine: on, space, focus, cwd: folder, follow, size, line: None,
         })
     }
 
@@ -3535,7 +3567,7 @@ impl AppWindow {
             .and_then(|_| self.initial_size(&root, "new-pane", window));
         Ok(TerminalLaunch {
             target: LaunchTarget::Split { target, axis },
-            machine: on, space, focus: true, argv, cwd, follow, size,
+            machine: on, space, focus: true, argv, cwd, follow, size, line: None,
         })
     }
 
@@ -3845,7 +3877,10 @@ impl AppWindow {
     /// Runs a command and says what it made or why not. Scripts and agents
     /// (`person: false`) never get a dialog: a missing argument is an error.
     fn run_as(&mut self, name: &str, args: Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Value {
-        self.run_command(name, args, person, &mut None, window, cx)
+        let answer = self.run_command(name, args, person, &mut None, window, cx);
+        #[cfg(test)]
+        crate::commands::schema::hold(name, &answer);
+        answer
     }
 
     fn run_command(&mut self, name: &str, mut args: Value, person: bool, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
@@ -3889,8 +3924,9 @@ impl AppWindow {
             return json!({ "ok": true });
         }
         // What is in front is a terminal's view over the tab: that closes, and nothing ends.
-        if closes_shown(name, &args) && self.shown_overlays().any(|o| o.id == PEEK) {
-            self.close_overlay(PEEK, window, cx);
+        let over = self.shown_overlays().map(|o| o.id.clone()).find(|id| id == PEEK || id == shell_run::POPUP);
+        if closes_shown(name, &args) && let Some(id) = over {
+            self.close_overlay(&id, window, cx);
             return json!({ "ok": true });
         }
         // pane.go from a mod block starts at the block, not at the terminal block focused before it.
@@ -3935,6 +3971,9 @@ impl AppWindow {
                 if !name.starts_with("agent.") { self.close_overlay(PEEK, window, cx); }
                 if self.uncover_tab() { self.sync(window, cx); }
             }
+        }
+        if name == "shell.run" {
+            return self.shell_run(&args, person, reply, window, cx);
         }
         // The view of a child in its starter's pane closes first, too.
         if (named.is_some() || closes_shown(name, &args)) && self.close_shown_view(named.as_deref(), window, cx) {
@@ -4296,10 +4335,23 @@ impl AppWindow {
                 let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else {
                     return self.fail("no pane to resize");
                 };
+                if let Some(share) = a.get("share").filter(|v| !v.is_null()) {
+                    if a.get("px").is_some_and(|v| !v.is_null()) { return self.fail("pane.resize takes px or share, not both"); }
+                    let r = self.share_pane(&pane, &dir, share.as_f64().unwrap_or(0.0));
+                    let failed = r.is_err();
+                    self.answer(r);
+                    if failed { return; }
+                    self.save();
+                    return self.sync(window, cx);
+                }
                 if let Err(e) = self.resize_pane(&pane, &dir, amount) {
                     return self.fail(e);
                 }
                 self.save();
+            }
+            "pane.info" => {
+                let r = Self::owned(a, "pane").or_else(|| self.model.focused_pane()).ok_or_else(|| "no pane to look at".to_owned()).and_then(|pane| self.pane_info(&pane, window));
+                return self.answer(r);
             }
             "pane.swap" => {
                 let by = match swap_by(a) {
@@ -5098,18 +5150,7 @@ impl AppWindow {
         self.close_overlay(PEEK, window, cx);
         self.peek_starter = self.live.get(address).filter(|_| self.model.pane_of(address).is_none() && self.model.status(address).is_some())
             .and_then(|r| r["parent"].as_str()).map(str::to_owned);
-        self.open_overlay(PEEK.into(), json!({
-            "kind": "dialog",
-            "width": 0.8,
-            "height": 0.8,
-            "layout": {
-                "type": "column",
-                "children": [
-                    { "type": "block", "size": { "px": 34 }, "content": { "mod": "peek", "props": { "terminal": address } } },
-                    { "type": "block", "content": { "terminal": address } }
-                ]
-            }
-        }), window, cx);
+        self.open_overlay(PEEK.into(), peek_spec(address), window, cx);
     }
 
     /// Which copies are on screen, for `<mod>.<command>` (`mods::send_command`).
@@ -5143,6 +5184,7 @@ impl AppWindow {
     fn remove_overlay(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(i) = self.overlays.iter().position(|o| o.id == id) {
             let o = self.overlays.remove(i);
+            if id == shell_run::POPUP { self.popup_closed(cx); }
             if self.win_drag.as_ref().is_some_and(|d| d.id == o.id) {
                 self.win_drag = None;
             }
@@ -6644,6 +6686,7 @@ fn goes_to_pane(name: &str, args: &Value) -> bool {
         "space.select" | "space.next" | "space.prev" | "tab.select" | "tab.next" | "tab.prev" | "pane.focus" | "pane.split" | "agent.focus" | "agent.next"
         | "agent.prev" | "agent.select" | "terminal.open" | "terminal.keep" | "terminal.show" => true,
         "space.new" | "tab.new" => AppWindow::focus(args) == Some(true),
+        "shell.run" => matches!(AppWindow::arg(args, "place"), Some("tab" | "right" | "down")),
         _ => false,
     }
 }
@@ -6706,9 +6749,9 @@ fn swap_by(args: &Value) -> Result<SwapBy<'_>, String> {
 
 fn needs_model_pane(name: &str, args: &Value) -> bool {
     match name {
-        "pane.split" | "pane.close" | "pane.zoom" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.show" => AppWindow::arg(args, "pane").is_none(),
+        "pane.split" | "pane.close" | "pane.zoom" | "pane.swap" | "pane.rename" | "pane.resize" | "pane.info" | "terminal.show" => AppWindow::arg(args, "pane").is_none(),
         "pane.go" => true,
-        "terminal.open" | "terminal.keep" => matches!(AppWindow::arg(args, "place"), Some("right" | "down")),
+        "terminal.open" | "terminal.keep" | "shell.run" => matches!(AppWindow::arg(args, "place"), Some("right" | "down")),
         _ => false,
     }
 }

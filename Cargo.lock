@@ -306,6 +306,7 @@ dependencies = [
  "uds_windows",
  "unicode-bidi",
  "unicode-general-category",
+ "unicode-width",
  "windows-sys 0.101.0",
  "winresource",
 ]

@@ -71,7 +71,7 @@ const HIDDEN = new Set([
   "space.move", "tab.move", "space.select", "tab.select", "pane.focus", "terminal.keep",
   "terminal.park", "terminal.kill", "terminal.show", "agent.focus", "layout.set", "layout.toggle",
   "layout.show", "layout.hide", "layout.resize", "layout.select", "mod.open", "overlay.close",
-  "tab.settle", "tab.unsettle", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
+  "tab.settle", "tab.unsettle", "pane.info", "space.color", "terminal.pin", "terminal.peek", "terminal.right_click", "agent.sort",
   // One entry for each machine, or for the shown space, instead (`hereEntries`).
   "worktree.list", "worktree.new", "worktree.open", "worktree.remove",
   "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove",
@@ -230,6 +230,24 @@ function hereEntries() {
   return list;
 }
 
+// The lines of the person's own keys (`shell.run`), by the name they gave or by what they run.
+function ownLines(command) {
+  if (!command) return [];
+  return keys().flatMap(({ action }) => {
+    let args;
+    if (action.startsWith("shell.run:")) args = { line: action.slice(10) };
+    else if (action.startsWith("{")) {
+      try {
+        const own = JSON.parse(action);
+        if (own.command === "shell.run") args = own.args;
+      } catch {}
+    }
+    if (typeof args?.line !== "string" || !args.line.trim()) return [];
+    const title = typeof args.name === "string" && args.name.trim() ? args.name : `Run ${args.line}`;
+    return [{ name: "shell.run", args, group: "Terminal", title, words: `${args.line} my own command key shell`, modArgs: command.args, id: entryId("shell.run", args) }];
+  });
+}
+
 function entries(mods = []) {
   const known = new Map(commands().map((c) => [c.name, c]));
   const mac = win()?.platform === "macos";
@@ -256,6 +274,7 @@ function entries(mods = []) {
     list.push({ name: c.name, args: {}, ...titleOf(c.name), words: c.about });
   }
   const all = list.map((e) => ({ ...e, id: `${e.name}:${JSON.stringify(e.args)}` }));
+  for (const e of ownLines(known.get("shell.run"))) if (!all.some((o) => o.id === e.id)) all.push(e);
   if (!mods.length) return all;
   const have = new Set(all.map((e) => entryId(e.name, e.args)));
   for (const p of mods) {
