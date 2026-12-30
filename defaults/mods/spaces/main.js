@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, machines, machineLabel, panes, run, openOverlay, exec, apc, theme, shared, setShared, watchFolder, window, layout } from "apollo";
+import { spaces, machines, machineLabel, machineRecords, panes, run, openOverlay, exec, apc, theme, shared, setShared, watchFolder, window, layout } from "apollo";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -103,7 +103,6 @@ export default class Spaces extends View {
     } catch { this.reconnecting = {}; }
     try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
     this.refreshMachines(cx);
-    cx.timer.every(15000, cx => this.refreshMachines(cx));
     // Refresh only when the refs could have changed (see `due`).
     cx.timer.every(250, (cx) => this.checkNew(cx));
   }
@@ -167,10 +166,20 @@ export default class Spaces extends View {
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
   }
 
+  // Those the person disconnected are the window's to tell: `off` in machines().
+  list(records) { this.machines = records.filter((m) => !m.temporary && m.state !== "disconnected"); }
+
+  // The machines as apollo-core told them since they were asked for.
+  followMachines() {
+    const records = machineRecords(), told = JSON.stringify(records);
+    if (!records || told === this.told) return;
+    this.told = told;
+    this.list(records);
+  }
+
   refreshMachines(cx) {
     cx.spawn(async cx => {
-      // Those the person disconnected are the window's to tell: `off` in machines().
-      try { const r = await apc(["machine", "ls", "--json"]); if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary && m.state !== "disconnected"); } catch {}
+      try { const r = await apc(["machine", "ls", "--json"]); if (r.code === 0) this.list(JSON.parse(r.stdout).machines ?? []); } catch {}
       cx.notify();
     });
   }
@@ -353,6 +362,7 @@ export default class Spaces extends View {
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed) {
+    this.followMachines();
     const rows = this.ordered();
     const draw = (r) => (collapsed ? this.compact(r, t) : this.row(r, t));
     // Where the active space's row lands among the children this returns: the list scrolls by its direct

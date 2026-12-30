@@ -2,6 +2,10 @@
 
 export const shellArg = (text) => /^[a-z0-9_@%+=:,./-]+$/i.test(text) ? text : "'" + text.replace(/'/g, "'\\''") + "'";
 
+// For sh on another machine: $p is the apollo-core there, looked for in the places and the order
+// apollo-core itself does when it connects. Empty when there is none: other programs are called apc too.
+export const FIND_CORE = `d="$HOME/.local/bin"; for p in "$(command -v apollo-core)" "$d/apollo-core" "$(command -v apc)" "$d/apc" ""; do case "$([ -x "$p" ] && "$p" --version 2>/dev/null </dev/null)" in "apollo-core "*) break ;; esac; done`;
+
 // Text from another machine, safe to show: no control or direction-changing
 // characters, no blank lines, a bounded size.
 export function shown(text, lines = 6) {

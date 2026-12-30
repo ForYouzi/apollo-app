@@ -121,7 +121,7 @@ impl AppWindow {
                     let Err(failure) = result else { return None };
                     if !person { return None; }
                     match (failure.kind.as_str(), off) {
-                        (_, Some(how)) if how["via"] == true => None,
+                        (_, Some(how)) if how["via"] == true || how["network"] == true => None,
                         (_, Some(how)) if can_set_up(failure) => Some(this.machine_dialog(json!({ "tab": "ssh", "connect": { "name": target, "target": how["target"] } }), window, cx)),
                         ("needs_login", _) => Some(this.machine_dialog(json!({ "login": target }), window, cx)),
                         // What it takes to connect: a core this one can talk to.
@@ -167,7 +167,9 @@ impl AppWindow {
             "machine.remove" => {
                 if args["confirmed"] != true {
                     if !person { return json!({ "error": "machine.remove forgets how to reach it: pass confirmed: true" }); }
-                    self.confirm(&format!("Remove {}?", label(&machine)), "Its terminals keep running there. Add it again to see them.", "machine.remove", json!({ "machine": machine, "confirmed": true }), window, cx);
+                    // A member of the person's network is let in by an invite alone.
+                    let detail = if mods::machine_record(&machine)["network"] == true { "This device will need a new invite to rejoin." } else { "Its terminals keep running there. Add it again to see them." };
+                    self.confirm(&format!("Remove {}?", label(&machine)), detail, "machine.remove", json!({ "machine": machine, "confirmed": true }), window, cx);
                     return json!({ "ok": true });
                 }
                 self.machine_job(name, machine, reply, { let machine = target.clone(); move |core| call(core, "machine.rm", json!({ "machine": machine })) }, move |_, result, _, _| {

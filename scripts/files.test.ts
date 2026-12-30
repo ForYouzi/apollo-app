@@ -34,11 +34,11 @@ test("Files lists a folder on another machine through apollo-core, never with a 
   const calls: string[][] = [];
   let answer: any = { code: 0, stdout: JSON.stringify({ path: "/srv/a b", truncated: false, entries: [
     { name: ".git", kind: "folder" }, { name: "src", kind: "folder" }, { name: "中文 (1).txt", kind: "file" },
-    { name: "now", kind: "link", to: "src", to_kind: "folder" }, { name: "gone", kind: "link", to: "nowhere", to_kind: "missing" }, { name: "sock", kind: "other" }, { name: "?" },
+    { name: "now", kind: "link", to: "src", to_kind: "folder" }, { name: "gone", kind: "link", to: "nowhere", to_kind: "missing" }, { name: "sock", kind: "other" }, { name: "?" }, { name: "a\ufffd", kind: "folder", unreadable: true },
   ] }), stderr: "" };
   const list = loadDirectory(() => { throw new Error("a shell"); }, "windows", {}, async (args: string[]) => { calls.push(args); return answer; });
   const path = "C:\\O’Brien's $folder";
-  expect(await list(path, "winvm")).toEqual([{ name: "src", dir: true }, { name: "中文 (1).txt", dir: false }, { name: "now", dir: true }, { name: "gone", dir: false }, { name: "sock", dir: false }, { name: "?", dir: false }]);
+  expect(await list(path, "winvm")).toEqual([{ name: "src", dir: true }, { name: "中文 (1).txt", dir: false }, { name: "now", dir: true }, { name: "gone", dir: false }, { name: "sock", dir: false }, { name: "?", dir: false }, { name: "a\ufffd", dir: true, unreadable: true }]);
   expect(calls).toEqual([["file", "ls", "--json", "--on", "winvm", "--limit", "502", "--", path]]);
   for (const [kind, message, said] of [["not_found", "/srv/x isn't there", "Cannot list this folder"], ["unavailable", "winvm is disconnected", "winvm is disconnected"]]) {
     answer = { code: 1, stdout: "", stderr: JSON.stringify({ error: { kind, message } }) };
@@ -176,6 +176,15 @@ test("Files works from the keyboard and gives it back", async () => {
   press("down"); press("enter");
   await Promise.all(tasks.slice(1));
   expect([files.file, focus.at(-1), scrolled.at(-1)]).toEqual(["a.txt", "file", 1]);
+  // A name that is no text is no path.
+  const asked = tasks.length;
+  files.show(null);
+  files.entries.set("", [{ name: "x\ufffd", dir: true, unreadable: true }, { name: "y\ufffd", dir: false, unreadable: true }]);
+  for (const at of ["x\ufffd", "y\ufffd"]) for (const key of ["right", "enter", "space"]) { files.at = at; press(key); }
+  for (const row of files.list()) files.pick(row, cx);
+  expect([files.folders.size, files.file, tasks.length - asked]).toEqual([0, null, 0]);
+  files.entries.set("", [{ name: "src", dir: true }, { name: "a.txt", dir: false }]);
+  files.at = "a.txt"; press("enter");
   // Esc: from the file to the list, then to the terminal.
   press("escape"); expect([files.file, files.at, focus.at(-1)]).toEqual([null, "a.txt", "tree"]);
   press("escape"); expect([files.at, files.keys, ran]).toEqual([null, false, [["pane.focus", { pane: "p1" }]]]);

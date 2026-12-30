@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup } from "gpui-base";
-import { apc, exec, machineLabel, machines, run, updates, settings, setShared, shared, openOverlay, window } from "apollo";
+import { apc, exec, machineLabel, machineRecords, machines, run, updates, settings, setShared, shared, openOverlay, window } from "apollo";
 
 async function herdCommand(args) {
   const r = await apc(["--json", ...args]);
@@ -37,13 +37,23 @@ export const herdPage = {
       await Promise.all([this.loadMachines(), window()?.platform === "windows" && this.loadWsl()]);
       cx.notify();
     });
+    // Only the herd has to be asked again: apollo-core tells of the machines.
     this.machinePoll = cx.timer.every(3000, (cx) => {
-      if (this.section !== "machines" || !window()?.visible || this.herdBusy || Object.keys(this.machineBusy).length) return;
+      if (!herdEnabled() || this.section !== "machines" || !window()?.visible || this.herdBusy || Object.keys(this.machineBusy).length) return;
       cx.spawn(async (cx) => {
-        await this.loadMachines();
+        await this.loadMachines(false);
         cx.notify();
       });
     });
+  },
+
+  // The list as apollo-core told it since it was asked for.
+  followMachines() {
+    const records = machineRecords(), told = JSON.stringify(records);
+    if (!records || told === this.machinesTold) return;
+    this.machinesTold = told;
+    this.machineList = records;
+    this.machineError = null;
   },
 
   leaveHerd() {
@@ -83,16 +93,17 @@ export const herdPage = {
     });
   },
 
-  loadMachines() {
+  loadMachines(list = true) {
     if (!this.machineLoad) {
-      this.machineLoad = this.readMachines().finally(() => { this.machineLoad = null; });
+      this.machineLoad = this.readMachines(list).finally(() => { this.machineLoad = null; });
     }
     return this.machineLoad;
   },
 
-  async readMachines() {
+  async readMachines(all) {
     const herd = herdEnabled() ? herdCommand(["network", "status"]).catch(error => ({ error })) : Promise.resolve(null);
     try {
+      if (!all) return;
       const r = await apc(["machine", "ls", "--json"]);
       if (r.code !== 0) throw new Error(r.stderr || r.stdout || "Couldn't read machines.");
       const list = JSON.parse(r.stdout).machines;
@@ -133,7 +144,7 @@ export const herdPage = {
     cx.spawn(async (cx) => {
       try {
         const args = ["machine", action, machine];
-        const r = await (action === "update" ? exec("apc", args, { timeout: 600000 }) : apc(args));
+        const r = await (action === "update" ? this.updateMachine(machine, args, cx) : apc(args));
         let payload = null;
         try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
@@ -154,6 +165,19 @@ export const herdPage = {
         cx.notify();
       }
     });
+  },
+
+  // `exec` waits ten minutes at most. apollo-core goes on, and the machine's record says until when.
+  async updateMachine(machine, args, cx) {
+    const record = () => machineRecords()?.find(m => m.name === machine);
+    try {
+      return await exec("apc", args, { timeout: 600000 });
+    } catch (error) {
+      if (!record()?.updating) throw error;
+      while (record()?.updating) await cx.sleep(1000);
+      const now = record(), done = now?.state === "connected" && !this.olderCore(now.version, updates().core.version);
+      return done ? { code: 0, stdout: JSON.stringify({ version: now.version }) } : { code: 1, stderr: now?.why };
+    }
   },
 
   olderCore(remote, local) {
@@ -230,12 +254,13 @@ export const herdPage = {
     return row;
   },
 
-  // A machine the person disconnected.
+  // A machine the person disconnected. A member of the network has the name it has there, and only an admin removes it.
   offRow(t, { name }) {
+    const member = this.machineList?.find(m => m.name === name)?.network;
     return this.row(t, machineLabel(name), "Disconnected. Its terminals keep running there.", h_flex().flex_none().gap(6).items_center()
       .child(this.button(t, `st-m-on-${name}`, "Connect", () => run("machine.connect", { machine: name }), "primary"))
-      .child(this.button(t, `st-m-rename-${name}`, "Rename", () => run("machine.rename", { machine: name })))
-      .child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger")));
+      .when(!member, el => el.child(this.button(t, `st-m-rename-${name}`, "Rename", () => run("machine.rename", { machine: name }))))
+      .when(!member || this.herd?.admin !== false, el => el.child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger"))));
   },
 
   selectWsl(value, cx) {
@@ -511,6 +536,7 @@ export const herdPage = {
   },
 
   machines(t) {
+    this.followMachines();
     const version = updates().core.version;
     const activeWsl = settings()?.wsl ?? null;
     const selectedWsl = this.person.wsl ?? null;

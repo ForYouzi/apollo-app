@@ -177,6 +177,11 @@ export interface SpaceInfo {
  * (machine.disconnect); nothing else is known of it until machine.connect. */
 export function machines(): { name: string | null; layout: "loading" | "ready" | "unavailable"; connected: boolean; since: number | null; off: boolean }[];
 
+/** The other machines as apollo-core has them, the same records as in `apc machine ls --json`: `state`,
+ * `why`, `version`, and `updating` and `percent` while one is updated. Null until apollo-core told them.
+ * Live, so there is no need to ask again. */
+export function machineRecords(): Record<string, any>[] | null;
+
 /** What to call a machine for people: its name as it was typed ("DevBox"). Commands, addresses and
  *  `on` take the name itself ("devbox"). Live. */
 export function machineLabel(name: string): string;

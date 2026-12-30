@@ -401,6 +401,24 @@ test("an agent's time is one thing on both pages of the sidebar", async () => {
   expect(lists.changed.t1.at).toBe(13 * minute);
 });
 
+test("the spaces list asks for the machines once, and follows what apollo-core tells of them", async () => {
+  let asked = 0, records: any = null, host: any[] = [{ name: null, connected: true }];
+  const timers: any[] = [], tasks: any[] = [], cx: any = { notify() {}, spawn: (fn: any) => { tasks.push(fn(cx)); }, timer: { every: (_ms: number, fn: any) => timers.push(fn) } };
+  const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+    spaces: () => [], panes: () => [], machines: () => host, machineRecords: () => records, window: () => ({ visible: true }), checking: () => false,
+    localStorage: { getItem: () => null, setItem() {} }, shared: () => null, setShared() {},
+    apc: async () => { asked++; return { code: 0, stdout: '{"machines":[]}' }; },
+  });
+  const list = new SpaceList(cx, false);
+  await Promise.all(tasks);
+  host = [...host, { name: "vps", connected: false }];
+  for (const tick of [...timers, ...timers]) tick(cx);
+  expect([asked, list.machines]).toEqual([1, []]);
+  records = [{ name: "vps", state: "needs_login" }, { name: "lab", state: "disconnected" }, { name: "box", state: "connected", temporary: true }];
+  list.followMachines();
+  expect([asked, list.machines]).toEqual([1, [records[0]]]);
+});
+
 test("a spaces list that is not shown looks nothing up, and catches up when it is", async () => {
   let live = true;
   const timers: any[] = [], looked: string[][] = [], change: (() => void)[] = [];

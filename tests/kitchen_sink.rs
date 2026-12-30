@@ -151,6 +151,7 @@ fn build_apollo_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("appHome", json!("/fixture/app")),
         ("checking", json!(false)),
         ("machines", json!([{ "name": null, "layout": "ready" }])),
+        ("machineRecords", json!([])),
         (
             "spaces",
             json!([{

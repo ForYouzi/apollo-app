@@ -2541,6 +2541,7 @@ impl AppWindow {
             d.iter().map(|(m, s)| (m.clone(), s.connected, s.available, s.blocked, s.error.clone(), s.layout())).collect::<Vec<_>>()
         };
         let (listing, was) = (results.is_empty(), shown(&self.documents));
+        let told = machines.as_ref().is_some_and(|m| mods::publish_machine_records(m["machines"].clone()));
         for (machine, result) in results {
             let Some(slot) = self.documents.get_mut(&machine) else { continue };
             let first = slot.document.is_none();
@@ -2670,6 +2671,7 @@ impl AppWindow {
             self.publish(cx);
             cx.notify();
         }
+        if told { self.refresh_snapshot_mods(cx); }
         changed
     }
 
@@ -10435,6 +10437,16 @@ export default class extends View {
         });
         assert!(run(cx, "machine.disconnect", json!({}))["error"].as_str().unwrap().contains("devbox, lab"));
 
+        // How far an update is changes nothing of the window: only mods that show it hear of it.
+        view.update_in(cx, |this, window, cx| {
+            let mut machines = listed(&["devbox", "lab"]).unwrap();
+            (machines["machines"][0]["updating"], machines["machines"][0]["percent"]) = (json!("copying"), json!(40));
+            let before = crate::mods::published_machines();
+            assert!(!this.documents_updated(Some(machines), Vec::new(), window, cx));
+            assert_eq!((crate::mods::published_machines(), crate::mods::machine_record("devbox")["percent"].as_u64()), (before, Some(40)));
+            assert!(crate::mods::machine_record("gone").is_null());
+        });
+
         // Upper case is kept here: apollo-core only takes small letters.
         assert_eq!(run(cx, "machine.rename", json!({"machine":"devbox","name":"DevBox"})), json!({"ok":true}));
         assert_eq!((super::machines::label("devbox"), asked().len()), ("DevBox".into(), 0));
@@ -10485,6 +10497,15 @@ export default class extends View {
             let dialog = this.overlays.iter().find(|o| o.kind == super::OverlayKind::Dialog).unwrap();
             assert_eq!(dialog.instance.as_ref().unwrap().props["connect"], json!({"name":"bare","target":"sam@bare"}));
             assert!(this.run_as("machine.remove", json!({"machine":"bare"}), false, window, cx)["error"].as_str().unwrap().contains("confirmed"));
+        });
+        // Before it removes one, the person hears what it takes to have it again.
+        view.update_in(cx, |this, window, cx| {
+            let network = Some(json!({"machines":[{"id":"b","name":"bare","state":"disconnected"},{"id":"p","name":"peer","state":"disconnected","network":true},{"id":"o","name":"old","state":"unreachable"}]}));
+            this.documents_updated(network, Vec::new(), window, cx);
+            for (machine, detail) in [("bare", "Its terminals keep running there. Add it again to see them."), ("peer", "This device will need a new invite to rejoin.")] {
+                this.run_as("machine.remove", json!({"machine":machine}), true, window, cx);
+                assert_eq!(this.overlays.last().unwrap().instance.as_ref().unwrap().props["detail"], detail);
+            }
         });
         asked();
         run(cx, "machine.remove", json!({"machine":"bare","confirmed":true}));

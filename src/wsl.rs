@@ -1124,6 +1124,45 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // The whole way, as setup goes it: `wsl.exe` here is a script that runs the rest in a home of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_guest_without_a_core_gets_one_and_is_connected_to() {
+        use std::os::unix::fs::PermissionsExt;
+        // A computer with a core in a folder every guest has too can't show this.
+        if ["/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin", "/run/current-system/sw/bin"].iter().any(|d| Path::new(d).join("apollo-core").exists()) { return; }
+        let root = std::env::temp_dir().join(format!("apollo-wsl-connect-{}", std::process::id()));
+        let path = std::env::join_paths([root.join("host"), "/usr/bin".into(), "/bin".into()]).unwrap();
+        let releases = std::ffi::OsString::from(format!("file://{}", root.display()));
+        if std::env::var_os("APOLLO_TEST_ALONE").is_none() {
+            for dir in ["host", "home", "windows", "core"] { std::fs::create_dir_all(root.join(dir)).unwrap(); }
+            let program = |path: PathBuf, text: String| {
+                std::fs::write(&path, text).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            };
+            let at = root.display();
+            program(root.join("host/wsl.exe"), format!("#!/bin/sh\necho \"$*\" >> '{at}/calls'\nwhile [ \"$1\" != -e ]; do shift; done; shift\nexec env -i HOME='{at}/home' SHELL=/bin/false PATH='{at}/windows:/usr/bin:/bin' \"$@\"\n"));
+            program(root.join("windows/apc.exe"), "MZ=1\necho 'apollo-core 0.1.0'\n".into());
+            std::fs::write(root.join("core/install.sh"), format!("mkdir -p ~/.local/bin && ln -s '{}' ~/.local/bin/apollo-core\n", crate::core_bin::tests::fixtures().join("apollo-core").display())).unwrap();
+        }
+        let env = [("PATH", path.as_os_str()), ("HOME", root.as_os_str()), ("APC_RELEASES_URL", &releases), ("APC_SESSION", OsStr::new("dev-wsl"))];
+        if !crate::core_bin::tests::alone("wsl::tests::a_guest_without_a_core_gets_one_and_is_connected_to", &env) {
+            let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+            assert!(calls.contains(&format!("APC_SESSION=dev-wsl {} connect\n", root.join("home/.local/bin/apollo-core").display())), "{calls}");
+            std::fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        DISTRO.set(Some("Ubuntu".into())).unwrap();
+        assert_eq!(crate::core_bin::find(None), Ok(None));
+        assert!(crate::apc::Core::connect().is_err());
+        let core = crate::core_bin::install().unwrap();
+        assert!(core.ends_with("home/.local/bin/apollo-core"), "{core:?}");
+        crate::core_bin::use_core(core.clone());
+        let connected = crate::apc::Core::connect().unwrap();
+        assert_eq!(connected.hello["version"], "9.9.9");
+        assert_eq!(crate::core_bin::find(None), Ok(Some(core)), "the next start finds it");
+    }
+
     #[test]
     fn selected_core_is_first_even_when_already_in_path() {
         assert_eq!(
