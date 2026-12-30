@@ -45,6 +45,7 @@ fn new_things(look: &mut Look) {
     menu(look, "new-menu-child", "helper", json!({ "terminal": "t5" }));
     look.run(show, json!({ "terminal": "t5" }));
     look.take("new-child-shown");
+    if LABELS == "apollo" { peek_field(look); }
     look.close();
     // Names a person gave: one agent has it in place of its own, and so has the one it started.
     name(look, "t1", "Cart fix");
@@ -59,6 +60,24 @@ fn new_things(look: &mut Look) {
     look.keys("c a r t");
     look.take("new-picker-same-name");
     look.close();
+}
+
+/// The field of the peek: with a text of three lines, while its agent asks something, and with the keys in the program.
+fn peek_field(look: &mut Look) {
+    look.keys("c h e c k space i t shift-enter a n d space t e l l space m e shift-enter w h a t space y o u space f i n d");
+    look.take("new-peek-text");
+    let status = |look: &mut Look, state: &str| {
+        look.world.lock().unwrap().terminals.iter_mut().find(|t| t["address"] == "t5").unwrap()["status"]["state"] = json!(state);
+        look.edit(|this, _, _| this.core_generation += 1);
+        look.wait();
+    };
+    look.keys("enter");
+    status(look, "blocked");
+    look.take("new-peek-asks");
+    look.keys("tab");
+    look.take("new-peek-keys");
+    look.keys("tab");
+    status(look, "idle");
 }
 
 /// By the button in its strip, which is beside the window's own buttons on a Mac.

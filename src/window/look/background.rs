@@ -28,7 +28,7 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
     assert_eq!((&record["state"], &record["keep"], &record["labels"]["apollo.detached"]), (&json!("live"), &json!(true), &json!("1")), "{record}");
     let layout = core.call("doc.get", json!({ "name": apollo_layout::DOCUMENT })).unwrap();
     assert_eq!(layout["value"]["closing"], json!({}), "nobody has to look after the shell any more");
-    // Both are listed under their names. A click shows it over the tab, and it can be typed into.
+    // Both are listed under their names. A click shows it over the tab, with a field to write to it.
     let after = shown(&mut look);
     let mut agents = [&after, &before].map(|s| s["agents"].as_array().unwrap().clone());
     for list in &mut agents { list.sort_by_key(Value::to_string); }
@@ -36,8 +36,8 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
     look.take("background");
     look.run("agent.focus", json!({ "terminal": agent }));
     look.wait();
-    look.keys("h e l l o");
-    until(&mut look, "it was typed into", |_| core.call("terminal.read", json!({ "terminal": agent })).unwrap()["text"].as_str().unwrap().contains("hello"));
+    look.keys("h e l l o enter");
+    until(&mut look, "it got the message", |_| core.call("terminal.read", json!({ "terminal": agent })).unwrap()["text"].as_str().unwrap().contains("hello"));
     look.take("background-peek");
     look.run("overlay.close", json!({}));
 

@@ -14,6 +14,7 @@ mod floats;
 mod movable;
 mod pane_drag;
 mod pane_size;
+mod peek;
 pub(crate) mod machines;
 mod projects;
 mod shared;
@@ -639,6 +640,9 @@ pub struct AppWindow {
     /// Who started the agent that is shown over the tab: back to it when that one ends.
     peek_starter: Option<String>,
     popup: shell_run::Popup,
+    /// What is written to agents in their peek, and whether the program has the keys there.
+    peek_fields: HashMap<String, peek::PeekField>,
+    peek_keys: bool,
     /// `apollo.seen` turns written but not yet back from the core.
     written_seen: HashMap<String, u64>,
     /// Agents the person is looking at, and the turn they were shared as seen at.
@@ -795,6 +799,8 @@ impl AppWindow {
             pinning: HashMap::new(),
             peek_starter: None,
             popup: Default::default(),
+            peek_fields: HashMap::new(),
+            peek_keys: false,
             written_seen: HashMap::new(),
             looked: HashMap::new(),
             watched: Watched::default(),
@@ -2156,6 +2162,7 @@ impl AppWindow {
         if dialog.as_ref().is_some_and(|d| d.contains_focused(window, cx)) {
             return;
         }
+        if top.is_some_and(|o| o.id == PEEK) && self.focus_peek(window, cx) { return; }
         // An explicit handoff ends the mod block's turn with the keyboard.
         if dialog.is_none() && window.focus_was_yielded() {
             self.focused_block = None;
@@ -2204,6 +2211,7 @@ impl AppWindow {
     /// Peeks, floats and swapped-in views own keyboard focus without changing the model pane.
     fn focused_terminal(&self, window: &Window, cx: &App) -> Option<&Term> {
         self.terms.values().find(|t| t.view.read(cx).owns_keyboard_focus(window, cx))
+            .or_else(|| self.peek_term())
             .or_else(|| self.focused_pane.as_deref().and_then(|p| self.pane_term(p)))
             .or_else(|| self.model.focused_pane().and_then(|p| self.pane_term(&p)))
     }
@@ -5251,6 +5259,8 @@ impl AppWindow {
         self.peek_starter = self.live.get(address).filter(|_| self.model.pane_of(address).is_none() && self.model.status(address).is_some())
             .and_then(|r| r["parent"].as_str()).map(str::to_owned);
         self.open_overlay(PEEK.into(), peek_spec(address), window, cx);
+        // An agent without a pane is written to in a field.
+        if self.model.pane_of(address).is_none() && self.model.status(address).is_some() { self.open_peek_field(address, window, cx); }
     }
 
     /// Which copies are on screen, for `<mod>.<command>` (`mods::send_command`).
@@ -6373,7 +6383,10 @@ impl AppWindow {
             let (w, h) = (span(o.size.width, viewport.width), span(o.size.height, viewport.height));
             let sized = |v: f32| v > 0.0 || o.kind != OverlayKind::Window;
             let content = match &o.layout {
-                Some(l) => self.render_node(l, &HashSet::new(), None, corners::Scope::Disabled, rendered_dividers, cx),
+                Some(l) => {
+                    let tree = self.render_node(l, &HashSet::new(), None, corners::Scope::Disabled, rendered_dividers, cx);
+                    if id == PEEK { self.with_peek_field(tree, cx) } else { tree }
+                }
                 None => self.render_slot(&o.slot, cx),
             };
             // Keep the backdrop through mouse-up. The tabs underneath select on release.
@@ -7149,8 +7162,10 @@ impl Render for AppWindow {
         if clicked.is_some() && self.focused_block.take().is_some() {
             self.publish(cx);
         }
-        // A window's terminal with the keyboard is what focused() reports; the pane under it stays.
-        let in_window = overlay_terminal_block(&self.overlays, clicked.as_deref()).map(|n| n.id.clone());
+        // A window's terminal with the keyboard is what focused() reports, a peek's also while its
+        // field has it; the pane under it stays.
+        let written = self.note_peek_keys(window, cx);
+        let in_window = overlay_terminal_block(&self.overlays, clicked.as_deref().or(written.as_deref())).map(|n| n.id.clone());
         if in_window != self.window_terminal {
             self.window_terminal = in_window;
             self.publish(cx);
@@ -11196,7 +11211,8 @@ export default class extends View {
         // The view of a terminal shown over the tab, and what is said to be the current agent.
         let now = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| {
             let over = this.overlays.iter().find(|o| o.id == super::PEEK).map(|o| o.layout.as_ref().unwrap().terminals()[0].id.clone());
-            let typed = over.map(|id| this.terms[&id].focus.is_focused(window));
+            // An agent is written to in its field.
+            let typed = over.map(|id| this.peek_written(window, cx) || this.terms[&id].focus.is_focused(window));
             this.publish(cx);
             let current: Vec<String> = crate::mods::published("agents").as_array().unwrap().iter().filter(|a| a["focused"] == true).map(|a| a["address"].as_str().unwrap().to_owned()).collect();
             (current.join(" "), typed)

@@ -184,6 +184,12 @@ fn whose_background(cx: &mut gpui::TestAppContext) {
         let agents = crate::mods::published("agents");
         let of = |a: &str| agents.as_array().unwrap().iter().find(|r| r["address"] == a).unwrap().clone();
         assert_eq!((&of("t9")["pane_name"], &of("t9")["space"], &of("t10")["space"], &of("t9")["pane"]), (&json!("server"), &json!("s"), &json!(""), &json!("")));
+        // Its field says who gets the message: as its card is called.
+        assert_eq!(["t9", "t10", "t11"].map(|a| this.was_called(a)), [Some("server".to_owned()), None, None]);
+        for (title, says) in [("✳ Fix the flaky test", Some("Fix the flaky test")), ("~/src/docs", None), ("[web] login", Some("[web] login")), ("me@box: docs", None)] {
+            this.live.get_mut("t10").unwrap()["title"] = title.into();
+            assert_eq!(this.was_called("t10").as_deref(), says);
+        }
         assert_eq!((&of("t10")["starter"], &of("t11")["starter"], &of("t11")["depth"]), (&json!(null), &json!("t10"), &json!(1)));
         assert_eq!(this.world()["background"].as_array().unwrap().iter().map(|t| t["terminal"].as_str().unwrap()).collect::<Vec<_>>(), ["devbox/t2", "t10", "t9"]);
         assert_eq!(this.world()["background"][1]["started"][0]["terminal"], "t11");
