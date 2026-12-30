@@ -57,7 +57,7 @@ even when the tab bar shows the program or its session title.
 ```sh
 apollo-app do space.new --name api --folder /path/to/api
 apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "Look at the login bug"
-apollo-app do pane.split --direction right --pane p12
+apollo-app do pane.split --direction right --pane w1:p12
 apollo-app do agent.focus --terminal t7
 apollo-app do agent.select --index 3
 apollo-app do pane.move --pane w1:p2 --to w2
@@ -76,7 +76,7 @@ pane 70% of the room. `--env '{"PORT":"3000"}'` starts the program with variable
 In `keys.json`, `agent.select:3` selects the third agent in that order.
 Agents that other agents started are in it too, right after the one that started them; one without a pane opens over the tab.
 
-`tab.close --id c2 --keep_agents true` closes a tab, and its agents run on in the background; `agent.background --terminal t7`
+`tab.close --id w1:t2 --keep_agents true` closes a tab, and its agents run on in the background; `agent.background --terminal t7`
 does that for one. `ls` has them in `background`. `terminal.keep --terminal t7` brings one back, and `terminal.kill` ends it.
 
 `agent.rename --terminal t7 --name "Fix login"` names an agent; an empty name takes it away.
@@ -134,7 +134,7 @@ the current-target default can apply. Null keeps its omitted-argument meaning.
 Use `commands` to confirm the command's exact shape:
 
 ```sh
-apollo-app do pane.split '{"direction":"right","pane":"p12"}'
+apollo-app do pane.split '{"direction":"right","pane":"w1:p12"}'
 ```
 
 `app.settings {section?}` opens or raises the movable Settings window. With a
@@ -146,7 +146,7 @@ the focused one) and its neighbor in a direction, or `target`, another pane of
 the same tab. Give `direction` or `target`, not both. Focus stays with the same pane:
 
 ```sh
-apollo-app do pane.swap '{"pane":"p12","target":"p14"}'
+apollo-app do pane.swap '{"pane":"w1:p12","target":"w1:p14"}'
 ```
 
 `pane.info {pane?}` says where a pane is in its tab: `x`, `y`, `width`, `height` in px, `columns`, `rows`,
@@ -154,7 +154,7 @@ its `share` of the splits around it, and the pane on each side (`left`, `right`,
 edge), also in a tab in the back. `pane.resize {pane, direction, share}` gives it that share:
 
 ```sh
-apollo-app do pane.resize --pane p12 --direction right --share 0.3
+apollo-app do pane.resize --pane w1:p12 --direction right --share 0.3
 ```
 
 `shell.run {line, place?}` runs a line in the person's shell, over the tab, in a `tab`, `right`, `down`, or in
