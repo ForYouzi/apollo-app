@@ -122,8 +122,8 @@ it in a pane, but it doesn't take it into a space, bring its agent back or end i
 The one label a person can put on it there is the agent's name.
 
 Every other label that starts with `tui.` is only a note. A pane that Apollo TUI imported has
-`tui.import.run` and waits without a program. The first window that shows it starts the program and
-removes this label.
+`tui.import.run` and waits without a program. The first window that shows it starts the program,
+an agent with its conversation and options, and removes this label.
 
 ## Adding more
 

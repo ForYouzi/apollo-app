@@ -238,7 +238,7 @@ impl AppWindow {
     /// brought together again.
     pub(super) fn mend(&mut self, cx: &mut Context<Self>) {
         if self.draining || !self.listed_once { return; }
-        let core = self.core.clone();
+        let (core, agents) = (self.core.clone(), settings::get().restore_agents);
         for (machine, slot) in &mut self.documents {
             if !slot.available || slot.mending || slot.mended.is_some_and(|at| at.elapsed() < REPAIR_PAUSE) || !slot.shared.is_saved() { continue; }
             // What this window itself is about to say of its programs is not missing yet.
@@ -253,7 +253,7 @@ impl AppWindow {
             let (core, clock) = (core.clone(), slot.clock.clone());
             cx.spawn(async move |this, cx| {
                 let (at, rests) = (machine.clone(), resting.clone());
-                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at, &clock, &rests) }).await;
+                let done = cx.background_executor().spawn(async move { mirror_sync::repair(&core, &at, &clock, &rests, agents) }).await;
                 if let Err(e) = &done { logs::error!("cannot bring the layout of {} and its terminals together: {}", logs::machine(&machine), logs::why(e.as_ref())); }
                 let _ = this.update(cx, |this, _| {
                     let Some(slot) = this.named(&machine).and_then(|name| this.documents.get_mut(&name)) else { return };
