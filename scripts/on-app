@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# The packaged app as a person has it: a process of its own with a window on the screen, closed, quit
+# and started again, on a real apollo-core. Only in CI on a Mac: it opens the window.
+#
+#   scripts/on-app <Apollo.app> <folder for pictures>
+#
+# APC_BIN is the folder with apollo-core and apc. Everything is in folders of its own, which stay there.
+set -euo pipefail
+[[ -n ${CI:-} && $(uname -s) == Darwin ]] || { echo "on-app: this opens a window; CI on a Mac only" >&2; exit 2; }
+program=$1/Contents/MacOS/Apollo pictures=$2
+mkdir -p "$pictures"
+root=$(mktemp -d /var/tmp/apollo-on-app.XXXX) # Short, for the sockets.
+mkdir -p "$root/run" "$root/code"
+chmod 700 "$root/run"
+touch "$root/.zshrc" # Without one, zsh asks a new person questions.
+log=$root/start.log
+own=(env -i HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_RUNTIME_DIR="$root/run"
+  APC_SESSION=dev-app PATH="$APC_BIN:/usr/bin:/bin" SHELL=/bin/zsh LANG=C.UTF-8 TMPDIR="$root"
+  APOLLO_APP_HOME="$root/home" APOLLO_APP_NO_UPDATE=1 APOLLO_APP_NO_SOUND=1)
+# The command that the app puts on the PATH at its start.
+app() { "${own[@]}" "$root/.local/bin/apollo-app" "$@"; }
+apc() { "${own[@]}" apc "$@"; }
+# shellcheck source=scripts/real-app.sh
+. "$(dirname "$0")/real-app.sh"
+finish() {
+  code=$?
+  [[ $code == 0 ]] || { tail -n 50 "$log" "$root/home/app.log"; apc read "${terminal:-t1}"; } || true
+  [[ -z $pid ]] || kill "$pid" 2>/dev/null || true
+  apc server stop >/dev/null 2>&1 || true
+  echo "left: $root"
+}
+trap finish EXIT
+two() { [[ $(app ls | jq '[.spaces[].tabs[].terminals[]] | length') == 2 ]]; }
+picture() {
+  # By the app itself, and by the system, which may not allow it.
+  app shot "$pictures/$1.png"
+  screencapture -x "$pictures/$1-screen.png" || echo "no picture of the screen here"
+}
+
+echo "the first start"
+start
+picture first-start
+app "do" space.new --name packaged --folder "$root/code"
+app "do" pane.split --direction right
+until_so "two terminals" two
+terminal=$(app ls | jq -r '[.spaces[].tabs[].terminals[].terminal][-1]')
+until_so "the shell beside it" says "$terminal" '.*[%$#].*'
+types u n a m e enter
+until_so "the answer" says "$terminal" Darwin
+picture typed
+before=$(shown)
+shell=$(shell_of "$terminal")
+echo "$before"
+
+echo "the window is closed, and the app started again"
+app "do" window.close
+start
+same || { shown; echo "on-app: another window after it was closed" >&2; exit 1; }
+
+echo "the app quits, and is started again"
+app "do" app.quit || true
+until_so "it ended" gone
+# As after the last page of the welcome, which is over the terminals until then.
+shared=$(jq '. + {"frame.welcomed": "test"}' "$root/home/shared.json")
+echo "$shared" >"$root/home/shared.json"
+start
+until_so "the same after it quit" same
+[[ $(shell_of "$terminal") == "$shell" ]] || { echo "on-app: another shell" >&2; exit 1; }
+types u n a m e space - m enter
+until_so "typing goes on" says "$terminal" arm64
+until_so "what was there" says "$terminal" Darwin
+picture again
+
+echo "it is ended by its number; the core and its terminals go on"
+kill "$pid"
+until_so "it ended by its number" gone
+says "$terminal" arm64
+echo "on-app: ok"
