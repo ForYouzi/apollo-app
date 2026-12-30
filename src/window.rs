@@ -4077,6 +4077,10 @@ impl AppWindow {
             Some(Err(error)) => return json!({ "error": error }),
             _ => {}
         }
+        // A container of panes has an id too, and a tab's is that of its outermost one.
+        if let Some(id) = Self::arg(&args, "pane").filter(|id| self.model.tab_of(id).and_then(|t| t.root.find(id)).is_some_and(|n| !n.is_pane())) {
+            return json!({ "error": format!("no pane {id:?}") });
+        }
         // The pane a click on its header or menu names. A script that names one means that one.
         let named = Self::arg(&args, "pane").filter(|_| person && name == "pane.close").map(str::to_owned);
         if (named.is_some() || closes_shown(name, &args)) && self.close_is_late(named.as_deref(), person, cx) {
@@ -4369,7 +4373,8 @@ impl AppWindow {
             }
             "tab.close" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to close") };
-                let Some(p) = self.model.space_of(&id) else { return self.fail(format!("no tab {id:?}")) };
+                // By the tabs alone: `space_of` finds the space of a pane or container, too.
+                let Some(p) = self.model.spaces.iter().find(|p| p.tab(&id).is_some()) else { return self.fail(format!("no tab {id:?}")) };
                 let keep = match a.get("keep_agents") {
                     None | Some(Value::Null) => false,
                     Some(keep) => match keep.as_bool() { Some(keep) => keep, None => return self.fail("tab.close keep_agents is true or false") },
