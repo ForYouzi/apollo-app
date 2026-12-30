@@ -1,6 +1,7 @@
 import { div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { exec, setShared, window } from "apollo";
+import { FIND_CORE } from "./questions.js";
 
 async function core(args, timeout = 15000) {
   const result = await exec("apc", ["--json", ...args], { timeout });
@@ -9,6 +10,21 @@ async function core(args, timeout = 15000) {
   if (result.code === 0 && value) return value;
   throw Object.assign(new Error(value?.error?.message ?? (result.stderr || result.stdout || "apollo-core didn't answer.").trim()),
     { kind: value?.error?.kind });
+}
+
+// The path of the apollo-core on another machine, or null. Whatever else it answers is no path.
+async function coreOn(machine) {
+  const ask = (command, args) => exec(command, args, { on: machine, timeout: 30000 });
+  const line = (r, shape) => r?.code === 0 ? shape.exec(r.stdout)?.[1] ?? null : null;
+  const found = await ask("sh", ["-c", `[ "\${OS-}" = Windows_NT ] && exit 127\n${FIND_CORE}\necho "$p"`]).catch(() => null);
+  if (found && found.code !== 127) return line(found, /^(\/[^\r\n]+)\n$/);
+  // Windows: where its installer puts it.
+  const folder = line(await ask("cmd", ["/d", "/c", "echo %LOCALAPPDATA%"]), /^([a-z]:\\[^\r\n]+?) *\r?\n$/i);
+  for (const name of folder ? ["apollo-core.exe", "apc.exe"] : []) {
+    const program = `${folder}\\Programs\\apollo-core\\${name}`;
+    if (line(await ask(program, ["--version"]).catch(() => null), /^(apollo-core \d+\.\d+\.\d+(?:-[\w.-]+)?)\r?\n$/)) return program;
+  }
+  return null;
 }
 
 function text(t, content) {
@@ -291,8 +307,10 @@ export class HerdAdd {
         this.tempSsh = { name: machine, added };
         await added;
       }
+      const program = current() ? await coreOn(machine) : null;
       if (!current()) return;
-      const result = await exec("apc", ["--json", "join", this.ticket.token, "--name", ssh.name], { on: machine, timeout: 30000 });
+      if (!program) throw new Error(); // Below: to be run by hand.
+      const result = await exec(program, ["--json", "join", this.ticket.token, "--name", ssh.name], { on: machine, timeout: 30000 });
       if (result.code !== 0) {
         let parsed;
         try { parsed = JSON.parse(result.stdout || result.stderr); } catch {}

@@ -119,9 +119,9 @@ test("the list asks apollo-core again only when it told of a change", async () =
 
 test.skipIf(process.platform === "win32")("a machine's apollo-core is found by either name, and another program called apc is none", async () => {
   const home = await mkdtemp(join(tmpdir(), "apollo core "));
-  const program = async (path: string, says: string) => {
+  const program = async (path: string, says: string, code = 0) => {
     await mkdir(join(home, path, ".."), { recursive: true });
-    await writeFile(join(home, path), `#!/bin/sh\necho '${says}'\n`);
+    await writeFile(join(home, path), `#!/bin/sh\necho '${says}'\nexit ${code}\n`);
     await chmod(join(home, path), 0o755);
   };
   const asked = async () => {
@@ -134,7 +134,11 @@ test.skipIf(process.platform === "win32")("a machine's apollo-core is found by e
     expect(await asked()).toBe("~/.local/bin/apollo-core"); // None: where the installer puts it.
     await program("bin/apc", "APC PDU 1.2.3");
     expect(await asked()).toBe("~/.local/bin/apollo-core");
-    await program(".local/bin/apc", "apollo-core 0.1.0");
+    for (const [says, code] of [["apollo-core 0.1.0", 1], ["apollo-core", 0], ["apollo-core 0.1", 0], ["apollo-core x.y.z", 0], ["apollo-core 0.1.0 tools", 0], ["my apollo-core 0.1.0", 0], ["apollo-core 0.1.0\nmore", 0]] as const) {
+      await program("bin/apc", says, code);
+      expect([says, await asked()]).toEqual([says, "~/.local/bin/apollo-core"]);
+    }
+    await program(".local/bin/apc", "apollo-core 0.1.0-rc.1");
     expect(await asked()).toBe("~/.local/bin/apc");
     await program("bin/apc", "apollo-core 0.1.0");
     expect(await asked()).toBe("~/bin/apc");
@@ -188,7 +192,10 @@ test("a wildcard Include is listed under a home with a space", async () => {
 
 const herdSource = await readFile(new URL("../defaults/mods/machine-add/herd.js", import.meta.url), "utf8");
 
-function herdSetup(respond: (args: string[], options: { on?: string }) => unknown, status: Record<string, unknown> = { joined: true, admin: true }) {
+// `there`: what looks for apollo-core on another machine, answered as that machine does.
+function herdSetup(respond: (args: string[], options: { on?: string }) => unknown, status: Record<string, unknown> = { joined: true, admin: true },
+  there: (program: string, args: string[]) => any = (program) => program === "sh" && { code: 0, stdout: "/home/sam/.local/bin/apollo-core\n" }) {
+  const programs: string[] = [];
   const calls: string[][] = [];
   const closed: string[] = [];
   const returned: unknown[][] = [];
@@ -226,7 +233,14 @@ function herdSetup(respond: (args: string[], options: { on?: string }) => unknow
     } },
     setShared: (key: string, value: unknown) => saved.set(key, value),
     window: () => ({ visible }),
-    exec: async (_program: string, [_, ...args]: string[], options: { on?: string }) => {
+    FIND_CORE,
+    exec: async (program: string, all: string[], options: { on?: string }) => {
+      const [_, ...args] = all;
+      if (options.on) {
+        const found = await there(program, all);
+        if (found) return found;
+        programs.push(program);
+      }
       calls.push(args);
       const data = await (args.join(" ") === "network status" ? status
         : args.join(" ") === "server status" ? { core: { name: "desktop" } }
@@ -244,7 +258,7 @@ function herdSetup(respond: (args: string[], options: { on?: string }) => unknow
   async function settled() {
     while (tasks.length) await Promise.all(tasks.splice(0));
   }
-  return { view, herd: view.herd, calls, closed, returned, saved, cx, buttons, polygons, settled,
+  return { view, herd: view.herd, calls, programs, closed, returned, saved, cx, buttons, polygons, settled,
     setVisible(value: boolean) { visible = value; },
     tick() { timers.forEach(timer => timer(cx)); },
   };
@@ -387,6 +401,50 @@ test("failed SSH joining removes the temporary route and retains a copyable fall
   screen.cx.write_to_clipboard = (value: string) => { copied = value; };
   screen.buttons.get("herd-copy")?.();
   expect(copied).toBe("apc join apollo-invite/1:full --name lab");
+});
+
+test("joining over SSH runs the apollo-core that is on the machine, on Windows too, or none", async () => {
+  const joined = async (there: (program: string, args: string[]) => any) => {
+    const screen = herdSetup(args => args.length === 1 ? fullInvite : {}, undefined, there);
+    await screen.settled();
+    screen.herd.invite(screen.cx, false, { name: "lab", target: "lab", existing: true });
+    await screen.settled();
+    return [screen.programs, screen.calls.some(args => args[0] === "join"), screen.herd.sshFallback ?? null];
+  };
+  expect(await joined(program => program === "sh" && { code: 0, stdout: "/opt/my tools/apc\n" })).toEqual([["/opt/my tools/apc"], true, null]);
+  // Only one whole path is an answer.
+  for (const stdout of ["\n", "apc\n", "./apc\n", "Welcome!\n/opt/apc\n", "/opt/apc\n/opt/apc\n", "/opt/apc"]) expect([stdout, await joined(() => ({ code: 0, stdout }))]).toEqual([stdout, [[], false, "lab"]]);
+  expect(await joined(() => ({ code: 1, stdout: "/opt/apc\n" }))).toEqual([[], false, "lab"]);
+  const folder = "C:\\Users\\Sam S\\AppData\\Local\\Programs\\apollo-core\\";
+  const windows = (own: string, says: any = {}) => (program: string, args: string[]) => {
+    if (program === "sh") throw new Error("cannot start sh: not found");
+    if (program === "cmd") return { code: 0, stdout: "C:\\Users\\Sam S\\AppData\\Local\r\n", ...says.folder };
+    if (args[0] !== "--version") return null;
+    if (program !== folder + own) throw new Error("cannot start " + program);
+    return { code: 0, stdout: "apollo-core 0.1.0\r\n", ...says.version };
+  };
+  for (const own of ["apollo-core.exe", "apc.exe"]) expect(await joined(windows(own))).toEqual([[folder + own], true, null]);
+  expect(await joined(windows("other.exe"))).toEqual([[], false, "lab"]);
+  for (const says of [{ version: { code: 1 } }, { version: { stdout: "apollo-core 0.1.0 of another kind\r\n" } }, { version: { stdout: "apollo-core 0.1.0\r\nmore\r\n" } }, { folder: { code: 1 } }, { folder: { stdout: "%LOCALAPPDATA%\r\n" } }])
+    expect([says, await joined(windows("apollo-core.exe", says))]).toEqual([says, [[], false, "lab"]]);
+});
+
+test("a cancelled invite is not used any more, also when cancelling did not work", async () => {
+  const reached = Promise.withResolvers<void>(), goesOn = Promise.withResolvers<void>();
+  let cancels = true; // The first one, which this dialog opens with.
+  const screen = herdSetup(args => args.length === 1 ? fullInvite : args[1] === "--cancel" ? cancels ? {} : { error: { message: "no answer" } } : {}, undefined,
+    async program => { if (program !== "sh") return null; reached.resolve(); await goesOn.promise; return { code: 0, stdout: "/opt/apollo-core\n" }; });
+  screen.view.tab = "herd";
+  await screen.settled();
+  screen.herd.invite(screen.cx, false, { name: "lab", target: "lab", existing: true });
+  await reached.promise;
+  cancels = false;
+  screen.view.key({ key: "escape" }, screen.cx);
+  while (screen.view.dismissing) await new Promise(done => setTimeout(done));
+  goesOn.resolve(); // The dialog is back with its error before the look at the machine ends.
+  await screen.settled();
+  expect(screen.calls.some(args => args[0] === "join")).toBe(false);
+  expect([screen.closed, screen.herd.sshFallback, screen.herd.error]).toEqual([[], null, "The invite was not cancelled and still works: no answer"]);
 });
 
 test("a limited invite replaces the old code and pauses polling while hidden", async () => {
