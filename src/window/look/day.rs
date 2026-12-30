@@ -94,7 +94,7 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     let world = Arc::new(Mutex::new(World {
         terminals: vec![terminal("t1", "SECRET-title", "/srv/SECRET-folder", &["claude", "SECRET-prompt"], Some(("claude-code", "working")), labels)],
         screens: [("t1".to_owned(), "SECRET-output\r\n".to_owned())].into(),
-        documents: [(String::new(), json!({ "SECRET-key": 1, "spaces": [{ "id": "s", "name": "storefront", "folder": "/srv/SECRET-folder", "tabs": [tab("work", "", "row", &[("p1", "t1", "")])] }] }))].into(),
+        documents: [(String::new(), json!({ "SECRET-key": 1, "spaces": [{ "id": "w1", "name": "storefront", "folder": "/srv/SECRET-folder", "tabs": [tab("w1:t1", "", "row", &[("w1:p1", "t1", "")])] }] }))].into(),
         machines: json!({ "machines": [] }),
         ..Default::default()
     }));
@@ -143,7 +143,7 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     world.lock().unwrap().refused.insert("terminal.run", secret("spawn_failed"));
     run(cx, "space.new", program);
     logged(cx, "cannot start a terminal", 1);
-    world.lock().unwrap().refused.insert("terminal.label", secret("unavailable"));
+    world.lock().unwrap().refused.insert("doc.set", secret("unavailable"));
     run(cx, "agent.rename", json!({ "terminal": "t1", "name": "SECRET-name" }));
     logged(cx, "cannot save the name", 1);
     world.lock().unwrap().refused.clear();

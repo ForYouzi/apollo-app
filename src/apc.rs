@@ -412,7 +412,6 @@ impl EventLines {
 #[derive(Default)]
 struct Routes {
     closed: bool,
-    automatic_input: HashSet<u32>,
     replies: HashMap<u64, mpsc::Sender<Result<Value, Value>>>,
     streams: HashMap<u32, async_channel::Sender<Stream>>,
     /// Frames for a channel whose attach reply hasn't been handled yet.
@@ -438,7 +437,6 @@ impl Routes {
             let (discard, _) = async_channel::bounded(1);
             self.streams.insert(channel, discard);
         }
-        self.automatic_input.remove(&channel);
         let _ = writer.send(encode(channel, CLOSE, &[]));
     }
 }
@@ -749,14 +747,12 @@ impl Core {
                     None => r.early.entry(channel).or_default().push(item),
                 }
                 if closing {
-                    r.automatic_input.remove(&channel);
                     r.streams.remove(&channel);
                 }
             }
             // The core went away: tell every pane, and fail calls still waiting.
             let mut r = routes.lock().unwrap();
             r.closed = true;
-            r.automatic_input.clear();
             for (_, tx) in r.streams.drain() {
                 let _ = tx.try_send(Stream::Lost);
             }
@@ -914,9 +910,6 @@ impl Core {
         if !closed {
             r.streams.insert(channel, tx);
         }
-        if !closed && result["automatic_input"] == true {
-            r.automatic_input.insert(channel);
-        }
         let unclaimed = Unclaimed(Some((self.routes.clone(), self.writer.clone(), channel)));
         Ok(Attached { unclaimed, channel, received: result["input_received"].as_u64(), stream: rx, terminal: result["terminal"].clone(), size_control: result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
     }
@@ -927,11 +920,10 @@ impl Core {
         }
     }
 
-    /// Terminal-engine replies are not typing. Older paths require legacy DATA.
+    /// What the terminal itself answers is not typing.
     pub fn automatic_input(&self, channel: u32, bytes: &[u8]) {
         if !bytes.is_empty() {
-            let kind = if self.routes.lock().unwrap().automatic_input.contains(&channel) { AUTOMATIC_INPUT } else { DATA };
-            self.send(channel, kind, bytes);
+            self.send(channel, AUTOMATIC_INPUT, bytes);
         }
     }
 
@@ -1498,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    fn replies_are_tagged_only_on_capable_attach_channels() {
+    fn what_the_terminal_answers_is_not_typing() {
         let (writer, frames) = mpsc::channel();
         let (_lost_tx, lost) = async_channel::bounded(1);
         let child = std::process::Command::new(std::env::current_exe().unwrap()).arg("--help").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
@@ -1506,18 +1498,15 @@ mod tests {
             hello: Value::Null, writer, routes: Arc::new(Mutex::new(Routes::default())),
             next_id: AtomicU64::new(1), child: Mutex::new(child), lost,
         };
-        core.routes.lock().unwrap().automatic_input.insert(7);
         core.automatic_input(7, b"\x1b");
         core.automatic_input(7, b"[48;24;80t");
         core.input(7, b"x");
-        core.automatic_input(8, b"old core reply");
         core.automatic_input(7, b"");
         let sent: Vec<_> = frames.try_iter().map(|frame| (frame[4], frame[HEADER..].to_vec())).collect();
         assert_eq!(sent, vec![
             (AUTOMATIC_INPUT, b"\x1b".to_vec()),
             (AUTOMATIC_INPUT, b"[48;24;80t".to_vec()),
             (DATA, b"x".to_vec()),
-            (DATA, b"old core reply".to_vec()),
         ]);
     }
 
@@ -1538,7 +1527,6 @@ mod tests {
         let t = result["address"].as_str().unwrap();
         let idle = core.attach(t, 80, 24, json!({}), false, false, "idle").unwrap();
         let leader = core.attach(t, 100, 30, json!({}), false, false, "leader").unwrap();
-        let capable = core.routes.lock().unwrap().automatic_input.contains(&idle.channel);
         let mut idle_vt = crate::vt::Vt::new(80, 24);
         let mut leader_vt = crate::vt::Vt::new(100, 30);
         idle_vt.resize(80, 24, 10, 20);
@@ -1548,7 +1536,7 @@ mod tests {
         for round in 0..3 {
             std::fs::write(root.join(format!("query{round}")), "").unwrap();
             for (name, viewer, vt, expected) in [
-                ("idle", &idle, &mut idle_vt, if capable { 100 } else { 80 }),
+                ("idle", &idle, &mut idle_vt, 100),
                 ("leader", &leader, &mut leader_vt, 100),
             ] {
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);

@@ -406,6 +406,23 @@ test("picker reaches every agent, also those in another split, of one name, or n
   expect(view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => [r.ctx.id, r.hint, r.agent])).toEqual([["a", "", null], ["b", "", null]]);
 });
 
+test("picker has a row for each agent in the background, as no tab leads to it", () => {
+  const view = picker(0), claude = { key: "claude", name: "Claude Code", agent: true };
+  testSpaces = [{ id: "s", name: "Studio", status: "working", active: true, tabs: [{ id: "a", name: "Release", named: true, active: true }] }];
+  testPanes = [{ pane: "p1", terminal: "t1", tab: "a", title: "One", program: claude, agent_terminal: "t1", focused: true }];
+  const back = (address: string, more = {}) => ({ address, tab: "", pane: "", tab_name: "", background: true, space_name: "api", status: "blocked", program: claude, title: address, ...more });
+  testAgents = [{ tab: "a", pane: "p1", address: "t1", program: claude }, back("t5", { title: "✳ Fix the flaky test" }), back("t6", { agent_name: "Reviewer" }), back("t7", { agent_name: "Reviewer" })];
+  testTerms = testAgents.map((a: any) => ({ address: a.address, state: "live", title: a.title, program: claude, agent_name: a.agent_name }));
+  const rows = () => view.rows().map((r: any) => r.kind === "head" ? r.label ?? r.w.name : r.kind === "ctx" ? r.name : r.kind === "agent" ? [r.name, r.hint, r.agent] : null).filter(Boolean);
+  expect(rows()).toEqual(["Studio", "Release", "Background", ["Fix the flaky test", "api", "t5"], ["Reviewer (t6)", "api", "t6"], ["Reviewer (t7)", "api", "t7"]]);
+  search(view, "flaky");
+  expect(rows()).toEqual(["Background", ["Fix the flaky test", "api", "t5"]]);
+  expect(find(view.render(), "pk-agent-t5").calls.bg).toEqual(["hover"]); // Chosen, as the first tab would be.
+  commands.length = 0;
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([["agent.focus", { terminal: "t5" }]]);
+});
+
 test("picker goes to the agent a pane is of, also while it shows a child for now", () => {
   const view = picker(0);
   const claude = { key: "claude", name: "Claude Code", agent: true };

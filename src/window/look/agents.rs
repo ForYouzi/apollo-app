@@ -1,0 +1,140 @@
+//! Agents and their names on a real apollo-core (`scripts/on-core`): what a hook says brings each
+//! back in its conversation, here and on another machine, and a name means one agent in every client.
+use super::{on_core::start, *};
+use crate::{integration, names, resume};
+use std::process::Command;
+
+const HERE: &str = "11111111-2222-3333-4444-555555555555";
+const THERE: &str = "22222222-3333-4444-5555-666666666666";
+
+fn labels(core: &Core, terminal: &str) -> Value {
+    core.call("terminal.get", json!({ "terminal": terminal })).map(|t| t["labels"].clone()).unwrap_or_default()
+}
+
+/// How a stand-in was started, each time.
+fn started(home: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(home.join("started")).unwrap_or_default().lines().map(|l| l.split_once(' ').unwrap().1.to_owned()).collect()
+}
+
+/// A stand-in for an agent that its shell finds, in a home where it was used before.
+fn install(home: &std::path::Path, kind: &str, conversation: &str) {
+    let bin = resume::stand_in(home, kind);
+    std::fs::write(home.join("next"), conversation).unwrap();
+    std::fs::create_dir_all(home.join(format!(".{kind}"))).unwrap();
+    // A login shell on a Mac sets its own.
+    for profile in [".profile", ".zprofile"] { std::fs::write(home.join(profile), format!("PATH='{}:{}'\n", bin.display(), std::env::var("PATH").unwrap())).unwrap(); }
+}
+
+fn agents(look: &mut Look) -> Vec<String> {
+    look.edit(|_, _, _| mods::published("agents").as_array().unwrap().iter().map(|a| a["address"].as_str().unwrap().to_owned()).collect())
+}
+
+fn name(look: &mut Look, terminal: &str) -> Option<String> { look.edit(|this, _, _| this.agent_name(terminal).map(str::to_owned)) }
+
+#[::std::prelude::v1::test]
+fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
+    if std::env::var_os("APOLLO_ON_CORE").is_none() { return; }
+    let home = mods::home();
+    let there = home.join("box");
+    install(&home, "claude", HERE);
+    let Some((mut look, core)) = start() else { return };
+    let machine = on_core::Machine::new();
+    install(&there, "codex", THERE);
+    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    look.wait();
+
+    // The hooks go in as with `apollo-app integration`.
+    let settings = home.join(".claude/settings.json");
+    let mine = "{\n  \"theme\" : \"dark\",\n  \"hooks\": {\"Stop\": [ {\"hooks\": []} ]}\n}\n";
+    std::fs::write(&settings, mine).unwrap();
+    for (agent, on) in [("claude", None), ("codex", Some("box"))] { integration::does(&core, &["install", agent], on).unwrap(); }
+    assert!(std::fs::read_to_string(&settings).unwrap().contains("apollo-agent-state.sh"));
+    assert!(there.join(".codex/apollo-agent-state.sh").exists() && !home.join(".codex").exists());
+
+    look.run("space.new", json!({ "name": "storefront", "folder": home, "argv": ["claude", "--model", "opus", "the first message"] }));
+    look.run("space.new", json!({ "name": "remote", "machine": "box", "argv": ["codex", "--yolo"] }));
+    until(&mut look, "both agents", |look| agents(look).len() == 2);
+    let (local, remote) = { let mut all = agents(&mut look); all.sort_by_key(|a| a.contains('/')); (all[0].clone(), all[1].clone()) };
+    until(&mut look, "their hooks", |_| labels(&core, &local)["apollo.conversation"] == format!("claude/{HERE}") && labels(&core, &remote)["apollo.conversation"] == format!("codex/{THERE}"));
+    until(&mut look, "how they start again", |_| [&local, &remote].iter().all(|t| labels(&core, t)["apollo.resume"].as_str().is_some_and(|l| l.contains("{conversation}"))));
+    // One name on each machine: they are two agents.
+    for terminal in [&local, &remote] { look.run("agent.rename", json!({ "terminal": terminal, "name": "Fix login" })); }
+    until(&mut look, "their names", |look| [&local, &remote].iter().all(|t| name(look, t).as_deref() == Some("Fix login")));
+    look.wait();
+    assert_eq!((started(&home).len(), started(&there).len()), (1, 1));
+
+    let status = Command::new(&machine.0).arg("apc server status --json").output().unwrap();
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    for pid in status["holders"].as_array().unwrap().iter().map(|h| &h["pid"]).chain([&status["pid"]]) {
+        assert!(Command::new("kill").args(["-s", "KILL", &pid.to_string()]).status().unwrap().success());
+    }
+    resume::crash(&core);
+    until(&mut look, "both are started again", |_| started(&home).len() == 2 && started(&there).len() == 2);
+    assert_eq!(started(&home)[1], format!("--model opus --resume {HERE}"));
+    assert_eq!(started(&there)[1], format!("resume {THERE} --yolo"));
+    until(&mut look, "their names are back", |look| [&local, &remote].iter().all(|t| name(look, t).as_deref() == Some("Fix login")));
+    look.wait();
+    assert_eq!((started(&home).len(), started(&there).len()), (2, 2), "once");
+
+    // Out again: the person's file is as it was.
+    let core = Core::connect().unwrap();
+    integration::does(&core, &["uninstall", "claude"], None).unwrap();
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), mine);
+    assert!(!home.join(".claude/hooks/apollo-agent-state.sh").exists());
+}
+
+#[::std::prelude::v1::test]
+fn a_name_means_one_agent_in_every_client_on_a_real_core() {
+    let Some((mut look, core)) = start() else { return };
+    look.run("space.new", json!({ "name": "storefront", "argv": stand_in("claude") }));
+    until(&mut look, "the first agent", |look| agents(look).len() == 1);
+    look.run("pane.split", json!({ "direction": "right", "argv": stand_in("codex") }));
+    until(&mut look, "the second agent", |look| agents(look).len() == 2);
+    let mut all = agents(&mut look);
+    all.sort();
+    let [first, second] = &all[..] else { panic!("{all:?}") };
+    look.run("agent.rename", json!({ "terminal": first, "name": "Fix login" }));
+    until(&mut look, "its name", |look| name(look, first).as_deref() == Some("Fix login"));
+    let refused = look.edit(|this, window, cx| this.run_as("agent.rename", json!({ "terminal": second, "name": "Fix login" }), false, window, cx));
+    assert_eq!(refused["error"], names::TAKEN);
+    // The box of a person says it too, and stays.
+    look.run("terminal.peek", json!({ "terminal": "Fix login" }));
+    look.close();
+    look.edit(|this, window, cx| this.run("agent.rename", json!({ "terminal": second }), window, cx));
+    look.settle();
+    look.keys("F i x space l o g i n enter");
+    look.take("name-in-use");
+    assert!(look.edit(|this, _, _| this.overlays.iter().any(|o| o.id == "rename")), "it is still open");
+    look.close();
+    assert_eq!(name(&mut look, second), None);
+
+    // Apollo TUI gives a name in the document, and this window shows it. No clock moves meanwhile.
+    let given = |name: &'static str| {
+        let agent = names::Agent { terminal: second.clone(), kind: Some("codex".into()), session: None, label: None };
+        names::change(&core, "", None, |names| { names.give(name, agent.running(), None); Ok(()) }).unwrap();
+        Instant::now()
+    };
+    let at = given("Tests");
+    while name(&mut look, second).as_deref() != Some("Tests") {
+        look.cx.run_until_parked();
+        assert!(at.elapsed() < Duration::from_millis(500), "too late");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    println!("a name from another client: {} ms", at.elapsed().as_millis());
+    until(&mut look, "its label", |_| labels(&core, second)["apollo.name"] == "Tests" && labels(&core, second)["apollo.name-kind"] == "codex");
+    // One that knows only labels: the older terminal keeps the name.
+    core.call("terminal.label", json!({ "terminal": second, "labels": { "apollo.name": "Fix login" } })).unwrap();
+    until(&mut look, "a number behind it", |look| name(look, second).as_deref() == Some("Fix login 2"));
+    until(&mut look, "on the label too", |_| labels(&core, second)["apollo.name"] == "Fix login 2");
+    assert_eq!(name(&mut look, first).as_deref(), Some("Fix login"));
+
+    // It ends: its name is free, and gone from the document with its terminal.
+    core.call("terminal.kill", json!({ "terminal": first })).unwrap();
+    until(&mut look, "it is gone", |look| agents(look).len() == 1);
+    look.run("agent.rename", json!({ "terminal": "Fix login 2", "name": "Fix login" }));
+    until(&mut look, "the free name", |look| name(look, second).as_deref() == Some("Fix login"));
+    until(&mut look, "nothing is left of the first", |_| {
+        let (names, _) = names::read(&core, "").unwrap();
+        names.live.len() == 1 && names.dormant.is_empty()
+    });
+}

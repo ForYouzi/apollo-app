@@ -40,6 +40,7 @@ impl AppWindow {
             self.peek_fields.insert(agent.to_owned(), PeekField { input, sending: VecDeque::new(), _typed: typed });
         }
         self.peek_keys = false;
+        if let Some(term) = self.peek_term() { term.view.read(cx).written_beside(); }
         self.focus_peek(window, cx);
     }
 
@@ -115,7 +116,7 @@ impl AppWindow {
     /// What the agents lists call it.
     fn peek_name(&self, agent: &str) -> String {
         let said = |key: &str| self.live.get(agent)?[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-        said("agent_name").or_else(|| said("name")).or_else(|| said("template"))
+        said("agent_name").or_else(|| self.was_called(agent)).or_else(|| said("name")).or_else(|| said("template"))
             .or_else(|| self.program(agent)["name"].as_str().map(str::to_owned)).unwrap_or_else(|| agent.to_owned())
     }
 

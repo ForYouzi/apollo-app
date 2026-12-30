@@ -199,11 +199,26 @@ function hereEntries() {
   if (agent) add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
   const parent = own?.parent && live.find((k) => k.address === own.parent);
   if (parent) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  else if (agent?.pane) add("Agent", "Keep agent in the background", "agent.background", { terminal }, "detach hide run on without a tab");
+  const tab = space?.tabs?.find((c) => c.active);
+  if (tab && everyAgent.some((a) => a.tab === tab.id)) add("Tab", "Close tab, keep agents", "tab.close", { id: tab.id, keep_agents: true }, "background detach run on");
   const shown = new Set(panes().map((p) => p.terminal));
-  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = k => k.agent_name || k.name || k.template || k.program?.name || k.address;
+  // Those in the background that no agent there started.
+  const loose = new Map(everyAgent.filter((a) => a.background && !a.starter).map((a) => [a.address, a]));
+  const helpers = live.filter(k => (k.parent || loose.has(k.address)) && k.state === "live" && !shown.has(k.address));
+  // One in the background goes by what its pane and its tab were called, or by its title, as on its card.
+  const was = a => a && (a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || (a.title !== a.address && a.title));
+  const named = k => k.agent_name || was(loose.get(k.address)) || k.name || k.template || k.program?.name || k.address;
   for (const k of helpers) {
     // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
     const name = helpers.some(other => other !== k && named(other) === named(k)) ? `${named(k)} (${k.address})` : named(k);
+    if (loose.has(k.address)) {
+      add("Agent", `Peek at agent in the background: ${name}`, "terminal.peek", { terminal: k.address }, "show go");
+      add("Agent", `Bring agent back from the background: ${name}`, "terminal.keep", { terminal: k.address }, "keep as a tab reattach");
+      add("Agent", `Interrupt agent in the background: ${name}`, "agent.interrupt", { terminal: k.address }, "stop");
+      add("Agent", `End agent in the background: ${name}`, "terminal.kill", { terminal: k.address }, "stop kill close");
+      continue;
+    }
     // An agent has the sign its card has; what else an agent started has none.
     const child = everyAgent.some((a) => a.address === k.address && a.starter), of = { terminal: k.address };
     add("Agent", `Peek at helper: ${name}`, "terminal.peek", of, "sub-agent", undefined, child);

@@ -4,6 +4,10 @@
 //! `scripts/look` runs it for two versions and compares what they draw. The pictures in README.md
 //! are drawn the same way (readme.rs).
 #[cfg(unix)]
+mod background;
+#[cfg(unix)]
+mod agents;
+#[cfg(unix)]
 mod day;
 #[cfg(unix)]
 mod joint;
@@ -32,6 +36,7 @@ struct World {
     terminals: Vec<Value>,
     screens: HashMap<String, String>,
     documents: HashMap<String, Value>,
+    names: HashMap<String, Value>,
     machines: Value,
     /// A change the event stream has to tell.
     seq: u64,
@@ -67,9 +72,12 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             "machine.list" => w.machines.clone(),
             "terminal.list" => json!({ "terminals": w.terminals }),
             "machine.connect" => w.machines["machines"][0].clone(),
-            "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).map_or(Value::Null, layout) }),
+            // Beside the layout there are the names of agents.
+            "doc.get" if params["name"] == apollo_layout::DOCUMENT => json!({ "version": 1, "value": w.documents.get(&on).map_or(Value::Null, layout) }),
+            "doc.get" => json!({ "version": 1, "value": w.names.get(&on) }),
             "doc.set" => {
-                w.documents.insert(on, params["value"].clone());
+                let documents = if params["name"] == apollo_layout::DOCUMENT { &mut w.documents } else { &mut w.names };
+                documents.insert(on, params["value"].clone());
                 json!({ "version": 1 })
             }
             "terminal.attach" => {
@@ -79,7 +87,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
                     return Err(json!({ "message": "no such terminal", "data": { "kind": "not_found" } }));
                 };
                 stream(channel, w.screens.get(address).cloned().unwrap_or_default().into_bytes());
-                json!({ "channel": channel, "size_control": false, "automatic_input": true, "terminal": terminal })
+                json!({ "channel": channel, "size_control": false, "terminal": terminal })
             }
             "terminal.run" => {
                 let mut started = scenes::terminal("t9", "", "/", &["claude"], None, params["labels"].clone());
@@ -95,24 +103,18 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
     })
 }
 
-/// The layout with the spaces that a picture describes as the window has them. The first is `w1`,
-/// its first tab `w1:t1`, and its first pane `w1:p1`.
+/// The layout with the spaces that a picture describes as the window has them.
 fn layout(described: &Value) -> Value {
     let Some(spaces) = described["spaces"].as_array() else { return described.clone() };
     let mut model = Model::default();
-    for (space, at) in spaces.iter().zip(1..) {
-        let mut panes = 0;
-        let tabs = space["tabs"].as_array().into_iter().flatten().zip(1..).map(|(tab, n)| {
-            let mut root: Node = serde_json::from_value(tab["root"].clone()).unwrap();
-            for id in root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>() {
-                panes += 1;
-                root.find_mut(&id).unwrap().id = format!("w{at}:p{panes}");
-            }
-            let mut tab = Tab::with_pane(&format!("w{at}:t{n}"), tab["name"].as_str().unwrap(), Node::block(String::new(), Content::Terminal { terminal: String::new() }));
-            tab.root = root;
-            tab
+    for space in spaces {
+        let tabs = space["tabs"].as_array().into_iter().flatten().map(|tab| {
+            let mut made = Tab::with_pane(tab["id"].as_str().unwrap(), tab["name"].as_str().unwrap(), Node::block(String::new(), Content::Terminal { terminal: String::new() }));
+            made.root = serde_json::from_value(tab["root"].clone()).unwrap();
+            made
         }).collect();
-        model.spaces.push(model::Space { id: format!("w{at}"), name: space["name"].as_str().unwrap_or_default().into(), folder: space["folder"].as_str().unwrap_or_default().into(), machine: None, tabs, active: None });
+        let text = |key: &str| space[key].as_str().unwrap_or_default().to_owned();
+        model.spaces.push(model::Space { id: text("id"), name: text("name"), folder: text("folder"), machine: None, tabs, active: None });
     }
     json!(crate::shared::Shared::of(&model, None, 1).layout())
 }

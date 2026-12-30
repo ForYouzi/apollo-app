@@ -13,11 +13,9 @@ Closing the window leaves them running; closing a pane or tab ends its terminals
 A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 
-Claude Code and Copilot come back in the same conversation. Copilot reports how by itself; Apollo does it for Claude Code on this computer, while its window is open. Claude Code keeps the options it was started with, and its first message is not sent again. If Apollo cannot carry everything over exactly, the pane gets a shell instead: for example an option it does not know, a value with line breaks, or a very long command. A conversation that is open in two terminals comes back in the one where you opened it last; the other gets a shell. Set `"restore_agents": false` in settings.json to turn off Apollo's part.
+Agents come back in the same conversation: see [Back in the conversation](#back-in-the-conversation).
 
 If the folder of an agent is gone when it should come back, its pane waits and keeps the conversation. A notification says which folder is missing. The agent starts by itself when the folder is there again. To start it in another folder, click the notification, or choose **Start in another folder…** in the command palette. An agent may find a conversation only in the folder it belongs to.
-
-On Windows, neither comes back while apollo-core runs as administrator, and Claude Code does not with `CLAUDE_CONFIG_DIR` set. In WSL, Claude Code does not come back.
 
 Programs go on while apollo-core restarts, or while the line to another machine is away. What you type or paste meanwhile goes to the same program when it is back, all of it and in order. After 10 seconds, with more than 64 KB, or when another program runs there, all of it is dropped, so that half a line never runs. `app.log` says so. With an apollo-core older than 0.1.0 on another machine, nothing you type meanwhile is kept.
 
@@ -49,7 +47,11 @@ Choose **Settings → Alerts** to show notifications in Apollo or through the op
 
 Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top with those it started, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
-apollo-core keeps the name exactly as you typed it. It is still there after Apollo, apollo-core or the computer restarts, and every window shows it. The name belongs to that kind of agent: when it ends, or another kind of agent runs in the terminal, the usual name shows. Yours is back when that kind runs there again.
+A name means one agent on its machine. When another agent there has it already, the box says **Agent name already in use**. If two agents get the same name anyway, for example from two programs at once, the older one keeps it and the next one gets a number, such as `Fix login 2`.
+
+apollo-core keeps the name. It is still there after Apollo, apollo-core or the computer restarts, and every window and Apollo TUI show it. The name belongs to that agent: when it ends, or another kind of agent runs in the terminal, the usual name shows, and another agent can take the name. Yours is back when the agent runs there again.
+
+In a shell, a command that takes a terminal takes the name too: `apollo-app do agent.focus --terminal "Fix login"`. An address such as `t7` wins over a name. For an agent on another machine you can write `box/Fix login`.
 
 A pane is called by the first of these that there is:
 
@@ -63,6 +65,41 @@ The number is the smallest one free in the space when the pane is made. It stays
 Click an agent to see it, or go through the list from top to bottom with the keys for the next and the previous agent: Alt+↓ and Alt+↑, on macOS Cmd+] and Cmd+[. An agent without a pane opens in **peek**, over your tab. Write to it in the field at the bottom: Enter sends, and Shift+Enter, Alt+Enter or Ctrl+J starts a new line. Tab gives the keys to its program, for a question with choices, and Tab goes back to the field. An agent that asks something gets no text: answer it with keys. Esc in the field closes the peek, and what you did not send is there the next time. Closing the peek leaves it running, also with the keys, the menu or the palette's **Close pane**. Going to a tab or a space closes it, too. When it ends, you are back at the agent that started it. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
+
+### Back in the conversation
+
+After a crash, a restart, an update or a shutdown, an agent is back in the conversation it had open. It works on this computer, on other machines and in WSL.
+
+For that, install the **hook** of the agent once on the machine where it runs. The hook is a small script that tells apollo-core which conversation is open:
+
+```sh
+apollo-app integration install claude
+apollo-app integration install codex --machine box
+apollo-app integration status
+apollo-app integration update
+apollo-app integration uninstall claude
+```
+
+- Hooks are there for `pi`, `omp`, `claude`, `codex`, `copilot`, `devin`, `droid`, `kimi`, `opencode`, `kilo`, `hermes`, `qodercli`, `qwen`, `cursor`, `mastracode`, `antigravity-cli`, `grok` and `letta`.
+- `status` says which hooks are installed and current. `update` replaces those that are out of date.
+- `install` adds the hook to the settings of the agent, and `uninstall` takes it out. Everything else in these files stays. When a file changes in the meantime, nothing is written.
+- Apollo TUI uses the same hooks.
+
+Without a hook, Claude Code on this computer still comes back while Apollo is open. Copilot and Pi also tell apollo-core by themselves.
+
+An agent comes back with the options it was started with, never with more rights, and its first message is not sent again. The pane gets a shell instead when that is not possible: with an option Apollo does not know, a value with line breaks, or a very long command. Apollo knows the options of Claude Code and Codex. The other agents come back when you started them without options, or only with one that picks a conversation.
+
+A conversation that is open in two terminals comes back in the newer one; the other gets a shell. On Windows, no agent comes back while apollo-core runs as administrator, and Claude Code and Codex do not with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set. Set `"restore_agents": false` in settings.json, and no agent comes back.
+
+### Agents in the background
+
+An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
+
+These agents are in the group **Background** at the end of the list, with those that they started below them. A pinned one stays under **Pinned**. An agent that a script or Apollo TUI left without a pane is there, too. They count and alert like every other agent, and the keys, the picker (**Go to space or tab…**) and the command palette reach them.
+
+Click one to see it in **peek**. Right-click it for more: **Keep as a tab** brings it back to the space it came from, or to the shown space when that one is gone. **End** stops it.
+
+They are still there after you close the window, and after apollo-core or the computer restarts.
 
 ## Git worktrees
 

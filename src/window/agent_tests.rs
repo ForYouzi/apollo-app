@@ -633,6 +633,38 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn the_menu_bar_closes_the_child_it_was_opened_over_or_nothing() {
+    in_own_process("menu_bar_keeps_child");
+}
+
+#[gpui::test]
+fn menu_bar_keeps_child(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("menu_bar_keeps_child") { return; }
+    let (view, cx, requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    // The child ends while the menu is open, long before the choice.
+    let ends = |cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |this, window, cx| {
+            let slot = this.terms.iter().find(|(_, t)| t.address == "t3").unwrap().0.clone();
+            this.terminal_ended(&slot, window, cx);
+        });
+        cx.executor().advance_clock(std::time::Duration::from_secs(60));
+        cx.run_until_parked();
+    };
+    let killed = |cx: &mut gpui::VisualTestContext| { cx.run_until_parked(); requests.try_iter().filter(|(method, _)| method == "terminal.kill").count() };
+    for (gone, key_first, kills) in [(false, false, 0), (true, false, 0), (true, true, 1)] {
+        view.update_in(cx, |this, window, cx| this.run("agent.focus", json!({"terminal":"t3"}), window, cx));
+        cx.run_until_parked();
+        cx.update(|_, cx| { let opened = cx.global::<gpui::AppMenuOpened>().0.clone(); opened(cx); });
+        if gone { ends(cx); }
+        // A key in the window: the menu was closed without a choice.
+        if key_first { cx.simulate_keystrokes("x"); }
+        view.update_in(cx, |this, window, cx| this.run_action("pane.close", window, cx));
+        assert_eq!(killed(cx), kills, "ended {gone}, key {key_first}");
+    }
+}
+
+#[test]
 fn a_menu_closes_the_child_it_was_opened_over_or_nothing() {
     in_own_process("menu_keeps_child");
 }

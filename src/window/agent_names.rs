@@ -365,7 +365,7 @@ impl AppWindow {
             "title": record.and_then(|r| r["title"].as_str()).unwrap_or_default(),
             "seq": agent.map_or(0, |a| a.seq), "since": record.and_then(crate::apc::agent_since),
             "pinned": record.and_then(|r| r.pointer("/labels/apollo.pinned")).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
-            "focused": false, "starter": null, "depth": 0,
+            "focused": false, "background": false, "starter": null, "depth": 0,
         })
     }
 
@@ -402,12 +402,15 @@ impl AppWindow {
         self.left_view = Some(LeftView { at: cx.background_executor().now(), pane: was.pane, front: self.front() });
     }
 
+    /// The menu bar opens: its commands are about what is in front now.
+    pub(super) fn menu_bar_opened(&mut self) { self.bar_view = self.shown_view(None); }
+
     /// Whether what a close was for is gone, so that it must not close what is there instead: the view
     /// that was in front went by itself less than a second ago, or since the menu with this command opened.
     /// `pane`: the one a click names.
     pub(super) fn close_is_late(&self, pane: Option<&str>, person: bool, cx: &App) -> bool {
         let about = |of: &Option<String>| pane.is_none() || of.is_none() || of.as_deref() == pane;
-        self.menu_view.as_ref().is_some_and(|v| person && about(&v.pane) && self.shown_view(v.pane.as_deref()).as_ref() != Some(v))
+        self.menu_view.as_ref().or(self.bar_view.as_ref()).is_some_and(|v| person && about(&v.pane) && self.shown_view(v.pane.as_deref()).as_ref() != Some(v))
             || self.left_view.as_ref().is_some_and(|v| about(&v.pane) && cx.background_executor().now() - v.at < Duration::from_secs(1) && self.front() == v.front)
     }
 

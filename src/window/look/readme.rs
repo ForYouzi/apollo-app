@@ -100,22 +100,22 @@ fn here(home: &str) -> World {
     let (shop, docs, infra) = (at("storefront"), at("docs-site"), at("infra"));
     World {
         terminals: vec![
-            terminal("t1", "zsh", &shop, &["zsh"], None, labels("shop", "dev")),
-            terminal("t2", "zsh", &shop, &["zsh"], None, labels("shop", "dev")),
-            terminal("t3", "zsh", &shop, &["zsh"], None, labels("shop", "tests")),
-            terminal("t4", "✳ Add a cart discount", &shop, &["claude"], Some(("claude-code", "working")), labels("shop", "cart")),
-            terminal("t5", "Fix the login redirect", &shop, &["codex"], Some(("codex", "blocked")), labels("shop", "login")),
-            terminal("t6", "✳ Write the install page", &docs, &["claude"], Some(("claude-code", "idle")), labels("docs", "install")),
-            terminal("t7", "Move CI to arm64", &infra, &["copilot"], Some(("copilot", "working")), labels("infra", "ci")),
+            terminal("t1", "zsh", &shop, &["zsh"], None, labels("w1", "w1:t1")),
+            terminal("t2", "zsh", &shop, &["zsh"], None, labels("w1", "w1:t1")),
+            terminal("t3", "zsh", &shop, &["zsh"], None, labels("w1", "w1:t2")),
+            terminal("t4", "✳ Add a cart discount", &shop, &["claude"], Some(("claude-code", "working")), labels("w1", "w1:t3")),
+            terminal("t5", "Fix the login redirect", &shop, &["codex"], Some(("codex", "blocked")), labels("w1", "w1:t4")),
+            terminal("t6", "✳ Write the install page", &docs, &["claude"], Some(("claude-code", "idle")), labels("w2", "w2:t1")),
+            terminal("t7", "Move CI to arm64", &infra, &["copilot"], Some(("copilot", "working")), labels("w3", "w3:t1")),
         ],
         screens: screens(&[("t1", DEV), ("t2", TREE), ("t3", DIFF)]),
         documents: [(String::new(), json!({ "spaces": [
-            { "id": "shop", "name": "storefront", "folder": shop, "tabs": [
-                tab("dev", "dev server", "row", &[("p1", "t1", ""), ("p2", "t2", "")]), tab("tests", "tests", "row", &[("p3", "t3", "")]),
-                tab("cart", "", "row", &[("p4", "t4", "")]), tab("login", "", "row", &[("p5", "t5", "")]),
+            { "id": "w1", "name": "storefront", "folder": shop, "tabs": [
+                tab("w1:t1", "dev server", "row", &[("w1:p1", "t1", ""), ("w1:p2", "t2", "")]), tab("w1:t2", "tests", "row", &[("w1:p3", "t3", "")]),
+                tab("w1:t3", "", "row", &[("w1:p4", "t4", "")]), tab("w1:t4", "", "row", &[("w1:p5", "t5", "")]),
             ] },
-            { "id": "docs", "name": "docs-site", "folder": docs, "tabs": [tab("install", "", "row", &[("p6", "t6", "")])] },
-            { "id": "infra", "name": "infra", "folder": infra, "tabs": [tab("ci", "", "row", &[("p7", "t7", "")])] },
+            { "id": "w2", "name": "docs-site", "folder": docs, "tabs": [tab("w2:t1", "", "row", &[("w2:p6", "t6", "")])] },
+            { "id": "w3", "name": "infra", "folder": infra, "tabs": [tab("w3:t1", "", "row", &[("w3:p7", "t7", "")])] },
         ] }))].into(),
         machines: json!({ "machines": [] }),
         ..Default::default()
@@ -128,18 +128,18 @@ fn with_devbox(home: &str, lost: bool) -> World {
     let after = if lost { LOST } else { "" };
     World {
         terminals: vec![
-            terminal("t1", "✳ Add a cart discount", &shop, &["claude"], Some(("claude-code", "working")), labels("shop", "cart")),
-            terminal("devbox/t1", "zsh", api, &["zsh"], None, labels("api", "server")),
-            terminal("devbox/t2", "zsh", api, &["zsh"], None, labels("api", "server")),
-            terminal("devbox/t3", "✳ Fix the login redirect", api, &["claude"], Some(("claude-code", "blocked")), labels("api", "login")),
-            terminal("devbox/t4", "Resume from a checkpoint", training, &["copilot"], Some(("copilot", "working")), labels("training", "resume")),
+            terminal("t1", "✳ Add a cart discount", &shop, &["claude"], Some(("claude-code", "working")), labels("w1", "w1:t1")),
+            terminal("devbox/t1", "zsh", api, &["zsh"], None, labels("w1", "w1:t1")),
+            terminal("devbox/t2", "zsh", api, &["zsh"], None, labels("w1", "w1:t1")),
+            terminal("devbox/t3", "✳ Fix the login redirect", api, &["claude"], Some(("claude-code", "blocked")), labels("w1", "w1:t2")),
+            terminal("devbox/t4", "Resume from a checkpoint", training, &["copilot"], Some(("copilot", "working")), labels("w2", "w2:t1")),
         ],
         screens: screens(&[("devbox/t1", &format!("{API}{after}")), ("devbox/t2", &format!("{LOG}{after}"))]),
         documents: [
-            (String::new(), json!({ "spaces": [{ "id": "shop", "name": "storefront", "folder": shop, "tabs": [tab("cart", "", "row", &[("p1", "t1", "")])] }] })),
+            (String::new(), json!({ "spaces": [{ "id": "w1", "name": "storefront", "folder": shop, "tabs": [tab("w1:t1", "", "row", &[("w1:p1", "t1", "")])] }] })),
             ("devbox".into(), json!({ "spaces": [
-                { "id": "api", "name": "api", "folder": api, "tabs": [tab("server", "api server", "row", &[("p1", "t1", ""), ("p2", "t2", "")]), tab("login", "", "row", &[("p3", "t3", "")])] },
-                { "id": "training", "name": "training", "folder": training, "tabs": [tab("resume", "", "row", &[("p4", "t4", "")])] },
+                { "id": "w1", "name": "api", "folder": api, "tabs": [tab("w1:t1", "api server", "row", &[("w1:p1", "t1", ""), ("w1:p2", "t2", "")]), tab("w1:t2", "", "row", &[("w1:p3", "t3", "")])] },
+                { "id": "w2", "name": "training", "folder": training, "tabs": [tab("w2:t1", "", "row", &[("w2:p4", "t4", "")])] },
             ] })),
         ].into(),
         files: vec![format!("{api}/redirect.ts")],
@@ -200,7 +200,7 @@ fn readme() {
 }
 
 fn on_this_computer(look: &mut Look, home: &str) {
-    look.run("pane.focus", json!({ "pane": "p2" }));
+    look.run("pane.focus", json!({ "pane": "w1:p2" }));
     shoot(look, "hero");
     look.click(247., 21., 1);
     look.point(700., 500.);
@@ -245,8 +245,8 @@ fn on_this_computer(look: &mut Look, home: &str) {
 }
 
 fn show_api(look: &mut Look) {
-    look.run("space.select", json!({ "id": "devbox/api" }));
-    look.run("pane.focus", json!({ "pane": "devbox/p2" }));
+    look.run("space.select", json!({ "id": "devbox/w1" }));
+    look.run("pane.focus", json!({ "pane": "devbox/w1:p2" }));
     look.wait();
 }
 

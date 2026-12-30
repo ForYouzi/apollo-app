@@ -79,6 +79,12 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) fn does(core: &Arc<Core>, words: &[&str], on: Option<&str>) -> Result<Vec<String>> {
+    let (verb, _) = parse(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())?;
+    There::new(core.clone(), on.map(str::to_owned))?.does(&verb)
+}
+
 /// A machine, and its files through its core.
 struct There { core: Arc<Core>, on: Option<String>, machine: Machine }
 
@@ -255,6 +261,27 @@ mod tests {
         }
         for wrong in ["", "install", "install gemini", "install vim", "status claude", "update --outdated-only", "status --machine", "remove claude"] {
             assert!(parse(&words(wrong)).is_err(), "{wrong}");
+        }
+    }
+
+    /// git on Windows may check them out with one, and then `sh` can't run them.
+    #[test]
+    fn no_installed_hook_has_a_carriage_return() {
+        struct Empty;
+        impl Files for Empty {
+            fn read(&self, _: &str) -> Result<Option<Vec<u8>>, String> { Ok(None) }
+            fn is_folder(&self, _: &str) -> Result<bool, String> { Ok(true) }
+        }
+        for (os, home) in [(Os::Macos, "/home/me"), (Os::Linux, "/home/me"), (Os::Windows, r"C:\Users\me")] {
+            for agent in hooks::AGENTS {
+                let plan = hooks::install(agent, &Machine { os, home: home.into(), env: BTreeMap::new() }, &Empty).unwrap();
+                let files: Vec<_> = plan.steps.iter().filter_map(|step| match step {
+                    Step::Put { path, bytes, .. } | Step::Change { path, after: bytes, .. } => Some((path, bytes)),
+                    _ => None,
+                }).collect();
+                assert!(!files.is_empty());
+                for (path, bytes) in files { assert!(!bytes.contains(&b'\r'), "{agent:?} {os:?}: {path}"); }
+            }
         }
     }
 

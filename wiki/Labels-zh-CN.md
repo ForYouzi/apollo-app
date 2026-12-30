@@ -63,15 +63,25 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 ## `apollo.name=<text>`、`apollo.name-kind=<kind>`：智能体的名称
 
 用户对智能体的称呼，与输入的完全一致：一行任意文本，最多
-1024 字节。它不是地址，两个智能体可以同名。
+1024 字节。名称保存在该机器 core 的文档 `apollo.names` 中，
+在那里一个名称只指一个智能体；标签跟随它。规则见
+[Agents](https://github.com/ForYouzi/apollo-core/wiki/Agents-zh-CN) 页面。程序只作为标签写入的名称会被接管，
+如果另一个智能体已用了它，则加上编号。
 
-`apollo.name-kind` 是该名称所属的智能体种类：Apollo 认识的智能体用 Apollo 的名称
+`apollo.name-kind` 是该名称所属的智能体种类：那个页面中的词
 （`claude`），否则用智能体报告的应用名，再否则用它的程序名。只有该类
 智能体在终端中运行时才显示名称；没有种类时不显示。用一次 `terminal.label`
-调用同时写入两者；两者都写空值即可移除名称。
+调用同时写入两者。
 
 在桌面应用中，mod 用 `agent.rename {terminal, name}` 命名，并
 从 `agents()` 读取 `agent_name`；它们从不自己写入这些标签。
+
+## `apollo.conversation`、`apollo.resume`：智能体如何恢复
+
+智能体的钩子写入 `apollo.conversation`、`apollo.conversation-pid` 和
+`apollo.conversation-folder`；第一个看到该智能体的客户端写入 `apollo.resume`。它们只对
+所指明的进程有效。[Agents](https://github.com/ForYouzi/apollo-core/wiki/Agents-zh-CN)
+页面描述了它们。其他程序不写入它们。
 
 ## `apollo.pane-name`、`apollo.space-name`：终端在哪里
 
