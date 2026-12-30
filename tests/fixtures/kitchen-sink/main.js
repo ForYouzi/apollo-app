@@ -146,6 +146,7 @@ import {
   setShared,
   nextCommand,
   watchFolder,
+  ask,
 } from "apollo";
 
 class ChildCard extends View {
@@ -492,6 +493,7 @@ export default class KitchenSink extends View {
       await acx.sleep(1);
       await exec("echo", ["ok"], { cwd: "/fixture/project", timeout: 5000 });
       await apc(["version"]);
+      (await ask("space.new", { name: "api" })).error?.trim();
       await readTextFile("/fixture/app/settings.json");
       await highlightCode("rs", ["fn main() {}"]);
       await pasteText("t1", "hello");
