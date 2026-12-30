@@ -1,4 +1,5 @@
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\..\distribution\uninstall.ps1"
 . "$PSScriptRoot\install-windows.ps1"
 
 function Assert($Condition, $Message) {
@@ -42,59 +43,136 @@ try {
     Assert ($shell.CreateShortcut($menu).TargetPath -eq "$destination\apollo-app.exe") "Did not keep the shortcut"
 
     # An Apollo in the folder it had up to v0.2.5 moves whole, or not at all.
-    $old = Join-Path $tmp $apolloOldFolder
     $keys = "Software\apollo-install-test-$([guid]::NewGuid().ToString('N'))"
     $user = [Microsoft.Win32.Registry]::CurrentUser
-    function Reset-Old {
-        Remove-Item -LiteralPath $old, $destination -Recurse -Force -ErrorAction SilentlyContinue
+    # Each case has folders and keys of its own.
+    function New-Case($Name, $NewBuild) {
+        $script:programs = Join-Path $tmp "$Name\Programs"
+        $script:old = Join-Path $tmp "$Name\$apolloOldFolder"
+        $script:new = Join-Path $programs 'apollo-app'
+        $script:menu = Join-Path $tmp "$Name\Apollo.lnk"
+        $script:case = "$keys\$Name"
+        $script:newBuild = $NewBuild
         New-Item -ItemType Directory -Path $old -Force | Out-Null
-        foreach ($name in 'apollo-app.exe', 'apollo-app.svg', 'uninstall-apollo.ps1') { Set-Content -LiteralPath "$old\$name" -Value "old" }
-        $user.DeleteSubKeyTree($keys, $false)
-        $key = $user.CreateSubKey("$keys\Environment")
-        $key.SetValue('Path', "%USERPROFILE%\bin;$old\;C:\other", [Microsoft.Win32.RegistryValueKind]::ExpandString)
-        $key.Close()
-        Register-ApolloUninstall $old '0.2.5' "$keys\Apollo"
-        Remove-Item -LiteralPath $menu -Force -ErrorAction SilentlyContinue
-        $link = $shell.CreateShortcut($menu); $link.TargetPath = "$old\apollo-app.exe"; $link.Save()
-        Install-ApolloAppFiles $binary $icon $destination
+        foreach ($file in $apolloFiles) { Set-Content -LiteralPath "$old\$file" -Value "old" }
+        Set-Path "%USERPROFILE%\bin;$old\;C:\other"
+        Register-ApolloUninstall $old '0.2.5' "$case\Apollo"
+        Set-Shortcut "$old\apollo-app.exe"
+        if ($NewBuild) {
+            Set-Content -LiteralPath "$tmp\before.exe" -Value $NewBuild
+            Install-ApolloAppFiles "$tmp\before.exe" $icon $new
+        }
     }
-    function Get-Path { $k = $user.OpenSubKey("$keys\Environment"); try { $k.GetValue('Path', $null, 'DoNotExpandEnvironmentNames') } finally { $k.Close() } }
-    function Get-Entry($Name) { $k = $user.OpenSubKey("$keys\Apollo"); try { $k.GetValue($Name) } finally { $k.Close() } }
-    function Assert-Before($What) {
-        Assert ((Get-Path) -eq "%USERPROFILE%\bin;$old\;C:\other") "$What changed PATH"
-        Assert ($shell.CreateShortcut($menu).TargetPath -eq "$old\apollo-app.exe") "$What changed the shortcut"
-        Assert ((Get-Entry 'InstallLocation') -eq $old -and (Get-Entry 'DisplayVersion') -eq '0.2.5') "$What changed Installed apps"
-        Assert ((Get-Content "$old\apollo-app.exe") -eq "old") "$What touched the old folder"
+    function Set-Path($Value) { $k = $user.CreateSubKey("$case\Environment"); try { $k.SetValue('Path', $Value, [Microsoft.Win32.RegistryValueKind]::ExpandString) } finally { $k.Close() } }
+    function Get-Path { $k = $user.OpenSubKey("$case\Environment"); try { $k.GetValue('Path', $null, 'DoNotExpandEnvironmentNames') } finally { $k.Close() } }
+    function Get-Entry($Name) { $k = $user.OpenSubKey("$case\Apollo"); try { $k.GetValue($Name) } finally { $k.Close() } }
+    function Set-Shortcut($Target) { $l = $shell.CreateShortcut($menu); $l.TargetPath = $Target; $l.Save() }
+    function Install-Case { Install-Apollo $binary $icon $old $new '1.0.0' $menu "$case\Apollo" "$case\Environment" }
+    function Get-Programs { (Get-ChildItem -LiteralPath $programs | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ' }
+    function Assert-Before($What, $Target = "$old\apollo-app.exe", $Location = $old) {
+        Assert ((Get-Path) -eq "%USERPROFILE%\bin;$old\;C:\other") "$What changed PATH: $(Get-Path)"
+        Assert ($shell.CreateShortcut($menu).TargetPath -eq $Target) "$What changed the shortcut"
+        Assert ((Get-Entry 'InstallLocation') -eq $Location -and (Get-Entry 'DisplayVersion') -eq '0.2.5') "$What changed Installed apps"
+        foreach ($file in $apolloFiles) { Assert ((Get-Content "$old\$file") -eq "old") "$What touched the old folder" }
+        $there = @($(if ($newBuild) { 'apollo-app' }); Split-Path $old -Leaf) | Where-Object { $_ }
+        Assert ((Get-Programs) -eq ($there -join ' ')) "$What left $(Get-Programs)"
+        if ($newBuild) { Assert ((Get-Content "$new\apollo-app.exe") -eq $newBuild) "$What lost the build that was in the new folder" }
     }
+    function Assert-Installed($What) {
+        Assert ($shell.CreateShortcut($menu).TargetPath -eq "$new\apollo-app.exe") "${What}: the shortcut does not lead to the new folder"
+        Assert ((Get-Entry 'InstallLocation') -eq $new -and (Get-Entry 'DisplayVersion') -eq '1.0.0') "${What}: Installed apps does not have the new folder"
+        Assert ((Get-Content "$new\apollo-app.exe") -eq "new build") "${What}: not the new build"
+    }
+    # By names that Install-Apollo has no variable of: a function sees its caller's.
+    $realRegister = ${function:Register-ApolloUninstall}
+    $realShortcut = ${function:Install-ApolloShortcut}
     try {
-        Reset-Old
-        Assert (Move-ApolloInstall $old $destination '1.0.0' $menu "$keys\Apollo" "$keys\Environment") "The old install did not move"
-        Assert ((Get-Path) -eq "%USERPROFILE%\bin;$destination;C:\other") "PATH did not move: $(Get-Path)"
-        Assert ($shell.CreateShortcut($menu).TargetPath -eq "$destination\apollo-app.exe") "The shortcut did not move"
-        Assert ((Get-Entry 'InstallLocation') -eq $destination -and (Get-Entry 'DisplayVersion') -eq '1.0.0') "Installed apps did not move"
-        Assert (-not (Test-Path -LiteralPath $old)) "The old folder is still there"
+        foreach ($newBuild in $null, 'an earlier build') {
+            $name = if ($newBuild) { 'both' } else { 'move' }
+            New-Case $name $newBuild
+            $script:registered = 0
+            function Register-ApolloUninstall { $script:registered++; & $realRegister @args }
+            $moved = Install-Case
+            ${function:Register-ApolloUninstall} = $realRegister
+            Assert ($moved -eq $true) "The old install did not move"
+            Assert ($script:registered -eq 1) "Registered $script:registered times"
+            Assert-Installed "A move"
+            Assert ((Get-Path) -eq "%USERPROFILE%\bin;$new;C:\other") "PATH did not move: $(Get-Path)"
+            Assert ((Get-Programs) -eq 'apollo-app') "A move left $(Get-Programs)"
 
-        # The last step that can fail: all before it is undone.
-        Reset-Old
-        function Rename-Item { throw "injected" }
-        $failed = $false
-        try { Move-ApolloInstall $old $destination '1.0.0' $menu "$keys\Apollo" "$keys\Environment" } catch { $failed = $true }
-        Remove-Item Function:Rename-Item
-        Assert $failed "A failed move reported success"
-        Assert-Before "A failed move"
-        Assert (-not (Test-Path -LiteralPath $destination)) "A failed move left the new folder"
+            # Each step that can fail, with all before it done.
+            New-Case "$name-shortcut" $newBuild
+            function Install-ApolloShortcut { & $realShortcut @args; throw "injected" }
+            $failed = $null
+            try { Install-Case } catch { $failed = "$_" }
+            ${function:Install-ApolloShortcut} = $realShortcut
+            Assert ($failed -eq 'injected') "A failed shortcut: $failed"
+            Assert-Before "A failed shortcut"
 
-        # Somebody else's folder of that name.
-        Reset-Old
+            New-Case "$name-register" $newBuild
+            function Register-ApolloUninstall { & $realRegister @args; throw "injected" }
+            $failed = $null
+            try { Install-Case } catch { $failed = "$_" }
+            ${function:Register-ApolloUninstall} = $realRegister
+            Assert ($failed -eq 'injected') "A failed registration: $failed"
+            Assert-Before "A failed registration"
+
+            New-Case "$name-aside" $newBuild
+            function Rename-Item {
+                param($LiteralPath, $NewName)
+                if ($LiteralPath -eq $old) { throw "injected" }
+                Microsoft.PowerShell.Management\Rename-Item -LiteralPath $LiteralPath -NewName $NewName
+            }
+            $failed = $null
+            try { Install-Case } catch { $failed = "$_" }
+            Remove-Item Function:Rename-Item
+            Assert ($failed -eq 'injected') "A failed last step: $failed"
+            Assert-Before "A failed last step"
+
+            # What isn't ours is found before anything changes.
+            New-Case "$name-other-shortcut" $newBuild
+            Set-Shortcut "$tmp\other.exe"
+            $failed = $null
+            try { Install-Case } catch { $failed = "$_" }
+            Assert ($failed -like 'Another application owns *') "Another program's shortcut: $failed"
+            Assert-Before "Another program's shortcut" "$tmp\other.exe"
+
+            New-Case "$name-other-entry" $newBuild
+            $k = $user.OpenSubKey("$case\Apollo", $true); $k.SetValue('InstallLocation', "$tmp\other"); $k.Close()
+            $failed = $null
+            try { Install-Case } catch { $failed = "$_" }
+            Assert ($failed -like 'Another installation owns *') "Another installation's entry: $failed"
+            Assert-Before "Another installation's entry" "$old\apollo-app.exe" "$tmp\other"
+        }
+
+        # Somebody else's folder of that name, and no Apollo yet.
+        New-Case 'theirs'
         Set-Content -LiteralPath "$old\theirs.txt" -Value "keep"
-        Assert (-not (Move-ApolloInstall $old $destination '1.0.0' $menu "$keys\Apollo" "$keys\Environment")) "Moved a folder that isn't ours"
-        Assert-Before "Another app's folder"
+        Remove-Item -LiteralPath $menu
+        $user.DeleteSubKey("$case\Apollo")
+        Assert ((Install-Case) -eq $false) "Moved a folder that isn't ours"
+        Assert-Installed "Beside another app"
+        Assert ((Get-Path) -eq "%USERPROFILE%\bin;$old\;C:\other;$new") "Another app's folder: PATH is $(Get-Path)"
+        Assert ((Get-ChildItem -LiteralPath $old).Count -eq 4 -and (Get-Content "$old\apollo-app.exe") -eq "old") "Touched another app's folder"
+
+        # The first one: a failure leaves nothing.
+        New-Case 'first'
+        foreach ($file in $apolloFiles) { Remove-Item -LiteralPath "$old\$file" }
+        Remove-Item -LiteralPath $menu
+        $user.DeleteSubKey("$case\Apollo")
+        $k = $user.OpenSubKey("$case\Environment", $true); $k.DeleteValue('Path'); $k.Close()
+        function Register-ApolloUninstall { & $realRegister @args; throw "injected" }
+        $failed = $null
+        try { Install-Case } catch { $failed = "$_" }
+        ${function:Register-ApolloUninstall} = $realRegister
+        Assert ($failed -eq 'injected') "A failed first install: $failed"
+        Assert ($null -eq (Get-Path) -and -not (Test-Path -LiteralPath $menu) -and -not (Test-Path -LiteralPath $new) -and -not (Test-Path "HKCU:\$case\Apollo")) "A failed first install left something"
+        Assert ((Install-Case) -eq $false) "Moved an empty folder"
+        Assert-Installed "A first install"
+        Assert ((Get-Path) -eq $new) "A first install: PATH is $(Get-Path)"
     } finally {
         $user.DeleteSubKeyTree($keys, $false)
     }
-    Remove-Item -LiteralPath $old, $destination, $menu -Recurse -Force -ErrorAction SilentlyContinue
-    Set-Content -LiteralPath $binary -Value "new build"
-    Install-ApolloAppFiles $binary $icon $destination
 
     # Fail the promotion, then the rollback too, using real moves otherwise.
     function Rename-Item {
