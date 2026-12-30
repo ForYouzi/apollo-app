@@ -194,6 +194,21 @@ When a machine cannot be reached, its box says **away** and for how long. What r
 Each machine keeps its spaces, tabs and splits in its core. Connected screens share that structure and the live terminals, but keep their own focus and zoom.
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.
 
+## From a shell
+
+`apollo-app --help` lists what the command can do. These work without a window or apollo-core:
+
+### Complete commands with Tab
+
+`apollo-app completion` prints a script for your shell. It completes the words of `apollo-app`, every [command](Commands) and its arguments. Load it when the shell starts:
+
+| Shell | Line | File |
+| --- | --- | --- |
+| zsh | `source <(apollo-app completion zsh)` | `~/.zshrc`, after `compinit` |
+| bash | `eval "$(apollo-app completion bash)"` | `~/.bashrc` |
+| fish | `apollo-app completion fish \| source` | `~/.config/fish/config.fish` |
+| PowerShell | `apollo-app completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
 ## Logs
 
 Apollo writes `app.log` in its home, `~/.config/apollo-app`. Each entry is one line: the time in UTC, the level, the app with its process ID, and what happened.

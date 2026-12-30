@@ -194,6 +194,21 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 每台机器把自己的空间、标签页和拆分保存在它的 core 中。连接到它的各个屏幕共享这一结构和活动终端，但各自保留焦点和缩放。
 只要远程机器和 core 保持运行，关闭本地窗口或让笔记本睡眠都不会中断远程工作。
 
+## 在 shell 中
+
+`apollo-app --help` 列出这个命令能做什么。下面的功能不需要窗口，也不需要 apollo-core：
+
+### 用 Tab 补全命令
+
+`apollo-app completion` 会打印适用于你的 shell 的脚本。它补全 `apollo-app` 的各个用法、每个[命令](Commands-zh-CN)及其参数。在 shell 启动时加载它：
+
+| Shell | 要添加的一行 | 文件 |
+| --- | --- | --- |
+| zsh | `source <(apollo-app completion zsh)` | `~/.zshrc`，放在 `compinit` 之后 |
+| bash | `eval "$(apollo-app completion bash)"` | `~/.bashrc` |
+| fish | `apollo-app completion fish \| source` | `~/.config/fish/config.fish` |
+| PowerShell | `apollo-app completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
 ## 日志
 
 Apollo 在自己的主目录 `~/.config/apollo-app` 中写入 `app.log`。每条记录占一行：UTC 时间、级别、应用及其进程 ID，以及发生的事情。

@@ -1015,6 +1015,9 @@ apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors
 apollo-app commands    # every command and its arguments
 ```
 
+`apollo-app completion zsh|bash|fish|powershell` prints a script that completes these with Tab, the
+commands and their arguments too. The person loads it in the shell's own start file; `apollo-app completion` says how.
+
 `apollo-app do` prints what the command made (`{ "space", "tab",
 "terminal" }`, `{ "pane", "terminal" }`) or `{ "error": "..." }` and exits 1.
 
