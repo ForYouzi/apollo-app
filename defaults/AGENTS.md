@@ -57,6 +57,9 @@ commands. They're rewritten on every start to match this version.
   `settings.error`, `programs.error`). Check after every edit.
 - `app.log` says when the app or a mod failed, in the app's own words (`log` in `settings.json`,
   below). What exactly a script said is in `apollo-app check`.
+- `apollo-app check-settings` reads `settings.json`, `keys.json`, `programs.json`, `themes/` and
+  `layouts/` without a window, says what does not count, also a setting the app doesn't
+  have, and exits 1 when something is wrong. It changes nothing.
 - `apollo-app check <mod folder>` loads a mod once and checks its initial
   description and eager native elements, including virtual lists and motion.
   It does not lay out the mod or run deferred rows, nested renders, or later
@@ -1015,6 +1018,9 @@ apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors
 apollo-app commands    # every command and its arguments
 ```
 
+`apollo-app report` prints what a report about a bug needs: versions, the system, whether the
+settings are all right, and counts. It has no names, paths or texts, and works without a window or a core.
+
 `apollo-app completion zsh|bash|fish|powershell` prints a script that completes these with Tab, the
 commands and their arguments too. The person loads it in the shell's own start file; `apollo-app completion` says how.
 
@@ -1041,9 +1047,22 @@ What's about the user, never a look:
   it, Apollo plays a sound and (unless they're looking) posts a notification
   that goes there when clicked. `done` / `blocked` replace the bundled MP3s
   (path absolute or relative to `~/.config/apollo-app`). Changes apply live,
-  including the Play buttons in Settings > Alerts.
+  including the Play buttons in Settings > Alerts. `"off_for": ["codex"]` turns the
+  sounds off for these kinds of agents, by their keys in `programs.json`; their
+  notifications still show.
 - `notifications`: `"in_app"` (default) shows app and agent notifications as
   toasts. `"system"` sends them to the OS. Change this live in Settings > Alerts.
+  `"off"`, only in the file, shows none when an agent needs the person or finishes;
+  the sounds still play, the agent lists still show it, and what the app and
+  mods themselves have to say (an error, a saved file) still shows as a toast.
+- `start_folder`: where a new space, tab or split starts when nobody named a folder,
+  such as `"~/code"`, or `"~"` for the home. Without it, that is where the focused
+  terminal is. On another machine `~` is the home there. If the folder isn't there,
+  the terminal starts in the home. A `folder` in a command always wins.
+- `history_mb`: how much history a terminal keeps, in whole MB from 0 to 1024, in
+  apollo-core and in this window. It counts for terminals that start after the
+  change. Without it, core keeps what its own `history_mb` says (5 MB) and the
+  window up to 10,000 lines. Each terminal can take that much memory.
 - `core`: the apollo-core binary to use, when it isn't where Apollo looks
   (PATH, the login shell's PATH, `~/.local/bin`, Homebrew, mise, Nix,
   cargo; on Windows `%LOCALAPPDATA%\Programs\apollo-core`). Read at start. Any other

@@ -827,6 +827,9 @@ impl Core {
         if let Some((cols, rows)) = size {
             params["size"] = json!({"cols": cols, "rows": rows});
         }
+        if let Some(mb) = crate::vt::history_mb() {
+            params["history_mb"] = mb.into();
+        }
         let r = match self.call("terminal.run", params) {
             // The program may be running: use its terminal rather than start a second one.
             Err(e) if error_data(&e, "started") == Some("unknown") => {
