@@ -268,15 +268,17 @@ fn a_program_with_a_place_goes_on_and_an_imported_one_starts_once_on_a_real_core
     look.wait();
     assert!(!other.runs(&starter) && get(&helper)["pid"].is_u64());
 
+    // The app never asks this itself.
+    let park = |terminal: &str| { let method = "terminal.park"; core.call(method, json!({ "terminals": [terminal] })).unwrap(); };
     let imported = run(json!({ "keep": true, "recovery": "manual", "labels": { "tui.import": "work/w1", "tui.import.run": "x" } }));
-    core.call("terminal.park", json!({ "terminals": [imported] })).unwrap();
+    park(&imported);
     for _ in 0..3 { look.wait(); }
     assert_eq!(get(&imported)["waiting"], true, "nothing shows it yet");
     other.write(&Intent::Adopt { terminal: imported.clone(), content: Box::new(Pane::new(imported.clone())), to: tab("w1", "imported") });
     until(&mut look, "its program", |_| get(&imported)["pid"].is_u64() && get(&imported)["labels"]["tui.import.run"].is_null());
     assert!(look.edit(|this, _, _| this.model.pane_of(&imported).is_some()));
     // A person puts it aside: it waits.
-    core.call("terminal.park", json!({ "terminals": [imported] })).unwrap();
+    park(&imported);
     let end = Instant::now() + Duration::from_secs(8);
     while Instant::now() < end { look.wait(); }
     assert_eq!(get(&imported)["waiting"], true);
