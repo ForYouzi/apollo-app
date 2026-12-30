@@ -63,7 +63,6 @@ jobs:
           # Match release's glibc floor and native platform runners.
           - { platform: linux-x86_64, runner: ubuntu-22.04 }
           - { platform: macos-aarch64, runner: macos-15 }
-          - { platform: macos-x86_64, runner: macos-15-intel }
           - { platform: windows-x86_64, runner: windows-2022 }
     runs-on: ${{ matrix.runner }}
     # Linux also builds and draws v0.2.5, half an hour when that isn't in the cache.
@@ -200,9 +199,8 @@ jobs:
       - name: Windows renderer tests (WARP)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p gpui-pre-windows --lib
-      # Windows runners lack an interactive desktop and the Intel macOS runner
-      # has no Metal GPU. Linux uses headless Vulkan in the suite above; Apple
-      # silicon macOS exercises the native window renderer here.
+      # Windows runners lack an interactive desktop. Linux uses headless Vulkan in the suite above;
+      # macOS exercises the native window renderer here.
       - name: Screenshot pixels
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'macos-aarch64' }}
         timeout-minutes: 5

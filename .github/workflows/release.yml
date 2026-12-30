@@ -28,7 +28,8 @@ jobs:
       matrix:
         include:
           - { platform: macos-aarch64, runner: macos-15, arch: arm64 }
-          - { platform: macos-x86_64, runner: macos-15-intel, arch: x86_64 }
+          # Built on Apple silicon as well; its program runs there through Rosetta for the check below.
+          - { platform: macos-x86_64, runner: macos-15, arch: x86_64, triple: x86_64-apple-darwin }
           - { platform: windows-x86_64, runner: windows-2022, arch: x86_64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -37,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { submodules: true, persist-credentials: false }
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        with: { toolchain: "${{ env.RUST_TOOLCHAIN }}" }
+        with: { toolchain: "${{ env.RUST_TOOLCHAIN }}", targets: "${{ matrix.triple }}" }
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with: { version: "${{ env.ZIG_VERSION }}" }
       # Zig packages whose host can be down (vendor/zig-packages/README.md).
@@ -46,7 +47,7 @@ jobs:
         run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
       # Developer ID signing and notarization turn on once these secrets exist;
       # without them the app is signed ad hoc (scripts/mac-sign, scripts/mac-notarize).
-      - run: scripts/package
+      - run: scripts/package ${{ matrix.triple }}
         env:
           APPLE_CERTIFICATE_P12: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_P12 || '' }}
           APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
