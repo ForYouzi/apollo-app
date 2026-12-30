@@ -3986,7 +3986,7 @@ impl AppWindow {
 
     fn run_key(&mut self, name: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
         // Close the dialog holding the keyboard, not the terminal behind it.
-        if closes_shown(&crate::keys::current(name), &args) && self.shown_overlays().any(|o| o.kind.modal_keys())
+        if closes_shown(name, &args) && self.shown_overlays().any(|o| o.kind.modal_keys())
         {
             self.run("overlay.close", json!({}), window, cx);
         } else {
@@ -4047,9 +4047,6 @@ impl AppWindow {
     fn run_command(&mut self, name: &str, mut args: Value, person: bool, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
         #[cfg(test)]
         self.seed_layouts();
-        // A mod someone edited under 0.1.0 still says project.* / context.*.
-        let current = crate::keys::current(name);
-        let name = current.as_str();
         // `name:value`, as in keys.json.
         if let Some((n, v)) = name.split_once(':')
             && let Some(c) = crate::commands::find(n)
@@ -8984,10 +8981,10 @@ export default class Probe extends View {
         seed(cx, "test", true, "6", true);
         std::fs::write(crate::settings::path(), r#"{"layouts":{"test":{"gap":"6","meter":true}}}"#).unwrap();
         // What a mod keeps for one layout goes along with a copy, and goes with a reset.
-        let kept = |layout: &str| crate::mods::shared(&json!(["sidebar.folded", layout]).to_string()).filter(|v| !v.is_null());
-        for layout in ["test", "main"] { crate::mods::set_shared(json!(["sidebar.folded", layout]).to_string(), json!(true)); }
+        let kept = |layout: &str| crate::mods::shared(&json!(["sidebar.width", layout]).to_string()).filter(|v| !v.is_null());
+        for layout in ["test", "main"] { crate::mods::set_shared(json!(["sidebar.width", layout]).to_string(), json!(300)); }
         view.update_in(cx, |this, window, cx| this.run("layout.clone", json!({"name":"test","as":"copy"}), window, cx));
-        assert_eq!((kept("test"), kept("copy")), (Some(json!(true)), Some(json!(true))));
+        assert_eq!((kept("test"), kept("copy")), (Some(json!(300)), Some(json!(300))));
         let (file, clicks) = persisted("copy");
         assert_eq!(file["children"], source["children"]);
         assert_eq!(clicks["nodes"]["meter"]["hidden"], false);
@@ -9004,7 +9001,7 @@ export default class Probe extends View {
         assert_eq!(crate::mods::shared(&theirs), Some(json!("a mod's own")));
         assert_eq!(std::fs::read_to_string(super::layout_path("main")).unwrap(), include_str!("../defaults/layouts/main.json"));
         assert!(!super::state_path("main").exists());
-        assert_eq!((kept("main"), kept("test")), (None, Some(json!(true))));
+        assert_eq!((kept("main"), kept("test")), (None, Some(json!(300))));
     }
 
     #[test]

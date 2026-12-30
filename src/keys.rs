@@ -74,14 +74,13 @@ impl CommandBinding {
         }
         let name = self.value.get("command").and_then(Value::as_str)
             .ok_or("key binding command must be a string")?;
-        let name = current(name);
-        let command = crate::commands::find(&name).ok_or_else(|| format!("unknown key binding command {name:?}"))?;
+        let command = crate::commands::find(name).ok_or_else(|| format!("unknown key binding command {name:?}"))?;
         let args = self.value.get("args").cloned().unwrap_or_else(|| json!({}));
         if !args.is_object() {
             return Err(format!("{name}: key binding args must be an object"));
         }
         crate::commands::validate_args(command, &args)?;
-        Ok((name, args))
+        Ok((name.to_owned(), args))
     }
 }
 
@@ -97,12 +96,7 @@ pub fn listing() -> Vec<(String, String, String)> {
     for (s, keys) in sections {
         for (k, a) in keys {
             match a {
-                Binding::String(a) => {
-                    let a = current(&a);
-                    if !gone_mod(&a) {
-                        out.push((s.clone(), k, a));
-                    }
-                }
+                Binding::String(a) => if !gone_mod(&a) { out.push((s.clone(), k, a)) },
                 Binding::Object(a) => out.push((s.clone(), k, serde_json::Value::Object(a).to_string())),
             }
         }
@@ -187,26 +181,7 @@ fn tab(section: &str) -> Result<KeyBindingContextPredicate, String> {
     }
 }
 
-/// 0.1.0's words in a keys.json from then (installed once, so still theirs):
-/// projects became spaces, contexts tabs, the start popup the new tab.
-pub(crate) fn current(action: &str) -> String {
-    if action == "mod.open:start" {
-        return "tab.new".into();
-    }
-    let command = |a: &str| crate::commands::find(a.split_once(':').map_or(a, |(n, _)| n)).is_some();
-    for (old, new) in [("project.", "space."), ("context.", "tab.")] {
-        if let Some(rest) = action.strip_prefix(old) {
-            let renamed = format!("{new}{rest}");
-            // Only a command that was renamed: a mod named `project` keeps its own.
-            if command(&renamed) && !command(action) {
-                return renamed;
-            }
-        }
-    }
-    action.to_owned()
-}
-
-/// A mod's command whose mod is gone (0.1.x's `ribbon.next`): bound to nothing.
+/// A mod's command whose mod is gone: bound to nothing.
 fn gone_mod(action: &str) -> bool {
     let name = action.split_once(':').map_or(action, |(n, _)| n);
     crate::commands::find(name).is_none()
@@ -284,7 +259,7 @@ fn parse_on(text: &str, os: gpui::OperatingSystem) -> Result<Vec<KeyBinding>, St
         };
         for (keys, action) in keys {
             let mut string = match action {
-                Binding::String(action) => Some(current(action)),
+                Binding::String(action) => Some(action.clone()),
                 Binding::Object(_) => None,
             };
             if let Some(action) = &string {
