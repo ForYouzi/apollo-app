@@ -15,6 +15,7 @@ mock.module("apollo", () => ({
   run: (name: string, args: unknown) => { ran.push([name, args]); return null; },
   machineLabel: (name: string) => app.labels?.[name] ?? name,
   machineRecords: () => app.records ?? null,
+  machines: () => app.machines,
   terminals: () => live, settings: () => ({ wsl: app.wsl }), window: () => ({ platform: app.platform }),
 }));
 // Installs in progress are remembered by the module: every test gets its own.
@@ -35,7 +36,7 @@ let screen = "", echo = true, exit: number | null = null, add: (args: string[]) 
 beforeEach(async () => {
   ({ Setup } = await import(`../defaults/mods/machine-add/setup.js?${fresh++}`));
   setSystemTime(new Date("2026-12-28T10:00:00Z"));
-  [calls, sent, ran, live, machines, app] = [[], [], [], [], [], { platform: "macos" }];
+  [calls, sent, ran, live, machines, app] = [[], [], [], [], [], { platform: "macos", machines: ["devbox", "dev", "lisbon", "remote", "late", "two"].map((name) => ({ name, layout: "ready" })) }];
   [screen, echo, exit, names] = ["", true, null, ["apollo-core", "apc"]];
   add = () => fails("needs_login", "devbox wants a login typed by a person (a password or a code)");
   typing = () => {};
@@ -600,4 +601,46 @@ test("text from another machine is safe to show", () => {
   expect(shown("a\u001b[31mb\u202e\n\n  c  \n")).toBe("a[31mb\nc");
   expect(shown("x\n".repeat(50)).split("\n").length).toBe(6);
   expect(shown("y".repeat(5000)).length).toBe(600);
+});
+
+test("a machine is ready once a space can be opened there, and the dialog waits for that only a while", async () => {
+  const later = async (setup: any, ms: number) => { setSystemTime(new Date(Date.now() + ms)); await setup.tick(); };
+  add = () => json({ name: "devbox" });
+  app.machines = [];
+  const added = started();
+  await added.setup.start();
+  expect(added.setup.step).toEqual({ at: "connecting" });
+  app.machines = [{ name: "devbox", layout: "loading" }];
+  await later(added.setup, 400);
+  expect(added.setup.step).toEqual({ at: "connecting" });
+  app.machines = [{ name: "devbox", layout: "ready" }];
+  await later(added.setup, 400);
+  expect(added.setup.step).toEqual({ at: "ready", name: "devbox" });
+  expect(added.steps.filter((step) => step.at === "ready").length).toBe(1);
+
+  // Its layout can't be read: the machine is there all the same.
+  app.machines = [{ name: "devbox", layout: "unavailable" }];
+  const slow = started();
+  await slow.setup.start();
+  await later(slow.setup, 4900);
+  expect(slow.setup.step.at).toBe("connecting");
+  await later(slow.setup, 100);
+  expect(slow.setup.step).toEqual({ at: "ready", name: "devbox" });
+
+  // Somebody else added it while this one was not done, and looks again and again.
+  add = () => fails("apc_missing", "apc is not installed on devbox");
+  const other = started();
+  await other.setup.start();
+  machines = [{ name: "devbox", target: "devbox", state: "connected" }];
+  for (let i = 0; i < 6; i++) { await other.setup.check(); await later(other.setup, 1000); }
+  expect(other.setup.step).toEqual({ at: "ready", name: "devbox" });
+
+  // Left meanwhile: nothing comes any more.
+  machines = [];
+  add = () => json({ name: "devbox" });
+  const left = started();
+  await left.setup.start();
+  await left.setup.cancel();
+  await later(left.setup, 6000);
+  expect(left.steps.some((step) => step.at === "ready")).toBe(false);
 });

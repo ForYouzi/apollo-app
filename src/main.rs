@@ -39,6 +39,7 @@ mod sound;
 mod spawn;
 mod sprites;
 mod terminal;
+mod typing;
 mod update;
 mod update_notes;
 mod vt;

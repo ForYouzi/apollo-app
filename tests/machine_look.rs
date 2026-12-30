@@ -120,7 +120,7 @@ mod look {
             let calls = calls.clone();
             module = module.function(name, move |a| { calls.borrow_mut().push(json!([name, from_host(a.value(0)?), a.get(1).map(from_host)])); Ok(if name == "openOverlay" { "o1".into() } else { HostValue::Null }) });
         }
-        module = module.function("machineLabel", |a| Ok(a.string(0)?.into())).function("machines", |_| Ok(HostValue::Array(vec![]))).function("machineRecords", |_| Ok(HostValue::Null));
+        module = module.function("machineLabel", |a| Ok(a.string(0)?.into())).function("machines", |_| Ok(to_host(&json!([{"name":"lisbon","layout":"ready"}])))).function("machineRecords", |_| Ok(HostValue::Null));
         let (exec, apc, send) = (fake.clone(), fake.clone(), fake.clone());
         module
             .async_function("exec", move |a| Ok(std::future::ready(Ok(output(&exec, a.string(0)?, &strings(a.value(1)?))))))
