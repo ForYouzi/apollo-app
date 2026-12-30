@@ -137,8 +137,7 @@ impl AppWindow {
             && let Some((target, edge)) = target
             && self.model.move_pane(&d.pane, &target, edge)
         {
-            if edge.is_none() { self.share_swap(&d.pane, &target); }
-            else if let Some(tab) = self.model.tab_of(&d.pane).map(|t| t.id.clone()) { self.share_tab(&tab); }
+            match edge { Some(edge) => self.share_move(&d.pane, &target, edge), None => self.share_swap(&d.pane, &target) }
             self.sync(window, cx);
         }
         cx.defer_in(window, |this, window, cx| this.restore_focus(window, cx));

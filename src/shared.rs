@@ -3,7 +3,7 @@
 //! its own tree of rows and columns; a tab's tree goes back into the document only when a person
 //! changed it here, so that reading one writes nothing.
 use crate::{
-    layout::{Axis, Content, Kind, Node, Size},
+    layout::{Axis, Content, Edge, Kind, Node, Size},
     mirror::{View, local, qualify},
     model::{Model, Space, Tab},
 };
@@ -186,6 +186,23 @@ impl Shared {
         let tab = self.now.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == local(tab, machine))?;
         let layout = tree(root, &tab.layout, machine)?;
         (layout != tab.layout).then(|| Intent::Arrange { tab: tab.id.clone(), layout })
+    }
+
+    /// A pane went beside another one of its tab, which has this tree in the window now. What is around
+    /// both stays as the layout has it, with all that this app doesn't know of it.
+    pub fn moved(&self, tab: &str, root: &Node, pane: &str, beside: &str, edge: Edge, machine: Option<&str>) -> Vec<Intent> {
+        let id = |id: &str| local(id, machine).to_owned();
+        let axis = if matches!(edge, Edge::Left | Edge::Right) { Axis::Row } else { Axis::Column };
+        let to = Spot::Beside { pane: id(beside), split: split(axis), ratio: 0.5, before: matches!(edge, Edge::Left | Edge::Top) };
+        let go = Intent::MovePane { pane: id(pane), to };
+        let of = |layout: &Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == id(tab)).map(|t| t.layout.clone());
+        let (Some(old), Ok(done)) = (of(&self.now), self.now.apply(&go)) else { return Vec::new() };
+        let Some(there) = of(&done.layout) else { return Vec::new() };
+        // Its own fields go with it.
+        let mut with = there.clone();
+        if let (Some(new), Some(extra)) = (leaf_extra_mut(&mut with, &id(pane)), leaf_extra(&old, &id(pane))) { new.clone_from(extra); }
+        let layout = tree(root, &with, machine).filter(|layout| *layout != there);
+        std::iter::once(go).chain(layout.map(|layout| Intent::Arrange { tab: id(tab), layout })).collect()
     }
 
     /// The tree of a tab when this pane is gone: its place goes to the one before it.
@@ -413,10 +430,10 @@ fn with_look(node: Node, look: Option<&Value>, id: &impl Fn(&str) -> String) -> 
     serde_json::from_value(Value::Object(fields)).unwrap_or(node)
 }
 
-/// The window's tree as the layout has it. `old` keeps its splits where only sizes changed.
+/// The window's tree as the layout has it. What `old` has of the same panes stays as it is there, with
+/// all that this app doesn't know of it.
 fn tree(root: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
-    let mut kept = old.clone();
-    if root.panes().len() == old.panes().len() && refit(&mut kept, root, machine) { return Some(kept); }
+    if root.is_pane() { return part(root, old, machine); }
     let shown: Vec<_> = root.children().iter().collect();
     let mut tree = parts(&shown, root.axis().unwrap_or(Axis::Row), old, machine)?;
     if let Tree::Split { split: Split::Right, extra, .. } = &mut tree && shown.len() > 1 { set_look(extra, root, machine); }
@@ -425,43 +442,6 @@ fn tree(root: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
 
 fn weight(node: &Node) -> f32 {
     match node.size { Some(Size::Weight { weight }) if weight > 0.0 => weight, _ => 1.0 }
-}
-
-fn holds(node: &Node, pane: &str, machine: Option<&str>) -> bool {
-    node.panes().iter().any(|p| local(&p.id, machine) == pane)
-}
-
-/// Gives the splits of `tree` the sizes that the window has, if both have the same places.
-fn refit(tree: &mut Tree, root: &Node, machine: Option<&str>) -> bool {
-    match tree {
-        Tree::Pane { pane, extra } => {
-            let Some(node) = root.panes().into_iter().find(|n| local(&n.id, machine) == pane) else { return false };
-            set_look(extra, node, machine);
-            true
-        }
-        Tree::Split { split, ratio, first, second, extra } => {
-            let (a, b) = (first.panes(), second.panes());
-            let (Some(one), Some(other)) = (a.first(), b.first()) else { return false };
-            // The row or column where the two sides part.
-            let mut at = root;
-            while let Some(child) = at.children().iter().find(|c| holds(c, one, machine) && holds(c, other, machine)) { at = child; }
-            if at.axis() != Some(axis(*split)) || local_look(at, machine) != known_look(extra, at) { return false; }
-            let side = |panes: &[&str]| -> Option<(usize, usize, f32)> {
-                let of: Vec<_> = at.children().iter().enumerate().filter(|(_, c)| panes.iter().any(|p| holds(c, p, machine))).collect();
-                let whole = of.iter().map(|(_, c)| c.panes().len()).sum::<usize>() == panes.len();
-                let (from, to) = (of.first()?.0, of.last()?.0);
-                (whole && to - from + 1 == of.len()).then(|| (from, to, of.iter().map(|(_, c)| weight(c)).sum()))
-            };
-            let (Some((_, end, first_share)), Some((start, _, second_share))) = (side(&a), side(&b)) else { return false };
-            if end + 1 != start { return false; }
-            let new = first_share / (first_share + second_share);
-            // One of a width in pixels has no share. And a share is a product of ratios: what comes back
-            // from it is not the same to the last digit.
-            let fixed = at.children().iter().filter(|c| a.iter().chain(&b).any(|p| holds(c, p, machine))).any(|c| matches!(c.size, Some(Size::Px { .. })));
-            if !fixed && (new - *ratio).abs() > 1e-5 { *ratio = (new * 1e6).round() / 1e6; }
-            refit(first, root, machine) && refit(second, root, machine)
-        }
-    }
 }
 
 /// The look of a node as the layout has it: without the machine.
@@ -500,20 +480,58 @@ fn part(node: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
     Some(tree)
 }
 
-/// Side by side, as splits that each part off the first of what is left.
+/// Side by side, as splits: those that `old` has of just these panes, and for the rest each parts off
+/// the first of what is left.
 fn parts(nodes: &[&Node], direction: Axis, old: &Tree, machine: Option<&str>) -> Option<Tree> {
-    let (first, rest) = nodes.split_first()?;
-    let one = part(first, old, machine);
-    let Some(other) = parts(rest, direction, old, machine) else { return one };
-    let Some(one) = one else { return Some(other) };
-    let all: f32 = nodes.iter().map(|n| weight(n)).sum();
-    Some(Tree::Split { split: split(direction), ratio: (weight(first) / all * 1e6).round() / 1e6, first: Box::new(one), second: Box::new(other), extra: Extra::new() })
+    let nodes: Vec<_> = nodes.iter().copied().filter(|node| !node.panes().is_empty()).collect();
+    if nodes.len() < 2 { return nodes.first().and_then(|node| part(node, old, machine)); }
+    let mut known = Vec::new();
+    splits(old, split(direction), &mut known);
+    let has = |nodes: &[&Node], tree: &[&Tree]| {
+        let panes: HashSet<_> = nodes.iter().flat_map(|node| node.panes()).map(|pane| local(&pane.id, machine)).collect();
+        panes == tree.iter().flat_map(|tree| tree.panes()).collect()
+    };
+    let same = known.iter().find_map(|(ratio, [first, second], extra)| {
+        let at = (1..nodes.len()).find(|at| has(&nodes[..*at], &[first]) && has(&nodes[*at..], &[second]))?;
+        Some((at, *ratio, *extra))
+    });
+    // Else some of them that belong together there.
+    let together = || (2..nodes.len()).rev().find(|at| known.iter().any(|(_, sides, _)| has(&nodes[..*at], sides)));
+    let (one, other) = nodes.split_at(same.map(|(at, ..)| at).or_else(together).unwrap_or(1));
+    let side = |nodes: &[&Node]| {
+        let mut side = parts(nodes, direction, old, machine)?;
+        // Only what is drawn as a part of its own has a look.
+        if nodes.len() > 1 && let Tree::Split { extra, .. } = &mut side { extra.remove(APP); }
+        Some(Box::new(side))
+    };
+    let share = |nodes: &[&Node]| nodes.iter().map(|node| weight(node)).sum::<f32>();
+    let mut ratio = share(one) / (share(one) + share(other));
+    // One of a width in pixels has no share. And a share is a product of ratios: what comes back from it
+    // is not the same to the last digit.
+    let fixed = nodes.iter().any(|node| matches!(node.size, Some(Size::Px { .. })));
+    ratio = match same { Some((_, was, _)) if fixed || (ratio - was).abs() <= 1e-5 => was, _ => (ratio * 1e6).round() / 1e6 };
+    Some(Tree::Split { split: split(direction), ratio, first: side(one)?, second: side(other)?, extra: same.map(|(.., extra)| extra.clone()).unwrap_or_default() })
+}
+
+/// The splits of one direction in a tree: ratio, sides, and what is not known here.
+fn splits<'a>(tree: &'a Tree, direction: Split, out: &mut Vec<(f32, [&'a Tree; 2], &'a Extra)>) {
+    let Tree::Split { split, ratio, first, second, extra } = tree else { return };
+    if *split == direction { out.push((*ratio, [first, second], extra)); }
+    splits(first, direction, out);
+    splits(second, direction, out);
 }
 
 fn leaf_extra<'a>(tree: &'a Tree, id: &str) -> Option<&'a Extra> {
     match tree {
         Tree::Pane { pane, extra } => (pane == id).then_some(extra),
         Tree::Split { first, second, .. } => leaf_extra(first, id).or_else(|| leaf_extra(second, id)),
+    }
+}
+
+fn leaf_extra_mut<'a>(tree: &'a mut Tree, id: &str) -> Option<&'a mut Extra> {
+    match tree {
+        Tree::Pane { pane, extra } => (pane == id).then_some(extra),
+        Tree::Split { first, second, .. } => leaf_extra_mut(first, id).or_else(|| leaf_extra_mut(second, id)),
     }
 }
 
@@ -774,6 +792,58 @@ mod tests {
         assert_eq!([0.4, 0.3, 0.2].map(|share| to(&mut day.shared, share)), [before + 1; 3]);
         day.shared.write().unwrap();
         assert_eq!([0.6, 0.7].map(|share| to(&mut day.shared, share)), [before + 2; 2]);
+    }
+
+    /// A pane goes elsewhere: what was not touched keeps what another program wrote there.
+    #[test]
+    fn what_the_app_does_not_know_of_a_part_stays_when_others_around_it_change() {
+        // Each part says which panes it had.
+        fn noted(tree: &mut Value) -> String {
+            let name = if let Some(pane) = tree["pane"].as_str() { pane.trim_start_matches("w1:p").to_owned() } else {
+                let sides = ["first", "second"].map(|side| noted(&mut tree[side]));
+                format!("({}{})", sides[0], sides[1])
+            };
+            tree["tui"] = json!({ "was": name });
+            name
+        }
+        fn kept(tree: &Value) -> Vec<String> {
+            let own = if tree["tui"].is_null() { "new".to_owned() } else { tree["tui"]["was"].as_str().unwrap().to_owned() };
+            std::iter::once(own).chain(["first", "second"].into_iter().filter(|side| tree[*side].is_object()).flat_map(|side| kept(&tree[side]))).collect()
+        }
+        let pane = |n: usize| json!({ "pane": format!("w1:p{n}") });
+        let split = |split: &str, first: Value, second: Value| json!({ "split": split, "ratio": 0.4, "first": first, "second": second });
+        // 1 2 | 3 over (4 5), over 6 7.
+        let mut layout = split("down", split("right", split("right", pane(1), pane(2)), split("down", pane(3), split("right", pane(4), pane(5)))), split("right", pane(6), pane(7)));
+        layout["first"]["app"] = json!({ "gap": 4.0 });
+        noted(&mut layout);
+        let panes: serde_json::Map<_, _> = (1..=7).map(|n| (format!("w1:p{n}"), json!({ "terminal": format!("t{n}"), "number": n }))).collect();
+        let document = json!({ "schema": 1, "next_ws": 2, "workspaces": [{ "id": "w1", "cwd": "/code", "next_tab": 2, "next_pane": 8, "tabs": [{ "id": "w1:t1", "root": "w1:p1", "layout": layout, "panes": panes }] }] });
+        for machine in [None, Some("devbox")] {
+            let id = |n: usize| qualify(&format!("w1:p{n}"), machine);
+            for (from, to, edge, now) in [
+                // 5 under 3: only the split between these two is new.
+                (5, 3, Edge::Bottom, "(((12)(3(45)))(67)) ((12)(3(45))) (12) 1 2 (3(45)) new 3 5 4 (67) 6 7"),
+                // 7 left of 6 changes that split alone.
+                (7, 6, Edge::Left, "(((12)(3(45)))(67)) ((12)(3(45))) (12) 1 2 (3(45)) 3 (45) 4 5 new 7 6"),
+                // 6 right of 2.
+                (6, 2, Edge::Right, "(((12)(3(45)))(67)) ((12)(3(45))) (12) 1 new 2 6 (3(45)) 3 (45) 4 5 7"),
+            ] {
+                let mut shared = Shared::default();
+                shared.read(Layout::read(document.clone()).unwrap(), 1);
+                let mut model = Model::default();
+                shared.show(&mut model, machine);
+                assert!(model.move_pane(&id(from), &id(to), Some(edge)));
+                let tab = qualify("w1:t1", machine);
+                let root = &model.tab(&tab).unwrap().root;
+                for intent in shared.moved(&tab, root, &id(from), &id(to), edge, machine) { shared.act(intent).unwrap(); }
+                let tree = json!(shared.layout().workspaces[0].tabs[0].layout);
+                assert_eq!((kept(&tree).join(" ").as_str(), &tree["first"]["app"]), (now, &json!({ "gap": 4.0 })));
+                let mut shown = Model::default();
+                shared.show(&mut shown, machine);
+                let drawn = |root: &Node| (root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>(), [root, &root.children()[0]].map(|part| sizes(part).into_iter().map(|(_, size)| size).collect::<Vec<_>>()));
+                assert_eq!(drawn(&shown.tab(&tab).unwrap().root), drawn(root), "as the window had it");
+            }
+        }
     }
 
     /// However it was split, by whom, and with what the app doesn't know.

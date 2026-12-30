@@ -75,6 +75,13 @@ impl AppWindow {
         if let Some(intent) = slot.shared.arranged(tab, &root, machine.as_deref()) { self.shared_too(machine.as_deref(), intent); }
     }
 
+    /// A pane went beside another one of its tab, as it did in the window.
+    pub(super) fn share_move(&mut self, pane: &str, target: &str, edge: crate::layout::Edge) {
+        let machine = on(pane).map(str::to_owned);
+        let (Some(tab), Some(slot)) = (self.model.tab_of(pane), self.documents.get(machine.as_deref().unwrap_or(""))) else { return };
+        for intent in slot.shared.moved(&tab.id, &tab.root, pane, target, edge, machine.as_deref()) { self.shared_too(machine.as_deref(), intent); }
+    }
+
     /// Two panes of a tab trade places, as they did in the window.
     pub(super) fn share_swap(&mut self, one: &str, other: &str) {
         let machine = on(one).map(str::to_owned);
