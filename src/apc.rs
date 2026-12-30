@@ -367,7 +367,7 @@ impl EventLines {
         let mut set = |keys: &[&str]| keys.iter().for_each(|k| t[*k] = data[*k].clone());
         match kind {
             "finished" | "lost" => {
-                set(&["reason", "exit_code", "signal", "finished_ms", "waiting"]);
+                set(&["reason", "exit_code", "signal", "finished_ms", "waiting", "missing_folder"]);
                 t["state"] = if kind == "lost" { "live" } else { "finished" }.into();
                 t["progress"] = Value::Null;
                 if kind == "lost" {
@@ -388,7 +388,8 @@ impl EventLines {
             "title" => set(&["title"]),
             "labels" => set(&["labels"]),
             "keep" => set(&["keep", "recovery", "waiting", "die_with_parent"]),
-            "waiting" => set(&["waiting"]),
+            // Until its folder is there again, if that is what it waits for.
+            "waiting" => set(&["waiting", "missing_folder"]),
             "suspended" => set(&["suspended"]),
             // Not shown, and up to five a second: kept true, but no news.
             "progress" => {
@@ -443,10 +444,12 @@ fn patience(method: &str, params: &Value) -> Duration {
     let afar = params["on"].is_string() || params["terminal"].as_str().is_some_and(|t| t.contains('/'));
     Duration::from_secs(match method {
         // The core dials for 30 s, gives the other one 30 s, and 60 s more to a start.
-        "terminal.run" if afar => 125,
+        "terminal.run" | "terminal.recover" if afar => 125,
         "terminal.attach" | "terminal.keep" | "terminal.kill" if afar => 65,
         // 10 s for the program to start or end, and 10 s to save that.
-        "terminal.run" | "terminal.kill" => 25,
+        "terminal.run" | "terminal.recover" | "terminal.kill" => 25,
+        // It waits up to 60 s for a person who types there, and until the program is quiet.
+        "terminal.send" => 75,
         _ => 10,
     })
 }
@@ -827,11 +830,16 @@ impl Core {
 
     /// Starts a program in a new core terminal and returns its address (`tN`).
     /// Starts a terminal, here or on another machine (`on`: its name in `apc machine ls`).
-    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, env: &serde_json::Map<String, Value>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
-        let mut all = Self::terminal_env();
-        all.as_object_mut().unwrap().extend(env.clone());
+    #[cfg(test)]
+    pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
+        self.run_with(argv, cwd, labels, on, size, display, json!({}))
+    }
+
+    /// `more`: `env` for this program alone, and `keep` when a lost one stays gone.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_with(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value, more: Value) -> Result<String> {
         let mut params = json!({
-            "argv": argv, "cwd": cwd, "env": all, "labels": labels, "on": on, "keep": true, "display": display,
+            "argv": argv, "cwd": cwd, "env": Self::terminal_env(), "labels": labels, "on": on, "keep": true, "display": display,
             // The person's own program, never a template of that name.
             "literal": true,
             // Of a tmux or screen the core was started in: programs would think they run in one,
@@ -841,6 +849,11 @@ impl Core {
         if let Some((cols, rows)) = size {
             params["size"] = json!({"cols": cols, "rows": rows});
         }
+        if let Some(mb) = crate::vt::history_mb() {
+            params["history_mb"] = mb.into();
+        }
+        for (name, value) in more["env"].as_object().into_iter().flatten() { params["env"][name] = value.clone(); }
+        if let Some(keep) = more.get("keep") { params["keep"] = keep.clone(); }
         let r = match self.call("terminal.run", params) {
             // The program may be running: use its terminal rather than start a second one.
             Err(e) if error_data(&e, "started") == Some("unknown") => {
@@ -870,39 +883,17 @@ impl Core {
         Ok((channel, rx, result))
     }
 
-    pub fn supports_size_control(&self) -> bool {
-        self.hello["features"].as_array().is_some_and(|features| features.iter().any(|f| f == "size_control"))
-    }
-
     /// `snapshots`: painted with the whole terminal where its core has the app's Ghostty. `input_id`:
     /// the view's own, by which core counts what it types.
     pub fn attach(&self, terminal: &str, cols: u16, rows: u16, display: Value, resumed: bool, snapshots: bool, input_id: &str) -> Result<Attached> {
-        let size_control = self.supports_size_control();
-        let mut params = json!({"terminal": terminal, "cols": cols, "rows": rows, "history": 2000, "display": display, "input_id": input_id});
+        let mut params = json!({"terminal": terminal, "cols": cols, "rows": rows, "history": 2000, "display": display, "input_id": input_id, "size_control": true, "resumed": resumed});
         if snapshots {
             // The terminal's own core compares: another machine can have another one than this.
             params["paint"] = "snapshot".into();
             params["codec"] = crate::vt::snapshot_codec().into();
         }
-        if size_control {
-            params["size_control"] = true.into();
-            params["resumed"] = resumed.into();
-        }
-        let channel_of = |result: &Value| {
-            result["channel"].as_u64().map(|ch| ch as u32).ok_or_else(|| anyhow!("attach returned no channel"))
-        };
-        let mut result = self.call("terminal.attach", params.clone())?;
-        let mut channel = channel_of(&result)?;
-        if size_control && resumed && result["size_control"] != true {
-            // The fallback paint may use another viewer's grid. Claim before
-            // replay and keep a viewer attached while making the switch.
-            params["resumed"] = false.into();
-            params["size_control"] = false.into();
-            let active = self.call("terminal.attach", params.clone());
-            self.detach(channel);
-            result = active?;
-            channel = channel_of(&result)?;
-        }
+        let result = self.call("terminal.attach", params)?;
+        let channel = result["channel"].as_u64().ok_or_else(|| anyhow!("attach returned no channel"))? as u32;
         let (tx, rx) = async_channel::unbounded();
         let mut r = self.routes.lock().unwrap();
         let mut closed = r.closed;
@@ -913,11 +904,11 @@ impl Core {
         if !closed {
             r.streams.insert(channel, tx);
         }
-        if !closed && self.hello["features"].as_array().is_some_and(|features| features.iter().any(|f| f == "automatic_input")) && result["automatic_input"] == true {
+        if !closed && result["automatic_input"] == true {
             r.automatic_input.insert(channel);
         }
         let unclaimed = Unclaimed(Some((self.routes.clone(), self.writer.clone(), channel)));
-        Ok(Attached { unclaimed, channel, received: result["input_received"].as_u64(), stream: rx, terminal: result["terminal"].clone(), size_control: params["size_control"] == true && result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
+        Ok(Attached { unclaimed, channel, received: result["input_received"].as_u64(), stream: rx, terminal: result["terminal"].clone(), size_control: result["size_control"] == true, snapshots: result["paint"] == "snapshot" })
     }
 
     pub fn input(&self, channel: u32, bytes: &[u8]) {
@@ -1143,8 +1134,10 @@ mod tests {
         assert!(tell(&mut lines, "lost", json!({"reason": "signaled", "exit_code": null, "signal": 9, "finished_ms": null, "waiting": true})));
         let lost = &lines.live()["terminals"][0];
         assert_eq!((&lost["waiting"], &lost["pid"], lost.get("foreground")), (&json!(true), &Value::Null, None));
+        assert!(tell(&mut lines, "waiting", json!({"waiting": true, "missing_folder": "/gone"})));
+        assert_eq!(lines.live()["terminals"][0]["missing_folder"], "/gone");
         assert!(tell(&mut lines, "waiting", json!({"waiting": false})));
-        assert_eq!(lines.terminals[0]["waiting"], false);
+        assert_eq!((&lines.terminals[0]["waiting"], &lines.terminals[0]["missing_folder"]), (&json!(false), &Value::Null));
         assert!(!lines.push(b"{\"method\":\"heartbeat\",\"params\":{\"seq\":99}}\n").terminals);
         assert!(tell(&mut lines, "title", json!({"title": "on"})), "a heartbeat is no event");
     }
@@ -1404,7 +1397,7 @@ mod tests {
             routes.lock().unwrap().replies.remove(&request["id"].as_u64().unwrap()).unwrap()
                 .send(Ok(json!({"address": "t1"}))).unwrap();
         });
-        assert_eq!(core.run(vec![], None, &Default::default(), json!({}), None, Some((80, 24)), display).unwrap(), "t1");
+        assert_eq!(core.run(vec![], None, json!({}), None, Some((80, 24)), display).unwrap(), "t1");
         peer.join().unwrap();
     }
 
@@ -1415,7 +1408,7 @@ mod tests {
             tx.send(request.clone()).unwrap();
             Some(Ok(json!({"address": "box/t1"})))
         });
-        assert_eq!(core.run(vec!["reviewer".into()], None, &Default::default(), json!({}), Some("box"), None, json!({})).unwrap(), "box/t1");
+        assert_eq!(core.run(vec!["reviewer".into()], None, json!({}), Some("box"), None, json!({})).unwrap(), "box/t1");
         let sent: Vec<Value> = rx.try_iter().collect();
         assert_eq!(sent.len(), 1, "nothing is asked first");
         let params = &sent[0]["params"];
@@ -1438,7 +1431,7 @@ mod tests {
                     _ => Err(json!({"message": "no terminal", "data": {"kind": "not_found"}})),
                 })
             });
-            assert_eq!(core.run(vec![], None, &Default::default(), json!({}), Some("box"), None, json!({})).ok().as_deref(), there.then_some("box/t1"));
+            assert_eq!(core.run(vec![], None, json!({}), Some("box"), None, json!({})).ok().as_deref(), there.then_some("box/t1"));
             assert_eq!(rx.try_iter().filter(|m| m == "terminal.run").count(), 1, "never started twice");
         }
     }
@@ -1488,46 +1481,6 @@ mod tests {
             if claimed { attached.unclaimed.claim(); } else { drop(attached); }
             assert_eq!(closed(&peer.join().unwrap()), if claimed { vec![] } else { vec![3] });
         }
-    }
-
-    #[test]
-    fn an_older_relay_path_gets_an_active_attach_before_its_paint_is_drawn() {
-        let (writer, frames) = mpsc::channel();
-        let (_lost_tx, lost) = async_channel::bounded(1);
-        let child = std::process::Command::new(std::env::current_exe().unwrap()).arg("--help").stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        let routes = Arc::new(Mutex::new(Routes::default()));
-        let core = Core {
-            hello: json!({"features": ["size_control"]}), writer, routes: routes.clone(),
-            next_id: AtomicU64::new(1), child: Mutex::new(child), lost,
-        };
-        let peer = std::thread::spawn(move || {
-            let request = || {
-                let frame = frames.recv_timeout(Duration::from_secs(1)).unwrap();
-                serde_json::from_slice::<Value>(&frame[HEADER..]).unwrap()
-            };
-            let first = request();
-            assert_eq!(first["params"]["resumed"], true);
-            assert_eq!(first["params"]["size_control"], true);
-            let reply = |request: Value, channel, paint: &[u8]| {
-                let mut routes = routes.lock().unwrap();
-                routes.early.insert(channel, vec![Stream::Data(paint.to_vec())]);
-                routes.replies.remove(&request["id"].as_u64().unwrap()).unwrap()
-                    .send(Ok(json!({"channel": channel, "size_control": false}))).unwrap();
-            };
-            reply(first, 7, b"wrong grid");
-            let second = request();
-            assert_eq!(second["params"]["resumed"], false);
-            assert_eq!(second["params"]["size_control"], false);
-            assert_eq!(second["params"]["cols"], 120);
-            assert_eq!(second["params"]["rows"], 40);
-            reply(second, 8, b"fitted grid");
-            assert_eq!(frames.recv_timeout(Duration::from_secs(1)).unwrap(), encode(7, CLOSE, &[]));
-        });
-        let attached = core.attach("older/t1", 120, 40, json!({}), true, true, "view").unwrap();
-        assert!(!attached.size_control);
-        assert_eq!(attached.channel, 8);
-        assert!(matches!(attached.stream.try_recv(), Ok(Stream::Data(bytes)) if bytes == b"fitted grid"));
-        peer.join().unwrap();
     }
 
     #[test]

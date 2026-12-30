@@ -766,7 +766,7 @@ fn emit_one_jit_acceptance_sample(cx: &mut TestAppContext) {
     }
     let hot_reload_ns = median_ns(reload_totals);
 
-    let digest = format!("{:x}", Sha256::digest(expected_tree.as_bytes()));
+    let digest = crate::hex(&Sha256::digest(expected_tree.as_bytes()));
     let sample = serde_json::json!({
         "mode": if interpreter { "interpreter" } else { "automatic" },
         "workload": workload,

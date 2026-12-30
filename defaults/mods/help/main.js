@@ -10,7 +10,7 @@ const GROUPS = [
   ["tabs", /^tab\./],
   ["panes", /^pane\./],
   ["agents", /^agent\./],
-  ["terminal", /^terminal\.|^send:/],
+  ["terminal", /^terminal\.|^send:|^shell\.|"command":"shell\.run"/],
   ["window", /./],
 ];
 
@@ -63,6 +63,14 @@ function formatShortcut(keys, mac) {
 
 function label(action) {
   if (action.startsWith("send:")) return "type " + JSON.stringify(action.slice(5));
+  // A line of the person's own: by the name they gave, or by what it runs.
+  if (action.startsWith("shell.run:")) return `run ${action.slice(10)}`;
+  if (action.startsWith("{")) {
+    try {
+      const { command, args } = JSON.parse(action);
+      if (command === "shell.run" && typeof args?.line === "string") return `run ${typeof args.name === "string" && args.name.trim() ? args.name : args.line}`;
+    } catch {}
+  }
   const [name, arg] = action.split(":");
   const words = name.replace(/[._]/g, " ");
   return arg ? `${words} ${arg}` : words;
@@ -83,7 +91,7 @@ export default class Help extends View {
     const f = this.filter.toLowerCase();
     const mac = window()?.platform === "macos";
     const all = keys().map((k) => ({ ...k, shortcut: formatShortcut(k.keys, mac) }))
-      .filter((k) => !f || k.keys.toLowerCase().includes(f) || k.shortcut.toLowerCase().includes(f) || label(k.action).includes(f));
+      .filter((k) => !f || k.keys.toLowerCase().includes(f) || k.shortcut.toLowerCase().includes(f) || label(k.action).toLowerCase().includes(f));
     const seen = new Set();
     const groups = GROUPS.map(([name, re]) => {
       const rows = all.filter((k) => !seen.has(k) && re.test(k.action) && (seen.add(k) || true));

@@ -1,4 +1,4 @@
-//! The shell used to check and launch agents on another machine.
+//! The shell a person uses: for agents on another machine, and for the lines of their own keys.
 
 pub fn check(commands: &[String]) -> Vec<String> {
     let posix = "for c; do unalias -- \"$c\" 2>/dev/null; command -v \"$c\" >/dev/null 2>&1 && printf 'apollo-has:%s\\n' \"$c\"; done; printf '\\napollo-check-complete\\n'";
@@ -7,6 +7,27 @@ pub fn check(commands: &[String]) -> Vec<String> {
 
 pub fn launch(command: Vec<String>) -> Vec<String> {
     in_shell("\"$@\"; exec \"$0\" -li", "command $argv[2..]; exec $argv[1] -li", "\"$@\"; exec \"${SHELL:-sh}\" -i", command)
+}
+
+/// A line a person wrote, as if typed in their shell. It ends with the line.
+pub fn line(line: &str) -> Vec<String> {
+    in_shell("eval \"$1\"", "eval $argv[2]", "eval \"$1\"", vec![line.into()])
+}
+
+/// Before it, a shell may greet, or complain that it has no terminal.
+const LINE_STARTS: &str = "\napollo-line-starts\n";
+
+/// The same without a terminal, for what it writes (`written`).
+pub fn background(line: &str) -> Vec<String> {
+    let script = |eval: &str| format!("printf '\\napollo-line-starts\\n'; printf '\\napollo-line-starts\\n' >&2; {eval}");
+    // Around it, or bash says "logout" when the line ends itself.
+    let posix = script("(eval \"$1\")");
+    in_shell(&posix, &script("eval $argv[2]"), &posix, vec![line.into()])
+}
+
+/// What a line in the background wrote, without what its shell said before.
+pub fn written(output: &str) -> &str {
+    output.split_once(LINE_STARTS).map_or(output, |(_, own)| own)
 }
 
 /// Select the shell there, not the viewer's shell. The core may have started
@@ -168,6 +189,25 @@ mod tests {
         // The account's own shell may still greet (zsh on macOS runners).
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert_eq!(stdout.replace("rc greeting without newline", ""), "literal 'argument'", "{stdout:?}");
+    }
+
+    /// In a terminal or without one: with its aliases and its code, and the latter tells its own text from the greeting.
+    fn runs_a_line(shell: &str) {
+        let home = Home::new();
+        for (argv, greeting) in [(line("missing_agent \"it's $HOME\"; fixture_agent 'a b' && (echo wrong >&2; exit 7)"), true), (background("missing_agent \"it's $HOME\"; fixture_agent 'a b' && (echo wrong >&2; exit 7)"), false)] {
+            let out = home.run(argv, Some(shell));
+            let (stdout, stderr) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+            assert_eq!(out.status.code(), Some(7), "{shell}: {stdout:?} {stderr:?}");
+            assert!(stdout.contains("greeting") && stderr.ends_with("wrong\n"), "{shell}: {stdout:?} {stderr:?}");
+            if greeting { assert!(stdout.ends_with("alias<loaded>\n<a b>\n"), "{shell}: {stdout:?}"); }
+            else { assert_eq!((written(&stdout), written(&stderr)), ("alias<loaded>\n<a b>\n", "wrong\n"), "{shell}"); }
+        }
+    }
+
+    #[test]
+    fn a_persons_line_runs_as_if_typed_in_their_shell() {
+        runs_a_line("/bin/bash");
+        if cfg!(target_os = "macos") { runs_a_line("/bin/zsh"); }
     }
 
     #[test]

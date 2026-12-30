@@ -389,6 +389,10 @@ test("picker reaches every agent, also those in another split, of one name, or n
   search(view, "reviewer");
   const drawn = view.render();
   expect([find(drawn, "pk-a").nodes[2].nodes, find(drawn, "pk-a-t5").nodes[2].nodes]).toEqual([["Reviewer (t4)"], ["Reviewer (t5)"]]);
+  // With the sign of one that another agent started, unless it has a pane.
+  const parts = () => ["pk-a", "pk-a-t5"].map((id) => find(view.render(), id).nodes.length), before = parts();
+  testAgents.find((a: any) => a.address === "t5").starter = "t1";
+  expect(parts()).toEqual([before[0], before[1] + 1]);
   expect(rows("server")).toEqual([["a", "server", null]]);
   // One without a name goes by what its card says.
   expect(rows("claude")).toEqual([["a", "", null], ["b", "", null], ["a", "Claude Code", "t7"]]);

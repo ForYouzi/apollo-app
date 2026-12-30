@@ -25,6 +25,12 @@ describe("CLI examples", () => {
     expect(checkExample("apollo-app do pane.split --direction", ref)).toEqual(["missing value for --direction"]);
   });
 
+  test("knows the flags that the help gives a command", () => {
+    const more = { ...ref, help: "Usage:\n  apollo-app ls      list\n         [--space <id>]  only that; --table: as a table\n  apollo-app status  see --errors\n\nEnd --other\n" };
+    expect(checkExample("apollo-app ls --space api --table", more)).toEqual([]);
+    expect(checkExample("apollo-app ls --errors --other", more)).toHaveLength(2);
+  });
+
   test("ignores flags inside quotes and comments, and other programs", () => {
     expect(checkExample(`apollo-app do pane.split --direction '--not-a-flag' # --comment`, ref)).toEqual([]);
     expect(checkExample("curl --not-our-flag https://example.org", ref)).toEqual([]);

@@ -40,7 +40,7 @@ pub(super) fn share_out(root: &mut Node, first: &str, second: &str, ratio: f32) 
 }
 
 impl AppWindow {
-    fn place_of(&self, pane: &str) -> Value {
+    fn pane_json(&self, pane: &str) -> Value {
         json!({ "space": self.model.space_of(pane).map(|s| &s.id), "tab": self.model.tab_of(pane).map(|t| &t.id), "pane": pane })
     }
 
@@ -80,7 +80,7 @@ impl AppWindow {
             },
         };
         // It is there already.
-        let Some(spot) = spot else { return Ok(self.place_of(&pane)) };
+        let Some(spot) = spot else { return Ok(self.pane_json(&pane)) };
         let machine = shared::on(&pane).map(str::to_owned);
         let shown = self.swapped.remove(&pane);
         // The window knows what is in front without it.
@@ -89,7 +89,7 @@ impl AppWindow {
         let (_, _, pane) = self.go_to_made(&made, machine.as_deref(), focus);
         if focus { self.focused_pane = None; }
         if let Some(shown) = shown { self.swapped.insert(pane.clone(), shown); }
-        Ok(self.place_of(&pane))
+        Ok(self.pane_json(&pane))
     }
 
     /// Asks a person where a pane goes: the picker, which lists the tabs and spaces.

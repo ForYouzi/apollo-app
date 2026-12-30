@@ -273,7 +273,7 @@ fn surface_key(module: &host_modules::HostModule) -> String {
         hash.update(name.as_bytes());
         hash.update([0]);
     }
-    format!("{:x}", hash.finalize())
+    crate::hex(&hash.finalize())
 }
 
 pub(super) fn link_key() -> String {

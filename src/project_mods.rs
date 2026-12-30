@@ -38,8 +38,10 @@ pub struct Offer {
     files: Files,
 }
 
+pub(crate) fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
+
 fn key(repo: &str) -> String {
-    format!("{:x}", Sha256::digest(repo.as_bytes()))[..16].into()
+    hex(&Sha256::digest(repo.as_bytes()))[..16].into()
 }
 
 fn generation(home: &Path, repo: &str, digest: &str) -> PathBuf {
@@ -166,7 +168,7 @@ fn hash(files: &Files) -> String {
             h.update(part);
         }
     }
-    format!("{:x}", h.finalize())
+    hex(&h.finalize())
 }
 
 pub fn offer(repo: &str, record: &Record) -> Result<Option<Offer>> {

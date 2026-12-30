@@ -49,9 +49,25 @@ fn checking() -> bool {
     CHECKING.with(|c| c.get())
 }
 
+/// Set for the check of a mod that is being installed.
+pub(crate) const HELD: &str = "APOLLO_CHECK_HELD";
+
+/// True in a check where a mod can start, write and send nothing.
+pub(crate) fn held() -> bool {
+    checking() && std::env::var_os(HELD).is_some()
+}
+
+/// What a mod asks for fails when it wasn't started (`held`), as it may anywhere.
+async fn started<F: Future<Output = Result<HostValue, HostError>>>(running: Option<F>) -> Result<HostValue, HostError> {
+    match running {
+        Some(running) => running.await,
+        None => Err(HostError::new("a mod can't do this while it is being installed")),
+    }
+}
+
 /// To whoever runs the check, in its terminal.
 fn tell_check(what: &str) {
-    if checking() { eprintln!("WARN  apollo_app::mods: check: {what}"); }
+    if checking() && !held() { eprintln!("WARN  apollo_app::mods: check: {what}"); }
 }
 
 /// The fonts on this machine (`fonts()`): read when the window opens and
@@ -335,7 +351,7 @@ fn clone_mod_at(mods: &Path, name: &str, to: &str) -> std::io::Result<()> {
 }
 
 /// Files that don't count as an edit, but that only a person puts there (.git, .env).
-fn has_hidden(dir: &Path) -> bool {
+pub(crate) fn has_hidden(dir: &Path) -> bool {
     std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
         let name = e.file_name();
         let name = name.to_string_lossy();
@@ -404,7 +420,7 @@ pub(crate) type Files = std::collections::BTreeMap<String, String>;
 pub(crate) type Installed = std::collections::BTreeMap<String, Files>;
 
 /// FNV-1a: stable across builds, unlike std's hasher.
-fn fingerprint(bytes: &[u8]) -> String {
+pub(crate) fn fingerprint(bytes: &[u8]) -> String {
     let h = bytes.iter().fold(0xcbf29ce484222325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3));
     format!("{h:016x}")
 }
@@ -515,6 +531,8 @@ fn scan_dir(root: &Path, prefix: &str, previous: &BTreeMap<String, Found>) -> BT
 pub enum Request {
     FromProject { owner: String, request: Box<Request> },
     Run { name: String, args: Value },
+    /// `ask`: a command, and what it answers.
+    Ask { name: String, args: Value, reply: async_channel::Sender<Value> },
     /// `pasteText`: into a terminal the window shows, without Enter.
     PasteText { terminal: String, text: String, reply: async_channel::Sender<Result<(), String>> },
     /// `sendText`: into any core terminal, with Enter.
@@ -1221,6 +1239,14 @@ fn run_remote_with_limit(machine: &str, command: &str, args: &[String], cwd: Opt
     Ok((code, bytes("stdout")?, bytes("stderr")?))
 }
 
+/// Runs a program here, or on another machine.
+pub(crate) fn run_on(on: Option<&str>, command: &str, args: &[String], cwd: Option<String>, limit: Duration) -> Result<(i32, String, String), String> {
+    match on {
+        Some(machine) => run_remote_with_limit(machine, command, args, cwd, limit).map(|(c, o, e)| (c, String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned())),
+        None => run_blocking(command, args, cwd, limit),
+    }
+}
+
 type InstalledCache = std::collections::HashMap<Option<String>, (std::time::Instant, Vec<String>, Vec<String>)>;
 
 /// Keeps what a check that began at `started` found, and gives the answer to use: checks can end
@@ -1389,10 +1415,7 @@ fn read_remote_with(
 fn exec_future(command: String, args: Vec<String>, cwd: Option<String>, on: Option<String>, limit: Duration) -> impl std::future::Future<Output = Result<HostValue, HostError>> + Send {
     let (tx, rx) = async_channel::bounded(1);
     let run = move || {
-        let r = match on {
-            Some(m) => run_remote_with_limit(&m, &command, &args, cwd, limit).map(|(c, o, e)| (c, String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned())),
-            None => run_blocking(&command, &args, cwd, limit),
-        };
+        let r = run_on(on.as_deref(), &command, &args, cwd, limit);
         let _ = tx.send_blocking(r);
     };
     #[cfg(not(test))]
@@ -1417,6 +1440,7 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
         None => request(req),
     };
     let run = send.clone();
+    let ask = send.clone();
     let overlay = send.clone();
     let reads = Rc::new(RefCell::new(LiveReads::default()));
     LIVE_READS.with_borrow_mut(|copies| {
@@ -1437,7 +1461,8 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
         .async_function("exec", |a| {
             let command = a.string(0)?.to_owned();
             tell_check(&format!("mod exec'd `{command}`; the child runs for real"));
-            Ok(exec_future(command, strings(a.get(1)), opt_str(a.get(2), "cwd"), opt_str(a.get(2), "on"), exec_limit(a.get(2))?))
+            let limit = exec_limit(a.get(2))?;
+            Ok(started((!held()).then(|| exec_future(command, strings(a.get(1)), opt_str(a.get(2), "cwd"), opt_str(a.get(2), "on"), limit))))
         })
         .async_function("readTextFile", |a| {
             let path = a.string(0)?.to_owned();
@@ -1485,6 +1510,13 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
                 Ok(HostValue::Null)
             })
         })
+        .async_function("ask", move |a| {
+            let (name, args) = (a.string(0)?.to_owned(), a.get(1).map(from_host).unwrap_or(Value::Null));
+            if checking() { return Err(HostError::new("a check runs no commands")); }
+            let (reply, answer) = async_channel::bounded(1);
+            ask(Request::Ask { name, args, reply });
+            Ok(async move { Ok(to_host(&answer.recv().await.map_err(|_| HostError::new("the window closed"))?)) })
+        })
         .async_function("sendText", |a| {
             let (terminal, text) = (a.string(0)?.to_owned(), a.string(1)?.to_owned());
             if checking() { return Err(HostError::new("a check does not type into terminals")); }
@@ -1499,11 +1531,12 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
             let expected = a.get(2).and_then(|v| match v { HostValue::Str(s) => Some(s.clone()), _ => None });
             let path = a.string(0)?.to_owned();
             tell_check(&format!("mod wrote `{path}`; the write lands for real"));
-            Ok(crate::mod_files::write_text(path, a.string(1)?.to_owned(), expected))
+            let text = a.string(1)?.to_owned();
+            Ok(started((!held()).then(|| crate::mod_files::write_text(path, text, expected))))
         })
         .async_function("apc", |a| {
             tell_check("mod called apc; it runs for real");
-            Ok(exec_future("apc".into(), strings(a.get(0)), None, None, EXEC_LIMIT))
+            Ok(started((!held()).then(|| exec_future("apc".into(), strings(a.get(0)), None, None, EXEC_LIMIT))))
         })
         .function("checking", |_| Ok(HostValue::Bool(checking())))
         .function("home", |_| Ok(home().to_string_lossy().into_owned().into()))
@@ -1764,6 +1797,7 @@ pub fn apply_theme(cx: &mut App) {
 }
 
 fn capabilities() -> Capabilities {
+    if held() { return Capabilities::new().storage(true); }
     capabilities_at(home(), app_dir(), false)
 }
 

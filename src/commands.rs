@@ -4,6 +4,8 @@
 
 use serde_json::{Value, json};
 
+pub mod schema;
+
 pub struct Arg {
     pub name: &'static str,
     pub required: bool,
@@ -35,6 +37,14 @@ pub const COMMANDS: &[Command] = &[
     cmd("space.rename", &[opt("id"), opt("name")], "Rename a space (asks the person when no name; an empty name: called after where its first terminal is again)."),
     cmd("space.color", &[opt("id"), req("color")], "Give a space a color (default: the shown one): cyan, yellow, blue, magenta, green, red, or #rrggbb."),
     cmd("space.move", &[req("id"), req("index")], "Move a space to a position (1 = first)."),
+    cmd("worktree.list", &[opt("space"), opt("folder"), opt("machine")],
+        "List the git worktrees of a repository: the one that a space (default: the shown one) or a folder is in; `apollo-app do` in a shell takes the folder it runs in. Answers repo (null outside git), main and folder (the main checkout and this one), linked (this one is a worktree), directory (where new ones go) and worktrees: each with path, branch, main, committed (seconds), locked (why) and the space that shows it."),
+    cmd("worktree.new", &[opt("branch"), opt("from"), opt("path"), opt("name"), opt("space"), opt("folder"), opt("machine"), opt("tab"), opt("argv"), opt("task"), opt("focus")],
+        "Make a git worktree and a space in it, of the repository a space or folder is in (as worktree.list). A branch that exists is checked out; a new one starts at from (a branch, tag or commit; default: the current commit). Without branch a key asks, and a script gets a suggested name, such as worktree/calm-river-3f2a. path is its folder (default: worktrees.directory in settings.json, then repository and branch). name, tab, argv, task and focus are as in space.new. Answers path and branch too."),
+    cmd("worktree.open", &[opt("branch"), opt("path"), opt("space"), opt("folder"), opt("machine"), opt("focus")],
+        "Show the space of a git worktree, by its branch or path, or make a space in it when no space shows it (a key without both asks). focus false keeps the shown space."),
+    cmd("worktree.remove", &[opt("space"), opt("path"), opt("branch"), opt("folder"), opt("machine"), opt("confirmed"), opt("force"), opt("check")],
+        "Remove a git worktree, by its space, path or branch, and close its space. Its branch stays; files that git ignores go with it. A key asks first. For a script it refuses, and says why, when the worktree is locked, when a space would close and its terminals end without confirmed true, and when uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost without force true. check true removes nothing and says what would be lost."),
     cmd("tab.new", &[opt("name"), opt("space"), opt("folder"), opt("argv"), opt("task"), opt("mod"), opt("props"), opt("focus"), opt("env")],
         "Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). env as in space.new."),
     cmd("tab.close", &[opt("id"), opt("confirmed")], "Close a tab and end its terminals. Without an id, the view of a sub-agent that is in front closes, and nothing ends."),
@@ -46,8 +56,10 @@ pub const COMMANDS: &[Command] = &[
         "Move a pane (default: the focused one); its program runs on. to is \"tab\" (a new tab in its space), \"space\" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. place: \"right\" (default) or \"down\" of the pane it goes beside. It stays on its machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false."),
     cmd("pane.close", &[opt("pane")], "Close a pane and end its terminal. Without a pane, the view of a sub-agent that is in front closes, and nothing ends."),
     cmd("terminal.open", &[opt("argv"), opt("folder"), opt("place"), opt("name"), opt("ratio"), opt("focus"), opt("env")], "Start a terminal: as a new tab (place \"tab\", default), or \"right\"/\"down\" of the focused pane. ratio and focus as in pane.split, env as in space.new."),
-    cmd("terminal.keep", &[req("terminal"), opt("place")], "Give a running terminal without a pane (a sub-agent) a pane: a new tab, or \"right\"/\"down\"."),
+    cmd("shell.run", &[req("line"), opt("place"), opt("folder"), opt("name"), opt("width"), opt("height")], "Run a line in the person's shell, on the shown space's machine and in its folder: over the tab (place \"popup\", default; width and height up to 1 are shares of the window, more are px), as a \"tab\", \"right\" or \"down\" of the focused pane, or in the \"background\", where only a failure shows. APOLLO_ACTIVE_WORKSPACE_ID, _TAB_ID, _PANE_ID, _TERMINAL_ID and _PANE_CWD tell it what was in front."),
+    cmd("terminal.keep", &[req("terminal"), opt("place")], "Give a running terminal without a pane (a sub-agent) a pane: a new tab in the space of the agent that started it, or \"right\"/\"down\"."),
     cmd("terminal.park", &[req("terminal")], "Take a terminal's pane away and disable core keep; it keeps running (a sub-agent shows under its parent again)."),
+    cmd("terminal.start_again", &[opt("terminal"), opt("folder")], "Start a terminal that waits because its folder is gone, with its conversation: in this folder (asks the person when no folder). Default: the focused one. It starts by itself when its folder is back."),
     cmd("terminal.right_click", &[req("to"), opt("terminal")], concat!("Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: \"program\" or \"menu\" (", crate::brand::name!(), "'s, the default). Shift+right-click is always the menu.")),
     cmd("terminal.pin", &[req("terminal"), req("pinned")], "Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every client shows them, and end with it."),
     cmd("terminal.kill", &[req("terminal")], "End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or a apollo.space label. Core still applies parent-lifetime rules."),
@@ -67,7 +79,8 @@ pub const COMMANDS: &[Command] = &[
     cmd("pane.next", &[], "Focus the next pane of the tab, and after the last one the first."),
     cmd("pane.prev", &[], "Focus the previous pane of the tab."),
     cmd("pane.last", &[], "Go back to the pane that was focused before, also in another tab or space. Again: back to this one."),
-    cmd("pane.resize", &[req("direction"), opt("pane"), opt("px")], "Move the border of a pane (default: the focused one) \"left\", \"right\", \"up\" or \"down\" by px (default 40), like dragging the divider."),
+    cmd("pane.resize", &[req("direction"), opt("pane"), opt("px"), opt("share")], "Move the border of a pane (default: the focused one) \"left\", \"right\", \"up\" or \"down\" by px (default 40), like dragging the divider; or give the pane a share (0 to 1) of the split in that direction, also in a tab in the back."),
+    cmd("pane.info", &[opt("pane")], "Say where a pane is in its tab (default: the focused one): its place and size in px and in columns and rows, its share of the splits around it, and the pane on each side."),
     cmd("pane.swap", &[opt("direction"), opt("pane"), opt("target")], "Swap a pane (default: the focused one) with its neighbor in a direction, or with another pane of its tab (target). Give exactly one of direction or target."),
     cmd("terminal.peek", &[req("terminal")], "Peek at a running terminal over the tab, with keep-as-tab and close controls."),
     cmd("terminal.show", &[opt("terminal"), opt("pane")], "Show a terminal in a pane for now, in place of its own (no terminal: back)."),

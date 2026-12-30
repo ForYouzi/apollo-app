@@ -77,7 +77,7 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 
 显示该终端的窗格不算智能体名称时的名称，例如
 `server` 或 `storefront #1`，以及它所在空间的名称。core 在日志中用它们
-指明终端。两个客户端都会写入它们，以及共享[布局](Layout-zh-CN)的其他标签：
+指明终端。两个客户端都会写入它们，以及共享[布局](https://github.com/ForYouzi/apollo-core/wiki/Layout-zh-CN)的其他标签：
 `apollo.pane`、`apollo.op`、`apollo.by`、`apollo.detached` 和 `where`。
 
 ## `apollo.space=<id 或名称>`、`apollo.tab=<id 或名称>`：给程序一个位置

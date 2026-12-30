@@ -538,7 +538,7 @@ fn digest(fields: &[(&str, &str)]) -> String {
         digest.update(value.len().to_le_bytes());
         digest.update(value.as_bytes());
     }
-    format!("{:x}", digest.finalize())
+    crate::hex(&digest.finalize())
 }
 
 fn temporary_path(parent: &Path, label: &str) -> PathBuf {

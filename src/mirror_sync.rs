@@ -232,12 +232,21 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         labels.retain(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str()));
         labels.extend(missing_labels(&done.layout, &live));
         label(core, machine, labels);
+        // One that a script started for a space, or for nothing, stays from now on.
+        let placed = |address: &str| done.layout.terminals().contains(local(address)) && !layout.terminals().contains(local(address));
+        for (address, _) in listed.iter().filter(|(address, record)| placed(address) && record["keep"] == false) { keep(core, address); }
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
         let folder = |address: &str| listed.iter().find(|(a, _)| *a == address).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
         return Ok(waiting(&done.layout, listed.iter().copied()).into_iter().filter(|address| !starts_again(core, address, folder(address))).collect());
     }
     Ok(Vec::new())
+}
+
+fn keep(core: &Core, address: &str) {
+    if let Err(e) = core.call("terminal.keep", json!({"terminal":address, "keep":true})) {
+        crate::logs::error!("cannot keep {} over a restart: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
+    }
 }
 
 /// Core starts it with its resume command, else its shell, in the folder where it was and in no

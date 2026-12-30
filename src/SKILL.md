@@ -10,13 +10,17 @@ Your terminal address is `$APC_TERMINAL_ID`; it is not a pane ID.
 
 ```sh
 apollo-app ls          # spaces > tabs > terminals, including pane IDs
+                       # --space <id or name> or --mine (where your terminal is) for one space; --table to read
 apollo-app status      # current layout, focus, overlays, zoom and file/mod errors
                        # app.log in the app's home: what failed before, one line each
-apollo-app commands    # available commands, arguments and descriptions
+apollo-app commands    # available commands, arguments and descriptions; --schema: types and answers as JSON Schema
+apollo-app check-settings  # what is wrong in settings, keys, programs, themes and layouts; exits 1 then
+apollo-app report      # versions, system and counts to paste into a bug report; nothing private
 ```
 
 `ls` and `status` talk to the running window, not a new app. `commands`
-prints the built-in command list even without an open window. Do not launch bare
+prints the built-in command list even without an open window; `check-settings` and
+`report` don't need one either. Do not launch bare
 `apollo-app` to inspect it: that opens or raises the window. Do not stop,
 signal or restart the person's app or core. A window closing does not kill
 its terminals.
@@ -70,12 +74,29 @@ pane 70% of the room. `--env '{"PORT":"3000"}'` starts the program with variable
 
 `agent.select` uses the same navigation order as `agent.next` (1 = first).
 In `keys.json`, `agent.select:3` selects the third agent in that order.
-Agents that other agents started are in it too; one without a pane opens over the tab.
+Agents that other agents started are in it too, right after the one that started them; one without a pane opens over the tab.
 
 `agent.rename --terminal t7 --name "Fix login"` names an agent; an empty name takes it away.
 apollo-core keeps it for that kind of agent, so it is there after a restart and in every window.
 `ls` and `status` (in `terminals`) print it as `agent_name` for each terminal, `null` without one; `status` also has the
 one of the agent that is shown. In `ls`, `started` has the terminals an agent started that have no pane. Its address and its `apc run --name` stay as they are.
+
+For work on a branch of its own, make a git worktree with a space. In a shell, the
+commands are about the repository of the folder you run them in:
+
+```sh
+apollo-app do worktree.new --from main --argv '["claude"]' --task "Fix the login" --focus false
+apollo-app do worktree.list
+apollo-app do worktree.open --branch fix-login
+apollo-app do worktree.remove --branch fix-login --check true
+apollo-app do worktree.remove --branch fix-login --confirmed true
+```
+
+`worktree.new` gives a suggested branch name unless you pass `--branch`, and prints `path`,
+`branch`, `space` and `terminal`. `--path` picks the folder. For a repository on another machine
+pass `--space`, or `--machine` and `--folder`. `worktree.remove` keeps the branch, closes the space
+(`--confirmed true`) and refuses while work would be lost: uncommitted changes, commits on no
+branch, or a submodule's unpushed commits. Commit that work, or ask the person before `--force true`.
 
 For a remote space:
 
@@ -90,8 +111,8 @@ The agent menu checks and starts agents in the remote Unix user's
 login/interactive shell (sh, bash, zsh, dash, ksh or fish), including its
 configured PATH. Other shells keep the sh launcher.
 `terminal.open --folder /path --place down` starts the split in that folder,
-including when `--argv` supplies a program. Without `--folder`, it follows the
-focused terminal's folder. If an inherited local folder was deleted, new spaces,
+including when `--argv` supplies a program. Without `--folder`, it starts in
+`start_folder` of settings.json if that is set, else in the focused terminal's folder. If an inherited local folder was deleted, new spaces,
 tabs and splits retry in that machine's home. An explicit invalid folder
 still fails.
 `apc machine ls` lists machines. Use `apc run --on vps ...`, `apc exec --on vps ...`
@@ -118,6 +139,18 @@ the same tab. Give `direction` or `target`, not both. Focus stays with the same 
 ```sh
 apollo-app do pane.swap '{"pane":"p12","target":"p14"}'
 ```
+
+`pane.info {pane?}` says where a pane is in its tab: `x`, `y`, `width`, `height` in px, `columns`, `rows`,
+its `share` of the splits around it, and the pane on each side (`left`, `right`, `up`, `down`; null at the
+edge), also in a tab in the back. `pane.resize {pane, direction, share}` gives it that share:
+
+```sh
+apollo-app do pane.resize --pane p12 --direction right --share 0.3
+```
+
+`shell.run {line, place?}` runs a line in the person's shell, over the tab, in a `tab`, `right`, `down`, or in
+the `background`, where only a failure shows. It is for the person's own keys in keys.json; for your own
+work use `apc run` or your shell. Its popup takes the keyboard: open one only when asked.
 
 `terminal.send_key {keys, terminal?}` sends one key such as `ctrl-b` in keys.json
 syntax. It defaults to the focused terminal, requires an attached view, and uses
@@ -226,11 +259,11 @@ those files or the generated guide. The app rewrites them on start.
   returns the layout as written with saved clicks. Option sets affect
   the window only.
 - Home defaults to `~/.config/apollo-app`; `APOLLO_APP_HOME` selects another.
-- `worktrees.directory` in settings.json sets the shipped New worktree destination,
+- `worktrees.directory` in settings.json sets where `worktree.new` and its dialog put checkouts,
   e.g. `{"worktrees":{"directory":"~/Developer/worktrees"}}`. Default:
   `~/.apollo/worktrees`; checkouts use `<directory>/<repo>/<branch>` (slashes in
   branches become dashes). Use an absolute path or `~` / `~/...`, resolved on the
-  space's machine. Read on dialog open; existing checkouts stay put. No clones
+  space's machine. Read for each new one; existing checkouts stay put. No clones
   needed, and the app does not read Apollo TUI's config.toml.
 - Mods live in `mods/<name>/` with `main.js` for a view or `link.js` for
   Ctrl/Cmd-clicked terminal links. They are trusted JavaScript with command
@@ -271,6 +304,9 @@ apollo-app check ~/.config/apollo-app/mods/<name>
 apollo-app status
 apollo-app shot /tmp/mod.png   # then look at the picture
 ```
+
+`apollo-app mod install <owner/repo[/folder][@tag]>` brings a mod from GitHub, `mod update`, `mod remove`
+and `mod list` look after those. Without `--yes` it only shows what the mod is; ask the person before you add it.
 
 `check` loads and renders the mod's view if it has one. It validates link rules.
 For mods with link rules and standalone link mods, it checks the `handleLink`

@@ -57,6 +57,9 @@ commands. They're rewritten on every start to match this version.
   `settings.error`, `programs.error`). Check after every edit.
 - `app.log` says when the app or a mod failed, in the app's own words (`log` in `settings.json`,
   below). What exactly a script said is in `apollo-app check`.
+- `apollo-app check-settings` reads `settings.json`, `keys.json`, `programs.json`, `themes/` and
+  `layouts/` without a window, says what does not count, also a setting the app doesn't
+  have, and exits 1 when something is wrong. It changes nothing.
 - `apollo-app check <mod folder>` loads a mod once and checks its initial
   description and eager native elements, including virtual lists and motion.
   It does not lay out the mod or run deferred rows, nested renders, or later
@@ -91,7 +94,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Apollo on every start: don't edit, it won't stick |
 | `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Apollo |
 | `app.log`, `app.log.1` | what the app did and what failed, 1 MB each | written by Apollo |
-| `shared.json`, `data/`, `seen.json`, `installed.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
+| `shared.json`, `data/`, `seen.json`, `installed.json`, `github-mods.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
 
 Shared state is saved atomically in the background, with the latest change winning.
 If `shared.json` is invalid, Apollo logs an error and keeps it as
@@ -161,6 +164,10 @@ the highlighted line shows where it will land.
   and takes back what this window told core. Apollo doesn't do this for the terminals of
   Apollo TUI (a label that starts with `tui.`) and what they started.
   An exited or killed terminal is closed, not restarted.
+  When the folder of an agent that would come back is gone, its pane waits with its
+  conversation, and a notification says so once. Core starts it when the folder is back;
+  `terminal.start_again {terminal?, folder?}` starts it in another folder now. Its record in
+  `terminals()` has `waiting: true` and `missing_folder` meanwhile.
   Focus, zoom, recent spaces, settled tabs and seen attention stay on this screen.
 - Every terminal is a core terminal. Apollo labels the ones in a pane with
   `apollo.pane=<id>`; never set that yourself. **A terminal you start with
@@ -188,13 +195,18 @@ the highlighted line shows where it will land.
   records the starter as `parent` (see `terminals()`). Parent addresses use
   the app's machine names, or a bare ID for this computer, when they can be
   mapped; otherwise they stay as the core reported them. They have no pane. `agents()`
-  lists those that are agents after the one that started them, with `pane` "", and the
-  sidebar shows each as a card of its own. A server or a test an agent started is no agent:
-  it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one over the tab with
-  the keyboard in it, closing that leaves it running, and `terminal.keep` gives one a pane.
-  When the shown space is on another machine, the peek's Keep button uses the
-  nearest ancestor's space on the terminal's machine, or the first space there
-  if no ancestor has a pane there. Keep is hidden if that machine has no space.
+  lists those that are agents right after the one that started them, with `pane` "", `starter`
+  (its address) and `depth` (how many agents are above it). The sidebar shows each as a card set in
+  below its starter, two steps at most, with a small ↳ before its icon. They move together: in both
+  orders, pinned with their starter, in the box of its machine, and one that needs the person lifts
+  them all. One with a pane has `starter` null and stands for itself. A server or a test an agent started is no agent:
+  it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one over the tab, with
+  the cursor in a field under its screen: Enter sends the text as one message (`terminal.send`), and
+  text that was not sent is there again next time. Tab gives the keys to the program, for a question
+  it asks, and back to the field. A peek at a terminal with a pane, or at one that is no agent, has no field:
+  its program has the keys. Closing a peek leaves the terminal running, and `terminal.keep` gives one a pane:
+  a tab in the space of the nearest ancestor with a pane on the terminal's machine, else in the
+  shown space or the first one there. The peek's Keep button is hidden if that machine has no space.
   Ctrl-click (Cmd-click on macOS) a live terminal address in terminal text to
   peek at it. Bare addresses refer to the machine of the terminal showing them;
   use `machine/address` for another machine. Names and non-live addresses aren't links.
@@ -743,6 +755,28 @@ Asked to add one from a folder, such as one on GitHub (a layout is
    The person's own layout stays as it was; `ctrl-shift-l` switches back,
    and deleting the files removes it.
 
+A mod that is on GitHub by itself has a command:
+
+```sh
+apollo-app mod install owner/repo            # its default branch; owner/repo@v1.2 for a tag, branch or commit
+apollo-app mod install owner/repo/mods/clock # one of several
+apollo-app mod update                        # all of them, or: update clock
+apollo-app mod list
+apollo-app mod remove clock
+```
+
+- It shows the commit, the files and what the code names (programs, network, files), and asks.
+  Without a terminal it only shows that and ends with 2: tell the person what it says, and add
+  `--yes` when they agree. Still read the code first: the list is no proof.
+- The mod is a folder with a `main.js` (or `link.js`): the repository itself, its only `mods/<name>/`, or the
+  folder you name. It goes to `mods/<name>/`, named after its folder or the repository.
+- It runs `apollo-app check` once before the mod counts, with no programs, network or writes. Nothing else of it runs.
+- `update` shows what changed since the commit you have. A tag or commit you named stays the one you named:
+  `install` it again with another one to move.
+- A mod with any change of the person's is never updated or removed. Links, files over 4 MB, a mod
+  over 16 MB and hidden files don't come along: hidden ones are left out, the others stop the install.
+- `github-mods.json` says what came from where. Don't edit it.
+
 ## Keys: `keys.json`
 
 On upgrade, an untouched keys file from an earlier release gets the current
@@ -777,6 +811,10 @@ shortcuts must then be added by hand.
   `space.new:{work}` names a space `{work}`, and `space.new:{}` names it `{}`.
   Invalid binding objects or rejected arguments show an error toast when pressed;
   the key does not go to the terminal program.
+- The person's own command on a key is `shell.run`: `"cmd-g": "shell.run:lazygit"` opens it over the
+  tab, and `{"command": "shell.run", "args": {"line": "git push", "name": "Push", "place": "background"}}`
+  runs it unseen. The palette and the Keybinds dialog list it by `name`, else by its line. Bind these
+  instead of writing a mod that only starts a program.
 - Plain ctrl+letters go to the program unless bound. Programs rely on
   ctrl+c, ctrl+d, ctrl+l, ctrl+r, ctrl+w, ctrl+a, ctrl+e, ctrl+u, ctrl+k,
   ctrl+z and ctrl+[ (Escape); ctrl+alt is AltGr on Windows; option+digits
@@ -809,7 +847,7 @@ shortcuts must then be added by hand.
 
 ## Commands
 
-The one way to change anything; keys, mods (`run(name, args)`), menus and
+The one way to change anything; keys, mods (`run(name, args)`, or `await ask(name, args)` for what it answers), menus and
 you use the same list. `apollo-app commands` prints every one with its arguments
 (which are required) and what it does. Unknown argument names are errors and list
 valid names; they never fall back to the current target. For example, closing a
@@ -829,6 +867,26 @@ The main ones:
   `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
+- Git worktrees, each with a space of its own: `worktree.list {space?, folder?, machine?}`,
+  `worktree.new {branch?, from?, path?, name?, space?, folder?, machine?, tab?, argv?, task?, focus?}`,
+  `worktree.open {branch | path, space?, folder?, machine?, focus?}` and
+  `worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?}`.
+  The repository is the one a space (default: the shown one) or a folder is in; `apollo-app do` in a
+  shell takes the folder it runs in. A space on another machine has its worktrees there: pass its
+  `space`, or `machine` and `folder`.
+  `worktree.new` checks out a branch that exists; a new one starts at `from` (a branch, tag or commit;
+  default: the commit that is checked out). Without `branch` a script gets a suggested name, such as
+  `worktree/calm-river-3f2a`. `path` is a folder of its own, else `worktrees.directory` says where.
+  It answers like `space.new`, with `path` and `branch`:
+  `apollo-app do worktree.new --from main --argv '["claude"]' --task "Fix the login" --focus false`.
+  `worktree.list` answers `repo` (null outside git), `main`, `folder`, `linked`, `directory` and `worktrees`: each with
+  `path`, `branch`, `main`, `committed`, `locked` and the `space` that shows it.
+  `worktree.remove` closes the worktree's space too. The branch stays; files that git ignores go. It
+  refuses and says why when the worktree is locked, when a space would close without
+  `confirmed: true`, and when work would be lost without `force: true`: uncommitted changes, commits
+  on no branch, a submodule's unpushed commits (`loses` in the answer names them; `check: true`
+  only looks). Read what would be lost before you pass `force`. For keys, `worktree.new`,
+  `worktree.open` and `worktree.remove` open their dialogs.
 - Other machines: `machine.add {target?}`, `machine.connect {machine?}`, `machine.disconnect {machine?}`,
   `machine.rename {machine?, name}`, `machine.update {machine?}` (copies this computer's
   apollo-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown
@@ -875,9 +933,13 @@ The main ones:
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name` and `agents()[i].pane_name`, kept with its tab, so every
   window shows it; its header, the tab bar and agents list show it in place of the title an
-  agent sets, the tab bar until someone names the tab; the agent's own name comes before it), `pane.resize {direction, pane?, px?}` (moves
+  agent sets, the tab bar until someone names the tab; the agent's own name comes before it), `pane.resize {direction, pane?, px? | share?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard
-  resize mode is a mod that runs it on h/j/k/l).
+  resize mode is a mod that runs it on h/j/k/l; `share`, 0 to 1, instead gives the pane that much of
+  the nearest split on that axis, also in a tab in the back, and answers `{share}`: what it has then),
+  `pane.info {pane?}` (for scripts: `x`, `y`, `width`, `height` in the px of `pane.resize` within
+  `tab_width` and `tab_height`, `columns`, `rows`, `share: {width, height}` of the splits around it, and
+  the pane `left`, `right`, `up` and `down` of it, null at the edge. As split, also while one is zoomed).
   `pane.zoom` also makes the pane its tab's focused one (the tab isn't
   selected); on the zoomed pane it unzooms and focus stays. A tab with one
   pane doesn't zoom, and a zoom ends when its tab is back to one pane.
@@ -899,6 +961,14 @@ The main ones:
   children and keeps children started with `--outlive-parent` running.
 - Terminals: `terminal.open {argv?, folder?, place?, name?, ratio?, focus?, env?}` (`folder` sets the
   starting directory for tabs and right/down splits, with or without `argv`),
+  `shell.run {line, place?, folder?, name?, width?, height?}` (a shell line of the person's own, in
+  their shell with its aliases, on the shown space's machine, in the focused pane's folder, else the
+  space's: `place` `"popup"` (default: over the tab, one at a time; its Keep button makes it a tab,
+  closing it ends the program; `width`, `height` up to 1 are shares of the window, more are px),
+  `"tab"`, `"right"`, `"down"` (these close when the line ends), or `"background"` (no terminal; only a
+  failure shows, as one toast with the code and last lines; an hour at most, and it ends with the
+  window, with all it started). `APOLLO_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID`, `_TERMINAL_ID` and
+  `_PANE_CWD` tell the line what was in front, with the ids that machine has),
   `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}`, `terminal.park {terminal}`
@@ -923,6 +993,8 @@ The main ones:
   `terminal.send_key {keys, terminal?}` (one key in keys.json syntax, defaulting to
   the focused terminal; requires an attached view and uses the terminal's current
   keyboard mode and typing connection; while apollo-core restarts it is kept as typing is),
+  `terminal.start_again {terminal?, folder?}` (a terminal that waits for its folder starts
+  in this one, with its conversation; a person without `folder` is asked for it),
   `terminal.right_click {to: "program" | "menu", terminal?}` (where right-clicks go
   when the program takes the mouse; kept as its label `apollo.right-click=program`;
   Shift+right-click is always Apollo's menu),
@@ -957,7 +1029,8 @@ The main ones:
   `agent.sort {by: "space" | "priority"}` orders the agent lists.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
   kept on the terminal as `apollo.pinned`, so every Apollo client shows it, and
-  gone when the terminal ends; read it as `agents()` `pinned`). Copy, paste, paste-image and implicit
+  gone when the terminal ends; read it as `agents()` `pinned`; the lists show a sub-agent
+  without a pane with its starter, pinned or not). Copy, paste, paste-image and implicit
   right-click targeting follow keyboard focus, including peek and floating terminals;
   with no terminal holding keyboard focus, they use the focused pane or block.
   Dragging a text selection past the terminal's top or bottom scrolls while held;
@@ -1035,8 +1108,15 @@ apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the
 apollo-app do pane.split:right
 apollo-app ls          # spaces, their tabs and terminals, with `agent_name` (sub-agents under their parent, in `started`)
 apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods; `terminals`, each with `agent_name`
-apollo-app commands    # every command and its arguments
+                       # --space <id or name>: only that one; --mine: the one your terminal is in; --table: to read
+apollo-app commands    # every command and its arguments; --schema: JSON Schema of them and of every answer
 ```
+
+`apollo-app report` prints what a report about a bug needs: versions, the system, whether the
+settings are all right, and counts. It has no names, paths or texts, and works without a window or a core.
+
+`apollo-app completion zsh|bash|fish|powershell` prints a script that completes these with Tab, the
+commands and their arguments too. The person loads it in the shell's own start file; `apollo-app completion` says how.
 
 `apollo-app do` prints what the command made (`{ "space", "tab",
 "terminal" }`, `{ "pane", "terminal" }`) or `{ "error": "..." }` and exits 1.
@@ -1061,9 +1141,22 @@ What's about the user, never a look:
   it, Apollo plays a sound and (unless they're looking) posts a notification
   that goes there when clicked. `done` / `blocked` replace the bundled MP3s
   (path absolute or relative to `~/.config/apollo-app`). Changes apply live,
-  including the Play buttons in Settings > Alerts.
+  including the Play buttons in Settings > Alerts. `"off_for": ["codex"]` turns the
+  sounds off for these kinds of agents, by their keys in `programs.json`; their
+  notifications still show.
 - `notifications`: `"in_app"` (default) shows app and agent notifications as
   toasts. `"system"` sends them to the OS. Change this live in Settings > Alerts.
+  `"off"`, only in the file, shows none when an agent needs the person or finishes;
+  the sounds still play, the agent lists still show it, and what the app and
+  mods themselves have to say (an error, a saved file) still shows as a toast.
+- `start_folder`: where a new space, tab or split starts when nobody named a folder,
+  such as `"~/code"`, or `"~"` for the home. Without it, that is where the focused
+  terminal is. On another machine `~` is the home there. If the folder isn't there,
+  the terminal starts in the home. A `folder` in a command always wins.
+- `history_mb`: how much history a terminal keeps, in whole MB from 0 to 1024, in
+  apollo-core and in this window. It counts for terminals that start after the
+  change. Without it, core keeps what its own `history_mb` says (5 MB) and the
+  window up to 10,000 lines. Each terminal can take that much memory.
 - `core`: the apollo-core binary to use, when it isn't where Apollo looks
   (PATH, the login shell's PATH, `~/.local/bin`, Homebrew, mise, Nix,
   cargo; on Windows `%LOCALAPPDATA%\Programs\apollo-core`). Read at start. Any other
@@ -1073,12 +1166,12 @@ What's about the user, never a look:
   `appHome()` stay on Windows.
   Setup can install `apc` in the distro or continue without WSL. Apollo keeps the
   distro running after the window closes and releases it when you switch environments.
-- `worktrees`: `{ "directory": "~/Developer/worktrees" }` sets where the shipped
-  New worktree dialog creates checkouts: `<directory>/<repo>/<branch>` (branch
+- `worktrees`: `{ "directory": "~/Developer/worktrees" }` sets where `worktree.new`
+  and its dialog create checkouts: `<directory>/<repo>/<branch>` (branch
   slashes become dashes). Default: `~/.apollo/worktrees`. Use an absolute path or
   `~` / `~/...`; Windows paths work too. The setting lives in this app's
   settings.json; the path and `~` refer to the space's machine, including remote
-  spaces. Read when New worktree opens; existing checkouts are not moved, and
+  spaces. Read for each new one; existing checkouts are not moved, and
   Open / Remove worktree still use Git's checkout list. No mod clones needed.
   The app does not read Apollo TUI's config.toml; set its `[worktrees] directory`
   to the same place if both should create checkouts together.
@@ -1297,7 +1390,7 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   space's first terminal is), or with `{branch, tab?, argv?}` to make one at once with
   that first tab; checkouts go to
   `<worktrees.directory>/<repo>/<branch>` on the space's machine (default
-  `~/.apollo/worktrees`; see settings.json above); the
+  `~/.apollo/worktrees`; see settings.json above); it shows what the `worktree.*` commands do; the
   default sidebar nests worktree spaces under their repo's and shows each
   space's repo, branch, ahead/behind and uncommitted changes). Shipped mods
   are Apollo's; duplicate with `mod.clone` before editing.
@@ -1549,7 +1642,7 @@ All of it is in `apollo.d.ts`. In short:
   machine, branch), `machines()` (name, null for this computer; layout:
   `loading`, `ready`, or `unavailable` on this connection; loading ends on
   the first read even if it fails, and offline machines are unavailable),
-  `agents()` (status, app, space, tab, pinned, focused and `since`, which is
+  `agents()` (status, app, space, tab, starter, depth, pinned, focused and `since`, which is
   null when the initial time is unknown and stays the same when looking at a
   "done" agent on any Apollo client turns it "idle"), `terminals()` (every core
   terminal), `focused()`, `layout()`, `theme()` (every color by

@@ -238,3 +238,65 @@ fn hidden_tabs_follow(cx: &mut gpui::TestAppContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_eq!(dims(cx), with_gap, "hidden tabs must have been sized as their panes draw them");
 }
+
+#[test]
+fn a_script_reads_where_a_pane_is_and_gives_it_a_share() {
+    in_own_process("exact_pane_places");
+}
+
+#[gpui::test]
+fn exact_pane_places(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("exact_pane_places") { return; }
+    let plain = json!({"id": "context", "type": "block", "content": {"tab": "active", "pane": {"gap": 10}}});
+    let (view, cx) = open_window(cx, "size-probe", "export default () => null;", plain);
+    // In the back: a | (b over c). In front: another tab, with d zoomed beside e.
+    view.update_in(cx, |this, window, cx| {
+        this.folders.retain(|id, _| id == "size-probe");
+        this.model = crate::model::Model::default();
+        let mut back = super::Tab::new("back", "", "a", "probe-a");
+        back.root.split("a", super::Axis::Row, crate::model::pane("b", "probe-b"), "row".into());
+        back.root.split("b", super::Axis::Column, crate::model::pane("c", "probe-c"), "column".into());
+        this.model.add_space("space", "test", "/", back);
+        let mut front = super::Tab::new("front", "", "d", "probe-d");
+        front.root.split("d", super::Axis::Row, crate::model::pane("e", "probe-e"), "other".into());
+        front.zoomed = Some("d".into());
+        this.model.add_tab("space", front);
+        this.documents.entry(String::new()).or_default().available = true;
+        this.sync(window, cx);
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1010.0), gpui::px(610.0)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let run = |name: &str, args: serde_json::Value, cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+    let info = |pane: &str, cx: &mut gpui::VisualTestContext| run("pane.info", json!({ "pane": pane }), cx);
+    let place = |v: &serde_json::Value| ["x", "y", "width", "height"].map(|k| v[k].as_f64().unwrap());
+    let sides = |v: &serde_json::Value| ["left", "right", "up", "down"].map(|k| v[k].as_str().map(str::to_owned));
+
+    let c = info("c", cx);
+    let (width, height) = (c["tab_width"].as_f64().unwrap(), c["tab_height"].as_f64().unwrap());
+    let (half, low) = (((width - 10.0) / 2.0).round(), ((height - 10.0) / 2.0).round());
+    let near = |got: [f64; 4], want: [f64; 4]| assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() <= 1.0), "{got:?}, not {want:?}");
+    near(place(&c), [half + 10.0, low + 10.0, half, low]);
+    assert_eq!((c["share"].clone(), sides(&c)), (json!({ "width": 0.5, "height": 0.5 }), [Some("a".into()), None, Some("b".into()), None]));
+    assert!(c["columns"].as_u64().unwrap() > 20 && c["rows"].as_u64().unwrap() > 5, "{c}");
+    // Beside a zoomed one, its place is that of the split.
+    assert_eq!(info("e", cx)["left"], "d");
+    assert_eq!(info("d", cx)["zoomed"], true);
+
+    // From either side of the border, in a tab that isn't shown, and it stays in the back.
+    assert_eq!(run("pane.resize", json!({ "pane": "c", "direction": "left", "share": 0.25 }), cx), json!({ "share": 0.25 }));
+    let (a, c) = (info("a", cx), info("c", cx));
+    assert_eq!((&a["share"]["width"], &c["share"]["width"], &c["share"]["height"]), (&json!(0.75), &json!(0.25), &json!(0.5)));
+    near(place(&c), [((width - 10.0) * 0.75).round() + 10.0, low + 10.0, ((width - 10.0) * 0.25).round(), low]);
+    assert_eq!(run("pane.resize", json!({ "pane": "a", "direction": "right", "share": 0.001 }), cx), json!({ "share": 0.05 }));
+    view.update(cx, |this, _| assert_eq!(this.model.active_tab().unwrap().id, "front"));
+    for (args, why) in [
+        (json!({ "pane": "a", "direction": "up", "share": 0.5 }), "above or below"),
+        (json!({ "pane": "a", "direction": "right", "share": 2 }), "between 0 and 1"),
+        (json!({ "pane": "a", "direction": "right", "share": 0.5, "px": 3 }), "not both"),
+        (json!({ "pane": "gone", "direction": "right", "share": 0.5 }), "no pane"),
+    ] {
+        assert!(run("pane.resize", args, cx)["error"].as_str().unwrap().contains(why));
+    }
+    assert!(info("gone", cx)["error"].is_string());
+}

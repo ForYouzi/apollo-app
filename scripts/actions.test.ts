@@ -75,9 +75,10 @@ function action(text: string): Act {
 }
 const panel = world.layout.children[2] as any;
 const noPlace = (all: Command[]) => {
-  // With the panel beside the terminals away, and there: it can be hidden only then.
-  const everything = [true, false].flatMap((hidden) => { panel.hidden = hidden; return list(); });
-  panel.hidden = true;
+  // Some have a place only now and then: a panel that is there can be hidden, and a terminal whose folder is gone waits for a start.
+  const terminal = world.terminals[0] as any;
+  const everything = [true, false].flatMap((usual) => { panel.hidden = usual; terminal.waiting = !usual; return list(); });
+  panel.hidden = true; delete terminal.waiting;
   const names = new Set(everything.flatMap((e) => [e.name, ...(e.steps ?? []).map(([name]: any) => name)]));
   return all.map((c) => c.name).filter((name) => !names.has(name) && !(name in LEFT_OUT));
 };

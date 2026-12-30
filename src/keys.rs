@@ -246,7 +246,26 @@ fn load_text(path: &std::path::Path, defaults: &str, originals: &[&str]) -> Resu
     Ok(text)
 }
 
+/// What is wrong in a keys.json, also without an app that runs. A key for a command that is gone is
+/// left out in silence by the window; here it is told, as it can be a name that is spelled wrong.
+pub fn check(text: &str) -> Result<Vec<String>, String> {
+    use gpui::OperatingSystem::{Linux, Mac, Windows};
+    let sections: Sections = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let mut wrong: Vec<String> = sections.iter().flat_map(|(section, keys)| keys.iter().filter_map(move |(keys, action)| {
+        let Binding::String(action) = action else { return None };
+        let action = current(action);
+        let ours = action.split_once('.').is_some_and(|(name, _)| crate::mods::ships_mod(name));
+        (gone_mod(&action) && !ours).then(|| format!("{section}.{keys}: there is no command {action:?}, and no mod that could have it"))
+    })).collect();
+    wrong.extend(parse_on(text, if cfg!(target_os = "macos") { Mac } else if cfg!(windows) { Windows } else { Linux }).err());
+    Ok(wrong)
+}
+
 pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
+    parse_on(text, cx.platform_info().os)
+}
+
+fn parse_on(text: &str, os: gpui::OperatingSystem) -> Result<Vec<KeyBinding>, String> {
     let sections: Sections = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let fields = Some(Rc::new(KeyBindingContextPredicate::parse("Apollo && !Terminal").unwrap()));
     let mut aliases = Vec::new();
@@ -296,7 +315,7 @@ pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
                 let native: Option<Box<dyn gpui::Action>> = None;
                 native.unwrap_or_else(|| Box::new(ShellAction::new(action.clone())))
             };
-            let load = |action, context| KeyBinding::load_with_dummy_mapper(keys, action, context, false, None, cx.platform_info().os);
+            let load = |action, context| KeyBinding::load_with_dummy_mapper(keys, action, context, false, None, os);
             match load(action, predicate.clone()) {
                 Ok(b) => out.push(b),
                 Err(e) => {
