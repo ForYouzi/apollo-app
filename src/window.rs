@@ -2584,6 +2584,7 @@ impl AppWindow {
         self.end_presence();
         QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
         self.drain_layouts(window, cx);
+        let waits = !self.pending_terminals.is_empty();
         // They wait for that, and no longer for what could not be written.
         for slot in self.documents.values_mut() { slot.shared.give_up("the window closed"); }
         while let Some(address) = self.pending_terminals.keys().next().cloned() {
@@ -2595,7 +2596,8 @@ impl AppWindow {
             });
             self.apply_terminal_change(address, &pending, result, window, cx);
         }
-        self.drain_layouts(window, cx);
+        // One that got no place gave its pane back.
+        if waits { self.drain_layouts(window, cx); }
         self.save_view();
     }
 
