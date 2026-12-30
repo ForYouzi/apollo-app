@@ -576,6 +576,8 @@ pub struct AppWindow {
     left_view: Option<agent_names::LeftView>,
     /// What was in front when the menu that is about to run a command opened.
     menu_view: Option<agent_names::ShownView>,
+    /// The same for the menu bar, until a key or the pointer comes to the window again.
+    bar_view: Option<agent_names::ShownView>,
     /// What went with the last thing the person closed or ended.
     person_ended: HashSet<String>,
     float_drag: Option<floats::FloatDrag>,
@@ -720,6 +722,7 @@ pub struct AppWindow {
     _focus_lost: Option<Subscription>,
     /// Remembers where the window is (`place.rs`); the write waiting to settle.
     _place: Option<Subscription>,
+    _keys_seen: Option<Subscription>,
     place_write: Option<Task<()>>,
     /// Tells mods when the window stops or starts being shown (`window().visible`).
     _visibility: Option<Subscription>,
@@ -752,6 +755,7 @@ impl AppWindow {
             swapped: HashMap::new(),
             left_view: None,
             menu_view: None,
+            bar_view: None,
             person_ended: HashSet::new(),
             float_drag: None,
             float_select: None,
@@ -855,11 +859,18 @@ impl AppWindow {
             _tasks: Vec::new(),
             _focus_lost: None,
             _place: None,
+            _keys_seen: None,
             place_write: None,
             _visibility: None,
         };
         w.before_end = w.initial_view.as_mut().and_then(|v| v.before.take());
         w._focus_lost = Some(cx.on_focus_lost(window, |this, window, cx| this.restore_focus(window, cx)));
+        let this_window = cx.weak_entity();
+        w._keys_seen = Some(cx.intercept_keystrokes({
+            let this_window = this_window.clone();
+            move |_, _, cx| { let _ = this_window.update(cx, |this, _| this.bar_view = None); }
+        }));
+        cx.set_global(AppMenuOpened(Rc::new(move |cx| { let _ = this_window.update(cx, |this, _| this.menu_bar_opened()); })));
         w._place = Some(cx.observe_window_bounds(window, |this, window, cx| {
             if let Some(t) = crate::place::changed(window, cx) {
                 this.place_write = Some(t);
@@ -7221,8 +7232,9 @@ impl Render for AppWindow {
                     }
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| this.pointer = ev.position))
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| (this.pointer, this.bar_view) = (ev.position, None)))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                this.bar_view = None;
                 this.drag_window(ev, window);
                 if this.drag.is_none() {
                     return;

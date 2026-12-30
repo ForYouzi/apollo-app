@@ -41,7 +41,7 @@ fn new_things(look: &mut Look) {
         look.close();
         look.keys("escape");
     }
-    look.run("pane.focus", json!({ "pane": "p1" }));
+    look.run("pane.focus", json!({ "pane": "w1:p1" }));
     menu(look, "new-menu-child", "helper", json!({ "terminal": "t5" }));
     look.run(show, json!({ "terminal": "t5" }));
     look.take("new-child-shown");
@@ -134,13 +134,13 @@ pub(super) fn world(code: &str, news: bool) -> World {
     let mut helper = terminal("t5", "Check the totals", &at("storefront"), &["claude"], Some(("claude-code", "idle")), json!({}));
     helper["parent"] = "t1".into();
     let mut terminals = vec![
-        terminal("t1", "✳ Fix the cart total", &at("storefront"), &["claude"], Some(("claude-code", "working")), label("shop", "work")),
-        terminal("t2", "zsh", &at("storefront"), &["zsh"], None, label("shop", "work")),
-        terminal("t3", "Write the release notes", &at("storefront"), &["codex"], Some(("codex", "blocked")), label("shop", "notes")),
-        terminal("t7", "bun dev", &at("storefront"), &["bun", "dev"], None, label("shop", "logs")),
-        terminal("t8", "zsh", &at("storefront"), &["zsh"], None, label("shop", "logs")),
-        terminal("t4", "nvim", &at("api"), &["nvim", "main.rs"], None, label("api", "edit")),
-        terminal("t6", "Rename the endpoint", &at("api"), &["claude"], Some(("claude-code", "idle")), label("api", "agent")),
+        terminal("t1", "✳ Fix the cart total", &at("storefront"), &["claude"], Some(("claude-code", "working")), label("w1", "w1:t1")),
+        terminal("t2", "zsh", &at("storefront"), &["zsh"], None, label("w1", "w1:t1")),
+        terminal("t3", "Write the release notes", &at("storefront"), &["codex"], Some(("codex", "blocked")), label("w1", "w1:t2")),
+        terminal("t7", "bun dev", &at("storefront"), &["bun", "dev"], None, label("w1", "w1:t3")),
+        terminal("t8", "zsh", &at("storefront"), &["zsh"], None, label("w1", "w1:t3")),
+        terminal("t4", "nvim", &at("api"), &["nvim", "main.rs"], None, label("w2", "w2:t1")),
+        terminal("t6", "Rename the endpoint", &at("api"), &["claude"], Some(("claude-code", "idle")), label("w2", "w2:t2")),
     ];
     if news { terminals.push(helper); }
     World {
@@ -156,8 +156,8 @@ pub(super) fn world(code: &str, news: bool) -> World {
             ("t6", "Done. The endpoint is \x1b[4m/orders\x1b[0m now.\r\n"),
         ].map(|(t, s)| (t.to_owned(), s.to_owned())).into(),
         documents: [(String::new(), json!({ "spaces": [
-            { "id": "shop", "name": "storefront", "folder": at("storefront"), "tabs": [tab("work", "", "row", &[("p1", "t1", named("Fix the cart total")), ("p2", "t2", named("tests"))]), tab("notes", "notes", "row", &[("p3", "t3", named("notes"))]), tab("logs", "logs", "column", &[("p7", "t7", named("server")), ("p8", "t8", named("table"))])] },
-            { "id": "api", "name": "", "folder": at("api"), "tabs": [tab("edit", "", "row", &[("p4", "t4", named("editor"))]), tab("agent", "", "row", &[("p6", "t6", named("Rename the endpoint"))])] },
+            { "id": "w1", "name": "storefront", "folder": at("storefront"), "tabs": [tab("w1:t1", "", "row", &[("w1:p1", "t1", named("Fix the cart total")), ("w1:p2", "t2", named("tests"))]), tab("w1:t2", "notes", "row", &[("w1:p3", "t3", named("notes"))]), tab("w1:t3", "logs", "column", &[("w1:p7", "t7", named("server")), ("w1:p8", "t8", named("table"))])] },
+            { "id": "w2", "name": "", "folder": at("api"), "tabs": [tab("w2:t1", "", "row", &[("w2:p4", "t4", named("editor"))]), tab("w2:t2", "", "row", &[("w2:p6", "t6", named("Rename the endpoint"))])] },
         ] }))].into(),
         machines: json!({ "machines": [] }),
         ..Default::default()
@@ -167,11 +167,11 @@ pub(super) fn world(code: &str, news: bool) -> World {
 /// What the other machine has: a space with an agent.
 fn devbox(world: &mut World, state: &str) {
     let on = |id: &str| format!("devbox/{id}");
-    let labels = json!({ (format!("{LABELS}.space")): "infra", (format!("{LABELS}.tab")): "deploy" });
+    let labels = json!({ (format!("{LABELS}.space")): "w1", (format!("{LABELS}.tab")): "w1:t1" });
     if world.terminals.iter().all(|t| t["address"] != on("t1")) {
         world.terminals.push(terminal(&on("t1"), "Move the database", "/srv/infra", &["claude"], Some(("claude-code", "working")), labels));
         world.screens.insert(on("t1"), "\x1b[32m●\x1b[0m Copying the tables.\r\n".into());
-        world.documents.insert("devbox".into(), json!({ "spaces": [{ "id": "infra", "name": "infra", "folder": "/srv/infra", "tabs": [tab("deploy", "", "row", &[("p1", "t1", "Move the database")])] }] }));
+        world.documents.insert("devbox".into(), json!({ "spaces": [{ "id": "w1", "name": "infra", "folder": "/srv/infra", "tabs": [tab("w1:t1", "", "row", &[("w1:p1", "t1", "Move the database")])] }] }));
     }
     let why = match state {
         "unreachable" => json!("connect to devbox: timed out"),
@@ -193,26 +193,26 @@ fn windows(look: &mut Look) {
         look.hover(&format!("hover-{name}"), x, y);
     }
     // The keyboard in the sidebar, and in the pane without an agent.
-    look.run("pane.focus", json!({ "pane": "p2" }));
+    look.run("pane.focus", json!({ "pane": "w1:p2" }));
     look.take("focus-plain-pane");
-    look.run("pane.focus", json!({ "pane": "p1" }));
+    look.run("pane.focus", json!({ "pane": "w1:p1" }));
     look.run("tab.select", json!({ "index": 2 }));
     look.take("tab-needs-you");
     look.run("tab.select", json!({ "index": 3 }));
     look.take("split-down");
-    look.run("pane.zoom", json!({ "pane": "p8" }));
+    look.run("pane.zoom", json!({ "pane": "w1:p8" }));
     look.take("zoomed");
-    look.run("pane.zoom", json!({ "pane": "p8" }));
+    look.run("pane.zoom", json!({ "pane": "w1:p8" }));
     look.run("tab.select", json!({ "index": 1 }));
     look.run("terminal.search", json!({}));
     look.keys("c a r t");
     look.take("search");
     look.keys("escape");
-    look.run("pane.focus", json!({ "pane": "p2" }));
+    look.run("pane.focus", json!({ "pane": "w1:p2" }));
     look.run("terminal.select", json!({ "at": { "row": 1, "col": 2 }, "mode": "word" }));
     look.take("selection");
     look.run("terminal.clear_selection", json!({}));
-    look.run("pane.focus", json!({ "pane": "p1" }));
+    look.run("pane.focus", json!({ "pane": "w1:p1" }));
     look.run("space.select", json!({ "index": 2 }));
     look.take("other-space");
     look.run("space.select", json!({ "index": 1 }));
@@ -261,7 +261,7 @@ fn windows(look: &mut Look) {
         look.close();
     }
     look.opens("welcome", "app.welcome", json!({}));
-    for (what, id) in [("pane", "p1"), ("tab", "work"), ("space", "shop")] {
+    for (what, id) in [("pane", "w1:p1"), ("tab", "w1:t1"), ("space", "w1")] {
         let key = if what == "pane" { "pane" } else { "id" };
         // No name: the person is asked.
         look.edit(|this, window, cx| this.run(&format!("{what}.rename"), json!({ key: id }), window, cx));
@@ -271,14 +271,14 @@ fn windows(look: &mut Look) {
     look.edit(|this, window, cx| this.run("agent.rename", json!({ "terminal": "t1" }), window, cx));
     look.take("rename-agent");
     look.close();
-    look.edit(|this, window, cx| this.run("space.close", json!({ "id": "shop" }), window, cx));
+    look.edit(|this, window, cx| this.run("space.close", json!({ "id": "w1" }), window, cx));
     look.take("confirm");
     look.close();
     for level in ["info", "success", "warning", "error"] {
         look.overlay(&format!("toast-{level}"), json!({ "kind": "toast", "notification": { "title": "Build finished", "body": "storefront took 12 seconds", "level": level } }));
     }
     for action in ["new", "open"] {
-        look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "worktree", "kind": "dialog", "width": 560, "height": 480, "props": { "space": "shop", "action": action } }), window, cx));
+        look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "worktree", "kind": "dialog", "width": 560, "height": 480, "props": { "space": "w1", "action": action } }), window, cx));
         look.wait();
         look.take(&format!("worktree-{action}"));
         look.close();
@@ -287,9 +287,9 @@ fn windows(look: &mut Look) {
 
 fn menus(look: &mut Look) {
     for (tab, target) in [
-        ("pane", json!({ "pane": "p1", "terminal": "t1" })),
-        ("tab", json!({ "id": "work", "space": "shop" })),
-        ("space", json!({ "id": "shop" })),
+        ("pane", json!({ "pane": "w1:p1", "terminal": "t1" })),
+        ("tab", json!({ "id": "w1:t1", "space": "w1" })),
+        ("space", json!({ "id": "w1" })),
         ("agent", json!({ "terminal": "t1" })),
         ("global", json!({})),
     ] {
@@ -323,12 +323,12 @@ fn machines(look: &mut Look) {
         look.wait();
         look.take(&format!("machine-{state}"));
         if state == "needs_login" { continue; }
-        look.run("space.select", json!({ "id": "devbox/infra" }));
+        look.run("space.select", json!({ "id": "devbox/w1" }));
         look.take(&format!("machine-{state}-shown"));
         look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "menu", "kind": "popup", "at": { "x": 100, "y": 300 }, "width": 216, "height": 320, "props": { "tab": "machine", "target": { "machine": "devbox" } } }), window, cx));
         look.take(&format!("menu-machine-{state}"));
         look.close();
-        look.run("space.select", json!({ "id": "shop" }));
+        look.run("space.select", json!({ "id": "w1" }));
     }
     look.run("app.settings", json!({ "section": "machines" }));
     look.wait();
