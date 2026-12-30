@@ -149,11 +149,9 @@ impl AppWindow {
         let mut all: Vec<_> = self.live.iter().filter(|(address, _)| apart(address).0 == machine).filter_map(|(address, record)| {
             let (started, record) = (record["created_ms"].as_u64(), record.as_object()?);
             record.get("foreground").filter(|f| f["argv"].is_array())?;
-            let terminal = apart(address).1;
-            Some((started, names::Agent {
-                terminal: terminal.to_owned(), kind: kind(record), session: self.conversation(address, record).map(str::to_owned),
-                label: slot.label(terminal, label(record, NAME_LABEL)).map(str::to_owned),
-            }))
+            let (terminal, kind) = (apart(address).1, kind(record));
+            let label = slot.label_of(terminal, (label(record, NAME_LABEL), label(record, KIND_LABEL)), kind.as_deref()).map(str::to_owned);
+            Some((started, names::Agent { terminal: terminal.to_owned(), kind, session: self.conversation(address, record).map(str::to_owned), label }))
         }).collect();
         all.sort_by(|a, b| (a.0, &a.1.terminal).cmp(&(b.0, &b.1.terminal)));
         all.into_iter().map(|(_, agent)| agent).collect()
@@ -264,16 +262,14 @@ impl AppWindow {
         }).detach();
     }
 
-    /// The terminal that a command names: by its address, else by the name of its agent. One on this
-    /// computer comes before those of other machines.
+    /// The terminal that a command names: by its address, else by the name of its agent. With a machine
+    /// before the slash it is one there and no other; what two agents fit is refused, as it may end one.
     pub(super) fn terminal_called(&self, said: &str) -> Result<Option<String>, String> {
         if self.live.contains_key(said) { return Ok(None); }
         let (machine, name) = said.split_once('/').filter(|(machine, _)| self.documents.contains_key(*machine)).map_or((None, said), |(machine, name)| (Some(machine), name));
         let mut found: Vec<_> = self.live.iter().filter(|(address, record)| {
-            let on = apart(address).0;
-            record["agent_name"] == name && machine.is_none_or(|m| m == on) || record["agent_name"] == said
+            record["agent_name"] == name && machine.is_none_or(|machine| machine == apart(address).0)
         }).map(|(address, _)| address.clone()).collect();
-        if let Some(here) = found.iter().find(|address| !address.contains('/')) { return Ok(Some(here.clone())); }
         found.sort();
         match &found[..] {
             [] => Ok(None),

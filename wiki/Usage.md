@@ -53,7 +53,7 @@ A name means one agent on its machine. When another agent there has it already, 
 
 apollo-core keeps the name. It is still there after Apollo, apollo-core or the computer restarts, and every window and Apollo TUI show it. The name belongs to that agent: when it ends, or another kind of agent runs in the terminal, the usual name shows, and another agent can take the name. Yours is back when the agent runs there again.
 
-In a shell, a command that takes a terminal takes the name too: `apollo-app do agent.focus --terminal "Fix login"`. An address such as `t7` wins over a name. For an agent on another machine you can write `box/Fix login`.
+In a shell, a command that takes a terminal takes the name too: `apollo-app do agent.focus --terminal "Fix login"`. An address such as `t7` wins over a name. `box/Fix login` is only the agent on the machine `box`. When agents on two machines have the same name, the name alone is refused, and the error lists their addresses.
 
 A pane is called by the first of these that there is:
 
@@ -84,14 +84,14 @@ apollo-app integration uninstall claude
 
 - Hooks are there for `pi`, `omp`, `claude`, `codex`, `copilot`, `devin`, `droid`, `kimi`, `opencode`, `kilo`, `hermes`, `qodercli`, `qwen`, `cursor`, `mastracode`, `antigravity-cli`, `grok` and `letta`.
 - `status` says which hooks are installed and current. `update` replaces those that are out of date.
-- `install` adds the hook to the settings of the agent, and `uninstall` takes it out. Everything else in these files stays. When a file changes in the meantime, nothing is written.
+- `install` adds the hook to the settings of the agent, and `uninstall` takes it out. Everything else in these files stays. When you save a file in the meantime, Apollo reads it again and changes what is there now. Your change is never lost.
 - Apollo TUI uses the same hooks.
 
 Without a hook, Claude Code on this computer still comes back while Apollo is open. Copilot and Pi also tell apollo-core by themselves.
 
 An agent comes back with the options it was started with, never with more rights, and its first message is not sent again. The pane gets a shell instead when that is not possible: with an option Apollo does not know, a value with line breaks, or a very long command. Apollo knows the options of Claude Code and Codex. The other agents come back when you started them without options, or only with one that picks a conversation.
 
-A conversation that is open in two terminals comes back in the newer one; the other gets a shell. On Windows, no agent comes back while apollo-core runs as administrator, and Claude Code and Codex do not with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set. Set `"restore_agents": false` in settings.json, and no agent comes back.
+A conversation that is open in two terminals comes back in the newer one; the other gets a shell. On Windows, no agent comes back while apollo-core runs as administrator, and Claude Code and Codex do not with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set. Set `"restore_agents": false` in settings.json, and no agent comes back. Agents that you started in Apollo TUI follow the setting of Apollo TUI.
 
 ### Agents in the background
 

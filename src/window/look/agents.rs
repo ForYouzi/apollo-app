@@ -83,6 +83,37 @@ fn agents_of_two_kinds_are_back_here_and_on_another_machine_on_a_real_core() {
     assert!(!home.join(".claude/hooks/apollo-agent-state.sh").exists());
 }
 
+/// A hook changes the settings of a person only if they still are what the plan was made from.
+#[::std::prelude::v1::test]
+fn a_file_that_somebody_changed_meanwhile_is_not_written_over_on_a_real_core() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let Some((mut look, core)) = start() else { return };
+    let machine = on_core::Machine::new();
+    core.call_timeout("machine.add", json!({ "via": machine.0, "name": "box" }), Duration::from_secs(30)).unwrap();
+    look.wait();
+    for (on, home) in [(None, mods::home()), (Some("box"), mods::home().join("box"))] {
+        let path = home.join("settings.json");
+        let write = |text: &str, only: Value| {
+            let done = integration::write(&core, &path, text, only, on).map_err(|e| e.to_string());
+            (done, std::fs::read_to_string(&path).unwrap())
+        };
+        let still = |old: &str| json!({ "replaces": STANDARD.encode(old) });
+        let refused = |(done, now): (Result<(), String>, String), theirs: &str| {
+            assert!(done.unwrap_err().contains("was changed meanwhile"), "{on:?}");
+            assert_eq!(now, theirs, "{on:?}");
+        };
+        assert_eq!(write("ours", json!({ "create": true })), (Ok(()), "ours".into()));
+        std::fs::write(&path, "theirs").unwrap();
+        refused(write("again", json!({ "create": true })), "theirs");
+        refused(write("again", still("ours")), "theirs");
+        assert_eq!(write("both", still("theirs")), (Ok(()), "both".into()));
+        std::fs::write(&path, "").unwrap();
+        refused(write("again", still("both")), "");
+        refused(write("again", json!({ "create": true })), "");
+        assert_eq!(write("new", still("")), (Ok(()), "new".into()));
+    }
+}
+
 #[::std::prelude::v1::test]
 fn a_name_means_one_agent_in_every_client_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };

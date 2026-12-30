@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use apollo_agents::{Agent, Os, hooks::{self, Files, Hook, HookState, Machine, Step}};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::json;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,6 +86,11 @@ pub(crate) fn does(core: &Arc<Core>, words: &[&str], on: Option<&str>) -> Result
     There::new(core.clone(), on.map(str::to_owned))?.does(&verb)
 }
 
+#[cfg(all(test, unix))]
+pub(crate) fn write(core: &Arc<Core>, path: &std::path::Path, text: &str, only: serde_json::Value, on: Option<&str>) -> Result<()> {
+    There::new(core.clone(), on.map(str::to_owned))?.write(path.to_str().unwrap(), text.as_bytes(), only)
+}
+
 /// Somebody else wrote this file since the plan was made.
 #[derive(Debug)]
 struct Changed(String);
@@ -135,7 +141,7 @@ impl There {
     fn does(&self, verb: &Verb) -> Result<Vec<String>> {
         match verb {
             Verb::Install(agent) => self.install(*agent),
-            Verb::Uninstall(agent) => self.follow(|| hooks::remove(*agent, &self.machine, self)),
+            Verb::Uninstall(agent) => self.follow(|files| hooks::remove(*agent, &self.machine, files)),
             Verb::Update => {
                 let mut lines = Vec::new();
                 for (agent, _) in self.states()?.into_iter().filter(|(_, hook)| hook.state == HookState::Outdated) { lines.extend(self.install(agent)?); }
@@ -173,7 +179,7 @@ impl There {
                 needed.check(answer.as_ref().map(|(_, out, _)| crate::remote_shell::written(out))).map_err(anyhow::Error::msg)?
             }
         };
-        let mut lines = self.follow(|| hooks::install(agent, &self.machine, self))?;
+        let mut lines = self.follow(|files| hooks::install(agent, &self.machine, files))?;
         lines.extend(warning);
         Ok(lines)
     }
@@ -184,14 +190,15 @@ impl There {
     }
 
     /// Makes a plan and does it, and starts again with what is there when somebody else changed a file meanwhile.
-    fn follow(&self, plan: impl Fn() -> Result<hooks::Plan, String>) -> Result<Vec<String>> {
+    fn follow(&self, plan: impl Fn(&dyn Files) -> Result<hooks::Plan, String>) -> Result<Vec<String>> {
+        let once = || self.carry_out(plan(&OneLook { there: self, read: RefCell::default() }).map_err(anyhow::Error::msg)?);
         for _ in 0..2 {
-            match self.carry_out(plan().map_err(anyhow::Error::msg)?) {
+            match once() {
                 Err(e) if e.is::<Changed>() => {}
                 done => return done,
             }
         }
-        self.carry_out(plan().map_err(anyhow::Error::msg)?)
+        once()
     }
 
     /// Does what the plan says. Nothing is written when a file of the person has something else by then.
@@ -202,19 +209,15 @@ impl There {
         for step in &plan.steps {
             match step {
                 Step::Put { path, bytes, program } => {
-                    self.write(path, bytes)?;
+                    self.write(path, bytes, json!({}))?;
                     // Agents start it with its interpreter, so it works without.
                     if *program && self.machine.os != Os::Windows { let _ = self.exec(vec!["chmod".into(), "755".into(), path.clone()]); }
                 }
-                Step::Change { path, before, after } => {
-                    match before.as_deref().map(std::str::from_utf8) {
-                        Some(Ok(old)) if !old.is_empty() => self.swap(path, old, std::str::from_utf8(after)?)?,
-                        _ => {
-                            self.is_as_before(path, before)?;
-                            self.write(path, after)?;
-                        }
-                    }
-                }
+                // Core compares and writes in one go: a change that the person makes meanwhile is never lost.
+                Step::Change { path, before, after } => self.write(path, after, match before {
+                    Some(old) => json!({"replaces": STANDARD.encode(old)}),
+                    None => json!({"create": true}),
+                })?,
                 Step::Remove { path } => self.remove(path)?,
                 // Somebody may have put something there: then it stays.
                 Step::RemoveFolder { path } => drop(self.exec(match self.machine.os {
@@ -227,15 +230,12 @@ impl There {
         Ok(plan.say)
     }
 
-    fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        self.core.call_timeout("file.write", json!({"path": path, "data": STANDARD.encode(bytes), "on": self.on}), Duration::from_secs(40)).with_context(|| format!("cannot write {path}")).map(drop)
-    }
-
-    /// Core compares and writes in one go: a change that the person makes meanwhile is never lost.
-    fn swap(&self, path: &str, old: &str, new: &str) -> Result<()> {
-        let edit = json!({"path": path, "edits": [{"old": old, "new": new}], "on": self.on});
-        match self.core.call_timeout("file.edit", edit, Duration::from_secs(40)) {
-            Err(e) if matches!(error_kind(&e), Some("edit_failed" | "not_found")) => Err(Changed(path.to_owned()).into()),
+    /// `only`: what has to be there, in core's words.
+    fn write(&self, path: &str, bytes: &[u8], only: serde_json::Value) -> Result<()> {
+        let mut write = json!({"path": path, "data": STANDARD.encode(bytes), "on": self.on});
+        for (name, value) in only.as_object().into_iter().flatten() { write[name] = value.clone(); }
+        match self.core.call_timeout("file.write", write, Duration::from_secs(40)) {
+            Err(e) if error_kind(&e) == Some("conflict") => Err(Changed(path.to_owned()).into()),
             done => done.with_context(|| format!("cannot write {path}")).map(drop),
         }
     }
@@ -265,6 +265,21 @@ impl Files for There {
         let stat = self.core.call("file.stat", json!({"path": path, "on": self.on})).map_err(|e| format!("cannot look at {path}: {e:#}"))?;
         Ok(stat["kind"] == "folder" || stat["to_kind"] == "folder")
     }
+}
+
+/// The files as one plan sees them. It reads some more than once, and what a person saves in between
+/// must not count as the text that it was made from.
+struct OneLook<'a> { there: &'a There, read: RefCell<BTreeMap<String, Option<Vec<u8>>>> }
+
+impl Files for OneLook<'_> {
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        if let Some(bytes) = self.read.borrow().get(path) { return Ok(bytes.clone()); }
+        let bytes = self.there.read(path)?;
+        self.read.borrow_mut().insert(path.to_owned(), bytes.clone());
+        Ok(bytes)
+    }
+
+    fn is_folder(&self, path: &str) -> Result<bool, String> { self.there.is_folder(path) }
 }
 
 fn describe(hook: &Hook) -> String {
@@ -329,25 +344,28 @@ mod tests {
             let path = std::path::Path::new(params["path"].as_str().unwrap_or_default());
             Ok(match method {
                 "machine.list" => machines.clone(),
-                "file.read" => json!({"text": std::fs::read_to_string(path).map_err(|_| json!({"message": "no", "data": {"kind": "not_found"}}))?}),
+                "file.read" => {
+                    let text = std::fs::read_to_string(path).map_err(|_| json!({"message": "no", "data": {"kind": "not_found"}}))?;
+                    // What somebody writes right after that.
+                    let _ = std::fs::rename(path.with_extension("next"), path);
+                    json!({"text": text})
+                }
                 "file.stat" => json!({"exists": path.exists(), "kind": if path.is_dir() { "folder" } else { "file" }}),
                 "file.write" => {
                     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                    std::fs::write(path, STANDARD.decode(params["data"].as_str().unwrap()).unwrap()).unwrap();
-                    json!({})
-                }
-                "file.edit" => {
+                    let bytes = |name: &str| params[name].as_str().map(|text| STANDARD.decode(text).unwrap());
+                    let (create, replaces) = (params["create"] == true, bytes("replaces"));
                     // Somebody else is quicker, as often as this file says.
                     let quicker = path.with_file_name("quicker");
-                    if let Ok(times) = std::fs::read_to_string(&quicker) {
+                    if (create || replaces.is_some()) && let Ok(times) = std::fs::read_to_string(&quicker) {
                         let times: usize = times.parse().unwrap();
                         if times > 1 { std::fs::write(&quicker, (times - 1).to_string()).unwrap(); } else { std::fs::remove_file(&quicker).unwrap(); }
                         std::fs::write(path, format!("{{\"theirs\": {times}}}")).unwrap();
                     }
-                    let (text, edit) = (std::fs::read_to_string(path).unwrap(), &params["edits"][0]);
-                    let old = edit["old"].as_str().unwrap();
-                    if text.matches(old).count() != 1 { return Err(json!({"message": "not once in it", "data": {"kind": "edit_failed"}})); }
-                    std::fs::write(path, text.replace(old, edit["new"].as_str().unwrap())).unwrap();
+                    if create && path.exists() || replaces.is_some() && std::fs::read(path).ok() != replaces {
+                        return Err(json!({"message": "not as expected", "data": {"kind": "conflict"}}));
+                    }
+                    std::fs::write(path, bytes("data").unwrap()).unwrap();
                     json!({})
                 }
                 "machine.exec" => {
@@ -368,6 +386,27 @@ mod tests {
             if path.is_dir() { all.extend(tree(&path)); } else { all.insert(path.clone(), std::fs::read_to_string(&path).unwrap()); }
         }
         all
+    }
+
+    /// The plan reads a file more than once.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_person_saves_while_the_plan_is_made_stays() {
+        let home = crate::test_tmp().join(format!("apollo-integration-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let settings = home.join(".claude/settings.json");
+        let there = There::new(core(&home), Some("box".into())).unwrap();
+        for verb in [Verb::Install(Agent::Claude), Verb::Uninstall(Agent::Claude)] {
+            if !settings.exists() { std::fs::write(&settings, "{\"theme\": \"dark\"}").unwrap(); }
+            let saved = std::fs::read_to_string(&settings).unwrap().replace("dark", "light");
+            std::fs::write(settings.with_extension("next"), saved).unwrap();
+            there.does(&verb).unwrap();
+            let now = std::fs::read_to_string(&settings).unwrap();
+            assert!(now.contains("light") && now.contains("apollo-agent-state") == (verb == Verb::Install(Agent::Claude)), "{verb:?}: {now}");
+            std::fs::write(&settings, now.replace("light", "dark")).unwrap();
+        }
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[cfg(unix)]
@@ -408,12 +447,19 @@ mod tests {
         assert!(there.carry_out(plan).unwrap_err().to_string().contains("changed meanwhile"));
         assert_eq!(tree(&home), now);
         // Written between the look and the write: it goes into the newer text, or says so in the end.
+        // Also when there was no file.
         let quicker = home.join(".claude/quicker");
-        std::fs::write(&quicker, "2").unwrap();
-        there.does(&Verb::Install(Agent::Claude)).unwrap();
-        let settings = std::fs::read_to_string(home.join(".claude/settings.json")).unwrap();
-        assert!(settings.contains("\"theirs\": 1") && settings.contains("apollo-agent-state"), "{settings}");
-        there.does(&Verb::Uninstall(Agent::Claude)).unwrap();
+        for before in [Some("{\"new\": 1}"), None] {
+            match before {
+                Some(text) => std::fs::write(home.join(".claude/settings.json"), text).unwrap(),
+                None => std::fs::remove_file(home.join(".claude/settings.json")).unwrap(),
+            }
+            std::fs::write(&quicker, "2").unwrap();
+            there.does(&Verb::Install(Agent::Claude)).unwrap();
+            let settings = std::fs::read_to_string(home.join(".claude/settings.json")).unwrap();
+            assert!(settings.contains("\"theirs\": 1") && settings.contains("apollo-agent-state"), "{before:?}: {settings}");
+            there.does(&Verb::Uninstall(Agent::Claude)).unwrap();
+        }
         std::fs::write(&quicker, "3").unwrap();
         assert!(there.does(&Verb::Install(Agent::Claude)).unwrap_err().to_string().contains("changed meanwhile"));
         assert_eq!(std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(), "{\"theirs\": 1}");

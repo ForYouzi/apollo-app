@@ -163,7 +163,8 @@ the highlighted line shows where it will land.
   relative `CLAUDE_CONFIG_DIR` or `CODEX_HOME` (on Windows, any). A conversation open in two
   terminals comes back in the newest; the other gets a shell. Nothing comes back while core runs as
   administrator on Windows. `"restore_agents": false` in settings.json turns this off for every
-  agent, and takes back what core was told. A popup of Apollo TUI (a label that starts with `tui.`)
+  agent, and takes back what core was told. One that Apollo TUI started follows the setting of
+  Apollo TUI. A popup of Apollo TUI (a label that starts with `tui.`)
   and what it started are left alone.
   An exited or killed terminal is closed, not restarted.
   When the folder of an agent that would come back is gone, its pane waits with its
@@ -1039,8 +1040,8 @@ The main ones:
   on `agents()`, `panes()`, `terminals()` and a space's tabs. It never changes a pane's or tab's
   name, nor the address or `apc run --name` agents talk to it by.
   Every command with `terminal` takes the name of an agent too: `terminal.peek {terminal: "Fix login"}`.
-  An address wins over a name, and an agent on this computer over one elsewhere; `box/Fix login` is the
-  one on `box`.
+  An address wins over a name. `box/Fix login` is only the one on `box`. A name without a machine that
+  agents on two machines have fails, and the error lists their addresses.
   `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
   `agent.sort {by: "space" | "priority"}` orders the agent lists.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
@@ -1274,7 +1275,7 @@ What's about the user, never a look:
   are treated as the system clipboard.
   Clipboard reads (`?`) are never allowed.
 - `restore_agents`: bring agents back in their conversations after a reboot or
-  core crash (default `true`). It means all of them.
+  core crash (default `true`). It means all of them, but for those that Apollo TUI started.
 - `hidden_agents`: agents the + menu leaves out, by key (`["codex", "gemini"]`; Settings →
   Agents). Anything else installed is listed, so a new agent shows by itself. Agents that are
   running, and other ways to start one, are unaffected.

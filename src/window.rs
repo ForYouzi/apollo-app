@@ -11193,6 +11193,31 @@ export default class extends View {
         let shell = json!({"address":"t2","state":"live","title":"","labels":{},"foreground":{"argv":["zsh"]}});
         list(cx, json!([claude("t1", json!({})), shell]));
 
+        // Claude had a name there, and Codex runs there now: it is not the name of Codex.
+        let mut next = claude("t2", named("Old", "claude"));
+        (next["status"]["app"], next["foreground"]["argv"]) = ("codex".into(), json!(["codex"]));
+        list(cx, json!([claude("t1", json!({})), next]));
+        view.update_in(cx, |this, _, _| assert_eq!((this.agent_name("t2"), &this.names[""].names), (None, &Default::default())));
+        list(cx, json!([claude("t1", json!({})), shell]));
+
+        // A machine before the slash means only that one, whatever an agent here is called.
+        view.update_in(cx, |this, window, cx| {
+            let (live, documents) = (this.live.clone(), this.documents.contains_key("box"));
+            assert!(!documents);
+            this.documents.entry("box".into()).or_default();
+            for (address, name) in [("t7", "box/Tests"), ("t8", "Tests"), ("t9", "Docs"), ("box/t1", "Tests"), ("box/t2", "ci/Lint"), ("box/t3", "Build")] {
+                this.live.insert(address.into(), json!({"address":address,"state":"live","agent_name":name}));
+            }
+            for (said, address) in [("box/Tests", "box/t1"), ("box/ci/Lint", "box/t2"), ("ci/Lint", "box/t2"), ("Docs", "t9"), ("Build", "box/t3")] {
+                assert_eq!(this.terminal_called(said), Ok(Some(address.into())), "{said}");
+            }
+            assert_eq!(this.terminal_called("box/Docs"), Ok(None));
+            let error = this.run_as("terminal.kill", json!({"terminal":"Tests"}), false, window, cx);
+            assert!(error["error"].as_str().is_some_and(|e| e.contains("box/t1, t8")), "{error}");
+            this.documents.remove("box");
+            this.live = live;
+        });
+
         // The core gets the exact text and the kind of agent; nothing else is renamed.
         assert_eq!(run(cx, json!({"terminal":"t1","name":"  Fix Login · 修复 🔴 "})), json!({"ok":true}));
         assert_eq!(requests.try_iter().collect::<Vec<_>>(), [json!({"terminal":"t1","labels":named("Fix Login · 修复 🔴", "claude")})]);

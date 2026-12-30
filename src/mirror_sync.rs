@@ -240,8 +240,7 @@ pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
         for (address, _) in listed.iter().filter(|(address, record)| placed(address) && (record["keep"] == false || record["die_with_parent"] == true)) { keep(core, address); }
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
-        let folder = |address: &str| listed.iter().find(|(a, _)| *a == address).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
-        return Ok(waiting(&done.layout, listed.iter().copied()).into_iter().filter(|address| !starts_again(core, address, folder(address))).collect());
+        return Ok(waiting(&done.layout, listed.iter().copied()).into_iter().filter(|address| !starts_again(core, address)).collect());
     }
     Ok(Vec::new())
 }
@@ -252,11 +251,11 @@ fn keep(core: &Core, address: &str) {
     }
 }
 
-/// Core starts it with its resume command, else its shell, in the folder where it was and in no
-/// other: elsewhere an agent doesn't find its conversation. When somebody else did meanwhile, that is
-/// as good.
-fn starts_again(core: &Core, address: &str, folder: Option<String>) -> bool {
-    let Err(e) = core.call("terminal.recover", json!({"terminal":address, "cwd":folder.filter(|f| !f.is_empty())})) else { return true };
+/// Core starts it with its resume command, else its shell, in the folder that it knows: that of the
+/// agent, which can be another one than its shell had. A folder from here would be the wish of a
+/// person and come before that. When somebody else did meanwhile, that is as good.
+fn starts_again(core: &Core, address: &str) -> bool {
+    let Err(e) = core.call("terminal.recover", json!({"terminal":address})) else { return true };
     if apc::error_kind(&e) == Some("refused") { return true; }
     crate::logs::error!("cannot start {} again: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref()));
     false
@@ -420,6 +419,8 @@ mod tests {
                     "terminal.list" => json!({ "terminals": listed }),
                     _ => {
                         hears.lock().unwrap().push(format!("{method} {}", params["terminal"].as_str().unwrap()));
+                        // Core takes a folder for the wish of a person, over the one in which its agent was.
+                        assert!(method != "terminal.recover" || *params == json!({ "terminal": params["terminal"] }), "{params}");
                         json!({})
                     }
                 }))

@@ -260,8 +260,21 @@ fn wish(running: &Running, label: &str, is_here: bool, home: &Path) -> Option<Op
     Some(with(&session.conversation, Some(cwd)))
 }
 
+/// Whether core can have a command that a client or a hook set for another process there; with `any`
+/// also for the one in front. Only such a one may be taken back: what a program reported stays.
+fn has_one_of_ours(pane: &Pane, seen: &Seen, text: &str, any: bool) -> bool {
+    let labeled = || {
+        let (process, has) = parts(pane.labels.get(RESUME_LABEL)?)?;
+        // Of Claude the app knows a conversation without its hook, of others nobody does.
+        let known = pane.labels.contains_key(CONVERSATION_LABEL) || process.starts_with("{\"agent\":\"claude\"");
+        Some(has && known && (any || parts(text)?.0 != process))
+    };
+    matches!(seen.told, Some((_, Some(_)))) || labeled() == Some(true)
+}
+
 /// Tells core how to bring back the agent in front in each pane; with `on` false (`restore_agents`),
-/// that none comes back. Off the UI thread. `generation` counts the cores the app was connected to.
+/// that none comes back but those that Apollo TUI started, which has a setting of its own. Off the UI
+/// thread. `generation` counts the cores the app was connected to.
 pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn System, told: &mut Told) {
     if told.generation != generation {
         told.generation = generation;
@@ -269,13 +282,14 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
     }
     let here: HashSet<&str> = panes.iter().map(|p| p.address.as_str()).collect();
     told.seen.retain(|address, _| here.contains(address.as_str()));
-    let mut wishes: Vec<(&Pane, Owner, Option<Command>)> = Vec::new();
+    let mut wishes: Vec<(&Pane, Owner, Command)> = Vec::new();
     for pane in panes {
         let Some(front) = &pane.front else { continue };
         let Some(os) = system.os(&pane.address) else { continue };
         let seen = told.seen.entry(pane.address.clone()).or_default();
         // Written before, by any client, for an agent that may not be in front now.
-        if !on && let Some((process, true)) = pane.labels.get(RESUME_LABEL).and_then(|label| parts(label)) {
+        let theirs = pane.labels.get("apollo.by").is_some_and(|by| by == "tui");
+        if !on && !theirs && let Some((process, true)) = pane.labels.get(RESUME_LABEL).and_then(|label| parts(label)) {
             let text = format!("{process}\"argv\":[]}}");
             if seen.wrote.as_ref() != Some(&text) && system.resume(&pane.address, 0, None).is_ok() { write_label(pane, text, system, seen); }
             seen.told = None;
@@ -289,9 +303,9 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
         }
         let Some(running) = &seen.running else { continue };
         let start = running.start.as_deref().filter(|_| on);
-        let itself = matches!(running.agent, Agent::GithubCopilot | Agent::Pi) && start.is_none() && on;
+        let itself = matches!(running.agent, Agent::GithubCopilot | Agent::Pi) && on;
         // The others never come back, and nobody says a conversation of theirs.
-        if itself || !hooks::AGENTS.contains(&running.agent) {
+        if itself && start.is_none() || !on && theirs || !hooks::AGENTS.contains(&running.agent) {
             seen.told = None;
             continue;
         }
@@ -300,27 +314,53 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
             crate::logs::debug!("{} gets a shell after a restart, not its agent: {why}", crate::logs::terminal(&pane.address));
         }
         let (who, wish) = (running.who, wish(running, &text, system.is_here(&pane.address), home));
+        let word = match wish {
+            Some(Some(command)) => Some(command),
+            // Its report is the last word, or comes yet.
+            None if itself => {
+                seen.told = None;
+                None
+            }
+            None if seen.told.as_ref().is_some_and(|(told, _)| *told == (who.pid, who.started_ms)) => None,
+            // Of another process in this terminal nothing may come back in its place. Before the label:
+            // that says whether there is something.
+            nothing => {
+                let done = seen.told.as_ref() == Some(&((who.pid, who.started_ms), None));
+                if !done && (!on || has_one_of_ours(pane, seen, &text, nothing.is_some())) && !tell(&pane.address, who.pid, None, system) { continue; }
+                seen.told = Some(((who.pid, who.started_ms), None));
+                None
+            }
+        };
         // Without its label the hook would take the command back.
         if !write_label(pane, text, system, seen) { continue; }
-        // Of another process in this terminal nothing may come back in its place.
-        let word = wish.or_else(|| seen.told.as_ref().is_none_or(|(told, _)| *told != (who.pid, who.started_ms)).then_some(None));
-        if let Some(wish) = word { wishes.push((pane, who, wish)); }
+        if let Some(command) = word { wishes.push((pane, who, command)); }
     }
-    // A conversation that two terminals have open comes back in the newest: core takes it from the
-    // other one when it is told.
-    let machine = |pane: &Pane| pane.address.rsplit_once('/').map(|(machine, _)| machine.to_owned());
-    let held: Vec<_> = wishes.iter().filter_map(|(pane, who, wish)| Some(((machine(pane), wish.as_ref()?.key.clone()?), pane.address.as_str(), who.started_ms))).collect();
-    let lost: HashSet<&str> = held.iter().filter(|(key, address, _)| {
-        resume::who_keeps(held.iter().filter(|(other, ..)| other == key).map(|(_, address, since)| (*address, *since))) != Some(address)
-    }).map(|(_, address, _)| *address).collect();
-    for (pane, who, wish) in wishes {
-        let Some(seen) = told.seen.get_mut(&pane.address) else { continue };
-        if lost.contains(pane.address.as_str()) {
-            seen.told = None;
-            continue;
-        }
-        let word = ((who.pid, who.started_ms), wish);
-        if seen.told.as_ref() != Some(&word) && tell(&pane.address, who.pid, word.1.as_ref(), system) { seen.told = Some(word); }
+    // A conversation that two terminals have open comes back in the newest.
+    let key = |pane: &Pane, command: &Command| Some((pane.address.rsplit_once('/').map(|(machine, _)| machine.to_owned()), command.key.clone()?));
+    let held: Vec<_> = wishes.iter().filter_map(|(pane, who, command)| Some((key(pane, command)?, pane.address.as_str(), who.started_ms))).collect();
+    let (keep, lost): (Vec<_>, Vec<_>) = wishes.into_iter().partition(|(pane, _, command)| key(pane, command).is_none_or(|key| {
+        resume::who_keeps(held.iter().filter(|(other, ..)| *other == key).map(|(_, address, since)| (*address, *since))) == Some(&pane.address)
+    }));
+    let has = |told: &Told, pane: &Pane, who: &Owner, command: Option<&Command>| {
+        told.seen[&pane.address].told.as_ref().is_some_and(|(process, last)| *process == (who.pid, who.started_ms) && last.as_ref() == command)
+    };
+    // The hook of an older one, which went to it just now, took it from the newest: that is told again.
+    let moved: HashSet<_> = lost.iter().filter(|(pane, who, _)| !has(told, pane, who, None)).filter_map(|(pane, _, command)| key(pane, command)).collect();
+    let mut unsaved = HashSet::new();
+    for (pane, who, command) in keep {
+        let key = key(pane, &command);
+        if has(told, pane, &who, Some(&command)) && !key.as_ref().is_some_and(|key| moved.contains(key)) { continue; }
+        if tell(&pane.address, who.pid, Some(&command), system) {
+            told.seen.get_mut(&pane.address).unwrap().told = Some(((who.pid, who.started_ms), Some(command)));
+        } else { unsaved.extend(key); }
+    }
+    // Then the older one gives up what it had before, or it would come back in that.
+    for (pane, who, command) in lost {
+        if has(told, pane, &who, None) || key(pane, &command).is_some_and(|key| unsaved.contains(&key)) { continue; }
+        let seen = told.seen.get_mut(&pane.address).unwrap();
+        // Core took it from here itself when the newest was told.
+        let taken = matches!(&seen.told, Some((_, Some(last))) if last.key == command.key);
+        if taken || tell(&pane.address, who.pid, None, system) { seen.told = Some(((who.pid, who.started_ms), None)); }
     }
 }
 
@@ -524,6 +564,8 @@ mod tests {
         blind: bool,
         /// The core takes no command now.
         busy: bool,
+        /// The terminal of which it takes none.
+        deaf: Option<&'static str>,
         /// A word that the core takes in no command.
         refused: Option<&'static str>,
         asked: Cell<usize>,
@@ -548,7 +590,7 @@ mod tests {
         }
         fn resume(&self, terminal: &str, pid: u32, command: Option<&Command>) -> anyhow::Result<()> {
             let fail = |kind: &str| Err(RpcError(json!({"message": "no", "data": {"kind": kind}})).into());
-            if self.busy { return fail("unavailable"); }
+            if self.busy || self.deaf == Some(terminal) { return fail("unavailable"); }
             let runs = self.processes[terminal].iter().any(|(p, _)| p["pid"] == pid);
             if command.is_some_and(|c| !runs || c.argv.iter().any(|a| Some(a.as_str()) == self.refused)) { return fail("invalid_params"); }
             self.said.borrow_mut().push((terminal.into(), pid, command.cloned()));
@@ -558,7 +600,7 @@ mod tests {
 
     /// The shell is 10, and what a test starts 20 and more. Each started later than the one before it.
     fn running(argv: &[&str]) -> Fake {
-        let fake = Fake { processes: BTreeMap::new(), labels: Default::default(), os: Os::HERE, hidden: vec![], blind: false, busy: false, refused: None, asked: Cell::new(0), said: Default::default() };
+        let fake = Fake { processes: BTreeMap::new(), labels: Default::default(), os: Os::HERE, hidden: vec![], blind: false, busy: false, deaf: None, refused: None, asked: Cell::new(0), said: Default::default() };
         fake.with("t1", 10, 1, &["-zsh"]).with("t1", 20, 10, argv)
     }
 
@@ -825,6 +867,8 @@ mod tests {
         for argv in [&["claude", "--new-option"][..], &["claude", "--model"], &["claude", "--append-system-prompt", "two\nlines"], &["opencode", "--auto"]] {
             let mut system = running(argv);
             system.opened("t1", 20, &format!("{}/{ID}", argv[0]));
+            // Another client had it come back.
+            system.hook("t1", &[(RESUME_LABEL, &format!("{{\"agent\":\"{}\",\"pid\":20,\"started_ms\":{},\"argv\":[\"x\"]}}", argv[0], started(20)))]);
             assert_eq!(system.once(&home), None, "{argv:?}");
             assert_eq!(system.told(), 1, "what the core may have is taken back");
             assert!(system.label_of("t1").ends_with("\"argv\":[]}"), "and by the hook too");
@@ -1024,6 +1068,75 @@ mod tests {
         system.end(30);
         system.tend(&home, true, &shell, &mut told);
         assert_eq!(both(&system), (resume_of(ID), None));
+    }
+
+    /// An older terminal that goes to the conversation of a newer one gets a shell, not the one it left.
+    #[test]
+    fn a_terminal_that_goes_to_the_conversation_of_a_newer_one_loses_its_own() {
+        let home = two("moves");
+        let mut system = running(&["claude"]).with("t2", 11, 1, &["-zsh"]).with("t2", 30, 11, &["claude"]);
+        let (mut told, panes) = (Told::default(), [("t1", 20), ("t2", 30)]);
+        let both = |system: &Fake| (system.back_in("t1"), system.back_in("t2"));
+        system.tend(&home, true, &panes, &mut told);
+        assert_eq!(both(&system), (resume_of(ID), resume_of(OTHER)));
+        write_session(&home.join(".claude"), 20, OTHER, true);
+        // Its hook was first, and took it from the newer one.
+        system.said.borrow_mut().push(("t1".into(), 20, resume_of(OTHER)));
+        // Until the newer one has it, nothing is taken from the older one.
+        system.deaf = Some("t2");
+        system.tend(&home, true, &panes, &mut told);
+        assert_eq!((both(&system), system.told()), ((resume_of(OTHER), None), 3));
+        system.deaf = None;
+        for _ in 0..3 { system.tend(&home, true, &panes, &mut told); }
+        assert_eq!((both(&system), system.told()), ((None, resume_of(OTHER)), 5), "in this order, and once: {:?}", system.said);
+        // Without a hook, and in a new window: core still has the one that it left.
+        let mut system = Fake { said: Default::default(), ..system };
+        system.said.borrow_mut().push(("t1".into(), 20, resume_of(ID)));
+        system.tend(&home, true, &panes, &mut Told::default());
+        assert_eq!(both(&system), (None, resume_of(OTHER)));
+        // The newer one ended.
+        system.end(30);
+        system.tend(&home, true, &[("t1", 20), ("t2", 11)], &mut told);
+        assert_eq!(both(&system), (resume_of(OTHER), None));
+    }
+
+    /// Copilot and Pi report how they come back, and no other program is asked what it reported.
+    #[test]
+    fn a_command_that_no_client_set_is_never_taken_back() {
+        let home = home("theirs");
+        for argv in [&["copilot"][..], &["pi"], &["codex"], &["claude"], &["claude", "--new-option"], &["opencode", "--auto"]] {
+            let (mut system, mut told) = (running(argv), Told::default());
+            for _ in 0..2 { system.pass(&home, true, 20, &mut told); }
+            // A new window, which finds the label of the one before.
+            for _ in 0..2 { system.pass(&home, true, 20, &mut Told::default()); }
+            assert_eq!(system.told(), 0, "{argv:?}");
+            assert!(!system.label_of("t1").is_empty(), "its hook needs it: {argv:?}");
+        }
+        // After an agent that a client spoke for, their own report is the last word. Of others core has that one's.
+        for (argv, told_then) in [(&["copilot"][..], 1), (&["pi"], 1), (&["codex"], 2)] {
+            write_session(&home.join(".claude"), 20, ID, true);
+            for reopened in [false, true] {
+                let (mut system, mut told) = (running(&["claude"]).with("t1", 30, 10, argv), Told::default());
+                system.pass(&home, true, 20, &mut told);
+                if reopened { told = Told::default(); }
+                for _ in 0..2 { system.pass(&home, true, 30, &mut told); }
+                assert_eq!(system.told(), told_then, "{argv:?}, reopened: {reopened}");
+            }
+        }
+    }
+
+    /// `restore_agents` is this app's: what Apollo TUI started comes back as its own setting says.
+    #[test]
+    fn turned_off_what_apollo_tui_started_is_left_alone() {
+        let home = two("tui");
+        for (by, stays) in [("tui", true), ("app", false)] {
+            let mut system = running(&["claude"]);
+            system.hook("t1", &[("apollo.by", by)]);
+            system.pass(&home, true, 20, &mut Told::default());
+            let (before, label, mut told) = (system.told(), system.label_of("t1"), Told::default());
+            for front in [20, 10, 20] { system.pass(&home, false, front, &mut told); }
+            assert_eq!((system.back().is_some(), system.told() == before, system.label_of("t1") == label), (stays, stays, stays), "{by}");
+        }
     }
 
     #[test]

@@ -53,7 +53,7 @@ apollo-core 重启时，或与其他机器的连接中断时，程序会继续�
 
 名称由 apollo-core 保存。Apollo、apollo-core 或电脑重启后它仍然在，每个窗口和 Apollo TUI 都会显示它。名称属于这个智能体：它结束后，或者终端中运行另一类智能体时，显示平常的名称，别的智能体也可以使用这个名称。这个智能体再次在那里运行时，你起的名称会恢复。
 
-在 shell 中，需要终端的命令也接受这个名称：`apollo-app do agent.focus --terminal "Fix login"`。像 `t7` 这样的地址优先于名称。对于另一台机器上的智能体，可以写 `box/Fix login`。
+在 shell 中，需要终端的命令也接受这个名称：`apollo-app do agent.focus --terminal "Fix login"`。像 `t7` 这样的地址优先于名称。`box/Fix login` 只表示机器 `box` 上的那个智能体。两台机器上的智能体同名时，单独使用这个名称会被拒绝，错误信息会列出它们的地址。
 
 窗格的名称是下面各项中最先有的一项：
 
@@ -84,14 +84,14 @@ apollo-app integration uninstall claude
 
 - 这些智能体有钩子：`pi`、`omp`、`claude`、`codex`、`copilot`、`devin`、`droid`、`kimi`、`opencode`、`kilo`、`hermes`、`qodercli`、`qwen`、`cursor`、`mastracode`、`antigravity-cli`、`grok` 和 `letta`。
 - `status` 说明哪些钩子已安装并且是最新的。`update` 替换过期的钩子。
-- `install` 把钩子加进智能体的设置，`uninstall` 把它去掉。这些文件中的其他内容保持不变。如果文件在此期间被更改，则什么都不写。
+- `install` 把钩子加进智能体的设置，`uninstall` 把它去掉。这些文件中的其他内容保持不变。如果你在此期间保存了文件，Apollo 会重新读取它，并在当前内容上修改。你的更改绝不会丢失。
 - Apollo TUI 使用同样的钩子。
 
 没有钩子时，只要 Apollo 开着，本机上的 Claude Code 仍然会恢复。Copilot 和 Pi 也会自己告诉 apollo-core。
 
 智能体恢复时带着启动时的选项，权限绝不会变多，它的第一条消息也不会再次发送。如果做不到，窗格会得到一个 shell：例如遇到 Apollo 不认识的选项、带换行的值或过长的命令。Apollo 认识 Claude Code 和 Codex 的选项。其他智能体只有在启动时没有选项，或者只带选择对话的选项时才会恢复。
 
-在两个终端中打开的同一个对话，会回到较新的那个终端；另一个得到一个 shell。在 Windows 上，apollo-core 以管理员身份运行时，任何智能体都不会恢复；设置了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME` 时，Claude Code 和 Codex 不会恢复。在 settings.json 中设置 `"restore_agents": false`，就不会有智能体恢复。
+在两个终端中打开的同一个对话，会回到较新的那个终端；另一个得到一个 shell。在 Windows 上，apollo-core 以管理员身份运行时，任何智能体都不会恢复；设置了 `CLAUDE_CONFIG_DIR` 或 `CODEX_HOME` 时，Claude Code 和 Codex 不会恢复。在 settings.json 中设置 `"restore_agents": false`，就不会有智能体恢复。你在 Apollo TUI 中启动的智能体遵循 Apollo TUI 的设置。
 
 ### 后台的智能体
 
