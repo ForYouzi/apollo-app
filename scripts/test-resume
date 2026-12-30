@@ -4,23 +4,14 @@
 #
 #   scripts/test-resume cargo test <what the suite was built with>
 #
-# It gets the release of apollo-core in distribution/core-version and checks its SHA-256. APC_BIN
-# is a folder with apollo-core and apc to use instead. On macOS and Linux everything is in folders
-# of its own, which stay there: it prints where. On Windows the stand-in is installed over a real
-# Claude Code: only in CI.
+# It gets the release of apollo-core with scripts/ci-core. APC_BIN is a folder with apollo-core and
+# apc to use instead. On macOS and Linux everything is in folders of its own, which stay there: it
+# prints where. On Windows the stand-in is installed over a real Claude Code: only in CI.
 set -euo pipefail
 unset APC_SOCKET APC_SESSION APC_TERMINAL_ID APC_TERMINAL_SOCKET
 
-case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) file=apollo-core-linux-x86_64.tar.gz ;;
-  Linux-aarch64) file=apollo-core-linux-aarch64.tar.gz ;;
-  Darwin-arm64) file=apollo-core-macos-aarch64.tar.gz ;;
-  MINGW* | MSYS*) file=apollo-core-windows-x86_64.zip ;;
-  *) echo "test-resume: not for $(uname -sm)" >&2; exit 2 ;;
-esac
-windows=; [[ "$file" != *.zip ]] || windows=1
+windows=; case "$(uname -s)" in MINGW* | MSYS*) windows=1 ;; esac
 [[ -z "$windows" || -n "${CI:-}" ]] || { echo "test-resume: this replaces an installed Claude Code; CI only" >&2; exit 2; }
-version=$(tr -d '[:space:]' <"$(dirname "$0")/../distribution/core-version")
 
 # Short, for the core's socket.
 if [[ -n "$windows" ]]; then dir=$(mktemp -d); else dir=$(mktemp -d /var/tmp/apollo-resume.XXXX); fi
@@ -30,17 +21,8 @@ mkdir "$dir/core" "$dir/package"
 
 core=${APC_BIN:-}
 if [[ -z "$core" ]]; then
-  from="https://github.com/ForYouzi/apollo-core/releases/download/v$version"
-  for name in SHA256SUMS "$file"; do curl -sSfL --retry 3 -o "$dir/$name" "$from/$name"; done
-  sums() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
-  # `*` marks a file read as binary. No line for it: no check, so nothing is run.
-  (cd "$dir" && grep -E " [ *]$file\$" SHA256SUMS | sums -c -)
-  if [[ -n "$windows" ]]; then
-    /c/Windows/System32/tar.exe -xf "$(cygpath -w "$dir/$file")" -C "$(cygpath -w "$dir/core")"
-  else
-    tar xzf "$dir/$file" -C "$dir/core"
-  fi
   core=$dir/core
+  "$(dirname "$0")/ci-core" "$core"
 fi
 export PATH="$core:$PATH"
 

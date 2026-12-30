@@ -22,21 +22,8 @@ jobs:
         with: { version: "${{ env.ZIG_VERSION }}" }
       # Zig packages whose host can be down (vendor/zig-packages/README.md).
       - run: scripts/zig-seed
-      - name: Restore apollo-core
-        id: core
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/core
-          key: core-macos-aarch64-${{ hashFiles('scripts/ci-core') }}
-      - name: Build apollo-core
-        if: steps.core.outputs.cache-hit != 'true'
+      - name: Get apollo-core
         run: scripts/ci-core target/core
-      - name: Save apollo-core
-        if: steps.core.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/core
-          key: ${{ steps.core.outputs.cache-primary-key }}
       # Signed ad hoc: the secrets are for release.yml only.
       - run: scripts/package
       - name: Start it, twice
