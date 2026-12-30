@@ -160,7 +160,8 @@ impl Place {
     /// Another machine's home folder.
     pub fn home(&self) -> Result<String, String> {
         let there = |command: &str, args: &[&str]| (self.0)(command, &strings(args), None, ASK).map(|(code, out, _)| (code == 0).then(|| slashes(out.trim())).filter(|home| !home.is_empty()));
-        if let Ok(Some(home)) = there("sh", &["-c", "printf %s \"$HOME\""]) { return Ok(home); }
+        // The sh of Git on Windows calls it `/c/Users/...`, which no other program there knows.
+        if let Ok(Some(home)) = there("sh", &["-c", "cygpath -m \"$HOME\" 2>/dev/null || printf %s \"$HOME\""]) { return Ok(home); }
         there("powershell.exe", &["-NoProfile", "-Command", "[Console]::Write($HOME)"])?.ok_or_else(|| "Could not find the remote home folder.".into())
     }
 

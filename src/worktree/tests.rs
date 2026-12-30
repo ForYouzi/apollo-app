@@ -270,3 +270,26 @@ fn another_machines_home_is_asked_of_its_shell() {
     assert_eq!(place(true).home().unwrap(), "/home/far");
     assert_eq!(place(false).home().unwrap(), "C:/Users/far");
 }
+
+/// Git's sh on Windows calls the folder `/c/Users/far`: there every other program has to find it.
+#[test]
+fn the_home_of_a_windows_machine_with_gits_sh_is_one_for_every_program() {
+    let asks = |tools: Option<std::path::PathBuf>| Place(Box::new(move |command, args, _, _| {
+        let mut run = std::process::Command::new(command);
+        if let Some(tools) = &tools { run.env("PATH", format!("{}:/usr/bin:/bin", tools.display())).env("HOME", "/c/Users/far"); }
+        let out = run.args(args).output().map_err(|e| e.to_string())?;
+        Ok((out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), String::new()))
+    })).home().unwrap();
+    // This computer's own sh, on Windows a real one of Git.
+    let home = asks(None);
+    assert!(std::path::Path::new(&home).is_absolute(), "{home}");
+    // Its `cygpath`, elsewhere a stand-in for it.
+    #[cfg(unix)]
+    {
+        let tools = crate::test_tmp().join(format!("apollo-cygpath-{}", std::process::id()));
+        std::fs::create_dir_all(&tools).unwrap();
+        crate::on_core::script_program(&tools.join("cygpath"), "[ \"$1 $2\" = '-m /c/Users/far' ] && echo C:/Users/far\n");
+        assert_eq!(asks(Some(tools.clone())), "C:/Users/far");
+        std::fs::remove_dir_all(tools).unwrap();
+    }
+}
