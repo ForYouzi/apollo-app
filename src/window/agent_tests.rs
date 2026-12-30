@@ -6,7 +6,7 @@ fn with_a_child<'a>(cx: &'a mut gpui::TestAppContext, mod_name: &str, main_js: &
     let (send, requests) = std::sync::mpsc::channel();
     let core = crate::apc::with_test_rpc(move |request| { let _ = send.send((request["method"].as_str().unwrap().to_owned(), request["params"].clone())); Some(Ok(json!({}))) });
     let terminal = |address: &str, parent: serde_json::Value, argv: &str| json!({"address":address,"parent":parent,"state":"live","title":address,"labels":{},"created_ms":1,
-        "status":if argv == "zsh" { json!(null) } else { json!({"state":"working","app":"claude-code"}) },"foreground":{"argv":[argv]}});
+        "status":if argv == "zsh" { json!(null) } else { json!({"state":if parent.is_null() { "working" } else { "idle" },"app":"claude-code"}) },"foreground":{"argv":[argv]}});
     view.update_in(cx, |this, window, cx| {
         this.core = core;
         this.model.add_space("s", "local", "", crate::model::Tab::new("t", "", "p", "t1"));
@@ -598,7 +598,7 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
         let own = format!("r{row}-");
         let id = |s: &str| format!("{own}{s}");
         let record = |address: &str, parent: Option<&str>, argv: &str| json!({"address":id(address),"parent":parent.map(id),"state":"live","title":"","labels":{},"created_ms":1,
-            "status":if argv == "zsh" { json!(null) } else { json!({"state":"working","app":"claude-code"}) },"foreground":{"argv":[argv]}});
+            "status":if argv == "zsh" { json!(null) } else { json!({"state":if parent.is_none() { "working" } else { "idle" },"app":"claude-code"}) },"foreground":{"argv":[argv]}});
         let mut live = vec![record("t1", None, "claude"), record("t2", None, "zsh"), record("t3", Some("t1"), "claude"), record("t4", Some("t3"), "claude"), record("t9", None, "claude")];
         let last = front.contains("last tab");
         // Who is in front.
@@ -977,4 +977,101 @@ fn front_when_opened(cx: &mut gpui::TestAppContext) {
         view.update_in(cx, |this, window, cx| { for id in ["palette", super::PEEK] { this.close_overlay(id, window, cx); } });
         cx.run_until_parked();
     }
+}
+
+#[test]
+fn closing_an_agent_asks_while_one_that_it_started_is_not_done() {
+    in_own_process("closing_asks");
+}
+
+#[gpui::test]
+fn closing_asks(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("closing_asks") { return; }
+    let (view, cx, _requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let one = "1 agent started here is not done and ends too.";
+    let two = "2 agents started here are not done and end too.";
+    // What t3 and t4, which t3 started, do; whether t3 has a pane; what is closed, and what is asked.
+    let pane = ("pane.close", json!({"pane":"p"}), "Close pane?");
+    let tab = ("tab.close", json!({"id":"t"}), "Close tab?");
+    let kill = ("terminal.kill", json!({"terminal":"t3"}), "End agent?");
+    let cases = [
+        ("working", "idle", false, &pane, Some(one)), ("blocked", "done", false, &pane, Some(one)), ("working", "blocked", false, &tab, Some(two)),
+        ("idle", "working", false, &kill, Some(one)), ("working", "idle", false, &kill, None),
+        ("idle", "done", false, &pane, None), ("done", "idle", false, &tab, None),
+        // One with a pane stays, with what it started.
+        ("working", "working", true, &pane, None),
+    ];
+    let listed = |this: &mut super::AppWindow, t3: &str, t4: &str, kept: bool, window: &mut gpui::Window, cx: &mut gpui::Context<super::AppWindow>| {
+        let terminal = |address: &str, parent: Value, state: &str| json!({"address":address,"parent":parent,"state":"live","title":address,"labels":{},"created_ms":1,"status":{"state":state,"app":"claude-code"},"foreground":{"argv":["claude"]}});
+        this.closing_terminals.clear();
+        this.model.remove_space("s");
+        this.model.remove_space("s2");
+        this.model.add_space("s", "local", "", crate::model::Tab::new("t", "", "p", "t1"));
+        this.model.split("p", crate::layout::Axis::Row, "p2", "t2");
+        this.model.add_tab_unselected("s", crate::model::Tab::new("u", "", "p9", if kept { "t3" } else { "t9" }));
+        this.terminals_listed(json!({"terminals":[terminal("t1", json!(null), "idle"), terminal("t2", json!(null), "idle"), terminal("t9", json!(null), "idle"), terminal("t3", json!("t1"), t3), terminal("t4", json!("t3"), t4)]}), window, cx);
+    };
+    let asked = |this: &mut super::AppWindow, window: &mut gpui::Window, cx: &mut gpui::Context<super::AppWindow>| {
+        let found = this.overlays.iter().find(|o| o.instance.as_ref().is_some_and(|i| i.name == "confirm")).map(|o| (o.id.clone(), o.instance.as_ref().unwrap().props.clone()));
+        found.map(|(id, props)| { this.close_overlay(&id, window, cx); props })
+    };
+    for (t3, t4, kept, (name, args, title), said) in cases {
+        for person in [true, false] {
+            view.update_in(cx, |this, window, cx| {
+                listed(this, t3, t4, kept, window, cx);
+                let answer = this.run_as(name, args.clone(), person, window, cx);
+                assert!(answer["error"].is_null(), "{answer}");
+                let props = asked(this, window, cx);
+                let said = said.filter(|_| person);
+                assert_eq!(props.as_ref().map(|p| (p["title"].as_str().unwrap(), p["detail"].as_str().unwrap())), said.map(|said| (*title, said)), "{name}: {t3} {t4}, person {person}");
+                let ends = if *name == "terminal.kill" { "t3" } else { "t1" };
+                assert_eq!(this.closing_terminals.contains_key(ends), said.is_none(), "nothing ends before the answer");
+                let Some(props) = props else { return };
+                this.run_as(props["command"]["name"].as_str().unwrap(), props["command"]["args"].clone(), true, window, cx);
+                assert!(asked(this, window, cx).is_none() && this.closing_terminals.contains_key(ends), "asked once");
+            });
+            cx.run_until_parked();
+        }
+    }
+    // A space asks anyway, and says it too.
+    view.update_in(cx, |this, window, cx| {
+        for (t3, end) in [("working", format!("3 terminals. {one}")), ("idle", "3 terminals".to_owned())] {
+            listed(this, t3, "idle", false, window, cx);
+            this.run("space.close", json!({"id":"s"}), window, cx);
+            let props = asked(this, window, cx).unwrap();
+            assert!(props["title"] == "Close space?" && props["detail"].as_str().unwrap().ends_with(&end), "{props}");
+        }
+    });
+}
+
+#[test]
+fn an_agent_that_another_one_started_calls_once_when_it_needs_the_person() {
+    in_own_process("child_calls");
+}
+
+#[gpui::test]
+fn child_calls(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("child_calls") { return; }
+    let (view, cx, _requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    // t3 is of t1, t5 of an agent in none of the spaces.
+    let mut now = |state: &str| {
+        let terminal = |address: &str, parent: Value, state: &str| json!({"address":address,"parent":parent,"state":"live","title":address,"labels":if address == "t8" { json!({"tui.popup":"1"}) } else { json!({}) },"created_ms":1,"status":{"state":state,"app":"claude-code"},"foreground":{"argv":["claude"]}});
+        view.update_in(cx, |this, window, cx| this.terminals_listed(json!({"terminals":[terminal("t1", json!(null), "working"), terminal("t2", json!(null), "idle"), terminal("t9", json!(null), "working"),
+            terminal("t8", json!(null), "working"), terminal("t3", json!("t1"), state), terminal("t5", json!("t8"), state)]}), window, cx));
+        cx.executor().advance_clock(std::time::Duration::from_secs(3));
+        cx.run_until_parked();
+        view.update_in(cx, |this, _, _| {
+            let toasts = this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast).filter_map(|o| o.instance.as_ref()).map(|i| i.props.clone()).collect::<Vec<_>>();
+            this.overlays.clear();
+            toasts.iter().map(|p| format!("{} | {} | {}", p["title"].as_str().unwrap(), p["body"].as_str().unwrap(), p["action"]["args"]["terminal"].as_str().unwrap())).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(now("working"), [""; 0]);
+    let called = now("blocked");
+    assert_eq!(called.len(), 1, "{called:?}");
+    assert!(called[0].contains(" needs you | local / ") && called[0].ends_with("| t3"), "{called:?}");
+    for state in ["blocked", "working", "done", "working", "idle"] { assert_eq!(now(state), [""; 0], "{state}"); }
+    assert_eq!(now("blocked").len(), 1, "the next question");
 }

@@ -142,7 +142,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end its terminals. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
+Close a tab and end its terminals. A person is asked first while agents that it started are working or blocked, unless confirmed. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
@@ -197,11 +197,12 @@ Move a pane (default: the focused one); its program runs on. to is "tab" (a new 
 
 ## `pane.close`
 
-Close a pane and end its terminal. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
+Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, unless confirmed. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
 | `pane` | no |
+| `confirmed` | no |
 
 ## `terminal.open`
 
@@ -276,11 +277,12 @@ Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pi
 
 ## `terminal.kill`
 
-End a terminal and its sub-agents. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.
+End a terminal and its sub-agents. A person is asked first while agents that it started are working or blocked, unless confirmed. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.
 
 | Argument | Required |
 |---|---|
 | `terminal` | yes |
+| `confirmed` | no |
 
 ## `space.select`
 

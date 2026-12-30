@@ -210,6 +210,9 @@ the highlighted line shows where it will land.
   its program has the keys. Closing a peek leaves the terminal running, and `terminal.keep` gives one a pane:
   a tab in the space of the nearest ancestor with a pane on the terminal's machine, else in the
   shown space or the first one there. The peek's Keep button is hidden if that machine has no space, but not for an agent in the background.
+  One that is blocked rings once, as an agent in a pane does; that it is done is news only for its starter.
+  A person who closes an agent, or its pane or tab, is asked first (unless `confirmed`) while agents that end with it are
+  working or blocked. A script is never asked.
 - An agent **in the background** runs without a pane, and no agent started it: its tab was closed with
   `tab.close {keep_agents: true}`, `agent.background` or Apollo TUI took its pane away, or a script
   started it. `agents()` lists those at its end with `background: true`, `pane` "", the space they came
@@ -936,7 +939,7 @@ The main ones:
   `{"PORT": "3000"}`. The values are texts. The core keeps them for when it starts the program again.
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?}` (a new
   terminal, or a mod pane; `ratio` is the part that the split pane keeps, between 0 and 1: 0.7 gives the
-  new one 30%), `pane.close {pane?}`,
+  new one 30%), `pane.close {pane?, confirmed?}`,
   `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
   tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
   pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Only on its own machine. In another
@@ -983,7 +986,7 @@ The main ones:
   failure shows, as one toast with the code and last lines; an hour at most, and it ends with the
   window, with all it started). `APOLLO_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID`, `_TERMINAL_ID` and
   `_PANE_CWD` tell the line what was in front, with the ids that machine has),
-  `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
+  `terminal.kill {terminal, confirmed?}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}` (one in the background goes back to the space it came from), `terminal.park {terminal}`
   (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,

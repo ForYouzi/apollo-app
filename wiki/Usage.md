@@ -45,7 +45,7 @@ An agent that another agent started and that has no pane is never **Done**: it r
 
 The **+** button beside the tabs starts an agent. Choose which agents it lists in **Settings → Agents**. An agent you install later is listed until you turn it off. Turning one off does not stop it where it runs. For an agent that is not installed, **Install** runs its vendor's command in a new tab. The page shows that command first. Some agents have no **Install** button, because Apollo knows no command for them.
 
-Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery. An alert waits a second: when the agent goes on by itself in that time, there is none. **Go to the newest alert** in the command palette (Cmd+Shift+A on macOS) takes you to the agent that needs you or finished last. A script shows a message of its own with `apollo-app do app.notify --title "Build done"`. To see none about agents and keep the sounds, see [Settings only in the file](Customize#settings-only-in-the-file).
+Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery. An alert waits a second: when the agent goes on by itself in that time, there is none. An agent that another agent started calls you once when it needs you, and is silent when it is done. **Go to the newest alert** in the command palette (Cmd+Shift+A on macOS) takes you to the agent that needs you or finished last. A script shows a message of its own with `apollo-app do app.notify --title "Build done"`. To see none about agents and keep the sounds, see [Settings only in the file](Customize#settings-only-in-the-file).
 
 Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top with those it started, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
@@ -98,7 +98,7 @@ A conversation that is open in two terminals comes back in the newer one; the ot
 
 ### Agents in the background
 
-An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
+An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. When agents that it started end too and still work or wait for you, Apollo asks first. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
 
 These agents are in the group **Background** at the end of the list, with those that they started below them. A pinned one stays under **Pinned**. An agent that a script or Apollo TUI left without a pane is there, too. They count and alert like every other agent, and the keys, the picker (**Go to space or tab…**) and the command palette reach them.
 

@@ -446,7 +446,16 @@ fn one_window_rings_for_an_agent_on_another_machine_on_a_real_core() {
     assert!(rings(&mut look, &address) && rings(&mut look, "t1"));
     front(&core, true);
     assert_eq!((rings(&mut look, &address), rings(&mut look, "t1")), (true, false), "that one hears nothing of the agent there");
+    // The same for an agent that another one started: it calls once, and only one of us rings.
+    let child = core.call("terminal.run", json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "parent": "t1", "literal": true })).unwrap()["address"].as_str().unwrap().to_owned();
+    let calls = |look: &mut Look| look.edit(|this, _, _| this.alerted.iter().filter(|a| **a == child).count());
+    for state in ["working", "blocked"] {
+        core.call(method, json!({ "terminal": child, "app": "codex", "state": state })).unwrap();
+        until(&mut look, "what it does", |look| look.edit(|this, _, _| this.model.status(&child) == Some(state)));
+    }
+    until(&mut look, "it calls", |look| calls(look) == 1);
+    assert!(!rings(&mut look, &child), "the other window does");
     front(&core, false);
     front(&there, true);
-    assert_eq!((rings(&mut look, &address), rings(&mut look, "t1")), (false, true));
+    assert_eq!((rings(&mut look, &address), rings(&mut look, "t1"), rings(&mut look, &child), calls(&mut look)), (false, true, true, 1));
 }

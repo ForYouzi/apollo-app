@@ -249,7 +249,8 @@ fn background_rings(cx: &mut gpui::TestAppContext) {
         })
     };
     assert_eq!(told(cx, "t1", "blocked"), [("Claude Code needs you".into(), json!("local"), json!("t1"))]);
-    assert_eq!(told(cx, "t3", "blocked"), [], "that one tells the agent that started it");
+    assert_eq!(told(cx, "t3", "blocked"), [("Claude Code needs you".into(), json!("local"), json!("t3"))]);
+    assert_eq!(told(cx, "t3", "idle"), [], "that one tells the agent that started it");
     assert_eq!(told(cx, "t1", "working"), []);
     assert_eq!(told(cx, "t1", "idle"), [("Claude Code finished".into(), json!("local"), json!("t1"))]);
     let status = |cx: &mut gpui::VisualTestContext| { listed(cx, &view); crate::mods::published("agents").as_array().unwrap().iter().find(|a| a["address"] == "t1").unwrap()["status"].clone() };

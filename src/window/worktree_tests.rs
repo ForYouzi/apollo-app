@@ -28,6 +28,7 @@ fn worktree_commands(cx: &mut gpui::TestAppContext) {
             for key in command.args.iter().map(|a| a.name).filter(|name| matches!(*name, "confirmed" | "check")) {
                 let args = match command.name {
                     "space.close" => json!({"id":"s1"}), "tab.close" => json!({"id":"a"}), "worktree.remove" => json!({"space":"s1"}), "machine.remove" => json!({"machine":"box"}),
+                    "pane.close" => json!({"pane":"pa"}), "terminal.kill" => json!({"terminal":"ta"}),
                     other => panic!("{other}: say here what it closes"),
                 };
                 let mut no = args.clone();

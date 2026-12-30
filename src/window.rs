@@ -2998,10 +2998,12 @@ impl AppWindow {
             let looking = visible.contains(addr) && self.window_active;
             let prev = self.model.agents.get(addr).and_then(|a| a.word.clone());
             let child = rec.get("parent").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
-            // One in the background has nobody else to hear it.
-            let alert = if self.is_unplaced(addr) && !self.has_starter(addr) { Model::alert(prev.as_deref(), word.as_deref(), looking) }
-                else { self.model.alert_for(addr, child, prev.as_deref(), word.as_deref(), looking) };
-            if let Some(alert) = alert {
+            // Only ours ring: in a space, in the background, or started by one that is. An agent that
+            // another one started needs the person, too, but who started it hears that it is done.
+            let ours = |a: &str| self.model.pane_of(a).is_some() || self.is_unplaced(a);
+            let heard = child && !(self.is_unplaced(addr) && !self.has_starter(addr));
+            let alert = Model::alert(prev.as_deref(), word.as_deref(), looking).filter(|alert| !heard || *alert == model::Alert::Blocked);
+            if let Some(alert) = alert && (ours(addr) || heard && ours(&self.root_agent(addr))) {
                 alerts.push((addr.clone(), alert));
             }
             changed |= self.model.set_word(addr, word, app, looking);
@@ -4378,7 +4380,8 @@ impl AppWindow {
                         return self.fail("space.close ends its terminals: pass confirmed: true");
                     }
                     let panes: usize = p.tabs.iter().map(|c| c.root.panes().len()).sum();
-                    let detail = format!("{} \u{2014} {} tabs, {} terminals", self.model.space_name(p, &home()), p.tabs.len(), panes);
+                    let mut detail = format!("{} \u{2014} {} tabs, {} terminals", self.model.space_name(p, &home()), p.tabs.len(), panes);
+                    if let Some(also) = self.not_done(p.tabs.iter().flat_map(|t| model::addresses(&t.root)).collect()) { detail += &format!(". {also}"); }
                     self.confirm("Close space?", &detail, "space.close", json!({ "id": id, "confirmed": true }), window, cx);
                     return;
                 }
@@ -4454,6 +4457,9 @@ impl AppWindow {
                     let mut args = json!({ "id": p.id });
                     args["confirmed"] = a.get("confirmed").cloned().unwrap_or(Value::Null);
                     return self.dispatch("space.close", &args, person, window, cx);
+                }
+                if person && a["confirmed"] != true && let Some(also) = p.tab(&id).and_then(|t| self.not_done(model::addresses(&t.root))) {
+                    return self.confirm("Close tab?", &also, "tab.close", json!({ "id": id, "confirmed": true }), window, cx);
                 }
                 let (addrs, _) = self.model.remove_tab(&id);
                 self.closing(addrs, person);
@@ -4538,9 +4544,12 @@ impl AppWindow {
                 }
                 if c.root.panes().len() == 1 {
                     let id = c.id.clone();
-                    return self.dispatch("tab.close", &json!({ "id": id }), person, window, cx);
+                    return self.dispatch("tab.close", &json!({ "id": id, "confirmed": a["confirmed"] }), person, window, cx);
                 }
                 let addr = self.model.address_of(&pane);
+                if person && a["confirmed"] != true && let Some(also) = addr.clone().and_then(|t| self.not_done(vec![t])) {
+                    return self.confirm("Close pane?", &also, "pane.close", json!({ "pane": pane, "confirmed": true }), window, cx);
+                }
                 self.model.remove_pane(&pane);
                 self.closing(addr.into_iter().collect(), person);
                 self.share_close(&pane, apollo_layout::What::Pane);
@@ -4696,6 +4705,9 @@ impl AppWindow {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
                 if crate::apc::of_apollo_tui(t, &self.live) { return self.fail(OF_APOLLO_TUI); }
+                if person && a["confirmed"] != true && let Some(also) = self.not_done(vec![t.to_owned()]) {
+                    return self.confirm("End agent?", &also, "terminal.kill", json!({ "terminal": t, "confirmed": true }), window, cx);
+                }
                 self.kill_tree(t, person, cx);
             }
             "terminal.peek" => {
@@ -5237,6 +5249,16 @@ impl AppWindow {
     }
 
     // ---- overlays ----------------------------------------------------------
+
+    /// Says that agents end with these that were started by them and are not done. None: there are none.
+    fn not_done(&self, doomed: Vec<String>) -> Option<String> {
+        let own = doomed.len();
+        match self.kill_targets(doomed).iter().skip(own).filter(|t| matches!(self.model.status(t), Some("working" | "blocked"))).count() {
+            0 => None,
+            1 => Some("1 agent started here is not done and ends too.".into()),
+            n => Some(format!("{n} agents started here are not done and end too.")),
+        }
+    }
 
     fn confirm(&mut self, title: &str, detail: &str, command: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
         let spec = json!({ "mod": "confirm", "kind": "dialog", "width": 380,

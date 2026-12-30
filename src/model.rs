@@ -523,16 +523,6 @@ impl Model {
         }
     }
 
-    /// `alert` for one terminal: only ours ring. A sub-agent reports to its
-    /// parent; a terminal in none of the spaces (another machine's, another
-    /// app's) isn't the person's business here.
-    pub fn alert_for(&self, addr: &str, sub_agent: bool, prev: Option<&str>, new: Option<&str>, looking: bool) -> Option<Alert> {
-        if sub_agent || self.pane_of(addr).is_none() {
-            return None;
-        }
-        Self::alert(prev, new, looking)
-    }
-
     /// Marks what the person is looking at as seen.
     pub fn mark_seen(&mut self, addresses: &[String]) -> bool {
         let mut changed = false;
@@ -801,18 +791,6 @@ mod tests {
         assert_eq!(alert(Some("working"), Some("idle"), true), None);
         assert_eq!(alert(None, Some("idle"), false), None);
         assert_eq!(alert(Some("working"), None, false), None);
-    }
-
-    #[test]
-    fn only_our_own_agents_alert() {
-        let m = model_with_one();
-        // In a space: it rings.
-        assert_eq!(m.alert_for("t1", false, Some("working"), Some("done"), false), Some(Alert::Done));
-        // Another machine's, or another app's, in none of the spaces: quiet.
-        assert_eq!(m.alert_for("vps/t7", false, Some("working"), Some("done"), false), None);
-        assert_eq!(m.alert_for("t9", false, Some("working"), Some("blocked"), false), None);
-        // A sub-agent reports to its parent, not to the person.
-        assert_eq!(m.alert_for("t1", true, Some("working"), Some("blocked"), false), None);
     }
 
     #[test]
