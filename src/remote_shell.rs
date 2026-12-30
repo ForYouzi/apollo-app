@@ -9,20 +9,27 @@ pub fn launch(command: Vec<String>) -> Vec<String> {
     in_shell("\"$@\"; exec \"$0\" -li", "command $argv[2..]; exec $argv[1] -li", "\"$@\"; exec \"${SHELL:-sh}\" -i", command)
 }
 
-/// A line a person wrote, as if typed in their shell. It ends with the line.
-pub fn line(line: &str) -> Vec<String> {
-    in_shell("eval \"$1\"", "eval $argv[2]", "eval \"$1\"", vec![line.into()])
+/// The variable that a person's line comes in, gone before the line runs. As an argument it would be
+/// another one on Windows: Git's sh reads `\\` there as one backslash.
+pub const LINE: &str = "APOLLO_LINE";
+const TAKE: &str = r#"set -- "$APOLLO_LINE"; unset APOLLO_LINE; "#;
+const TAKE_IN_FISH: &str = "set -l line $APOLLO_LINE; set -e APOLLO_LINE; ";
+
+/// The line in `LINE`, as if typed in the person's shell. It ends with the line.
+pub fn line() -> Vec<String> {
+    let posix = format!("{TAKE}eval \"$1\"");
+    in_shell(&posix, &format!("{TAKE_IN_FISH}eval $line"), &posix, Vec::new())
 }
 
 /// Before it, a shell may greet, or complain that it has no terminal.
 const LINE_STARTS: &str = "\napollo-line-starts\n";
 
 /// The same without a terminal, for what it writes (`written`).
-pub fn background(line: &str) -> Vec<String> {
-    let script = |eval: &str| format!("printf '\\napollo-line-starts\\n'; printf '\\napollo-line-starts\\n' >&2; {eval}");
+pub fn background() -> Vec<String> {
+    let script = |take: &str, eval: &str| format!("{take}printf '\\napollo-line-starts\\n'; printf '\\napollo-line-starts\\n' >&2; {eval}");
     // Around it, or bash says "logout" when the line ends itself.
-    let posix = script("(eval \"$1\")");
-    in_shell(&posix, &script("eval $argv[2]"), &posix, vec![line.into()])
+    let posix = script(TAKE, "(eval \"$1\")");
+    in_shell(&posix, &script(TAKE_IN_FISH, "eval $line"), &posix, Vec::new())
 }
 
 /// What a line in the background wrote, without what its shell said before.
@@ -51,6 +58,18 @@ esac"#,
     let mut argv = vec!["sh".into(), "-c".into(), script, "sh".into()];
     argv.extend(args);
     argv
+}
+
+/// With the sh that a test on a real core has, on Windows that of Git.
+#[cfg(test)]
+#[test]
+fn a_line_with_backslashes_and_quotes_runs_as_it_was_written() {
+    const TEXT: &str = r#"printf '%s\n' '\\server\share' "it's \"so\"" "[$APOLLO_LINE]" 'C:\a\\b'"#;
+    for argv in [line(), background()] {
+        let out = std::process::Command::new(crate::on_core::sh()).args(&argv[1..]).env("SHELL", "/bin/sh").env("HOME", crate::test_tmp()).env(LINE, TEXT).output().unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        assert!(said.ends_with("\\\\server\\share\nit's \"so\"\n[]\nC:\\a\\\\b\n"), "{said:?} {:?}", String::from_utf8_lossy(&out.stderr));
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -84,7 +103,9 @@ mod tests {
             Self(dir)
         }
 
-        fn run(&self, argv: Vec<String>, shell: Option<&str>) -> Output {
+        fn run(&self, argv: Vec<String>, shell: Option<&str>) -> Output { self.command(argv, shell).output().unwrap() }
+
+        fn command(&self, argv: Vec<String>, shell: Option<&str>) -> Command {
             let mut cmd = Command::new(&argv[0]);
             cmd.args(&argv[1..])
                 .env_clear()
@@ -109,7 +130,7 @@ mod tests {
                     Ok(())
                 });
             }
-            cmd.output().unwrap()
+            cmd
         }
     }
 
@@ -194,13 +215,14 @@ mod tests {
     /// In a terminal or without one: with its aliases and its code, and the latter tells its own text from the greeting.
     fn runs_a_line(shell: &str) {
         let home = Home::new();
-        for (argv, greeting) in [(line("missing_agent \"it's $HOME\"; fixture_agent 'a b' && (echo wrong >&2; exit 7)"), true), (background("missing_agent \"it's $HOME\"; fixture_agent 'a b' && (echo wrong >&2; exit 7)"), false)] {
-            let out = home.run(argv, Some(shell));
+        const TEXT: &str = r#"missing_agent "it's $HOME"; fixture_agent 'a b' '\\server\share' "[$APOLLO_LINE]" && (echo wrong >&2; exit 7)"#;
+        for (argv, greeting) in [(line(), true), (background(), false)] {
+            let out = home.command(argv, Some(shell)).env(LINE, TEXT).output().unwrap();
             let (stdout, stderr) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
             assert_eq!(out.status.code(), Some(7), "{shell}: {stdout:?} {stderr:?}");
             assert!(stdout.contains("greeting") && stderr.ends_with("wrong\n"), "{shell}: {stdout:?} {stderr:?}");
-            if greeting { assert!(stdout.ends_with("alias<loaded>\n<a b>\n"), "{shell}: {stdout:?}"); }
-            else { assert_eq!((written(&stdout), written(&stderr)), ("alias<loaded>\n<a b>\n", "wrong\n"), "{shell}"); }
+            if greeting { assert!(stdout.ends_with("alias<loaded>\n<a b>\n<\\\\server\\share>\n<[]>\n"), "{shell}: {stdout:?}"); }
+            else { assert_eq!((written(&stdout), written(&stderr)), ("alias<loaded>\n<a b>\n<\\\\server\\share>\n<[]>\n", "wrong\n"), "{shell}"); }
         }
     }
 

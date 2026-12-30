@@ -125,15 +125,20 @@ impl There {
         if self.on.is_none() && crate::wsl::active().is_none() {
             return Ok(hooks::VARIABLES.iter().filter_map(|name| Some(((*name).to_owned(), std::env::var(name).ok()?))).collect());
         }
-        let all = if self.machine.os == Os::Windows { self.exec(["cmd", "/c", "set"].map(str::to_owned).into())? } else { self.exec(crate::remote_shell::background("env"))? };
+        let all = if self.machine.os == Os::Windows { self.exec(["cmd", "/c", "set"].map(str::to_owned).into())? } else { self.shell("env")? };
         let lines = crate::remote_shell::written(&all.1).lines().filter_map(|line| line.trim_end_matches('\r').split_once('='));
         Ok(lines.filter(|(name, _)| hooks::VARIABLES.contains(name)).map(|(name, value)| (name.to_owned(), value.to_owned())).collect())
     }
 
     /// Its exit code, and what it wrote and said was wrong.
-    fn exec(&self, argv: Vec<String>) -> Result<(Option<i64>, String, String)> {
+    fn exec(&self, argv: Vec<String>) -> Result<(Option<i64>, String, String)> { self.exec_with(argv, json!({})) }
+
+    /// The same for a line in the person's shell.
+    fn shell(&self, line: &str) -> Result<(Option<i64>, String, String)> { self.exec_with(crate::remote_shell::background(), json!({(crate::remote_shell::LINE): line})) }
+
+    fn exec_with(&self, argv: Vec<String>, mut env: serde_json::Value) -> Result<(Option<i64>, String, String)> {
         // `cmd` looks for a program in the folder it runs in first, unless this says no.
-        let env = if self.machine.os == Os::Windows { json!({"NoDefaultCurrentDirectoryInExePath": "1"}) } else { json!({}) };
+        if self.machine.os == Os::Windows { env["NoDefaultCurrentDirectoryInExePath"] = "1".into(); }
         let answer = self.core.call_timeout("machine.exec", json!({"argv": argv, "on": self.on, "env": env, "timeout": 30}), Duration::from_secs(70))?;
         let text = |name: &str| STANDARD.decode(answer[name].as_str().unwrap_or_default()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
         Ok((answer["code"].as_i64(), text("stdout"), text("stderr")))
@@ -174,7 +179,7 @@ impl There {
                 let answer = if self.machine.os == Os::Windows {
                     self.exec(["cmd", "/c"].into_iter().chain(needed.argv.iter().copied()).map(str::to_owned).collect())
                 } else {
-                    self.exec(crate::remote_shell::background(&needed.argv.join(" ")))
+                    self.shell(&needed.argv.join(" "))
                 };
                 let answer = answer.ok().filter(|(code, ..)| *code == Some(0));
                 needed.check(answer.as_ref().map(|(_, out, _)| crate::remote_shell::written(out))).map_err(anyhow::Error::msg)?
@@ -366,7 +371,8 @@ mod tests {
                 "machine.exec" => {
                     let argv: Vec<String> = serde_json::from_value(params["argv"].clone()).unwrap();
                     assert_eq!(params["env"]["NoDefaultCurrentDirectoryInExePath"] == "1", cfg!(windows));
-                    let done = std::process::Command::new(&argv[0]).args(&argv[1..]).env("SHELL", "/bin/sh").env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME").env_remove("XDG_CONFIG_HOME").output().unwrap();
+                    let env: BTreeMap<String, String> = serde_json::from_value(params["env"].clone()).unwrap();
+                    let done = std::process::Command::new(&argv[0]).args(&argv[1..]).envs(env).env("SHELL", "/bin/sh").env_remove("CLAUDE_CONFIG_DIR").env_remove("CODEX_HOME").env_remove("XDG_CONFIG_HOME").output().unwrap();
                     json!({"code": done.status.code(), "stdout": STANDARD.encode(done.stdout), "stderr": STANDARD.encode(done.stderr)})
                 }
                 other => panic!("{other}"),

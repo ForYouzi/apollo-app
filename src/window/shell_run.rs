@@ -33,9 +33,15 @@ pub(super) fn powershell(program: String, line: &str) -> Vec<String> {
     vec![program, "-NoLogo".into(), "-Command".into(), line.into()]
 }
 
-fn argv(line: &str, on: Option<&str>, background: bool) -> Vec<String> {
-    if on.is_none() && cfg!(windows) && crate::wsl::active().is_none() { return powershell(shell(), line); }
-    if background { remote_shell::background(line) } else { remote_shell::line(line) }
+impl Line {
+    /// What to start for it on a machine, and its variables. `no_sh`: that one has none, as it turned out.
+    pub(super) fn starts(&self, on: Option<&str>, background: bool, no_sh: bool) -> (Vec<String>, Value) {
+        let mut env = self.env.clone();
+        if no_sh { return (powershell("powershell.exe".into(), &self.text), env); }
+        if on.is_none() && cfg!(windows) && crate::wsl::active().is_none() { return (powershell(shell(), &self.text), env); }
+        env[remote_shell::LINE] = self.text.as_str().into();
+        (if background { remote_shell::background() } else { remote_shell::line() }, env)
+    }
 }
 
 /// What a line in the background left, when it did not end well.
@@ -102,8 +108,9 @@ impl AppWindow {
             };
             if let Err(why) = self.require_document(launch.machine.as_deref()) { return error(why); }
             if let LaunchTarget::Tab { automatic, .. } = &mut launch.target { *automatic = name.is_none(); }
-            launch.argv = Some(argv(&line, launch.machine.as_deref(), false));
-            launch.line = Some(Line { env: self.told(&launch.cwd, launch.machine.as_deref()), text: line });
+            let line = Line { env: self.told(&launch.cwd, launch.machine.as_deref()), text: line };
+            launch.argv = Some(line.starts(launch.machine.as_deref(), false, false).0);
+            launch.line = Some(line);
             self.start_launch(launch, "shell.run", reply.take(), window, cx);
             return json!({ "ok": true });
         }
@@ -113,7 +120,7 @@ impl AppWindow {
         let folder = given.unwrap_or_else(|| space.as_deref().map_or_else(home, |s| self.folder_for(s)));
         let env = self.told(&folder, machine.as_deref());
         if place == "background" {
-            self.run_in_background(name.unwrap_or_else(|| line.clone()), line, env, folder, follow, machine, window, cx);
+            self.run_in_background(name.unwrap_or_else(|| line.clone()), Line { text: line, env }, folder, follow, machine, window, cx);
             return json!({ "ok": true });
         }
         if !matches!(self.popup, Popup::None) {
@@ -146,11 +153,13 @@ impl AppWindow {
         // A thread of its own: a window that closes waits for it.
         std::thread::spawn(move || {
             let on = machine.as_deref();
-            let more = json!({ "env": line.env, "keep": false });
             let _ = tx.send_blocking(run_following_folder(folder, follow, on, |cwd| {
-                let run = |argv, cwd| core.run_with(argv, cwd, labels.clone(), on, Some(grid), display.clone(), more.clone());
-                match run(argv(&line.text, on, false), cwd.clone()) {
-                    Err(e) if on.is_some() && crate::apc::error_data(&e, "cause") == Some("no_program") => run(powershell("powershell.exe".into(), &line.text), cwd),
+                let run = |no_sh, cwd| {
+                    let (argv, env) = line.starts(on, false, no_sh);
+                    core.run_with(argv, cwd, labels.clone(), on, Some(grid), display.clone(), json!({ "env": env, "keep": false }))
+                };
+                match run(false, cwd.clone()) {
+                    Err(e) if on.is_some() && crate::apc::error_data(&e, "cause") == Some("no_program") => run(true, cwd),
                     result => result,
                 }
             }).map(|(address, cwd)| (crate::mirror::qualify(address.rsplit('/').next().unwrap_or_default(), on), cwd)).map_err(|e| {
@@ -229,7 +238,7 @@ impl AppWindow {
 
     /// Without a terminal. Only one that fails says so, once.
     #[allow(clippy::too_many_arguments)]
-    fn run_in_background(&mut self, title: String, line: String, env: Value, folder: String, follow: bool, machine: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_in_background(&mut self, title: String, line: Line, folder: String, follow: bool, machine: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let core = self.core.clone();
         let (tx, rx) = async_channel::bounded(1);
         // A thread of its own: it waits as long as the program runs.
@@ -237,13 +246,14 @@ impl AppWindow {
             let on = machine.as_deref();
             let mut result = Value::Null;
             let started = run_following_folder(folder, follow, on, |cwd| {
-                let mut run = |argv: Vec<String>| {
+                let mut run = |no_sh| {
+                    let (argv, env) = line.starts(on, true, no_sh);
                     let params = json!({ "argv": argv, "cwd": cwd, "env": env, "on": on, "timeout": BACKGROUND.as_secs() });
                     result = core.call_timeout("machine.exec", params, BACKGROUND + Duration::from_secs(60))?;
                     Ok(String::new())
                 };
-                match run(argv(&line, on, true)) {
-                    Err(e) if on.is_some() && crate::apc::error_data(&e, "cause") == Some("no_program") => run(powershell("powershell.exe".into(), &line)),
+                match run(false) {
+                    Err(e) if on.is_some() && crate::apc::error_data(&e, "cause") == Some("no_program") => run(true),
                     result => result,
                 }
             });

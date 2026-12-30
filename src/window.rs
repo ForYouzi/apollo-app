@@ -7102,16 +7102,25 @@ fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Valu
     let on = launch.machine.as_deref();
     let argv = launch.argv.as_deref().unwrap_or_default();
     run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
-        let mut env = launch.env.clone();
-        if let Some(Value::Object(own)) = launch.line.as_ref().map(|line| &line.env) { env.extend(own.clone()); }
-        let more = json!({ "env": env });
-        let run = |argv, cwd| core.run_with(argv, cwd, labels.clone(), on, launch.size, display.clone(), more.clone());
-        match run(argv.to_vec(), cwd.clone()) {
+        let run = |no_sh: bool, cwd| {
+            let mut env = launch.env.clone();
+            let argv = match &launch.line {
+                Some(line) => {
+                    let (argv, own) = line.starts(on, false, no_sh);
+                    if let Value::Object(own) = own { env.extend(own); }
+                    argv
+                }
+                None if no_sh => AppWindow::powershell_argv(argv),
+                None => argv.to_vec(),
+            };
+            core.run_with(argv, cwd, labels.clone(), on, launch.size, display.clone(), json!({ "env": env }))
+        };
+        match run(false, cwd.clone()) {
             // A machine without sh may have PowerShell instead.
             Err(e) if on.is_some() && argv.first().map(String::as_str) == Some("sh")
                 && crate::apc::error_data(&e, "cause") == Some("no_program") =>
             {
-                run(launch.line.as_ref().map_or_else(|| AppWindow::powershell_argv(argv), |line| shell_run::powershell("powershell.exe".into(), &line.text)), cwd)
+                run(true, cwd)
             }
             result => result,
         }
