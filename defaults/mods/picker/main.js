@@ -46,6 +46,7 @@ function spaceAvatar(name) {
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 function label(tab, lead) {
   const prog = lead?.program?.name;
+  if (tab.agent_name) return tab.agent_name; // The agent in its focused pane; null when the person named the tab.
   const base = tab.named ? tab.name : prog ?? "Terminal";
   if (lead?.name && (tab.name === prog || !tab.named)) return lead.name;
   if (!lead?.program?.agent) return base;
@@ -66,16 +67,19 @@ function by(items, key) {
   return groups;
 }
 
+// `names`: [name, the agent without a pane that has it].
 function matches(words, visible, names) {
   const text = visible.toLowerCase();
   const hints = new Set();
+  let agent = null;
   for (const word of words) {
     if (text.includes(word)) continue;
-    const match = names.find((s) => s?.toLowerCase().includes(word));
+    const match = names.find(([s]) => s?.toLowerCase().includes(word));
     if (!match) return null;
-    hints.add(match);
+    hints.add(match[0]);
+    agent ??= match[1];
   }
-  return [...hints].join(" · ");
+  return { hint: [...hints].join(" · "), agent };
 }
 
 export default class Picker extends View {
@@ -117,6 +121,7 @@ export default class Picker extends View {
     const children = by(live, "parent");
     const paned = new Set(allPanes.map((p) => p.terminal));
     const terms = new Map(live.map((x) => [x.address, x]));
+    const paneless = new Set(agents().filter((a) => a.pane === "").map((a) => a.address));
     // Team counts include children with panes. Search leaves them to their own tabs.
     function descendants(root, stopAtPane) {
       if (!children.has(root)) return [];
@@ -138,22 +143,23 @@ export default class Picker extends View {
         const own = perTab.get(ctx.id) ?? [];
         const name = label(ctx, own.find((p) => p.program?.agent) ?? own[0]);
         const who = mine.map((a) => a.program?.name ?? "agent").join(" · ");
-        let hint = "";
+        let hint = "", agent = null;
         if (words.length) {
-          const names = [ctx.name];
+          const names = [[ctx.name]], add = (of, ...more) => names.push(...more.map((name) => [name, of]));
           for (const p of own) {
-            names.push(p.title, p.name, p.program?.name); // A named pane hides its program.
+            add(null, p.agent_name, p.title, p.name, p.program?.name, p.default_name); // A named pane hides its program.
             const term = terms.get(p.terminal);
             if (!term) continue;
-            names.push(term.title, term.name);
-            for (const child of descendants(term.address, true)) names.push(child.title, child.name);
+            add(null, term.agent_name, term.title, term.name);
+            for (const child of descendants(term.address, true)) add(paneless.has(child.address) ? child.address : null, child.agent_name, child.title, child.name);
           }
-          hint = matches(words, [w.name, name, who].join(" "), names);
-          if (hint === null) continue;
+          const found = matches(words, [w.name, name, who].join(" "), names);
+          if (!found) continue;
+          ({ hint, agent } = found);
         }
         let team = 0;
         for (const a of mine) team += descendants(a.address, false).length;
-        ctxs.push({ w, ctx, name, who, hint, team });
+        ctxs.push({ w, ctx, name, who, hint, agent, team });
       }
       return { w, ctxs };
     });
@@ -187,7 +193,11 @@ export default class Picker extends View {
       return;
     }
     this.close();
-    if (r.kind === "ctx") run("tab.select", { id: r.ctx.id });
+    if (r.kind === "ctx") {
+      run("tab.select", { id: r.ctx.id });
+      // Found by an agent that has no pane: on to that one.
+      if (r.agent) run("agent.focus", { terminal: r.agent });
+    }
     else if (r.kind === "new") run("tab.new");
     else if (r.kind === "space") run("space.new", { machine: r.machine ?? "" });
   }

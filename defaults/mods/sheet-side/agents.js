@@ -1,6 +1,6 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, machines, machineLabel, apc, openOverlay, run, setShared, shared, setAgentOrder, window, layoutOptions } from "apollo";
+import { agents, terminals, panes, spaces, machines, machineLabel, apc, openOverlay, run, setShared, shared, setAgentOrder, window } from "apollo";
 import { markFill } from "./spaces.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -15,12 +15,20 @@ export function awayOf(m) {
   return host && !host.connected && !host.off ? { since: host.since ?? null } : null;
 }
 const agoOf = away => away?.since ? `${age(Date.now() - away.since)} ago` : null;
-// The right-click menu of an agent, a helper or a machine.
+// The right-click menu of an agent, one without a pane ("helper") or a machine.
 export const openMenu = (tab, target) => openOverlay({ mod: "menu", kind: "popup", width: 216, height: 320, props: { tab, target } });
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
 
 // Keep the same title rules as the shipped Agents list.
 const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+
+// One that another agent started, without a pane of its own.
+const paneless = a => a.pane === "";
+// What it is called: the name someone gave it, else the core's.
+const called = k => k.agent_name || k.name || k.template || k.program?.name || k.address;
+// It opens over the tab.
+const goTo = a => paneless(a) ? run("terminal.peek", { terminal: a.address }) : run("pane.focus", { pane: a.pane });
+const menuOf = a => openMenu(paneless(a) ? "helper" : "agent", { terminal: a.address });
 
 function labelsFor(list) {
   const leads = new Map();
@@ -31,10 +39,16 @@ function labelsFor(list) {
   }
   const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
   const counts = new Map();
-  for (const a of list) counts.set(a.tab, (counts.get(a.tab) ?? 0) + 1);
+  for (const a of list) if (!paneless(a)) counts.set(a.tab, (counts.get(a.tab) ?? 0) + 1);
   const labels = new Map();
   const seen = new Map();
+  const all = list.some(paneless) ? new Map(terminals().map(k => [k.address, k])) : null;
   for (const a of list) {
+    if (paneless(a)) {
+      const name = called(all.get(a.address) ?? a);
+      labels.set(a.address, { label: name, detail: name });
+      continue;
+    }
     const tab = tabs.get(a.tab);
     const many = counts.get(a.tab) > 1;
     const lead = many ? a : leads.get(a.tab);
@@ -44,8 +58,10 @@ function labelsFor(list) {
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
     const fixed = many ? a.pane_name : lead?.name;
     const custom = tab?.named && tab.name !== program && !many;
-    const label = custom ? tab.name : fixed || (telling ? live : tab?.name ?? a.title ?? program ?? "");
-    const detail = !custom && !fixed && /^\d+$/.test(label) ? null : label;
+    // As its pane is called: the agent's name, then the pane's.
+    const given = a.agent_name || a.pane_name;
+    const label = given || (custom ? tab.name : fixed || (telling ? live : tab?.name ?? a.title ?? program ?? ""));
+    const detail = !given && !custom && !fixed && /^\d+$/.test(label) ? null : label;
     const key = JSON.stringify([a.space_name, detail]);
     seen.set(key, (seen.get(key) ?? 0) + 1);
     labels.set(a.address, { label, detail, key });
@@ -55,14 +71,6 @@ function labelsFor(list) {
   }
   return labels;
 }
-
-// What a helper's row calls it: the name it was given, on its tab while it is alone there or on its
-// pane, else its own.
-const called = k => {
-  const pane = panes().find(p => p.terminal === k.address), tab = pane && spaces().flatMap(s => s.tabs ?? []).find(tab => tab.id === pane.tab);
-  const alone = tab?.named && agents().filter(a => a.tab === tab.id).length < 2;
-  return (alone && tab.name) || pane?.name || k.name || k.template || k.program?.name || k.address;
-};
 
 // What a row calls its agent. A tab's number says less than the program.
 const nameOf = (a, { label, detail }) => detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
@@ -112,41 +120,16 @@ export function mark(t, status, compact = false) {
 const FOLDED = "agents.folded";
 const foldedGroups = () => new Set([shared(FOLDED) ?? []].flat());
 
-// How tall the agents list is with everything in it: its heading, a card for each agent, a row for
-// each helper and a heading for each group, without what is folded. For the spaces above it, which take what it leaves.
+// How tall the agents list is with everything in it: its heading, a card for each agent and a heading for
+// each group, without what is folded. For the spaces above it, which take what it leaves.
 export function agentsTall(folded) {
-  const list = agents(), listed = new Map(list.map(a => [a.address, a]));
+  const list = agents();
   if (folded) return 90 + list.length * 42;
   if (!list.length) return 80;
-  const all = new Map(terminals().map(k => [k.address, k])), choices = helperChoices();
-  // The agent whose card a helper stands under.
-  const lead = k => {
-    let found = null, up = k.parent;
-    for (const seen = new Set([k.address]); up && !seen.has(up); up = all.get(up)?.parent) { seen.add(up); if (listed.has(up)) found = up; }
-    return found;
-  };
-  const rows = [...all.values()].filter(k => k.parent && k.state === "live").map(k => [k, lead(k)]).filter(([, a]) => a);
-  const under = new Set(rows.map(([k]) => k.address)), cards = list.filter(a => a.pinned || !under.has(a.address));
   const groupOf = a => a.pinned ? "pinned" : groupedBySpace() ? `space-${a.space}` : null;
-  const groups = new Set(cards.map(groupOf).filter(Boolean)), hidden = foldedGroups(), open = cards.filter(a => !hidden.has(groupOf(a)));
-  // A helper that needs the person shows its whole family, as `rows` does.
-  const waiting = k => (listed.get(k.address)?.status ?? (k.status === "error" ? "blocked" : k.status)) === "blocked";
-  const helpers = open.reduce((sum, a) => {
-    const own = rows.filter(([, lead]) => lead === a.address);
-    return sum + ((choices[a.address] ?? layoutOptions().helpers === "folded") && !own.some(([k]) => waiting(k)) ? 0 : own.length);
-  }, 0);
-  return 40 + open.length * (CARD + GAP) + helpers * 26 + groups.size * 30;
+  const groups = new Set(list.map(groupOf).filter(Boolean)), hidden = foldedGroups();
+  return 40 + list.filter(a => !hidden.has(groupOf(a))).length * (CARD + GAP) + groups.size * 30;
 }
-
-// Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
-// each time: several copies of this mod share the store, and none may write over another's click.
-function helperChoices() {
-  try {
-    const value = JSON.parse(localStorage.getItem("helpers.folded") ?? "{}");
-    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-  } catch { return {}; }
-}
-const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON.stringify(choices));
 
 export class AgentList {
   constructor(cx, persist) {
@@ -251,22 +234,11 @@ export class AgentList {
         delete this.changed[address];
       }
     }
-    // A fold outlives its agent only as long as the agent's age record does.
-    if (this.persist) {
-      const choices = helperChoices();
-      const stale = Object.keys(choices).filter(a => !addresses.has(a) && !(a in this.changed));
-      if (stale.length) { for (const a of stale) delete choices[a]; saveHelperChoices(choices); }
-    }
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
   // `boxed`: in its machine's box, whose heading names the machine.
-  row(t, a, { label, detail }, members, now, byPriority, folded, forced, boxed) {
-    const toggle = (_e, cx) => {
-      cx.stop_propagation();
-      saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
-      cx.notify();
-    };
+  row(t, a, { label, detail }, now, byPriority, boxed) {
     const machine = machineOf(a), gone = awayOf(machine), away = Boolean(gone);
     // Away, its status is what it was then.
     const duration = away ? agoOf(gone) : age(now - this.changed[a.address].at);
@@ -274,7 +246,6 @@ export class AgentList {
     const word = away ? was[a.status] : sections[a.status], ink = away || a.status === "idle" ? t.dim : t[a.status];
     // Under a space's own heading, its name would only repeat.
     const where = [byPriority || a.pinned ? a.space_name : null, boxed || !machine ? null : machineLabel(machine), duration].filter(Boolean).join(" · ");
-    const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     return h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
       .bg(a.focused ? here(t) : t.raised)
       .when(!a.focused, el => el.hover(s => s.bg(t.hover))).cursor_pointer()
@@ -285,22 +256,14 @@ export class AgentList {
         else if (this.hovered === a.address) this.hovered = null;
         cx.notify();
       })
-      .on_click(() => run("pane.focus", { pane: a.pane }))
-      .on_mouse_down("right", () => openMenu("agent", { terminal: a.address }))
-      .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().when(away, icon => icon.opacity(0.4)).child(pic)
-        .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
+      .on_click(() => goTo(a))
+      .on_mouse_down("right", () => menuOf(a))
+      .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().when(away, icon => icon.opacity(0.4)).child(pic)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().w_full().truncate().line_height(1.3).text_color(away ? t.dim : a.status === "idle" && !a.focused ? t.muted : t.foreground).child(nameOf(a, { label, detail })))
         .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size("small").line_height(1.3).text_color(t.dim)
           .when(Boolean(word), el => el.child(div().flex_none().text_color(ink).child(word)).child("·"))
           .child(div().flex_1().min_w(0).truncate().child(where))))
-      .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
-        .text_size("small").text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
-        .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
-          .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
-        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
-        .when(folded, btn => btn.child(String(members.length)))))
       .when(this.hovered === a.address, el => el.child(
         div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -310,20 +273,6 @@ export class AgentList {
             this.togglePin(a, cx);
           })
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))));
-  }
-
-  subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
-    const pic = appIcon(k.program, 14, t);
-    return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
-      .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
-      .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
-      .on_mouse_down("right", () => openMenu("helper", { terminal: k.address }))
-      .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
-        .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
-        .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
-      .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(called(k)))
-      .child(mark(t, status, byPriority));
   }
 
   // Every agent's rows. With `boxes` (machines), those of each machine's box instead, in that order.
@@ -339,40 +288,10 @@ export class AgentList {
       }
       return { ...agent, pinned: request.pinned };
     });
-    const listed = new Map(list.map(a => [a.address, a.status]));
-    // With boxes, an agent that one on another machine started is in the box of its own machine, also
-    // when helpers that no box lists are between them.
-    const parents = new Map(all.map(k => [k.address, k.parent]));
-    const elsewhere = k => {
-      if (!boxes || !listed.has(k.address)) return false;
-      const seen = new Set([k.address]);
-      let up = k.parent;
-      while (up && !listed.has(up) && !seen.has(up)) { seen.add(up); up = parents.get(up); }
-      return Boolean(up) && listed.has(up) && machineOf(k) !== machineOf({ address: up });
-    };
-    const families = new Map();
-    for (const k of all) {
-      if (!k.parent || k.state !== "live") continue;
-      if (elsewhere(k)) continue;
-      if (!families.has(k.parent)) families.set(k.parent, []);
-      families.get(k.parent).push(k);
-    }
-    const tree = (parent, lead = []) => {
-      const members = families.get(parent) ?? [];
-      return members.flatMap((k, i) => {
-        const last = i === members.length - 1;
-        const status = awayOf(machineOf(k)) ? null : listed.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
-        return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
-      });
-    };
-    const helpers = new Map(list.map(a => [a.address, tree(a.address)]));
-    const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
     const now = Date.now();
     const known = a => awayOf(machineOf(a)) ? null : a.status;
-    const status = a => [known(a), ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
-      .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
     this.track(list, now);
-    const top = list.filter(a => folded || a.pinned || !nested.has(a.address)).map(a => ({ agent: a, state: status(a) }));
+    const top = list.map(a => ({ agent: a, state: known(a) }));
     const byPriority = !groupedBySpace();
     // Those of machines that are away come last, in the order they had.
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
@@ -388,21 +307,20 @@ export class AgentList {
     const ordered = parts.flatMap(part => [...part.pinned, ...part.rest]);
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     const titles = labelsFor(ordered.map(({ agent }) => agent));
-    // A helper has no tile of its own: its parent's tile shows the family's most urgent status.
     const tile = ({ agent: a, state }) => {
       const name = nameOf(a, titles.get(a.address)), away = awayOf(machineOf(a));
       return h_flex().relative().h(42).flex_none().items_center().justify_center()
         .when(Boolean(a.focused), el => el.child(foldedBar(spaceColor(t, a))))
         .child(h_flex().id(`agent-${a.address}`).relative().size(34).rounded(9).items_center().justify_center().cursor_pointer()
           .bg(a.focused ? here(t) : tint(spaceColor(t, a), "38") ?? t.raised).hover(s => s.bg(t.hover))
-          .tooltip([name, a.space_name, away ? was[a.status] : sections[state], agoOf(away)].filter(Boolean).join(" · ")).on_click(() => run("pane.focus", { pane: a.pane }))
-          .on_mouse_down("right", () => openMenu("agent", { terminal: a.address }))
+          .tooltip([name, a.space_name, away ? was[a.status] : sections[state], agoOf(away)].filter(Boolean).join(" · ")).on_click(() => goTo(a))
+          .on_mouse_down("right", () => menuOf(a))
           .child(div().when(Boolean(away) || (state === "idle" && !a.focused), el => el.opacity(away ? 0.4 : 0.55))
             .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))
           .children([away ? null : badge(t, state)].filter(Boolean)));
     };
 
-    const shown = focused()?.agent, hidden = foldedGroups();
+    const hidden = foldedGroups();
     const draw = ({ machine, pinned, rest }) => {
       if (folded) return [...pinned, ...rest].map(tile);
       const groups = pinned.length ? [{ id: machine ? `pinned-${machine}` : "pinned", label: "Pinned", members: pinned }] : [];
@@ -431,15 +349,7 @@ export class AgentList {
           .child(div().flex_1())
           .when(!open && top && top !== "idle", el => el.child(mark(t, top, true)))
           .when(!open, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(13).text_color(t.dim)));
-        const choices = helperChoices();
-        return [...(header ? [header] : []), ...(open ? members.flatMap(({ agent: a }) => {
-          const kids = helpers.get(a.address);
-          const forced = kids.some(k => k.status === "blocked");
-          // Until the person chooses, the layout's option decides; a helper that needs you always shows.
-          const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
-          return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced, Boolean(boxes)),
-            ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)))];
-        }) : [])];
+        return [...(header ? [header] : []), ...(open ? members.map(({ agent: a }) => this.row(t, a, titles.get(a.address), now, byPriority, Boolean(boxes))) : [])];
       });
     };
     return boxes ? parts.map(draw) : draw(parts[0]);

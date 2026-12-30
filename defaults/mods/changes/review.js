@@ -199,6 +199,7 @@ export function agentsFor(agents, terminals, { on, root }) {
   const top = folder(root), cwd = new Map(terminals.map((t) => [t.address, folder(t.cwd)]));
   const machine = (address) => address.includes("/") ? address.split("/")[0] : null;
   return agents
-    .filter((a) => machine(a.address) === (on ?? null) && cwd.has(a.address) && `${cwd.get(a.address)}/`.startsWith(`${top}/`))
+    // One without a pane has no message box on screen to put them in.
+    .filter((a) => a.pane !== "" && machine(a.address) === (on ?? null) && cwd.has(a.address) && `${cwd.get(a.address)}/`.startsWith(`${top}/`))
     .sort((a, b) => Number(b.focused) - Number(a.focused) || b.seq - a.seq);
 }

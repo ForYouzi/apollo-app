@@ -26,7 +26,7 @@ export default class Peek extends View {
 
   status() {
     const addr = props()?.terminal;
-    return agents().find((a) => a.address === addr)?.status ?? this.term()?.status ?? null;
+    return agents().find((a) => a.pane && a.address === addr)?.status ?? this.term()?.status ?? null;
   }
 
   // A pane stays on its terminal's machine (terminal.keep refuses another one's space).
@@ -70,7 +70,8 @@ export default class Peek extends View {
     const st = this.status();
     const pic = icon(k?.program, 14, t.foreground);
     const parent = k?.parent ? terminals().find((p) => p.address === k.parent) : null;
-    const home = panes().some((p) => p.terminal === terminal);
+    const pane = panes().find((p) => p.terminal === terminal), home = Boolean(pane);
+    const given = (k) => k?.agent_name || panes().find((p) => p.terminal === k?.address)?.name;
     const space = home ? null : this.keepSpace(terminal, k?.parent);
     const glyph = st === "working" ? SPIN[0] : st === "idle" ? "○" : st ? "●" : "·";
     return h_flex()
@@ -84,9 +85,9 @@ export default class Peek extends View {
       .text_size("small")
       .child(div().w(12).flex_none().text_color(t[st] ?? t.dim).when(st === "working", (el) => el.frames(SPIN, 90)).child(glyph))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().truncate().font_semibold().text_color(t.foreground).child(k?.name || k?.template || k?.program?.name || terminal || ""))
+      .child(div().truncate().font_semibold().text_color(t.foreground).child(given(k) || (!st && pane?.default_name) || k?.name || k?.template || k?.program?.name || terminal || ""))
       .when(Boolean(st), (el) => el.child(div().flex_none().text_color(t[st] ?? t.dim).child(WORDS[st] ?? st)))
-      .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${parent.name || parent.address}`)))
+      .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${given(parent) || parent.name || parent.address}`)))
       .child(div().flex_1())
       .when(home || Boolean(space), (el) =>
         el.child(

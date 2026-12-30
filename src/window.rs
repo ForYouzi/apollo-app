@@ -5,6 +5,7 @@
 //! anything: keys, mods, menus and agents all run them.
 
 use crate::apc::Core;
+mod agent_names;
 mod corners;
 #[cfg(test)]
 mod look;
@@ -362,6 +363,9 @@ struct PendingTerminalChange {
 /// The slot of a terminal shown in a pane in place of its own (`<pane>#swap`).
 const SWAP: &str = "#swap";
 
+/// The overlay that shows a terminal over the tab.
+const PEEK: &str = "terminal-peek";
+
 /// The share of the script VM's heap ceiling past which a mod edit starts a
 /// new VM instead of reloading into the old one (`files_changed`).
 const RESTART_MODS_AT: f64 = 0.75;
@@ -576,7 +580,11 @@ pub struct AppWindow {
     /// What the last command made or why it didn't (for callers that wait for it).
     reply: Option<Value>,
     /// The `where` label last written per terminal address.
-    written_where: HashMap<String, String>,
+    written_where: HashMap<String, Value>,
+    /// Terminals whose agent's new name isn't saved yet.
+    renaming: HashSet<String>,
+    /// Who started the agent that is shown over the tab: back to it when that one ends.
+    peek_starter: Option<String>,
     /// `apollo.seen` turns written but not yet back from the core.
     written_seen: HashMap<String, u64>,
     /// Agents the person is looking at, and the turn they were shared as seen at.
@@ -720,6 +728,8 @@ impl AppWindow {
             notification_actions: VecDeque::new(),
             reply: None,
             written_where: HashMap::new(),
+            renaming: HashSet::new(),
+            peek_starter: None,
             written_seen: HashMap::new(),
             looked: HashMap::new(),
             watched: Watched::default(),
@@ -1730,12 +1740,17 @@ impl AppWindow {
     /// The mod listing agents chooses navigation order; model order is the fallback.
     fn agent_order(&self) -> Vec<String> {
         let m = &self.model;
-        mods::agent_order(m.all_addresses().into_iter().filter(|a| m.status(a).is_some()).collect())
+        mods::agent_order(m.all_addresses().into_iter().filter(|a| m.status(a).is_some()).flat_map(|a| {
+            let children = self.child_agents(&a);
+            std::iter::once(a).chain(children)
+        }).collect())
     }
 
     /// The agent an agent block shows: the chosen one while it lives, else the
-    /// focused pane if it's an agent, else the first agent.
+    /// focused pane if it's an agent, else the first agent. Without such a block,
+    /// one without a pane that is shown over the tab comes first.
     fn shown_agent(&self) -> Option<String> {
+        if !self.shows_agent() && let Some(child) = self.shown_child() { return Some(child); }
         let focused = self.model.focused_pane().and_then(|p| self.model.address_of(&p));
         self.agent
             .clone()
@@ -2052,7 +2067,10 @@ impl AppWindow {
     /// reload), it goes to the top dialog, else the shown agent or focused pane,
     /// else the window, where the app's keys work.
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dialog = self.shown_overlays().rev().find(|o| o.kind.modal_keys()).map(|o| o.focus.clone());
+        let top = self.shown_overlays().rev().find(|o| o.kind.modal_keys());
+        let dialog = top.map(|o| o.focus.clone());
+        // A terminal shown in a dialog is typed into again.
+        let terminal = top.and_then(|o| o.layout.as_ref()?.terminals().iter().find_map(|n| self.terms.get(&n.id))).map(|t| t.focus.clone());
         // A dialog whose mod already focused something inside it (its input) keeps that:
         // handing the keyboard to the frame would leave typing with nowhere to go.
         if dialog.as_ref().is_some_and(|d| d.contains_focused(window, cx)) {
@@ -2082,7 +2100,7 @@ impl AppWindow {
         } else {
             None
         };
-        dialog.or(shown).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
+        terminal.or(dialog).or(shown).unwrap_or_else(|| self.focus.clone()).focus(window, cx);
     }
 
     /// The terminal view a pane shows: the swapped-in one, else its own.
@@ -2274,13 +2292,18 @@ impl AppWindow {
                 // The branch of the terminal the space shows first.
                 let first = p.active_tab().and_then(|c| c.focused_pane()).and_then(|pane| m.address_of(&pane));
                 let branch = first.and_then(|a| m.folder_info.get(&a)).and_then(|f| f.branch.clone());
-                model::space_json(m, p, i, branch.as_deref(), &home)
+                let mut space = model::space_json(m, p, i, branch.as_deref(), &home);
+                for (tab, c) in space["tabs"].as_array_mut().into_iter().flatten().zip(&p.tabs) {
+                    tab["agent_name"] = self.tab_agent_name(c).into();
+                }
+                space
             })
             .collect();
         // A window's terminal with the keyboard first, then a layout terminal block.
         let block = overlay_terminal_block(&self.overlays, self.window_terminal.as_deref())
             .or_else(|| terminal_block(self.shown_chrome(), self.focused_pane.as_deref()));
         let focused_pane = if block.is_some() { None } else { m.focused_pane() };
+        let child = self.shown_child();
         let mut agents = Vec::new();
         let mut panes = Vec::new();
         for pr in &m.spaces {
@@ -2290,7 +2313,7 @@ impl AppWindow {
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, props }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "agent_terminal": null, "agent_name": null, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
                         continue;
                     }
                     let Some(addr) = p.terminal() else { continue };
@@ -2299,21 +2322,26 @@ impl AppWindow {
                         self.live.get(addr).and_then(|r| r.get("title")).and_then(Value::as_str).map(str::to_owned)
                     });
                     panes.push(json!({
-                        "pane": p.id, "terminal": addr, "tab": ctx.id, "title": title.clone().unwrap_or_default(), "name": p.title,
+                        "pane": p.id, "terminal": addr, "tab": ctx.id, "title": title.clone().unwrap_or_default(), "name": p.title, "default_name": m.default_pane_name(pr, p, &home),
+                        "agent_terminal": self.agent_in(&p.id), "agent_name": self.terminal_in(&p.id).and_then(|t| self.agent_name(&t).map(str::to_owned)),
                         "cwd": self.cwds.get(addr), "branch": m.folder_info.get(addr).and_then(|f| f.branch.clone()),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
                     }));
                     let Some(status) = m.status(addr) else { continue };
-                    agents.push(json!({
-                        "address": addr, "pane": p.id, "space": pr.id, "space_name": m.space_name(pr, &home),
-                        "tab": ctx.id, "tab_index": ci + 1, "tab_name": Model::tab_name(pr, ctx), "pane_name": p.title,
-                        "status": status, "app": a.and_then(|a| a.app.clone()), "program": self.program(addr), "title": title.unwrap_or_default(),
-                        "seq": a.map(|a| a.seq).unwrap_or(0),
-                        "since": self.live.get(addr).and_then(crate::apc::agent_since),
-                        "pinned": self.live.get(addr).and_then(|r| r.pointer("/labels/apollo.pinned")).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
-                        "focused": m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str()),
-                    }));
+                    let mut agent = self.agent_json(addr, pr, &home);
+                    for (key, value) in [
+                        ("pane", json!(p.id)), ("tab", json!(ctx.id)), ("tab_index", json!(ci + 1)), ("tab_name", json!(Model::tab_name(pr, ctx))),
+                        ("pane_name", json!(p.title)), ("status", json!(status)), ("title", json!(title.unwrap_or_default())), ("focused", json!(focused && child.is_none())),
+                    ] {
+                        agent[key] = value;
+                    }
+                    agents.push(agent);
+                    for address in self.child_agents(addr) {
+                        let mut agent = self.agent_json(&address, pr, &home);
+                        agent["focused"] = json!(child.as_ref() == Some(&address));
+                        agents.push(agent);
+                    }
                 }
             }
         }
@@ -2349,16 +2377,19 @@ impl AppWindow {
     /// `<space> / <tab>`, which apc shows in its picker and `ls`.
     /// Sub-agents get their parent's. The ids (`apollo.space`,
     /// `apollo.tab`) are what the app groups by; only this follows renames
-    /// and moves. Written only when it changes.
+    /// and moves. With it, for the core's log: what the pane and the space are
+    /// called. Written only when it changes.
     fn write_where(&mut self, cx: &mut Context<Self>) {
         let m = &self.model;
         let home = home();
-        let mut want: HashMap<String, String> = HashMap::new();
+        let mut want: HashMap<String, Value> = HashMap::new();
         for p in &m.spaces {
             let name = m.space_name(p, &home);
             for c in &p.tabs {
-                for a in model::addresses(&c.root) {
-                    want.insert(a, format!("{name} / {}", Model::tab_name(p, c)));
+                for n in c.root.terminals() {
+                    want.insert(n.terminal().unwrap_or_default().to_owned(), json!({
+                        "where": format!("{name} / {}", Model::tab_name(p, c)), "apollo.pane-name": m.pane_name(p, n, &home), "apollo.space-name": name,
+                    }));
                 }
             }
         }
@@ -2369,28 +2400,28 @@ impl AppWindow {
             let mut cur = addr.clone();
             for _ in 0..32 {
                 let Some(p) = self.live.get(&cur).and_then(|r| r.get("parent")).and_then(Value::as_str) else { break };
-                if let Some(place) = want.get(p).cloned() {
-                    want.insert(addr.clone(), place);
+                if let Some(place) = want.get(p).map(|labels| labels["where"].clone()) {
+                    want.insert(addr.clone(), json!({ "where": place }));
                     break;
                 }
                 cur = p.to_owned();
             }
         }
         self.written_where.retain(|a, _| self.live.contains_key(a));
-        for (addr, place) in want {
-            if self.written_where.get(&addr) == Some(&place) || !self.live.contains_key(&addr) {
+        for (addr, labels) in want {
+            if self.written_where.get(&addr) == Some(&labels) || !self.live.contains_key(&addr) {
                 continue;
             }
             // Off the UI thread (a terminal on a slow machine answers late); a
             // failed write is forgotten so the next publish tries again.
-            self.written_where.insert(addr.clone(), place.clone());
+            self.written_where.insert(addr.clone(), labels.clone());
             let core = self.core.clone();
             cx.spawn(async move |this, cx| {
-                let params = json!({ "terminal": addr, "labels": { "where": place } });
+                let params = json!({ "terminal": addr, "labels": labels });
                 let Err(e) = cx.background_executor().spawn(async move { core.call("terminal.label", params) }).await else { return };
                 tracing::warn!("where label for {addr}: {e:#}");
                 let _ = this.update(cx, |this, _| {
-                    if this.written_where.get(&addr) == Some(&place) {
+                    if this.written_where.get(&addr) == Some(&labels) {
                         this.written_where.remove(&addr);
                     }
                 });
@@ -2722,6 +2753,8 @@ impl AppWindow {
             if let Some(title) = obj.get("title").and_then(Value::as_str).map(|t| crate::terminal::shown_title(t).into_owned()) {
                 obj.insert("title".into(), title.into());
             }
+            let name = agent_names::of(obj).into();
+            obj.insert("agent_name".into(), name);
             if let Some(a) = obj.get("address").and_then(Value::as_str) {
                 live.insert(a.to_owned(), Value::Object(obj.clone()));
             }
@@ -2825,8 +2858,9 @@ impl AppWindow {
         }
         let rec = self.live.get(addr);
         let app = self.model.agents.get(addr).and_then(|a| a.app.clone());
-        let name = rec
-            .and_then(|r| r.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned))
+        let called = self.model.pane_of(addr).and_then(|p| self.model.tab_of(&p)?.root.find(&p)?.title.clone());
+        let name = self.agent_name(addr).map(str::to_owned).or(called)
+            .or_else(|| rec.and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned))
             .or_else(|| app.as_deref().map(crate::programs::name))
             .unwrap_or_else(|| "An agent".into());
         // A sub-agent lives where its top agent does.
@@ -3019,7 +3053,14 @@ impl AppWindow {
         }
         if let Some(o) = self.overlays.iter().find(|o| o.layout.as_ref().is_some_and(|l| l.find(block).is_some())) {
             let id = o.id.clone();
-            return self.close_overlay(&id, window, cx);
+            let starter = self.peek_starter.take().filter(|_| id == PEEK);
+            self.close_overlay(&id, window, cx);
+            // The agent that was shown over the tab is gone: its starter is there again.
+            if let Some(starter) = starter.filter(|a| self.live.contains_key(a) && self.model.status(a).is_some()) {
+                self.switch_to_agent(&starter, window, cx);
+                self.sync(window, cx);
+            }
+            return;
         }
         // How its stream ended, for `reconcile` (`apc run --rm` leaves no record).
         if let Some(t) = self.terms.get(block)
@@ -3445,7 +3486,8 @@ impl AppWindow {
         let ctx = target.as_deref().and_then(|p| self.model.tab_of(p)).map(|t| t.id.clone())
             .unwrap_or_else(|| self.model.fresh_id_on("tb", machine.as_deref()));
         let pane = self.model.fresh_id_on("p", machine.as_deref());
-        let name = self.live.get(addr).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned)
+        // A name someone gave the agent stays the agent's: the tab shows it, and follows it.
+        let name = self.live.get(addr).filter(|r| r["agent_name"].is_null()).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned)
             .or_else(|| self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name)).unwrap_or_else(|| addr.to_owned());
         let (address, place) = (addr.to_owned(), place.to_owned());
         let reply = json!({"pending":true,"terminal":addr,"pane":pane,"tab":ctx});
@@ -3469,7 +3511,7 @@ impl AppWindow {
             TerminalChange::Keep { space, tab, .. } => (true, json!({
                 "apollo.space":crate::mirror::local(space, machine), "apollo.tab":crate::mirror::local(tab, machine),
             })),
-            TerminalChange::Park => (false, json!({"apollo.space":"","apollo.tab":""})),
+            TerminalChange::Park => (false, json!({"apollo.space":"","apollo.tab":"","apollo.pane-name":"","apollo.space-name":""})),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.changing_terminals.insert(address.clone());
@@ -3685,6 +3727,7 @@ impl AppWindow {
             return self.machine_command(name, &args, person, reply, window, cx);
         }
         if person && name.ends_with(".rename") && args.get("name").is_none_or(Value::is_null) {
+            if name == "agent.rename" && let Err(error) = self.agent_runs(self.agent_arg(&args, window, cx).as_deref()) { return json!({ "error": error }); }
             self.ask_name(name, args, window, cx);
             return json!({ "asked": "name" });
         }
@@ -3696,10 +3739,7 @@ impl AppWindow {
             return self.agent_interrupt(&args, reply, window, cx);
         }
         if name == "agent.rename" {
-            let Some(terminal) = self.agent_arg(&args, window, cx) else { return json!({ "error": "no agent to rename" }) };
-            let Some((name, target, _)) = self.agent_name(&terminal) else { return json!({ "error": format!("no agent {terminal:?} in a tab") }) };
-            let args = json!({ (if name == "tab.rename" { "id" } else { "pane" }): target, "name": args["name"] });
-            return self.run_command(name, args, person, reply, window, cx);
+            return self.rename_agent(&args, reply, window, cx);
         }
         if person {
             crate::telemetry::command(command.name);
@@ -3817,7 +3857,8 @@ impl AppWindow {
             }
             "agent.rename" => {
                 let terminal = self.agent_arg(&args, window, cx);
-                let current = terminal.as_deref().and_then(|t| self.agent_name(t)).map(|(_, _, name)| name);
+                let current = terminal.as_deref().and_then(|t| self.agent_name(t)).map(str::to_owned);
+                args["kind"] = json!(terminal.as_deref().and_then(|t| self.agent_kind(t)));
                 args["terminal"] = json!(terminal);
                 ("rename agent", "empty: its own title", current)
             }
@@ -4206,14 +4247,14 @@ impl AppWindow {
                 if !self.live.contains_key(&t) {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
-                self.focus_agent(&t);
+                self.switch_to_agent(&t, window, cx);
             }
             "agent.next" | "agent.prev" => {
                 let order = self.agent_order();
                 let shown = self.shown_agent();
                 let root = |a: &str| self.root_agent(a);
                 if let Some(addr) = step_agent(&order, shown.as_deref(), &root, name == "agent.next") {
-                    self.focus_agent(&addr);
+                    self.switch_to_agent(&addr, window, cx);
                 }
             }
             "agent.select" => {
@@ -4223,7 +4264,7 @@ impl AppWindow {
                 let Some(addr) = usize::try_from(index).ok().and_then(|i| self.agent_order().into_iter().nth(i)) else {
                     return self.fail("no such agent");
                 };
-                self.focus_agent(&addr);
+                self.switch_to_agent(&addr, window, cx);
             }
             // ---- layout
             "layout.switch" => {
@@ -4836,8 +4877,10 @@ impl AppWindow {
     }
 
     fn peek_terminal(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_overlay("terminal-peek", window, cx);
-        self.open_overlay("terminal-peek".into(), json!({
+        self.close_overlay(PEEK, window, cx);
+        self.peek_starter = self.live.get(address).filter(|_| self.model.pane_of(address).is_none() && self.model.status(address).is_some())
+            .and_then(|r| r["parent"].as_str()).map(str::to_owned);
+        self.open_overlay(PEEK.into(), json!({
             "kind": "dialog",
             "width": 0.8,
             "height": 0.8,
@@ -5006,6 +5049,7 @@ impl AppWindow {
                 "focused_pane": self.focused_pane,
                 "layout": self.layout_name,
                 "agent": self.shown_agent(),
+                "agent_name": self.shown_agent().and_then(|a| self.agent_name(&a).map(str::to_owned)),
                 "floats": self.float_status(),
                 "overlays": self.shown_overlays().map(|o| match &o.layout {
                     Some(_) => Some("layout".to_owned()),
@@ -5018,7 +5062,8 @@ impl AppWindow {
     }
 
     /// Spaces, their tabs and terminals, for `apollo-app ls`. Sub-agents are listed
-    /// under the terminal that started them.
+    /// under the terminal that started them: `sub_agents` has their addresses, `started`
+    /// what is known of those without a pane.
     fn world(&self) -> Value {
         let m = &self.model;
         let children = |addr: &str| -> Vec<String> {
@@ -5031,15 +5076,16 @@ impl AppWindow {
             out.sort();
             out
         };
-        let terminal = |pane: &str, addr: &str| {
-            let rec = self.live.get(addr);
+        fn terminal(this: &AppWindow, children: &dyn Fn(&str) -> Vec<String>, pane: Option<&str>, addr: &str, depth: usize) -> Value {
+            let sub_agents = children(addr);
+            let started: Vec<_> = sub_agents.iter().filter(|a| depth < 32 && this.model.pane_of(a).is_none()).map(|a| terminal(this, children, None, a, depth + 1)).collect();
             json!({
-                "terminal": addr, "pane": pane, "status": m.status(addr),
-                "app": m.agents.get(addr).and_then(|a| a.app.clone()),
-                "name": rec.and_then(|r| r.get("name")).cloned(),
-                "sub_agents": children(addr),
+                "terminal": addr, "pane": pane, "status": this.model.status(addr),
+                "app": this.model.agents.get(addr).and_then(|a| a.app.clone()),
+                "name": this.live.get(addr).and_then(|r| r.get("name")).cloned(), "agent_name": this.agent_name(addr),
+                "sub_agents": sub_agents, "started": started,
             })
-        };
+        }
         let spaces: Vec<Value> = m
             .spaces
             .iter()
@@ -5049,7 +5095,7 @@ impl AppWindow {
                     .tabs
                     .iter()
                     .map(|c| {
-                        let terms: Vec<Value> = c.root.terminals().iter().filter_map(|n| Some(terminal(&n.id, n.terminal()?))).collect();
+                        let terms: Vec<Value> = c.root.terminals().iter().filter_map(|n| Some(terminal(self, &children, Some(&n.id), n.terminal()?, 0))).collect();
                         json!({ "id": c.id, "name": Model::tab_name(p, c), "active": Some(&c.id) == active.as_ref(), "settled": c.settled.is_some(), "terminals": terms })
                     })
                     .collect();
@@ -6652,6 +6698,7 @@ fn adopt_layout(model: &mut Model, addr: &str, space: &str, ctx: Option<&str>, f
     } else if let Some(target) = model.tab(&ctx_id).and_then(|tab| tab.root.panes().last().map(|pane| pane.id.clone())) {
         let container = adoption_id(model, "s", addr);
         model.tab_mut(&ctx_id).unwrap().root.split(&target, Axis::Row, model::pane(&pane, addr), container);
+        model.number_panes(space);
     } else {
         model.add_tab_unselected(space, Tab::new(&ctx_id, "", &pane, addr));
     }
@@ -10020,24 +10067,133 @@ export default class extends View {
     }
 
     #[test]
-    fn an_agent_is_named_where_the_list_reads_it() {
+    fn an_agents_name_is_kept_by_the_core_and_shown_while_that_agent_runs() {
         in_own_process("agent_names");
     }
 
     #[gpui::test]
     fn agent_names(cx: &mut gpui::TestAppContext) {
-        use serde_json::json;
+        use serde_json::{Value, json};
         if !running_alone("agent_names") { return; }
         let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
-        view.update_in(cx, |this, window, cx| {
+        let (send, requests) = std::sync::mpsc::channel();
+        // What the core answers next: saved, unless a test says otherwise.
+        let answers: std::sync::Arc<std::sync::Mutex<Vec<Result<Value, Value>>>> = Default::default();
+        let next = answers.clone();
+        let core = crate::apc::with_test_rpc(move |request| {
+            if request["method"] != "terminal.label" || request["params"]["labels"].get("apollo.name").is_none() { return Some(Ok(json!({}))); }
+            send.send(request["params"].clone()).unwrap();
+            Some(next.lock().unwrap().pop().unwrap_or(Ok(json!({}))))
+        });
+        let claude = |address: &str, labels: Value| json!({"address":address,"state":"live","title":"","labels":labels,
+            "status":{"state":"idle","app":"claude-code"},"foreground":{"argv":["claude"]}});
+        let named = |name: &str, kind: &str| json!({"apollo.name":name,"apollo.name-kind":kind});
+        let list = |cx: &mut gpui::VisualTestContext, terminals: Value| view.update_in(cx, |this, window, cx| this.terminals_listed(json!({"terminals":terminals}), window, cx));
+        let run = |cx: &mut gpui::VisualTestContext, args: Value| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let now = view.update_in(cx, |this, window, cx| this.run_command("agent.rename", args, false, &mut Some(tx), window, cx));
+            cx.run_until_parked();
+            rx.try_recv().unwrap_or(now)
+        };
+        let refused = |answer: Value, why: &str| assert!(answer["error"].as_str().is_some_and(|e| e.contains(why)), "{why}: {answer}");
+        view.update_in(cx, |this, _, _| {
+            this.core = core;
             this.model.add_space("s", "local", "", crate::model::Tab::new("t", "", "p", "t1"));
+            this.model.split("p", crate::layout::Axis::Row, "p2", "t2");
             this.documents.entry(String::new()).or_default().available = true;
-            assert_eq!(this.run_as("agent.rename", json!({"terminal":"t1","name":"Fix Login"}), false, window, cx), json!({"ok":true}));
-            assert_eq!(this.model.tab("t").unwrap().root.find("p").unwrap().title.as_deref(), Some("Fix Login"));
-            this.run_as("tab.rename", json!({"id":"t","name":"Release"}), false, window, cx);
-            this.run_as("agent.rename", json!({"name":"Ship It"}), false, window, cx);
-            assert_eq!(this.model.tab("t").unwrap().name, "Ship It", "a tab's name is what the list shows");
-            assert!(this.run_as("agent.rename", json!({"terminal":"t9","name":"x"}), false, window, cx).get("error").is_some());
+        });
+        let shell = json!({"address":"t2","state":"live","title":"","labels":{},"foreground":{"argv":["zsh"]}});
+        list(cx, json!([claude("t1", json!({})), shell]));
+
+        // The core gets the exact text and the kind of agent; nothing else is renamed.
+        assert_eq!(run(cx, json!({"terminal":"t1","name":"  Fix Login · 修复 🔴 "})), json!({"ok":true}));
+        assert_eq!(requests.try_iter().collect::<Vec<_>>(), [json!({"terminal":"t1","labels":named("Fix Login · 修复 🔴", "claude")})]);
+        view.update_in(cx, |this, _, _| {
+            assert_eq!((this.model.tab("t").unwrap().name.as_str(), &this.model.tab("t").unwrap().root.find("p").unwrap().title), ("", &None));
+            assert_eq!(this.agent_name("t1"), None, "shown once the core says so");
+        });
+
+        // What can't be a name, or has no agent to belong to.
+        refused(run(cx, json!({"terminal":"t1"})), "needs name");
+        refused(run(cx, json!({"terminal":"t1","name":"a\nb"})), "one line");
+        refused(run(cx, json!({"terminal":"t1","name":"é".repeat(513)})), "too long");
+        refused(run(cx, json!({"terminal":"t2","name":"x"})), "no agent runs");
+        refused(run(cx, json!({"terminal":"t9","name":"x"})), "no agent to rename");
+        refused(run(cx, json!({"terminal":"t1","kind":"codex","name":"x"})), "another agent");
+        view.update_in(cx, |this, window, cx| refused(this.run_as("agent.rename", json!({"terminal":"t2"}), true, window, cx), "no agent runs"));
+        assert_eq!(requests.try_iter().count(), 0);
+        // Without a clear no, it may be saved; a clear no says only that.
+        answers.lock().unwrap().push(Err(json!({"message":"cannot save terminals","data":{"kind":"unavailable"}})));
+        refused(run(cx, json!({"terminal":"t1","name":"x"})), "may have been saved");
+        answers.lock().unwrap().push(Err(json!({"message":"no terminal","data":{"kind":"not_found"}})));
+        assert!(!run(cx, json!({"terminal":"t1","name":"x"}))["error"].as_str().unwrap().contains("may have"));
+        // One name at a time, so the last one asked for is the one that stays.
+        view.update_in(cx, |this, _, _| { this.renaming.insert("t1".into()); });
+        refused(run(cx, json!({"terminal":"t1","name":"y"})), "still saving");
+        view.update_in(cx, |this, _, _| this.renaming.clear());
+        requests.try_iter().count();
+
+        // Whoever named it: shown while that kind of agent runs, and back when it does again.
+        let shown = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.agent_name("t1").map(str::to_owned));
+        let mut codex = claude("t1", named("Fix Login", "claude"));
+        codex["status"]["app"] = "codex".into();
+        let mut ended = claude("t1", named("Fix Login", "claude"));
+        ended["status"] = Value::Null;
+        ended["foreground"]["argv"] = json!(["zsh"]);
+        let mut unreported = ended.clone();
+        unreported["foreground"]["argv"] = json!(["/opt/bin/claude", "--resume"]);
+        for (record, expected) in [
+            (claude("t1", named("Fix Login", "claude")), Some("Fix Login")),
+            (codex, None),
+            (ended.clone(), None),
+            (unreported, Some("Fix Login")),
+            (claude("t1", json!({"apollo.name":"Fix Login"})), None),
+        ] {
+            list(cx, json!([record, shell]));
+            assert_eq!(shown(cx).as_deref(), expected, "{record}");
+        }
+        // A hidden name can be taken away.
+        list(cx, json!([ended, shell]));
+        assert_eq!(run(cx, json!({"terminal":"t1","name":" "})), json!({"ok":true}));
+        assert_eq!(requests.try_iter().collect::<Vec<_>>(), [json!({"terminal":"t1","labels":named("", "")})]);
+
+        // A tab without a name follows its focused pane, and no other split.
+        list(cx, json!([claude("t1", named("Fix Login", "claude")), claude("t2", json!({})), claude("t3", named("Helper", "claude"))]));
+        view.update_in(cx, |this, window, cx| {
+            let tab = |this: &super::AppWindow| this.tab_agent_name(this.model.tab("t").unwrap()).map(str::to_owned);
+            this.model.focus_pane("p");
+            assert_eq!(tab(this).as_deref(), Some("Fix Login"));
+            this.model.focus_pane("p2");
+            assert_eq!(tab(this), None);
+            // A helper shown in a pane is what is named there.
+            this.swapped.insert("p2".into(), "t3".into());
+            assert_eq!((tab(this).as_deref(), this.agent_in("p2").as_deref()), (Some("Helper"), Some("t3")));
+            this.swapped.clear();
+            this.model.focus_pane("p");
+            for (name, expected) in [("Release", None), ("Claude Code", Some("Fix Login"))] {
+                this.model.tab_mut("t").unwrap().name = name.into();
+                assert_eq!(tab(this).as_deref(), expected, "{name}");
+            }
+            // What mods get: the names people gave, and the one every pane has.
+            this.run_as("pane.rename", json!({"pane":"p2","name":"server"}), false, window, cx);
+            let names = crate::mods::published("panes").as_array().unwrap().iter().map(|p| json!([p["agent_name"], p["name"], p["default_name"], p["agent_terminal"]])).collect::<Vec<_>>();
+            assert_eq!(names, [json!(["Fix Login", null, "local #1", "t1"]), json!([null, "server", "local #2", "t2"])]);
+            assert_eq!(crate::mods::published("spaces")[0]["tabs"][0]["agent_name"], "Fix Login");
+            assert_eq!(crate::mods::published("agents")[0]["agent_name"], "Fix Login");
+            let terminals = &this.world()["spaces"][0]["tabs"][0]["terminals"];
+            assert_eq!((&terminals[0]["agent_name"], terminals[1].get("agent_name")), (&json!("Fix Login"), Some(&Value::Null)));
+            // A notice calls it as its pane is called.
+            for (terminal, title) in [("t1", "Fix Login needs you"), ("t2", "server needs you")] {
+                this.alert(terminal, crate::model::Alert::Blocked, false, window, cx);
+                let toast = this.overlays.iter().rfind(|o| o.kind == super::OverlayKind::Toast).unwrap();
+                assert_eq!(toast.instance.as_ref().unwrap().props["title"], title);
+            }
+            // The prompt starts with the name, and is for this agent only.
+            this.run("agent.rename", json!({"terminal":"t1"}), window, cx);
+            let prompt = this.overlays.iter().find(|o| o.id == "rename").unwrap().instance.as_ref().unwrap().props.clone();
+            assert_eq!(prompt["value"], "Fix Login");
+            assert_eq!(prompt["command"], json!({"name":"agent.rename","args":{"terminal":"t1","kind":"claude"}}));
+            this.close_overlay("rename", window, cx);
 
             assert_eq!(this.run_as("space.color", json!({"id":"s","color":"Blue"}), false, window, cx), json!({"ok":true}));
             assert_eq!(crate::mods::shared("space.colors").unwrap()["s"], "ansi4");
@@ -10045,6 +10201,149 @@ export default class extends View {
             this.run_as("agent.sort", json!({"by":"space"}), false, window, cx);
             assert_eq!(crate::mods::shared("agents.sort").unwrap(), "grouped");
         });
+    }
+
+    #[test]
+    fn a_person_goes_through_every_agent_also_those_that_agents_started() {
+        in_own_process("child_agents");
+    }
+
+    #[gpui::test]
+    fn child_agents(cx: &mut gpui::TestAppContext) {
+        use serde_json::{Value, json};
+        if !running_alone("child_agents") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| { send.send((request["method"].as_str().unwrap().to_owned(), request["params"].clone())).unwrap(); Some(Ok(json!({}))) });
+        let terminal = |address: &str, parent: Value, status: &str, argv: &str| json!({"address":address,"parent":parent,"state":"live","title":address,"labels":{},"created_ms":1,
+            "status":if status.is_empty() { Value::Null } else { json!({"state":status,"app":"claude-code"}) },"foreground":{"argv":[argv]}});
+        let mut live = vec![
+            terminal("t1", Value::Null, "working", "claude"), terminal("t2", Value::Null, "", "zsh"),
+            terminal("t3", json!("t1"), "working", "claude"), terminal("t4", json!("t3"), "blocked", "claude"),
+            terminal("devbox/t6", json!("t4"), "", "claude"), terminal("t5", json!("t1"), "", "bun"),
+            terminal("t7", json!("t2"), "working", "claude"), // A person's shell started it: no agent here did.
+            terminal("t8", json!("t5"), "idle", "claude"), terminal("t9", json!("t1"), "idle", "claude"), terminal("t10", json!("t9"), "idle", "claude"),
+        ];
+        view.update_in(cx, |this, _, _| {
+            this.core = core;
+            this.model.add_space("s", "local", "", crate::model::Tab::new("t", "", "p", "t1"));
+            this.model.split("p", crate::layout::Axis::Row, "p2", "t2");
+            this.model.add_tab_unselected("s", crate::model::Tab::new("u", "", "p9", "t9"));
+            this.model.focus_pane("p");
+            this.documents.entry(String::new()).or_default().available = true;
+        });
+        let list = |cx: &mut gpui::VisualTestContext, live: &[Value]| { view.update_in(cx, |this, window, cx| this.terminals_listed(json!({"terminals":live}), window, cx)); cx.run_until_parked(); };
+        // The view of a terminal shown over the tab, and what is said to be the current agent.
+        let now = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| {
+            let over = this.overlays.iter().find(|o| o.id == super::PEEK).map(|o| o.layout.as_ref().unwrap().terminals()[0].id.clone());
+            let typed = over.map(|id| this.terms[&id].focus.is_focused(window));
+            this.publish(cx);
+            let current: Vec<String> = crate::mods::published("agents").as_array().unwrap().iter().filter(|a| a["focused"] == true).map(|a| a["address"].as_str().unwrap().to_owned()).collect();
+            (current.join(" "), typed)
+        });
+        let run = |cx: &mut gpui::VisualTestContext, name: &str, args: Value| {
+            let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+            assert_eq!(answer, json!({"ok":true}), "{name}");
+            cx.run_until_parked();
+        };
+        list(cx, &live);
+
+        // Flat: each after the one that started it, without programs that are no agents, in its starter's space.
+        view.update_in(cx, |_, _, _| {
+            let agents = crate::mods::published("agents");
+            let rows: Vec<_> = agents.as_array().unwrap().iter().map(|a| (a["address"].as_str().unwrap(), a["pane"].as_str().unwrap(), a["status"].as_str().unwrap())).collect();
+            assert_eq!(rows, [("t1", "p", "working"), ("t3", "", "working"), ("t4", "", "blocked"), ("devbox/t6", "", "idle"), ("t8", "", "idle"), ("t9", "p9", "idle"), ("t10", "", "idle")]);
+            assert!(agents.as_array().unwrap().iter().all(|a| a["space"] == "s" && a["space_name"] == "local"));
+        });
+        // Next and previous walk over all of them and round; one without a pane is over the tab and has the keyboard.
+        for (at, over) in [("t3", true), ("t4", true), ("devbox/t6", true), ("t8", true), ("t9", false), ("t10", true), ("t1", false)] {
+            run(cx, "agent.next", json!({}));
+            assert_eq!(now(cx), (at.to_owned(), over.then_some(true)));
+        }
+        for (at, over) in [("t10", true), ("t9", false), ("t8", true)] {
+            run(cx, "agent.prev", json!({}));
+            assert_eq!(now(cx), (at.to_owned(), over.then_some(true)));
+        }
+        run(cx, "agent.select", json!({"index":2}));
+        assert_eq!(now(cx), ("t3".to_owned(), Some(true)));
+        // Naming without saying which names the one that is shown, for a person too, and it is typed into again after.
+        view.update_in(cx, |this, window, cx| {
+            this.run("agent.rename", json!({}), window, cx);
+            let prompt = this.overlays.iter().find(|o| o.id == "rename").unwrap().instance.as_ref().unwrap().props.clone();
+            assert_eq!(prompt["command"]["args"], json!({"terminal":"t3","kind":"claude"}));
+            this.close_overlay("rename", window, cx);
+        });
+        assert_eq!(now(cx), ("t3".to_owned(), Some(true)));
+        run(cx, "agent.rename", json!({"name":"Second Look"}));
+        assert!(requests.try_iter().any(|(method, params)| method == "terminal.label" && params == json!({"terminal":"t3","labels":{"apollo.name":"Second Look","apollo.name-kind":"claude"}})));
+        live[2]["labels"] = json!({"apollo.name":"Second Look","apollo.name-kind":"claude"});
+        list(cx, &live);
+        view.update_in(cx, |this, _, _| {
+            assert_eq!((this.agent_name("t1"), this.agent_name("t3")), (None, Some("Second Look")));
+            let first = &this.world()["spaces"][0]["tabs"][0]["terminals"][0];
+            assert_eq!((first["sub_agents"].clone(), first["started"][1]["agent_name"].clone(), first["started"][1]["started"][0]["terminal"].clone()), (json!(["t3", "t5", "t9"]), Value::Null, json!("t8")));
+            assert_eq!((first["started"][0]["agent_name"].clone(), first["started"].as_array().unwrap().len()), (json!("Second Look"), 2), "one with a pane is listed there");
+        });
+
+        // Closing the view leaves it alone: it runs on and is still in the list.
+        run(cx, "overlay.close", json!({"id":super::PEEK}));
+        assert_eq!(now(cx), ("t9".to_owned(), None), "back where the person was");
+        assert!(!requests.try_iter().any(|(method, _)| method == "terminal.kill"));
+        view.update_in(cx, |this, _, _| assert!(this.agent_order().contains(&"t3".to_owned())));
+        // One that ends while it is shown: the one that started it is there again, and so on up.
+        run(cx, "agent.focus", json!({"terminal":"t4"}));
+        for (ended, back) in [("t4", ("t3", Some(true))), ("t3", ("t1", None))] {
+            view.update_in(cx, |this, window, cx| {
+                let block = this.overlays.iter().find(|o| o.id == super::PEEK).unwrap().layout.as_ref().unwrap().terminals()[0].id.clone();
+                this.terminal_ended(&block, window, cx);
+            });
+            live.retain(|t| t["address"] != ended);
+            list(cx, &live);
+            assert_eq!(now(cx), (back.0.to_owned(), back.1), "{ended} ended");
+        }
+        // What is no agent opens and ends as before.
+        run(cx, "terminal.peek", json!({"terminal":"t5"}));
+        assert_eq!(now(cx), (String::new(), Some(true)));
+    }
+
+    #[test]
+    fn a_terminals_labels_say_what_its_pane_and_space_are_called() {
+        in_own_process("pane_labels");
+    }
+
+    #[gpui::test]
+    fn pane_labels(cx: &mut gpui::TestAppContext) {
+        use serde_json::{Value, json};
+        if !running_alone("pane_labels") { return; }
+        let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
+        let (send, requests) = std::sync::mpsc::channel();
+        let core = crate::apc::with_test_rpc(move |request| {
+            if request["method"] == "terminal.label" { send.send((request["params"]["terminal"].as_str().unwrap().to_owned(), request["params"]["labels"].clone())).unwrap(); }
+            Some(Ok(json!({})))
+        });
+        let written = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            let mut all: Vec<(String, Value)> = requests.try_iter().filter(|(_, labels)| labels.get("where").is_some() || labels.get("apollo.space").is_some()).collect();
+            all.sort_by(|a, b| a.0.cmp(&b.0));
+            all
+        };
+        let labels = |place: &str, pane: &str, space: &str| json!({"where":place,"apollo.pane-name":pane,"apollo.space-name":space});
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.documents.entry(String::new()).or_default().available = true;
+            this.model.add_space("s", "", "/src/storefront", crate::model::Tab::new("t", "", "p", "t1"));
+            this.model.split("p", crate::layout::Axis::Row, "p2", "t2");
+            let live = |address: &str, parent: Value| json!({"address":address,"parent":parent,"state":"live","labels":{},"foreground":{"argv":["zsh"]}});
+            this.terminals_listed(json!({"terminals":[live("t1", Value::Null), live("t2", Value::Null), live("t3", json!("t2"))]}), window, cx);
+        });
+        assert_eq!(written(cx), [("t1".into(), labels("storefront / 1", "storefront #1", "storefront")), ("t2".into(), labels("storefront / 1", "storefront #2", "storefront")), ("t3".into(), json!({"where":"storefront / 1"}))]);
+        view.update_in(cx, |this, window, cx| this.run_as("pane.rename", json!({"pane":"p2","name":"server"}), false, window, cx));
+        assert_eq!(written(cx), [("t2".into(), labels("storefront / 1", "server", "storefront"))]);
+        view.update_in(cx, |this, window, cx| this.run_as("space.rename", json!({"id":"s","name":"shop"}), false, window, cx));
+        assert_eq!(written(cx), [("t1".into(), labels("shop / 1", "shop #1", "shop")), ("t2".into(), labels("shop / 1", "server", "shop")), ("t3".into(), json!({"where":"shop / 1"}))]);
+        // Its pane is taken away: it is nowhere now.
+        view.update_in(cx, |this, window, cx| this.run_as("terminal.park", json!({"terminal":"t2"}), false, window, cx));
+        assert_eq!(written(cx), [("t2".into(), json!({"apollo.space":"","apollo.tab":"","apollo.pane-name":"","apollo.space-name":""}))]);
     }
 
     #[test]

@@ -114,7 +114,7 @@ fn import_sidebar_store(home: &Path) -> std::io::Result<()> {
     let mut found = false;
     let own: [(&str, &str, &[&str], &[(&str, &str)]); 2] = [
         ("spaces", "spaces", &["machines.folded", "machines.reconnecting"], &[("machines.folded", "machines.folded"), ("machines.reconnecting", "machines.reconnecting")]),
-        ("agents", "agents", &["helpers.folded", "agents.changed", "agents.pendingPins"], &[("pins", "agents.pendingPins"), ("changed", "agents.changed")]),
+        ("agents", "agents", &["agents.changed", "agents.pendingPins"], &[("pins", "agents.pendingPins"), ("changed", "agents.changed")]),
     ];
     for (part, legacy, keys, renamed) in own {
         let own = home.join("data/sheet-side").join(props_store(&json!({ "part": part })));
@@ -865,6 +865,12 @@ impl Default for Snapshot {
     fn default() -> Self {
         Snapshot { layout: Value::Null, layout_options: json!({}), unavailable_layout_options: json!({}), spaces: json!([]), machines: json!([]), agents: json!([]), panes: json!([]), program_backgrounds: HashMap::new(), terminals: json!([]), focused: Value::Null, floats: json!({}), window: Value::Null }
     }
+}
+
+/// What a mod reads now.
+#[cfg(test)]
+pub fn published(list: &str) -> Value {
+    SNAPSHOT.with_borrow(|s| match list { "agents" => &s.agents, "panes" => &s.panes, "spaces" => &s.spaces, _ => &s.focused }.clone())
 }
 
 /// Replaces one part of the snapshot; returns whether it changed.
@@ -2763,10 +2769,10 @@ mod tests {
         assert!(!path.exists(), "nothing to bring");
         // Each part's own store, and not what was in the mods before them.
         std::fs::write(old(&root, "spaces"), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{}"}).to_string()).unwrap();
-        std::fs::write(old(&root, "agents"), json!({"helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}"}).to_string()).unwrap();
+        std::fs::write(old(&root, "agents"), json!({"agents.changed": "{\"t1\":{}}"}).to_string()).unwrap();
         std::fs::write(root.join("data/agents/store.json"), json!({"pins": "[\"t5\"]", "changed": "{\"t5\":{}}"}).to_string()).unwrap();
         import_sidebar_store(&root).unwrap();
-        assert_eq!(read(&path), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{}", "helpers.folded": "{\"t1\":true}", "agents.changed": "{\"t1\":{}}"}));
+        assert_eq!(read(&path), json!({"machines.folded": "[\"devbox\"]", "machines.reconnecting": "{}", "agents.changed": "{\"t1\":{}}"}));
         // Once: what changed since stays.
         std::fs::write(&path, "{}").unwrap();
         import_sidebar_store(&root).unwrap();

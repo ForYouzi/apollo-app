@@ -1,8 +1,8 @@
 # Shared state in labels
 
-Apollo clients (the desktop app, the phone app, a terminal UI) share two
+Apollo clients (the desktop app, the phone app, a terminal UI) share three
 things through apollo-core terminal labels: which agents a person has seen,
-and which are pinned. Look at an agent on one client and it stops being
+which are pinned, and what a person calls them. Look at an agent on one client and it stops being
 "done" on all of them; pin it on one and it's pinned everywhere.
 
 Labels live on the terminal, so this state ends with it. Every client
@@ -59,6 +59,26 @@ client's usual order.
 
 In the desktop app, mods pin with `terminal.pin {terminal, pinned}` and
 read `pinned` from `agents()`; they never write the label themselves.
+
+## `apollo.name=<text>`, `apollo.name-kind=<kind>`: an agent's name
+
+What a person calls the agent, exactly as typed: one line of any text, at most
+1024 bytes. It isn't an address, and two agents may have the same one.
+
+`apollo.name-kind` is the kind of agent it was given to: Apollo's name for one it
+knows (`claude`), else the app the agent reports, else its program's name. Show the
+name only while an agent of that kind runs in the terminal; without a kind, don't
+show it. Write both in one `terminal.label` call, and both empty to remove the name.
+
+In the desktop app, mods name with `agent.rename {terminal, name}` and read
+`agent_name` from `agents()`; they never write the labels themselves.
+
+## `apollo.pane-name`, `apollo.space-name`: where a terminal is
+
+What the pane that shows the terminal is called without its agent's name, such as
+`server` or `storefront #1`, and what its space is called. The core names the
+terminal by them in its log. The desktop app writes them for every terminal in a
+pane, again when one changes, and empty when the pane is taken away.
 
 ## Adding more
 

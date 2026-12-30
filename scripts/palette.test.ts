@@ -287,6 +287,10 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   expect(does("Rename lab")).toEqual([["machine.rename", { machine: "lab" }]]);
   expect(does("Show files")).toEqual([["layout.select", { stack: "body", child: "files" }], ["layout.show", { id: "panel" }], ["files.open", {}]]);
   expect(does("Show Git changes")).toEqual([["layout.select", { stack: "center", child: "changes" }], ["changes.open", {}]]);
+  // The name someone gave it comes first.
+  app.terminals[1].agent_name = "Second Look";
+  expect(entries().map((e: any) => e.title)).toContain("End helper: Second Look");
+  app.terminals[1].agent_name = null;
   // Two helpers of one name say which is which.
   app.terminals.push({ address: "devbox/t9", parent: "t1", state: "live", name: "tests" });
   const same = entries().map((e: any) => e.title).filter((title: string) => title.startsWith("End helper"));

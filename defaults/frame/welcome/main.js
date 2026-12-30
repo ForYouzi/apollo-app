@@ -333,7 +333,7 @@ export default class Welcome extends View {
       .gap(18)
       .child(this.title(t, "Apollo runs your terminals in the background", "The terminals and agents you open here don't live in this window. They run in apollo-core, a small background program on your computer. Close Apollo, update it, or let it crash, and your agents keep working. Open it again and everything is where you left it, as long as the computer is on."))
       .child(this.feature(t, "bot", "Agents tell you when they need you", "A ring while one works, \u201cNeeds you\u201d when it asks something, a sound when it finishes."))
-      .child(this.feature(t, "messages", "Agents can start helpers", "They show up under the agent that started them. Click one to watch it."))
+      .child(this.feature(t, "messages", "Agents can start helpers", "They show up in the list with your other agents. Click one to watch it."))
       .child(this.feature(t, "layers", "Your other machines, in the same window", "A server or a Mac mini runs its own apollo-core, so its agents keep going even while this laptop sleeps."))
       .child(div().h(1).bg(t.border))
       .child(h_flex().gap(10).items_center().child(div().w(84).text_size("normal").text_color(t.muted).child("Appearance")).child(this.segment(t, APPEARANCES, this.appearance, (v, cx) => this.setAppearance(v, cx))))

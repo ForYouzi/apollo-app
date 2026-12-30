@@ -59,6 +59,12 @@ apollo-app do agent.select --index 3
 
 `agent.select` uses the same navigation order as `agent.next` (1 = first).
 In `keys.json`, `agent.select:3` selects the third agent in that order.
+Agents that other agents started are in it too; one without a pane opens over the tab.
+
+`agent.rename --terminal t7 --name "Fix login"` names an agent; an empty name takes it away.
+apollo-core keeps it for that kind of agent, so it is there after a restart and in every window.
+`ls` prints it as `agent_name` for each terminal, `null` without one; `started` has the terminals an
+agent started that have no pane. Its address and its `apc run --name` stay as they are.
 
 For a remote space:
 
@@ -185,12 +191,10 @@ those files or the generated guide. The app rewrites them on start.
   that same color to round each pane. The focus line and program fill follow
   the curve. A lone pane still rounds when its frame is hidden.
   An enclosing container cover takes precedence.
-- Apollo (`main`) offers Pane gaps, Sidebar button, Space marks and Helpers
+- Apollo (`main`) offers Pane gaps, Sidebar button and Space marks
   in Settings > Look.
   Pane gaps can be off or 4, 8 or 12 pixels. The sidebar button can fold
   the sidebar to a narrow list of names or hide it. Space marks use colors or letters.
-  Helpers start shown or folded in the agents list, and Apollo remembers your
-  own folds.
 - A layout can declare switches and short choices with root `options`.
   Settings > Look shows them for the active layout. Choices live in
   `settings.json` under `layouts.<layout name>`. Mods read the resolved

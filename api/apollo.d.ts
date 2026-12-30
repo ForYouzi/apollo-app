@@ -101,7 +101,7 @@ export function playSound(sound: string): null;
  *   terminal.right_click {to: "program" | "menu", terminal?} (right-clicks to a program that takes the mouse; Shift: the menu).
  *   terminal.scroll {lines | pages | to: "top" | "bottom", terminal?} (Apollo's view of the history: negative goes up; pages may be fractional).
  * Machines: machine.add {target?}, machine.connect | disconnect | update {machine?}, machine.rename {machine?, name}, machine.remove {machine?}.
- * Agents: agent.rename {terminal?, name}, agent.interrupt {terminal?}, agent.next, agent.prev, agent.select {index} (1 = first), agent.focus {terminal} (sub-agents too).
+ * Agents: agent.rename {terminal?, name, kind?}, agent.interrupt {terminal?}, agent.next, agent.prev, agent.select {index} (1 = first), agent.focus {terminal} (sub-agents too).
  * Layout (the shown layout's nodes by id): layout.toggle|show|hide {id}, layout.resize {id, px | weight},
  *   layout.select {stack, child}, layout.set {layout} (personal trees; shipped layouts: click/look fields only), layout.switch {name?} (no name: the next one).
  *   layout.clone {name, as?} duplicates and switches; mod.clone {name, as?} duplicates a mod.
@@ -129,6 +129,9 @@ export interface TabInfo {
   name: string;
   /** Someone named it (tab.rename, tab.new {name}). */
   named: boolean;
+  /** What to call it instead of an automatic name: the name of the agent in its focused pane.
+   *  Null when someone named the tab, or that agent has no name. */
+  agent_name: string | null;
   /** The one its space shows. */
   active: boolean;
   /** Most urgent agent status in it, or null. */
@@ -201,6 +204,8 @@ export interface Program {
 
 export interface AgentInfo {
   address: string;
+  /** "" for one another agent started that has no pane: `agent.focus` opens it. Its tab is "" too,
+   *  tab_index 0, and its space is its starter's. It is never "done": it reports to its starter. */
   pane: string;
   space: string;
   space_name: string;
@@ -221,6 +226,9 @@ export interface AgentInfo {
   title: string;
   /** Its pane's name (`pane.rename`), or null. */
   pane_name: string | null;
+  /** The name someone gave this agent (`agent.rename`), or null. Show it before anything else, then
+   *  pane_name. apollo-core keeps it, for the kind of agent it was given to. */
+  agent_name: string | null;
   /** Higher = changed more recently. */
   seq: number;
   /** Pinned with `terminal.pin`, on any apollo-core client. */
@@ -231,7 +239,8 @@ export interface AgentInfo {
 /** Agents, in space, tab, pane order: terminals whose program reports a status,
  *  and terminals running a known agent (programs.json entries with `run`)
  *  that hasn't reported, as `idle` (the core resets a status whenever the terminal's
- *  own shell is in front, even for a moment). Live. */
+ *  own shell is in front, even for a moment). Agents that one of them started and that have no pane
+ *  come after it, on any machine; other programs it started are only in `terminals()`. Live. */
 export function agents(): AgentInfo[];
 
 /** History scroll as Ghostty reports it, read fresh by panes().
@@ -249,7 +258,7 @@ export interface PaneScroll {
 export interface PaneInfo {
   pane: string;
   /** null for a mod pane (`pane.split {mod}`): then `mod` names it, and only
-   *  pane, mod, props, tab, title, name, focused and zoomed are set. */
+   *  pane, mod, props, tab, title, name, default_name, focused and zoomed are set. */
   terminal: string | null;
   mod?: string;
   /** What a mod pane was opened with (`tab.new {mod, props}`). */
@@ -259,6 +268,13 @@ export interface PaneInfo {
   title: string;
   /** The name someone gave it (`pane.rename`), or null. */
   name: string | null;
+  /** What to call it with no name and no agent: its space and its number there, "storefront #1".
+   *  The number stays until the pane closes. */
+  default_name: string;
+  /** The agent this pane shows now (its own terminal's, or a swapped-in one's), or null. */
+  agent_terminal?: string | null;
+  /** The name someone gave that agent (`agent.rename`), or null. Show it before `name`. */
+  agent_name?: string | null;
   /** Its live folder, and the git branch there. */
   cwd: string | null;
   branch: string | null;
@@ -289,7 +305,7 @@ export function panes(): PaneInfo[];
 export function setAgentOrder(addresses: string[]): null;
 
 /** Every core terminal as `apc ls --json` describes it (address, argv, name, template, parent,
- *  labels, state, ...), with `status` as a plain word, the agent's report in `report`, and
+ *  labels, state, ...), with `agent_name` (see AgentInfo), `status` as a plain word, the agent's report in `report`, and
  *  `program` (see Program). Parent addresses use the same machine names as `address`;
  *  parents on this computer use bare terminal IDs. Parents that cannot be mapped
  *  stay as the core reported them. View-local selection uses TerminalCell positions;
@@ -324,7 +340,8 @@ export interface TerminalSelectionState {
  *  the same way (`pane` and `shown` null); implicit pane commands still act on the
  *  focused pane under the window.
  *  pane.focus {terminal} prefers the first visible layout terminal block, then a model pane.
- *  `shown`: terminal.show replacement, if any. `agent`: the agent an agent block shows.
+ *  `shown`: terminal.show replacement, if any. `agent`: the agent an agent block shows, or an agent
+ *  without a pane that is shown over the tab.
  *  `terminal` is null for mod panes. Selection describes the terminal that receives
  *  terminal commands (including a shown replacement or peek). Live. */
 export function focused(): ({ space: string; tab: string; pane: string | null; terminal: string | null; shown: string | null; agent: string | null; cwd: string | null } & TerminalSelectionState) | null;

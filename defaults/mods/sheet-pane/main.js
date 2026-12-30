@@ -62,7 +62,8 @@ export default class Pane extends View {
     const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
     // What the agent is at work on, without its status glyph; a folder or its own name says nothing new.
     const doing = p.program?.agent && title && !/[/\\@]/.test(title) ? title.replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim() : "";
-    const name = p.name || (doing.toLowerCase() !== p.program?.key && doing) || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+    // Its agent's name, what someone called the pane, what the agent says; else the space and its number there.
+    const name = p.agent_name || p.name || (!p.program?.agent && !p.status && p.default_name) || (doing.toLowerCase() !== p.program?.key && doing) || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     // On another machine: which one, and the space. Red while it is away.
     const machine = p.terminal?.includes("/") ? p.terminal.split("/")[0] : null;
@@ -80,7 +81,7 @@ export default class Pane extends View {
       .text_size("normal")
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
-      .on_mouse_down("left", e => { if (e.click_count === 2) run("pane.rename", { pane }); })
+      .on_mouse_down("left", e => { if (e.click_count === 2) p.agent_terminal ? run("agent.rename", { terminal: p.agent_terminal }) : run("pane.rename", { pane }); })
       .when(Boolean(machine), el => el.child(h_flex().id(`ph-machine-${pane}`).flex_none().max_w(180).min_w(0).gap(6).items_center()
         .text_color(away ? t.blocked : t.muted).tooltip(away ? `${machineLabel(machine)} is away` : `Runs on ${machineLabel(machine)}`)
         .child(svg("mods/workspace-chrome/server.svg").size(12).flex_none()).child(div().min_w(0).truncate().child(machineLabel(machine)))).child(step())

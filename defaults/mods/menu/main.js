@@ -22,6 +22,9 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
+// What people call the agent that started another: its name, its pane's, else the core's.
+const nameOf = (t) => t.agent_name || panes().find((p) => p.terminal === t.address)?.name || t.name || t.address;
+
 function items(p, git) {
   p = p ?? {};
   const tg = p.target ?? {};
@@ -35,10 +38,11 @@ function items(p, git) {
       const toProgram = term?.labels?.["apollo.right-click"] === "program";
       // A terminal shown outside a tab (a layout terminal block, a window) has
       // no pane to split, zoom or close: its pane is the block's id.
-      const inTab = panes().some((pane) => pane.pane === tg.pane);
+      const inTab = panes().find((pane) => pane.pane === tg.pane);
       return [
         ...(inTab
           ? [
+              ...(inTab.agent_terminal ? [["Rename agent", "agent.rename", { terminal: inTab.agent_terminal }]] : []),
               ["Rename", "pane.rename", { pane: tg.pane }],
               ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
               ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
@@ -52,7 +56,7 @@ function items(p, git) {
                 : ["Send right-clicks to pane", "terminal.right_click", { terminal: term.address, to: "program" }],
             ]
           : []),
-        ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
+        ...(parent ? [[`Send back to ${nameOf(parent)}`, "terminal.park", { terminal: term.address }]] : []),
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
       ];
     }
@@ -72,27 +76,28 @@ function items(p, git) {
     case "agent": {
       const agent = agents().find((a) => a.address === tg.terminal);
       if (!agent) return [];
+      if (!agent.pane) return items({ tab: "helper", target: tg }, git);
       const { address: terminal, pane } = agent;
-      const alone = agents().filter((a) => a.tab === agent.tab).length < 2;
-      const named = agent.pane_name || (alone && spaces().some((s) => s.tabs.some((c) => c.id === agent.tab && c.named)));
       const live = terminals(), parent = live.find((t) => t.address === live.find((t) => t.address === terminal)?.parent);
       return [
-        ["Rename", "agent.rename", { terminal }],
-        ...(named ? [["Use its own title", "agent.rename", { terminal, name: "" }]] : []),
+        ["Rename agent", "agent.rename", { terminal }],
+        ...(agent.agent_name ? [["Use its own title", "agent.rename", { terminal, name: "" }]] : []),
         [agent.pinned ? "Unpin" : "Pin to the top", "terminal.pin", { terminal, pinned: !agent.pinned }],
         ...(agent.status === "working" ? [["Interrupt", "agent.interrupt", { terminal }]] : []),
         ["Split right", "pane.split", { direction: "right", pane }],
         ["Split down", "pane.split", { direction: "down", pane }],
-        ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal }]] : []),
+        ...(parent ? [[`Send back to ${nameOf(parent)}`, "terminal.park", { terminal }]] : []),
         ["Close", "pane.close", { pane }],
       ];
     }
     case "helper": {
       // One with a pane of its own is an agent like the others.
-      if (agents().some((a) => a.address === tg.terminal)) return items({ tab: "agent", target: tg }, git);
-      const { terminal } = tg;
+      const { terminal } = tg, agent = agents().find((a) => a.address === terminal);
+      if (agent?.pane) return items({ tab: "agent", target: tg }, git);
       return [
         ["Peek", "terminal.peek", { terminal }],
+        ...(agent ? [["Rename agent", "agent.rename", { terminal }]] : []),
+        ...(agent?.agent_name ? [["Use its own title", "agent.rename", { terminal, name: "" }]] : []),
         ["Keep as a tab", "terminal.keep", { terminal }],
         ["Interrupt", "agent.interrupt", { terminal }],
         ["End", "terminal.kill", { terminal }],

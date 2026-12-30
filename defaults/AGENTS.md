@@ -175,9 +175,11 @@ the highlighted line shows where it will land.
 - **Sub-agents** are terminals an agent started with `apc run`: the core
   records the starter as `parent` (see `terminals()`). Parent addresses use
   the app's machine names, or a bare ID for this computer, when they can be
-  mapped; otherwise they stay as the core reported them. They belong to their
-  parent's tab without a pane; the default sidebar shows them,
-  `terminal.peek` opens one, `terminal.keep` gives one a pane.
+  mapped; otherwise they stay as the core reported them. They have no pane. `agents()`
+  lists those that are agents after the one that started them, with `pane` "", and the
+  sidebar shows each as a card of its own. A server or a test an agent started is no agent:
+  it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one over the tab with
+  the keyboard in it, closing that leaves it running, and `terminal.keep` gives one a pane.
   When the shown space is on another machine, the peek's Keep button uses the
   nearest ancestor's space on the terminal's machine, or the first space there
   if no ancestor has a pane there. Keep is hidden if that machine has no space.
@@ -201,12 +203,12 @@ through them, `layout.switch {name}` picks one; `shared("layout")` is the
 shown one's name. The default is `main` ("Apollo"). Its active tab joins
 the terminal surface, with Files beside the panes when open.
 `sheet-side` is one list from top to bottom: a box per machine, this computer's first, with its
-spaces and below them its agents and their helpers (`sidebar-machines` in the stack `sidebar-body`).
+spaces and below them its agents, those that other agents started too (`sidebar-machines` in the stack `sidebar-body`).
 A layout of your own can have the two lists apart instead: blocks with `"part": "spaces"` and
 `"part": "agents"`, as in `sidebar-lists`, without the stack around them. While a machine is away
 (`connected` false in `machines()`) its box is dimmed, agents there say what they were doing
 (`Was working`) and for how long it has been away, and a note over its terminals says so. One the
-person disconnected keeps its box, with a Connect button. Right-clicking a space, an agent, a helper or a
+person disconnected keeps its box, with a Connect button. Right-clicking a space, an agent or a
 machine opens its menu; the command palette has the same actions for what is shown and for every machine. `sheet-pane` puts the machine and the space before a remote
 pane's name.
 `sheet-tabs` shows tabs, opens the new-tab menu and remembers the Files panel
@@ -227,7 +229,9 @@ the Files panel the keyboard (arrow keys, Enter, Esc) once it shows; the command
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
 panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
 tab. Comments and viewed marks are kept per machine and repository in `shared()`.
-`sheet-pane` draws pane headers: the pane's name, else what its agent says it is doing; a double-click renames it. There is no
+`sheet-pane` draws pane headers: its agent's name, else the pane's name, else what the agent says it is
+doing, else the pane's `default_name` (`storefront #1`: the space, and the smallest number free there when
+the pane was made). A double-click renames the agent, or the pane when no agent runs there. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
@@ -238,11 +242,9 @@ the sidebar or hides it. Folded, it is a strip of icons: each space's letter, ea
 icon, and a dot for one that works, is done or needs you. At any other width it shows
 everything. Space marks shows each space's
 color as a bar on its card, alone or with a colored square holding its first letter or
-leading emoji; folded always shows the square. Helpers sets whether an agent's helpers start shown or
-folded; a person's own fold per agent is kept across restarts, and a
-helper that needs you always shows. These choices are saved under
-`settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button`,
-`space_marks` and `helpers`. The sidebar remembers its size, and machine
+leading emoji; folded always shows the square. These choices are saved under
+`settings.json`'s `layouts.main` as `pane_gaps`, `sidebar_button` and
+`space_marks`. The sidebar remembers its size, and machine
 groups remember their folds. Agent groups fold for the current session.
 
 Apollo also ships `terminals` ("Terminals", with tabs in the title bar and
@@ -883,8 +885,8 @@ The main ones:
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name` and `agents()[i].pane_name`, kept with its tab, so every
-  window shows it; the tab bar and agents list show it in place of the title an agent
-  sets, until someone names the tab), `pane.resize {direction, pane?, px?}` (moves
+  window shows it; its header, the tab bar and agents list show it in place of the title an
+  agent sets, the tab bar until someone names the tab), `pane.resize {direction, pane?, px?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard
   resize mode is a mod that runs it on h/j/k/l).
   `pane.zoom` also makes the pane its tab's focused one (the tab isn't
@@ -948,9 +950,14 @@ The main ones:
   so output doesn't move an existing position unless history is pruned or reflowed.
   Selection endpoints are inclusive: start is the anchor, end is the moving end, even when reversed.
   Selection is null when absent or when no terminal view is attached.
-  `agent.rename {terminal?, name}` names an agent as the lists show it ("": its own title again):
-  it renames the agent's pane, or its tab when it is alone in a tab that has a name.
-  `agent.interrupt {terminal?}` presses its stop key. Both default to the focused terminal.
+  `agent.rename {terminal?, name, kind?}` names an agent, sub-agents too ("": its own title again).
+  apollo-core keeps the name exactly as typed (one line, at most 1024 bytes), so it is back after a
+  restart and in every window. It belongs to that kind of agent: with none running in the terminal,
+  or another kind, it isn't shown, and it is back when that kind runs there again. It answers once
+  core has saved it. With `kind`, it fails when another kind runs there now. Read it as `agent_name`
+  on `agents()`, `panes()`, `terminals()` and a space's tabs. It never changes a pane's or tab's
+  name, nor the address or `apc run --name` agents talk to it by.
+  `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
   `agent.sort {by: "space" | "priority"}` orders the agent lists.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
   kept on the terminal as `apollo.pinned`, so every Apollo client shows it, and
@@ -967,7 +974,8 @@ The main ones:
   A core started inside tmux or screen passes `TMUX`, `TMUX_PANE` or `STY` to its
   terminals, and programs such as Claude Code then hide their images. The app empties
   those the core has in terminals it opens; ones already running keep what they started with.
-- Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`.
+- Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`. They go to
+  sub-agents too: one without a pane opens over the tab.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,
   `layout.resize {id, px | weight}`, `layout.select {stack, child}`, `layout.set {layout}`
   (personal tree edits; on shipped layouts only click/look fields change),
@@ -1026,7 +1034,7 @@ From a shell:
 ```sh
 apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the login bug"
 apollo-app do pane.split:right
-apollo-app ls          # spaces, their tabs and terminals (sub-agents under their parent)
+apollo-app ls          # spaces, their tabs and terminals, with `agent_name` (sub-agents under their parent, in `started`)
 apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods
 apollo-app commands    # every command and its arguments
 ```
@@ -1555,7 +1563,7 @@ All of it is in `apollo.d.ts`. In short:
   dark themes name the same ones), `settings()` (with `dark`: the
   appearance now), `keys()`, `commands()` (every app
   command, its arguments and what it does), `layouts()` (the layout names).
-  `focused().agent` is the agent an agent block shows.
+  `focused().agent` is the agent an agent block shows, or one without a pane that is over the tab.
   `focused().space`/`tab` describe the current window context. With a layout terminal
   block focused, `pane` and `shown` are null; `terminal` and `cwd` describe that block,
   not its source pane. A terminal in a window (`openOverlay` with a `layout`) that has

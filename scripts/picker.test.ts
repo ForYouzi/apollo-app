@@ -274,6 +274,18 @@ test("picker explains only the words missing from the row, across panes and live
   search(view, "sparrow");
   view.input.handlers.submit({}, cx);
   expect(commands).toEqual([["tab.select", { id: "a" }]]);
+  // An agent without a pane, by the name someone gave it: on to that one.
+  testAgents.push({ tab: "", pane: "", address: "t4" });
+  testTerms[3].agent_name = "Second Look";
+  commands.length = 0;
+  expect(find(search(view, "second"), "pk-a").nodes[2].nodes).toEqual(["Second Look"]);
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([["tab.select", { id: "a" }], ["agent.focus", { terminal: "t4" }]]);
+  // What the row says already is the tab.
+  commands.length = 0;
+  search(view, "release");
+  view.input.handlers.submit({}, cx);
+  expect(commands).toEqual([["tab.select", { id: "a" }]]);
 });
 
 test("picker finds a tab by its program when the pane has a name", () => {

@@ -358,6 +358,103 @@ fn a_terminal_runs_on_a_real_core() {
     look.take("first-terminal");
 }
 
+/// A script that says it is an agent of a kind, as real ones do, and repeats what is typed. How to run it.
+fn stand_in(kind: &str) -> [String; 2] {
+    let script = mods::home().join(format!("{kind}.sh"));
+    std::fs::write(&script, format!("printf '\\033]7501;state=idle:app={kind}\\033\\\\ready\\n'\ncat\n")).unwrap();
+    ["/bin/sh".into(), script.to_str().unwrap().into()]
+}
+
+/// Until it is so, on a real core and a clock of its own.
+fn until(look: &mut Look, what: &str, mut so: impl FnMut(&mut Look) -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !so(look) {
+        assert!(Instant::now() < end, "never: {what}");
+        look.cx.run_until_parked();
+        look.cx.advance_clock(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn a_name_and_a_child_agent_live_on_a_real_core() {
+    let Some(out) = std::env::var_os("APOLLO_ON_CORE").map(PathBuf::from) else { return };
+    assert!(std::env::var("APC_SESSION").unwrap().starts_with("dev-"), "never the person's core");
+    let bin = crate::core_bin::find(None).unwrap().expect("apollo-core on PATH");
+    crate::core_bin::use_core(bin);
+    mods::write_workspace().unwrap();
+    let mut look = open("core", out, Default::default(), |_| Core::connect().unwrap());
+    // Another client of the same core, such as another window.
+    let other = |method: &str, params: Value| Core::connect().unwrap().call(method, params).unwrap();
+    let apc = |args: &[&str]| assert!(std::process::Command::new("apc").args(args).stdin(std::process::Stdio::null()).output().unwrap().status.success(), "apc {args:?}");
+    let shown = |look: &mut Look, terminal: &str| look.edit(|this, _, _| this.agent_name(terminal).map(str::to_owned));
+    let agents = |look: &mut Look| look.edit(|_, _, _| mods::published("agents").as_array().unwrap().iter().map(|a| (a["address"].as_str().unwrap().to_owned(), a["focused"] == true)).collect::<Vec<_>>());
+    look.wait();
+    look.run("space.new", json!({ "name": "storefront", "argv": stand_in("claude-code") }));
+    until(&mut look, "the agent is listed", |look| agents(look).len() == 1);
+    let starter = agents(&mut look)[0].0.clone();
+
+    // Named here, and every window reads it from the core; its pane has the name every pane has.
+    let name = "Fix Login #2 · 修复 🔴";
+    look.run("agent.rename", json!({ "terminal": starter, "name": name }));
+    until(&mut look, "the name is shown", |look| shown(look, &starter).as_deref() == Some(name));
+    let labels = || other("terminal.get", json!({ "terminal": starter }))["labels"].clone();
+    until(&mut look, "the pane's name is written", |_| labels()["apollo.pane-name"] == "storefront #1");
+    assert_eq!((&labels()["apollo.name"], &labels()["apollo.name-kind"], &labels()["apollo.space-name"]), (&json!(name), &json!("claude"), &json!("storefront")));
+    let document = other("doc.get", json!({ "name": "apollo-app" }));
+    assert_eq!(document["value"]["spaces"][0]["tabs"][0]["root"]["children"][0]["number"], 1, "{document}");
+    // Named by another window: this one shows it.
+    other("terminal.label", json!({ "terminal": starter, "labels": { "apollo.name": "Ship It" } }));
+    until(&mut look, "the other window's name", |look| shown(look, &starter).as_deref() == Some("Ship It"));
+
+    // Agents it starts are in the list, a program is not.
+    let start = |argv: &[String]| other("terminal.run", json!({ "argv": argv, "caller": starter }))["address"].as_str().unwrap().to_owned();
+    start(&["sleep".into(), "600".into()]);
+    let child = start(&stand_in("codex"));
+    until(&mut look, "the child is listed", |look| agents(look).len() == 2);
+    look.take("two-agents");
+    // It opens over the tab, is the current one, and takes what is typed.
+    look.run("agent.next", json!({}));
+    until(&mut look, "the child is shown", |look| agents(look) == [(starter.clone(), false), (child.clone(), true)]);
+    look.take("child-shown");
+    look.keys("h e l l o enter");
+    let screen = || other("terminal.read", json!({ "terminal": child }))["text"].as_str().unwrap().to_owned();
+    until(&mut look, "typed into the child", |_| screen().matches("hello").count() == 2);
+    look.run("agent.rename", json!({ "name": "Second Look" }));
+    until(&mut look, "the child's name", |look| shown(look, &child).as_deref() == Some("Second Look"));
+    assert_eq!(shown(&mut look, &starter).as_deref(), Some("Ship It"));
+    // Closing the view never ends it.
+    look.close();
+    look.wait();
+    assert_eq!(other("terminal.get", json!({ "terminal": child }))["state"], "live");
+    assert_eq!(agents(&mut look), [(starter.clone(), true), (child.clone(), false)]);
+
+    // The core restarts: both are there, with their names.
+    apc(&["server", "restart"]);
+    until(&mut look, "the window is connected again", |look| look.edit(|this, _, _| this.core.call_timeout("terminal.list", json!({}), Duration::from_secs(1)).is_ok()));
+    look.wait();
+    assert_eq!((shown(&mut look, &starter).as_deref(), shown(&mut look, &child).as_deref()), (Some("Ship It"), Some("Second Look")));
+    // Its holder dies, and the programs with it. The core brings the terminal back; no agent runs there until it is started again.
+    let holder = other("server.status", json!({}))["holder"]["pid"].as_i64().unwrap();
+    let pid = other("terminal.get", json!({ "terminal": starter }))["pid"].clone();
+    assert!(std::process::Command::new("kill").args(["-9", &holder.to_string()]).status().unwrap().success());
+    until(&mut look, "the terminal is back", |_| Core::connect().and_then(|c| c.call("terminal.get", json!({ "terminal": starter }))).is_ok_and(|r| r["pid"].is_number() && r["pid"] != pid));
+    until(&mut look, "the agent is gone", |look| agents(look).iter().all(|(a, _)| *a != starter) && shown(look, &starter).is_none());
+    other("terminal.send", json!({ "terminal": starter, "text": stand_in("claude-code").join(" ") }));
+    until(&mut look, "the agent is back, and its name", |look| shown(look, &starter).as_deref() == Some("Ship It"));
+
+    // One that ends while it is shown: its starter is there again.
+    let last = start(&stand_in("codex"));
+    until(&mut look, "the last child is listed", |look| agents(look).iter().any(|(a, _)| *a == last));
+    look.run("agent.focus", json!({ "terminal": last }));
+    until(&mut look, "it is shown", |look| agents(look).contains(&(last.clone(), true)));
+    look.wait();
+    look.keys("ctrl-d");
+    until(&mut look, "its starter is there again", |look| agents(look).contains(&(starter.clone(), true)) && look.edit(|this, _, _| this.overlays.is_empty()));
+    look.take("back-at-starter");
+}
+
 /// The screens shown instead of the window until a core runs.
 fn setup(cx: &mut HeadlessAppContext, out: &std::path::Path, kind: &str) {
     use crate::{apc::Mismatch, setup::Need};

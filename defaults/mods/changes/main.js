@@ -22,7 +22,7 @@ const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f
 // A line's text on screen: a very long one is cut.
 const shown = (text) => text.length > CUT ? `${text.slice(0, CUT)}… (line cut)` : text;
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
-const nameOf = (agent) => agent.pane_name || agent.program?.name || agent.app || "the agent";
+const nameOf = (agent) => agent.agent_name || agent.pane_name || agent.program?.name || agent.app || "the agent";
 
 // The page of the layout that takes the terminals' place: { stack, tab, on }, or null when this is a panel or a tab.
 function findPage(node) {

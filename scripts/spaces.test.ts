@@ -649,23 +649,17 @@ test("the sidebar always says a space's folder and branch, main and matching nam
 
 test("the agents list says how tall it is, without what is folded", async () => {
   const source = await readFile(new URL("../defaults/mods/sheet-side/agents.js", import.meta.url), "utf8");
-  const body = source.slice(source.indexOf("const FOLDED"), source.indexOf("// Agent address -> helpers folded"));
-  let list: any[] = [], live: any[] = [], hidden: string[] = [], grouped = false, choices: any = {};
-  const tall = new Function("agents", "terminals", "shared", "helperChoices", "groupedBySpace", "layoutOptions", "CARD", "GAP", `${body.replace("export ", "")}; return agentsTall;`)(
-    () => list, () => live, () => hidden, () => choices, () => grouped, () => ({}), 42, 4);
+  const body = source.slice(source.indexOf("const FOLDED"), source.indexOf("export class AgentList"));
+  let list: any[] = [], hidden: string[] = [], grouped = false;
+  const tall = new Function("agents", "shared", "groupedBySpace", "CARD", "GAP", `${body.replace("export ", "")}; return agentsTall;`)(() => list, () => hidden, () => grouped, 42, 4);
   list = Array.from({ length: 8 }, (_, i) => ({ address: `t${i}`, space: "a" }));
   expect(tall(false)).toBe(40 + 8 * 46);
   grouped = true;
   expect(tall(false)).toBe(40 + 8 * 46 + 30);
   hidden = ["space-a"];
   expect(tall(false)).toBe(70); // One heading.
-  hidden = []; grouped = false; list = [{ address: "t0", space: "a" }];
-  live = [{ address: "t1", parent: "t0", state: "live", status: "working" }, { address: "t2", parent: "t1", state: "live", status: "working" }];
-  expect(tall(false)).toBe(40 + 46 + 52); // Two helpers, one under the other.
-  choices = { t0: true };
-  expect(tall(false)).toBe(40 + 46);
-  live[1].status = "blocked";
-  expect(tall(false)).toBe(40 + 46 + 52); // One that needs the person shows them all.
+  hidden = []; grouped = false; list = [{ address: "t0", space: "a" }, { address: "t1", space: "a", pane: "" }];
+  expect(tall(false)).toBe(40 + 2 * 46); // One that another started is a card too.
 });
 
 test("the spaces list is as tall as its spaces where the agents leave room, and shares the height where they don't", async () => {

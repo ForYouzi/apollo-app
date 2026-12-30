@@ -111,22 +111,6 @@ fn can_set_up(failure: &Failure) -> bool {
 }
 
 impl AppWindow {
-    /// The agent a command is about: the one it names, else the focused terminal.
-    pub(super) fn agent_arg(&self, args: &Value, window: &Window, cx: &App) -> Option<String> {
-        Self::owned(args, "terminal").or_else(|| self.focused_terminal(window, cx).map(|t| t.address.clone())).or_else(|| self.model.address_of(&self.model.focused_pane()?))
-    }
-
-    /// Where an agent's name is kept, and what it is now: its tab's while it is alone in a named
-    /// one, as the agents list reads it, else its pane's.
-    pub(super) fn agent_name(&self, terminal: &str) -> Option<(&'static str, String, String)> {
-        let pane = self.model.pane_of(terminal)?;
-        let tab = self.model.tab_of(&pane)?;
-        let agents = model::addresses(&tab.root).iter().filter(|a| self.model.status(a).is_some()).count();
-        let title = tab.root.find(&pane)?.title.clone().unwrap_or_default();
-        if agents < 2 && !tab.name.is_empty() { return Some(("tab.rename", tab.id.clone(), tab.name.clone())); }
-        Some(("pane.rename", pane, title))
-    }
-
     /// The machine a command is about, as apollo-core calls it.
     fn machine_arg(&self, args: &Value) -> Result<String, String> {
         let known: std::collections::BTreeSet<String> = self.documents.keys().filter(|name| !name.is_empty()).cloned().chain(entries(OFF).into_iter().map(|(name, _)| name)).collect();

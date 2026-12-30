@@ -15,17 +15,17 @@ Claude Code and Copilot come back in the same conversation. Copilot reports how 
 
 On Windows, neither comes back while apollo-core runs as administrator. Claude Code does not come back in WSL, or with `CLAUDE_CONFIG_DIR` set.
 
-In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab or a pane's header to rename it. Right-click a space for **New tab**, **Move up**, **Move down** and more.
+In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
 The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has Apollo's actions by name, so you can keep your hands on the keyboard. It also has what the right-click menus of spaces, agents and machines do. Most of these are [commands](Commands) too: run one with `apollo-app do`, or bind a key to it in `keys.json`.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar is one list: a box for this computer, and one for each other machine, with its spaces and agents as cards. It scrolls as a whole, and only when it does not fit. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps, space marks and whether helpers start folded.
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar is one list: a box for this computer, and one for each other machine, with its spaces and agents as cards. It scrolls as a whole, and only when it does not fit. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps and space marks.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
 ## Agents
 
-The agents sidebar brings agents from your spaces into one list, including workers started by another agent.
+The agents sidebar brings agents from your spaces into one list. An agent that another agent started is a card like every other, in the space of the one that started it. A server or a test an agent started is no agent, so it is not in the list.
 Agents that report status show as:
 
 | Status | Means |
@@ -39,9 +39,20 @@ The **+** button beside the tabs starts an agent. Choose which agents it lists i
 
 Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
 
-Right-click an agent to rename it, pin it to the top, interrupt it, split its pane or close it. An agent you name keeps that name; choose **Use its own title** to go back.
+Right-click an agent and choose **Rename agent** to name it. You can also pin it to the top, interrupt it, split its pane or close it. An agent you name keeps that name; choose **Use its own title** to go back.
 
-Click an agent to see it. A worker without a pane opens in **peek**, over your tab. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
+apollo-core keeps the name exactly as you typed it. It is still there after Apollo, apollo-core or the computer restarts, and every window shows it. The name belongs to that kind of agent: when it ends, or another kind of agent runs in the terminal, the usual name shows. Yours is back when that kind runs there again.
+
+A pane is called by the first of these that there is:
+
+1. the name you gave its agent
+2. the name you gave the pane
+3. what its agent says it is doing
+4. its space and a number, such as `storefront #1`
+
+The number is the smallest one free in the space when the pane is made. It stays with the pane until you close it. A tab shows the name you gave the tab, then the name you gave the agent in its focused pane.
+
+Click an agent to see it, or go through the list from top to bottom with the keys for the next and the previous agent. An agent without a pane opens in **peek**, over your tab, and you can type into it. Closing the peek leaves it running. When it ends, you are back at the agent that started it. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
 

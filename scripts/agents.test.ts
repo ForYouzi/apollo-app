@@ -249,77 +249,52 @@ for (const sort of ["priority", "grouped"]) for (const named of [false, true]) t
   expect(rows().get("ag-t0")).toContain(named ? "Named tab" : "Alpha task");
 });
 
-// A kept sub-agent: started by t1 (`apc run`), then given a pane (`terminal.keep`).
-function keptRender(sort: string, { width = 268, kept = [{ address: "t3", parent: "t1" }], paneless = [] as { address: string; parent: string }[], pinned = [] as string[], statuses = {} as Record<string, string>, others = [] as string[] } = {}) {
+// The list with t1, those it started (`kept` in panes of their own, `children` without one) and others.
+function flatRender(sort: string, { width = 268, children = [] as Record<string, unknown>[], pinned = [] as string[], statuses = {} as Record<string, string> } = {}) {
   const program = { name: "Claude", key: "claude", agent: true };
-  const status = (address: string) => statuses[address] ?? "working";
-  const row = (address: string, seq: number) => ({ address, pane: `p-${address}`, tab: "tab1", space: "s1", space_name: "Project", program, title: `Task ${address}`, status: status(address), seq, pinned: pinned.includes(address) });
-  const list = [row("t1", 1), ...kept.map((k, i) => row(k.address, i + 2)), ...others.map((a, i) => row(a, i + 10))];
-  const live = (address: string, parent: string | null) => ({ address, parent, state: "live", status: status(address), program, labels: {} });
+  const row = (address: string, seq: number, more = {}) => ({ address, pane: `p-${address}`, tab: "tab1", space: "s1", space_name: "Project", program, title: `Task ${address}`,
+    status: statuses[address] ?? "working", seq, pinned: pinned.includes(address), pane_name: null, agent_name: null, ...more });
+  const list = [row("t1", 1), row("t3", 2), ...children.map((c, i) => row(c.address as string, i + 3, { pane: "", tab: "", ...c })), row("t5", 10)];
+  const live = [...list.map(a => ({ address: a.address, state: "live", program, labels: {}, name: a.name, agent_name: a.agent_name })), { address: "t8", parent: "t1", state: "live", name: "server" }];
   const orders: string[][] = [];
   const { agents, writes } = harness([], {
-    agents: () => list,
-    terminals: () => [live("t1", null), ...others.map(a => live(a, null)), ...paneless.map(k => live(k.address, k.parent)), ...kept.map(k => live(k.address, k.parent))],
-    panes: () => list.map(a => ({ tab: a.tab, terminal: a.address, program, title: a.title })), focused: () => null,
+    agents: () => list, terminals: () => live,
+    panes: () => list.filter(a => a.pane).map(a => ({ tab: a.tab, terminal: a.address, program, title: a.title })),
     spaces: () => [{ tabs: [{ id: "tab1", name: "Project", named: true }] }],
-    layout: () => ({ id: "sidebar", size: { px: width } }), shared: () => sort,
+    layout: () => ({ id: "sidebar", size: { px: width } }), shared: () => sort, machineLabel: (name: string) => name,
     theme: () => ({}), setAgentOrder: (order: string[]) => orders.push(order),
     div: element, v_flex: element, h_flex: element, svg: element, image: element,
   });
-  const ids: string[] = [];
   const clicks = new Map<string, () => void>();
   const texts = new Map<string, string>();
   const walk = (node: any) => {
-    if (node?.id) { ids.push(node.id); texts.set(node.id, textOf(node)); if (node.click) clicks.set(node.id, node.click); }
+    if (node?.id) { texts.set(node.id, textOf(node)); if (node.click) clicks.set(node.id, node.click); }
     (node?.children ?? []).forEach(walk);
   };
   walk(agents.render({}).node);
-  return { ids, clicks, writes, texts, order: orders[orders.length - 1] };
+  return { clicks, writes, texts, rows: [...texts.keys()].filter(id => id.startsWith("ag-") && !["ag-sort", "ag-list"].includes(id)).map(id => id.slice(3)), order: orders.at(-1) };
 }
+const children = [{ address: "t2", name: "tests" }, { address: "devbox/t4", name: "review", agent_name: "Second Look" }];
 
-for (const sort of ["priority", "grouped"]) test(`${sort}: a kept sub-agent shows once, under its parent, and its row focuses its pane`, () => {
-  const { ids, clicks, writes, texts, order } = keptRender(sort);
-  expect(texts.get("ag-t1")).toContain("Project");
-  expect(texts.get("ag-t1")).not.toContain("t1");
-  expect(texts.get("sub-t3")).toContain("Claude");
-  expect(texts.get("sub-t3")).not.toContain("Project");
-  expect(ids).toContain("ag-t1");
-  expect(ids).toContain("sub-t3");
-  expect(ids).not.toContain("ag-t3");
-  expect(order).toEqual(["t1"]);
-  clicks.get("sub-t3")!();
-  expect(writes).toContainEqual(["pane.focus", { terminal: "t3" }]);
+for (const sort of ["priority", "grouped"]) for (const width of [268, 44]) test(`${sort}, ${width}: agents that others started are rows like every other, and what is no agent has none`, () => {
+  const { rows, order, clicks, writes, texts } = flatRender(sort, { width, children });
+  expect([...rows].sort()).toEqual(["devbox/t4", "t1", "t2", "t3", "t5"]);
+  expect(order).toEqual(rows);
+  if (sort === "grouped") expect(rows).toEqual(["t1", "t3", "t2", "devbox/t4", "t5"]);
+  clicks.get("ag-t2")!();
+  clicks.get("ag-t3")!();
+  expect(writes).toEqual([["terminal.peek", { terminal: "t2" }], ["pane.focus", { pane: "p-t3" }]]);
+  if (width < 160) return;
+  expect(texts.get("ag-t2")).toContain("tests");
+  expect(texts.get("ag-devbox/t4")).toContain("Second Look");
+  expect(texts.get("ag-t1")).toContain("Task t1");
 });
 
-for (const sort of ["priority", "grouped"]) test(`${sort}: a kept sub-agent under a pane-less one shows once in the tree`, () => {
-  const { ids } = keptRender(sort, { paneless: [{ address: "t3", parent: "t1" }], kept: [{ address: "t4", parent: "t3" }] });
-  expect(ids).toContain("sub-t3");
-  expect(ids).toContain("sub-t4");
-  expect(ids).not.toContain("ag-t4");
-});
-
-for (const sort of ["priority", "grouped"]) test(`${sort}: a kept sub-agent keeps its own row where no tree shows it`, () => {
-  expect(keptRender(sort, { width: 44 }).ids).toContain("ag-t3"); // the rail draws no trees
-  const pinned = keptRender(sort, { pinned: ["t3"] });
-  expect(pinned.ids).toContain("ag-t3");
-  expect(pinned.texts.get("ag-t1")).toContain("Task t1");
-  expect(pinned.texts.get("ag-t3")).toContain("Task t3");
-  expect(keptRender(sort, { kept: [{ address: "t3", parent: "t9" }] }).ids).toContain("ag-t3"); // its parent ended
-});
-
-test("a kept sub-agent's done doesn't pull its working parent above other working agents", () => {
-  const { order, texts } = keptRender("priority", { statuses: { t3: "done" }, others: ["t5"] });
-  expect(order).toEqual(["t5", "t1"]);
-  expect(texts.get("sub-t3")).toBeDefined();
-});
-
-test("a kept sub-agent keeps its own done status; a pane-less one stays idle", () => {
-  const kidStatus = new Function("View", `${source}; return kidStatus;`)(class {});
-  const listed = new Map([["t3", "done"]]);
-  expect(kidStatus({ address: "t3", status: "done" }, listed)).toBe("done");
-  expect(kidStatus({ address: "t4", status: "done" }, listed)).toBe("idle");
-  expect(kidStatus({ address: "t4", status: "error" }, listed)).toBe("blocked");
-  expect(kidStatus({ address: "t4", status: "working" }, listed)).toBe("working");
+test("one that another agent started counts for itself, in the order and pinned", () => {
+  const { order, texts } = flatRender("priority", { children, statuses: { t2: "blocked", t1: "idle", t5: "done" }, pinned: ["devbox/t4"] });
+  expect(order).toEqual(["devbox/t4", "t2", "t5", "t3", "t1"]);
+  expect(texts.get("sec-4")).toContain("Needs you");
+  expect(texts.get("sec-1")).toContain("Idle");
 });
 
 for (const width of [268, 44]) test(`the focused agent's row is marked as selected ${width < 160 ? "in the rail" : "in the wide list"}`, () => {

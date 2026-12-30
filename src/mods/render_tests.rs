@@ -844,9 +844,10 @@ fn a_named_pane_keeps_its_name_over_the_agent_title(cx: &mut TestAppContext) {
     for entry in lists {
         let cleared = render(entry, values(None, ("1", false)));
         assert!(cleared.contains("session title"), "{entry}: {cleared}");
-        // A tab the person named keeps its name over the pane's.
+        // A tab the person named keeps its name over the pane's; an agent is called as its pane is.
         let tab = render(entry, values(Some("Kept name"), ("Release", true)));
-        assert!(tab.contains("Release") && !tab.contains("Kept name"), "{entry}: {tab}");
+        let bar = entry.ends_with("tabs");
+        assert_eq!((tab.contains("Release"), tab.contains("Kept name")), (bar, !bar), "{entry}: {tab}");
         // A tab named after its program (an automatic name) follows the pane's name.
         let program = render(entry, values(Some("Kept name"), ("Pi", true)));
         assert!(program.contains("Kept name"), "{entry}: {program}");
@@ -870,27 +871,36 @@ fn a_named_pane_keeps_its_name_over_the_agent_title(cx: &mut TestAppContext) {
     }
 }
 
+/// The name someone gave the agent, then the pane's own, then what the agent says, then the name every pane has.
 #[gpui::test]
-fn sheet_helpers_follow_saved_choices_then_layout_defaults_unless_blocked(cx: &mut TestAppContext) {
+fn a_pane_is_called_by_the_first_name_there_is(cx: &mut TestAppContext) {
     cx.update(apollo_shell::init);
     let staged = Staged::new();
-    for (default, saved, status, visible) in [
-        ("show", None, "working", true),
-        ("folded", None, "working", false),
-        ("folded", Some(false), "working", true),
-        ("show", Some(true), "working", false),
-        ("folded", Some(true), "blocked", true),
+    let (agent, shell) = (json!({"key":"claude","name":"Claude Code","agent":true}), json!({"key":"shell","name":"zsh","shell":true}));
+    let named = "Fix Login \u{b7} \u{4fee}\u{590d}";
+    for (given, pane, program, expected) in [
+        (json!(named), json!("server"), &agent, named),
+        (Value::Null, json!("server"), &agent, "server"),
+        (Value::Null, Value::Null, &agent, "Checking the tests"),
+        (Value::Null, json!("server"), &shell, "server"),
+        // Its agent has ended.
+        (Value::Null, Value::Null, &shell, "storefront #2"),
     ] {
-        let mut v = fixture(true, json!({"part":"agents"}), updates("current", "current"));
-        v.insert("checking".into(), json!(true));
-        v.insert("layoutOptions".into(), json!({"helpers":default}));
-        v.get_mut("terminals").unwrap().as_array_mut().unwrap().push(json!({
-            "parent":"t1", "address":"t3", "name":"Helper task", "state":"live", "status":status
-        }));
-        let setup = saved.map(|folded| format!(r#"localStorage.setItem('helpers.folded', '{{"t1":{folded}}}');"#));
-        let tree = describe_with_values(cx, &staged, "mods/sheet-side", v, setup.as_deref()).unwrap();
-        assert!(tree.contains("helper-fold-t1"), "{tree}");
-        assert_eq!(tree.contains("Helper task"), visible, "{default}/{saved:?}/{status}: {tree}");
+        let runs = program["agent"] == true;
+        for header in ["mods/sheet-pane", "mods/pane", "mods/terminals-pane", "mods/peek"] {
+            // These two show the agent's program there, as they always did.
+            let expected = if expected == "Checking the tests" && matches!(header, "mods/pane" | "mods/peek") { "Claude Code" } else { expected };
+            let mut values = fixture(true, json!({"pane":"p1","terminal":"t1"}), updates("current", "current"));
+            values.insert("machines".into(), json!([]));
+            let title = if runs { "Checking the tests" } else { "vim" };
+            values.insert("panes".into(), json!([{"pane":"p1","tab":"c1","terminal":"t1","focused":true,"status":runs.then_some("idle"),"cwd":"/x",
+                "name":pane,"agent_name":given,"agent_terminal":"t1","default_name":"storefront #2","title":title,"program":program}]));
+            values.insert("terminals".into(), json!([{"address":"t1","agent_name":given,"title":title,"program":program}]));
+            values.insert("agents".into(), if runs { json!([{"address":"t1","pane":"p1","status":"idle"}]) } else { json!([]) });
+            let tree = describe_with_values(cx, &staged, header, values, None).unwrap();
+            let shown: Vec<&str> = [named, "server", "Checking the tests", "Claude Code", "storefront #2", "zsh", "vim"].into_iter().filter(|name| tree.contains(&format!("text \"{name}\""))).collect();
+            assert_eq!(shown, [expected], "{header}: {tree}");
+        }
     }
 }
 
@@ -1015,18 +1025,14 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
         assert!(list.contains("Was working") && !list[list.find("\"agent-devbox/t1\"").unwrap()..].contains("text \"Working\""), "{px}: {list}");
     }
     // What an agent here started there is in its own machine's box, whatever this one shows.
-    let helper = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t1","parent":"t1","state":"live"}])); };
+    let helper = |v: &mut BTreeMap<String, Value>| {
+        v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t1","parent":"t1","state":"live","name":"review"}]));
+        let child = &mut v.get_mut("agents").unwrap()[0];
+        for (key, value) in [("pane", ""), ("tab", ""), ("space", "s1"), ("space_name", "Local")] { child[key] = json!(value); }
+    };
     let across = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &helper);
     order(&across, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);
-    assert!(!across.contains("\"helper-t1-devbox/t1\""), "{across}");
-    // Also with a helper between them that has no row of its own.
-    let between = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t9","parent":"t1","state":"live"},{"address":"devbox/t1","parent":"devbox/t9","state":"live"}])); };
-    let deep = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &between);
-    order(&deep, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);
-    // A helper here that needs you is no status of its parent there while that is away.
-    let kid = |v: &mut BTreeMap<String, Value>| { v.insert("terminals".into(), json!([{"address":"devbox/t1","state":"live"},{"address":"t8","parent":"devbox/t1","state":"live","status":"error"}])); };
-    let tile = part(cx, "machines", 56, "unreachable", "idle", "", &|v| { kid(v); v.get_mut("theme").unwrap()["blocked"] = json!("#123456"); });
-    assert!(!tile[tile.find("\"agent-devbox/t1\"").unwrap()..].contains(".bg[Str(\"#123456\")]"), "{tile}");
+    assert!(across.contains("text \"review\""), "{across}");
     // The window is connected, whatever apc's last list said of it: nothing to repair, and its work shows.
     for old in ["{name:'devbox', state:'unreachable', why:'a different core answers there (\"new\")'}", "{name:'devbox', state:'needs_login'}", ""] {
         let back = tree(cx, 268, "connected", "working", &format!("this.spaces.machines = [{old}];"));

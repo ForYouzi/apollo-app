@@ -443,7 +443,7 @@ function layoutChoice(view: InstanceType<typeof Settings>) {
 
 test("the shipped layout shows its defaults and keeps saved choices", async () => {
   const main = await Bun.file(new URL("../defaults/layouts/main.json", import.meta.url)).json();
-  const saved = { pane_gaps: "8", sidebar_button: "hide", space_marks: "letter", helpers: "folded" };
+  const saved = { pane_gaps: "8", sidebar_button: "hide", space_marks: "letter" };
   resetDisk(JSON.stringify({ layouts: { main: saved } }));
   shown.name = "main";
   otherLayouts = { main };
@@ -455,7 +455,7 @@ test("the shipped layout shows its defaults and keeps saved choices", async () =
       return element;
     };
     view.layoutOptionRows({});
-    expect(selected).toMatchObject({ pane_gaps: "off", sidebar_button: "rail", space_marks: "color", helpers: "show" });
+    expect(selected).toMatchObject({ pane_gaps: "off", sidebar_button: "rail", space_marks: "color" });
     await view.load();
     activeOptions = view.person.layouts.main;
     view.layoutOptionRows({});

@@ -287,6 +287,20 @@ pub fn runs_agent(argv: &[String]) -> bool {
     TABLE.with(|t| runs_agent_in(&t.borrow(), argv))
 }
 
+/// Which agent it is, so that what is kept for one isn't taken for another's: the key of one Apollo
+/// knows, else the name it reports, else its program. None when that is only a shell or interpreter.
+pub fn agent_kind(app: Option<&str>, argv: &[String]) -> Option<String> {
+    TABLE.with(|t| agent_kind_in(&t.borrow(), app, argv))
+}
+
+fn agent_kind_in(t: &Table, app: Option<&str>, argv: &[String]) -> Option<String> {
+    let known = |entry: Option<(&str, &Entry)>| entry.map(|(key, _)| key.to_owned()).filter(|key| !matches!(key.as_str(), "agent" | "program" | "shell"));
+    let agent = |name: &&str| !name.is_empty() && !t.shells.iter().chain(&t.interpreters).any(|l| l.eq_ignore_ascii_case(name));
+    if let Some(app) = app.filter(agent) { return Some(known(find(t, app)).unwrap_or_else(|| app.to_owned())); }
+    let name = argv.first().map(|a| base(a)).filter(agent)?;
+    Some(known(find_program(t, name)).unwrap_or_else(|| name.to_owned()))
+}
+
 fn runs_agent_in(t: &Table, argv: &[String]) -> bool {
     let Some(name) = argv.first().map(|a| base(a)) else { return false };
     if t.shells.iter().chain(&t.interpreters).any(|l| l.eq_ignore_ascii_case(name)) {
@@ -671,6 +685,20 @@ mod tests {
                 let (a, b) = (light(color), light(tile.trim_start_matches('#')));
                 assert!(a.max(b) / a.min(b) >= 2.5, "{k}: {color} on {tile}");
             }
+        }
+    }
+
+    #[test]
+    fn an_agents_kind_never_stands_for_another_agent() {
+        let kind = |app: Option<&str>, argv: &[&str]| super::agent_kind(app, &argv.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert_eq!(kind(Some("claude-code"), &["node", "cli.js"]).as_deref(), Some("claude"), "the key, however it is reported");
+        assert_eq!(kind(None, &["/opt/bin/claude", "--resume"]).as_deref(), Some("claude"));
+        // Agents Apollo doesn't know share a look, never a kind.
+        assert_eq!(kind(Some("nova"), &[]).as_deref(), Some("nova"));
+        assert_eq!(kind(Some("node"), &["/usr/bin/nova"]).as_deref(), Some("nova"));
+        assert_eq!(kind(None, &["/usr/bin/nova"]).as_deref(), Some("nova"));
+        for unclear in [&["zsh"][..], &["-bash"], &["node", "nova.js"], &["python3"], &[]] {
+            assert_eq!(kind(None, unclear), None, "{unclear:?}");
         }
     }
 }

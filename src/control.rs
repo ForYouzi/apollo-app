@@ -23,6 +23,8 @@ fn reply_timeout(cmd: &Value) -> Duration {
             // Two folders, each with a possible shell fallback, at up to 10s per call.
             return Duration::from_secs(45);
         }
+        // Longer than the core has to save a name on another machine.
+        if action == "agent.rename" { return Duration::from_secs(15); }
         if action == "agent.interrupt" { return Duration::from_secs(75); }
         if action == "machine.update" { return Duration::from_secs(605); }
         // Dialing a machine takes as long as ssh takes to give up.
@@ -207,6 +209,12 @@ fn fail(message: &str) -> i32 {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn naming_an_agent_waits_longer_than_the_core_has_to_answer() {
+        assert!(reply_timeout(&json!({ "do": "agent.rename", "args": { "name": "x" } })) > Duration::from_secs(10));
+        assert_eq!(reply_timeout(&json!({ "do": "pane.rename" })), Duration::from_secs(5));
+    }
 
     #[test]
     fn flag_values_that_parse_as_json_are_json() {

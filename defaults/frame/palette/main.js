@@ -197,9 +197,9 @@ function hereEntries() {
   const agent = agents().find((a) => a.address === terminal);
   if (agent) add("Agent", agent.pinned ? "Unpin agent" : "Pin agent to the top", "terminal.pin", { terminal, pinned: !agent.pinned });
   const parent = own?.parent && live.find((k) => k.address === own.parent);
-  if (parent) add("Agent", `Send back to ${parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  if (parent) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
   const shown = new Set(panes().map((p) => p.terminal));
-  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = k => k.name || k.template || k.program?.name || k.address;
+  const helpers = live.filter(k => k.parent && k.state === "live" && !shown.has(k.address)), named = k => k.agent_name || k.name || k.template || k.program?.name || k.address;
   for (const k of helpers) {
     // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
     const name = helpers.some(other => other !== k && named(other) === named(k)) ? `${named(k)} (${k.address})` : named(k);

@@ -11,6 +11,7 @@ const TAB_HEIGHT = 28;
 // An automatic tab name follows the pane's name, then the agent's live title.
 function label(tab, lead) {
   const prog = lead?.program?.name;
+  if (tab.agent_name) return tab.agent_name; // The agent in its focused pane; null when the person named the tab.
   const base = tab.named ? tab.name : prog ?? "Terminal";
   if (lead?.name && (tab.name === prog || !tab.named)) return lead.name;
   if (!lead?.program?.agent) return base;

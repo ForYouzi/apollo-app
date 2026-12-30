@@ -395,7 +395,7 @@ No arguments.
 
 ## `agent.focus`
 
-Show an agent (sub-agents too).
+Show an agent, sub-agents too: one without a pane opens over the tab.
 
 | Argument | Required |
 |---|---|
@@ -403,12 +403,13 @@ Show an agent (sub-agents too).
 
 ## `agent.rename`
 
-Name an agent (default: the focused one; asks the person when no name; an empty name: called by its own title again).
+Name an agent, sub-agents too (default: the one shown; asks the person when no name; an empty name: called by its own title again). apollo-core keeps the name, so it is back after a restart and in every window. With kind: only if that kind of agent still runs there.
 
 | Argument | Required |
 |---|---|
 | `terminal` | no |
 | `name` | no |
+| `kind` | no |
 
 ## `agent.sort`
 
