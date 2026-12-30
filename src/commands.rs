@@ -4,6 +4,8 @@
 
 use serde_json::{Value, json};
 
+pub mod schema;
+
 pub struct Arg {
     pub name: &'static str,
     pub required: bool,
@@ -43,6 +45,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("pane.split", &[req("direction"), opt("pane"), opt("argv"), opt("mod"), opt("props")], "Split a pane (default: the focused one) \"right\" or \"down\" with a new terminal, or with a mod (`mod`, its `props`) beside it."),
     cmd("pane.close", &[opt("pane")], "Close a pane and end its terminal. Without a pane, the view of a sub-agent that is in front closes, and nothing ends."),
     cmd("terminal.open", &[opt("argv"), opt("folder"), opt("place"), opt("name")], "Start a terminal: as a new tab (place \"tab\", default), or \"right\"/\"down\" of the focused pane."),
+    cmd("shell.run", &[req("line"), opt("place"), opt("folder"), opt("name"), opt("width"), opt("height")], "Run a line in the person's shell, on the shown space's machine and in its folder: over the tab (place \"popup\", default; width and height up to 1 are shares of the window, more are px), as a \"tab\", \"right\" or \"down\" of the focused pane, or in the \"background\", where only a failure shows. APOLLO_ACTIVE_WORKSPACE_ID, _TAB_ID, _PANE_ID, _TERMINAL_ID and _PANE_CWD tell it what was in front."),
     cmd("terminal.keep", &[req("terminal"), opt("place")], "Give a running terminal without a pane (a sub-agent) a pane: a new tab, or \"right\"/\"down\"."),
     cmd("terminal.park", &[req("terminal")], "Take a terminal's pane away and disable core keep; it keeps running (a sub-agent shows under its parent again)."),
     cmd("terminal.right_click", &[req("to"), opt("terminal")], concat!("Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: \"program\" or \"menu\" (", crate::brand::name!(), "'s, the default). Shift+right-click is always the menu.")),
@@ -61,7 +64,8 @@ pub const COMMANDS: &[Command] = &[
     cmd("pane.rename", &[opt("pane"), opt("name")], "Name a pane (default: the focused one; asks the person when no name; an empty name: unnamed again)."),
     cmd("pane.focus", &[opt("pane"), opt("terminal")], "Focus a pane (or the pane showing a terminal). With both, a sub-agent that is shown in the pane for now stays there."),
     cmd("pane.go", &[req("direction")], "Focus the pane or focusable mod to the \"left\", \"right\", \"up\" or \"down\"."),
-    cmd("pane.resize", &[req("direction"), opt("pane"), opt("px")], "Move the border of a pane (default: the focused one) \"left\", \"right\", \"up\" or \"down\" by px (default 40), like dragging the divider."),
+    cmd("pane.resize", &[req("direction"), opt("pane"), opt("px"), opt("share")], "Move the border of a pane (default: the focused one) \"left\", \"right\", \"up\" or \"down\" by px (default 40), like dragging the divider; or give the pane a share (0 to 1) of the split in that direction, also in a tab in the back."),
+    cmd("pane.info", &[opt("pane")], "Say where a pane is in its tab (default: the focused one): its place and size in px and in columns and rows, its share of the splits around it, and the pane on each side."),
     cmd("pane.swap", &[opt("direction"), opt("pane"), opt("target")], "Swap a pane (default: the focused one) with its neighbor in a direction, or with another pane of its tab (target). Give exactly one of direction or target."),
     cmd("terminal.peek", &[req("terminal")], "Peek at a running terminal over the tab, with keep-as-tab and close controls."),
     cmd("terminal.show", &[opt("terminal"), opt("pane")], "Show a terminal in a pane for now, in place of its own (no terminal: back)."),

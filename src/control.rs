@@ -19,7 +19,7 @@ fn reply_timeout(cmd: &Value) -> Duration {
     if let Some(name) = cmd.get("do").and_then(Value::as_str) {
         let name = crate::keys::current(name);
         let action = name.split_once(':').map_or(name.as_str(), |(action, _)| action);
-        if matches!(action, "space.new" | "tab.new" | "pane.split" | "terminal.open") {
+        if matches!(action, "space.new" | "tab.new" | "pane.split" | "terminal.open" | "shell.run") {
             // A machine is dialed and starts it (`patience` in apc.rs), at once again when a folder or shell is missing.
             return Duration::from_secs(135);
         }
@@ -96,6 +96,17 @@ pub fn client(args: &[String]) -> i32 {
         println!("{}", serde_json::to_string_pretty(&crate::commands::listing()).unwrap());
         return 0;
     }
+    if args == ["commands", "--schema"] {
+        println!("{}", serde_json::to_string_pretty(&crate::commands::schema::document()).unwrap());
+        return 0;
+    }
+    let list = match args {
+        [verb, rest @ ..] if verb == "ls" => match List::parse(rest) {
+            Ok(list) => list,
+            Err(e) => return fail(&e),
+        },
+        _ => List::default(),
+    };
     let cmd = match args {
         [verb, rest @ ..] if verb == "shot" && rest.len() <= 1 => {
             let path = PathBuf::from(rest.first().map(String::as_str).unwrap_or("apollo-shot.png"));
@@ -109,12 +120,12 @@ pub fn client(args: &[String]) -> i32 {
             json!({ "shot": path })
         },
         [verb] if verb == "status" => json!({ "status": true }),
-        [verb] if verb == "ls" => json!({ "ls": true }),
+        [verb, ..] if verb == "ls" => json!({ "ls": true }),
         [verb, command, rest @ ..] if verb == "do" => match parse_args(rest) {
             Ok(a) => json!({ "do": command, "args": a }),
             Err(e) => return fail(&e),
         },
-        _ => return fail("usage: apollo-app ls | apollo-app commands | apollo-app status | apollo-app shot [file.png] | apollo-app do <command> [--arg value ... | json]"),
+        _ => return fail("usage: apollo-app ls [--space <id or name> | --mine] [--table] | apollo-app commands [--schema] | apollo-app status | apollo-app shot [file.png] | apollo-app do <command> [--arg value ... | json]"),
     };
     let mut stream = match UnixStream::connect(socket()) {
         Ok(s) => s,
@@ -125,7 +136,14 @@ pub fn client(args: &[String]) -> i32 {
     if stream.write_all(format!("{cmd}\n").as_bytes()).is_err() || BufReader::new(&stream).read_line(&mut line).is_err() {
         return fail("the window hung up");
     }
-    let reply: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+    let mut reply: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+    if reply.get("spaces").is_some() {
+        if let Err(e) = list.keep(&mut reply, std::env::var("APC_TERMINAL_ID").ok().as_deref()) { return fail(&e); }
+        if list.table {
+            print!("{}", table(&reply));
+            return 0;
+        }
+    }
     if args.first().is_some_and(|v| v == "shot") {
         if let Some(error) = reply.get("error") {
             return fail(error.as_str().unwrap_or("screenshot failed"));
@@ -138,6 +156,83 @@ pub fn client(args: &[String]) -> i32 {
         println!("{}", serde_json::to_string_pretty(&reply).unwrap_or_default());
     }
     if reply.get("error").is_some() { 1 } else { 0 }
+}
+
+/// What `ls` was asked for: one space, the one the caller's own terminal is in, a table.
+#[derive(Default, Debug, PartialEq)]
+struct List {
+    space: Option<String>,
+    mine: bool,
+    table: bool,
+}
+
+impl List {
+    fn parse(args: &[String]) -> Result<List, String> {
+        let mut list = List::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--space" => list.space = Some(args.next().ok_or("--space needs the id or the name of a space")?.clone()),
+                "--mine" => list.mine = true,
+                "--table" => list.table = true,
+                other => return Err(format!("ls takes --space <id or name>, --mine and --table, not {other:?}")),
+            }
+        }
+        if list.mine && list.space.is_some() { return Err("ls takes --space or --mine, not both".into()); }
+        Ok(list)
+    }
+
+    /// Leaves only the spaces that were asked for. `own`: the terminal this runs in.
+    fn keep(&self, world: &mut Value, own: Option<&str>) -> Result<(), String> {
+        /// A helper without a pane is in the space of the agent that started it.
+        fn holds(terminals: &Value, own: &str) -> bool {
+            terminals.as_array().into_iter().flatten().any(|t| t["terminal"] == own || t["sub_agents"].as_array().is_some_and(|s| s.iter().any(|s| s == own)) || holds(&t["started"], own))
+        }
+        let Some(spaces) = world["spaces"].as_array_mut() else { return Ok(()) };
+        if let Some(asked) = &self.space {
+            let by = if spaces.iter().any(|s| s["id"] == asked.as_str()) { "id" } else { "name" };
+            spaces.retain(|s| s[by] == asked.as_str());
+            if spaces.is_empty() { return Err(format!("no space {asked:?}")); }
+        }
+        if self.mine {
+            let own = own.filter(|own| !own.is_empty()).ok_or("ls --mine is for a terminal in the window: this runs in none")?;
+            spaces.retain(|s| s["tabs"].as_array().into_iter().flatten().any(|t| holds(&t["terminals"], own)));
+            if spaces.is_empty() { return Err(format!("{own}, where this runs, is in no space")); }
+        }
+        Ok(())
+    }
+}
+
+/// `ls --table`: a line for each terminal, and for each tab without one.
+fn table(world: &Value) -> String {
+    use unicode_width::UnicodeWidthStr;
+    // A title can hold what would move the cursor or turn the text around.
+    let cell = |v: &Value| match v.as_str().map(|s| s.chars().map(|c| if c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { ' ' } else { c }).collect::<String>()) {
+        Some(text) if !text.trim().is_empty() => text,
+        _ => "-".into(),
+    };
+    let mut rows = vec![["SPACE", "TAB", "PANE", "TERMINAL", "STATUS", "NAME"].map(str::to_owned)];
+    fn add(rows: &mut Vec<[String; 6]>, space: &str, tab: &str, terminals: &Value, cell: &dyn Fn(&Value) -> String) {
+        for t in terminals.as_array().into_iter().flatten() {
+            let name = ["agent_name", "name", "app"].iter().map(|k| cell(&t[k])).find(|name| name != "-").unwrap_or_else(|| "-".into());
+            rows.push([space.into(), tab.into(), cell(&t["pane"]), cell(&t["terminal"]), cell(&t["status"]), name]);
+            add(rows, space, tab, &t["started"], cell);
+        }
+    }
+    for space in world["spaces"].as_array().into_iter().flatten() {
+        for tab in space["tabs"].as_array().into_iter().flatten() {
+            let (space, tab_name, before) = (cell(&space["name"]), cell(&tab["name"]), rows.len());
+            add(&mut rows, &space, &tab_name, &tab["terminals"], &cell);
+            if rows.len() == before { rows.push([space, tab_name, "-".into(), "-".into(), "-".into(), "-".into()]); }
+        }
+    }
+    if rows.len() == 1 { return "No terminals.\n".into(); }
+    let widths: [usize; 5] = std::array::from_fn(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0));
+    rows.iter().map(|row| {
+        let mut line: String = row.iter().zip(widths).map(|(cell, width)| format!("{cell}{}", " ".repeat(width - cell.width() + 2))).collect();
+        line.push_str(&row[5]);
+        line + "\n"
+    }).collect()
 }
 
 /// `--name api --argv '["pi"]'` (values that parse as JSON are JSON), or one JSON object.
@@ -216,6 +311,37 @@ mod tests {
         // A machine is always a name: `null` there would mean the one in front.
         let args: Vec<String> = ["--machine", "null", "--name", "null", "--confirmed", "true"].map(String::from).into();
         assert_eq!(parse_args(&args).unwrap(), json!({ "machine": "null", "name": null, "confirmed": true }));
+    }
+
+    #[test]
+    fn a_list_is_of_one_space_or_ones_own_and_a_table_lines_up() {
+        let terminal = |address: &str, name: &str, started: Value| json!({ "terminal": address, "pane": format!("p-{address}"), "status": "idle", "app": "claude", "name": null, "agent_name": name, "sub_agents": [], "started": started });
+        let world = json!({ "recent": [], "spaces": [
+            { "id": "w1", "name": "api", "tabs": [{ "name": "1", "terminals": [terminal("t1", "修复\u{1b}[2J", json!([{ "terminal": "t9", "pane": null, "status": null, "app": null, "name": "build", "agent_name": null, "sub_agents": [], "started": [] }]))] }] },
+            { "id": "w2", "name": "api", "tabs": [{ "name": "board", "terminals": [] }] },
+            { "id": "api", "name": "web", "tabs": [{ "name": "ship it", "terminals": [terminal("t2", "", json!([]))] }] },
+        ] });
+        let list = |args: &[&str]| List::parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        let ids = |args: &[&str], own: Option<&str>| {
+            let mut world = world.clone();
+            list(args)?.keep(&mut world, own)?;
+            Ok::<_, String>(world["spaces"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>())
+        };
+        assert_eq!(ids(&[], None).unwrap(), ["w1", "w2", "api"]);
+        assert_eq!(ids(&["--space", "api"], None).unwrap(), ["api"], "an id comes before a name");
+        assert_eq!(ids(&["--space", "web"], None).unwrap(), ["api"]);
+        assert_eq!(ids(&["--mine", "--table"], Some("t9")).unwrap(), ["w1"], "a helper is where its agent is");
+        for (args, own) in [(vec!["--space", "nope"], None), (vec!["--mine"], None), (vec!["--mine"], Some("t77")), (vec!["--space"], None), (vec!["--all"], None), (vec!["--mine", "--space", "w1"], Some("t1"))] {
+            assert!(ids(&args, own).is_err(), "{args:?}");
+        }
+        assert_eq!(table(&world), "\
+SPACE  TAB      PANE  TERMINAL  STATUS  NAME
+api    1        p-t1  t1        idle    修复 [2J
+api    1        -     t9        -       build
+api    board    -     -         -       -
+web    ship it  p-t2  t2        idle    claude
+");
+        assert_eq!(table(&json!({ "spaces": [] })), "No terminals.\n");
     }
 
     #[test]

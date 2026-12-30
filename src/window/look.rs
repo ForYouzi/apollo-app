@@ -6,6 +6,8 @@
 #[cfg(unix)]
 mod day;
 mod on_core;
+#[cfg(unix)]
+mod own_commands;
 mod readme;
 #[cfg(unix)]
 mod restore;

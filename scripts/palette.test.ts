@@ -29,7 +29,7 @@ const ran: any[] = [];
 let disk: Record<string, string> = {};
 const shipped = [["graphite", false], ["ink", false], ["moss", false], ["paper", true], ["atom-one-dark", false], ["mine-light", true], ["apollo", false]];
 const values = {
-  View: class {}, div: element, svg: (path: string) => { icons.push(path); return element(); }, v_flex: element, h_flex: element, Input: { new: element }, theme: () => ({}), keys: () => [], win: () => ({ platform }),
+  View: class {}, div: element, svg: (path: string) => { icons.push(path); return element(); }, v_flex: element, h_flex: element, Input: { new: element }, theme: () => ({}), keys: () => app.keys ?? [], win: () => ({ platform }),
   commands: () => [
     { name: "app.theme", args: [{ name: "name", required: true }], about: "Use a theme." },
     { name: "mod.open", args: [{ name: "name", required: true }], about: "Open a mod." },
@@ -37,6 +37,7 @@ const values = {
     { name: "tab.rename", args: [{ name: "id", required: false }, { name: "name", required: true }], about: "Rename a tab." },
     { name: "layout.resize", args: [{ name: "id", required: true }, { name: "px", required: false }], about: "Resize." },
     { name: "tab.new", args: [{ name: "name", required: false }], about: "New tab." },
+    { name: "shell.run", args: [{ name: "line", required: true }, { name: "place", required: false }], about: "Run a line." },
     { name: "machine.add", args: [{ name: "target", required: false }], about: "Add a machine." },
     { name: "machine.rename", args: [{ name: "machine", required: false }], about: "Name a machine." },
   ], layouts: () => ["main", "apollo"], shared: (key: string) => key === "agents.sort" ? app.sort : "main", ...Object.fromEntries(["agents", "machines", "panes", "spaces", "terminals"].map((k) => [k, () => app[k] ?? []])),
@@ -266,6 +267,20 @@ test("the palette deduplicates equivalent arguments and shows the binding for th
     { section: "global", keys: "f6", action: "layout.resize:left" },
     { section: "global", keys: "f7", action: '{"args":{"px":250,"id":"left"},"command":"layout.resize"}' },
   ])).toBe("f7");
+});
+
+test("the palette lists the lines of the person's own keys", () => {
+  const bound = [
+    { section: "global", keys: "cmd-g", action: "shell.run:lazygit" },
+    { section: "global", keys: "f6", action: '{"args":{"place":"background","name":"Sync notes","line":"cd notes && git push"},"command":"shell.run"}' },
+    { section: "terminal", keys: "f7", action: "shell.run:lazygit" },
+    { section: "global", keys: "f8", action: '{"command":"shell.run","args":{"line":3}}' },
+  ];
+  app = { keys: bound };
+  const own = entries().filter((e: any) => e.name === "shell.run");
+  expect(own.map((e: any) => [e.title, e.group, keyOf(e, bound)])).toEqual([["Run lazygit", "Terminal", "cmd-g"], ["Sync notes", "Terminal", "f6"]]);
+  expect(own[1].args).toEqual({ line: "cd notes && git push", place: "background", name: "Sync notes" });
+  app = {};
 });
 
 test("the palette does what the right-click menus do, for what is shown", () => {

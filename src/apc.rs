@@ -815,7 +815,14 @@ impl Core {
 
     /// Starts a program in a new core terminal and returns its address (`tN`).
     /// Starts a terminal, here or on another machine (`on`: its name in `apc machine ls`).
+    #[cfg(test)]
     pub fn run(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value) -> Result<String> {
+        self.run_with(argv, cwd, labels, on, size, display, json!({}))
+    }
+
+    /// `more`: `env` for this program alone, and `keep` when a lost one stays gone.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_with(&self, argv: Vec<String>, cwd: Option<String>, labels: Value, on: Option<&str>, size: Option<(u16, u16)>, display: Value, more: Value) -> Result<String> {
         let mut params = json!({
             "argv": argv, "cwd": cwd, "env": Self::terminal_env(), "labels": labels, "on": on, "keep": true, "display": display,
             // The person's own program, never a template of that name.
@@ -827,6 +834,8 @@ impl Core {
         if let Some((cols, rows)) = size {
             params["size"] = json!({"cols": cols, "rows": rows});
         }
+        for (name, value) in more["env"].as_object().into_iter().flatten() { params["env"][name] = value.clone(); }
+        if let Some(keep) = more.get("keep") { params["keep"] = keep.clone(); }
         let r = match self.call("terminal.run", params) {
             // The program may be running: use its terminal rather than start a second one.
             Err(e) if error_data(&e, "started") == Some("unknown") => {

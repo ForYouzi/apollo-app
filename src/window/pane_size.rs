@@ -60,6 +60,23 @@ pub(super) fn weight(n: &Node) -> f32 {
     }
 }
 
+/// The nearest split along an axis around a pane: what shows there, and which of it holds the pane.
+fn split_of<'a>(root: &'a Node, pane: &str, axis: Axis) -> Option<(Vec<&'a Node>, usize)> {
+    let path = root.path_to(pane)?;
+    path.windows(2).rev().find_map(|step| {
+        let node = root.find(&step[0]).filter(|n| n.axis() == Some(axis))?;
+        let shown: Vec<_> = node.children().iter().filter(|n| !n.hidden).collect();
+        let at = shown.iter().position(|n| n.id == step[1])?;
+        (shown.len() > 1).then_some((shown, at))
+    })
+}
+
+/// None where a side has a size in pixels.
+fn share(children: &[&Node], at: usize) -> Option<f32> {
+    let all: f32 = children.iter().map(|n| weight(n)).sum();
+    (!children.iter().any(|n| matches!(n.size, Some(Span::Px { .. }))) && all > 0.0).then(|| weight(children[at]) / all)
+}
+
 fn inset(size: Size<Pixels>, x: f32, y: f32) -> Size<Pixels> {
     gpui::size((size.width - px(x)).max(px(0.0)), (size.height - px(y)).max(px(0.0)))
 }
@@ -263,6 +280,13 @@ impl AppWindow {
 
     /// Use the full split layout even if it has never been drawn unzoomed.
     pub(super) fn unzoomed_neighbor(&self, tab: &Tab, from: &str, dir: &str) -> Option<String> {
+        let (_, mut places) = self.split_places(tab, from)?;
+        let from = places.remove(places.iter().position(|(id, _)| id == from)?).1;
+        nearest(from, dir, places, &self.pane_history)
+    }
+
+    /// The area of a tab, and where each of its panes is there as split, also one never drawn.
+    fn split_places(&self, tab: &Tab, focused: &str) -> Option<(Bounds<Pixels>, Vec<(String, Bounds<Pixels>)>)> {
         let (context, area) = self.context_area()?;
         let frame = match context.content() {
             Some(Content::Context { pane: Some(frame), .. }) if frame.lone || tab.root.panes().len() > 1 => Some(frame),
@@ -272,11 +296,63 @@ impl AppWindow {
         let (y, x) = padding(context);
         let origin = self.bounds.borrow().get(&context.id)?.origin + point(px(x * zoom), px(y * zoom));
         let bounds = Bounds::new(origin, inset(area, 2.0 * x * zoom, 2.0 * y * zoom));
-        let focused = tab.root.path_to(from)?.into_iter().collect();
-        let geometry = |id: &str| block_bounds(&tab.root, bounds, id, frame, &focused, zoom);
-        let candidates = tab.root.visible_blocks().into_iter().filter(|n| n.is_pane() && n.id != from)
-            .filter_map(|n| Some((n.id.clone(), geometry(&n.id)?)));
-        nearest(geometry(from)?, dir, candidates, &self.pane_history)
+        let focused = tab.root.path_to(focused)?.into_iter().collect();
+        let places = tab.root.visible_blocks().into_iter().filter(|n| n.is_pane())
+            .filter_map(|n| Some((n.id.clone(), block_bounds(&tab.root, bounds, &n.id, frame, &focused, zoom)?)));
+        Some((bounds, places.collect()))
+    }
+
+    /// `pane.info`: where a pane is in its tab as split, also in a tab in the back or beside a zoomed
+    /// pane. Pixels are those of `pane.resize`: without the zoom.
+    pub(super) fn pane_info(&self, pane: &str, window: &Window) -> Result<Value, String> {
+        let (Some(space), Some(tab)) = (self.model.space_of(pane), self.model.tab_of(pane)) else { return Err(format!("no pane {pane:?}")) };
+        let (area, places) = self.split_places(tab, pane).ok_or("the tabs are not on screen, so no pane has a place")?;
+        let at = places.iter().find(|(id, _)| id == pane).ok_or_else(|| format!("no pane {pane:?}"))?.1;
+        let others: Vec<_> = places.iter().filter(|(id, _)| id != pane).cloned().collect();
+        let round = |v: Pixels| (f32::from(v) / settings::zoom()).round();
+        let beside = |dir: &str| nearest(at, dir, others.iter().cloned(), &[]);
+        let share = |axis| split_of(&tab.root, pane, axis).and_then(|(children, at)| Some((f64::from(share(&children, at)?) * 1000.0).round() / 1000.0));
+        let terminal = self.terminal_in(pane);
+        let grid = terminal.as_ref().and_then(|_| {
+            let path = tab.root.path_to(pane)?.into_iter().collect();
+            self.displayed_size(&tab.root, tab.root.panes().len(), pane, &path, window)
+        });
+        Ok(json!({
+            "pane": pane, "tab": tab.id, "space": space.id, "terminal": terminal, "zoomed": tab.zoomed.as_deref() == Some(pane),
+            "x": round(at.left() - area.left()), "y": round(at.top() - area.top()), "width": round(at.size.width), "height": round(at.size.height),
+            "tab_width": round(area.size.width), "tab_height": round(area.size.height),
+            "columns": grid.map(|g| g.0), "rows": grid.map(|g| g.1),
+            "share": { "width": share(Axis::Row), "height": share(Axis::Column) },
+            "left": beside("left"), "right": beside("right"), "up": beside("up"), "down": beside("down"),
+        }))
+    }
+
+    /// `pane.resize` with a share: the pane's side of the nearest split along the axis of `dir` takes
+    /// that much of it, from its neighbor there. What it has then, as neither side goes below a twentieth.
+    pub(super) fn share_pane(&mut self, pane: &str, dir: &str, wanted: f64) -> Result<Value, String> {
+        let axis = match dir {
+            "left" | "right" => Axis::Row,
+            "up" | "down" => Axis::Column,
+            _ => return Err(format!("direction must be left, right, up or down, not {dir:?}")),
+        };
+        if !(wanted > 0.0 && wanted < 1.0) { return Err("share is a number between 0 and 1".into()); }
+        let tab = self.model.tab_of(pane).ok_or_else(|| format!("no pane {pane:?}"))?;
+        let (id, root) = (tab.id.clone(), &tab.root);
+        let (children, at) = split_of(root, pane, axis).ok_or(if axis == Axis::Row { "that pane has no pane left or right of it" } else { "that pane has no pane above or below it" })?;
+        share(&children, at).ok_or("that split has a fixed size")?;
+        let after = at + 1 < children.len() && (at == 0 || matches!(dir, "right" | "down"));
+        let other = if after { at + 1 } else { at - 1 };
+        let both = weight(children[at]) + weight(children[other]);
+        let all: f32 = children.iter().map(|n| weight(n)).sum();
+        let mine = (wanted as f32 * all).clamp(both * 0.05, both * 0.95);
+        let sizes = [(children[at].id.clone(), mine), (children[other].id.clone(), both - mine)];
+        let tab = self.model.tab_mut(&id).unwrap();
+        for (node, weight) in sizes {
+            if let Some(node) = tab.root.find_mut(&node) { node.size = Some(Span::Weight { weight }); }
+        }
+        self.share_tab(&id);
+        let has = self.model.tab_of(pane).and_then(|tab| { let (children, at) = split_of(&tab.root, pane, axis)?; share(&children, at) });
+        Ok(json!({ "share": has.map(|s| (f64::from(s) * 1000.0).round() / 1000.0) }))
     }
 
     /// The block tabs show in, and the area it was last drawn with.
