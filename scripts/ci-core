@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# TODO: apollo-core v0.1.0 is not released yet; once it is, remove this file and its steps in ci.yml, and test-resume downloads it.
+#
+#   scripts/ci-core <folder>    apollo-core and apc, built from a pinned commit
+set -euo pipefail
+commit=f4ab6bd6d1cb129f920593f6a22331cfbee67ff7
+mkdir -p "$1"
+out=$(cd "$1" && pwd)
+source=$(mktemp -d)
+git -C "$source" init -q
+git -C "$source" remote add origin https://github.com/ForYouzi/apollo-core
+git -C "$source" fetch -q --depth 1 origin "$commit"
+git -C "$source" checkout -q FETCH_HEAD
+git -C "$source" submodule update -q --init --depth 1
+cd "$source"
+# As its releases are built, but for the slow optimization of the whole program.
+CARGO_TARGET_DIR="$source/target" CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  cargo build --release --locked -p apollo-core
+if [[ ${RUNNER_OS:-} == Windows ]]; then
+  cp target/release/apollo-core.exe "$out/apollo-core.exe"
+  cp target/release/apollo-core.exe "$out/apc.exe"
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-conpty.ps1 -Dest "$(cygpath -w "$out")"
+else
+  cp target/release/apollo-core "$out/apollo-core"
+  ln -sf apollo-core "$out/apc"
+fi
+"$out/apc" --version

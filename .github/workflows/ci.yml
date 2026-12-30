@@ -156,12 +156,28 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             "${only[@]}" "${threads[@]}"
+      - name: Restore apollo-core
+        if: runner.os != 'macOS'
+        id: core
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core
+          key: core-${{ matrix.platform }}-${{ hashFiles('scripts/ci-core') }}
+      - name: Build apollo-core
+        if: runner.os != 'macOS' && steps.core.outputs.cache-hit != 'true'
+        run: scripts/ci-core target/core
+      - name: Save apollo-core
+        if: runner.os != 'macOS' && steps.core.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/core
+          key: ${{ steps.core.outputs.cache-primary-key }}
       # A real apollo-core, crashed. By hand on a Mac.
       - name: Claude Code comes back after a crash
         if: runner.os != 'macOS'
         timeout-minutes: 10
         run: |
-          scripts/test-resume cargo test --locked $PKGS \
+          APC_BIN="$PWD/target/core" scripts/test-resume cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --bins
@@ -190,6 +206,16 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --test shot_pixels
+      - name: Windows of Apollo on a real apollo-core
+        if: matrix.platform == 'linux-x86_64'
+        timeout-minutes: 15
+        run: |
+          program=$(cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1)
+          APC_BIN="$PWD/target/core" scripts/on-core "$program"
       # v1.0.0 must look like v0.2.5 (ForYouzi/apollo-core#7, U1): both are drawn here and compared.
       - name: Restore the old version's pictures program
         if: matrix.platform == 'linux-x86_64'
