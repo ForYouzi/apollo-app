@@ -73,21 +73,28 @@ export function playSound(sound: string): null;
  * the call returns; terminal.keep/park finish in the background and toast on failure.
  * A rename without a name is asked for;
  * "" gives the space or tab Apollo's automatic name again. The main ones:
- * Spaces: space.new {name?, folder?, tab?, argv?, task?, machine?, focus?}, space.close {id?}, space.rename {id?, name},
+ * Spaces: space.new {name?, folder?, tab?, argv?, task?, machine?, focus?, env?}, space.close {id?}, space.rename {id?, name},
  *   space.color {id?, color}, space.move {id, index}, space.select {index | id}, space.next, space.prev.
- * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?} (argv: an agent, task: its first message)
+ * Git worktrees: worktree.list {space?, folder?, machine?}, worktree.new {branch?, from?, path?, name?, space?, folder?, machine?, tab?, argv?, task?, focus?},
+ *   worktree.open {branch | path, space?, folder?, machine?, focus?}, worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?}.
+ *   new and open without a branch or path, and remove without confirmed, open their dialog; ask() gives what the others found or made.
+ * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?, env?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
- *   tab.close {id?}, tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
+ *   tab.close {id?, confirmed?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
  *   tab.next, tab.prev.
  * New spaces and tabs take focus by default. Boolean focus: false keeps the shown
  * space, selected tab and keyboard focus; background tabs are appended in creation order.
  * With no space shown, a new space is shown even with focus: false.
- * Panes: pane.split {direction: "right" | "down", pane?}, pane.close {pane?}, pane.zoom {pane?}, pane.rename {pane?, name},
- *   pane.resize {direction, pane?, px?},
+ * env: variables for the program, { NAME: "value" }; also for pane.split and terminal.open.
+ * Panes: pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?} (ratio: the part the split pane keeps),
+ *   pane.move {to: "tab" | "space" | an id, pane?, place?, focus?} (its program runs on), pane.next, pane.prev, pane.last, pane.close {pane?, confirmed?}, pane.zoom {pane?}, pane.rename {pane?, name},
+ *   pane.resize {direction, pane?, px? | share?},
  *   pane.focus {pane | terminal} (both: a sub-agent terminal.show put there stays), pane.go {direction}, pane.swap {pane?, direction | target}.
  *   Pane menus get target { pane, terminal }.
- * Terminals: terminal.open {argv?, folder?, place?: "tab" | "right" | "down"}, terminal.kill {terminal},
- *   terminal.keep {terminal, place?} (a running one without a pane, e.g. a sub-agent, gets one),
+ * Terminals: terminal.open {argv?, folder?, place?: "tab" | "right" | "down", ratio?, focus?, env?}, terminal.kill {terminal, confirmed?},
+ *   terminal.clear {terminal?} (screen and history), terminal.history {terminal?} (all of it, in the person's editor on that machine),
+ *   shell.run {line, place?: "popup" | "tab" | "right" | "down" | "background", folder?, name?, width?, height?} (a shell line of the person's own),
+ *   terminal.keep {terminal, place?} (a running one without a pane, e.g. a sub-agent, gets one; one in the background goes back to its space),
  *   terminal.park {terminal} (its pane goes, it keeps running; the menu's "Send back"),
  *   terminal.peek {terminal} (peek over the tab, with keep-as-tab and close),
  *   terminal.show {terminal?, pane?} (shown in the pane for now, in place of its own), terminal.copy, terminal.paste,
@@ -101,7 +108,8 @@ export function playSound(sound: string): null;
  *   terminal.right_click {to: "program" | "menu", terminal?} (right-clicks to a program that takes the mouse; Shift: the menu).
  *   terminal.scroll {lines | pages | to: "top" | "bottom", terminal?} (Apollo's view of the history: negative goes up; pages may be fractional).
  * Machines: machine.add {target?}, machine.connect | disconnect | update {machine?}, machine.rename {machine?, name}, machine.remove {machine?}.
- * Agents: agent.rename {terminal?, name, kind?}, agent.interrupt {terminal?}, agent.next, agent.prev, agent.select {index} (1 = first), agent.focus {terminal} (sub-agents too).
+ * Agents: agent.rename {terminal?, name, kind?}, agent.interrupt {terminal?}, agent.next, agent.prev, agent.select {index} (1 = first), agent.focus {terminal} (sub-agents too), agent.alert (the newest that waits),
+ *   agent.background {terminal?} (its pane goes, it runs on in the background).
  * Layout (the shown layout's nodes by id): layout.toggle|show|hide {id}, layout.resize {id, px | weight},
  *   layout.select {stack, child}, layout.set {layout} (personal trees; shipped layouts: click/look fields only), layout.switch {name?} (no name: the next one).
  *   layout.clone {name, as?} duplicates and switches; mod.clone {name, as?} duplicates a mod.
@@ -111,10 +119,15 @@ export function playSound(sound: string): null;
  *   Shipped layouts/mods are replaced at start; edits move to <name>-edited.
  *   Apollo (main) inherits settings; Terminals brings its own look. Clone to change shipped looks beyond theme picks.
  *   layout.reset {name?} resets a shipped layout and its clicks.
- * App: mod.open {name}, overlay.close {id?}, app.help, app.reset, app.theme {name}, app.zoom_in|zoom_out|zoom_reset.
+ * App: mod.open {name}, overlay.close {id?}, app.help, app.reset, app.theme {name}, app.zoom_in|zoom_out|zoom_reset, app.notify {title, body?, level?}.
  * Mods: "<mod>.<command>" delivers <command> to that mod's nextCommand().
  */
 export function run(name: string, args?: Record<string, unknown>): null;
+
+/** Runs a command as `run` does, and gives what it answers in the end: what `apollo-app do` prints.
+ *  A command that fails answers with `error` (the reason) and shows no notice; the mod says it.
+ *  A command that asks the person, or has nothing to say, answers before it is done. */
+export function ask(name: string, args?: Record<string, unknown>): Promise<Record<string, unknown> & { error?: string }>;
 
 export type Status = "working" | "blocked" | "done" | "idle";
 
@@ -211,9 +224,13 @@ export interface Program {
 
 export interface AgentInfo {
   address: string;
-  /** "" for one another agent started that has no pane: `agent.focus` opens it. Its tab is "" too,
-   *  tab_index 0, and its space is its starter's. It is never "done": it reports to its starter. */
+  /** "" for one without a pane: `agent.focus` opens it. Its tab is "" too, and tab_index 0. One that
+   *  another agent started has the space of that one, and is never "done": it reports to its starter. */
   pane: string;
+  /** It runs without a pane and no agent started it, or it was started by such a one. `space` is the
+   *  one it came from ("" when that is gone; `space_name` is then its folder's name), and pane_name
+   *  and tab_name are what its pane and its tab were called. */
+  background: boolean;
   space: string;
   space_name: string;
   tab: string;
@@ -234,20 +251,25 @@ export interface AgentInfo {
   /** Its pane's name (`pane.rename`), or null. */
   pane_name: string | null;
   /** The name someone gave this agent (`agent.rename`), or null. Show it before anything else, then
-   *  pane_name. apollo-core keeps it, for the kind of agent it was given to. */
+   *  pane_name. No other agent on its machine has it. apollo-core keeps it, for the kind of agent it was given to. */
   agent_name: string | null;
   /** Higher = changed more recently. */
   seq: number;
   /** Pinned with `terminal.pin`, on any apollo-core client. */
   pinned: boolean;
   focused: boolean;
+  /** The agent it stands below in a list: that one started it, and it has no pane of its own. Null for one with a pane. */
+  starter: string | null;
+  /** How many agents are above it there: 0 without a starter. */
+  depth: number;
 }
 
 /** Agents, in space, tab, pane order: terminals whose program reports a status,
- *  and terminals running a known agent (programs.json entries with `run`)
+ *  and terminals running a known agent (one Apollo knows, or a programs.json entry with `run`)
  *  that hasn't reported, as `idle` (the core resets a status whenever the terminal's
  *  own shell is in front, even for a moment). Agents that one of them started and that have no pane
- *  come after it, on any machine; other programs it started are only in `terminals()`. Live. */
+ *  come right after it, on any machine, with `starter` and `depth`; other programs it started are only in `terminals()`.
+ *  Those in the background are at the end. Live. */
 export function agents(): AgentInfo[];
 
 /** History scroll as Ghostty reports it, read fresh by panes().
@@ -481,8 +503,13 @@ export function presentUpdateNotes(versions: string[]): null;
  *  Apollo is using WSL. The field is omitted otherwise. */
 export function settings(): Record<string, unknown>;
 
-/** Every key binding: { section, keys, action }. */
+/** Every key binding: { section, keys, action }. For lists of keys; a hint shows `directKey()`. */
 export function keys(): { section: string; keys: string; action: string }[];
+
+/** The key that a menu, a button or a hint shows for one of these actions, as keys.json writes it, or
+ *  null: `directKey("pane.split:right")`. It works everywhere in the window with one press. A key that
+ *  needs another one before it (`"ctrl-b x"`) is shown only in the command palette and in lists of keys. */
+export function directKey(...actions: string[]): string | null;
 
 export interface OverlaySpec {
   /** One mod, or `layout`. */
