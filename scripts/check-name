@@ -25,11 +25,23 @@ rest() {
 }
 
 found=0
-git grep -nIi 'herdr' -- . "${allowed[@]/#/:!}" "${some[@]/#/:!}" && found=1
-git grep -nIwi 'hc' -- . "${allowed[@]/#/:!}" "${some[@]/#/:!}" && found=1
-git ls-files | grep -iE 'herdr|(^|/)hc(\.|$)' && found=1
+# grep says 1 for nothing found, and more when it could not look.
+look() {
+  local status=0
+  "$@" || status=$?
+  case $status in
+    0) found=1 ;;
+    1) ;;
+    *) echo "check-name: could not look: $1 $2 ended with $status" >&2; exit 1 ;;
+  esac
+}
+look git grep -nIi 'herdr' -- . "${allowed[@]/#/:!}" "${some[@]/#/:!}"
+look git grep -nIwi 'hc' -- . "${allowed[@]/#/:!}" "${some[@]/#/:!}"
+files=$(git ls-files) || { echo "check-name: could not list the files" >&2; exit 1; }
+look grep -iE 'herdr|(^|/)hc(\.|$)' <<<"$files"
 for file in "${some[@]}"; do
-  rest "$file" | grep -niE 'herdr|\bhc\b' | sed "s|^|$file:|" && found=1
+  text=$(rest "$file") || { echo "check-name: could not read $file" >&2; exit 1; }
+  look grep -niE --label="$file" -H 'herdr|\bhc\b' <<<"$text"
 done
 if [[ $found == 1 ]]; then
   echo "The old name is written above. Use apollo, apollo-app, apollo-core or apc." >&2
