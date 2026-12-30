@@ -367,7 +367,7 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
     let block = json!({"id":"test","type":"column","children":[{"id":"one","type":"block","content":{"agent":"focused"}}]});
     let (view, cx) = open_window(cx, "unused", "", tab.clone());
     // What the core is told, in words: `kill t1`, `close t3`.
-    let (send, told) = std::sync::mpsc::channel();
+    let (send, all_told) = std::sync::mpsc::channel();
     let streams: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
     let (attached, send_close) = (streams.clone(), send.clone());
     let core = crate::apc::with_test_closes(move |request| {
@@ -387,6 +387,8 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
         cx.executor().advance_clock(std::time::Duration::from_millis(100));
         cx.run_until_parked();
     };
+    // What the core is told goes through a thread, in its order: once this is answered, all before it is there.
+    let arrived = |cx: &mut gpui::VisualTestContext| { view.update_in(cx, |this, _, _| this.core.clone()).call("server.status", json!({})).unwrap(); };
     let mut wrong = Vec::new();
     let mut row = 0;
     for &(front, ways, kills, closes, after) in ENDS { for way in ways.split(", ") {
@@ -421,6 +423,13 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
             else if front == "agent in a block, tab u chosen" { this.run("agent.focus", json!({"terminal":id("t1")}), window, cx); this.run("tab.select", json!({"id":id("u")}), window, cx); }
         });
         settle(cx);
+        // Attaching takes a real thread: without its stream there is none to close.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while front.starts_with("child") && !view.update_in(cx, |this, _, cx| this.terms.values().any(|t| t.address == id("t3") && t.view.read(cx).is_attached())) {
+            assert!(std::time::Instant::now() < end, "never attached: {front} | {way}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            settle(cx);
+        }
         // The child is stopped with Ctrl+Z; its end is known; only its stream has ended yet.
         if front.ends_with("stopped") { (live[2]["suspended"], live[2]["foreground"]["argv"]) = (true.into(), json!(["zsh"])); }
         let later = front.ends_with(" 1 s later");
@@ -441,7 +450,8 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
         });
         settle(cx);
         if later { cx.executor().advance_clock(std::time::Duration::from_secs(1)); }
-        told.try_iter().count();
+        arrived(cx);
+        all_told.try_iter().count();
 
         let pane = id(if front == "shell" || front.ends_with("went to t2") { "p2" } else { "p" });
         let answer = view.update_in(cx, |this, window, cx| {
@@ -469,7 +479,8 @@ fn what_ends(cx: &mut gpui::TestAppContext) {
             }
         });
         settle(cx);
-        let mut told: Vec<String> = told.try_iter().collect();
+        arrived(cx);
+        let mut told: Vec<String> = all_told.try_iter().collect();
         told.sort();
         let of = |what: &str| told.iter().filter_map(|t| t.strip_prefix(what)?.strip_prefix(own.as_str())).map(str::to_owned).collect::<Vec<_>>();
         let killed = of("kill ");
