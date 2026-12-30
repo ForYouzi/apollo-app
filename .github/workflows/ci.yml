@@ -250,9 +250,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Test vendored gpui-base
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: bash scripts/test-base --no-opt -- --test-threads 4
       - name: Install Bun
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           if [ "$RUNNER_OS" = Windows ]; then # Its installer needs unzip, which is not there.
             curl -fsSLo "$RUNNER_TEMP/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip
@@ -264,18 +265,18 @@ jobs:
           fi
       # What the Changes page has git do to a person's files, with each system's own git and shell.
       - name: Test Changes on real repositories
-        if: matrix.platform != 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform != 'linux-x86_64' }}
         run: bun test scripts/changes-repo.test.ts --timeout 60000
       - name: Test Bun scripts
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
           bun install --frozen-lockfile
           bun run test:scripts
       - name: Only one name
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: scripts/check-name
       - name: Check documentation
-        if: matrix.platform == 'linux-x86_64'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: |
           bun test scripts/docs.test.ts scripts/mac-notarize.test.ts
           bun scripts/docs.ts check
