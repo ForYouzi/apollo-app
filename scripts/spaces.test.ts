@@ -280,6 +280,11 @@ test("the list follows what apollo-core tells of the machines, and asks once", a
   view.machines = []; // Told once, it counts once: a later answer stays.
   view.grouped(theme, false);
   expect([view.machines, calls.length]).toEqual([[], 1]);
+  view.refreshMachines(cx); // Its answer is from before what comes now.
+  env.records = [{ name: "cloud", state: "connected" }];
+  view.grouped(theme, false);
+  await Promise.all(tasks);
+  expect(view.machines).toEqual(env.records);
 });
 
 test("temporary reconnects remain temporary", async () => {

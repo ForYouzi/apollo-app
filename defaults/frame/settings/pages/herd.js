@@ -22,6 +22,9 @@ function herdAddAction(status) {
   return null;
 }
 
+// How a machine is called now: it can get another name while something is done to it.
+const machineById = id => id && machineRecords()?.find(m => m.id === id);
+
 export const herdEnabled = () => Boolean(shared("herd.enabled"));
 
 export const herdPage = {
@@ -50,8 +53,12 @@ export const herdPage = {
   // The list as apollo-core told it since it was asked for.
   followMachines() {
     const records = machineRecords(), told = JSON.stringify(records);
-    if (!records || told === this.machinesTold) return;
+    if (told === this.machinesTold || !(records || this.machinesTold)) return;
     this.machinesTold = told;
+    if (!records) { // It is gone, and what it was doing with it.
+      this.machineList = this.machineList.map(({ updating, ...m }) => m);
+      return;
+    }
     this.machineList = records;
     this.machineError = null;
   },
@@ -102,9 +109,11 @@ export const herdPage = {
 
   async readMachines(all) {
     const herd = herdEnabled() ? herdCommand(["network", "status"]).catch(error => ({ error })) : Promise.resolve(null);
+    const told = JSON.stringify(machineRecords());
     try {
       if (!all) return;
       const r = await apc(["machine", "ls", "--json"]);
+      if (machineRecords() && JSON.stringify(machineRecords()) !== told) return; // Told meanwhile: newer than this answer.
       if (r.code !== 0) throw new Error(r.stderr || r.stdout || "Couldn't read machines.");
       const list = JSON.parse(r.stdout).machines;
       if (!Array.isArray(list)) throw new Error("Couldn't read machines.");
@@ -141,24 +150,25 @@ export const herdPage = {
     this.machineEdit = null;
     this.handle.focus();
     cx.notify();
+    const id = machineRecords()?.find(m => m.name === machine)?.id, name = () => machineById(id)?.name ?? machine;
     cx.spawn(async (cx) => {
       try {
         const args = ["machine", action, machine];
-        const r = await (action === "update" ? this.updateMachine(machine, args, cx) : apc(args));
+        const r = await (action === "update" ? this.updateMachine(id, args, cx) : apc(args));
         let payload = null;
         try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
         const message = action === "update"
-          ? `Updated ${machineLabel(machine)}${payload?.version ? ` to apc ${payload.version.replace("apollo-core ", "")}` : ""}; its terminals kept running.`
+          ? `Updated ${machineLabel(name())}${payload?.version ? ` to apc ${payload.version.replace("apollo-core ", "")}` : ""}; its terminals kept running.`
           : `Removed ${machineLabel(machine)}; its terminals keep running there.`;
-        if (action === "update") this.machineResults[machine] = { message, ok: true };
+        if (action === "update") this.machineResults[name()] = { message, ok: true };
         else {
           this.machineNotice = message;
           const { [machine]: _, ...names } = shared("machines.names") ?? {};
           setShared("machines.names", names);
         }
       } catch (e) {
-        this.machineResults[machine] = { message: String(e), ok: false };
+        this.machineResults[name()] = { message: String(e), ok: false };
       } finally {
         await this.refreshMachines();
         delete this.machineBusy[machine];
@@ -167,15 +177,15 @@ export const herdPage = {
     });
   },
 
-  // `exec` waits ten minutes at most. apollo-core goes on, and the machine's record says until when.
-  async updateMachine(machine, args, cx) {
-    const record = () => machineRecords()?.find(m => m.name === machine);
+  // `exec` waits ten minutes at most. apollo-core goes on, for an hour at most, and the machine's record says until when.
+  async updateMachine(id, args, cx) {
+    const record = () => machineById(id), end = Date.now() + 3600000;
     try {
       return await exec("apc", args, { timeout: 600000 });
     } catch (error) {
       if (!record()?.updating) throw error;
-      while (record()?.updating) await cx.sleep(1000);
-      const now = record(), done = now?.state === "connected" && !this.olderCore(now.version, updates().core.version);
+      while (record()?.updating && Date.now() < end) await cx.sleep(1000);
+      const now = record(), done = now?.state === "connected" && !now.updating && !this.olderCore(now.version, updates().core.version);
       return done ? { code: 0, stdout: JSON.stringify({ version: now.version }) } : { code: 1, stderr: now?.why };
     }
   },
@@ -254,13 +264,13 @@ export const herdPage = {
     return row;
   },
 
-  // A machine the person disconnected. A member of the network has the name it has there, and only an admin removes it.
+  // A machine the person disconnected. A member of the herd has the name it has there, and only an admin removes it.
   offRow(t, { name }) {
-    const member = this.machineList?.find(m => m.name === name)?.network;
+    const member = herdEnabled() && this.machineList?.find(m => m.name === name)?.network;
     return this.row(t, machineLabel(name), "Disconnected. Its terminals keep running there.", h_flex().flex_none().gap(6).items_center()
       .child(this.button(t, `st-m-on-${name}`, "Connect", () => run("machine.connect", { machine: name }), "primary"))
       .when(!member, el => el.child(this.button(t, `st-m-rename-${name}`, "Rename", () => run("machine.rename", { machine: name }))))
-      .when(!member || this.herd?.admin !== false, el => el.child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger"))));
+      .when(!member || this.herd?.admin, el => el.child(this.button(t, `st-m-rm-${name}`, "Remove", () => run("machine.remove", { machine: name }), "danger"))));
   },
 
   selectWsl(value, cx) {

@@ -684,6 +684,11 @@ impl Core {
         let _ = self.lost.recv().await;
     }
 
+    pub fn gone(&self) -> bool { self.lost.is_closed() }
+
+    #[cfg(test)]
+    pub fn lose(&self) { self.lost.close(); }
+
     pub fn send(&self, channel: u32, kind: u8, payload: &[u8]) {
         let _ = self.writer.send(encode(channel, kind, payload));
     }

@@ -178,8 +178,10 @@ export default class Spaces extends View {
   }
 
   refreshMachines(cx) {
+    const told = JSON.stringify(machineRecords());
     cx.spawn(async cx => {
-      try { const r = await apc(["machine", "ls", "--json"]); if (r.code === 0) this.list(JSON.parse(r.stdout).machines ?? []); } catch {}
+      // What was told meanwhile is newer than the answer.
+      try { const r = await apc(["machine", "ls", "--json"]); if (r.code === 0 && (!machineRecords() || JSON.stringify(machineRecords()) === told)) this.list(JSON.parse(r.stdout).machines ?? []); } catch {}
       cx.notify();
     });
   }
