@@ -597,6 +597,8 @@ fn differences(before: &std::path::Path, after: &std::path::Path, allowed: &str)
                     if !free { off.push((x, y)); }
                 }
                 if !off.is_empty() {
+                    // Something differs: which of its rules are needed shows when the picture is right.
+                    for rule in &mut its { rule.2 = true; }
                     let (left, top) = (off.iter().map(|p| p.0).min().unwrap(), off.iter().map(|p| p.1).min().unwrap());
                     let (right, bottom) = (off.iter().map(|p| p.0).max().unwrap(), off.iter().map(|p| p.1).max().unwrap());
                     wrong.push(format!("{name}: {} pixels differ in {left},{top},{},{}", off.len(), right - left + 1, bottom - top + 1));
