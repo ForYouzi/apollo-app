@@ -225,7 +225,7 @@ fn local(address: &str) -> &str { crate::mirror::local(address, address.split_on
 /// be started again.
 pub fn fits(layout: &Layout, core: &Core, machine: &str, clock: &Clock, live: &HashMap<String, Value>, tried: &HashSet<String>) -> bool {
     let here = || live.iter().filter(|(address, _)| of(address) == machine).map(|(a, r)| (a.as_str(), r));
-    waiting(layout, here()).iter().all(|terminal| tried.contains(terminal))
+    waiting(layout, here()).iter().all(|terminal| tried.contains(terminal)) && unseen(layout, core, here()).is_empty()
         && apollo_layout::fits(layout, &seen(layout, core, clock, here().map(|(a, r)| living(a, r)).collect()))
 }
 
@@ -239,6 +239,15 @@ fn loose<'a>(layout: &Layout, machine: &str, live: &'a HashMap<String, Value>) -
     live.iter().filter(|(address, record)| of(address) == machine && placed.contains(local(address))
         && (record["keep"] == false || record["die_with_parent"] == true) && !apc::of_apollo_tui(address, live))
         .map(|(address, record)| (local(address), record)).collect()
+}
+
+/// The label of a person's own command over the tabs of one window: which one (a `Writer`).
+pub const POPUP: &str = "apollo.popup";
+
+/// The commands that ran over the tabs of windows of this computer that are gone.
+fn unseen<'a>(layout: &Layout, core: &Core, records: impl Iterator<Item = (&'a str, &'a Value)>) -> Vec<String> {
+    let of_gone = |record: &Value| record["labels"][POPUP].as_str().and_then(|by| serde_json::from_str::<Writer>(by).ok()).is_some_and(|by| by.is_gone(computer(core)));
+    records.filter(|(address, record)| of_gone(record) && !layout.remembers(local(address))).map(|(address, _)| local(address).to_owned()).collect()
 }
 
 /// Whether the programs of the layout have what goes with their places: their labels, and that they go on.
@@ -277,7 +286,8 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock) -> anyhow::Result<Vec<S
         // Also one that a script started for a space: when the agent that started it ends, it goes on.
         let name = listed.keys().next().map_or("", |address| of(address));
         let at = |terminal: &str| crate::mirror::qualify(terminal, on(machine));
-        for (terminal, record) in loose(&done.layout, name, &listed) { keep(core, &at(terminal), record["die_with_parent"] == true); }
+        for (terminal, record) in loose(&done.layout, name, &listed) { keep(core, &at(terminal), record); }
+        end(core, machine, unseen(&done.layout, core, listed.iter().map(|(a, t)| (a.as_str(), t))));
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, clock, ended, timeout)?; }
         let folder = |terminal: &str| listed.iter().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["cwd"].as_str().map(str::to_owned));
@@ -286,10 +296,13 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock) -> anyhow::Result<Vec<S
     Ok(Vec::new())
 }
 
-/// `tied`: it would have ended with its starter, and does again when a person sends it back.
-fn keep(core: &Core, address: &str, tied: bool) {
+fn keep(core: &Core, address: &str, record: &Value) {
+    let mut labels = json!({});
+    // It would have ended with its starter, and does again when a person sends it back.
+    if record["die_with_parent"] == true { labels["apollo.untied"] = "1".into(); }
+    if record["labels"][POPUP].is_string() { labels[POPUP] = "".into(); }
     let kept = core.call("terminal.keep", json!({"terminal":address, "keep":true, "outlive_parent":true}));
-    let noted = kept.and_then(|_| if tied { core.call("terminal.label", json!({"terminal":address, "labels":{"apollo.untied":"1"}})) } else { Ok(Value::Null) });
+    let noted = kept.and_then(|_| if labels == json!({}) { Ok(Value::Null) } else { core.call("terminal.label", json!({"terminal":address, "labels":labels})) });
     if let Err(e) = noted { crate::logs::error!("cannot keep {} over a restart: {}", crate::logs::terminal(address), crate::logs::why(e.as_ref())); }
 }
 
@@ -467,6 +480,31 @@ mod tests {
             repair(&core, "", &clock).unwrap();
             assert_eq!(!document.lock().unwrap().1["pending"].as_object().unwrap().is_empty(), waits);
             assert!(clock.now_ms().abs_diff(there) < 10_000);
+        }
+    }
+
+    #[test]
+    fn a_command_over_the_tabs_of_a_window_that_died_ends() {
+        let mut gone = std::process::Command::new(std::env::current_exe().unwrap()).arg("--help").stdout(std::process::Stdio::null()).spawn().unwrap();
+        gone.wait().unwrap();
+        let by = |computer: &str, pid: u32| json!(Writer { pid, ..Writer::here(computer) }).to_string();
+        let (dead, alive) = (gone.id(), std::process::id());
+        for machine in ["", "box"] {
+            let at = |id: &str| crate::mirror::qualify(id, on(machine));
+            // t1 has a place by now. What ran before windows said which one it was is left alone.
+            let all = [("t1", by("here", dead)), ("t5", by("here", dead)), ("t6", by("here", alive)), ("t7", by("other", dead)), ("t8", "1".into())];
+            let live: HashMap<String, Value> = all.into_iter().map(|(id, by)| (at(id), json!({ "address": at(id), "created_ms": 1, "keep": id == "t1", "labels": { "apollo.popup": by } }))).chain([(at("t2"), json!({ "address": at("t2"), "created_ms": 1, "keep": true }))]).collect();
+            let ended = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (hears, listed) = (ended.clone(), live.values().cloned().collect::<Vec<_>>());
+            let mut core = apc::with_test_rpc(move |request| Some(Ok(match request["method"].as_str().unwrap() {
+                "doc.get" => json!({ "version": 1, "value": layout() }),
+                "terminal.list" => json!({ "terminals": listed }),
+                method => { if method == "terminal.kill" { hears.lock().unwrap().push(request["params"]["terminal"].clone()); } json!({}) }
+            })));
+            std::sync::Arc::get_mut(&mut core).unwrap().hello = json!({ "core": { "id": "here" } });
+            assert!(!fits(&layout(), &core, machine, &Clock::default(), &live, &HashSet::new()));
+            repair(&core, machine, &Clock::default()).unwrap();
+            assert_eq!(*ended.lock().unwrap(), [json!(at("t5"))]);
         }
     }
 

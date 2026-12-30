@@ -138,3 +138,28 @@ fn keys_run_a_persons_own_commands_on_a_real_core() {
     look.edit(|this, window, cx| this.drain_documents(window, cx));
     until(&mut look, "it ends with the window", |_| !alive(&last));
 }
+
+#[::std::prelude::v1::test]
+fn a_command_over_the_tab_ends_with_its_window_on_a_real_core() {
+    let Some((mut look, core)) = start() else { return };
+    let commands = || {
+        let all = core.call("terminal.list", json!({})).unwrap()["terminals"].as_array().unwrap().clone();
+        all.iter().filter(|t| t["labels"]["apollo.popup"].is_string()).map(|t| t["address"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    // Of a window that died.
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    gone.wait().unwrap();
+    let mut by = look.edit(|this, _, _| this.writer());
+    by.pid = gone.id();
+    core.call("terminal.run", json!({ "argv": ["/bin/sh", "-c", "sleep 600"], "labels": { "apollo.popup": json!(by).to_string() } })).unwrap();
+    until(&mut look, "it ends", |_| commands().is_empty());
+    // This window closes before its start is answered.
+    look.edit(|this, window, cx| {
+        this.run("shell.run", json!({ "line": "sleep 600" }), window, cx);
+        assert!(matches!(this.popup, shell_run::Popup::Starting(_)));
+        this.drain_documents(window, cx);
+    });
+    until(&mut look, "it ends too", |_| commands().is_empty());
+    let all = core.call("terminal.list", json!({ "all": true })).unwrap();
+    assert_eq!(all["terminals"].as_array().unwrap().iter().filter(|t| t["labels"]["apollo.op"].is_string()).count(), 1, "it did start: {all}");
+}

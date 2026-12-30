@@ -485,3 +485,22 @@ fn start_on_a_renamed_machine(cx: &mut gpui::TestAppContext) {
     assert!(answer.try_recv().unwrap()["error"].is_string());
     view.update_in(cx, |this, _, _| assert!(!this.model.all_addresses().iter().any(|a| a.starts_with("hut/"))));
 }
+
+#[test]
+fn a_window_that_closes_ends_the_command_that_is_about_to_start_over_it() {
+    in_own_process("closes_before_its_popup");
+}
+
+#[gpui::test]
+fn closes_before_its_popup(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("closes_before_its_popup") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    view.update_in(cx, |this, window, cx| assert_eq!(this.run_as("shell.run", json!({"line":"top"}), false, window, cx), json!({"ok":true})));
+    let labels = requests.recv_timeout(std::time::Duration::from_secs(10)).unwrap().1["labels"].clone();
+    let by: apollo_layout::Writer = serde_json::from_str(labels["apollo.popup"].as_str().unwrap()).unwrap();
+    assert_eq!(by.pid, std::process::id());
+    view.update_in(cx, |this, window, cx| this.drain_documents(window, cx));
+    let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].clone()).collect();
+    assert_eq!(ended, [json!("t20")]);
+}

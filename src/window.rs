@@ -3866,6 +3866,8 @@ impl AppWindow {
                 } else if !keep && record.pointer("/labels/apollo.untied").is_some() {
                     (params["outlive_parent"], labels["apollo.untied"]) = (false.into(), "".into());
                 }
+                // It is no longer only over the tab.
+                if keep && record["labels"][crate::mirror_sync::POPUP].is_string() { labels[crate::mirror_sync::POPUP] = "".into(); }
                 if params["outlive_parent"].is_boolean() { before["outlive_parent"] = (record["die_with_parent"] != true).into(); }
                 core.call("terminal.keep", params)?;
                 if labels == json!({}) { return Ok((addr, Value::Null)); }

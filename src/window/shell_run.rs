@@ -19,11 +19,12 @@ pub(super) struct Line {
 }
 
 /// The one over the tab.
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 pub(super) enum Popup {
     #[default]
     None,
-    Starting,
+    /// Its terminal and folder come from here.
+    Starting(async_channel::Receiver<Result<(String, String), String>>),
     Shows(String),
 }
 
@@ -114,11 +115,10 @@ impl AppWindow {
             self.run_in_background(name.unwrap_or_else(|| line.clone()), line, env, folder, follow, machine, window, cx);
             return json!({ "ok": true });
         }
-        if self.popup != Popup::None {
+        if !matches!(self.popup, Popup::None) {
             // A key held down asks again and again.
             return if person { json!({ "ok": true }) } else { error("shell.run has a popup open already: close it first".into()) };
         }
-        self.popup = Popup::Starting;
         self.run_in_popup(args, Line { text: line, env }, folder, follow, machine, reply.take(), window, cx);
         json!({ "ok": true })
     }
@@ -134,12 +134,17 @@ impl AppWindow {
         let inside = size(span(width, view.width).min(view.width) - px(2.0), span(height, view.height) - px(PEEK_BAR * zoom + 2.0));
         let grid = crate::terminal::grid_size(inside, crate::terminal::cell_size(window));
         let (core, display) = (self.core.clone(), crate::terminal::initial_display(window));
-        let job = cx.background_executor().spawn(async move {
+        // Nobody brings back what was only over the tab, and no other window lists it: its label says so,
+        // and whose it is. When this window dies, the next one ends it.
+        let labels = json!({ "apollo.by": "app", "apollo.op": self.model.fresh_id("op"), (crate::mirror_sync::POPUP): json!(self.writer()).to_string() });
+        let (tx, rx) = async_channel::bounded(1);
+        self.popup = Popup::Starting(rx.clone());
+        // A thread of its own: a window that closes waits for it.
+        std::thread::spawn(move || {
             let on = machine.as_deref();
-            // Nobody brings back what was only over the tab, and no other window lists it: its label says so.
             let more = json!({ "env": line.env, "keep": false });
-            run_following_folder(folder, follow, on, |cwd| {
-                let run = |argv, cwd| core.run_with(argv, cwd, json!({ "apollo.by": "app", "apollo.popup": "1" }), on, Some(grid), display.clone(), more.clone());
+            let _ = tx.send_blocking(run_following_folder(folder, follow, on, |cwd| {
+                let run = |argv, cwd| core.run_with(argv, cwd, labels.clone(), on, Some(grid), display.clone(), more.clone());
                 match run(argv(&line.text, on, false), cwd.clone()) {
                     Err(e) if on.is_some() && crate::apc::error_data(&e, "cause") == Some("no_program") => run(powershell("powershell.exe".into(), &line.text), cwd),
                     result => result,
@@ -147,10 +152,11 @@ impl AppWindow {
             }).map_err(|e| {
                 logs::error!("cannot start a person's command on {}: {}", logs::machine(on.unwrap_or_default()), logs::why(e.as_ref()));
                 format!("{e:#}")
-            })
+            }));
         });
         cx.spawn_in(window, async move |this, cx| {
-            let result = job.await;
+            // None: the window closed meanwhile, and ended it.
+            let Ok(result) = rx.recv().await else { return };
             let answer = match &result {
                 Ok((address, _)) => json!({ "terminal": address }),
                 Err(e) => json!({ "error": e }),
@@ -158,7 +164,6 @@ impl AppWindow {
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok((address, cwd)) => {
                     this.popup = Popup::Shows(address.clone());
-                    if this.draining { return this.end_popup(); }
                     this.born.borrow_mut().insert(address.clone(), Instant::now());
                     if !cwd.is_empty() { this.cwds.insert(address.clone(), cwd); }
                     let mut spec = peek_spec(&address);
@@ -186,7 +191,21 @@ impl AppWindow {
 
     /// Before the window ends: nobody would see it again.
     pub(super) fn end_popup(&mut self) {
-        if let Popup::Shows(address) = std::mem::take(&mut self.popup)
+        let address = match std::mem::take(&mut self.popup) {
+            Popup::None => None,
+            Popup::Shows(address) => Some(address),
+            // What is about to start would run on unseen. If that takes longer, the next window ends it.
+            Popup::Starting(started) => {
+                let end = Instant::now() + Duration::from_secs(5);
+                loop {
+                    match started.try_recv() {
+                        Err(async_channel::TryRecvError::Empty) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+                        result => break result.ok().and_then(Result::ok).map(|(address, _)| address),
+                    }
+                }
+            }
+        };
+        if let Some(address) = address
             && self.model.pane_of(&address).is_none()
             && let Err(e) = self.core.call_timeout("terminal.kill", json!({ "terminal": address }), Duration::from_secs(2))
         {
