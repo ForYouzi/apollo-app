@@ -310,6 +310,49 @@ fn peek_field(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn a_message_that_waited_goes_to_the_agent_it_was_written_to_or_back_into_the_field() {
+    in_own_process("peek_message_waits");
+}
+
+#[gpui::test]
+fn peek_message_waits(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    use std::sync::{Arc, atomic::{AtomicU64, Ordering::SeqCst}};
+    if !running_alone("peek_message_waits") { return; }
+    let (view, cx, _requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let (send, sent) = std::sync::mpsc::channel();
+    let front = Arc::new(AtomicU64::new(10));
+    let now = front.clone();
+    let core = crate::apc::with_test_rpc(move |request| Some(Ok(match request["method"].as_str().unwrap() {
+        "terminal.get" => json!({"address":"t3","state":"live","foreground":{"pid":now.load(SeqCst)}}),
+        "terminal.send" => {
+            let text = request["params"]["text"].as_str().unwrap().to_owned();
+            // It ends once it has this one, and its shell is in front.
+            if text == "bye" { now.store(11, SeqCst); }
+            send.send(text).unwrap();
+            json!({})
+        }
+        _ => json!({}),
+    })));
+    view.update_in(cx, |this, window, cx| {
+        this.core = core;
+        this.live.get_mut("t3").unwrap()["foreground"]["pid"] = json!(10);
+        this.run("agent.focus", json!({"terminal":"t3"}), window, cx);
+    });
+    cx.run_until_parked();
+    let write = |cx: &mut gpui::VisualTestContext, texts: &[&str]| {
+        view.update_in(cx, |this, window, cx| for text in texts {
+            this.set_peek_text("t3", text, window, cx);
+            this.send_from_peek("t3", window, cx);
+        });
+        cx.run_until_parked();
+        (sent.try_iter().collect::<Vec<_>>(), view.update_in(cx, |this, _, cx| (this.peek_text("t3", cx), this.overlays.iter().filter(|o| o.id != super::PEEK).count())))
+    };
+    assert_eq!(write(cx, &["one", "two"]), (vec!["one".into(), "two".into()], (String::new(), 0)));
+    assert_eq!(write(cx, &["bye", "then this", "and this"]), (vec!["bye".into()], ("then this\nand this".into(), 1)));
+}
+
+#[test]
 fn a_kept_helper_is_a_tab_of_its_starters_space_and_nobodys_child() {
     in_own_process("keep_beside_the_starter");
 }
