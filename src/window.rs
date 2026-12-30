@@ -2986,7 +2986,7 @@ impl AppWindow {
     /// posts a notification they can click to go there.
     fn alert(&mut self, addr: &str, alert: model::Alert, looking: bool, window: &mut Window, cx: &mut Context<Self>) {
         if settings::get().sounds.on_for(self.agent_kind(addr).as_deref()) {
-            self.if_it_rings(window, cx, move |_, _, _| crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" }));
+            self.if_it_rings(addr, window, cx, move |_, _, _| crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" }));
         }
         // Needing the person brings a settled tab back.
         if let Some(ctx) = self.model.pane_of(&self.root_agent(addr)).and_then(|p| self.model.tab_of(&p)).map(|c| c.id.clone())
@@ -3010,7 +3010,7 @@ impl AppWindow {
         });
         let show = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
         // One in the window disturbs nobody.
-        if self.person.notifications == settings::NotificationDelivery::System { self.if_it_rings(window, cx, show); } else { show(self, window, cx); }
+        if self.person.notifications == settings::NotificationDelivery::System { self.if_it_rings(addr, window, cx, show); } else { show(self, window, cx); }
     }
 
     /// What a terminal is called: its agent, its pane, itself, or the program it runs.

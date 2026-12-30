@@ -633,8 +633,17 @@ fn read_hello(stdin: &mut impl Write, stdout: &mut impl BufRead) -> Result<Value
 impl Core {
     /// Connects to the user's core (starting it if needed) and switches to framed mode.
     pub fn connect() -> Result<Arc<Core>> {
+        Self::connect_with(&["connect"])
+    }
+
+    /// As a client of another machine's own core.
+    pub fn connect_on(machine: &str) -> Result<Arc<Core>> {
+        Self::connect_with(&["connect", "--on", machine])
+    }
+
+    fn connect_with(args: &[&str]) -> Result<Arc<Core>> {
         let mut child = crate::core_bin::command()
-            .arg("connect")
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -1,7 +1,11 @@
-//! Tells the other windows on this computer, Apollo TUI's too, that this one is open and which
-//! terminals it shows: a client gives its own size only to those that nobody else looks at. Each has
-//! an ephemeral document `apollo.window.<id>` in the core here, renewed while the window is open.
-//! Of all windows one rings when an agent needs the person.
+//! Tells the other windows, Apollo TUI's too, that this one is open and which terminals it shows: a
+//! client gives its own size only to those that nobody else looks at. Of all windows one rings when
+//! an agent needs the person.
+//!
+//! Each window has an ephemeral document `apollo.window.<id>`, renewed while it is open: in the core
+//! here with every terminal it shows, and in the core of each machine it shows a terminal of, where
+//! the windows of other computers find it. A core takes those only from clients of its own, so that
+//! one goes over a line of its own.
 use super::*;
 
 const RENEWED: Duration = Duration::from_secs(20);
@@ -10,12 +14,25 @@ const LASTS_MS: u64 = 60_000;
 #[derive(Default)]
 pub(super) struct Presence {
     id: Option<String>,
+    used_ms: u64,
+    /// By machine; "" is this one.
+    places: HashMap<String, Place>,
+}
+
+/// The document of this window in one core.
+#[derive(Default)]
+struct Place {
+    /// The line to another machine.
+    line: Option<Arc<Core>>,
+    /// How far its clock is ahead of the one here.
+    ahead_ms: i64,
+    failures: u32,
+    again: Option<Instant>,
     version: u64,
     /// What was written, or is being written.
     told: Option<(Vec<String>, bool)>,
     at: Option<Instant>,
     busy: bool,
-    used_ms: u64,
 }
 
 fn name(id: &str) -> String { format!("apollo.window.{id}") }
@@ -48,33 +65,83 @@ fn rings(mine: (bool, u64), others: &[Value], now_ms: u64) -> bool {
         .any(|w| (w["focused"] == true, w["used_ms"].as_u64().unwrap_or_default()) > mine)
 }
 
+fn there(ms: u64, ahead_ms: i64) -> u64 { ms.saturating_add_signed(ahead_ms) }
+
 impl AppWindow {
     /// Writes what this window shows, at once when that changed, else now and then.
     pub(super) fn tell_presence(&mut self, window: &Window, cx: &mut Context<Self>) {
         // A stand-in without an id is no core.
-        if self.draining || self.presence.busy || !self.core.hello["core"]["id"].is_string() { return; }
+        if self.draining || !self.core.hello["core"]["id"].is_string() { return; }
         let mut shows = if window.is_visible() { self.visible_addresses() } else { Vec::new() };
         shows.sort();
         shows.dedup();
-        let now = (shows, self.window_active);
-        if now.1 { self.presence.used_ms = model::now_ms(); }
-        if self.presence.told.as_ref() == Some(&now) && self.presence.at.is_some_and(|at| at.elapsed() < RENEWED) { return; }
+        if self.window_active { self.presence.used_ms = model::now_ms(); }
+        let machines: BTreeSet<String> = shows.iter().filter_map(|a| shared::on(a)).chain([""]).map(str::to_owned).collect();
+        // One that isn't shown any more hears that, and its line ends when nothing was new for a while.
+        self.presence.places.retain(|machine, place| machines.contains(machine) || place.busy || place.at.is_some_and(|at| at.elapsed() < RENEWED));
+        for machine in machines { self.presence.places.entry(machine).or_default(); }
+        for machine in self.presence.places.keys().cloned().collect::<Vec<_>>() {
+            let shows = if machine.is_empty() { shows.clone() } else {
+                shows.iter().filter(|a| shared::on(a) == Some(&machine)).map(|a| crate::mirror::local(a, Some(&machine)).to_owned()).collect()
+            };
+            self.tell_place(machine, shows, cx);
+        }
+    }
+
+    fn tell_place(&mut self, machine: String, shows: Vec<String>, cx: &mut Context<Self>) {
         let id = self.presence.id.get_or_insert_with(|| self.model.fresh_id("app")).clone();
-        let value = json!({ "shows": now.0, "focused": now.1, "rings": self.is_loud(), "used_ms": self.presence.used_ms, "expires_ms": model::now_ms() + LASTS_MS });
-        (self.presence.told, self.presence.at, self.presence.busy) = (Some(now), Some(Instant::now()), true);
-        let (core, version) = (self.core.clone(), self.presence.version);
+        let (now, used_ms, loud) = ((shows, self.window_active), self.presence.used_ms, self.is_loud());
+        let reachable = self.documents.get(&machine).is_some_and(|slot| slot.connected);
+        let Some(place) = self.presence.places.get_mut(&machine) else { return };
+        if place.line.as_ref().is_some_and(|line| line.gone()) {
+            (place.line, place.told) = (None, None);
+            place.pause();
+        }
+        if place.busy || place.told.as_ref() == Some(&now) && place.at.is_some_and(|at| at.elapsed() < RENEWED) { return; }
+        let core = if machine.is_empty() { self.core.clone() } else if let Some(line) = &place.line { line.clone() } else {
+            if now.0.is_empty() || !reachable || place.again.is_some_and(|again| Instant::now() < again) { return; }
+            place.busy = true;
+            return self.open_line(machine, cx);
+        };
+        let ms = |ms| there(ms, place.ahead_ms);
+        let value = json!({ "shows": now.0, "focused": now.1, "rings": loud, "used_ms": ms(used_ms), "expires_ms": ms(model::now_ms() + LASTS_MS) });
+        (place.told, place.at, place.busy) = (Some(now), Some(Instant::now()), true);
+        let version = place.version;
         cx.spawn(async move |this, cx| {
             let written = cx.background_executor().spawn(async move { write(&core, &id, version, &value, Duration::from_secs(5)) }).await;
             let _ = this.update(cx, |this, _| {
-                this.presence.busy = false;
+                let Some(place) = this.presence.places.get_mut(&machine) else { return };
+                place.busy = false;
                 match written {
-                    Ok(version) => this.presence.version = version,
+                    Ok(version) => place.version = version,
                     // The next look writes it again.
                     Err(e) => {
-                        this.presence.told = None;
-                        logs::debug!("other windows do not hear of this one: {}", logs::why(e.as_ref()));
+                        place.told = None;
+                        logs::debug!("other windows of {} do not hear of this one: {}", logs::machine(&machine), logs::why(e.as_ref()));
                     }
                 }
+            });
+        }).detach();
+    }
+
+    fn open_line(&mut self, machine: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let to = machine.clone();
+            let line = cx.background_executor().spawn(async move { Core::connect_on(&to) }).await;
+            let _ = this.update(cx, |this, _| {
+                let Some(place) = this.presence.places.get_mut(&machine) else { return };
+                place.busy = false;
+                match line {
+                    Ok(line) => {
+                        place.ahead_ms = line.hello["now_ms"].as_u64().map_or(0, |now| now as i64 - model::now_ms() as i64);
+                        (place.line, place.failures, place.version) = (Some(line), 0, 0);
+                    }
+                    Err(e) => {
+                        logs::debug!("no line of its own to {}: {}", logs::machine(&machine), logs::why(e.as_ref()));
+                        place.pause();
+                    }
+                }
+                // What it shows is written with the next look.
             });
         }).detach();
     }
@@ -84,22 +151,36 @@ impl AppWindow {
         settings::get().sounds.on_for(None) || self.person.notifications == settings::NotificationDelivery::System
     }
 
-    /// Does it unless another window, which can be Apollo TUI's, rings for the same alert.
-    pub(super) fn if_it_rings(&mut self, window: &mut Window, cx: &mut Context<Self>, ring: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
+    /// Does it unless another window, which can be Apollo TUI's, rings for the same alert of this agent.
+    pub(super) fn if_it_rings(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>, ring: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
         if !self.core.hello["core"]["id"].is_string() { return ring(self, window, cx); }
-        let (core, own) = (self.core.clone(), self.presence.id.as_deref().map(name));
+        let line = shared::on(agent).and_then(|machine| self.presence.places.get(machine)).and_then(|place| Some((place.line.clone()?, place.ahead_ms)));
+        let (cores, own) = ([(self.core.clone(), 0)].into_iter().chain(line).collect::<Vec<_>>(), self.presence.id.as_deref().map(name));
         cx.spawn_in(window, async move |this, cx| {
-            let others = cx.background_executor().spawn(async move { others(&core, own.as_deref()) }).await;
+            let others = cx.background_executor().spawn(async move {
+                cores.into_iter().map(|(core, ahead_ms)| (others(&core, own.as_deref()), ahead_ms)).collect::<Vec<_>>()
+            }).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if rings((this.window_active, this.presence.used_ms), &others, model::now_ms()) { ring(this, window, cx); }
+                let (active, used_ms) = (this.window_active, this.presence.used_ms);
+                if others.iter().all(|(others, ahead_ms)| rings((active, there(used_ms, *ahead_ms)), others, there(model::now_ms(), *ahead_ms))) { ring(this, window, cx); }
             });
         }).detach();
     }
 
-    /// The window closes: the others need not wait until its document is too old.
+    /// The window closes: the others need not wait until its documents are too old.
     pub(super) fn end_presence(&mut self) {
         let Some(id) = self.presence.id.take() else { return };
-        let _ = write(&self.core, &id, self.presence.version, &Value::Null, Duration::from_secs(1));
+        for (machine, place) in std::mem::take(&mut self.presence.places) {
+            let Some(core) = (if machine.is_empty() { Some(self.core.clone()) } else { place.line }) else { continue };
+            let _ = write(&core, &id, place.version, &Value::Null, Duration::from_secs(1));
+        }
+    }
+}
+
+impl Place {
+    fn pause(&mut self) {
+        self.again = Some(Instant::now() + reconnect_wait(Some(""), self.failures).0);
+        self.failures += 1;
     }
 }
 

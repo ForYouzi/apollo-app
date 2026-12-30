@@ -285,4 +285,13 @@ fn another_machine_shares_its_layout_on_a_real_core() {
     look.wait();
     let (layout, _) = other.layout();
     assert_eq!((layout.terminals(), other.runs(&a), layout.closing.len()), ([b.as_str()].into(), false, 0));
+    // The windows of other computers find there what this one shows, as terminals of that machine.
+    let line = Core::connect_on("box").unwrap();
+    let windows = || {
+        let list = line.call("doc.list", json!({ "prefix": "apollo.window." })).unwrap();
+        list["docs"].as_array().unwrap().iter().map(|d| line.call("doc.get", json!({ "name": d["name"] })).unwrap()["value"]["shows"].clone()).collect::<Vec<_>>()
+    };
+    until(&mut look, "what this window shows is told there", |_| windows() == [json!([b])]);
+    look.edit(|this, window, cx| this.drain_documents(window, cx));
+    assert!(windows().is_empty());
 }
