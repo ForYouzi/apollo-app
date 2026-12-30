@@ -100,22 +100,28 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     let connected = core(world.clone());
     let (view, cx) = cx.add_window_view(|window, cx| AppWindow::with_file_events(connected.clone(), requests, Some(crate::files::FileEvents::for_test(home.clone())), window, cx));
     // The core answers on a thread of its own, in real time.
-    let wait = |cx: &mut gpui::VisualTestContext| for _ in 0..20 {
-        cx.executor().advance_clock(Duration::from_millis(500));
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
+    let wait = |cx: &mut gpui::VisualTestContext, what: &str, done: &dyn Fn(&AppWindow) -> bool| {
+        let end = Instant::now() + Duration::from_secs(60);
+        for round in 0.. {
+            cx.executor().advance_clock(Duration::from_millis(500));
+            cx.run_until_parked();
+            if round >= 20 && view.update_in(cx, |this, _, _| done(this)) { return; }
+            assert!(Instant::now() < end, "never: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let logged = |cx: &mut gpui::VisualTestContext, text: &str, times: usize| {
+        wait(cx, text, &|_| std::fs::read_to_string(home.join("app.log")).unwrap_or_default().matches(text).count() >= times);
     };
     let run = |cx: &mut gpui::VisualTestContext, name: &str, args: Value| {
         view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
-        wait(cx);
     };
-    wait(cx);
-    assert!(view.update_in(cx, |this, _, _| this.terms.values().any(|t| t.address == "t1")));
+    wait(cx, "its terminal", &|this| this.terms.values().any(|t| t.address == "t1") && this.live.contains_key("t1"));
 
     // Mods that fail.
-    for name in ["failing", "broken"] {
+    for (name, line) in [("failing", "rejection in gpui.spawn"), ("broken", "could not be loaded")] {
         view.update_in(cx, |this, window, cx| this.open_overlay(name.into(), json!({ "mod": name, "kind": "popup", "at": { "x": 0, "y": 0 }, "width": 50, "height": 50 }), window, cx));
-        wait(cx);
+        logged(cx, line, 1);
         view.update_in(cx, |this, window, cx| this.close_overlay(name, window, cx));
     }
 
@@ -131,11 +137,14 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     // A program that starts, one that doesn't, and a name that isn't saved.
     let program = json!({ "name": "SECRET-asked", "argv": ["claude", "SECRET-prompt"], "folder": "/srv/SECRET-folder" });
     run(cx, "space.new", program.clone());
+    wait(cx, "the program", &|this| this.pending_launches.is_empty());
     let secret = |kind: &str| json!({ "message": "SECRET-token", "data": { "kind": kind, "hint": "SECRET-hint" } });
     world.lock().unwrap().refused.insert("terminal.run", secret("spawn_failed"));
     run(cx, "space.new", program);
+    logged(cx, "cannot start a terminal", 1);
     world.lock().unwrap().refused.insert("terminal.label", secret("unavailable"));
     run(cx, "agent.rename", json!({ "terminal": "t1", "name": "SECRET-name" }));
+    logged(cx, "cannot save the name", 1);
     world.lock().unwrap().refused.clear();
 
     // A machine that comes, goes and comes back.
@@ -148,6 +157,7 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     let gone = json!({ "name": "devbox", "state": "unreachable", "why": "SECRET-ssh: Permission denied" });
     world.lock().unwrap().machines = json!({ "machines": [gone] });
     run(cx, "machine.connect", json!({ "machine": "devbox" }));
+    logged(cx, "machine.connect failed", 1);
 
     // Settings with a mistake, and without.
     let good = std::fs::read_to_string(settings::path()).unwrap();
@@ -168,12 +178,13 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     }
 
     // A program that is ended, and a core that goes and is there again.
-    run(cx, "tab.close", json!({ "id": "work" }));
+    run(cx, "tab.close", json!({ "id": "work", "confirmed": true }));
+    wait(cx, "the end of t1", &|this| this.closing_terminals.get("t1") != Some(&false));
     connected.lose();
-    wait(cx);
+    logged(cx, "lost apollo-core", 1);
     let mut again = core(world.clone());
     Arc::get_mut(&mut again).unwrap().hello["resume_commands"] = false.into();
     view.update_in(cx, |this, _, cx| this.reconnected(again, cx));
-    wait(cx);
+    logged(cx, r#""devbox": unreachable"#, 3);
 }
 

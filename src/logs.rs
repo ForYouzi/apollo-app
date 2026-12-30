@@ -198,13 +198,16 @@ pub fn written<T>(path: &Path, result: &std::io::Result<T>) {
     }
 }
 
-/// An error in words of ours, which quote nothing: a log can have them.
+/// An error whose reason is in words of ours, which quote nothing: a log can have them.
 #[derive(Debug)]
-pub struct Known(pub &'static str);
+pub struct Known {
+    pub message: String,
+    pub why: &'static str,
+}
 
 impl fmt::Display for Known {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -216,10 +219,13 @@ pub fn why(e: &(dyn Error + 'static)) -> String {
     let mut next = Some(e);
     while let Some(e) = next {
         if let Some(e) = e.downcast_ref::<Known>() {
-            return e.to_string();
+            return e.why.into();
         }
         if let Some(e) = e.downcast_ref::<crate::apc::RpcError>() {
             return format!("core says {}", e.kind().map_or("no", word));
+        }
+        if let Some(e) = e.downcast_ref::<crate::apc::ConnectError>() {
+            return format!("core says {}", word(&e.kind));
         }
         if let Some(e) = e.downcast_ref::<serde_json::Error>() {
             return format!("not valid at line {}, column {}", e.line(), e.column());
@@ -338,11 +344,12 @@ mod tests {
         assert_eq!(why(refused(json!({"kind": "not_found", "hint": "SECRET"})).as_ref()), "core says not_found");
         assert_eq!(why(refused(json!({"kind": "SECRET token"})).as_ref()), "core says something unusual");
         assert_eq!(why(refused(Value::Null).as_ref()), "core says no");
+        assert_eq!(why(&crate::apc::ConnectError { message: "SECRET".into(), kind: "unavailable".into() }), "core says unavailable");
         assert_eq!(why(&serde_json::from_str::<u32>(r#""SECRET""#).unwrap_err()), "not valid at line 1, column 8");
         assert_eq!(why(&std::io::Error::other("SECRET")), "other error");
         assert!(why(&std::io::Error::from_raw_os_error(2)).contains("os error 2"));
         assert_eq!(why(&notify::Error::io(std::io::Error::other("SECRET"))), "other error");
-        assert_eq!(why(&*anyhow::Error::new(Known("lost the core")).context("terminal.run")), "lost the core");
+        assert_eq!(why(&*anyhow::Error::new(Known { message: "SECRET".into(), why: "lost the core" }).context("SECRET")), "lost the core");
         assert_eq!(why(&*anyhow::anyhow!("SECRET")), "an error of another kind");
     }
 
