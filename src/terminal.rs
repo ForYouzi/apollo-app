@@ -244,7 +244,8 @@ pub struct TerminalView {
     focus: FocusHandle,
     was_focused: bool,
     focus_seen: bool,
-    pending_focus: bool,
+    /// Core is to know that the person is in it. It forgets that with each channel.
+    tells_focus: Cell<bool>,
     /// The window frame this terminal was last put on screen in (`FRAME`).
     shown_in: Cell<u64>,
     /// When the person last typed or sent an active pointer event here.
@@ -535,7 +536,7 @@ impl TerminalView {
             focus: cx.focus_handle(),
             was_focused: false,
             focus_seen: false,
-            pending_focus: false,
+            tells_focus: Cell::new(false),
             shown_in: Cell::new(0),
             typed_at: Cell::new(None),
             written_beside: Cell::new(false),
@@ -699,7 +700,7 @@ impl TerminalView {
                 let cell = device_cell(g.cell, g.scale);
                 let preference = (attached.size_control && g.fitted != attached_size).then_some(g.fitted);
                 g.refresh_theme(&vt::theme(), cell, preference);
-                if std::mem::take(&mut self.pending_focus) {
+                if self.tells_focus.get() {
                     g.core.focus(attached.channel, true);
                 }
                 drop(g);
@@ -892,6 +893,7 @@ impl TerminalView {
                 let g = this.grid.borrow();
                 let Some(channel) = g.channel else { return };
                 g.core.send(channel, crate::apc::REATTACHED, &[&number.to_le_bytes()[..], &received.to_le_bytes()].concat());
+                if this.tells_focus.get() { g.core.focus(channel, true); }
                 drop(g);
                 this.send_kept(&record.unwrap_or_default(), Some(received));
             });
@@ -1093,7 +1095,7 @@ impl TerminalView {
     /// A hidden pane cannot render its focus loss.
     pub fn blur(&mut self) {
         self.focus_seen = true;
-        self.pending_focus = false;
+        self.tells_focus.set(false);
         if self.was_focused {
             self.was_focused = false;
             let g = self.grid.borrow();
@@ -1127,6 +1129,8 @@ impl TerminalView {
             && let Some(ch) = g.channel
         {
             g.vt.scroll_to_bottom();
+            // Another window may have been the last to leave it, and some programs ignore Enter then.
+            if self.was_focused && !self.tells_focus.replace(true) { g.core.focus(ch, true); }
             g.core.input(ch, bytes);
         }
     }
@@ -3801,11 +3805,8 @@ impl Render for TerminalView {
             let g = self.grid.borrow();
             // Restoring the window's focus handle is passive.
             if focus_seen || !g.size_control {
-                if let Some(ch) = g.channel {
-                    g.core.focus(ch, focused);
-                } else {
-                    self.pending_focus = focused;
-                }
+                self.tells_focus.set(focused);
+                if let Some(ch) = g.channel { g.core.focus(ch, focused); }
             }
         }
         let show_fit = self.grid.borrow().show_fit();
@@ -4692,6 +4693,43 @@ mod tests {
             assert!(!terminal.ingest([Stream::Closed(json!({"reason": "holder_lost"}))], cx));
             assert!(terminal.send_key("h", cx).is_err());
             assert_eq!(typed(&attach(terminal, 8, 2, cx)), [""; 0]);
+        });
+    }
+
+    /// Core forgets who is in a terminal with the channel, and the program may think that nobody is.
+    #[gpui::test]
+    fn a_program_knows_that_the_person_is_in_it_after_each_attach(cx: &mut gpui::TestAppContext) {
+        use super::{Stream, TerminalView};
+        use crate::apc::{DATA, FOCUS};
+        use gpui::AppContext;
+        let (core, _frames) = crate::apc::test_core(true);
+        let terminal = cx.new(|cx| TerminalView::attach(core, "t1".into(), (40, 5), cx));
+        cx.run_until_parked();
+        terminal.update(cx, |terminal, cx| {
+            let attach = |terminal: &mut TerminalView, cx: &mut gpui::Context<TerminalView>| {
+                let (core, frames) = crate::apc::test_core(true);
+                terminal.reattach(core, cx);
+                let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(0), channel: 7, stream: async_channel::unbounded().1, terminal: json!({"pid": 7}), size_control: true, snapshots: false };
+                assert!(terminal.attached(Ok(attached), (40, 5), cx).is_some());
+                frames
+            };
+            let told = |frames: &std::sync::mpsc::Receiver<Vec<u8>>| frames.try_iter().filter(|frame| [FOCUS, DATA].contains(&frame[4])).map(|frame| (frame[4], frame[9])).collect::<Vec<_>>();
+            let frames = attach(terminal, cx);
+            assert_eq!(told(&frames), []);
+            // Written by a script, or from a field beside it.
+            terminal.send_key("a", cx).unwrap();
+            assert_eq!(told(&frames), [(DATA, b'a')]);
+            // A window that opened with it says nothing until the person types.
+            terminal.was_focused = true;
+            for key in ["b", "c"] { terminal.send_key(key, cx).unwrap(); }
+            assert_eq!(told(&frames), [(FOCUS, 1), (DATA, b'b'), (DATA, b'c')]);
+            assert!(!terminal.ingest([Stream::Lost], cx));
+            terminal.send_key("d", cx).unwrap();
+            let frames = attach(terminal, cx);
+            assert_eq!(told(&frames)[..2], [(FOCUS, 1), (DATA, b'a')], "first, and then what was typed");
+            terminal.blur();
+            assert_eq!(told(&frames), [(FOCUS, 0)]);
+            assert_eq!(told(&attach(terminal, cx)).iter().filter(|(kind, _)| *kind == FOCUS).count(), 0);
         });
     }
 
