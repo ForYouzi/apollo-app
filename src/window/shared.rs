@@ -86,7 +86,12 @@ impl AppWindow {
     pub(super) fn share_swap(&mut self, one: &str, other: &str) {
         let machine = on(one).map(str::to_owned);
         let id = |id: &str| local(id, machine.as_deref()).to_owned();
+        let tab = self.model.tab_of(one).map(|tab| (tab.id.clone(), tab.root.clone()));
         self.shared_too(machine.as_deref(), Intent::Swap { one: id(one), other: id(other) });
+        // What the app knows of a pane goes with it, and a size stays with its place.
+        let slot = self.documents.get(machine.as_deref().unwrap_or(""));
+        let rest = slot.zip(tab).and_then(|(slot, (tab, root))| slot.shared.arranged(&tab, &root, machine.as_deref()));
+        if let Some(rest) = rest { self.shared_too(machine.as_deref(), rest); }
     }
 
     pub(super) fn share_name(&mut self, id: &str, what: fn(String) -> What, name: &str) {

@@ -196,12 +196,9 @@ impl Shared {
         let to = Spot::Beside { pane: id(beside), split: split(axis), ratio: 0.5, before: matches!(edge, Edge::Left | Edge::Top) };
         let go = Intent::MovePane { pane: id(pane), to };
         let of = |layout: &Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == id(tab)).map(|t| t.layout.clone());
-        let (Some(old), Ok(done)) = (of(&self.now), self.now.apply(&go)) else { return Vec::new() };
+        let Ok(done) = self.now.apply(&go) else { return Vec::new() };
         let Some(there) = of(&done.layout) else { return Vec::new() };
-        // Its own fields go with it.
-        let mut with = there.clone();
-        if let (Some(new), Some(extra)) = (leaf_extra_mut(&mut with, &id(pane)), leaf_extra(&old, &id(pane))) { new.clone_from(extra); }
-        let layout = tree(root, &with, machine).filter(|layout| *layout != there);
+        let layout = tree(root, &there, machine).filter(|layout| *layout != there);
         std::iter::once(go).chain(layout.map(|layout| Intent::Arrange { tab: id(tab), layout })).collect()
     }
 
@@ -528,13 +525,6 @@ fn leaf_extra<'a>(tree: &'a Tree, id: &str) -> Option<&'a Extra> {
     }
 }
 
-fn leaf_extra_mut<'a>(tree: &'a mut Tree, id: &str) -> Option<&'a mut Extra> {
-    match tree {
-        Tree::Pane { pane, extra } => (pane == id).then_some(extra),
-        Tree::Split { first, second, .. } => leaf_extra_mut(first, id).or_else(|| leaf_extra_mut(second, id)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,6 +656,28 @@ mod tests {
         day.shared.act_and_tell(Intent::Rename { what: What::Pane(b), name: Some("logs".into()) }, Some(told)).unwrap();
         assert!(day.shared.read(Layout::default(), version + 2));
         assert!(matches!(hears.try_recv(), Ok(Err(_))) && day.shared.is_saved());
+    }
+
+    #[test]
+    fn what_the_app_knows_of_a_pane_goes_with_it_in_a_swap() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        let mut model = day.model(None);
+        let pane = model.tab_mut("w1:t1").unwrap().root.find_mut(&a).unwrap();
+        (pane.min, pane.size) = (Some(200.0), Some(Size::Px { px: 300.0 }));
+        let intent = day.shared.arranged("w1:t1", &model.tabs().next().unwrap().root, None).unwrap();
+        day.shared.act(intent).unwrap();
+
+        let mut model = day.model(None);
+        model.swap_panes(&a, &b).unwrap();
+        let root = model.tabs().next().unwrap().root.clone();
+        day.shared.act(Intent::Swap { one: a.clone(), other: b.clone() }).unwrap();
+        if let Some(rest) = day.shared.arranged("w1:t1", &root, None) { day.shared.act(rest).unwrap(); }
+        let shown = day.model(None).tabs().next().unwrap().root.clone();
+        let of = |id: &str| { let pane = shown.find(id).unwrap(); (pane.min, matches!(pane.size, Some(Size::Px { px: 300.0 }))) };
+        assert_eq!((of(&a), of(&b)), ((Some(200.0), false), (None, true)));
+        assert_eq!(shown.children().iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [&b, &a]);
     }
 
     #[test]
