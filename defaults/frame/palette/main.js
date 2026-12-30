@@ -494,7 +494,7 @@ export default class Palette extends View {
     this.front = inFront();
     this.query = "";
     this.input = InputState.new({ placeholder: "Type a command…" });
-    this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; this.on = null; cx.notify(); });
+    this.input.on("change", (_e, cx) => { this.query = this.input.value(); this.at = 0; this.on = null; this.untouched = false; cx.notify(); });
     this.input.on("submit", () => {
       const rows = this.rows();
       if (this.follow(rows)) this.go(rows[this.at].e);
@@ -510,8 +510,10 @@ export default class Palette extends View {
     // As the + menu starts them, from the list it keeps.
     const machine = spaces().find((s) => s.active)?.machine ?? null;
     const startable = (list) => { const hidden = settings().hidden_agents ?? []; this.start = (list ?? []).filter((a) => a.installed && !hidden.includes(a.key)); };
-    // What it still has to read goes into the list before the person has moved.
-    const read = (cx) => { if (!this.at) this.on = null; cx.notify(); };
+    // Until the person types or moves it is on the first row, also when what it still has to read puts
+    // another one there. A choice that is made stays, and so does one that is gone.
+    this.untouched = true;
+    const read = (cx) => { if (this.untouched && this.follow(this.rows())) this.on = null; cx.notify(); };
     startable(shared("new-menu.agents")?.[machine ?? ""]);
     cx.spawn(async (cx) => {
       try { startable(await knownAgents({ on: machine })); read(cx); } catch {}
@@ -682,6 +684,7 @@ export default class Palette extends View {
         else if (k === "pageup") this.at = Math.max(this.at - SHOWN, 0);
         else return;
         this.on = null;
+        this.untouched = false;
         cx.stop_propagation();
         cx.notify();
       })
@@ -710,6 +713,7 @@ export default class Palette extends View {
               .on_scroll_wheel((e, cx) => {
                 // The event bridge converts both wheel and touchpad deltas to pixels.
                 this.scroll = Math.max(0, Math.min(this.scroll - e.delta.y, this.maxScroll));
+                this.untouched = false;
                 // The selection stays on screen, so the next frame doesn't scroll back to it.
                 // A row that opens a group is shown with its title, so the title counts.
                 while (this.at < rows.length - 1 && (tops[this.at].head ? tops[this.at].title : tops[this.at].row) < this.scroll) this.at++;
