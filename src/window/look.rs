@@ -524,7 +524,8 @@ fn setup(cx: &mut HeadlessAppContext, out: &std::path::Path, kind: &str) {
 /// Compares two folders of pictures (`APOLLO_LOOK_COMPARE=<before>:<after>`), pixel by pixel. What may
 /// differ is in tests/look-differences.txt: `<picture>: <x>,<y>,<width>,<height> ... | <why>`, or
 /// `<picture>: gone | <why>`, or `<picture>: new | <why>`. Without `-dark` or the like at its end, the
-/// name is for every kind of that picture.
+/// name is for every kind of that picture; `settings-*` is for all that start so. With `macos: ` or
+/// `linux: ` before it, a rule counts there only.
 #[::std::prelude::v1::test]
 fn compare() {
     let Ok(folders) = std::env::var("APOLLO_LOOK_COMPARE") else { return };
@@ -540,35 +541,49 @@ fn compare() {
 fn differences(before: &std::path::Path, after: &std::path::Path, allowed: &str) -> (usize, Vec<String>) {
     // `new-*` shows what only this version has: a person looks at those.
     let names = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().filter_map(|f| f.unwrap().file_name().to_str()?.strip_suffix(".png").filter(|n| !n.starts_with("new-")).map(str::to_owned)).collect::<BTreeSet<_>>();
-    let mut rules = HashMap::new();
+    // (picture, what may differ, whether something did)
+    let mut rules = Vec::new();
     let mut wrong = Vec::new();
     for line in allowed.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        match line.split_once(": ").and_then(|(name, rest)| Some((name, rest.split_once(" | ")?))) {
-            Some((name, (what, why))) if !why.trim().is_empty() => drop(rules.insert(name, what.trim())),
+        let rule = match line.split_once(": ") {
+            Some((system @ ("macos" | "linux"), rule)) if system == std::env::consts::OS => rule,
+            Some(("macos" | "linux", _)) => continue,
+            _ => line,
+        };
+        match rule.split_once(": ").and_then(|(name, rest)| Some((name, rest.split_once(" | ")?))) {
+            Some((name, (what, why))) if !why.trim().is_empty() => rules.push((name, what.trim(), false)),
             _ => wrong.push(format!("not a rule: {line}")),
         }
     }
+    let fits = |rule: &str, name: &str| {
+        let screen = name.rsplit_once('-').unwrap().0;
+        rule.strip_suffix('*').map_or(rule == name || rule == screen, |start| screen.starts_with(start))
+    };
     let (old, new) = (names(before), names(after));
-    let mut used = HashSet::new();
     let all: Vec<_> = old.union(&new).cloned().collect();
     for name in &all {
-        let rule = [name.as_str(), name.rsplit_once('-').unwrap().0].into_iter().find(|n| rules.contains_key(n));
-        let what = rule.map_or("", |n| rules[n]);
+        let mut its: Vec<_> = rules.iter_mut().filter(|(rule, ..)| fits(rule, name)).collect();
+        let mut says = |what: &str| its.iter_mut().filter(|(_, rule, _)| *rule == what).map(|rule| rule.2 = true).count() > 0;
         let ok = match (old.contains(name), new.contains(name)) {
-            (true, false) => { used.extend(rule); what == "gone" }
-            (false, true) => { used.extend(rule); what == "new" }
+            (true, false) => says("gone"),
+            (false, true) => says("new"),
             _ => {
                 let open = |dir: &std::path::Path| image::open(dir.join(format!("{name}.png"))).unwrap().into_rgba8();
                 let (a, b) = (open(before), open(after));
                 if a == b { continue; }
-                used.extend(rule);
-                let areas: Vec<Vec<u32>> = what.split_whitespace().map(|r| r.split(',').filter_map(|n| n.parse().ok()).collect()).filter(|r: &Vec<u32>| r.len() == 4).collect();
-                let free = |x: u32, y: u32| areas.iter().any(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]);
+                let areas: Vec<Vec<Vec<u32>>> = its.iter().map(|(_, what, _)| what.split_whitespace().map(|r| r.split(',').filter_map(|n| n.parse().ok()).collect()).filter(|r: &Vec<u32>| r.len() == 4).collect()).collect();
                 if a.dimensions() != b.dimensions() {
                     wrong.push(format!("{name}: {:?} became {:?}", a.dimensions(), b.dimensions()));
                     continue;
                 }
-                let off: Vec<_> = a.enumerate_pixels().filter(|(x, y, p)| *p != b.get_pixel(*x, *y) && !free(*x, *y)).map(|(x, y, _)| (x, y)).collect();
+                let mut off = Vec::new();
+                for (x, y, _) in a.enumerate_pixels().filter(|(x, y, p)| *p != b.get_pixel(*x, *y)) {
+                    let mut free = false;
+                    for (rule, areas) in its.iter_mut().zip(&areas) {
+                        if areas.iter().any(|r| x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]) { (rule.2, free) = (true, true); }
+                    }
+                    if !free { off.push((x, y)); }
+                }
                 if !off.is_empty() {
                     let (left, top) = (off.iter().map(|p| p.0).min().unwrap(), off.iter().map(|p| p.1).min().unwrap());
                     let (right, bottom) = (off.iter().map(|p| p.0).max().unwrap(), off.iter().map(|p| p.1).max().unwrap());
@@ -581,7 +596,7 @@ fn differences(before: &std::path::Path, after: &std::path::Path, allowed: &str)
         if !ok { wrong.push(format!("{name}: {}", if old.contains(name) { "gone" } else { "new" })); }
     }
     // A rule nothing needs would excuse the next mistake.
-    wrong.extend(rules.keys().filter(|n| !used.contains(*n)).map(|n| format!("{n}: a rule for it, but nothing differs")));
+    wrong.extend(rules.iter().filter(|(.., used)| !used).map(|(name, what, _)| format!("{name}: {what}: a rule for it, but nothing differs")));
     (all.len(), wrong)
 }
 
@@ -603,7 +618,15 @@ fn a_difference_is_allowed_only_in_its_rectangle() {
     assert_eq!(check("old-dark: gone | U2\ntab: 0,0,4,10 5,0,5,10 | U2").1, ["tab-dark: 1 pixels differ in 4,5,1,1"]);
     assert_eq!(check("old: gone | U2\ntab: 4,5,1,1 | U2").1, [""; 0]);
     assert_eq!(check("tab: 4,5,1,1 | U2").1, ["old-dark: gone"]);
-    assert_eq!(check("old: gone | U2\ntab: 4,5,1,1 | U2\nsame: 0,0,9,9 | U2").1, ["same: a rule for it, but nothing differs"]);
+    assert_eq!(check("old: gone | U2\ntab: 4,5,1,1 | U2\nsame: 0,0,9,9 | U2").1, ["same: 0,0,9,9: a rule for it, but nothing differs"]);
+    // Several rules for one picture count together, and each has to be needed.
+    assert_eq!(check("old: gone | U2\nt*: 4,5,1,1 | U2").1, [""; 0]);
+    assert_eq!(check("old: gone | U2\nt*: 4,5,1,1 | U2\ntab: 0,0,1,1 | U2").1, ["tab: 0,0,1,1: a rule for it, but nothing differs"]);
+    let (here, there) = if cfg!(target_os = "macos") { ("macos", "linux") } else { ("linux", "macos") };
+    if cfg!(any(target_os = "macos", target_os = "linux")) {
+        assert_eq!(check(&format!("old: gone | U2\n{here}: tab: 4,5,1,1 | U2\n{there}: tab: 0,0,1,1 | U2")).1, [""; 0]);
+        assert_eq!(check(&format!("old: gone | U2\n{there}: tab: 4,5,1,1 | U2")).1, ["tab-dark: 1 pixels differ in 4,5,1,1"]);
+    }
     assert_eq!(check("old: gone | U2\ntab: 4,5,1,1").1[0], "not a rule: tab: 4,5,1,1");
     std::fs::remove_dir_all(root).unwrap();
 }

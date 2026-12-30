@@ -30,7 +30,7 @@ fn new_things(look: &mut Look) {
     look.click(247., 21., 1);
     look.point(700., 500.);
     look.take("new-sidebar-folded");
-    look.click(91., 24., 1);
+    unfold_sidebar(look);
     look.point(700., 500.);
     look.settle();
     for (name, x) in [("agent", 330.), ("plain", 780.)] {
@@ -59,6 +59,11 @@ fn new_things(look: &mut Look) {
     look.keys("c a r t");
     look.take("new-picker-same-name");
     look.close();
+}
+
+/// By the button in its strip, which is beside the window's own buttons on a Mac.
+fn unfold_sidebar(look: &mut Look) {
+    look.click(if cfg!(target_os = "macos") { 91. } else { 31. }, 24., 1);
 }
 
 fn name(look: &mut Look, terminal: &str, name: &str) {
@@ -200,7 +205,7 @@ fn windows(look: &mut Look) {
     look.click(247., 21., 1);
     look.point(700., 500.);
     look.take("sidebar-folded");
-    look.click(91., 24., 1);
+    unfold_sidebar(look);
     look.point(700., 500.);
     look.take("sidebar-back");
     // Two clicks on a name: the field to change it.
@@ -227,6 +232,8 @@ fn windows(look: &mut Look) {
     look.opens("peek", "terminal.peek", json!({ "terminal": "t6" }));
     look.opens("help", "app.help", json!({}));
     for section in ["look", "machines", "agents", "alerts", "updates", "keyboard"] {
+        // Only a Mac has that page.
+        if section == "keyboard" && !cfg!(target_os = "macos") { continue; }
         look.run("app.settings", json!({ "section": section }));
         look.wait();
         let name = format!("settings-{section}");
