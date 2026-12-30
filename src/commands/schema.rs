@@ -87,6 +87,8 @@ fn answer(command: &str) -> Value {
         "terminal.open" => object(&[("terminal", text()), ("space?", text()), ("tab?", text()), ("pane?", text())]),
         "shell.run" => json!({ "anyOf": [done(), object(&[("terminal", text()), ("space?", text()), ("tab?", text()), ("pane?", text())])] }),
         "pane.move" => object(&[("space", text()), ("tab", text()), ("pane", text())]),
+        // An editor with a window of its own is just opened; one in a terminal gets a tab.
+        "terminal.history" => json!({ "anyOf": [done(), object(&[("space", text()), ("tab", text()), ("terminal", text())])] }),
         "terminal.clear" => object(&[("cleared", yes())]),
         "app.notify" => object(&[("message", text())]),
         "terminal.keep" => object(&[("pane", text()), ("tab?", text()), ("terminal?", text()), ("pending?", yes())]),
@@ -208,5 +210,8 @@ mod tests {
         let pane = json!({ "pane": "p1", "terminal": "t1" });
         assert_eq!(misfit(&document["commands"]["pane.split"]["answer"], &pane), None);
         assert!(misfit(&document["commands"]["pane.split"]["answer"], &json!({ "terminal": "t1" })).is_some());
+        for history in [json!({ "ok": true }), json!({ "space": "w1", "tab": "w1:t2", "terminal": "t2" })] {
+            assert_eq!(misfit(&document["commands"]["terminal.history"]["answer"], &history), None);
+        }
     }
 }
