@@ -305,6 +305,7 @@ name = "apollo-app"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "apollo-layout",
  "apollo-shell",
  "async-channel",
  "base64",
@@ -342,6 +343,14 @@ dependencies = [
  "unicode-general-category",
  "windows-sys 0.61.2",
  "winresource",
+]
+
+[[package]]
+name = "apollo-layout"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

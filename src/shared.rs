@@ -48,12 +48,7 @@ impl Shared {
 
     pub fn is_saved(&self) -> bool { self.waiting.is_empty() }
 
-    /// Does it here at once. It is written with the next `write`.
-    pub fn act(&mut self, intent: Intent) -> Result<Made, Refused> {
-        self.act_and_tell(intent, None)
-    }
-
-    /// The same; `told` hears when it is written, or that it can't be.
+    /// Does it here at once. It is written with the next `write`; `told` hears then, or that it can't be.
     pub fn act_and_tell(&mut self, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, Refused> {
         let done = self.now.apply(&intent)?;
         let changed = done.layout != self.now || !done.kill.is_empty();
@@ -158,6 +153,42 @@ impl Shared {
         let mut left = tab.clone();
         left.retain(|id| id != pane).then(|| tree(&root, &left.layout, None))?
     }
+}
+
+/// Tests that put a model together by hand get the layout that shows it.
+#[cfg(test)]
+impl Shared {
+    pub fn of(model: &Model, machine: Option<&str>, version: u64) -> Self {
+        let id = |id: &str| local(id, machine).to_owned();
+        let mut now = Layout::default();
+        for space in model.spaces.iter().filter(|s| s.machine.as_deref() == machine) {
+            let mut numbers: Vec<_> = space.tabs.iter().flat_map(|t| t.root.panes()).filter_map(|p| p.number).collect();
+            let mut shared = apollo_layout::Space::new(id(&space.id), space.folder.clone());
+            shared.name = Some(space.name.clone()).filter(|name| !name.is_empty());
+            for tab in &space.tabs {
+                let mut panes = std::collections::BTreeMap::new();
+                for node in tab.root.panes() {
+                    let mut pane = match node.content() {
+                        Some(Content::Terminal { terminal }) => Pane::new(id(terminal)),
+                        Some(Content::Mod { name, props }) => mod_pane(name, props.clone()),
+                        _ => continue,
+                    };
+                    let number = node.number.unwrap_or_else(|| (1..).find(|n| !numbers.contains(n)).unwrap());
+                    numbers.push(number);
+                    (pane.number, pane.label) = (number as usize, node.title.clone());
+                    panes.insert(id(&node.id), pane);
+                }
+                let Some(first) = panes.keys().next().cloned() else { continue };
+                let layout = tree(&tab.root, &Tree::Pane { pane: first.clone(), extra: Extra::new() }, machine).unwrap();
+                shared.tabs.push(serde_json::from_value(json!({ "id": id(&tab.id), "name": (!tab.name.is_empty()).then_some(&tab.name), "automatic": tab.automatic, "root": first, "layout": layout, "panes": panes })).unwrap());
+            }
+            if !shared.tabs.is_empty() { now.workspaces.push(shared); }
+        }
+        Self { saved: now.clone(), now, version, ..Self::default() }
+    }
+
+    /// Whether the window shows what is here.
+    pub fn shows(&self, model: &Model, machine: Option<&str>) -> bool { Self::of(model, machine, 0).now.workspaces == self.now.workspaces }
 }
 
 /// What a pane of the layout shows. One that only another program knows is empty.
@@ -341,6 +372,10 @@ mod tests {
     use super::*;
     use apollo_layout::{Spot, What, Writer};
 
+    impl Shared {
+        fn act(&mut self, intent: Intent) -> Result<Made, Refused> { self.act_and_tell(intent, None) }
+    }
+
     fn me() -> Writer { Writer { computer: "c".into(), pid: 1, started_ms: 1 } }
 
     /// What a person does in a day, in the layout alone. Terminals are t1, t2, and so on.
@@ -369,7 +404,7 @@ mod tests {
         }
     }
 
-    fn space(name: &str) -> Spot { Spot::NewWorkspace { cwd: format!("/code/{name}"), name: Some(name.into()), tab_name: None, worktree: None, at: None } }
+    fn space(name: &str) -> Spot { Spot::NewWorkspace { cwd: format!("/code/{name}"), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None } }
 
     fn sizes(node: &Node) -> Vec<(String, f32)> { node.children().iter().map(|c| (c.id.clone(), (weight(c) * 1000.0).round() / 1000.0)).collect() }
 
@@ -470,7 +505,7 @@ mod tests {
         let mut day = Day::new();
         let a = day.start(space("storefront"));
         day.beside(&a, Axis::Row);
-        let mut to = |shared: &mut Shared, share: f32| {
+        let to = |shared: &mut Shared, share: f32| {
             let mut model = Model::default();
             shared.show(&mut model, None);
             let root = &mut model.spaces[0].tabs[0].root;

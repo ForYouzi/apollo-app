@@ -3,6 +3,7 @@
 use crate::{
     apc::{self, Core},
     model::now_ms,
+    process::{Process, process},
     shared::Shared,
 };
 use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, label_changes};
@@ -23,6 +24,8 @@ pub struct Slot {
     /// Which request `pending` answers: its machine can get another name meanwhile.
     pub request: u64,
     pub dirty: bool,
+    /// The newest version that the core told of.
+    pub news: u64,
     pub blocked: bool,
     /// The core did not know it by its name: nothing is sent until a listing says what it is
     /// called, since another machine can have that name by then.
@@ -69,6 +72,7 @@ impl Slot {
             self.available = false;
             self.read_attempted = false;
             self.mended = None;
+            self.news = 0;
             self.error = None;
         } else if !connected {
             self.available = false;
@@ -157,15 +161,22 @@ pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) {
 
 /// This process, in what it starts and ends: when it is gone, another one finishes that.
 pub fn writer(core: &Core) -> Writer {
-    static STARTED: LazyLock<u64> = LazyLock::new(now_ms);
+    static STARTED: LazyLock<u64> = LazyLock::new(|| match process(std::process::id()) { Process::Since(at) => at, _ => now_ms() });
     Writer { computer: core.hello["core"]["id"].as_str().unwrap_or_default().to_owned(), pid: std::process::id(), started_ms: *STARTED }
 }
+
+/// The start of a process is known to a second or two.
+const SAME_START_MS: u64 = 2_000;
 
 /// Of those who started or ended something: the ones that surely run no more. Only for this computer
 /// can that be said.
 fn gone(layout: &Layout, me: &Writer) -> Vec<Writer> {
     let writers = layout.pending.values().filter_map(|p| p.by.clone()).chain(layout.closing.values().filter_map(|c| c.by.clone()));
-    writers.filter(|w| w.computer == me.computer && w != me && (w.pid == me.pid || !crate::resume::runs(w.pid))).collect()
+    writers.filter(|w| w.computer == me.computer && match process(w.pid) {
+        Process::Gone => true,
+        Process::Since(at) => at.abs_diff(w.started_ms) > SAME_START_MS,
+        Process::Unknown => false,
+    }).collect()
 }
 
 fn seen(layout: &Layout, me: &Writer, live: Vec<LiveTerminal>) -> Seen {

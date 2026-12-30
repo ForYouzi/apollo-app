@@ -138,7 +138,7 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     // A program that starts, one that doesn't, and a name that isn't saved.
     let program = json!({ "name": "SECRET-asked", "argv": ["claude", "SECRET-prompt"], "folder": "/srv/SECRET-folder" });
     run(cx, "space.new", program.clone());
-    wait(cx, "the program", &|this| this.pending_launches.is_empty());
+    wait(cx, "the program", &|this| this.documents[""].shared.layout().pending.is_empty());
     let secret = |kind: &str| json!({ "message": "SECRET-token", "data": { "kind": kind, "hint": "SECRET-hint" } });
     world.lock().unwrap().refused.insert("terminal.run", secret("spawn_failed"));
     run(cx, "space.new", program);

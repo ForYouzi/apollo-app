@@ -545,7 +545,7 @@ pub struct Node {
     /// A name for people: tab captions use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// A pane's number in its space, for its name while nobody gave it one (`number_panes`).
+    /// A pane's number in its space, for its name while nobody gave it one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -847,11 +847,6 @@ impl Node {
         self.walk().into_iter().filter(|n| n.is_pane()).collect()
     }
 
-    fn panes_mut(&mut self) -> Vec<&mut Node> {
-        if self.is_pane() { return vec![self]; }
-        self.children_mut().into_iter().flatten().flat_map(Node::panes_mut).collect()
-    }
-
     /// Visible blocks (hidden nodes and inactive stack children skipped).
     pub fn visible_blocks(&self) -> Vec<&Node> {
         if self.hidden {
@@ -989,18 +984,6 @@ impl Node {
             x.id = b.to_owned();
         }
         true
-    }
-}
-
-/// Gives each pane of a space (its tabs' `roots`) that has no number of its own the smallest one
-/// that is free there. The same panes get the same numbers in every window.
-pub fn number_panes<'a>(roots: impl Iterator<Item = &'a mut Node>) {
-    let mut taken = BTreeSet::new();
-    let without: Vec<_> = roots.flat_map(Node::panes_mut).filter(|pane| pane.number.is_none_or(|n| n == 0 || !taken.insert(n))).collect();
-    for pane in without {
-        let free = (1..).find(|n| !taken.contains(n)).unwrap();
-        taken.insert(free);
-        pane.number = Some(free);
     }
 }
 

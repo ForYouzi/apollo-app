@@ -14,6 +14,17 @@ const REPAIR_PAUSE: Duration = Duration::from_secs(5);
 pub(super) fn on(id: &str) -> Option<&str> { id.split_once('/').map(|(machine, _)| machine) }
 
 impl AppWindow {
+    /// A test put spaces into the model by hand: the layouts of their machines have them too.
+    #[cfg(test)]
+    pub(super) fn seed_layouts(&mut self) {
+        for (machine, slot) in &mut self.documents {
+            let machine = (!machine.is_empty()).then_some(machine.as_str());
+            if slot.known { continue; }
+            if !slot.shared.shows(&self.model, machine) { slot.shared = crate::shared::Shared::of(&self.model, machine, slot.shared.version); }
+            if slot.available { (slot.connected, self.documents_watching) = (true, true); }
+        }
+    }
+
     pub(super) fn share(&mut self, machine: Option<&str>, intent: Intent) -> Result<Made, String> {
         self.share_and_tell(machine, intent, None)
     }
@@ -43,6 +54,13 @@ impl AppWindow {
         if let Some(intent) = slot.shared.arranged(tab, &root, machine.as_deref()) { self.shared_too(machine.as_deref(), intent); }
     }
 
+    /// Two panes of a tab trade places, as they did in the window.
+    pub(super) fn share_swap(&mut self, one: &str, other: &str) {
+        let machine = on(one).map(str::to_owned);
+        let id = |id: &str| local(id, machine.as_deref()).to_owned();
+        self.shared_too(machine.as_deref(), Intent::Swap { one: id(one), other: id(other) });
+    }
+
     pub(super) fn share_name(&mut self, id: &str, what: fn(String) -> What, name: &str) {
         let machine = on(id).map(str::to_owned);
         let what = what(local(id, machine.as_deref()).to_owned());
@@ -64,7 +82,7 @@ impl AppWindow {
     /// Where a new tab goes: after the one that is shown, or at the end.
     pub(super) fn new_tab_spot(&self, space: &str, name: &str, automatic: bool, focus: bool) -> Spot {
         let at = self.model.space(space).filter(|_| focus).and_then(|s| s.tabs.iter().position(|t| Some(&t.id) == s.active.as_ref())).map(|at| at + 1);
-        Spot::NewTab { workspace: local(space, on(space)).to_owned(), name: (!name.is_empty()).then(|| name.to_owned()), automatic, at }
+        Spot::NewTab { workspace: local(space, on(space)).to_owned(), name: (!name.is_empty()).then(|| name.to_owned()), automatic, asked_for: None, at }
     }
 
     pub(super) fn beside(target: &str, axis: Axis) -> Spot {

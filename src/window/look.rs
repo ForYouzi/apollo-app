@@ -58,7 +58,7 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             }
             "machine.list" => w.machines.clone(),
             "machine.connect" => w.machines["machines"][0].clone(),
-            "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).cloned().unwrap_or(Value::Null) }),
+            "doc.get" => json!({ "version": 1, "value": w.documents.get(&on).map_or(Value::Null, layout) }),
             "doc.set" => {
                 w.documents.insert(on, params["value"].clone());
                 json!({ "version": 1 })
@@ -84,6 +84,28 @@ fn core(world: Arc<Mutex<World>>) -> Arc<Core> {
             _ => json!({}),
         })
     })
+}
+
+/// The layout with the spaces that a picture describes as the window has them. The first is `w1`,
+/// its first tab `w1:t1`, and its first pane `w1:p1`.
+fn layout(described: &Value) -> Value {
+    let Some(spaces) = described["spaces"].as_array() else { return described.clone() };
+    let mut model = Model::default();
+    for (space, at) in spaces.iter().zip(1..) {
+        let mut panes = 0;
+        let tabs = space["tabs"].as_array().into_iter().flatten().zip(1..).map(|(tab, n)| {
+            let mut root: Node = serde_json::from_value(tab["root"].clone()).unwrap();
+            for id in root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>() {
+                panes += 1;
+                root.find_mut(&id).unwrap().id = format!("w{at}:p{panes}");
+            }
+            let mut tab = Tab::with_pane(&format!("w{at}:t{n}"), tab["name"].as_str().unwrap(), Node::block(String::new(), Content::Terminal { terminal: String::new() }));
+            tab.root = root;
+            tab
+        }).collect();
+        model.spaces.push(model::Space { id: format!("w{at}"), name: space["name"].as_str().unwrap_or_default().into(), folder: space["folder"].as_str().unwrap_or_default().into(), machine: None, tabs, active: None });
+    }
+    json!(crate::shared::Shared::of(&model, None, 1).layout())
 }
 
 /// The real fonts. macOS makes its platform on the main thread only, and a test has another.
@@ -335,9 +357,9 @@ fn a_terminal_runs_on_a_real_core() {
     let terminal = &list["terminals"][0];
     let text = core.call("terminal.read", json!({ "terminal": terminal["address"] })).unwrap();
     assert!(text["text"].as_str().unwrap().contains("on kitty, tmux []"), "{text}");
-    assert!(terminal["labels"]["apollo.space"].is_string() && terminal["labels"]["apollo.tab"].is_string(), "{terminal}");
-    let document = core.call("doc.get", json!({ "name": "apollo-app" })).unwrap();
-    assert_eq!(document["value"]["spaces"][0]["name"], "first", "{document}");
+    assert_eq!((&terminal["labels"]["apollo.pane"], &terminal["labels"]["apollo.by"]), (&json!("w1:p1"), &json!("app")), "{terminal}");
+    let document = core.call("doc.get", json!({ "name": apollo_layout::DOCUMENT })).unwrap();
+    assert_eq!(document["value"]["workspaces"][0]["name"], "first", "{document}");
     look.take("first-terminal");
 }
 
@@ -387,8 +409,8 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     let labels = || other("terminal.get", json!({ "terminal": starter }))["labels"].clone();
     until(&mut look, "the pane's name is written", |_| labels()["apollo.pane-name"] == "storefront #1");
     assert_eq!((&labels()["apollo.name"], &labels()["apollo.name-kind"], &labels()["apollo.space-name"]), (&json!(name), &json!("claude"), &json!("storefront")));
-    let document = other("doc.get", json!({ "name": "apollo-app" }));
-    assert_eq!(document["value"]["spaces"][0]["tabs"][0]["root"]["children"][0]["number"], 1, "{document}");
+    let document = other("doc.get", json!({ "name": apollo_layout::DOCUMENT }));
+    assert_eq!(document["value"]["workspaces"][0]["tabs"][0]["panes"]["w1:p1"]["number"], 1, "{document}");
     // Named by another window: this one shows it.
     other("terminal.label", json!({ "terminal": starter, "labels": { "apollo.name": "Ship It" } }));
     until(&mut look, "the other window's name", |look| shown(look, &starter).as_deref() == Some("Ship It"));
@@ -447,7 +469,7 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
         if t["state"] == "live" { other("terminal.kill", json!({ "terminal": t["address"] })); }
         other("terminal.rm", json!({ "terminal": t["address"] }));
     }
-    until(&mut look, "the layout is saved", |_| other("doc.get", json!({ "name": "apollo-app" }))["value"]["spaces"] == json!([]));
+    until(&mut look, "the layout is saved", |_| other("doc.get", json!({ "name": apollo_layout::DOCUMENT }))["value"]["workspaces"] == json!([]));
 }
 
 /// Its own copy of the core is updated from a folder: terminals live on, and the window is back on it.

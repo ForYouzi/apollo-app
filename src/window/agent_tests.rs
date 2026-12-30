@@ -207,9 +207,9 @@ fn launch_names(cx: &mut gpui::TestAppContext) {
         // As the window calls it once it is there.
         view.update_in(cx, |this, _, _| {
             let space = this.model.active_space().unwrap();
-            let id = labels["apollo.launch"].as_str().unwrap();
+            let id = labels["apollo.pane"].as_str().unwrap();
             let node = space.tabs.iter().find_map(|t| t.root.find(id)).unwrap();
-            assert_eq!(this.model.pane_name(space, node, "/"), pane);
+            assert_eq!(this.model.default_pane_name(space, node, "/"), pane);
         });
     }
     // Two at once, in one space: the second counts the one that is on its way.
@@ -253,8 +253,7 @@ fn automatic_tab_names(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, window, cx| {
         let of = |this: &super::AppWindow| this.model.tabs().map(|t| t.automatic).collect::<Vec<_>>();
         let before = of(this);
-        let text = serde_json::to_string(&crate::mirror::Document::capture(&this.model, None)).unwrap();
-        serde_json::from_str::<crate::mirror::Document>(&text).unwrap().replace(&mut this.model, None);
+        this.documents[""].shared.show(&mut this.model, None);
         assert_eq!((of(this), before.iter().filter(|a| **a).count()), (before, 2));
         let tab = this.model.tabs().find(|t| t.automatic).unwrap().id.clone();
         this.run_as("tab.rename", json!({"id":tab,"name":"Claude Code"}), true, window, cx);

@@ -111,18 +111,25 @@ pub struct EventLines {
     core: Value,
     /// Apollo TUI's by what started them, once the core has forgotten the one that did.
     of_apollo_tui: HashSet<String>,
+    /// Since the last `take_layouts`.
+    layouts: HashMap<String, u64>,
 }
 
 /// What a push changed.
 #[derive(Default)]
 pub struct Pushed {
-    /// A layout document changed, or events were missed: read them again.
+    /// A layout changed.
     pub docs: bool,
+    /// Events were missed: read the layouts again.
+    pub missed: bool,
     pub terminals: bool,
     pub machines: bool,
 }
 
 impl EventLines {
+    /// The layouts that changed, by machine, and the version that each has now.
+    pub fn take_layouts(&mut self) -> HashMap<String, u64> { std::mem::take(&mut self.layouts) }
+
     /// From the next subscription's reply, or null when there is none. What the core has forgotten stays known.
     pub fn again(mut self, snapshot: &Value) -> Self {
         self.note_apollo_tui(None);
@@ -268,12 +275,18 @@ impl EventLines {
                         let before = self.machines.replace(machines.clone());
                         for was in before.iter().flatten() { self.machine_renamed(was); }
                     }
-                    pushed = Pushed { docs: true, terminals: true, machines: true };
+                    pushed = Pushed { docs: true, missed: true, terminals: true, machines: true };
                 }
                 Some("event") if p["seq"].as_u64().is_none_or(|s| s > self.seq) => {
                     self.seq = p["seq"].as_u64().unwrap_or(self.seq);
                     match p["type"].as_str() {
-                        Some("doc") => pushed.docs = true,
+                        Some("doc") => {
+                            if p["data"]["name"] == apollo_layout::DOCUMENT {
+                                let at = p["machine"].as_str().unwrap_or_default().to_owned();
+                                self.layouts.insert(at, p["data"]["version"].as_u64().unwrap_or_default());
+                                pushed.docs = true;
+                            }
+                        }
                         Some("machine") => {
                             self.apply_machine(&p["data"]);
                             pushed.machines = true;
@@ -974,13 +987,25 @@ pub fn with_test_rpc(rpc: impl FnMut(Value) -> Option<std::result::Result<Value,
 pub fn with_test_closes(mut rpc: impl FnMut(Value) -> Option<std::result::Result<Value, Value>> + Send + 'static, mut closed: impl FnMut(u32) + Send + 'static) -> Arc<Core> {
     let (core, frames) = test_core(false);
     let (routes, writer) = (core.routes.clone(), mpsc::channel().0);
+    let mut documents = HashMap::<(String, String), (u64, Value)>::new();
     std::thread::spawn(move || {
         for frame in frames {
             if frame[4] == CLOSE { closed(u32::from_le_bytes(frame[..4].try_into().unwrap())); }
             if frame[..5] != [0, 0, 0, 0, DATA] { continue; }
             let request: Value = serde_json::from_slice(&frame[HEADER..]).unwrap();
             let id = request["id"].as_u64().unwrap();
-            if let Some(result) = rpc(request) { routes.lock().unwrap().answered(&writer, id, result); }
+            let (method, params) = (request["method"].clone(), request["params"].clone());
+            let result = rpc(request).map(|result| match (method.as_str(), result) {
+                // Documents are kept, unless the test answers itself.
+                (Some(method @ ("doc.get" | "doc.set")), Ok(answer)) if answer == json!({}) => {
+                    let of = |name: &str| params[name].as_str().unwrap_or_default().to_owned();
+                    let (version, value) = documents.entry((of("on"), of("name"))).or_insert((params["version"].as_u64().unwrap_or_default(), Value::Null));
+                    if method == "doc.set" { (*version, *value) = (*version + 1, params["value"].clone()); }
+                    Ok(json!({ "version": *version, "value": value.clone() }))
+                }
+                (_, result) => result,
+            });
+            if let Some(result) = result { routes.lock().unwrap().answered(&writer, id, result); }
         }
     });
     core

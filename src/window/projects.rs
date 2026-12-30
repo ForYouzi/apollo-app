@@ -354,7 +354,10 @@ impl AppWindow {
         let slots: Vec<_> = self.copies.iter().filter(|(_, c)| changed.contains(&c.inst.name) || removed(&c.inst.name)).map(|(s, _)| s.clone()).collect();
         let closing = slots.iter().filter_map(|s| self.close_copy(s, window, cx)).collect();
         if !gone.is_empty() {
-            for id in gone { self.model.remove_pane(&id); }
+            for id in gone {
+                self.model.remove_pane(&id);
+                self.share_close(&id, apollo_layout::What::Pane);
+            }
             self.save();
         }
         for id in close { self.close_overlay(&id, window, cx); }

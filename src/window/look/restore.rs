@@ -2,7 +2,7 @@
 //! its own. A window is set up as a person would, then it or what it runs on ends, and a window in a
 //! process of its own shows the same.
 use super::*;
-use crate::{mirror::Document, resume::{claude_stand_in, crash, pids}};
+use crate::{resume::{claude_stand_in, crash, pids}};
 use std::process::Command;
 
 const CONVERSATION: &str = "11111111-2222-3333-4444-555555555555";
@@ -15,13 +15,12 @@ struct Before { look: Look, core: Arc<Core>, shown: Value }
 /// What a person sees: spaces, tabs, splits with their sizes, names, folders, pages and agents.
 fn shown(look: &mut Look) -> Value {
     look.edit(|this, _, _| {
-        let mut layout = serde_json::to_value(Document::capture(&this.model, None)).unwrap();
-        layout.as_object_mut().unwrap().remove("ended");
+        let layout = json!(this.documents[""].shared.layout().workspaces);
         let home = super::super::home();
         let panes: Vec<_> = this.model.spaces.iter().flat_map(|s| s.tabs.iter().map(move |t| (s, t))).flat_map(|(s, t)| {
             let (this, home) = (&*this, &home);
             t.root.panes().into_iter().map(move |p| json!({
-                "space": this.model.space_name(s, home), "tab": Model::tab_name(s, t), "pane": this.model.pane_name(s, p, home),
+                "space": this.model.space_name(s, home), "tab": Model::tab_name(s, t), "pane": p.title.clone().unwrap_or_else(|| this.model.default_pane_name(s, p, home)),
                 "agent": p.terminal().and_then(|a| this.agent_name(a)), "folder": p.terminal().and_then(|a| this.cwds.get(a)),
             }))
         }).collect();
@@ -82,7 +81,7 @@ fn set_up() -> Option<Before> {
     let end = Instant::now() + Duration::from_secs(9);
     while Instant::now() < end { look.wait(); }
     let shown = shown(&mut look);
-    assert_eq!((shown["layout"]["spaces"].as_array().unwrap().len(), shown["agents"].as_array().unwrap().len()), (3, 2), "{shown:#}");
+    assert_eq!((shown["layout"].as_array().unwrap().len(), shown["agents"].as_array().unwrap().len()), (3, 2), "{shown:#}");
     Some(Before { look, core, shown })
 }
 
@@ -221,7 +220,7 @@ fn everything_is_there_after_the_computer_was_shut_down_on_a_real_core() {
         let core = Core::connect().unwrap();
         let list = core.call("terminal.list", json!({ "all": true })).unwrap();
         let ended: Vec<_> = list["terminals"].as_array().unwrap().iter().filter(|t| t["reason"] == "exited" && t["keep"] == true).map(|t| t["address"].clone()).collect();
-        let saved = core.call("doc.get", json!({ "name": "apollo-app" })).unwrap()["value"]["spaces"].to_string();
+        let saved = core.call("doc.get", json!({ "name": apollo_layout::DOCUMENT })).unwrap()["value"]["workspaces"].to_string();
         // The two of `SHELL`, and with zsh the three that are plain shells.
         ended.len() >= if std::path::Path::new(ZSH).exists() { 5 } else { 2 } && ended.iter().all(|t| !saved.contains(&format!("\"terminal\":{t}")))
     });

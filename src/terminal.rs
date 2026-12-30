@@ -202,6 +202,8 @@ pub struct TerminalView {
     pub address: String,
     pub title: String,
     pub ended: Option<String>,
+    /// How its program ended, if it said so.
+    pub exit_code: Option<i64>,
     /// The core connection dropped; waiting to reattach.
     pub lost: bool,
     /// A left-button selection drag is in progress.
@@ -467,6 +469,7 @@ impl TerminalView {
             address: address.clone(),
             title: address.clone(),
             ended: None,
+            exit_code: None,
             lost: false,
             selecting: false,
             extending: false,
@@ -907,6 +910,7 @@ impl TerminalView {
                     Stream::Closed(why) => {
                         open = false;
                         g.channel = None;
+                        self.exit_code = why["exit_code"].as_i64();
                         self.ended = Some(why.get("reason").and_then(|r| r.as_str()).unwrap_or("ended").to_owned());
                     }
                     Stream::Lost => {

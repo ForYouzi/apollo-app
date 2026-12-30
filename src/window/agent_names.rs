@@ -237,23 +237,6 @@ impl AppWindow {
         true
     }
 
-    /// What the pane and the space of a new terminal are called, for the first thing the core logs
-    /// about it. `write_where` goes on from there.
-    pub(super) fn launch_names(&self, launch: &TerminalLaunch) -> (u32, String, String) {
-        let home = home();
-        let space = self.model.space(&launch.space);
-        let name = match &launch.target {
-            LaunchTarget::Space { name, .. } if name.is_empty() => model::folder_name(&launch.cwd, &home),
-            LaunchTarget::Space { name, .. } => name.clone(),
-            _ => space.map(|s| self.model.space_name(s, &home)).unwrap_or_default(),
-        };
-        // Also the numbers of those that are on their way.
-        let coming = self.pending_launches.values().filter(|(space, _)| *space == launch.space).map(|(_, number)| *number);
-        let taken: HashSet<_> = space.iter().flat_map(|s| &s.tabs).flat_map(|t| t.root.panes()).filter_map(|p| p.number).chain(coming).collect();
-        let number = (1..).find(|n| !taken.contains(n)).unwrap_or_default();
-        (number, format!("{name} #{number}"), name)
-    }
-
     /// Every terminal with the name of its agent, null without one, for `apollo-app status`.
     pub(super) fn names_json(&self) -> Value {
         let mut all: Vec<_> = self.live.keys().collect();

@@ -6,18 +6,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null_mut;
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows_sys::Win32::System::Threading::{GetExitCodeProcess, IsWow64Process, OpenProcess, PEB, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
-
-/// Whether a process with this number runs. When nobody can say, it does.
-pub fn runs(pid: u32) -> bool {
-    const INVALID_PARAMETER: i32 = 87;
-    const STILL_ACTIVE: u32 = 259;
-    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if raw.is_null() { return std::io::Error::last_os_error().raw_os_error() != Some(INVALID_PARAMETER); }
-    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let mut code = 0;
-    unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) == 0 || code == STILL_ACTIVE }
-}
+use windows_sys::Win32::System::Threading::{IsWow64Process, OpenProcess, PEB, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ};
 
 /// None: it can't be read, as another person's or one raised above this app. Names are in
 /// capitals: Windows doesn't tell them apart. A 32-bit one's are elsewhere: Claude isn't one.

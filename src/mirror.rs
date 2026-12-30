@@ -18,11 +18,19 @@ pub struct View {
     pub before: Option<Box<Before>>,
 }
 
+/// Programs that end within this time of each other end for the same reason.
+const TOGETHER_MS: u64 = 10_000;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Before {
     view: View,
     /// The space in front once they were gone: another one is the person's choice since.
     after: Option<String>,
+    /// Their panes, and when the last one ended.
+    #[serde(default)]
+    gone: Vec<String>,
+    #[serde(default)]
+    last_ms: u64,
     /// The layout around the tabs with each terminal of its own that ended, and without it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     slots: Vec<(String, Node, Node)>,
@@ -51,20 +59,32 @@ pub fn local<'a>(id: &'a str, machine: Option<&str>) -> &'a str {
 }
 
 impl Before {
-    pub fn new(model: &Model) -> Box<Self> {
-        Box::new(Self { view: View::capture(model), after: None, slots: Vec::new() })
+    pub fn new(model: &Model, now_ms: u64) -> Box<Self> {
+        Box::new(Self { view: View::capture(model), after: None, gone: Vec::new(), last_ms: now_ms, slots: Vec::new() })
     }
+
+    /// The last one ended too long ago to have ended with the next one.
+    pub fn is_old(&self, now_ms: u64) -> bool { now_ms.saturating_sub(self.last_ms) > TOGETHER_MS }
 
     /// The machine `old` is called `new`.
     pub fn renamed(&self, old: &str, new: &str) -> Self {
-        let after = self.after.as_ref().map(|id| match id.split_once('/') { Some((m, rest)) if m == old => format!("{new}/{rest}"), _ => id.clone() });
-        Self { view: self.view.renamed(old, new), after, slots: self.slots.clone() }
+        let map = |id: &String| match id.split_once('/') { Some((m, rest)) if m == old => format!("{new}/{rest}"), _ => id.clone() };
+        Self { view: self.view.renamed(old, new), after: self.after.as_ref().map(map), gone: self.gone.iter().map(map).collect(), slots: self.slots.clone(), ..*self }
     }
 
     /// One more pane is gone.
-    pub fn went(&mut self, model: &Model) { self.after = model.active.clone(); }
+    pub fn went(&mut self, model: &Model, pane: &str, now_ms: u64) {
+        (self.after, self.last_ms) = (model.active.clone(), now_ms);
+        self.gone.push(pane.to_owned());
+    }
+
+    /// How many of them have no place now.
+    pub fn missing(&self, model: &Model) -> usize { self.gone.iter().filter(|pane| model.tab_of(pane).is_none()).count() }
 
     pub fn slot_went(&mut self, terminal: String, with: Node, without: Node) { self.slots.push((terminal, with, without)); }
+
+    /// Nothing in the layout around the tabs waits any more.
+    pub fn is_whole(&self) -> bool { self.slots.is_empty() }
 
     /// The layout around the tabs with this terminal in its place, if nothing else changed there.
     pub fn slot_back(&mut self, now: &Node, live: impl Fn(&str) -> bool) -> Option<Node> {

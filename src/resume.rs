@@ -527,17 +527,6 @@ fn environment(pid: u32) -> Option<HashMap<String, String>> {
     Some(pairs(std::fs::read(format!("/proc/{pid}/environ")).ok()?.split(|b| *b == 0)))
 }
 
-/// Whether a process with this number runs on this computer. When nobody can say, it does.
-#[cfg(unix)]
-pub fn runs(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
-    // SAFETY: signal 0 only asks.
-    unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) }
-}
-
-#[cfg(windows)]
-pub use windows::runs;
-
 #[cfg(target_os = "macos")]
 fn environment(pid: u32) -> Option<HashMap<String, String>> {
     let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, i32::try_from(pid).ok()?];

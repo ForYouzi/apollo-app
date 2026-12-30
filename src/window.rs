@@ -15,6 +15,7 @@ mod pane_drag;
 mod pane_size;
 pub(crate) mod machines;
 mod projects;
+mod shared;
 mod titlebar;
 
 use crate::layout::{Axis, Background as Paint, Content, Divider, Fit, HeaderContent, Kind, Line, Node, PaneFrame, Size as Span};
@@ -362,8 +363,9 @@ struct Term {
     _sub: Subscription,
 }
 
+#[derive(Clone, Copy, PartialEq)]
 enum TerminalChange {
-    Keep { space: String, tab: String, pane: String, name: String, target: Option<String>, axis: Axis },
+    Keep,
     Park,
 }
 
@@ -505,8 +507,6 @@ struct TerminalLaunch {
     target: LaunchTarget,
     machine: Option<String>,
     space: String,
-    tab: String,
-    pane: String,
     focus: bool,
     argv: Option<Vec<String>>,
     cwd: String,
@@ -634,7 +634,6 @@ pub struct AppWindow {
     agents_told_at: Option<Instant>,
     /// Launch labels keep a terminal list event from placing a pane before its run reply.
     /// By pane: the space it goes to, and its number there.
-    pending_launches: HashMap<String, (String, u32)>,
     launch_view: LaunchView,
     navigation_revision: u64,
     checking_closed: bool,
@@ -777,7 +776,6 @@ impl AppWindow {
             core_generation: 0,
             agents_told: Some(Default::default()),
             agents_told_at: None,
-            pending_launches: HashMap::new(),
             launch_view: LaunchView::default(),
             navigation_revision: 0,
             checking_closed: false,
@@ -940,7 +938,7 @@ impl AppWindow {
                     let (sub, result) = cx.background_executor().spawn(async move {
                         let sub = local_core.subscribe().ok();
                         let result = crate::mirror_sync::round(&local_core, crate::mirror_sync::Work {
-                            machine: String::new(), version: 0, write: None,
+                            machine: String::new(), write: None,
                         });
                         (sub, result)
                     }).await;
@@ -980,11 +978,12 @@ impl AppWindow {
                             match next {
                                 Some(Ok(crate::apc::Stream::Data(bytes))) => {
                                     let pushed = event_lines.push(&bytes);
-                                    refresh |= pushed.docs;
+                                    refresh |= pushed.missed;
                                     terminals |= pushed.terminals;
                                     moved |= pushed.machines;
                                     core.credit(*channel, bytes.len());
-                                    waits &= !event_lines.has_copied();
+                                    // What was done in another window shows here as soon as it can.
+                                    waits &= !event_lines.has_copied() && !pushed.docs;
                                 }
                                 Some(_) => (refresh, closed, waits) = (true, true, false),
                                 None if waits => waits = false,
@@ -1003,6 +1002,7 @@ impl AppWindow {
                 event_lines = lines;
                 let (seen, resynced) = event_lines.take_seen();
                 let copied = event_lines.take_copied();
+                let layouts = event_lines.take_layouts();
                 if this.update_in(cx, |this, window, cx| {
                     if generation != this.core_generation { return; }
                     // Our seen writes the core has applied (or, after a fresh
@@ -1023,6 +1023,8 @@ impl AppWindow {
                     this.tend_agents(cx);
                     if changed { this.sync(window, cx); }
                     this.fit_hidden_tabs(window, cx);
+                    this.mend(cx);
+                    for (machine, version) in layouts { if let Some(slot) = this.documents.get_mut(&machine) { slot.news = version; } }
                     this.flush_documents(refresh, window, cx);
                 }).is_err() { break; }
             }
@@ -1531,10 +1533,10 @@ impl AppWindow {
         let mut view = crate::mirror::View::capture(&self.model);
         view.before = self.before_end.clone();
         if let Some(saved) = &self.initial_view {
-            view.preserve_unloaded(saved, |machine| self.documents.get(machine.unwrap_or("")).is_some_and(|s| s.document.is_some()));
+            view.preserve_unloaded(saved, |machine| self.documents.get(machine.unwrap_or("")).is_some_and(|s| s.known));
         }
         let view = serde_json::to_string_pretty(&view).unwrap_or_default() + "\n";
-        if self.documents.values().any(|s| s.document.is_some()) && view != self.written_view && write_atomic(&file("view.json"), &view) {
+        if self.documents.values().any(|s| s.known) && view != self.written_view && write_atomic(&file("view.json"), &view) {
             self.written_view = view;
         }
     }
@@ -1892,6 +1894,8 @@ impl AppWindow {
     }
 
     fn sync_with_launch(&mut self, launch: Option<FreshLaunch<'_>>, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.seed_layouts();
         self.enroll_link_handlers();
         if self.option_projection_dirty {
             let look = self.shown_chrome().look.clone();
@@ -2320,9 +2324,7 @@ impl AppWindow {
     }
 
     fn publish_model(&mut self, cx: &mut Context<Self>) {
-        if !self.pending_launches.is_empty() {
-            self.track_launch_view();
-        }
+        self.track_launch_view();
         self.sync_terminal_padding(cx);
         let m = &self.model;
         let home = home();
@@ -2424,34 +2426,19 @@ impl AppWindow {
     /// and moves. With it, for the core's log: what the pane and the space are
     /// called. Written only when it changes.
     fn write_where(&mut self, cx: &mut Context<Self>) {
-        let m = &self.model;
-        let home = home();
         let mut want: HashMap<String, Value> = HashMap::new();
-        for p in &m.spaces {
-            let name = m.space_name(p, &home);
-            for c in &p.tabs {
-                for n in c.root.terminals() {
-                    want.insert(n.terminal().unwrap_or_default().to_owned(), json!({
-                        "where": format!("{name} / {}", Model::tab_name(p, c)), "apollo.pane-name": m.pane_name(p, n, &home), "apollo.space-name": name,
-                    }));
-                }
-            }
-        }
-        for addr in self.live.keys() {
-            if want.contains_key(addr) {
-                continue;
-            }
+        for addr in self.live.keys().filter(|a| self.model.pane_of(a).is_none()) {
             let mut cur = addr.clone();
             for _ in 0..32 {
                 let Some(p) = self.live.get(&cur).and_then(|r| r.get("parent")).and_then(Value::as_str) else { break };
-                if let Some(place) = want.get(p).map(|labels| labels["where"].clone()) {
-                    want.insert(addr.clone(), json!({ "where": place }));
+                if self.model.pane_of(p).is_some() {
+                    let place = self.live.get(p).and_then(|r| r.pointer("/labels/where")).filter(|place| place.is_string());
+                    if let Some(place) = place { want.insert(addr.clone(), json!({ "where": place })); }
                     break;
                 }
                 cur = p.to_owned();
             }
         }
-        // One that left its pane has lost its labels: back in the same place they are written again.
         self.written_where.retain(|a, _| self.live.contains_key(a) && want.contains_key(a));
         for (addr, labels) in want {
             if self.written_where.get(&addr) == Some(&labels) || !self.live.contains_key(&addr) || crate::apc::of_apollo_tui(&addr, &self.live) {
@@ -2478,24 +2465,25 @@ impl AppWindow {
     fn flush_documents(&mut self, refresh: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.draining || !self.documents_watching { return; }
         let generation = self.core_generation;
-        for (machine, slot) in &mut self.documents {
+        for machine in self.documents.keys().cloned().collect::<Vec<_>>() {
+            let may_write = self.may_write(&machine, window, cx);
+            let slot = self.documents.get_mut(&machine).unwrap();
             slot.dirty |= refresh;
             if !slot.ready() { continue; }
-            let doc = slot.projection(&self.model, machine);
-            let write = (self.drag.is_none() && slot.available && slot.document.as_ref() != Some(&doc)).then_some(doc);
-            if write.is_none() && slot.available && !slot.dirty { continue; }
+            let write = (may_write && slot.available).then(|| slot.shared.write()).flatten();
+            if write.is_none() && slot.available && !slot.dirty && slot.news <= slot.shared.version { continue; }
             let (tx, rx) = std::sync::mpsc::channel();
             slot.pending = Some(rx);
             slot.request = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let request = slot.request;
-            slot.dirty = false;
-            let work = crate::mirror_sync::Work { machine: machine.clone(), version: slot.version, write };
+            // What was written meanwhile by others is read after it.
+            if write.is_none() { slot.dirty = false; } else { slot.wrote = Some(Instant::now()); }
+            let work = crate::mirror_sync::Work { machine, write };
             let core = self.core.clone();
             // Quit can block the foreground before the continuation gets a turn.
             let job = cx.background_executor().spawn(async move {
-                let (machine, outcome) = crate::mirror_sync::round(&core, work);
+                let (_, outcome) = crate::mirror_sync::round(&core, work);
                 let _ = tx.send(outcome);
-                machine
             });
             cx.spawn_in(window, async move |this, cx| {
                 job.await;
@@ -2505,6 +2493,8 @@ impl AppWindow {
                     let Some(result) = slot.pending.take().and_then(|rx| rx.try_recv().ok()) else { return };
                     let machine = machine.clone();
                     if this.documents_updated(None, vec![(machine, result)], window, cx) { this.sync(window, cx); }
+                    // What was done meanwhile.
+                    this.flush_documents(false, window, cx);
                 });
             }).detach();
         }
@@ -2534,26 +2524,27 @@ impl AppWindow {
         for machine in machines {
             let timeout = Duration::from_secs(if machine.is_empty() { 10 } else { 2 });
             let deadline = Instant::now() + timeout;
-            let pending = self.documents.get_mut(&machine).and_then(|s| s.pending.take());
-            if let Some(pending) = pending {
-                match pending.recv_timeout(timeout) {
-                    Ok(result) => { self.documents_updated(None, vec![(machine.clone(), result)], window, cx); }
-                    Err(e) => {
-                        logs::error!("the layout of {} may not be saved: no answer before the end ({e})", logs::machine(&machine));
-                        continue;
+            loop {
+                let pending = self.documents.get_mut(&machine).and_then(|s| s.pending.take());
+                if let Some(pending) = pending {
+                    match pending.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                        Ok(result) => { self.documents_updated(None, vec![(machine.clone(), result)], window, cx); }
+                        Err(e) => {
+                            logs::error!("the layout of {} may not be saved: no answer before the end ({e})", logs::machine(&machine));
+                            break;
+                        }
                     }
                 }
+                let slot = self.documents.get_mut(&machine).unwrap();
+                if slot.shared.is_saved() { break; }
+                if !slot.available || Instant::now() >= deadline {
+                    logs::error!("the layout of {} is not saved: it could not be reached before the end", logs::machine(&machine));
+                    break;
+                }
+                let work = crate::mirror_sync::Work { machine: machine.clone(), write: slot.shared.write() };
+                let result = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
+                self.documents_updated(None, vec![result], window, cx);
             }
-            let slot = &self.documents[&machine];
-            let doc = slot.projection(&self.model, &machine);
-            if slot.document.as_ref() == Some(&doc) { continue; }
-            if !slot.available {
-                logs::error!("the layout of {} is not saved: it could not be reached before the end", logs::machine(&machine));
-                continue;
-            }
-            let work = crate::mirror_sync::Work { machine: machine.clone(), version: slot.version, write: Some(doc) };
-            let result = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
-            self.documents_updated(None, vec![result], window, cx);
         }
         self.save_view();
     }
@@ -2566,8 +2557,15 @@ impl AppWindow {
         self.publish_selection(&t.address, window, cx);
     }
 
-    fn rename_machine(&mut self, old: &str, new: &str) {
-        crate::mirror::View::rename_machine(&mut self.model, old, new);
+    fn rename_machine(&mut self, old: &str, new: &str, slot: Option<&crate::mirror_sync::Slot>) {
+        let view = crate::mirror::View::capture(&self.model).renamed(old, new);
+        self.model.spaces.retain(|s| s.machine.as_deref() != Some(old));
+        self.model.agents = std::mem::take(&mut self.model.agents).into_iter().map(|(address, agent)| match address.split_once('/') {
+            Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), agent),
+            _ => (address, agent),
+        }).collect();
+        if let Some(slot) = slot { slot.shared.show(&mut self.model, Some(new)); }
+        view.apply(&mut self.model);
         self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, new));
         self.before_end = self.before_end.as_ref().map(|before| Box::new(before.renamed(old, new)));
     }
@@ -2586,24 +2584,19 @@ impl AppWindow {
             else { machines.as_ref().is_some_and(|m| mods::publish_machine_records(m["machines"].clone())) };
         for (machine, result) in results {
             let Some(slot) = self.documents.get_mut(&machine) else { continue };
-            let first = slot.document.is_none();
             slot.read_attempted = true;
-            let (document, version, replace, conflict) = match result {
-                Outcome::Read(d, v) => {
-                    let replace = !slot.available || slot.version != v || slot.document.is_none();
-                    let projection = slot.projection(&self.model, &machine);
-                    let unsent = slot.document.as_ref().is_some_and(|old| old != &projection);
-                    let conflict = replace && unsent && !projection.same_layout(&d);
-                    (d, v, replace, conflict)
+            let on = (!machine.is_empty()).then_some(machine.as_str());
+            let show = match result {
+                Outcome::Read(layout, version) => (!slot.available || slot.shared.version != version || !slot.known).then_some((layout, version)),
+                Outcome::Written(layout, version) => {
+                    let follows = slot.shared.written(layout, version);
+                    self.follow_write(&machine, follows, cx);
+                    None
                 }
-                Outcome::Written(d, v) => (d, v, false, false),
-                Outcome::Conflict(d, v) => {
-                    let projection = slot.projection(&self.model, &machine);
-                    let conflict = !projection.same_layout(&d);
-                    (d, v, true, conflict)
-                }
+                Outcome::Conflict(layout, version) => Some((layout, version)),
                 Outcome::Unknown => {
                     // What it was asked goes out again, under the name it has then.
+                    slot.shared.not_written();
                     (slot.dirty, slot.unlisted) = (true, true);
                     continue;
                 }
@@ -2613,6 +2606,8 @@ impl AppWindow {
                         Outcome::Unavailable(e) | Outcome::Undecodable(e) | Outcome::Blocked(e) => e,
                         _ => unreachable!(),
                     };
+                    slot.shared.not_written();
+                    slot.shared.give_up(&error);
                     let notify = slot.connected && blocked && slot.notified_error.as_ref() != Some(&error);
                     slot.available = false;
                     slot.blocked = blocked;
@@ -2625,20 +2620,23 @@ impl AppWindow {
                     continue;
                 }
             };
-            slot.version = version;
+            let Some(slot) = self.documents.get_mut(&machine) else { continue };
             slot.available = slot.connected;
             slot.blocked = false;
             if slot.connected { slot.error = None; slot.notified_error = None; }
-            slot.document = Some(document.clone());
-            if replace {
-                let on = (!machine.is_empty()).then_some(machine.as_str());
-                document.replace(&mut self.model, on);
-                if first && let Some(view) = &self.initial_view { view.apply_machine(&mut self.model, on); }
-                changed = true;
+            let Some((layout, version)) = show else { continue };
+            slot.shared.read(layout, version);
+            let first = !std::mem::replace(&mut slot.known, true);
+            let front = self.model.active.clone();
+            let gone = self.before_end.as_ref().map_or(0, |b| b.missing(&self.model));
+            slot.shared.show(&mut self.model, on);
+            if first && let Some(view) = &self.initial_view { view.apply_machine(&mut self.model, on); }
+            // Panes that went with a shutdown are back.
+            if let Some(before) = &self.before_end && before.missing(&self.model) < gone {
+                before.show(&mut self.model, on, &front);
+                if before.missing(&self.model) == 0 && before.is_whole() { self.before_end = None; }
             }
-            if conflict {
-                self.layout_notice("Layout changed elsewhere", "The other screen's layout is shown.", window, cx);
-            }
+            changed = true;
         }
         if let Some(machines) = machines {
             // Temporary machines are agents' short-lived sandboxes: the app leaves them out.
@@ -2664,7 +2662,7 @@ impl AppWindow {
                 for id in stale { self.close_view(&id, window, cx); }
                 self.written_seen.retain(|address, _| !on(address, old));
                 let between = format!("\0{id}");
-                self.rename_machine(old, &between);
+                self.rename_machine(old, &between, slot.as_ref());
                 match names.get(id) {
                     Some(new) => moved.push((between, new, slot)),
                     None => {
@@ -2675,7 +2673,7 @@ impl AppWindow {
             }
             machines::recolor(|old| before.iter().find(|(_, name)| *name == old).and_then(|(id, _)| names.get(id)).map(String::as_str));
             for (between, new, slot) in moved {
-                self.rename_machine(&between, new);
+                self.rename_machine(&between, new, slot.as_ref());
                 if let Some(slot) = slot { self.documents.insert(new.clone(), slot); }
             }
             for machine in kept() {
@@ -2694,7 +2692,7 @@ impl AppWindow {
             if self.model.spaces.iter().any(|s| s.machine.as_deref().is_some_and(|m| !states.contains_key(m))) {
                 let mut view = crate::mirror::View::capture(&self.model);
                 if let Some(saved) = &self.initial_view {
-                    view.preserve_unloaded(saved, |m| self.documents.get(m.unwrap_or("")).is_some_and(|s| s.document.is_some()));
+                    view.preserve_unloaded(saved, |m| self.documents.get(m.unwrap_or("")).is_some_and(|s| s.known));
                 }
                 self.initial_view = Some(view);
             }
@@ -2981,7 +2979,6 @@ impl AppWindow {
             let machine = addr.split_once('/').map(|(m, _)| m);
             let key = machine.unwrap_or("");
             if self.checking_adoptions.contains(key)
-                || self.launch_pending(record)
                 || !self.documents.get(key).is_some_and(|s| s.available)
                 || self.model.pane_of(addr).is_some()
                 || self.changing_terminals.contains(addr)
@@ -2990,6 +2987,8 @@ impl AppWindow {
             {
                 continue;
             }
+            // With a pane of its own it is for the repair, not for this.
+            if record.pointer("/labels/apollo.pane").is_some() { continue; }
             let Some(space) = record.pointer("/labels/apollo.space").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue; };
             let tab = record.pointer("/labels/apollo.tab").and_then(Value::as_str).filter(|s| !s.is_empty());
             orphans.entry(key.to_owned()).or_default().push((
@@ -3036,7 +3035,7 @@ impl AppWindow {
                 if generation != this.core_generation || this.draining || this.require_document(on).is_err() { return; }
                 let verified = checked.into_iter().filter_map(|((addr, space, tab), ready)| {
                     (ready && this.model.pane_of(&addr).is_none()
-                        && this.live.get(&addr).is_some_and(|r| !this.launch_pending(r) && adoptable(r, &space, tab.as_deref(), on)))
+                        && this.live.get(&addr).is_some_and(|r| adoptable(r, &space, tab.as_deref(), on)))
                         .then_some((addr, space, tab))
                 }).collect::<Vec<_>>();
                 if !verified.is_empty() {
@@ -3048,28 +3047,21 @@ impl AppWindow {
         }).detach();
     }
 
+    /// Terminals that somebody started for a space get their panes, in the order of their addresses:
+    /// each split uses the last pane.
     fn adopt(&mut self, mut verified: Vec<Adoption>) {
-        // One that ended a moment before the core did has its place back; the last that ended first.
-        let ended: Vec<_> = self.model.ended.iter().rev().map(|e| e.terminal.clone()).collect();
-        let front = self.model.active.clone();
-        let mut back = None;
-        for terminal in ended {
-            if let Some(i) = verified.iter().position(|(addr, ..)| *addr == terminal) && crate::mirror::put_back(&mut self.model, &terminal) {
-                verified.remove(i);
-                back = Some(terminal);
-            }
-        }
-        // A batch is of one machine.
-        if let (Some(terminal), Some(before)) = (back, &self.before_end) { before.show(&mut self.model, terminal.split_once('/').map(|(m, _)| m), &front); }
-        adopt_layouts(&mut self.model, verified, |addr| {
+        verified.sort_unstable();
+        for (addr, space, tab) in verified {
+            let machine = shared::on(&addr).map(str::to_owned);
             // Its live folder may not be read yet: the core's record has it.
-            let rec = self.live.get(addr);
-            self.cwds
-                .get(addr)
-                .cloned()
-                .or_else(|| rec.and_then(|r| r.get("foreground").and_then(|f| f.get("cwd")).or_else(|| r.get("cwd"))).and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_else(|| mods::home().to_string_lossy().into_owned())
-        });
+            let rec = self.live.get(&addr);
+            let cwd = self.cwds.get(&addr).cloned()
+                .or_else(|| rec.and_then(|r| r.get("foreground").and_then(|f| f.get("cwd")).or_else(|| r.get("cwd"))).and_then(Value::as_str).map(str::to_owned));
+            let Some(slot) = self.documents.get(machine.as_deref().unwrap_or("")) else { continue };
+            let id = |id: &str| crate::mirror::local(id, machine.as_deref()).to_owned();
+            let to = slot.shared.layout().place_for(&id(&space), tab.as_deref().map(id).as_deref(), cwd.clone());
+            if let Err(e) = self.share_adopted(&addr, cwd, to) { logs::debug!("{} gets no pane: {}", logs::terminal(&addr), logs::why(&std::io::Error::other(e))); }
+        }
     }
 
     /// Reads each terminal's live folder, and its repo and branch for mods.
@@ -3190,22 +3182,27 @@ impl AppWindow {
                 return self.sync(window, cx);
             }
             if closed && self.model.address_of(block).as_ref() == Some(&address) {
-                self.pane_closed(block, why != "killed");
+                let code = self.terms.get(block).and_then(|t| t.view.read(cx).exit_code);
+                self.pane_closed(block, why != "killed", code);
                 return self.sync(window, cx);
             }
         }
         // Otherwise the next listing checks closure; core owns lost terminals.
     }
 
-    /// The pane of a program that is gone. One that ended by itself can come back after a shutdown.
-    fn pane_closed(&mut self, pane: &str, itself: bool) {
-        if itself {
-            self.note_before_end();
-            let live = &self.live;
-            crate::mirror::note_ended(&mut self.model, pane, model::now_ms(), |a| live.contains_key(a));
-        }
+    /// The pane of a program that is gone. One that ended by itself can come back after a shutdown:
+    /// its place stays in the layout for a while, but not when it ended well (`code` 0).
+    fn pane_closed(&mut self, pane: &str, itself: bool, code: Option<i64>) {
+        let Some(address) = self.model.address_of(pane) else { return };
+        if itself { self.note_before_end(); }
+        let machine = shared::on(&address).map(str::to_owned);
+        let terminal = crate::mirror::local(&address, machine.as_deref()).to_owned();
+        let slot = self.documents.get(machine.as_deref().unwrap_or(""));
+        let layout = slot.and_then(|slot| slot.shared.without(crate::mirror::local(pane, machine.as_deref())));
         self.model.remove_pane(pane);
-        if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.went(&self.model); }
+        let by = self.writer();
+        self.shared_too(machine.as_deref(), apollo_layout::Intent::Ended { terminal, kept: itself && code != Some(0), layout, by, now_ms: model::now_ms() });
+        if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.went(&self.model, pane, model::now_ms()); }
     }
 
     /// The same for a terminal that the layout around the tabs holds itself.
@@ -3218,7 +3215,7 @@ impl AppWindow {
 
     /// The first of those that end together.
     fn note_before_end(&mut self) {
-        if self.before_end.is_none() || !crate::mirror::just_ended(&self.model, model::now_ms()) { self.before_end = Some(crate::mirror::Before::new(&self.model)); }
+        if self.before_end.as_ref().is_none_or(|b| b.is_old(model::now_ms())) { self.before_end = Some(crate::mirror::Before::new(&self.model, model::now_ms())); }
     }
 
     fn notify_launch_failure(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3282,34 +3279,29 @@ impl AppWindow {
         }
     }
 
-    fn launch_pending(&self, record: &Value) -> bool {
-        record.pointer("/labels/apollo.launch").and_then(Value::as_str)
-            .is_some_and(|id| self.pending_launches.contains_key(id))
-    }
-
     fn start_launch(&mut self, launch: TerminalLaunch, name: &str, reply: Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) {
         self.track_launch_view();
         if launch.focus {
             self.navigation_revision += 1;
         }
         let revision = self.navigation_revision;
-        let generation = self.core_generation;
         let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
-        let (number, pane_name, space_name) = self.launch_names(&launch);
-        self.pending_launches.insert(launch.pane.clone(), (launch.space.clone(), number));
+        // The place of the pane is written first: whatever happens to this window then, the program
+        // gets it.
+        let op = self.model.fresh_id("op");
+        let (told, written) = async_channel::bounded(1);
+        let begun = self.begin_launch(&launch, &op, told);
+        self.flush_documents(false, window, cx);
         let job = cx.background_executor().spawn(async move {
             let on = launch.machine.as_deref();
             let argv = launch.argv.as_deref().unwrap_or_default();
-            let labels = json!({
-                "apollo.space": crate::mirror::local(&launch.space, on),
-                "apollo.tab": crate::mirror::local(&launch.tab, on),
-                "apollo.seen": "0",
-                "apollo.launch": launch.pane,
-                "apollo.pane-name": pane_name,
-                "apollo.space-name": space_name,
-            });
+            let labels = match begun {
+                Ok(labels) => labels,
+                Err(e) => return (launch, op, Err(e)),
+            };
+            if let Err(e) = written.recv().await.unwrap_or_else(|_| Err("the window closed during launch".into())) { return (launch, op, Err(format!("cannot start a terminal: {e}"))); }
             let result = run_following_folder(launch.cwd.clone(), launch.follow, on, |cwd| {
                 let run = |argv, cwd| core.run(argv, cwd, labels.clone(), on, launch.size, display.clone());
                 match run(argv.to_vec(), cwd.clone()) {
@@ -3325,36 +3317,30 @@ impl AppWindow {
                 logs::error!("cannot start a terminal on {}: {}", logs::machine(on.unwrap_or_default()), logs::why(e.as_ref()));
                 format!("cannot start a terminal: {e:#}")
             });
-            (launch, result)
+            (launch, op, result)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (launch, result) = job.await;
+            let (launch, op, result) = job.await;
             let result = this.update_in(cx, |this, window, cx| {
-                this.pending_launches.remove(&launch.pane);
+                if result.is_err() { this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() }); }
                 let result = result.and_then(|(address, cwd)| {
-                    let fresh = FreshLaunch { pane: launch.pane.clone(), address: &address, size: launch.size };
-                    let committed = if generation != this.core_generation || this.draining {
-                        Err("the core connection changed during launch".into())
-                    } else {
-                        this.track_launch_view();
-                        this.commit_launch(launch, &address, cwd, revision == this.navigation_revision)
-                    };
-                    match committed {
+                    let size = launch.size;
+                    this.track_launch_view();
+                    match this.commit_launch(launch, op, &address, cwd, revision == this.navigation_revision) {
                         Ok(value) => {
                             logs::debug!("{name} started {address}");
-                            this.sync_with_launch(Some(fresh), window, cx);
-                            this.flush_documents(false, window, cx);
+                            let fresh = this.model.pane_of(&address).map(|pane| FreshLaunch { pane, address: &address, size });
+                            this.sync_with_launch(fresh, window, cx);
                             Ok(value)
                         }
+                        // It ends when that is written.
                         Err(error) => {
                             logs::error!("{name} has no place for its terminal {address} any more");
-                            if this.model.pane_of(&address).is_none() {
-                                this.kill(vec![address], cx);
-                            }
                             Err(error)
                         }
                     }
                 });
+                this.flush_documents(false, window, cx);
                 if let Err(error) = &result {
                     if reply.is_none() && !this.draining {
                         this.command_error(&name, error, window, cx);
@@ -3368,47 +3354,54 @@ impl AppWindow {
         }).detach();
     }
 
-    fn commit_launch(&mut self, launch: TerminalLaunch, address: &str, cwd: String, same_view: bool) -> Result<Value, String> {
-        let TerminalLaunch { target, machine, space, tab, pane, focus, .. } = launch;
-        self.require_document(machine.as_deref())?;
-        if self.model.pane_of(address).is_some() {
-            return Err("the terminal was already placed during launch".into());
-        }
+    /// Notes in the layout what is about to start, and where it goes. The labels its program gets.
+    fn begin_launch(&mut self, launch: &TerminalLaunch, op: &str, told: async_channel::Sender<Result<(), String>>) -> Result<Value, String> {
+        let machine = launch.machine.as_deref();
+        let mut content = apollo_layout::Pane::new(String::new());
+        content.terminal = None;
+        content.argv = launch.argv.clone().filter(|argv| !argv.is_empty());
+        content.cwd = Some(launch.cwd.clone()).filter(|cwd| !cwd.is_empty());
+        let named = |name: &str| (!name.is_empty()).then(|| name.to_owned());
+        let to = match &launch.target {
+            LaunchTarget::Space { name, tab_name } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, at: None },
+            LaunchTarget::Tab { name, automatic } => self.new_tab_spot(&launch.space, name, *automatic, launch.focus),
+            LaunchTarget::Split { target, axis } => Self::beside(target, *axis),
+        };
+        let by = self.writer();
+        self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms: model::now_ms() }, Some(told))?;
+        let mut labels = json!(apollo_layout::start_labels(self.documents[machine.unwrap_or("")].shared.layout(), op));
+        labels["apollo.seen"] = "0".into();
+        labels["apollo.by"] = "app".into();
+        Ok(labels)
+    }
+
+    fn commit_launch(&mut self, launch: TerminalLaunch, op: String, address: &str, cwd: String, same_view: bool) -> Result<Value, String> {
+        let TerminalLaunch { target, machine, focus, .. } = launch;
+        let machine = machine.as_deref();
         let focus = focus && same_view;
+        let made = self.share(machine, apollo_layout::Intent::Started { op, terminal: crate::mirror::local(address, machine).to_owned(), now_ms: model::now_ms() })?;
+        if self.model.pane_of(address).is_none() {
+            return Err(match target { LaunchTarget::Split { .. } => "the target pane changed during launch", _ => "the target space changed during launch" }.into());
+        }
+        // Where the program really started: the folder may have been gone, or another machine chose it.
+        if let (LaunchTarget::Space { .. }, Some(workspace)) = (&target, &made.workspace)
+            && self.model.space(&crate::mirror::qualify(workspace, machine)).is_some_and(|s| s.folder != cwd)
+        {
+            self.shared_too(machine, apollo_layout::Intent::SetWorkspace { workspace: workspace.clone(), fields: [("cwd".to_owned(), json!(cwd))].into_iter().collect() });
+        }
+        let shown = self.model.active_tab().map(|t| t.id.clone());
+        let (space, tab, pane) = self.go_to_made(&made, machine, focus && !matches!(target, LaunchTarget::Split { .. }));
         let result = match target {
-            LaunchTarget::Space { name, tab_name } => {
-                let first_tab = Tab::new(&tab, &tab_name, &pane, address);
-                if focus { self.model.add_space(&space, &name, &cwd, first_tab) }
-                else { self.model.add_space_unshown(&space, &name, &cwd, first_tab) }
-                if let Some(new_space) = self.model.space_mut(&space) {
-                    new_space.machine = machine;
-                }
+            LaunchTarget::Space { name, .. } => {
+                self.model.recent.retain(|r| r.name != name);
                 json!({ "space": space, "tab": tab, "terminal": address })
             }
-            LaunchTarget::Tab { name, automatic } => {
-                if !self.model.space(&space).is_some_and(|s| s.machine == machine) {
-                    return Err("the target space changed during launch".into());
-                }
-                self.add_new_tab(&space, Tab { automatic, ..Tab::new(&tab, &name, &pane, address) }, focus);
-                json!({ "space": space, "tab": tab, "terminal": address })
-            }
-            LaunchTarget::Split { target, axis } => {
-                let Some(target_space) = self.model.space_of(&target).filter(|s| s.id == space) else {
-                    return Err("the target pane changed during launch".into());
-                };
-                self.require_document(target_space.machine.as_deref())?;
-                if !self.model.tab_of(&target).is_some_and(|t| t.id == tab)
-                    || self.split_machine(self.model.address_of(&target).as_deref(), &space) != machine
-                {
-                    return Err("the target pane changed during launch".into());
-                }
-                let split = if focus {
-                    self.model.split(&target, axis, &pane, address)
-                } else {
-                    self.model.split_terminal_unfocused(&target, axis, &pane, address)
-                };
-                if !split {
-                    return Err("the target pane changed during launch".into());
+            LaunchTarget::Tab { .. } => json!({ "space": space, "tab": tab, "terminal": address }),
+            LaunchTarget::Split { .. } => {
+                // Its tab may be in the back by now, and stays there.
+                if focus {
+                    self.go_to_made(&made, machine, true);
+                    if let Some(shown) = shown.filter(|shown| *shown != tab) { self.model.select_tab(&shown); }
                 }
                 json!({ "pane": pane, "terminal": address })
             }
@@ -3458,15 +3451,14 @@ impl AppWindow {
             .filter(|a| a.split_once('/').map(|(m, _)| m) == on)
             .and_then(|a| self.cwds.get(&a).cloned());
         let folder = folder.or_else(here).unwrap_or_else(|| if on.is_some() { String::new() } else { home() });
-        let (space, ctx, pane) = (self.model.fresh_id_on("sp", on), self.model.fresh_id_on("tb", on), self.model.fresh_id_on("p", on));
-        let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
+        let size = self.initial_size(&Tab::new("new", "", "new-pane", "").root, "new-pane", window);
         TerminalLaunch {
             target: LaunchTarget::Space {
                 name: name.trim().to_owned(),
                 tab_name: ctx_name.unwrap_or_default().trim().to_owned(),
             },
             argv: Self::agent_argv(argv, task, on),
-            machine, space, tab: ctx, pane, focus, cwd: folder, follow, size,
+            machine, space: String::new(), focus, cwd: folder, follow, size,
         }
     }
 
@@ -3479,23 +3471,12 @@ impl AppWindow {
         let follow = folder.is_none();
         let folder = folder.unwrap_or_else(|| self.folder_for(&space));
         let on = self.machine_of(&space);
-        let (ctx, pane) = (self.model.fresh_id_on("tb", on.as_deref()), self.model.fresh_id_on("p", on.as_deref()));
-        let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
+        let size = self.initial_size(&Tab::new("new", "", "new-pane", "").root, "new-pane", window);
         Ok(TerminalLaunch {
             target: LaunchTarget::Tab { name: name.trim().to_owned(), automatic: false },
             argv: Self::agent_argv(argv, task, on.as_deref()),
-            machine: on, space, tab: ctx, pane, focus, cwd: folder, follow, size,
+            machine: on, space, focus, cwd: folder, follow, size,
         })
-    }
-
-    /// Adds a new tab to its space and shows it, or (focus false) leaves what is shown as it is.
-    fn add_new_tab(&mut self, space: &str, tab: Tab, focus: bool) {
-        if focus {
-            self.model.add_tab(space, tab);
-            self.model.active = Some(space.to_owned());
-        } else {
-            self.model.add_tab_unselected(space, tab);
-        }
     }
 
     /// A tab whose only pane is a mod (a file, a board), shown at once unless focus is false.
@@ -3508,10 +3489,10 @@ impl AppWindow {
             return Err(format!("no mod {m:?} in mods/"));
         }
         let machine = self.machine_of(&space);
-        self.require_document(machine.as_deref())?;
-        let (ctx, pane) = (self.model.fresh_id_on("tb", machine.as_deref()), self.model.fresh_id_on("p", machine.as_deref()));
-        self.add_new_tab(&space, Tab::with_pane(&ctx, name.trim(), Node::block(pane.clone(), Content::Mod { name: m, props })), focus);
-        Ok(json!({ "space": space, "tab": ctx, "pane": pane }))
+        let to = self.new_tab_spot(&space, name.trim(), false, focus);
+        let made = self.share_mod(machine.as_deref(), &m, props, to)?;
+        let (space, tab, pane) = self.go_to_made(&made, machine.as_deref(), focus);
+        Ok(json!({ "space": space, "tab": tab, "pane": pane }))
     }
 
     fn split_machine(&self, address: Option<&str>, space: &str) -> Option<String> {
@@ -3527,14 +3508,13 @@ impl AppWindow {
         let cwd = folder.unwrap_or_else(|| target_addr.as_ref().and_then(|a| self.cwds.get(a).cloned()).unwrap_or(fallback));
         // A split stays on the machine of the pane it splits (else its space's).
         let on = self.split_machine(target_addr.as_deref(), &space);
-        let new = self.model.fresh_id_on("p", on.as_deref());
         let mut root = self.model.tab(&ctx).expect("target tab").root.clone();
-        root.split(&target, axis, Node::block(new.clone(), Content::Terminal { terminal: String::new() }), "initial-size".into());
+        root.split(&target, axis, Node::block("new-pane".to_owned(), Content::Terminal { terminal: String::new() }), "initial-size".into());
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
-            .and_then(|_| self.initial_size(&root, &new, window));
+            .and_then(|_| self.initial_size(&root, "new-pane", window));
         Ok(TerminalLaunch {
             target: LaunchTarget::Split { target, axis },
-            machine: on, space, tab: ctx, pane: new, focus: true, argv, cwd, follow, size,
+            machine: on, space, focus: true, argv, cwd, follow, size,
         })
     }
 
@@ -3548,10 +3528,9 @@ impl AppWindow {
             return Err(format!("no mod {name:?} in mods/"));
         }
         let machine = self.model.space_of(&target).and_then(|s| s.machine.clone());
-        self.require_document(machine.as_deref())?;
-        let new = self.model.fresh_id_on("p", machine.as_deref());
-        self.model.split_with(&target, axis, Node::block(new.clone(), Content::Mod { name, props }));
-        Ok(json!({ "pane": new }))
+        let made = self.share_mod(machine.as_deref(), &name, props, Self::beside(&target, axis))?;
+        let (_, _, pane) = self.go_to_made(&made, machine.as_deref(), true);
+        Ok(json!({ "pane": pane }))
     }
 
     /// Ask only whether a missing terminal is closed. Core owns restarting it.
@@ -3584,13 +3563,14 @@ impl AppWindow {
                 }
             } else if self.model.address_of(&pane).as_deref() == Some(&addr) {
                 let itself = result.as_ref().is_ok_and(|v| v["reason"] == "exited");
+                let code = result.as_ref().ok().and_then(|v| v["exit_code"].as_i64());
                 let closed = match result {
                     Ok(v) => matches!(v["reason"].as_str(), Some("exited" | "killed")),
                     Err(e) => crate::apc::error_kind(&e) == Some("not_found"),
                 };
                 if closed {
                     self.notify_launch_failure(&addr, window, cx);
-                    self.pane_closed(&pane, itself);
+                    self.pane_closed(&pane, itself, code);
                     changed = true;
                 }
             }
@@ -3631,20 +3611,19 @@ impl AppWindow {
         if addr.split_once('/').map(|(m, _)| m) != machine.as_deref() {
             return Err("A terminal's pane must stay on its own machine.".into());
         }
-        self.require_document(machine.as_deref())?;
         let target = matches!(place, "right" | "down").then(|| self.model.focused_pane()).flatten();
-        let ctx = target.as_deref().and_then(|p| self.model.tab_of(p)).map(|t| t.id.clone())
-            .unwrap_or_else(|| self.model.fresh_id_on("tb", machine.as_deref()));
-        let pane = self.model.fresh_id_on("p", machine.as_deref());
         // A name someone gave the agent stays the agent's: the tab shows it, and follows it.
         let name = self.live.get(addr).filter(|r| r["agent_name"].is_null()).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned)
             .or_else(|| self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name)).unwrap_or_else(|| addr.to_owned());
-        let (address, place) = (addr.to_owned(), place.to_owned());
-        let reply = json!({"pending":true,"terminal":addr,"pane":pane,"tab":ctx});
-        self.start_terminal_change(address, TerminalChange::Keep {
-            space, tab: ctx, pane, name, target, axis: if place == "right" { Axis::Row } else { Axis::Column },
-        }, window, cx);
-        Ok(reply)
+        let to = match &target {
+            Some(target) => Self::beside(target, if place == "right" { Axis::Row } else { Axis::Column }),
+            None => self.new_tab_spot(&space, &name, true, true),
+        };
+        let made = self.share_adopted(addr, self.cwds.get(addr).cloned(), to)?;
+        let (_, tab, pane) = self.go_to_made(&made, machine.as_deref(), true);
+        // In a pane of its own it doesn't end with the agent that started it.
+        self.start_terminal_change(addr.to_owned(), TerminalChange::Keep, window, cx);
+        Ok(json!({"pending":true,"terminal":addr,"pane":pane,"tab":tab}))
     }
 
     /// Parking changes labels/keep in the background; only a successful reply removes the pane.
@@ -3656,13 +3635,7 @@ impl AppWindow {
     }
 
     fn start_terminal_change(&mut self, address: String, change: TerminalChange, window: &mut Window, cx: &mut Context<Self>) {
-        let machine = address.split_once('/').map(|(m, _)| m);
-        let (keep, mut labels) = match &change {
-            TerminalChange::Keep { space, tab, .. } => (true, json!({
-                "apollo.space":crate::mirror::local(space, machine), "apollo.tab":crate::mirror::local(tab, machine),
-            })),
-            TerminalChange::Park => (false, json!({"apollo.space":"","apollo.tab":"","apollo.pane-name":"","apollo.space-name":""})),
-        };
+        let (keep, mut labels) = (change == TerminalChange::Keep, json!({}));
         let mut live = self.live.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.changing_terminals.insert(address.clone());
@@ -3689,10 +3662,10 @@ impl AppWindow {
                     (params["outlive_parent"], labels["apollo.untied"]) = (false.into(), "".into());
                 }
                 if params["outlive_parent"].is_boolean() { before["outlive_parent"] = (record["die_with_parent"] != true).into(); }
-                // First what an older core can refuse: the labels alone would get it a pane all the same.
                 core.call("terminal.keep", params)?;
+                if labels == json!({}) { return Ok((addr, Value::Null)); }
                 let Err(error) = core.call("terminal.label", json!({"terminal":addr,"labels":labels})) else { return Ok((addr, Value::Null)) };
-                // Without a clear no it may have its labels all the same, and get a pane: then it must not be tied again.
+                // Without a clear no it may have its label all the same.
                 if keep && matches!(crate::apc::error_kind(&error), None | Some("unavailable")) { return Err(error); }
                 Err(match core.call("terminal.keep", before) {
                     Ok(_) => error,
@@ -3724,40 +3697,24 @@ impl AppWindow {
             }
             Err(error) => {
                 let title = "Could not change terminal pane";
+                // It would end with the one that started it: no pane that promises more.
+                if change == TerminalChange::Keep && let Some(pane) = self.model.pane_of(&address) { self.release_pane(&pane); }
                 if self.draining { return; }
+                self.sync(window, cx);
                 if crate::apc::outdated(&error).is_some() { self.error_notice(title, &error, window, cx); }
                 else { self.layout_notice(title, &error, window, cx); }
                 return;
             }
         };
-        match change {
-            TerminalChange::Keep { space, tab, pane, name, target, axis } => {
-                if !self.live.contains_key(&address) { return; }
-                if self.model.space(&space).is_none() {
-                    if self.park_terminal(&address, window, cx).is_err() {
-                        logs::error!("{} is left without a place: its space was closed", logs::terminal(&address));
-                    }
-                    return;
-                }
-                if self.model.pane_of(&address).is_none() {
-                    let destination = target.filter(|p| self.model.tab_of(p).is_some_and(|t| t.id == tab))
-                        .or_else(|| self.model.tab(&tab).and_then(|t| t.root.panes().first().map(|p| p.id.clone())));
-                    if let Some(target) = destination {
-                        self.model.split(&target, axis, &pane, &address);
-                    } else {
-                        self.model.add_tab(&space, Tab { automatic: true, ..Tab::new(&tab, &name, &pane, &address) });
-                    }
-                }
-                if let Some(pane) = self.model.pane_of(&address) { self.model.focus_pane(&pane); }
-            }
-            TerminalChange::Park => {
-                if let Some(pane) = self.model.pane_of(&address) { self.model.remove_pane(&pane); }
-            }
-        }
-        if !self.draining {
-            self.sync(window, cx);
-            self.flush_documents(false, window, cx);
-        }
+        if change == TerminalChange::Park && let Some(pane) = self.model.pane_of(&address) { self.release_pane(&pane); }
+        if !self.draining { self.sync(window, cx); }
+    }
+
+    /// The pane goes, and its program goes on.
+    fn release_pane(&mut self, pane: &str) {
+        self.model.remove_pane(pane);
+        let machine = shared::on(pane).map(str::to_owned);
+        self.shared_too(machine.as_deref(), apollo_layout::Intent::Release { pane: crate::mirror::local(pane, machine.as_deref()).to_owned() });
     }
 
     /// An explicit terminal.kill follows sub-agents until it reaches one placed in the window.
@@ -3767,10 +3724,10 @@ impl AppWindow {
         self.kill(doomed, cx);
     }
 
-    fn close_terminals(&mut self, addresses: Vec<String>, person: bool, cx: &mut Context<Self>) {
+    /// These end when it is written that their panes are gone. The core ends the helpers that go with them.
+    fn closing(&mut self, addresses: Vec<String>, person: bool) {
         if person { self.person_ended = kill_targets(addresses.clone(), &self.model, &self.live).into_iter().collect(); }
-        // The core ends the helpers that go with them.
-        self.kill(addresses, cx);
+        self.closing_terminals.extend(addresses.into_iter().map(|a| (a, false)));
     }
 
     fn kill(&mut self, mut addresses: Vec<String>, cx: &mut Context<Self>) {
@@ -3871,6 +3828,8 @@ impl AppWindow {
     }
 
     fn run_command(&mut self, name: &str, mut args: Value, person: bool, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
+        #[cfg(test)]
+        self.seed_layouts();
         // A mod someone edited under 0.1.0 still says project.* / context.*.
         let current = crate::keys::current(name);
         let name = current.as_str();
@@ -4107,13 +4066,15 @@ impl AppWindow {
                     return;
                 }
                 let addrs = self.model.remove_space(&id);
-                self.close_terminals(addrs, person, cx);
+                self.closing(addrs, person);
+                self.share_close(&id, apollo_layout::What::Workspace);
             }
             "space.rename" => {
                 let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to rename") };
                 let Some(name) = Self::arg(a, "name") else { return self.fail("space.rename needs name (empty: automatic)") };
                 let Some(p) = self.model.space_mut(&id) else { return self.fail(format!("no space {id:?}")) };
                 p.name = name.trim().to_owned();
+                self.share_name(&id, apollo_layout::What::Workspace, name.trim());
             }
             "space.color" => {
                 let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to color") };
@@ -4127,6 +4088,9 @@ impl AppWindow {
             "space.move" => {
                 let (Some(id), Some(i)) = (Self::arg(a, "id"), a.get("index").and_then(Value::as_u64)) else { return self.fail("space.move needs id and index") };
                 if !self.model.move_space(id, i as usize) { return self.fail(format!("no space {id:?}")); }
+                let machine = shared::on(id).map(str::to_owned);
+                let at = self.model.spaces.iter().filter(|s| s.machine == machine).position(|s| s.id == id).unwrap_or(0);
+                self.shared_too(machine.as_deref(), apollo_layout::Intent::MoveWorkspace { workspace: crate::mirror::local(id, machine.as_deref()).to_owned(), at });
             }
             "space.select" => {
                 let id = Self::owned(a, "id").or_else(|| {
@@ -4163,7 +4127,8 @@ impl AppWindow {
                     return self.dispatch("space.close", &args, person, window, cx);
                 }
                 let (addrs, _) = self.model.remove_tab(&id);
-                self.close_terminals(addrs, person, cx);
+                self.closing(addrs, person);
+                self.share_close(&id, apollo_layout::What::Tab);
             }
             "tab.rename" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to rename") };
@@ -4171,6 +4136,7 @@ impl AppWindow {
                 let Some(c) = self.model.tab_mut(&id) else { return self.fail(format!("no tab {id:?}")) };
                 c.name = name.trim().to_owned();
                 c.automatic = false;
+                self.share_name(&id, apollo_layout::What::Tab, name.trim());
             }
             "tab.move" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab") };
@@ -4180,6 +4146,9 @@ impl AppWindow {
                     _ => return self.fail("tab.move needs index or by"),
                 };
                 if !moved { return self.fail(format!("no tab {id:?}")); }
+                let machine = shared::on(&id).map(str::to_owned);
+                let at = self.model.space_of(&id).and_then(|s| s.tabs.iter().position(|t| t.id == id)).unwrap_or(0);
+                self.shared_too(machine.as_deref(), apollo_layout::Intent::MoveTab { tab: crate::mirror::local(&id, machine.as_deref()).to_owned(), at });
             }
             "pane.rename" => {
                 let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else { return self.fail("no pane to rename") };
@@ -4190,6 +4159,7 @@ impl AppWindow {
                 };
                 let name = name.trim();
                 node.title = (!name.is_empty()).then(|| name.to_owned());
+                self.share_name(&pane, apollo_layout::What::Pane, name);
             }
             "tab.settle" | "tab.unsettle" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab") };
@@ -4241,7 +4211,8 @@ impl AppWindow {
                 }
                 let addr = self.model.address_of(&pane);
                 self.model.remove_pane(&pane);
-                self.close_terminals(addr.into_iter().collect(), person, cx);
+                self.closing(addr.into_iter().collect(), person);
+                self.share_close(&pane, apollo_layout::What::Pane);
             }
             "pane.zoom" => {
                 if let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) {
@@ -4301,7 +4272,7 @@ impl AppWindow {
                 let r = match (by, pane) {
                     (SwapBy::Direction(dir), Some(pane)) => self.swap_pane(&pane, explicit, dir),
                     (SwapBy::Direction(_), None) => Ok(()),
-                    (SwapBy::Target(target), Some(pane)) => self.model.swap_panes(&pane, target),
+                    (SwapBy::Target(target), Some(pane)) => self.model.swap_panes(&pane, target).map(|()| self.share_swap(&pane, target)),
                     (SwapBy::Target(_), None) => Err("no pane to swap".into()),
                 };
                 if let Err(e) = r {
@@ -4587,6 +4558,7 @@ impl AppWindow {
                 } else if let Some(w) = a.get("weight").and_then(Value::as_f64) {
                     n.size = Some(Span::Weight { weight: w as f32 });
                 }
+                if let Some(tab) = self.model.tab_of(id).map(|t| t.id.clone()) { self.share_tab(&tab); }
             }
             "layout.reset" => {
                 let name = Self::owned(a, "name").unwrap_or_else(|| self.layout_name.clone());
@@ -4888,7 +4860,9 @@ impl AppWindow {
 
     fn swap_pane(&mut self, from: &str, explicit: bool, dir: &str) -> Result<(), String> {
         let neighbor = self.neighbor(from, dir, false);
-        swap_with_neighbor(&mut self.model, from, explicit, neighbor)
+        swap_with_neighbor(&mut self.model, from, explicit, neighbor.clone())?;
+        if let Some(to) = neighbor { self.share_swap(from, &to); }
+        Ok(())
     }
 
     // ---- overlays ----------------------------------------------------------
@@ -6195,6 +6169,7 @@ impl AppWindow {
             }
         } else if let Some(parent) = self.find_node_mut(&container) {
             resize(parent);
+            if let Some(tab) = self.model.tab_of(&container).map(|t| t.id.clone()) { self.share_tab(&tab); }
         }
         folded.is_some()
     }
@@ -6880,52 +6855,6 @@ fn running_argv(rec: &serde_json::Map<String, Value>) -> Option<&Value> {
 }
 
 type Adoption = (String, String, Option<String>);
-
-fn adopt_layouts(model: &mut Model, mut verified: Vec<Adoption>, mut folder: impl FnMut(&str) -> String) {
-    // Each split uses the last pane. Apply a machine's batch in address order,
-    // so the same terminals produce the same document on every screen.
-    verified.sort_unstable();
-    for (addr, space, tab) in verified {
-        adopt_layout(model, &addr, &space, tab.as_deref(), || folder(&addr));
-    }
-}
-
-// Automatic adoption must produce the same document on every screen.
-fn adoption_id(model: &Model, prefix: &str, address: &str) -> String {
-    let machine = address.split_once('/').map(|(m, _)| m);
-    let terminal = crate::mirror::local(address, machine);
-    let base = crate::mirror::qualify(&format!("adopt:{prefix}:{terminal}"), machine);
-    let occupied = |id: &str| {
-        model.space(id).is_some() || model.tab(id).is_some()
-            || model.tabs().any(|tab| tab.root.find(id).is_some())
-    };
-    let mut id = base.clone();
-    let mut suffix = 1;
-    while occupied(&id) {
-        id = format!("{base}:{suffix}");
-        suffix += 1;
-    }
-    id
-}
-
-fn adopt_layout(model: &mut Model, addr: &str, space: &str, ctx: Option<&str>, folder: impl FnOnce() -> String) {
-    if model.pane_of(addr).is_some() { return; }
-
-    let pane = adoption_id(model, "p", addr);
-    let ctx_id = ctx.map(str::to_owned).unwrap_or_else(|| adoption_id(model, "tb", addr));
-    if model.space(space).is_none() {
-        let active = model.active.clone();
-        model.add_space(space, "", &folder(), Tab::new(&ctx_id, "", &pane, addr));
-        model.space_mut(space).unwrap().machine = addr.split_once('/').map(|(m, _)| m.to_owned());
-        model.active = active.or_else(|| Some(space.to_owned()));
-    } else if let Some(target) = model.tab(&ctx_id).and_then(|tab| tab.root.panes().last().map(|pane| pane.id.clone())) {
-        let container = adoption_id(model, "s", addr);
-        model.tab_mut(&ctx_id).unwrap().root.split(&target, Axis::Row, model::pane(&pane, addr), container);
-        model.number_panes(space);
-    } else {
-        model.add_tab_unselected(space, Tab::new(&ctx_id, "", &pane, addr));
-    }
-}
 
 /// Whether the core's record still puts a terminal in this space and tab and
 /// it still runs. A listing taken just before it ended still shows it running,
@@ -9990,16 +9919,15 @@ export default class extends View {
             }))
         });
         std::sync::Arc::get_mut(&mut core).unwrap().hello = json!({"features":["size_control"]});
-        let pane = view.update_in(cx, |this, window, cx| {
+        view.update_in(cx, |this, window, cx| {
             this.core = core;
             this.documents.entry(String::new()).or_default().available = true;
             let mut launch = this.prepare_space("one", None, None, None, None, None, true, window);
             launch.size = Some((93, 27));
-            let pane = launch.pane.clone();
             this.start_launch(launch, "space.new", None, window, cx);
-            pane
         });
         cx.run_until_parked();
+        let pane = view.update_in(cx, |this, _, _| this.model.pane_of("t1").unwrap());
         assert!(requests.try_recv().is_err());
         view.update_in(cx, |this, _, cx| {
             this.terms[&pane].view.read(cx).fit(107, 32, gpui::size(gpui::px(8.), gpui::px(18.)), 1.);
@@ -10334,9 +10262,9 @@ export default class extends View {
             this.model.add_space("s2", "two", "", crate::model::Tab::new("b", "", "pb", "tb"));
             this.run_as("space.select", json!({"id":"s1"}), false, window, cx);
             let result = launch(this, "pane.split", json!({"direction":"right","argv":["split"]}), window, cx);
-            let pending = this.pending_launches.keys().next().unwrap();
+            let (op, pending) = this.documents[""].shared.layout().pending.iter().next().unwrap();
             this.live.insert("t-split".into(), json!({
-                "state":"live", "labels":{"apollo.space":"s1","apollo.tab":"a","apollo.launch":pending}
+                "state":"live", "created_ms":1, "labels":{"apollo.pane":pending.pane,"apollo.op":op}
             }));
             this.reconcile(window, cx);
             assert!(!this.checking_adoptions.contains(""), "the new terminal is owned by its pending launch");
@@ -10353,7 +10281,7 @@ export default class extends View {
             this.reconcile(window, cx);
             assert_eq!(this.model.tab("a").unwrap().root.panes().len(), 2);
             assert_eq!(this.model.focused_pane().as_deref(), Some("pa"));
-            assert!(this.pending_launches.is_empty());
+            assert!(this.documents[""].shared.layout().pending.is_empty());
             let result = launch(this, "pane.split", json!({"pane":"pa","direction":"down","argv":["stale"]}), window, cx);
             this.model.remove_pane("pa");
             result
@@ -10369,7 +10297,7 @@ export default class extends View {
             let reply = reply.try_recv().unwrap();
             assert!(reply["error"].as_str().unwrap().contains(error), "{reply}");
             view.update_in(cx, |this, _, _| {
-                assert!(this.pending_launches.is_empty());
+                assert!(this.documents[""].shared.layout().pending.is_empty());
                 assert_eq!(this.model.spaces.len(), 2);
                 assert!(this.model.pane_of("t-stale").is_none());
             });
@@ -11117,7 +11045,7 @@ export default class extends View {
                 this.model.add_space(&format!("{name}/s"), "", folder, crate::model::Tab::new(&format!("{name}/t"), "", &format!("{name}/p"), &format!("{name}/t1")));
                 this.model.space_mut(&format!("{name}/s")).unwrap().machine = Some(name.into());
                 let slot = this.documents.get_mut(name).unwrap();
-                (slot.available, slot.version) = (true, version);
+                (slot.available, slot.shared.version) = (true, version);
             }
             this.sync(window, cx);
             let view = |this: &super::AppWindow, pane: &str| this.terms[pane].view.entity_id();
@@ -11129,16 +11057,16 @@ export default class extends View {
             assert!(this.terms.len() == own && view(this, "lab/p") != lab, "what is typed there goes to the machine that is called so now");
             assert_eq!((this.model.agents["box/t1"].turn, this.model.agents.get("lab/t1").map_or(0, |a| a.turn)), (5, 0));
             assert_eq!(folders(this), [("box/s".into(), "/a".to_owned()), ("lab/s".into(), "/b".into())]);
-            assert_eq!((this.documents["box"].version, this.documents["lab"].version), (3, 8));
+            assert_eq!((this.documents["box"].shared.version, this.documents["lab"].shared.version), (3, 8));
             // Renamed, and a new machine takes the old name.
             this.documents_updated(listed(&[("a", "devbox"), ("b", "lab"), ("c", "box")]), Vec::new(), window, cx);
             assert_eq!(folders(this), [("devbox/s".into(), "/a".to_owned()), ("lab/s".into(), "/b".into())]);
-            assert_eq!((this.documents["devbox"].version, this.documents["box"].version, this.documents["box"].available), (3, 0, false));
+            assert_eq!((this.documents["devbox"].shared.version, this.documents["box"].shared.version, this.documents["box"].available), (3, 0, false));
             // Gone, and a new machine takes its name.
             this.documents_updated(listed(&[("a", "devbox"), ("d", "lab"), ("c", "box")]), Vec::new(), window, cx);
             assert_eq!(folders(this), [("devbox/s".into(), "/a".to_owned())]);
             assert!(!this.model.agents.keys().any(|a| a.starts_with("lab/") || a.starts_with('\0')));
-            assert_eq!((this.documents["lab"].version, this.documents["lab"].available), (0, false));
+            assert_eq!((this.documents["lab"].shared.version, this.documents["lab"].available), (0, false));
         });
     }
 
@@ -11331,7 +11259,7 @@ export default class extends View {
             this.model.add_space("lisbon/s", "work", "", crate::model::Tab::new("lisbon/t", "", "lisbon/p", "lisbon/t1"));
             this.model.space_mut("lisbon/s").unwrap().machine = Some("lisbon".into());
             let slot = this.documents.get_mut("lisbon").unwrap();
-            (slot.available, slot.version, this.documents_watching) = (true, 3, true);
+            (slot.available, slot.shared.version, this.documents_watching) = (true, 3, true);
             this.flush_documents(false, window, cx);
             assert!(this.documents["lisbon"].pending.is_some());
             this.documents_updated(listed("devbox"), Vec::new(), window, cx);
@@ -11350,7 +11278,7 @@ export default class extends View {
                 this.documents_updated(listed(name), Vec::new(), window, cx);
                 let slot = &this.documents[name];
                 assert!(slot.ready());
-                assert_eq!((slot.available, slot.dirty, slot.version), (true, true, 3), "it goes out again, and no older layout is read over it");
+                assert_eq!((slot.available, slot.dirty, slot.shared.version), (true, true, 3), "it goes out again, and no older layout is read over it");
                 assert!(this.model.space(&format!("{name}/s")).is_some());
             }
         });
@@ -12881,96 +12809,6 @@ export default class Probe extends View { render() { return div().child("probe")
         let terminals = super::default_layout("terminals");
         assert!(terminals.find("tabs").is_some());
         assert!(matches!(terminals.find("main").and_then(|n| n.content()), Some(super::Content::Context { .. })));
-    }
-
-    #[test]
-    fn automatic_adoption_matches_across_screens_and_machine_names() {
-        use crate::{mirror::Document, model::Model};
-        for tab in [None, Some("tab")] {
-            let mut local = Model::default();
-            let mut remote = Model::default();
-            let local_results = ["t1", "t2"].map(|addr| (addr.into(), "space".into(), tab.map(str::to_owned)));
-            let remote_results = ["server/t2", "server/t1"].map(|addr| (addr.into(), "server/space".into(), tab.map(|_| "server/tab".into())));
-            super::adopt_layouts(&mut local, local_results.into(), |_| "/work".into());
-            super::adopt_layouts(&mut remote, remote_results.into(), |_| "/work".into());
-            let expected = Document::capture(&local, None);
-            assert_eq!(expected, Document::capture(&remote, Some("server")));
-            super::adopt_layout(&mut local, "t2", "space", tab, || "/work".into());
-            assert_eq!(expected, Document::capture(&local, None));
-        }
-    }
-
-    #[test]
-    fn adoption_preserves_private_tab_choices_and_shared_container_ids() {
-        use crate::{layout::{Axis, Node}, mirror::Document, model::{self, Model, Tab}};
-        let mut models = [Model::default(), Model::default()];
-        for model in &mut models {
-            let mut tab = Tab::new("tab", "", "p1", "t1");
-            tab.root = Node::container("tab", Axis::Column, vec![model::pane("p1", "t1")]);
-            model.add_space("space", "", "/work", tab);
-        }
-        models[0].tab_mut("tab").unwrap().zoomed = Some("p1".into());
-        models[0].tab_mut("tab").unwrap().before = vec!["previous".into()];
-        for model in &mut models {
-            super::adopt_layout(model, "t2", "space", Some("tab"), || "/work".into());
-        }
-        assert_eq!(Document::capture(&models[0], None), Document::capture(&models[1], None));
-        let tab = models[0].tab("tab").unwrap();
-        assert_eq!(tab.focused.as_deref(), Some("p1"));
-        assert_eq!(tab.zoomed.as_deref(), Some("p1"));
-        assert_eq!(tab.before, ["previous"]);
-    }
-
-    #[test]
-    fn readoption_does_not_reuse_a_surviving_container_id() {
-        use crate::{layout::{Axis, Node}, model::{self, Model, Tab}};
-        let mut model = Model::default();
-        let mut tab = Tab::new("tab", "", "p1", "t1");
-        tab.root = Node::container("tab", Axis::Column, vec![model::pane("p1", "t1")]);
-        model.add_space("space", "", "/work", tab);
-        super::adopt_layout(&mut model, "t2", "space", Some("tab"), || "/work".into());
-        let container = super::adoption_id(&Model::default(), "s", "t2");
-        assert!(model.tab("tab").unwrap().root.find(&container).is_some());
-        super::adopt_layout(&mut model, "t3", "space", Some("tab"), || "/work".into());
-        let pane = model.pane_of("t2").unwrap();
-        model.remove_pane(&pane);
-        assert!(model.tab("tab").unwrap().root.find(&container).is_some());
-        let mut tab = Tab::new("other", "", "p4", "t4");
-        tab.root = Node::container("other", Axis::Column, vec![model::pane("p4", "t4")]);
-        model.add_tab("space", tab);
-        super::adopt_layout(&mut model, "t2", "space", Some("other"), || "/work".into());
-        assert!(model.tab("tab").unwrap().root.find(&container).is_some());
-        assert!(model.tab("other").unwrap().root.find(&format!("{container}:1")).is_some());
-        let expected = crate::mirror::Document::capture(&model, None);
-        super::adopt_layout(&mut model, "t2", "space", Some("other"), || "/work".into());
-        assert_eq!(expected, crate::mirror::Document::capture(&model, None));
-    }
-
-    #[test]
-    fn automatic_tabs_append_regardless_of_the_selected_tab() {
-        use crate::{mirror::Document, model::{Model, Tab}};
-        for label in [None, Some("unknown-tab")] {
-            let mut first = Model::default();
-            first.add_space("space", "", "/work", Tab::new("one", "", "p1", "t1"));
-            first.add_tab_unselected("space", Tab::new("two", "", "p2", "t2"));
-            first.add_tab_unselected("space", Tab::new("three", "", "p3", "t3"));
-
-            let mut last = Model::default();
-            Document::capture(&first, None).replace(&mut last, None);
-            assert!(last.select_tab("three"));
-
-            for model in [&mut first, &mut last] {
-                super::adopt_layout(model, "t4", "space", label, || "/work".into());
-                let space = model.space("space").unwrap();
-                let tabs = space.tabs.iter().map(|tab| tab.id.as_str()).collect::<Vec<_>>();
-                assert_eq!(tabs, ["one", "two", "three", label.unwrap_or("adopt:tb:t4")]);
-                assert_eq!(space.tabs[3].root.terminals()[0].terminal(), Some("t4"));
-            }
-
-            assert_eq!(first.space("space").unwrap().active.as_deref(), Some("one"));
-            assert_eq!(last.space("space").unwrap().active.as_deref(), Some("three"));
-            assert_eq!(Document::capture(&first, None), Document::capture(&last, None));
-        }
     }
 
     #[test]

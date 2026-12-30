@@ -125,17 +125,17 @@ fn two_windows_writing_the_layout_at_once_agree_on_a_real_core() {
     look.script("first", "sleep 600");
     let other = Core::connect().unwrap();
     for turn in 0..10 {
-        let Outcome::Read(document, version) = round(&core, Work { machine: String::new(), version: 0, write: None }).1 else { panic!("no layout") };
+        let Outcome::Read(layout, version) = round(&core, Work { machine: String::new(), write: None }).1 else { panic!("no layout") };
         let named = |name: String| {
-            let mut value = serde_json::to_value(&document).unwrap();
-            value["spaces"][0]["name"] = name.into();
+            let mut value = serde_json::to_value(&layout).unwrap();
+            value["workspaces"][0]["name"] = name.into();
             value["later"] = json!({ "kept": true });
-            serde_json::from_value::<crate::mirror::Document>(value).unwrap()
+            apollo_layout::Layout::read(value).unwrap()
         };
         let outcomes: Vec<_> = std::thread::scope(|s| {
             [(&core, "a"), (&other, "b")].map(|(core, who)| {
-                let write = Some(named(format!("{who}{turn}")));
-                s.spawn(move || round(core, Work { machine: String::new(), version, write }).1)
+                let write = Some((named(format!("{who}{turn}")), version));
+                s.spawn(move || round(core, Work { machine: String::new(), write }).1)
             }).map(|t| t.join().unwrap()).into()
         });
         let (mut won, mut lost) = (vec![], vec![]);
@@ -156,8 +156,8 @@ fn two_windows_writing_the_layout_at_once_agree_on_a_real_core() {
     let id = look.edit(|this, _, _| this.model.spaces[0].id.clone());
     look.run("space.rename", json!({ "id": id, "name": "mine" }));
     look.wait();
-    let saved = core.call("doc.get", json!({ "name": "apollo-app" })).unwrap();
-    assert_eq!((&saved["value"]["spaces"][0]["name"], &saved["value"]["later"]["kept"]), (&json!("mine"), &json!(true)));
+    let saved = core.call("doc.get", json!({ "name": apollo_layout::DOCUMENT })).unwrap();
+    assert_eq!((&saved["value"]["workspaces"][0]["name"], &saved["value"]["later"]["kept"]), (&json!("mine"), &json!(true)));
 }
 
 #[::std::prelude::v1::test]
