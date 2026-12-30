@@ -3,8 +3,8 @@
 //! an agent needs the person.
 //!
 //! Each window has an ephemeral document `apollo.window.<id>`, renewed while it is open: in the core
-//! here with every terminal it shows, and in the core of each machine it shows a terminal of, where
-//! the windows of other computers find it. A core takes those only from clients of its own, so that
+//! here with every terminal it shows, and in the core of each machine it shows a terminal of or knows an
+//! agent on, where the windows of other computers find it. A core takes those only from clients of its own, so that
 //! one goes over a line of its own.
 use super::*;
 
@@ -58,20 +58,21 @@ fn write(core: &Core, id: &str, version: u64, value: &Value, timeout: Duration, 
     Ok(answer["version"].as_u64().unwrap_or_default())
 }
 
-/// The documents of the other windows. A core that doesn't answer knows of none.
-fn others(core: &Core, own: Option<&str>) -> Vec<Value> {
+/// The documents of the other windows, by their names. A core that doesn't answer knows of none.
+fn others(core: &Core, own: &str) -> Vec<(String, Value)> {
     let short = Duration::from_secs(2);
     let list = core.call_timeout("doc.list", json!({ "prefix": name("") }), short).unwrap_or_default();
-    list["docs"].as_array().into_iter().flatten().filter_map(|doc| doc["name"].as_str()).filter(|name| Some(*name) != own)
-        .filter_map(|name| Some(core.call_timeout("doc.get", json!({ "name": name }), short).ok()?["value"].clone())).collect()
+    list["docs"].as_array().into_iter().flatten().filter_map(|doc| doc["name"].as_str()).filter(|name| *name != own)
+        .filter_map(|name| Some((name.to_owned(), core.call_timeout("doc.get", json!({ "name": name }), short).ok()?["value"].clone()))).collect()
 }
 
-/// Whether the window that has this focus and was used then rings for an agent of this kind: the one in
-/// use does, else the one that was used last. One that does nothing for it leaves it to the others.
-fn rings(mine: (bool, u64), others: &[Value], now_ms: u64, kind: Option<&str>) -> bool {
+/// Whether the window that has this focus, was used then and has this document rings for an agent of this
+/// kind: the one in use does, else the one that was used last, else the last by name, as Apollo TUI has it.
+/// One that does nothing for it leaves it to the others.
+fn rings(mine: (bool, u64, &str), others: &[(String, Value)], now_ms: u64, kind: Option<&str>) -> bool {
     let is_off = |w: &Value| w["rings"] == false || w["off_for"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|off| kind.is_some_and(|kind| off.eq_ignore_ascii_case(kind)));
-    !others.iter().filter(|w| !is_off(w) && w["expires_ms"].as_u64().is_some_and(|end| end > now_ms))
-        .any(|w| (w["focused"] == true, w["used_ms"].as_u64().unwrap_or_default()) > mine)
+    !others.iter().filter(|(_, w)| !is_off(w) && w["expires_ms"].as_u64().is_some_and(|end| end > now_ms))
+        .any(|(name, w)| (w["focused"] == true, w["used_ms"].as_u64().unwrap_or_default(), name.as_str()) > mine)
 }
 
 fn there(ms: u64, ahead_ms: i64) -> u64 { ms.saturating_add_signed(ahead_ms) }
@@ -85,19 +86,22 @@ impl AppWindow {
         shows.sort();
         shows.dedup();
         if self.window_active { self.presence.used_ms = model::now_ms(); }
-        let machines: BTreeSet<String> = shows.iter().filter_map(|a| shared::on(a)).chain([""]).map(str::to_owned).collect();
+        // It can be the one that rings for an agent there, also for one that it doesn't show now.
+        let agents = self.live.keys().filter(|a| self.model.status(a).is_some());
+        let machines: BTreeSet<String> = shows.iter().chain(agents).filter_map(|a| shared::on(a)).chain([""]).map(str::to_owned).collect();
         // One that isn't shown any more hears that, and its line ends when nothing was new for a while.
         self.presence.places.retain(|machine, place| machines.contains(machine) || place.busy || place.at.is_some_and(|at| at.elapsed() < RENEWED));
-        for machine in machines { self.presence.places.entry(machine).or_default(); }
+        for machine in &machines { self.presence.places.entry(machine.clone()).or_default(); }
         for machine in self.presence.places.keys().cloned().collect::<Vec<_>>() {
             let shows = if machine.is_empty() { shows.clone() } else {
                 shows.iter().filter(|a| shared::on(a) == Some(&machine)).map(|a| crate::mirror::local(a, Some(&machine)).to_owned()).collect()
             };
-            self.tell_place(machine, shows, cx);
+            let wanted = machines.contains(&machine);
+            self.tell_place(machine, shows, wanted, cx);
         }
     }
 
-    fn tell_place(&mut self, machine: String, shows: Vec<String>, cx: &mut Context<Self>) {
+    fn tell_place(&mut self, machine: String, shows: Vec<String>, wanted: bool, cx: &mut Context<Self>) {
         let id = self.presence.id.get_or_insert_with(|| self.model.fresh_id("app")).clone();
         let (loud, off_for) = self.alerts();
         let (now, used_ms, over) = ((shows, self.window_active, loud, off_for), self.presence.used_ms, self.presence.over.clone());
@@ -108,7 +112,7 @@ impl AppWindow {
         }
         if place.busy || place.told.as_ref() == Some(&now) && place.at.is_some_and(|at| at.elapsed() < RENEWED) { return; }
         let core = if machine.is_empty() { self.core.clone() } else if let Some(line) = &place.line { line.clone() } else {
-            if now.0.is_empty() || !reachable || place.again.is_some_and(|again| Instant::now() < again) { return; }
+            if !wanted || !reachable || place.again.is_some_and(|again| Instant::now() < again) { return; }
             place.busy = true;
             return self.open_line(machine, cx);
         };
@@ -162,19 +166,22 @@ impl AppWindow {
         (seen || sounds.on_for(None), if seen { Vec::new() } else { sounds.off_for.clone() })
     }
 
-    /// Does it unless another window, which can be Apollo TUI's, rings for the same alert of this agent.
+    /// Does it unless another window, which can be Apollo TUI's, rings for the same alert of this agent. The
+    /// clients of the core that has the agent decide that: others don't hear of it.
     pub(super) fn if_it_rings(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>, ring: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
         if !self.core.hello["core"]["id"].is_string() { return ring(self, window, cx); }
-        let line = shared::on(agent).and_then(|machine| self.presence.places.get(machine)).and_then(|place| Some((place.line.clone()?, place.ahead_ms)));
-        let kind = self.agent_kind(agent);
-        let (cores, own) = ([(self.core.clone(), 0)].into_iter().chain(line).collect::<Vec<_>>(), self.presence.id.as_deref().map(name));
+        let core = match shared::on(agent) {
+            None => Some((self.core.clone(), 0)),
+            Some(machine) => self.presence.places.get(machine).and_then(|place| Some((place.line.clone()?, place.ahead_ms))),
+        };
+        // Without a line to it nobody can be asked: better twice than not at all.
+        let (Some((core, ahead_ms)), Some(id)) = (core, self.presence.id.as_deref()) else { return ring(self, window, cx) };
+        let (kind, own) = (self.agent_kind(agent), name(id));
         cx.spawn_in(window, async move |this, cx| {
-            let others = cx.background_executor().spawn(async move {
-                cores.into_iter().map(|(core, ahead_ms)| (others(&core, own.as_deref()), ahead_ms)).collect::<Vec<_>>()
-            }).await;
+            let (others, own) = cx.background_executor().spawn(async move { (others(&core, &own), own) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let (active, used_ms) = (this.window_active, this.presence.used_ms);
-                if others.iter().all(|(others, ahead_ms)| rings((active, there(used_ms, *ahead_ms)), others, there(model::now_ms(), *ahead_ms), kind.as_deref())) { ring(this, window, cx); }
+                let mine = (this.window_active, there(this.presence.used_ms, ahead_ms), own.as_str());
+                if rings(mine, &others, there(model::now_ms(), ahead_ms), kind.as_deref()) { ring(this, window, cx); }
             });
         }).detach();
     }
@@ -215,12 +222,16 @@ mod tests {
             w.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             w
         };
+        let named = |others: &[Value]| others.iter().map(|w| ("apollo.window.b".to_owned(), w.clone())).collect::<Vec<_>>();
+        let rings = |mine: (bool, u64), others: &[Value], now_ms, kind| rings((mine.0, mine.1, "apollo.window.a"), &named(others), now_ms, kind);
         let on = |mine, others: &[Value]| rings(mine, others, 50, Some("codex"));
         assert!(on((false, 0), &[]));
         assert!(!on((false, 9), &[window(true, 1, json!({}))]), "the one in use");
         assert!(on((true, 1), &[window(false, 9, json!({}))]));
         assert!(!on((false, 1), &[window(false, 2, json!({}))]), "the one used last");
         assert!(on((false, 2), &[window(false, 1, json!({}))]));
+        assert!(!on((false, 2), &[window(false, 2, json!({}))]), "else the last by name, in every window");
+        assert!(super::rings((false, 2, "apollo.window.c"), &named(&[window(false, 2, json!({}))]), 50, None));
         assert!(on((false, 1), &[window(true, 9, json!({ "rings": false }))]), "its alerts are off");
         let off = window(true, 9, json!({ "rings": true, "off_for": ["Codex"] }));
         assert!(on((false, 1), std::slice::from_ref(&off)), "it does nothing for this kind");
