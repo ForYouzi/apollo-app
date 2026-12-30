@@ -41,7 +41,7 @@ Claude Code 和 Copilot 会回到同一个对话。Copilot 自己报告如何恢
 
 标签页旁边的 **+** 按钮用来启动智能体。在 **Settings → Agents** 中选择它列出哪些智能体。之后安装的智能体会自动列出，直到你关闭它。关闭某个智能体不会停止正在运行的它。对于尚未安装的智能体，**Install** 会在新标签页中运行其厂商提供的命令。该页面会先显示这条命令。有些智能体没有 **Install** 按钮，因为 Apollo 不知道它们的安装命令。
 
-在 **Settings → Alerts** 中选择在 Apollo 内还是通过操作系统显示通知。可以在那里发送一条测试通知，检查系统能否送达。
+在 **Settings → Alerts** 中选择在 Apollo 内还是通过操作系统显示通知。可以在那里发送一条测试通知，检查系统能否送达。如果不想看到关于智能体的通知，但保留声音，见[只在文件中的设置](Customize-zh-CN#只在文件中的设置)。
 
 右键点击智能体或它的窗格并选择 **Rename agent**，可以为它命名。命令面板中也有这一项，用于你当前所在的智能体。每个智能体都可以命名，包括由其他智能体启动的和其他机器上的。右键点击智能体还可以把它固定到顶部、中断它、拆分它的窗格或关闭它；选择 **Use its own title** 会去掉你起的名称。
 
@@ -208,6 +208,22 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 | bash | `eval "$(apollo-app completion bash)"` | `~/.bashrc` |
 | fish | `apollo-app completion fish \| source` | `~/.config/fish/config.fish` |
 | PowerShell | `apollo-app completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
+### 检查你的设置
+
+`apollo-app check-settings` 读取 `settings.json`、`keys.json`、`programs.json`、你的主题和布局，不会更改它们。它会说明哪些内容不起作用以及原因，并指出 Apollo 没有的设置。如果有错误，退出码为 1。
+
+### 报告问题
+
+`apollo-app report` 打印问题报告所需的内容，可以直接粘贴：
+
+- Apollo 和 apollo-core 的版本，以及 apollo-core 是否在运行
+- 系统和 shell
+- 设置是否正常，以及 Apollo 是否检查更新
+- 你自己的 mod、布局和主题的数量，以及日志中的错误数量
+- 已打开窗口中空间、标签页、终端和其他机器的数量
+
+其中没有你的名称、文件夹、文字或设置。它不发送任何内容，也不会启动 apollo-core。
 
 ## 日志
 

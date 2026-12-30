@@ -24,6 +24,8 @@ const VERBS: &[(&str, Next, &str)] = &[
     ("status", Next::Nothing, "what the window shows, and any errors"),
     ("shot", Next::File, "save the current window frame"),
     ("check", Next::Folder, "load a mod once and report what's wrong"),
+    ("check-settings", Next::Nothing, "say what is wrong in the settings files"),
+    ("report", Next::Nothing, "versions, system and counts for a report about a bug"),
     ("import", Next::Folder, "bring settings, keys, layouts, themes and mods from another home"),
     ("completion", Next::Shell, "a script that completes these in a shell"),
     ("--skill", Next::Nothing, "Agent Skill: driving the window"),
@@ -286,7 +288,7 @@ mod tests {
                 asked(bash, &["--norc", "-c"], &format!("{}\nCOMP_WORDS=({line}); COMP_CWORD={}; _apollo_app; printf '%s\\n' \"${{COMPREPLY[@]}}\"", bash_script(), words.len() - 1))
             };
             let Some(first) = complete(&["apollo-app", "c"]) else { continue };
-            assert_eq!(first, ["commands", "check", "completion"]);
+            assert_eq!(first, ["commands", "check", "check-settings", "completion"]);
             assert_eq!(complete(&["apollo-app", "do", "tab.set"]).unwrap(), ["tab.settle"]);
             assert_eq!(complete(&["apollo-app", "do", "space.color", ""]).unwrap(), ["--id", "--color"]);
             assert_eq!(complete(&["apollo-app", "do", "space.color", "--id", ""]).unwrap(), [""], "a value is the person's");
@@ -325,7 +327,7 @@ mod tests {
             asked("fish", &["--no-config", "-c"], &format!("{}\ncomplete -C {}", script("fish").unwrap(), quoted(line)))
         };
         let Some(first) = complete("apollo-app c") else { return };
-        assert_eq!(first.iter().map(|l| l.split('\t').next().unwrap()).collect::<Vec<_>>(), ["check", "commands", "completion"]);
+        assert_eq!(first.iter().map(|l| l.split('\t').next().unwrap()).collect::<Vec<_>>(), ["check", "check-settings", "commands", "completion"]);
         assert_eq!(complete("apollo-app do tab.set").unwrap(), ["tab.settle\tPut a tab away on this screen"]);
         assert_eq!(complete("apollo-app do space.color --").unwrap(), ["--color", "--id"]);
         assert_eq!(complete("apollo-app do space.color --id x --c").unwrap(), ["--color"]);
@@ -342,7 +344,7 @@ mod tests {
                 script("powershell").unwrap(), line.len()))
         };
         let Some(first) = complete("apollo-app c") else { return };
-        assert_eq!(first, ["commands", "check", "completion"]);
+        assert_eq!(first, ["commands", "check", "check-settings", "completion"]);
         assert_eq!(complete("apollo-app do tab.set").unwrap(), ["tab.settle"]);
         assert_eq!(complete("apollo-app do space.color --").unwrap(), ["--id", "--color"]);
         assert_eq!(complete("apollo-app do space.color --id x --c").unwrap(), ["--color"]);

@@ -124,3 +124,72 @@ fn commands_need_no_window_or_app_home() {
     }
     assert!(!home.exists(), "listing commands must not initialize an app home");
 }
+
+/// The app in a home of its own, without any core, and with words in it that must stay there.
+fn in_a_home(name: &str, files: &[(&str, &str)], args: &[&str]) -> (std::process::Output, Vec<String>) {
+    let root = std::env::temp_dir().join(format!("apollo-{name}-SECRET-{}", std::process::id()));
+    let home = root.join("home");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    for (file, text) in files {
+        std::fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
+        std::fs::write(home.join(file), text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_apollo-app")).args(args)
+        .env("APOLLO_APP_HOME", &home).env("HOME", &root).env("APOLLO_CORE_DIRS", &root)
+        .env("APC_SESSION", format!("SECRET-{}", std::process::id())).env_remove("APC_SOCKET")
+        .output().unwrap();
+    let mut left: Vec<String> = std::fs::read_dir(&home).into_iter().flatten().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    for (file, text) in files { assert_eq!(std::fs::read_to_string(home.join(file)).unwrap(), *text, "{file} changed"); }
+    std::fs::remove_dir_all(root).unwrap();
+    (output, left)
+}
+
+#[test]
+fn a_report_says_nothing_private_and_needs_no_core() {
+    let (output, left) = in_a_home("report", &[
+        ("settings.json", r#"{"font":"SECRET","updates":"off"}"#),
+        ("keys.json", r#"{"global":{"f6":"SECRET"}}"#),
+        ("layouts/SECRET.json", "SECRET"),
+        ("mods/SECRET/main.js", ""),
+        ("app.log", "2026-12-29T17:30:12.123Z error app[1]: SECRET error\n2026-12-29T17:30:12.123Z info  app[1]: error SECRET\n"),
+    ], &["report"]);
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success() && output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(!said.contains("SECRET"), "{said}");
+    for line in [concat!("Apollo        ", env!("CARGO_PKG_VERSION")), "apollo-core   not found", "Settings      errors in keys.json, 1 layout", "Own files     1 mod, 1 layout, 0 themes", "Updates       off", "Log           1 error", "Window        not open"] {
+        assert!(said.contains(line), "{line:?} is not in\n{said}");
+    }
+    assert_eq!(left, ["app.log", "keys.json", "layouts", "mods", "settings.json"], "it writes nothing");
+}
+
+#[test]
+fn check_settings_says_what_does_not_count() {
+    let check = |files: &[(&str, &str)]| {
+        let (output, left) = in_a_home("check-settings", files, &["check-settings"]);
+        assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+        (output.status.code().unwrap(), String::from_utf8(output.stdout).unwrap(), left)
+    };
+    let (code, said, left) = check(&[]);
+    assert_eq!((code, left.len()), (0, 0), "{said}");
+    assert!(said.contains("no settings yet"), "{said}");
+
+    let (code, said, _) = check(&[("settings.json", r#"{"zoom":1.2,"fontsize":14}"#), ("keys.json", "{}")]);
+    assert_eq!((code, said.as_str()), (0, "settings.json: note: the app has no setting \"fontsize\"\n2 files checked, all right.\n"));
+
+    let (code, said, _) = check(&[
+        ("settings.json", r#"{"theme":"nowhere"}"#),
+        ("keys.json", r#"{"global":{"f6":"space.nxt","f7":"nonsense","f8":"space.next","f9":"tabs.any"}}"#),
+        ("programs.json", "{"),
+        ("themes/mine.json", r#"{"background":"red"}"#),
+        ("layouts/mine.json", r#"{"id":"root","type":"block","content":{"mod":"not-here"}}"#),
+        ("layouts/broken.json", "{"),
+    ]);
+    assert_eq!(code, 1, "{said}");
+    for start in ["settings.json: theme \"nowhere\"", "keys.json: ", "programs.json: ", "themes/mine.json: ", "layouts/mine.json: needs mods that aren't here: not-here", "layouts/broken.json: ", "6 files checked, 6 with errors."] {
+        assert!(said.lines().any(|l| l.starts_with(start)), "{start:?} is not in\n{said}");
+    }
+    assert!(said.contains("global.f6: there is no command \"space.nxt\"") && said.contains("global.f7: unknown action \"nonsense\""), "{said}");
+    assert!(!said.contains("space.next") && !said.contains("tabs.any"), "{said}");
+}

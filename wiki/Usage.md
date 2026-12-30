@@ -41,7 +41,7 @@ An agent that another agent started and that has no pane is never **Done**: it r
 
 The **+** button beside the tabs starts an agent. Choose which agents it lists in **Settings → Agents**. An agent you install later is listed until you turn it off. Turning one off does not stop it where it runs. For an agent that is not installed, **Install** runs its vendor's command in a new tab. The page shows that command first. Some agents have no **Install** button, because Apollo knows no command for them.
 
-Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery.
+Choose **Settings → Alerts** to show notifications in Apollo or through the operating system. Send a test notification there to check system delivery. To see none about agents and keep the sounds, see [Settings only in the file](Customize#settings-only-in-the-file).
 
 Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
@@ -208,6 +208,22 @@ Remote work keeps running when your local window closes or your laptop sleeps, a
 | bash | `eval "$(apollo-app completion bash)"` | `~/.bashrc` |
 | fish | `apollo-app completion fish \| source` | `~/.config/fish/config.fish` |
 | PowerShell | `apollo-app completion powershell \| Out-String \| Invoke-Expression` | `$PROFILE` |
+
+### Check your settings
+
+`apollo-app check-settings` reads `settings.json`, `keys.json`, `programs.json`, your themes and your layouts, and changes none of them. It says what does not count and why, and names settings that Apollo does not have. If something is wrong, it exits with 1.
+
+### Report a bug
+
+`apollo-app report` prints what a bug report needs, ready to paste:
+
+- the versions of Apollo and apollo-core, and whether apollo-core runs
+- the system and the shell
+- whether the settings are all right, and whether Apollo looks for updates
+- how many mods, layouts and themes of your own there are, and errors in the log
+- how many spaces, tabs, terminals and other machines the open window has
+
+It has no names, folders, texts or settings of yours. It sends nothing and does not start apollo-core.
 
 ## Logs
 
