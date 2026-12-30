@@ -831,10 +831,12 @@ mod tests {
         lost["foreground"] = Value::Null;
         assert_eq!(pane(&lost, &HashMap::new()), Some(Pane { address: "t1".into(), front: None }));
         // Apollo TUI brings back its own, and what those started.
-        assert_eq!(pane(&record(json!({"apollo.space": "s", "tui.pane": "1"})), &HashMap::new()), None);
+        let theirs = record(json!({"apollo.space": "s", "tui.pane": "1"}));
+        assert_eq!(pane(&theirs, &HashMap::from([("t1".to_owned(), theirs.clone())])), None);
         let mut helper = ours.clone();
         helper["parent"] = "t2".into();
         let live = |labels: Value| HashMap::from([
+            ("t1".to_owned(), helper.clone()),
             ("t2".to_owned(), json!({"address": "t2", "labels": {}, "parent": "t3"})),
             ("t3".to_owned(), json!({"address": "t3", "labels": labels, "parent": "t2"})),
         ]);
