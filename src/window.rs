@@ -2523,6 +2523,7 @@ impl AppWindow {
             d.iter().map(|(m, s)| (m.clone(), s.connected, s.available, s.blocked, s.error.clone(), s.layout())).collect::<Vec<_>>()
         };
         let (listing, was) = (results.is_empty(), shown(&self.documents));
+        let told = machines.as_ref().is_some_and(|m| mods::publish_machine_records(m["machines"].clone()));
         for (machine, result) in results {
             let Some(slot) = self.documents.get_mut(&machine) else { continue };
             let first = slot.document.is_none();
@@ -2652,6 +2653,7 @@ impl AppWindow {
             self.publish(cx);
             cx.notify();
         }
+        if told { self.refresh_snapshot_mods(cx); }
         changed
     }
 
@@ -10244,6 +10246,16 @@ export default class extends View {
             this.documents_updated(listed(&["devbox", "lab"]), Vec::new(), window, cx);
         });
         assert!(run(cx, "machine.disconnect", json!({}))["error"].as_str().unwrap().contains("devbox, lab"));
+
+        // How far an update is changes nothing of the window: only mods that show it hear of it.
+        view.update_in(cx, |this, window, cx| {
+            let mut machines = listed(&["devbox", "lab"]).unwrap();
+            (machines["machines"][0]["updating"], machines["machines"][0]["percent"]) = (json!("copying"), json!(40));
+            let before = crate::mods::published_machines();
+            assert!(!this.documents_updated(Some(machines), Vec::new(), window, cx));
+            assert_eq!((crate::mods::published_machines(), crate::mods::machine_record("devbox")["percent"].as_u64()), (before, Some(40)));
+            assert!(crate::mods::machine_record("gone").is_null());
+        });
 
         // Upper case is kept here: apollo-core only takes small letters.
         assert_eq!(run(cx, "machine.rename", json!({"machine":"devbox","name":"DevBox"})), json!({"ok":true}));

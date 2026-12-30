@@ -3,7 +3,7 @@
 // apollo-core says what is missing as JSON, but asks for passwords and trust only in a terminal.
 // So signing in and installing run it in a hidden one: this reads its screen, and sends what the
 // person answers over the app's own connection to the core.
-import { exec, machineLabel, run, sendText, settings, terminals, window } from "apollo";
+import { exec, machineLabel, machineRecords, run, sendText, settings, terminals, window } from "apollo";
 import { explain, hostOf, question, sameTarget, shortened, shown, sshCommand } from "./questions.js";
 
 const LABEL = "apollo.machine", BY_HAND = "apollo.by-hand";
@@ -260,6 +260,7 @@ export class Setup {
     if (ok && (this.login || (this.again && !installing))) {
       // It ends well even when the machine is still not back: its list has the last word.
       this.until = Date.now() + BACK;
+      this.told = null;
       this.to({ at: "connecting" });
     } else if (ok) this.to({ at: "ready", installed: installing, name: this.again?.name ?? answer?.name ?? await this.added() ?? this.target });
     else if (declined) this.to({ at: "missing", outdated: declined.outdated });
@@ -269,8 +270,11 @@ export class Setup {
     else this.fail("sign-in", screen);
   }
 
-  // Waits for a machine that was signed in to again.
+  // Waits for a machine that was signed in to again: asks once, when apollo-core tells of a change, and in the end.
   async back() {
+    const told = JSON.stringify(machineRecords());
+    if (told === this.told && Date.now() < this.until) return;
+    this.told = told;
     const name = this.again?.name ?? this.target, machine = (await listed()).find((m) => m.name === name), needs = this.again && machine && lacks(machine);
     if (this.closed) return;
     if (needs) {

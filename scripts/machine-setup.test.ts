@@ -14,6 +14,7 @@ mock.module("apollo", () => ({
   sendText: async (terminal: string, text: string) => { sent.push([terminal, text]); typing(text); return null; },
   run: (name: string, args: unknown) => { ran.push([name, args]); return null; },
   machineLabel: (name: string) => app.labels?.[name] ?? name,
+  machineRecords: () => app.records ?? null,
   terminals: () => live, settings: () => ({ wsl: app.wsl }), window: () => ({ platform: app.platform }),
 }));
 // Installs in progress are remembered by the module: every test gets its own.
@@ -278,6 +279,18 @@ test("signing in again is done only when the machine is back", async () => {
   expect((await again("needs_login")).title).toBe("lisbon did not accept the sign-in");
   expect((await again("connecting")).at).toBe("connecting");
   expect((await again("unreachable", 20000)).at).toBe("failed");
+  // apollo-core is asked again when it told of a change.
+  const { setup } = started("lisbon", { login: true }), asked = () => calls.filter(([, a]) => a[1] === "ls").length;
+  [exit, machines] = [null, [{ name: "lisbon", state: "connecting" }]];
+  await setup.start();
+  exit = 0;
+  for (let i = 0; i < 5; i++) await setup.tick();
+  const before = asked();
+  for (let i = 0; i < 5; i++) await setup.tick();
+  expect([asked(), setup.step.at]).toEqual([before, "connecting"]);
+  machines = app.records = [{ name: "lisbon", state: "connected" }];
+  await setup.tick();
+  expect([asked(), setup.step.at]).toEqual([before + 1, "ready"]);
 });
 
 test("failures say what happened and what to do; a changed identity can only be forgotten by hand", async () => {

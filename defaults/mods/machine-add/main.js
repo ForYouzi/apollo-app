@@ -1,7 +1,7 @@
 // Add a device to your herd or connect a machine over SSH.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { apc, exec, home, machineLabel, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "apollo";
+import { apc, exec, home, machineLabel, machineRecords, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "apollo";
 import { HerdAdd } from "./herd.js";
 import { SetupBox, iconButton, quietButton } from "./box.js";
 import { address, FIND_CORE, shellArg } from "./questions.js";
@@ -154,6 +154,10 @@ export default class MachineAdd extends View {
     });
     cx.timer.every(3000, (cx) => {
       if ((!this.box && !this.added.length) || this.refreshing) return;
+      // Asked again only when apollo-core told of a change, or the setup came to another step.
+      const told = JSON.stringify([machineRecords(), this.box?.setup.step.at]);
+      if (told === this.told) return;
+      this.told = told;
       this.refreshing = true;
       cx.spawn(async (cx) => {
         try {

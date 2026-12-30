@@ -112,6 +112,7 @@ import {
   run,
   machineLabel,
   machines,
+  machineRecords,
   spaces,
   agents,
   panes,
@@ -442,6 +443,7 @@ export default class KitchenSink extends View {
     playSound("done");
     run("space.next");
     void machines().some((machine) => machine.off);
+    void machineRecords()?.map((machine) => machine.state);
     void machineLabel("devbox");
     void spaces();
     void agents();

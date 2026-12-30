@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup } from "gpui-base";
-import { apc, exec, machineLabel, machines, run, updates, settings, setShared, shared, openOverlay, window } from "apollo";
+import { apc, exec, machineLabel, machineRecords, machines, run, updates, settings, setShared, shared, openOverlay, window } from "apollo";
 
 async function herdCommand(args) {
   const r = await apc(["--json", ...args]);
@@ -37,13 +37,23 @@ export const herdPage = {
       await Promise.all([this.loadMachines(), window()?.platform === "windows" && this.loadWsl()]);
       cx.notify();
     });
+    // Only the herd has to be asked again: apollo-core tells of the machines.
     this.machinePoll = cx.timer.every(3000, (cx) => {
-      if (this.section !== "machines" || !window()?.visible || this.herdBusy || Object.keys(this.machineBusy).length) return;
+      if (!herdEnabled() || this.section !== "machines" || !window()?.visible || this.herdBusy || Object.keys(this.machineBusy).length) return;
       cx.spawn(async (cx) => {
-        await this.loadMachines();
+        await this.loadMachines(false);
         cx.notify();
       });
     });
+  },
+
+  // The list as apollo-core told it since it was asked for.
+  followMachines() {
+    const records = machineRecords(), told = JSON.stringify(records);
+    if (!records || told === this.machinesTold) return;
+    this.machinesTold = told;
+    this.machineList = records;
+    this.machineError = null;
   },
 
   leaveHerd() {
@@ -83,16 +93,17 @@ export const herdPage = {
     });
   },
 
-  loadMachines() {
+  loadMachines(list = true) {
     if (!this.machineLoad) {
-      this.machineLoad = this.readMachines().finally(() => { this.machineLoad = null; });
+      this.machineLoad = this.readMachines(list).finally(() => { this.machineLoad = null; });
     }
     return this.machineLoad;
   },
 
-  async readMachines() {
+  async readMachines(all) {
     const herd = herdEnabled() ? herdCommand(["network", "status"]).catch(error => ({ error })) : Promise.resolve(null);
     try {
+      if (!all) return;
       const r = await apc(["machine", "ls", "--json"]);
       if (r.code !== 0) throw new Error(r.stderr || r.stdout || "Couldn't read machines.");
       const list = JSON.parse(r.stdout).machines;
@@ -511,6 +522,7 @@ export const herdPage = {
   },
 
   machines(t) {
+    this.followMachines();
     const version = updates().core.version;
     const activeWsl = settings()?.wsl ?? null;
     const selectedWsl = this.person.wsl ?? null;

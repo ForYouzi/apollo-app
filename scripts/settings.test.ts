@@ -102,6 +102,7 @@ let otherLayouts: Record<string, { title?: string }> = {};
 const makeElement = () => record ? recordElement() : element;
 let activeOptions: Record<string, string> = {};
 let unavailable: Record<string, unknown> = {};
+let records: any[] | null = null;
 let offMachines: { name: string; off: boolean }[] = [];
 let herdApc: ((args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>) | undefined;
 mock.module("gpui-kit", () => ({ View: class {}, div: makeElement, svg: makeElement, image: makeElement, PathBuilder: {} }));
@@ -111,13 +112,13 @@ mock.module("gpui-base", () => ({
   ScrollHandle: { new: () => ({ release() {} }) }, InputState: { new: makeElement }, Input: { new: makeElement }, Button: { new: makeElement },
 }));
 mock.module("apollo", () => ({
-  terminals: () => [], sendText: async () => null, machineLabel: (name: string) => name, machines: () => offMachines, agents: () => [],
+  terminals: () => [], sendText: async () => null, machineLabel: (name: string) => name, machines: () => offMachines, machineRecords: () => records, agents: () => [],
   theme: () => ({ background: "#17191d", foreground: "#eeeeef", border: "#ffffff18", blocked: "#f0705f" }), themes: () => shownThemes, fonts: () => [], settings: () => ({ zoom: 1 }),
   playSound: () => {}, props: () => ({ overlay: "settings" }),
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
   nextCommand: () => new Promise(() => {}),
-  window: () => ({ platform }),
+  window: () => ({ platform, visible: true }),
   updates: () => status,
   apc: async (args: string[]) => herdApc ? herdApc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),
   exec: async () => {
@@ -778,6 +779,36 @@ test("a disconnected machine can be connected, renamed and removed in Settings",
       expect(control(rows, "st-m-on-lab")?.click).toBeDefined();
     }
   } finally { record = false; offMachines = []; }
+});
+
+test("Settings asks for the machines once and follows what apollo-core tells of them", async () => {
+  const view = new Settings(), t = { muted: "#ccc", foreground: "#fff", accent: "#abc", border: "#333", background: "#111" };
+  const asked: string[][] = [], every: ((cx: any) => void)[] = [], tasks: Promise<void>[] = [];
+  const cx: any = { notify() {}, spawn: (run: any) => { tasks.push(run(cx)); }, timer: { every: (_ms: number, run: any) => { every.push(run); return { cancel() {} }; } } };
+  const settle = async () => { while (tasks.length) await Promise.all(tasks.splice(0)); };
+  Object.assign(view, { person: {}, section: "machines", machineBusy: {}, machineResults: {}, wslDistros: [] });
+  herdApc = async (args) => { asked.push(args); return { code: 0, stdout: '{"machines":[{"name":"lab","state":"connecting"}]}', stderr: "" }; };
+  record = true;
+  try {
+    for (const [herd, more] of [[false, []], [true, [["--json", "network", "status"]]]] as const) {
+      [herdEnabled, asked.length, every.length] = [herd, 0, 0];
+      view.enterHerd(cx);
+      await settle();
+      expect(asked).toContainEqual(["machine", "ls", "--json"]);
+      asked.length = 0;
+      for (const tick of every) tick(cx);
+      await settle();
+      expect(asked).toEqual(more as any);
+    }
+    view.machineError = "gone";
+    records = [{ name: "lab", state: "connected", target: "sam@lab" }];
+    const rows = [...renderedItems(view.machines(t))];
+    expect(rows).toContain("sam@lab · connected · apc version unknown");
+    expect(rows).not.toContain("gone");
+    view.machineList = []; // What was asked for later counts until apollo-core tells more.
+    view.machines(t);
+    expect(view.machineList).toEqual([]);
+  } finally { [record, herdEnabled, herdApc, records] = [false, true, undefined, null]; }
 });
 
 test("an update shows while apollo-core is at it, whoever started it, and says the version it brought", async () => {

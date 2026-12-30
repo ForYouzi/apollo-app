@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar } from "gpui-base";
-import { machineLabel, spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, apc, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "apollo";
+import { machineLabel, spaces, run, theme, props, closeOverlay, openOverlay, setShared, shared, apc, machineRecords, appHome, readTextFile, writeTextFile, settings, layout, keys, window } from "apollo";
 
 const I = (name) => `frame/welcome/${name}.svg`;
 const W = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -102,6 +102,9 @@ export default class Welcome extends View {
     // Machines added meanwhile (the Add a machine dialog) appear.
     cx.timer.every(3000, (cx) => {
       if (this.page !== 2) return;
+      const told = JSON.stringify(machineRecords());
+      if (told === this.told) return;
+      this.told = told;
       cx.spawn(async (cx) => {
         await this.loadMachines();
         cx.notify();

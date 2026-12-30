@@ -823,7 +823,8 @@ The main ones:
   `machine.add` from a script only adds a machine that needs no sign-in and no install.
   A disconnected machine stays in `apc machine ls` with the state `disconnected`: apollo-core does not
   dial it, also after a restart, until `machine.connect`. It is in `machines()` with `off: true`, and its
-  terminals keep running there. While one is updated, `apc machine ls --json` has `updating` and `percent`.
+  terminals keep running there. `machineRecords()` has what `apc machine ls --json`
+  says of each, live; while one is updated that has `updating` and `percent`.
   Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
   `machineLabel(name)` gives. Commands, addresses and `--on` take the name apollo-core has,
   in small letters with - for a space (`dev-box`).

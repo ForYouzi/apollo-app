@@ -13,7 +13,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
   const availability = [{ name: null as string | null, layout: "ready" }];
   const moves: { id: string; index: number }[] = [];
   const handlers: Record<string, (...args: any[]) => void> = {};
-  const env = { layout: null as unknown };
+  const env = { layout: null as unknown, records: null as any };
   // The list's scroll position: the requests the view makes are what the sidebar would scroll by.
   const ScrollHandle = { new: () => ({ calls: [] as number[], scroll_to_item(index: number) { this.calls.push(index); } }) };
   const theme = () => new Proxy({}, { get: () => "#000000" });
@@ -26,7 +26,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
     if (method === "child" && typeof args[0] === "string") labels.push(args[0]);
     return element;
   } });
-  const Spaces = new Function("View", "apc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "machineLabel", `${source}; return Spaces;`)(
+  const Spaces = new Function("View", "apc", "localStorage", "spaces", "panes", "run", "v_flex", "h_flex", "div", "svg", "shared", "machines", "exec", "window", "watchFolder", "ScrollHandle", "theme", "layout", "setShared", "machineLabel", "machineRecords", `${source}; return Spaces;`)(
     class {},
     async (args: string[]) => {
       calls.push(args);
@@ -41,7 +41,7 @@ function harness(replies: unknown[] = [], storage = new Map<string, string>(), s
       moves.push(args);
     },
     ...Array(4).fill(() => element), () => null, () => availability, execGit, () => ({ active: true }), watch,
-    ScrollHandle, theme, () => env.layout, () => {}, (name: string) => name.toUpperCase(),
+    ScrollHandle, theme, () => env.layout, () => {}, (name: string) => name.toUpperCase(), () => env.records,
   );
   const view = new Spaces();
   view.reconnecting = {};
@@ -264,6 +264,22 @@ test("apollo-core's list leaves out what the window says is disconnected", async
   view.refreshMachines(cx);
   await Promise.all(tasks);
   expect(view.machines.map((m: any) => m.name)).toEqual(["cloud"]);
+});
+
+test("the list follows what apollo-core tells of the machines, and asks once", async () => {
+  const every: number[] = [], { view, calls, tasks, cx, env, labels } = harness(), theme = new Proxy({}, { get: () => "#000000" });
+  delete view.refreshMachines; // The mod's own.
+  cx.timer.every = ((ms: number) => { every.push(ms); }) as any;
+  view.init({}, cx);
+  await Promise.all(tasks);
+  expect([calls.length, every]).toEqual([1, [250]]);
+  env.records = [{ name: "cloud", state: "unreachable" }, { name: "lab", state: "disconnected" }, { name: "box", state: "connected", temporary: true }];
+  view.grouped(theme, false);
+  expect(view.machines.map((m: any) => [m.name, m.state])).toEqual([["cloud", "unreachable"]]);
+  expect(labels).toContain("unreachable");
+  view.machines = []; // Told once, it counts once: a later answer stays.
+  view.grouped(theme, false);
+  expect([view.machines, calls.length]).toEqual([[], 1]);
 });
 
 test("temporary reconnects remain temporary", async () => {

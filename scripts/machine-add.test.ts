@@ -9,6 +9,7 @@ const source = (await readFile(new URL("../defaults/mods/machine-add/main.js", i
 
 // The dialog around a setup; the setup itself is in machine-setup.test.ts.
 function setup(answers: (args: string[]) => string = () => "Darwin\n/remote/apollo-core\n") {
+  const heard = { asked: 0, records: null as any };
   const opened: any[] = [], closed: string[] = [], probes: unknown[] = [], machines: any[] = [];
   const timers: ((cx: any) => void)[] = [], tasks: Promise<unknown>[] = [];
   let live: any[] = [];
@@ -33,8 +34,8 @@ function setup(answers: (args: string[]) => string = () => "Darwin\n/remote/apol
     InputState: { new: () => ({ on() {}, focus() {}, set_value() {} }) }, Input: {}, settings: () => ({ zoom: 1 }), terminals: () => live,
     home: () => "/home/test", readTextFile: async () => null, shared: () => false,
     theme() {}, props: () => ({ tab: "ssh", overlay: "add" }), closeOverlay: (id: string) => closed.push(id), run() {},
-    exec: async (_cmd: string, args: string[], options: any) => { probes.push(options.on); return { stdout: answers(args) }; }, FIND_CORE,
-    apc: async () => ({ code: 0, stdout: JSON.stringify({ machines }) }),
+    machineRecords: () => heard.records, exec: async (_cmd: string, args: string[], options: any) => { probes.push(options.on); return { stdout: answers(args) }; }, FIND_CORE,
+    apc: async () => { heard.asked++; return { code: 0, stdout: JSON.stringify({ machines }) }; },
   };
   const MachineAdd = new Function(...Object.keys(values), source.replace(/^import .*;\n/gm, "").replace("export default class MachineAdd", "return class MachineAdd"))(...Object.values(values));
   const view = new MachineAdd();
@@ -44,7 +45,7 @@ function setup(answers: (args: string[]) => string = () => "Darwin\n/remote/apol
   };
   view.init({}, cx);
   const settled = async () => { while (tasks.length) await Promise.all(tasks.splice(0)); };
-  return { view, cx, opened, closed, probes, machines, settled, install(t: any) { live = [t]; },
+  return { view, cx, heard, opened, closed, probes, machines, settled, install(t: any) { live = [t]; },
     async poll(times = 1) { for (let i = 0; i < times; i++) { [...timers].forEach((fn) => fn(cx)); await settled(); } } };
 }
 
@@ -101,6 +102,19 @@ test("a machine that is ready is listed, and a Mac is asked for its folders", as
   expect(s.view.macs.lisbon).toEqual({ name: "lisbon", core: "/remote/apollo-core" });
   expect(s.probes).toEqual(["lisbon"]);
   expect(s.opened[0].checks).toBe(1); // Added in another terminal meanwhile: the setup looks for it.
+});
+
+test("the list asks apollo-core again only when it told of a change", async () => {
+  const s = setup();
+  s.view.add("sam@lisbon", s.cx);
+  await s.poll(9);
+  const before = s.heard.asked;
+  await s.poll(9);
+  expect([s.heard.asked, s.view.added.length]).toEqual([before, 0]);
+  s.machines.push({ target: "sam@lisbon", name: "lisbon", state: "connected" });
+  s.heard.records = [...s.machines];
+  await s.poll(9);
+  expect([s.heard.asked, s.view.added.length]).toEqual([before + 1, 1]);
 });
 
 test.skipIf(process.platform === "win32")("a machine's apollo-core is found by either name, and another program called apc is none", async () => {
