@@ -651,3 +651,70 @@ fn late_answer_about_a_terminal(cx: &mut gpui::TestAppContext) {
         for name in ["", "box"] { assert!(this.documents[name].shared.layout().closing.is_empty()); }
     });
 }
+
+#[test]
+fn a_place_is_written_before_core_hears_what_goes_with_it() {
+    in_own_process("place_before_lifetime");
+}
+
+#[gpui::test]
+fn place_before_lifetime(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("place_before_lifetime") { return; }
+    let (view, cx, _) = with_spaces(cx);
+    let (send, requests) = std::sync::mpsc::channel();
+    let core = crate::apc::with_test_rpc(move |request| {
+        let (method, params) = (request["method"].as_str().unwrap(), &request["params"]);
+        let terminal = params["terminal"].as_str().unwrap_or_default();
+        let answer = match method {
+            "doc.set" if params["name"] == apollo_layout::DOCUMENT && ANSWERS.lock().unwrap().pop().is_some() => Err(json!({"message":"too large","data":{"kind":"invalid_params"}})),
+            "terminal.get" if terminal == "t9" => Ok(json!({"address":"t9","keep":false,"labels":{"apollo.popup":"{}"}})),
+            "terminal.get" => Ok(json!({"address":terminal,"keep":true,"labels":{"apollo.untied":"1"}})),
+            _ => Ok(json!({})),
+        };
+        let what = match method {
+            "doc.set" if params["name"] == apollo_layout::DOCUMENT => format!("write {}", if answer.is_ok() { apollo_layout::Layout::read(params["value"].clone()).unwrap().panes().filter_map(|(.., p)| p.terminal.clone()).collect::<Vec<_>>().join(" ") } else { "refused".into() }),
+            "terminal.keep" => format!("keep {terminal} {}", params["keep"]),
+            "terminal.label" if params["labels"]["apollo.popup"].is_string() || params["labels"]["apollo.untied"].is_string() => format!("label {terminal}"),
+            _ => return Some(answer),
+        };
+        let _ = send.send(what);
+        Some(answer)
+    });
+    view.update_in(cx, |this, _, _| {
+        this.core = core;
+        this.live.insert("t9".into(), json!({"address":"t9","state":"live","labels":{"apollo.popup":"{}"}}));
+    });
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, terminal: &str| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, json!({"terminal":terminal}), false, window, cx));
+        assert_eq!(answer["pending"], true, "{answer}");
+        cx.run_until_parked();
+        requests.try_iter().collect::<Vec<_>>()
+    };
+    let shown = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.model.all_addresses());
+    assert_eq!(run(cx, "terminal.park", "t2"), ["write t1 t3 t4", "keep t2 false", "label t2"]);
+    assert_eq!(run(cx, "terminal.keep", "t9"), ["write t1 t9 t3 t4", "keep t9 true", "label t9"]);
+    assert_eq!(run(cx, "terminal.park", "t9")[..2], ["write t1 t3 t4", "keep t9 false"]);
+    // Core never takes that place: it ends with its window, as before.
+    ANSWERS.lock().unwrap().push("invalid_params");
+    assert_eq!(run(cx, "terminal.keep", "t9"), ["write refused"]);
+    assert_eq!(shown(cx), ["t1", "t3", "t4", "box/t1"]);
+    view.update_in(cx, |this, _, _| assert!(this.changing_terminals.is_empty() && this.documents[""].shared.is_saved()));
+    // Its machine is called den when core answers, and another one box.
+    view.update_in(cx, |this, window, cx| {
+        let listed = |all: &[(&str, &str)]| -> Option<Value> { Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})) };
+        this.documents_updated(listed(&[("m1", "box")]), Vec::new(), window, cx);
+        this.documents.get_mut("box").unwrap().available = true;
+        assert_eq!(this.run_as("terminal.park", json!({"terminal":"box/t1"}), false, window, cx)["pending"], true);
+        this.documents_updated(listed(&[("m1", "den"), ("m2", "box")]), Vec::new(), window, cx);
+        this.model.add_space("box/w1", "other", "/srv", crate::model::Tab::new("box/w1:t1", "", "box/w1:p1", "box/t1"));
+        this.model.space_mut("box/w1").unwrap().machine = Some("box".into());
+        for name in ["box", "den"] { this.documents.get_mut(name).unwrap().available = true; }
+        this.seed_layouts();
+    });
+    cx.run_until_parked();
+    let asked: Vec<_> = requests.try_iter().filter(|what| what.contains("/t1")).collect();
+    assert_eq!(asked, ["keep m1/t1 false", "label m1/t1"]);
+    assert_eq!(shown(cx), ["t1", "t3", "t4", "box/t1"]);
+    view.update_in(cx, |this, _, _| assert!(this.changing_terminals.is_empty()));
+}

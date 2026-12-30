@@ -102,7 +102,8 @@ with this name finds it. Once it has its pane, both labels are removed.
 A helper that an agent started with `apc run` ends with that agent. In a pane
 of its own it goes on: the client calls `terminal.keep {outlive_parent: true}`
 and sets this label. When the helper is sent back, the client calls
-`terminal.keep {outlive_parent: false}` and removes the label. Without the
+`terminal.keep {outlive_parent: false}` and removes the label. A client that finds the
+label on a program without a pane does the same: the one that sent it back is gone. Without the
 label it was started to go on by itself, and stays that way.
 
 ## `apollo.popup=<writer>`: a command over the tabs

@@ -171,13 +171,13 @@ impl AppWindow {
         self.share(machine, Intent::Show { content: Box::new(mod_pane(name, props)), to })
     }
 
-    /// A program that runs already gets a pane.
-    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot) -> Result<Made, String> {
+    /// A program that runs already gets a pane. `told` hears when that is written.
+    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, String> {
         let machine = on(address).map(str::to_owned);
         let terminal = local(address, machine.as_deref()).to_owned();
         let mut content = Pane::new(terminal.clone());
         content.cwd = cwd.filter(|cwd| !cwd.is_empty());
-        self.share(machine.as_deref(), Intent::Adopt { terminal, content: Box::new(content), to })
+        self.share_and_tell(machine.as_deref(), Intent::Adopt { terminal, content: Box::new(content), to }, told)
     }
 
     /// Whether the last change of this machine may be written now. A border that is dragged waits a little.

@@ -101,7 +101,8 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 智能体用 `apc run` 启动的助手会随该智能体一起结束。有了自己的窗格后，
 它会继续运行：客户端调用 `terminal.keep {outlive_parent: true}`，
 并设置此标签。助手被送回时，客户端调用
-`terminal.keep {outlive_parent: false}`，并移除此标签。没有此标签，
+`terminal.keep {outlive_parent: false}`，并移除此标签。客户端若在没有窗格的
+程序上发现此标签，也会这样做：送回它的客户端已经不在了。没有此标签，
 说明它启动时就会独立运行，并保持这样。
 
 ## `apollo.popup=<writer>`：标签页上方的命令

@@ -183,7 +183,8 @@ the highlighted line shows where it will land.
   `terminal.keep` also lets a helper outlive the agent that started it, and
   `terminal.park` ties it to that agent again, unless it was started to outlive it.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
-  with `pending: true`, then apply after the machine replies; failures show a toast.
+  with `pending: true`: the pane comes or goes at once, and core hears of the rest
+  when that is written; failures show a toast.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
   A name that is no id becomes a new space or tab, with an automatic name; the next
   terminal that asks for the same name joins it.
