@@ -192,6 +192,7 @@ fn check_settings_says_what_does_not_count() {
     }
     assert!(said.contains("global.f6: there is no command \"space.nxt\"") && said.contains("global.f7: unknown action \"nonsense\""), "{said}");
     assert!(!said.contains("space.next") && !said.contains("tabs.any"), "{said}");
+}
 
 /// `apollo-app mod` in a home of its own, with a folder in the place of GitHub.
 struct Mods { root: std::path::PathBuf }

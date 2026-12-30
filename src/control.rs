@@ -342,6 +342,9 @@ mod tests {
         }
         assert_eq!(here("tab.new", json!({}), folder()), json!({}));
         assert!(reply_timeout(&json!({ "do": "worktree.new" })) > Duration::from_secs(600));
+    }
+
+    #[test]
     fn a_list_is_of_one_space_or_ones_own_and_a_table_lines_up() {
         let terminal = |address: &str, name: &str, started: Value| json!({ "terminal": address, "pane": format!("p-{address}"), "status": "idle", "app": "claude", "name": null, "agent_name": name, "sub_agents": [], "started": started });
         let world = json!({ "recent": [], "spaces": [
