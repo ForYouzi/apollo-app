@@ -13,11 +13,8 @@ on:
 permissions:
   contents: read
 
-# A newer push cancels older runs, on a PR and on main: PRs were tested
-# before merging, so only main's newest commit needs a run.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+# Each job has a queue of its own per PR or branch: one that has begun runs to its end, so every
+# system gives a full result however often somebody pushes. Of those that wait, only the newest stays.
 
 env:
   RUST_TOOLCHAIN: 1.95.0
@@ -32,6 +29,9 @@ env:
 
 jobs:
   dependencies:
+    concurrency:
+      group: ci-dependencies-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -53,6 +53,9 @@ jobs:
           rust-version: ${{ env.RUST_TOOLCHAIN }}
 
   platform-tests:
+    concurrency:
+      group: ci-tests-${{ matrix.platform }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -285,6 +288,9 @@ jobs:
   # Its own job and cache: the optimized build took over half the Windows job
   # above, whose cache is saved before it and has no room for it.
   windows-optimized:
+    concurrency:
+      group: ci-windows-optimized-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     runs-on: windows-2022
     timeout-minutes: 45
     defaults:
@@ -330,6 +336,9 @@ jobs:
 
   # Keep the required check name stable while requiring every platform and the dependency check.
   test:
+    concurrency:
+      group: ci-result-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
     needs: [platform-tests, windows-optimized, dependencies]
     if: always()
     runs-on: ubuntu-latest
