@@ -4,7 +4,7 @@ import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
 import { apc, exec, home, machineLabel, readTextFile, settings, shared, terminals, theme, props, closeOverlay, run } from "apollo";
 import { HerdAdd } from "./herd.js";
 import { SetupBox, iconButton, quietButton } from "./box.js";
-import { address, shellArg } from "./questions.js";
+import { address, FIND_CORE, shellArg } from "./questions.js";
 import { RenameMachine } from "./rename.js";
 import { isInstall, Setup } from "./setup.js";
 
@@ -251,7 +251,7 @@ export default class MachineAdd extends View {
   async checkMac(target) {
     const m = this.added.find((x) => x.target === target || x.name === target);
     if (!m) return;
-    const r = await exec("sh", ["-c", 'uname; command -v apollo-core || echo "$HOME/.local/bin/apollo-core"'], { on: m.name }).catch(() => null);
+    const r = await exec("sh", ["-c", `uname; ${FIND_CORE}; echo "\${p:-$HOME/.local/bin/apollo-core}"`], { on: m.name }).catch(() => null);
     const [os, core] = (r?.stdout ?? "").trim().split("\n");
     if (os === "Darwin") this.macs[target] = { name: m.name, core: core ?? "~/.local/bin/apollo-core" };
   }

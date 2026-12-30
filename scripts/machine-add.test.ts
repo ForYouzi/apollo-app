@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const { address } = await import("../defaults/mods/machine-add/questions.js");
+const { address, FIND_CORE } = await import("../defaults/mods/machine-add/questions.js");
 const source = (await readFile(new URL("../defaults/mods/machine-add/main.js", import.meta.url), "utf8"))
   .replace("export function surfaces", "function surfaces");
 
 // The dialog around a setup; the setup itself is in machine-setup.test.ts.
-function setup() {
+function setup(answers: (args: string[]) => string = () => "Darwin\n/remote/apollo-core\n") {
   const opened: any[] = [], closed: string[] = [], probes: unknown[] = [], machines: any[] = [];
   const timers: ((cx: any) => void)[] = [], tasks: Promise<unknown>[] = [];
   let live: any[] = [];
@@ -33,7 +33,7 @@ function setup() {
     InputState: { new: () => ({ on() {}, focus() {}, set_value() {} }) }, Input: {}, settings: () => ({ zoom: 1 }), terminals: () => live,
     home: () => "/home/test", readTextFile: async () => null, shared: () => false,
     theme() {}, props: () => ({ tab: "ssh", overlay: "add" }), closeOverlay: (id: string) => closed.push(id), run() {},
-    exec: async (_cmd: string, _args: string[], options: any) => { probes.push(options.on); return { stdout: "Darwin\n/remote/apollo-core\n" }; },
+    exec: async (_cmd: string, args: string[], options: any) => { probes.push(options.on); return { stdout: answers(args) }; }, FIND_CORE,
     apc: async () => ({ code: 0, stdout: JSON.stringify({ machines }) }),
   };
   const MachineAdd = new Function(...Object.keys(values), source.replace(/^import .*;\n/gm, "").replace("export default class MachineAdd", "return class MachineAdd"))(...Object.values(values));
@@ -101,6 +101,32 @@ test("a machine that is ready is listed, and a Mac is asked for its folders", as
   expect(s.view.macs.lisbon).toEqual({ name: "lisbon", core: "/remote/apollo-core" });
   expect(s.probes).toEqual(["lisbon"]);
   expect(s.opened[0].checks).toBe(1); // Added in another terminal meanwhile: the setup looks for it.
+});
+
+test.skipIf(process.platform === "win32")("a machine's apollo-core is found by either name, and another program called apc is none", async () => {
+  const home = await mkdtemp(join(tmpdir(), "apollo core "));
+  const program = async (path: string, says: string) => {
+    await mkdir(join(home, path, ".."), { recursive: true });
+    await writeFile(join(home, path), `#!/bin/sh\necho '${says}'\n`);
+    await chmod(join(home, path), 0o755);
+  };
+  const asked = async () => {
+    const s = setup((args) => Bun.spawnSync(["sh", ...args], { env: { HOME: home, PATH: `${home}/bin:/usr/bin:/bin` } }).stdout.toString().replace(/^.*\n/, "Darwin\n"));
+    s.view.added = [{ name: "lisbon" }];
+    await s.view.checkMac("lisbon");
+    return s.view.macs.lisbon.core.replace(home, "~");
+  };
+  try {
+    expect(await asked()).toBe("~/.local/bin/apollo-core"); // None: where the installer puts it.
+    await program("bin/apc", "APC PDU 1.2.3");
+    expect(await asked()).toBe("~/.local/bin/apollo-core");
+    await program(".local/bin/apc", "apollo-core 0.1.0");
+    expect(await asked()).toBe("~/.local/bin/apc");
+    await program("bin/apc", "apollo-core 0.1.0");
+    expect(await asked()).toBe("~/bin/apc");
+    await program(".local/bin/apollo-core", "apollo-core 0.1.0");
+    expect(await asked()).toBe("~/.local/bin/apollo-core");
+  } finally { await rm(home, { recursive: true, force: true }); }
 });
 
 test("a machine whose install goes on without the dialog says so in the list", () => {
