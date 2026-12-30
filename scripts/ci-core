@@ -12,7 +12,7 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "ci-core: there is no apollo-core for $(uname -sm)" >&2; exit 2 ;;
 esac
 version=$(tr -d '[:space:]' <"$(dirname "$0")/../distribution/core-version")
-from="https://github.com/ForYouzi/apollo-core/releases/download/v$version"
+from="https://github.com/apollo-dev-tools/apollo-core/releases/download/v$version"
 mkdir -p "$1"
 out=$(cd "$1" && pwd) got=$(mktemp -d)
 for name in SHA256SUMS "$file"; do curl -sSfL --retry 3 -o "$got/$name" "$from/$name"; done
