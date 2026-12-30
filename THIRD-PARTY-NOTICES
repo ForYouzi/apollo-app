@@ -2,8 +2,8 @@ Apollo third-party notices
 =========================
 Regenerate with just notices. See licenses/README.md.
 
-Input-SHA256: 9dff1ffa7cc4f14a5bb5d9c8a7f4eee66656cc9e1d7e486308a10a32e5957117 Cargo.lock
-Input-SHA256: 1bb239796aa5dac927606026895671a0d1f54db8abca1739d1572ff8fd6d09b9 Cargo.toml
+Input-SHA256: b06ac2f7d548ebca5fe9222bb8699b58375c3b9d480e8524c7d73727477eddc7 Cargo.lock
+Input-SHA256: 15db60cc8802cbff7bec34d3a88bc12dcc6f553b3a87351b8af544776677e87f Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
 Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt
@@ -11702,6 +11702,7 @@ limitations under the License.
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
   apollo-agents 0.1.0
+  apollo-hooks 0.1.0
   apollo-layout 0.1.0
   ghostty-sys 0.0.0
   gpui-fps 0.11.0 — https://github.com/longbridge/gpui-kit/tree/main/crates/fps

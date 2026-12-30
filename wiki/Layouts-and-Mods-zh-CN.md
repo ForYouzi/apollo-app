@@ -24,6 +24,28 @@ apollo-app status
 
 该检查会加载一个 mod 并渲染一次。它不能代替在窗口中查看结果。
 
+## 事件触发的命令
+
+Mod 可以在发生某件事时运行命令，例如智能体需要你时，或打开标签页时。没有打开窗口时也有效。
+在 mod 的文件夹中放一个 `apollo-plugin.toml` 文件：
+
+```toml
+[[events]]
+on = "pane.agent_status_changed"
+command = ["sh", "-c", "echo $APOLLO_PANE_ID >> $APOLLO_PLUGIN_STATE_DIR/log"]
+```
+
+Apollo TUI 的插件使用同样的文件。[Hooks](https://github.com/ForYouzi/apollo-core/wiki/Hooks-zh-CN) 页面列出了所有事件，以及命令会得到什么。
+
+```sh
+apollo-app do hooks.list
+apollo-app do hooks.runs
+```
+
+第一条列出每个命令。第二条说明它们做了什么：各自如何结束，写出了什么。
+命令只会得知这台计算机上发生的事。即使 Apollo TUI 也打开着，它也只运行一次。
+卸载 Apollo 时，请先删除该 mod。它的命令在 apollo-core 中运行，而 apollo-core 会保留。
+
 ## 来自 GitHub 的 mod
 
 ```sh

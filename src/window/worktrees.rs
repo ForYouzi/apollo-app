@@ -153,6 +153,7 @@ async fn new(this: &This, args: Value, machine: Option<String>, folder: Option<S
     });
     made["path"] = json!(path);
     made["branch"] = json!(branch);
+    let _ = this.update(cx, |this, _| this.tell_worktree("created", machine.as_deref(), &made, Value::Null));
     Ok(made)
 }
 
@@ -186,12 +187,14 @@ async fn open(this: &This, args: Value, machine: Option<String>, folder: Option<
         if AppWindow::focus(&args) { this.run_as("space.select", json!({ "id": id }), person, window, cx); }
         Some(json!({ "space": id }))
     }).map_err(closed)?;
+    let already_open = shown.is_some();
     let mut answer = match shown {
         Some(shown) => shown,
         None => space_in(this, &repo.top, &args, machine.as_deref(), person, cx).await?,
     };
     answer["path"] = json!(repo.top);
     answer["branch"] = json!(branch(&repo, &all));
+    let _ = this.update(cx, |this, _| this.tell_worktree("opened", machine.as_deref(), &answer, json!({ "already_open": already_open })));
     Ok(answer)
 }
 
@@ -215,17 +218,18 @@ async fn remove(this: &This, args: Value, machine: Option<String>, folder: Optio
     if !agreed.allows(&losses) { return Err(refuse(&losses)); }
     // With a path or branch alone, a space only says which repository. Else it is the one that was confirmed.
     let confirmed = AppWindow::arg(&args, "space").filter(|_| !args["folder"].is_null() || args["path"].is_null() && args["branch"].is_null());
-    let ending = this.update_in(cx, |this, window, cx| {
+    let (ending, closed_space) = this.update_in(cx, |this, window, cx| {
         let mut spaces = this.spaces_in(&repo.top, &all, machine.as_deref());
         if let Some(own) = AppWindow::arg(&args, "space").filter(|id| spaces.iter().any(|s| s == id)) { spaces = vec![own.to_owned()]; }
-        if spaces.is_empty() { return Ok(Vec::new()); }
+        if spaces.is_empty() { return Ok((Vec::new(), None)); }
         if confirmed.is_some_and(|id| spaces[0] != id) { return Err(format!("Nothing was removed: {} is in this worktree now. Ask again for that one.", spaces.join(", "))); }
         this.require_document(machine.as_deref())?;
         if args["confirmed"] != true { return Err(format!("Its space {} would close, and its terminals end: pass confirmed: true.", spaces.join(", "))); }
         let terminals = spaces.iter().filter_map(|id| this.model.space(id)).flat_map(|s| &s.tabs).flat_map(|tab| tab.root.panes()).filter_map(|pane| pane.terminal().map(str::to_owned)).collect();
         let ending = this.kill_targets(terminals);
+        let first = spaces.first().cloned();
         for id in spaces { this.run_as("space.close", json!({ "id": id, "confirmed": true }), person, window, cx); }
-        Ok(ending)
+        Ok((ending, first))
     }).map_err(closed)?.map_err(no)?;
     // Its programs may still write.
     let mut waited = Duration::ZERO;
@@ -235,9 +239,13 @@ async fn remove(this: &This, args: Value, machine: Option<String>, folder: Optio
         cx.background_executor().timer(step).await;
         waited += step;
     }
-    let done = there(machine, None, cx, { let top = repo.top.clone(); move |place, _, _| place.remove(&place.need(&top)?, &agreed) }).await?;
+    let forced = !args["force"].is_null() && args["force"] != false;
+    let done = there(machine.clone(), None, cx, { let top = repo.top.clone(); move |place, _, _| place.remove(&place.need(&top)?, &agreed) }).await?;
     match done {
-        Ok(()) => Ok(answer),
+        Ok(()) => {
+            let _ = this.update(cx, |this, _| this.tell_worktree("removed", machine.as_deref(), &answer, json!({ "forced": forced, "workspace_id": closed_space })));
+            Ok(answer)
+        }
         Err(losses) => Err(refuse(&losses)),
     }
 }

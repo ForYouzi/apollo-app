@@ -24,6 +24,28 @@ apollo-app status
 
 The check loads a mod and renders it once. It does not replace looking at the result in the window.
 
+## Commands on events
+
+A mod can run a command when something happens, for example when an agent needs you or a tab opens. This works with no window open, too.
+Put a file `apollo-plugin.toml` in the folder of the mod:
+
+```toml
+[[events]]
+on = "pane.agent_status_changed"
+command = ["sh", "-c", "echo $APOLLO_PANE_ID >> $APOLLO_PLUGIN_STATE_DIR/log"]
+```
+
+Plugins of Apollo TUI use the same file. The page [Hooks](https://github.com/ForYouzi/apollo-core/wiki/Hooks) lists the events and what a command gets.
+
+```sh
+apollo-app do hooks.list
+apollo-app do hooks.runs
+```
+
+The first lists every command. The second says what they did: how each ended and what it wrote.
+A command hears only what happens on this computer. It runs once, also when Apollo TUI is open.
+When you uninstall Apollo, remove the mod first. Its commands run in apollo-core, which stays.
+
 ## Mods from GitHub
 
 ```sh

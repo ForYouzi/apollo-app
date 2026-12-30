@@ -98,6 +98,8 @@ pub const COMMANDS: &[Command] = &[
     cmd("terminal.search", &[], "Search the focused terminal's screen and scrollback; the find bar and query stay with that terminal."),
     cmd("agent.focus", &[req("terminal")], "Show an agent, sub-agents too: one without a pane opens over the tab."),
     cmd("agent.rename", &[opt("terminal"), opt("name"), opt("kind")], concat!("Name an agent, sub-agents too (default: the one shown; asks the person when no name; an empty name: called by its own title again). A name means one agent on its machine, and commands take it as terminal; one that is in use is refused. apollo-core keeps it, so it is back after a restart, in every window and in ", crate::brand::name!(), " TUI. With kind: only if that kind of agent still runs there.")),
+    cmd("hooks.list", &[], "List the commands that mods and plugins run on events (apollo-plugin.toml), and whether each runs."),
+    cmd("hooks.runs", &[opt("id"), opt("limit")], "What those commands did in this session, the newest last: how each ended and what it wrote. id: of one mod or plugin. limit: 50 by default, at most 200."),
     cmd("agent.background", &[opt("terminal")], "Take an agent's pane away (default: the one shown). It runs on in the background, also after a restart; terminal.keep brings it back, and terminal.kill ends it."),
     cmd("agent.sort", &[req("by")], "Order the agent lists: by \"space\", or by \"priority\" (those that need you first)."),
     cmd("agent.interrupt", &[opt("terminal")], "Press an agent's stop key (default: the focused one)."),

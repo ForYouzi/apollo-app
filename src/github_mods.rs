@@ -172,6 +172,7 @@ fn can(files: &BTreeMap<String, File>) -> Vec<(&'static str, Vec<String>)> {
     }).collect();
     let manifest = files.get("mod.json").and_then(|file| serde_json::from_slice::<Value>(&file.bytes).ok()).unwrap_or_default();
     if manifest.get("link_handlers").is_some() { can.push(("handles links that you click", vec!["mod.json".into()])); }
+    if files.contains_key(apollo_hooks::manifest::FILE) { can.push(("runs programs when something happens, also with no window open", vec![apollo_hooks::manifest::FILE.into()])); }
     let programs: Vec<_> = files.iter().filter(|(_, file)| file.executable).map(|(path, _)| path.clone()).collect();
     if !programs.is_empty() { can.push(("brings files that can be run", programs)); }
     can

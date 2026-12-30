@@ -112,6 +112,8 @@ const LEFT_OUT = {
   "terminal.show": "for mods: a person peeks at a helper",
   "pane.info": "an answer, for scripts",
   "worktree.list": "an answer, for scripts",
+  "hooks.list": "an answer, for scripts",
+  "hooks.runs": "an answer, for scripts",
   "shell.run": "takes a line; those that your keys run are in the list",
   "layout.set": "takes a whole layout, for mods",
   "overlay.close": "Esc closes what is open, and this list is open",

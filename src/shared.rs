@@ -59,6 +59,12 @@ pub struct Follows {
 impl Shared {
     pub fn layout(&self) -> &Layout { &self.now }
 
+    /// What the next write changes, for the hooks of mods.
+    pub fn changes(&self) -> crate::hooks::Before {
+        let ended = self.waiting.iter().filter_map(|act| if let Intent::Ended { terminal, .. } = &act.intent { Some(terminal.clone()) } else { None }).collect();
+        crate::hooks::Before { layout: self.saved.clone(), ended }
+    }
+
     pub fn is_saved(&self) -> bool { self.waiting.is_empty() }
 
     /// Does it here at once. It is written with the next `write`; `told` hears then, or that it can't be.

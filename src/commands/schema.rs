@@ -32,6 +32,7 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         ("worktree.remove", "force") => json!({ "anyOf": [yes(), { "type": "object", "description": "What may be lost, as `loses` of an earlier answer says it." }] }),
         (_, "focus" | "confirmed" | "pinned" | "check" | "keep_agents") => json!({ "type": "boolean" }),
         (_, "index") => json!({ "type": "integer", "minimum": 1 }),
+        ("hooks.runs", "limit") => json!({ "type": "integer", "minimum": 1, "maximum": 200 }),
         (_, "lines") => json!({ "type": "integer" }),
         (_, "px" | "weight" | "pages") => json!({ "type": "number" }),
         (_, "props") => json!({ "description": "Any JSON: the mod says what it takes." }),
@@ -94,6 +95,11 @@ fn answer(command: &str) -> Value {
         "terminal.history" => json!({ "anyOf": [done(), object(&[("space", text()), ("tab", text()), ("terminal", text())])] }),
         "terminal.clear" => object(&[("cleared", yes())]),
         "app.notify" => object(&[("message", text())]),
+        "hooks.list" => object(&[("hooks", list(object(&[("id", text()), ("client", text()), ("event~", text()), ("command", list(text())), ("folder", text()), ("runs", yes())])))]),
+        "hooks.runs" => object(&[("runs", list(object(&[
+            ("id", text()), ("event~", text()), ("command", list(text())), ("state", json!({ "type": "string", "enum": ["running", "done", "failed", "lost", "refused"] })), ("exit_code~", number()),
+            ("started_ms", number()), ("ended_ms~", number()), ("stdout", text()), ("stderr", text()), ("cut", yes()),
+        ])))]),
         "terminal.keep" => object(&[("pane", text()), ("tab?", text()), ("terminal?", text()), ("pending?", yes())]),
         "terminal.park" => object(&[("terminal", text()), ("pending", yes())]),
         "pane.info" => object(&[

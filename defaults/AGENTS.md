@@ -1065,6 +1065,9 @@ The main ones:
   programs such as yazi; partial images and scrolling follow the placeholder cells.
   A core started inside tmux or screen has `TMUX`, `TMUX_PANE` or `STY`, and with those
   programs such as Claude Code hide their images. Terminals the app opens start without them.
+- Commands on events (`apollo-plugin.toml`): `hooks.list` answers every one, of mods and of plugins, with `runs` false when
+  another client's newer copy runs instead. `hooks.runs {id?, limit?}` answers what they did in this session: `state`
+  (running, done, failed, lost, refused), `exit_code`, `stdout` and `stderr`.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`, `agent.alert` (the agent
   that alerted last and still waits). They go to
   sub-agents and agents in the background too: one without a pane opens over the tab.
@@ -1357,6 +1360,7 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   link.js       the terminal link handler, if it has one
   mod.json      where it first appears: { "place": "right" | "left" | "top" | "bottom" | "none", "size": 320 }
   *.js, *.svg   more modules ("./ui.js"), its own icons
+  apollo-plugin.toml   commands that run when something happens, also with no window open
 ```
 
 - `"focusable": true` in `mod.json` lets `pane.go` give a shown copy the keyboard.
@@ -1427,6 +1431,31 @@ Go to (`picker`) finds tabs by space, tab, program, pane, terminal and sub-agent
 Found by an agent the tab doesn't open on (another split, a sub-agent), it goes on to that one; a tab is listed again for each of them.
 Agents of one name are listed with their address. Ctrl+D closes a tab from the tab's own row.
 
+### Commands on events: `apollo-plugin.toml`
+
+A mod's JavaScript runs only while the window is open. A command in `apollo-plugin.toml` also runs without one:
+
+```toml
+[[startup]]
+command = ["./begin.sh"]
+
+[[events]]
+on = "pane.agent_status_changed"
+platforms = ["macos", "linux"]
+command = ["sh", "-c", "echo $APOLLO_PANE_ID >> $APOLLO_PLUGIN_STATE_DIR/log"]
+```
+
+- It is the format of plugins of Apollo TUI, and all of it is on the page
+  [Hooks](https://github.com/ForYouzi/apollo-core/wiki/Hooks): the events, the variables and when each runs. `startup` runs
+  once when a session of the core begins, not with every window. A folder with nothing but this file is fine.
+- A command starts in the folder of the mod, without a shell. `APOLLO_PLUGIN_EVENT_JSON` has the event, and
+  `APOLLO_WORKSPACE_ID`, `APOLLO_TAB_ID` and `APOLLO_PANE_ID` say where. `APOLLO_PLUGIN_CONFIG_DIR` is
+  `data/<name>`, as for the mod's own storage, and `APOLLO_PLUGIN_STATE_DIR` is `data/<name>/state`.
+- They run on this computer, for what happens on its core. A script in the core's terminal `apollo-hooks` runs them; no
+  window shows it. It goes when the last mod or plugin with such commands goes.
+- Save the file and it counts. `apollo-app status` says what is wrong with it, `apollo-app do hooks.list` lists
+  every command, and `apollo-app do hooks.runs` says what each did: how it ended and what it wrote.
+
 ### Terminal link handlers
 
 In `mod.json`, declare what the mod can open:
@@ -1470,7 +1499,7 @@ answer. A load or handler error stops the click, shows a toast and appears in
 apollo-app check ~/.config/apollo-app/mods/<name>
 ```
 
-Loads and renders the mod's view if it has one. It validates link rules.
+Loads and renders the mod's view if it has one. It validates link rules and `apollo-plugin.toml`.
 For mods with link rules and standalone link mods, it verifies that `link.js`
 exports `handleLink` without running the module or its imports. It exits
 nonzero with the exact error. Run it after every change.

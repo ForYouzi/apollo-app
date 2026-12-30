@@ -10,6 +10,8 @@ mod commands;
 mod day;
 mod early_keys;
 #[cfg(unix)]
+mod hooks;
+#[cfg(unix)]
 mod joint;
 mod on_core;
 mod own_commands;

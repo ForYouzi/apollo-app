@@ -2,6 +2,7 @@
 //! What programs that died left half done is finished here too (`repair`).
 use crate::{
     apc::{self, Core},
+    hooks,
     model::now_ms,
     shared::Shared,
 };
@@ -138,6 +139,8 @@ pub struct Work {
     pub machine: String,
     /// With the version it was made from.
     pub write: Option<(Layout, u64)>,
+    /// The layout that `write` changes, when hooks of mods hear of that.
+    pub before: Option<hooks::Before>,
     pub clock: Clock,
 }
 
@@ -182,15 +185,20 @@ pub fn round(core: &Core, work: Work) -> (String, Outcome) {
 pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Outcome) {
     let deadline = Instant::now() + timeout;
     let result = match work.write {
-        Some((layout, version)) => match set(core, &work.machine, &work.clock, &layout, version, timeout) {
-            Ok(version) => Outcome::Written(layout, version),
-            Err(e) if apc::error_kind(&e) == Some("invalid_params") => Outcome::Refused(format!("{e:#}")),
-            Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, &work.clock, deadline.saturating_duration_since(Instant::now())) {
-                Ok((d, v)) => Outcome::Conflict(d, v),
-                Err(e) => e,
-            },
-            Err(e) => rpc_error(e),
-        },
+        Some((layout, version)) => {
+            let noted = work.before.map(|before| hooks::note(core, &before, &layout, version)).unwrap_or_default();
+            let became = |written: bool| hooks::became(core, &noted, written);
+            match set(core, &work.machine, &work.clock, &layout, version, timeout) {
+                Ok(version) => { became(true); Outcome::Written(layout, version) }
+                Err(e) if apc::error_kind(&e) == Some("invalid_params") => { became(false); Outcome::Refused(format!("{e:#}")) }
+                Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, &work.clock, deadline.saturating_duration_since(Instant::now())) {
+                    Ok((d, v)) => { became(d == layout); Outcome::Conflict(d, v) }
+                    // The version that the core has says it to the script.
+                    Err(e) => e,
+                },
+                Err(e) => { became(false); rpc_error(e) }
+            }
+        }
         None => match read(core, &work.machine, &work.clock, timeout) {
             Ok((d, v)) => Outcome::Read(d, v),
             Err(e) => e,
@@ -354,7 +362,10 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock, resting: &HashSet<Strin
         let live: Vec<_> = listed.iter().map(|(address, t)| living(address, t)).collect();
         let done = apollo_layout::repair(&layout, &seen(&layout, core, clock, live.clone()));
         if done.layout != layout {
-            match set(core, machine, clock, &done.layout, version, timeout) {
+            let noted = if machine.is_empty() { hooks::note(core, &hooks::Before { layout: layout.clone(), ended: HashSet::new() }, &done.layout, version) } else { Vec::new() };
+            let written = set(core, machine, clock, &done.layout, version, timeout);
+            if written.as_ref().err().is_none_or(|e| !apc::is_unsure(e)) { hooks::became(core, &noted, written.is_ok()); }
+            match written {
                 Err(e) if apc::error_kind(&e) == Some("conflict") => continue,
                 written => { written?; }
             }
@@ -569,7 +580,7 @@ mod tests {
                 "doc.set" => Err(json!({ "message": "no", "data": { "kind": kind } })),
                 _ => Ok(json!({ "version": 4, "value": layout() })),
             }));
-            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), clock: Clock::default() }).1 {
+            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), before: None, clock: Clock::default() }).1 {
                 Outcome::Conflict(there, 4) if there == layout() => "there",
                 Outcome::Refused(_) => "never",
                 Outcome::Unavailable(_) => "later",

@@ -14,6 +14,7 @@ mod files;
 mod github_mods;
 mod apc;
 mod history;
+mod hooks;
 mod import;
 mod install_folder;
 mod integration;
@@ -152,6 +153,10 @@ fn main() {
         mods::install_check_policy();
         if args[1] == "check" && let Some(path) = link_check_path(&args[2..]) {
             let dir = if path.is_file() { path.parent().unwrap_or(path) } else { path };
+            if let Err(error) = hooks::check(dir) {
+                eprintln!("apollo-app check: {error}");
+                std::process::exit(1);
+            }
             match mods::check_link_mod(dir) {
                 Ok(true) if dir.join("link.js").is_file() && !dir.join("main.js").is_file() => {
                     println!("check passed: {}", dir.display());

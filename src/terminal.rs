@@ -1583,7 +1583,7 @@ impl TerminalView {
         }
         if self.waits() && !ev.keystroke.modifiers.platform {
             let ev = ev.clone();
-            self.later(move |this, cx| drop(this.send_key_event(&ev, false, cx)));
+            self.later(move |this, cx| { this.send_key_event(&ev, false, cx); });
             return cx.stop_propagation();
         }
         if self.send_key_event(ev, false, cx) {

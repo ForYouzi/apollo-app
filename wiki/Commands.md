@@ -554,6 +554,21 @@ Name an agent, sub-agents too (default: the one shown; asks the person when no n
 | `name` | no |
 | `kind` | no |
 
+## `hooks.list`
+
+List the commands that mods and plugins run on events (apollo-plugin.toml), and whether each runs.
+
+No arguments.
+
+## `hooks.runs`
+
+What those commands did in this session, the newest last: how each ended and what it wrote. id: of one mod or plugin. limit: 50 by default, at most 200.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `limit` | no |
+
 ## `agent.background`
 
 Take an agent's pane away (default: the one shown). It runs on in the background, also after a restart; terminal.keep brings it back, and terminal.kill ends it.

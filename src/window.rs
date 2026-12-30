@@ -12,6 +12,7 @@ mod early_keys;
 #[cfg(test)]
 mod look;
 mod floats;
+mod hooks;
 mod movable;
 mod pane_commands;
 mod pane_drag;
@@ -693,6 +694,7 @@ pub struct AppWindow {
     launch_view: LaunchView,
     navigation_revision: u64,
     early: early_keys::EarlyKeys,
+    hooks: hooks::ModHooks,
     checking_closed: bool,
     checking_adoptions: HashSet<String>,
     documents_watching: bool,
@@ -848,6 +850,7 @@ impl AppWindow {
             launch_view: LaunchView::default(),
             navigation_revision: 0,
             early: Default::default(),
+            hooks: hooks::ModHooks::new(),
             checking_closed: false,
             checking_adoptions: HashSet::new(),
             documents_watching: false,
@@ -1022,7 +1025,7 @@ impl AppWindow {
                     let (sub, result) = cx.background_executor().spawn(async move {
                         let sub = local_core.subscribe().ok();
                         let result = crate::mirror_sync::round(&local_core, crate::mirror_sync::Work {
-                            machine: String::new(), write: None, clock,
+                            machine: String::new(), write: None, before: None, clock,
                         });
                         (sub, result)
                     }).await;
@@ -1211,6 +1214,7 @@ impl AppWindow {
         }
         Self::note_core(&core);
         self.core = core.clone();
+        self.hooks.told = false;
         self.presence_again();
         self.publish(cx);
         for t in self.terms.values() {
@@ -2558,7 +2562,8 @@ impl AppWindow {
             let request = slot.request;
             // What was written meanwhile by others is read after it.
             if write.is_none() { slot.dirty = false; } else { slot.wrote = Some(Instant::now()); }
-            let work = crate::mirror_sync::Work { machine: sure, write, clock: slot.clock.clone() };
+            let before = (write.is_some() && machine.is_empty() && crate::hooks::is_on()).then(|| slot.shared.changes());
+            let work = crate::mirror_sync::Work { machine: sure, write, before, clock: slot.clock.clone() };
             let core = self.core.clone();
             // Quit can block the foreground before the continuation gets a turn.
             let job = cx.background_executor().spawn(async move {
@@ -2635,7 +2640,8 @@ impl AppWindow {
                     logs::error!("the layout of {} is not saved: it could not be reached before the end", logs::machine(&machine));
                     break;
                 }
-                let work = crate::mirror_sync::Work { machine: sure.clone(), write: slot.shared.write(), clock: slot.clock.clone() };
+                let before = (machine.is_empty() && crate::hooks::is_on()).then(|| slot.shared.changes());
+                let work = crate::mirror_sync::Work { machine: sure.clone(), write: slot.shared.write(), before, clock: slot.clock.clone() };
                 let (_, result) = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
                 self.documents_updated(None, vec![(machine.clone(), result)], window, cx);
             }
@@ -2943,6 +2949,7 @@ impl AppWindow {
         // A new sub-agent changes only this list; mods that show teams need to redraw.
         let terminals_changed = mods::publish_terminals(list);
         self.tend_terminals(true, window, cx);
+        self.tend_hooks(cx);
         self.note_left(was, cx);
         if terminals_changed {
             self.refresh_snapshot_mods(cx);
@@ -3489,6 +3496,7 @@ impl AppWindow {
         if view != self.launch_view {
             self.launch_view = view;
             self.navigation_revision += 1;
+            self.tell_front();
         }
     }
 
@@ -4180,6 +4188,9 @@ impl AppWindow {
         }
         if name == "agent.interrupt" {
             return self.agent_interrupt(&args, reply, window, cx);
+        }
+        if matches!(name, "hooks.list" | "hooks.runs") {
+            return self.hooks_job(name, &args, reply, cx);
         }
         if matches!(name, "terminal.clear" | "terminal.history") {
             return self.terminal_job(name, &args, reply, window, cx);
@@ -5608,6 +5619,7 @@ impl AppWindow {
                 .filter_map(|w| std::fs::read_to_string(file(&format!("{w}.error"))).ok())
                 .chain(self.copies.values().filter_map(|c| Some(format!("mod {}: {}", c.inst.name, c.error.as_ref()?))))
                 .chain(self.folders.iter().filter_map(|(id, f)| Some(format!("mod {id}: {}", f.manifest_error.as_ref()?))))
+                .chain(self.hooks.wrong())
                 .chain(self.link_errors.iter().map(|(id, err)| format!("mod {id}: link.js: {err}")))
                 .chain(self.documents.iter().filter_map(|(m, s)| s.error.as_ref().map(|e| format!("layout {}: {e}", if m.is_empty() { "local" } else { m }))))
                 .collect();
@@ -5898,6 +5910,7 @@ impl AppWindow {
         self.link_errors.retain(|name, _| found.contains_key(name) && !edited.contains(name));
         let view_changed = edited.iter().any(|name| self.folders[name].has_view != found[name].has_view);
         self.folders = found;
+        self.read_hooks(cx);
         if added || removed || view_changed {
             self.option_projection_dirty = true;
         }
