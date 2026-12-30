@@ -20,7 +20,7 @@ impl AppWindow {
         if self.detached(address).is_some() { return true; }
         // A command of the person's own over the tab ends with that view. A block of the layout around
         // the tabs shows it.
-        if self.popup == shell_run::Popup::Shows(address.to_owned()) { return false; }
+        if self.popup == shell_run::Popup::Shows(address.to_owned()) || record["labels"]["apollo.popup"] == "1" { return false; }
         if self.chrome.terminals().iter().any(|n| n.terminal() == Some(address)) { return false; }
         // One that is about to get a pane has a label that says so.
         let coming = ["apollo.pane", "apollo.space"].iter().any(|name| record["labels"][name].as_str().is_some_and(|v| !v.is_empty()));

@@ -174,6 +174,8 @@ fn whose_background(cx: &mut gpui::TestAppContext) {
             // Apollo TUI, one that ends with its starter, and what is no agent.
             agent("t20", json!({"parent":"t2"})), agent("t21", json!({"labels":{"apollo.pane":"w1:p9","apollo.op":"x"}})), agent("t22", json!({"labels":{"tui.popup":"1"}})),
             agent("t23", json!({"parent":"t99","die_with_parent":true})), agent("t24", json!({"status":null,"foreground":{"argv":["zsh"]}})),
+            // Over the tabs of another window.
+            agent("t25", json!({"labels":{"apollo.popup":"1"}})),
         ]);
         this.terminals_listed(json!({"terminals":live}), window, cx);
     });
