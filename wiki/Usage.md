@@ -60,6 +60,16 @@ Click an agent to see it, or go through the list from top to bottom with the key
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
 
+### Agents in the background
+
+An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends. **Close** still ends all of it. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
+
+These agents are in the group **Background** at the end of the list, with those that they started. An agent that a script or Apollo TUI left without a pane is there, too. They count and alert like every other agent, and the keys, the picker (**Go to space or tab…**) and the command palette reach them.
+
+Click one to see it in **peek**. Right-click it for more: **Keep as a tab** brings it back to the space it came from, or to the shown space when that one is gone. **End** stops it.
+
+They are still there after you close the window, and after apollo-core or the computer restarts.
+
 ## Files and changes
 
 **Files** shows the space's folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both open from the tab bar, or from the command palette with **Show files** and **Show Git changes**, which also puts the keyboard there.

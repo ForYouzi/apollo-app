@@ -178,8 +178,7 @@ the highlighted line shows where it will land.
   A name that is no id becomes a new space or tab, with an automatic name; the next
   terminal that asks for the same name joins it.
   Terminals without the labels (another app's) stay out of Apollo's
-  screens, and so do other machines' terminals, unless Apollo started them
-  for a space on that machine.
+  screens, on this computer and on other machines, but for agents: see "in the background" below.
 - **Agents** are terminals whose program reports a status (OSC 7501):
   `working`, `blocked`, `idle`, or `done` = finished while the user wasn't
   looking (it becomes `idle` once they look). A space's and a tab's
@@ -195,7 +194,15 @@ the highlighted line shows where it will land.
   When the shown space is on another machine, the peek's Keep button uses the
   nearest ancestor's space on the terminal's machine, or the first space there
   if no ancestor has a pane there. Keep is hidden if that machine has no space.
-  Ctrl-click (Cmd-click on macOS) a live terminal address in terminal text to
+- An agent **in the background** runs without a pane, and no agent started it: its tab was closed with
+  `tab.close {keep_agents: true}`, `agent.background` or Apollo TUI took its pane away, or a script
+  started it. `agents()` lists those at its end with `background: true`, `pane` "", the space they came
+  from (`space` "" when that is gone) and the `pane_name` and `tab_name` they had; those they started come
+  after them, with `background: true` too. The sidebar shows them as the group **Background**. They are
+  `done` and ring like one in a pane. They are in the shared layout, so they stay after a restart of
+  the window or the core. `agent.focus` opens one over the tab, `terminal.keep` brings it back into its
+  space, `terminal.kill` ends it. `apollo-app ls` has them in `background`.
+- Ctrl-click (Cmd-click on macOS) a live terminal address in terminal text to
   peek at it. Bare addresses refer to the machine of the terminal showing them;
   use `machine/address` for another machine. Names and non-live addresses aren't links.
   A URL opens; a file path that exists (absolute, `~/`, relative or a bare name
@@ -842,8 +849,9 @@ The main ones:
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
-  in beside it like any tab), `tab.close {id?, confirmed?}` (closing the last tab
-  closes its space and asks first unless confirmed),
+  in beside it like any tab), `tab.close {id?, confirmed?, keep_agents?}` (closing the last tab
+  closes its space and asks first unless confirmed; `keep_agents: true`: its agents run on in the
+  background, and only the rest ends, so it asks only when there is some),
   `tab.rename {id?, name}` ("": its number again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
@@ -886,7 +894,7 @@ The main ones:
   starting directory for tabs and right/down splits, with or without `argv`),
   `terminal.kill {terminal}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
-  `terminal.keep {terminal, place?}`, `terminal.park {terminal}`
+  `terminal.keep {terminal, place?}` (one in the background goes back to the space it came from), `terminal.park {terminal}`
   (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,
   can be shown in a pane; the app never pins or ends it, and labels it only with a name for its agent),
   `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
@@ -950,7 +958,8 @@ The main ones:
   A core started inside tmux or screen has `TMUX`, `TMUX_PANE` or `STY`, and with those
   programs such as Claude Code hide their images. Terminals the app opens start without them.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`. They go to
-  sub-agents too: one without a pane opens over the tab. `pane.close` and `tab.close` without a target
+  sub-agents and agents in the background too: one without a pane opens over the tab.
+  `agent.background {terminal?}` takes an agent's pane away (default: the one shown), and it runs on in the background. `pane.close` and `tab.close` without a target
   close only that view, and so does the person going to a tab, a space or a pane; the sub-agent runs on.
   For a second after that view went because its terminal ended, they do nothing, so that the agent behind it stays.
 - Layout: `layout.switch {name?}`, `layout.toggle {id}`, `layout.show {id}`, `layout.hide {id}`,

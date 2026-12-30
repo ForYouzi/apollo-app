@@ -299,6 +299,21 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   const same = entries().map((e: any) => e.title).filter((title: string) => title.startsWith("End helper"));
   expect(same).toEqual(["End helper: tests (t2)", "End helper: tests (devbox/t9)"]);
   app.terminals.pop();
+  // Agents in the background, and what sends one there.
+  app.agents = [{ address: "t1", pane: "p1", tab: "x" }, { address: "t5", pane: "", tab: "", background: true, title: "Fix the flaky test", program: { name: "Codex" } }, { address: "t6", pane: "", tab: "", background: true, title: "t6" }];
+  app.terminals.push({ address: "t5", state: "live", program: { name: "Codex" } }, { address: "t6", parent: "t5", state: "live", name: "review" });
+  app.spaces[1].tabs = [{ id: "w" }, { id: "x", active: true }];
+  const runs = (title: string) => { const e = entries().find((e: any) => e.title === title); return e && [e.name, e.args]; };
+  expect(runs("Keep agent in the background")).toEqual(["agent.background", { terminal: "t1" }]);
+  expect(runs("Close tab, keep agents")).toEqual(["tab.close", { id: "x", keep_agents: true }]);
+  expect(runs("Peek at agent in the background: Fix the flaky test")).toEqual(["terminal.peek", { terminal: "t5" }]);
+  expect(runs("Bring agent back from the background: Fix the flaky test")).toEqual(["terminal.keep", { terminal: "t5" }]);
+  expect(runs("End agent in the background: Fix the flaky test")).toEqual(["terminal.kill", { terminal: "t5" }]);
+  expect(runs("End helper: review")).toEqual(["terminal.kill", { terminal: "t6" }]); // One that it started is its helper.
+  app.spaces[1].tabs[1].active = false;
+  app.agents = [{ address: "t1", pinned: false }];
+  app.terminals.splice(-2);
+  expect(runs("Close tab, keep agents")).toBeUndefined();
   // Open already: they can be hidden, and the keyboard can go there.
   const [, center, panel] = app.layout.children;
   center.active = "changes"; panel.hidden = false;

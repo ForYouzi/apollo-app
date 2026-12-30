@@ -172,8 +172,10 @@ export default class Agents extends View {
     const byPriority = sort.id === "priority";
     if (byPriority) list = [...list].sort((x, y) => this.rank(y) - this.rank(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
-    const rest = list.filter((a) => !a.pinned);
-    list = [...pinned, ...rest];
+    const rest = list.filter((a) => !a.pinned && !a.background);
+    // Those without a tab: a group of their own at the end.
+    const background = list.filter((a) => !a.pinned && a.background);
+    list = [...pinned, ...rest, ...background];
     setAgentOrder(list.map((a) => a.address));
 
     // A row reads "space \u00b7 detail": the detail is a tab someone named or the
@@ -187,7 +189,10 @@ export default class Agents extends View {
     const fixed = new Set();
     const labels = new Map(list.map(a => {
       // As its pane is called: the agent's name, then the pane's.
-      const given = a.agent_name || a.pane_name || (paneless(a) && called(terms.get(a.address) ?? a));
+      const term = terms.get(a.address) ?? a;
+      // One whose pane was taken away is called as its row was before that.
+      const alone = a.background && !list.some((b) => b.address === term.parent);
+      const given = a.agent_name || a.pane_name || (paneless(a) && (alone && title({ name: a.tab_name, named: Boolean(a.tab_name), automatic: true }, a) || called(term)));
       if (given) { fixed.add(a.address); return [a.address, given]; }
       const tab = tabs.get(a.tab);
       const many = tabCounts.get(a.tab) > 1;
@@ -248,7 +253,7 @@ export default class Agents extends View {
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
       // Under a space header the space goes without saying; an automatic tab number says nothing.
       // Without a space header above (priority, pinned) the row names its space.
-      const full = byPriority || isPinned;
+      const full = byPriority || isPinned || a.background;
       const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       return h_flex()
         .id(`ag-${a.address}`)
@@ -288,6 +293,8 @@ export default class Agents extends View {
       else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
     }
 
+    if (background.length) groups.push({ id: "background", label: "Background", status: null, members: background });
+
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
     const header = (g) => {
       const open = !this.folded.has(g.id);
@@ -309,7 +316,7 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(div().truncate().text_color(t[g.status] ?? t.dim).child(g.label))
-        .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
+        .when(byPriority || !open || g.id === "background", (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
         .child(div().flex_1())
         .when(!open, (el) => el
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))

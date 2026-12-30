@@ -94,7 +94,7 @@ export default class Picker extends View {
     this.input = InputState.new({ placeholder: "Go to a tab, space or agent…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value().trim();
-      this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => r.kind === "ctx")) : 0;
+      this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => ["ctx", "agent"].includes(r.kind))) : 0;
       cx.notify();
     });
     this.input.on("submit", (_e, cx) => this.go(this.rows().filter(r => r.kind !== "head")[this.at], cx));
@@ -203,6 +203,17 @@ export default class Picker extends View {
     const quiet = groups.filter((p) => !p.w.status && p.ctxs.length);
     busy.sort((a, b) => (b.w.status === "blocked") - (a.w.status === "blocked"));
     const out = [];
+    // Those in the background have no tab to go to: a row for each.
+    const names = new Map();
+    const back = agents().filter((a) => a.background).map((a) => {
+      const k = terms.get(a.address) ?? a, name = a.agent_name || a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || clean(a.title !== a.address ? a.title : "") || called(k);
+      names.set(name, (names.get(name) ?? 0) + 1);
+      return { kind: "agent", id: `agent-${a.address}`, agent: a.address, status: a.status, name, who: a.program?.name ?? "agent", hint: a.space_name, says: [k.name, k.title] };
+    });
+    const found = back.flatMap((r) => {
+      const hit = matches(words, [r.name, r.hint, r.who].join(" "), [[null, r.says]]);
+      return hit ? [{ ...r, name: names.get(r.name) > 1 ? `${r.name} (${r.agent})` : r.name }] : [];
+    });
     const add = ({ w, ctxs }, hidden) => {
       const rows = ctxs.filter((c) => Boolean(c.hint) === hidden);
       if (!rows.length) return;
@@ -210,6 +221,7 @@ export default class Picker extends View {
       for (const c of rows) out.push({ kind: "ctx", ...c });
     };
     for (const group of busy) add(group, false);
+    if (found.length) out.push({ kind: "head", label: "Background" }, ...found);
     if (!words.length && quiet.length) out.push({ kind: "earlier", count: quiet.length });
     if (this.showEarlier || words.length) for (const group of quiet) add(group, false);
     if (words.length) for (const group of [...busy, ...quiet]) add(group, true);
@@ -234,6 +246,7 @@ export default class Picker extends View {
       // Found by an agent the tab alone doesn't show: on to that one.
       if (r.agent) run("agent.focus", { terminal: r.agent });
     }
+    else if (r.kind === "agent") run("agent.focus", { terminal: r.agent });
     else if (r.kind === "new") run("tab.new");
     else if (r.kind === "space") run("space.new", { machine: r.machine ?? "" });
   }
@@ -254,7 +267,7 @@ export default class Picker extends View {
     // One continuous strip: each row (and the group title before it) at a fixed
     // y. Scrolling moves the strip only as far as it takes to keep the selected
     // row in view, so the arrows can't run the selection off the list.
-    const H = { head: 29, earlier: 35, new: 36, ctx: 32, space: 32 };
+    const H = { head: 29, earlier: 35, new: 36, ctx: 32, agent: 32, space: 32 };
     const tops = [];
     let y = 0;
     rows.forEach((r) => { tops.push(y); y += H[r.kind] ?? 32; });
@@ -285,8 +298,8 @@ export default class Picker extends View {
           .text_size("small")
           .font_semibold()
           .text_color(t.dim)
-          .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size("small").font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))
-          .child(r.w.name);
+          .when(Boolean(r.w), (el) => el.child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size("small").font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name))))
+          .child(r.label ?? r.w.name);
       }
       if (r.kind === "earlier") {
         return h_flex()
@@ -324,7 +337,7 @@ export default class Picker extends View {
           .child(div().w(12).child("+"))
           .child(label);
       }
-      const here = r.w.active && r.ctx.active;
+      const here = r.w?.active && r.ctx.active, status = r.ctx ? r.ctx.status : r.status;
       return h_flex()
         .id(`pk-${r.id}`)
         .mx(4)
@@ -337,11 +350,11 @@ export default class Picker extends View {
         .when(on, (el) => el.bg(t.hover))
         .hover((s) => s.bg(t.hover))
         .on_click(() => this.go(r))
-        .child(this.glyph(t, r.ctx.status))
+        .child(this.glyph(t, status))
         .child(div().flex_1().truncate().text_color(t.foreground).when(here, (d) => d.font_semibold()).child(r.name))
         .when(r.hint, (el) => el.child(div().flex_1().truncate().text_size("small").text_color(t.dim).child(r.hint)))
-        .when(r.ctx.status === "blocked", (el) => el.child(div().text_size("small").text_color(t.blocked).child("needs you")))
-        .when(r.ctx.status === "done", (el) => el.child(div().text_size("small").text_color(t.done).child("finished")))
+        .when(status === "blocked", (el) => el.child(div().text_size("small").text_color(t.blocked).child("needs you")))
+        .when(status === "done", (el) => el.child(div().text_size("small").text_color(t.done).child("finished")))
         .child(div().text_size("small").text_color(t.dim).child(r.who + (r.team ? `  +${r.team}` : "")));
     };
 

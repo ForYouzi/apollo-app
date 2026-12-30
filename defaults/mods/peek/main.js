@@ -1,7 +1,8 @@
 // The bar on top of a peeked agent (an overlay the agents list opens for a
 // sub-agent, or a terminal address link): who it is and how it's doing, ↗ to
 // go to its pane (or, without one, keep it as a tab in a space on its machine:
-// the shown one, else its nearest ancestor's, else the first), ✕ to close.
+// the shown one, else its nearest ancestor's, else the first; one in the
+// background goes back where it was), ✕ to close.
 // Props: { terminal, overlay }.
 
 import { View, div, image, svg } from "gpui-kit";
@@ -72,7 +73,8 @@ export default class Peek extends View {
     const parent = k?.parent ? terminals().find((p) => p.address === k.parent) : null;
     const pane = panes().find((p) => p.terminal === terminal), home = Boolean(pane);
     const given = (k) => k?.agent_name || panes().find((p) => p.terminal === k?.address)?.name;
-    const space = home ? null : this.keepSpace(terminal, k?.parent);
+    const background = agents().some((a) => a.address === terminal && a.background);
+    const space = home || background ? null : this.keepSpace(terminal, k?.parent);
     const glyph = st === "working" ? SPIN[0] : st === "idle" ? "○" : st ? "●" : "·";
     return h_flex()
       .size_full()
@@ -89,7 +91,7 @@ export default class Peek extends View {
       .when(Boolean(st), (el) => el.child(div().flex_none().text_color(t[st] ?? t.dim).child(WORDS[st] ?? st)))
       .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${given(parent) || parent.name || parent.address}`)))
       .child(div().flex_1())
-      .when(home || Boolean(space), (el) =>
+      .when(home || background || Boolean(space), (el) =>
         el.child(
           this.button(t, "keep", home ? "↗ go to" : "↗ keep", () => {
             if (space && !space.active) run("space.select", { id: space.id });

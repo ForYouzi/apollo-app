@@ -6,6 +6,7 @@
 
 use crate::apc::Core;
 mod agent_names;
+mod background;
 mod corners;
 #[cfg(test)]
 mod look;
@@ -1784,7 +1785,7 @@ impl AppWindow {
         mods::agent_order(m.all_addresses().into_iter().filter(|a| m.status(a).is_some()).flat_map(|a| {
             let children = self.child_agents(&a);
             std::iter::once(a).chain(children)
-        }).collect())
+        }).chain(self.background_agents().into_iter().flat_map(|(a, children)| std::iter::once(a).chain(children)).filter(|a| m.status(a).is_some())).collect())
     }
 
     /// The agent an agent block shows: the chosen one while it lives, else the
@@ -2391,6 +2392,7 @@ impl AppWindow {
                 }
             }
         }
+        agents.extend(self.background_json(&home, child.as_deref()));
         let focused = m.active_space().and_then(|p| {
             let ctx = p.active_tab()?;
             if let Some(block) = block {
@@ -2879,7 +2881,10 @@ impl AppWindow {
             let looking = visible.contains(addr) && self.window_active;
             let prev = self.model.agents.get(addr).and_then(|a| a.word.clone());
             let child = rec.get("parent").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
-            if let Some(alert) = self.model.alert_for(addr, child, prev.as_deref(), word.as_deref(), looking) {
+            // One in the background has nobody else to hear it.
+            let alert = if self.is_unplaced(addr) && !self.has_starter(addr) { Model::alert(prev.as_deref(), word.as_deref(), looking) }
+                else { self.model.alert_for(addr, child, prev.as_deref(), word.as_deref(), looking) };
+            if let Some(alert) = alert {
                 alerts.push((addr.clone(), alert, looking));
             }
             changed |= self.model.set_word(addr, word, app, looking);
@@ -2934,7 +2939,8 @@ impl AppWindow {
         }
         let rec = self.live.get(addr);
         let app = self.model.agents.get(addr).and_then(|a| a.app.clone());
-        let called = self.model.pane_of(addr).and_then(|p| self.model.tab_of(&p)?.root.find(&p)?.title.clone());
+        let called = self.model.pane_of(addr).and_then(|p| self.model.tab_of(&p)?.root.find(&p)?.title.clone())
+            .or_else(|| self.detached(addr)?.label.clone().filter(|name| !name.is_empty()));
         let name = self.agent_name(addr).map(str::to_owned).or(called)
             .or_else(|| rec.and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned))
             .or_else(|| app.as_deref().map(crate::programs::name))
@@ -2944,7 +2950,7 @@ impl AppWindow {
         let place = self.model.pane_of(&home).and_then(|pane| {
             let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
             Some(format!("{} / {}", self.model.space_name(p, &self::home()), Model::tab_name(p, c)))
-        });
+        }).or_else(|| self.is_unplaced(&home).then(|| self.came_from_name(&home)));
         let (title, level) = match alert {
             model::Alert::Blocked => (format!("{name} needs you"), "error"),
             model::Alert::Done => (format!("{name} finished"), "info"),
@@ -3596,6 +3602,10 @@ impl AppWindow {
         }
         if !self.live.contains_key(addr) { return Err(format!("no running terminal {addr:?}")); }
         if self.changing_terminals.contains(addr) { return Err("This terminal already has a pane change in progress.".into()); }
+        // A name someone gave the agent stays the agent's: the tab shows it, and follows it.
+        let name = self.live.get(addr).filter(|r| r["agent_name"].is_null()).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned)
+            .or_else(|| self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name)).unwrap_or_else(|| addr.to_owned());
+        if place == "tab" && let Some(to) = self.way_back(addr, &name) { return self.give_pane(addr, to, window, cx); }
         let mut space = self.model.active_space().map(|p| p.id.clone()).ok_or("no space to keep it in")?;
         let its = addr.split_once('/').map(|(m, _)| m);
         // A tab goes to the terminal's own machine: beside the nearest one that started it, else in the first space.
@@ -3614,15 +3624,19 @@ impl AppWindow {
             return Err("A terminal's pane must stay on its own machine.".into());
         }
         let target = matches!(place, "right" | "down").then(|| self.model.focused_pane()).flatten();
-        // A name someone gave the agent stays the agent's: the tab shows it, and follows it.
-        let name = self.live.get(addr).filter(|r| r["agent_name"].is_null()).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned)
-            .or_else(|| self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name)).unwrap_or_else(|| addr.to_owned());
         let to = match &target {
             Some(target) => Self::beside(target, if place == "right" { Axis::Row } else { Axis::Column }),
             None => self.new_tab_spot(&space, &name, true, true),
         };
+        self.give_pane(addr, to, window, cx)
+    }
+
+    fn give_pane(&mut self, addr: &str, to: apollo_layout::Spot, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
+        // It was in a pane before, and is kept since then.
+        let kept = self.detached(addr).is_some();
         let made = self.share_adopted(addr, self.cwds.get(addr).cloned(), to)?;
-        let (_, tab, pane) = self.go_to_made(&made, machine.as_deref(), true);
+        let (_, tab, pane) = self.go_to_made(&made, shared::on(addr), true);
+        if kept { return Ok(json!({"terminal":addr,"pane":pane,"tab":tab})); }
         // In a pane of its own it doesn't end with the agent that started it.
         self.start_terminal_change(addr.to_owned(), TerminalChange::Keep, window, cx);
         Ok(json!({"pending":true,"terminal":addr,"pane":pane,"tab":tab}))
@@ -3721,8 +3735,14 @@ impl AppWindow {
 
     /// An explicit terminal.kill follows sub-agents until it reaches one placed in the window.
     fn kill_tree(&mut self, address: &str, person: bool, cx: &mut Context<Self>) {
-        let doomed = kill_targets(vec![address.to_owned()], &self.model, &self.live);
+        let mut doomed = kill_targets(vec![address.to_owned()], &self.model, &self.live);
         if person { self.person_ended = doomed.iter().cloned().collect(); }
+        // One that the layout has ends as those in a pane do: when that is written.
+        if self.detached(address).is_some() && self.require_document(shared::on(address)).is_ok() {
+            doomed.retain(|a| a != address);
+            self.closing(vec![address.to_owned()], person);
+            self.share_close(address, apollo_layout::What::Detached);
+        }
         self.kill(doomed, cx);
     }
 
@@ -3924,10 +3944,11 @@ impl AppWindow {
             args["machine"] = json!(machine);
         }
         if matches!(name, "space.new" | "space.close" | "space.rename" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.move" | "pane.split" | "pane.close" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.keep" | "terminal.park") {
+            let kept = name == "terminal.keep" && Self::arg(&args, "terminal").is_some_and(|t| self.is_unplaced(t));
             let node = ["id", "space", "pane"].into_iter().find_map(|k| Self::arg(&args, k));
             let target = node.and_then(|id| self.model.space(id).or_else(|| self.model.space_of(id))).or_else(|| self.model.active_space());
             let machine = if name == "space.new" { Self::arg(&args, "machine") }
-                else if name == "terminal.park" { Self::arg(&args, "terminal").and_then(|a| a.split_once('/').map(|(m, _)| m)) }
+                else if name == "terminal.park" || kept { Self::arg(&args, "terminal").and_then(|a| a.split_once('/').map(|(m, _)| m)) }
                 else { target.and_then(|s| s.machine.as_deref()) };
             if let Err(error) = self.require_document(machine) { return json!({"error":error}); }
         }
@@ -4122,6 +4143,21 @@ impl AppWindow {
             "tab.close" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to close") };
                 let Some(p) = self.model.space_of(&id) else { return self.fail(format!("no tab {id:?}")) };
+                let keep = match a.get("keep_agents") {
+                    None | Some(Value::Null) => false,
+                    Some(keep) => match keep.as_bool() { Some(keep) => keep, None => return self.fail("tab.close keep_agents is true or false") },
+                };
+                if keep {
+                    let ends = p.tab(&id).map_or(0, |t| t.root.panes().len()) - self.agent_panes(&id).len();
+                    if p.tabs.len() == 1 && ends > 0 && a.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                        if !person { return self.fail("the last tab takes its space with it, and what is no agent there ends: pass confirmed: true"); }
+                        let detail = format!("{} \u{2014} {ends} {} end, its agents keep running", self.model.space_name(p, &home()), if ends == 1 { "pane" } else { "panes" });
+                        self.confirm("Close space?", &detail, "tab.close", json!({ "id": id, "keep_agents": true, "confirmed": true }), window, cx);
+                        return;
+                    }
+                    self.close_tab_and_keep_agents(&id, person);
+                    return self.sync(window, cx);
+                }
                 // The last tab takes its space with it: ask like closing the space.
                 if p.tabs.len() == 1 {
                     let mut args = json!({ "id": p.id });
@@ -4435,6 +4471,10 @@ impl AppWindow {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
                 self.switch_to_agent(&t, window, cx);
+            }
+            "agent.background" => {
+                let Some(terminal) = self.agent_arg(a, window, cx) else { return self.fail("no agent to keep in the background") };
+                if let Err(why) = self.send_to_background(&terminal) { return self.fail(why); }
             }
             "agent.next" | "agent.prev" => {
                 let order = self.agent_order();
@@ -5287,7 +5327,8 @@ impl AppWindow {
                 json!({ "id": p.id, "name": m.space_name(p, &home()), "folder": p.folder, "machine": p.machine, "active": m.active.as_deref() == Some(&p.id), "tabs": tabs })
             })
             .collect();
-        json!({ "spaces": spaces, "recent": m.recent })
+        let background: Vec<_> = self.background_agents().iter().map(|(a, _)| terminal(self, &children, None, a, 0)).collect();
+        json!({ "spaces": spaces, "background": background, "recent": m.recent })
     }
 
     // ---- mods on disk ----------------------------------------------------
@@ -6841,6 +6882,8 @@ fn kill_targets(mut doomed: Vec<String>, model: &Model, live: &HashMap<String, V
             if rec["parent"].as_str() == Some(parent.as_str())
                 && !doomed.contains(addr)
                 && model.pane_of(addr).is_none()
+                // A person put it in the background, where it goes on.
+                && !rec.pointer("/labels/apollo.detached").and_then(Value::as_str).is_some_and(|v| !v.is_empty())
                 && !crate::apc::of_apollo_tui(addr, live)
                 && !rec.pointer("/labels/apollo.space").and_then(Value::as_str).is_some_and(|space| !space.is_empty())
             {
@@ -10841,6 +10884,7 @@ export default class extends View {
     }
 
     include!("window/agent_tests.rs");
+    include!("window/background_tests.rs");
 
     #[test]
     fn a_person_goes_through_every_agent_also_those_that_agents_started() {

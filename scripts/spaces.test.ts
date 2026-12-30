@@ -690,6 +690,10 @@ test("the agents list says how tall it is, without what is folded", async () => 
   expect(tall(false)).toBe(70); // One heading.
   hidden = []; grouped = false; list = [{ address: "t0", space: "a" }, { address: "t1", space: "a", pane: "" }];
   expect(tall(false)).toBe(40 + 2 * 46); // One that another started is a card too.
+  list.push({ address: "t2", space: "a", pane: "", background: true });
+  expect(tall(false)).toBe(40 + 3 * 46 + 30); // Those in the background have a heading.
+  hidden = ["background"];
+  expect(tall(false)).toBe(40 + 2 * 46 + 30);
 });
 
 test("the spaces list is as tall as its spaces where the agents leave room, and shares the height where they don't", async () => {

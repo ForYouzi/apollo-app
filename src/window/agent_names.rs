@@ -176,7 +176,7 @@ impl AppWindow {
             "title": record.and_then(|r| r["title"].as_str()).unwrap_or_default(),
             "seq": agent.map_or(0, |a| a.seq), "since": record.and_then(crate::apc::agent_since),
             "pinned": record.and_then(|r| r.pointer("/labels/apollo.pinned")).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
-            "focused": false,
+            "focused": false, "background": false,
         })
     }
 

@@ -26,6 +26,12 @@ const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(
 const paneless = a => a.pane === "";
 // What it is called: the name someone gave it, else the core's.
 const called = k => k.agent_name || k.name || k.template || k.program?.name || k.address;
+// Its title, where that says more than its program's name or a folder; else "".
+function said(a) {
+  const live = clean(a?.title), program = a?.program;
+  const path = /^[~/]|^[A-Za-z]:\\/.test((a?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+  return live && live !== (a?.terminal ?? a?.address) && live !== program?.name && !path && !live.includes("@") && live.toLowerCase() !== program?.key ? live : "";
+}
 // It opens over the tab.
 const goTo = a => paneless(a) ? run("terminal.peek", { terminal: a.address }) : run("pane.focus", { pane: a.pane });
 const menuOf = a => openMenu(paneless(a) ? "helper" : "agent", { terminal: a.address });
@@ -45,7 +51,10 @@ function labelsFor(list) {
   const all = list.some(paneless) ? new Map(terminals().map(k => [k.address, k])) : null;
   for (const a of list) {
     if (paneless(a)) {
-      const name = called(all.get(a.address) ?? a);
+      const k = all.get(a.address) ?? a, own = a.tab_name !== a.program?.name && a.tab_name;
+      // One whose pane was taken away is called as its card was before that.
+      const alone = a.background && !list.some(b => b.address === k.parent);
+      const name = alone && (a.agent_name || a.pane_name || own || said(a)) || called(k);
       labels.set(a.address, { label: name, detail: name });
       continue;
     }
@@ -53,14 +62,11 @@ function labelsFor(list) {
     const many = counts.get(a.tab) > 1;
     const lead = many ? a : leads.get(a.tab);
     const program = lead?.program?.name;
-    const live = clean(lead?.title);
-    const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-    const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
     const fixed = many ? a.pane_name : lead?.name;
     const custom = tab?.named && !(tab.automatic && tab.name === program) && !many;
     // As its pane is called: the agent's name, then the pane's.
     const given = a.agent_name || a.pane_name;
-    const label = given || (custom ? tab.name : fixed || (telling ? live : tab?.name ?? a.title ?? program ?? ""));
+    const label = given || (custom ? tab.name : fixed || said(lead) || (tab?.name ?? a.title ?? program ?? ""));
     const detail = !given && !custom && !fixed && /^\d+$/.test(label) ? null : label;
     const key = JSON.stringify([a.space_name, detail]);
     seen.set(key, (seen.get(key) ?? 0) + 1);
@@ -126,7 +132,7 @@ export function agentsTall(folded) {
   const list = agents();
   if (folded) return 90 + list.length * 42;
   if (!list.length) return 80;
-  const groupOf = a => a.pinned ? "pinned" : groupedBySpace() ? `space-${a.space}` : null;
+  const groupOf = a => a.pinned ? "pinned" : a.background ? "background" : groupedBySpace() ? `space-${a.space}` : null;
   const groups = new Set(list.map(groupOf).filter(Boolean)), hidden = foldedGroups();
   return 40 + list.filter(a => !hidden.has(groupOf(a))).length * (CARD + GAP) + groups.size * 30;
 }
@@ -192,7 +198,7 @@ export class AgentList {
     const pic = appIcon(a.program, 18, t);
     const word = away ? was[a.status] : sections[a.status], ink = away || a.status === "idle" ? t.dim : t[a.status];
     // Under a space's own heading, its name would only repeat.
-    const where = [byPriority || a.pinned ? a.space_name : null, boxed || !machine ? null : machineLabel(machine), duration].filter(Boolean).join(" · ");
+    const where = [byPriority || a.pinned || a.background ? a.space_name : null, boxed || !machine ? null : machineLabel(machine), duration].filter(Boolean).join(" · ");
     return h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
       .bg(a.focused ? here(t) : t.raised)
       .when(!a.focused, el => el.hover(s => s.bg(t.hover))).cursor_pointer()
@@ -244,12 +250,14 @@ export class AgentList {
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
       || b.agent.seq - a.agent.seq);
     const pinned = top.filter(item => item.agent.pinned);
-    const rest = top.filter(item => !item.agent.pinned);
+    const rest = top.filter(item => !item.agent.pinned && !item.agent.background);
+    // Those without a tab: a group of their own at the end.
+    const background = top.filter(item => !item.agent.pinned && item.agent.background);
 
     const parts = boxes
-      ? boxes.map(machine => ({ machine, pinned: pinned.filter(({ agent }) => machineOf(agent) === machine), rest: rest.filter(({ agent }) => machineOf(agent) === machine) }))
-      : [{ pinned, rest }];
-    const ordered = parts.flatMap(part => [...part.pinned, ...part.rest]);
+      ? boxes.map(machine => ({ machine, pinned: pinned.filter(({ agent }) => machineOf(agent) === machine), rest: rest.filter(({ agent }) => machineOf(agent) === machine), background: background.filter(({ agent }) => machineOf(agent) === machine) }))
+      : [{ pinned, rest, background }];
+    const ordered = parts.flatMap(part => [...part.pinned, ...part.rest, ...part.background]);
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     const titles = labelsFor(ordered.map(({ agent }) => agent));
     const tile = ({ agent: a, state }) => {
@@ -266,8 +274,8 @@ export class AgentList {
     };
 
     const hidden = foldedGroups();
-    const draw = ({ machine, pinned, rest }) => {
-      if (folded) return [...pinned, ...rest].map(tile);
+    const draw = ({ machine, pinned, rest, background }) => {
+      if (folded) return [...pinned, ...rest, ...background].map(tile);
       const groups = pinned.length ? [{ id: machine ? `pinned-${machine}` : "pinned", label: "Pinned", members: pinned }] : [];
       for (const item of rest) {
         const { agent } = item;
@@ -276,12 +284,13 @@ export class AgentList {
         if (groups.at(-1)?.id === id) groups.at(-1).members.push(item);
         else groups.push({ id, label: byPriority ? null : agent.space_name, members: [item] });
       }
-      return groups.flatMap(({ id, label, members }) => {
+      if (background.length) groups.push({ id: machine ? `background-${machine}` : "background", label: "Background", members: background, counted: true });
+      return groups.flatMap(({ id, label, members, counted }) => {
         const open = !label || !hidden.has(id);
         const top = members.reduce((top, { agent }) => urgency(known(agent)) > urgency(top) ? known(agent) : top, null);
         const header = label && h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size("small")
           .text_color(t.dim).child(div().font_medium().truncate().child(label))
-          .when(!open, el => el.child(div().text_color(t.dim).child(String(members.length))))
+          .when(!open || counted, el => el.child(div().text_color(t.dim).child(String(members.length))))
           .rounded(7).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => {
             const now = foldedGroups();

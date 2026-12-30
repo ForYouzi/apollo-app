@@ -265,6 +265,16 @@ test("one that another agent started counts for itself, in the order and pinned"
   expect(texts.get("sec-1")).toContain("Idle");
 });
 
+for (const sort of ["priority", "grouped"]) test(`${sort}: agents in the background are a group at the end, with their number`, () => {
+  const back = [{ address: "t2", background: true, title: "Fix the flaky test" }, { address: "t4", background: true, tab_name: "Release", status: "blocked" }];
+  const { order, texts, clicks, writes } = flatRender(sort, { children: back, statuses: { t2: "blocked" } });
+  expect(order!.slice(0, 3).sort()).toEqual(["t1", "t3", "t5"]);
+  expect(texts.get("background")!.trim().split(/\s+/)).toEqual(["Background", "2"]);
+  expect([texts.get("ag-t2"), texts.get("ag-t4")].map((text) => text!.replace(/\s+/g, " "))).toEqual([expect.stringContaining("Project \u00b7 Fix the flaky test"), expect.stringContaining("Project \u00b7 Release")]);
+  clicks.get("ag-t2")!();
+  expect(writes).toEqual([["terminal.peek", { terminal: "t2" }]]);
+});
+
 for (const width of [268, 44]) test(`the focused agent's row is marked as selected ${width < 160 ? "in the rail" : "in the wide list"}`, () => {
   const program = { name: "Claude", key: "claude", agent: true };
   const list = ["t1", "t2"].map((address, i) => ({
