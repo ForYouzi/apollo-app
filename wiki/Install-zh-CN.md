@@ -5,8 +5,9 @@
 | Zip | 适用于 |
 |---|---|
 | `apollo-app-<version>-macos-aarch64.zip` | Apple 芯片的 macOS |
-| `apollo-app-<version>-macos-x86_64.zip` | Intel 的 macOS |
 | `apollo-app-<version>-windows-x86_64.zip` | x64 的 Windows |
+
+没有适用于 Intel Mac 的构建。[Apollo 0.2.5](https://github.com/ForYouzi/apollo-app/releases/tag/v0.2.5) 是最后一个能在 Intel Mac 上运行的版本。
 
 每个版本还附有 `SHA256SUMS`，用来核对下载的文件。
 

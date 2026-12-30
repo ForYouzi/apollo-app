@@ -5,8 +5,9 @@ Download a zip from [Apollo's releases](https://github.com/ForYouzi/apollo-app/r
 | Zip | For |
 |---|---|
 | `apollo-app-<version>-macos-aarch64.zip` | macOS on Apple silicon |
-| `apollo-app-<version>-macos-x86_64.zip` | macOS on Intel |
 | `apollo-app-<version>-windows-x86_64.zip` | Windows on x64 |
+
+There is no build for Intel Macs. [Apollo 0.2.5](https://github.com/ForYouzi/apollo-app/releases/tag/v0.2.5) is the last one that runs there.
 
 Each release also has `SHA256SUMS` to check the download.
 

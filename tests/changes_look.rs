@@ -148,7 +148,7 @@ mod look {
         fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
             let mods = repo.parent().unwrap().join("app");
             let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_platform(true).text_system(), Arc::new(apollo_shell::AppAssets::new(mods.clone())), || {
-                // Only pictures need the GPU, which Intel build machines lack.
+                // Only pictures need the GPU, which a build machine can lack.
                 if std::env::var_os("CHANGES_LOOK").is_some() { gpui_platform::current_headless_renderer() } else { Ok(None) }
             });
             cx.update(apollo_shell::init);

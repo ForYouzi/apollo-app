@@ -1101,7 +1101,7 @@ What's about the user, never a look:
   lists what each release changed. After an update a quiet Updated pill lasts for that launch;
   `update-notes.json` records the last version that ran. `updates().notes` is always empty
   and `presentUpdateNotes` does nothing: both stay for older mods.
-  macOS releases support Apple silicon and Intel.
+  macOS releases are for Apple silicon; there is none for Intel Macs.
   Keep signed macOS bundles unchanged: don't edit their Info.plist or
   re-sign them. On launch, an installed macOS bundle creates or repairs its
   own `~/.local/bin/apollo-app` symlink, leaving personal files and other

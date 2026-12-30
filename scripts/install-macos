@@ -2,6 +2,7 @@
 set -euo pipefail
 
 [[ $(uname -s) == Darwin ]] || { echo 'This installer requires macOS.' >&2; exit 1; }
+[[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]] || { echo 'There is no Apollo for Intel Macs; 0.2.5 is the last one for them.' >&2; exit 1; }
 cd "$(dirname "$0")/.."
 cargo build --release --locked
 

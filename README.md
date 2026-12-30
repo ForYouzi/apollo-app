@@ -10,7 +10,7 @@
 
 **[Download](https://github.com/ForYouzi/apollo-app/releases/latest)** · **[Documentation](wiki/Home.md)**
 
-<sub>macOS (Apple silicon and Intel) · Windows x64</sub>
+<sub>macOS on Apple silicon · Windows x64</sub>
 
 </div>
 

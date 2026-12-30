@@ -137,7 +137,7 @@ mod look {
     impl Panel {
         fn open(app: &Path, name: &str, module: HostModule, light: bool, (width, height): (f32, f32)) -> Self {
             let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_platform(true).text_system(), Arc::new(apollo_shell::AppAssets::new(app.to_owned())), || {
-                // Only pictures need the GPU, which Intel build machines lack.
+                // Only pictures need the GPU, which a build machine can lack.
                 if std::env::var_os("MACHINE_LOOK").is_some() { gpui_platform::current_headless_renderer() } else { Ok(None) }
             });
             cx.update(apollo_shell::init);

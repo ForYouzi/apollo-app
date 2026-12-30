@@ -170,6 +170,6 @@ For a manual release on Unix, run `just pre-release` before tagging; it fails if
 is behind `api/` or the API changes are uncommitted. Then push the tag
 `v<version>` on a `main` commit whose ci passed. Only that tag push runs
 `.github/workflows/release.yml`: it checks the tag matches Cargo.toml and is
-on `main`, waits for that commit's ci, builds zips for macOS Apple silicon,
-macOS Intel (built on Apple silicon too; CI has no Intel Mac) and Windows, and publishes them with `SHA256SUMS` to the GitHub
+on `main`, waits for that commit's ci, builds zips for macOS on Apple silicon
+and Windows (none for Intel Macs), and publishes them with `SHA256SUMS` to the GitHub
 release (a tag with a `-`, like `v0.0.3-rc.1`, is a prerelease).

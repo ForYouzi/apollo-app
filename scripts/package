@@ -42,6 +42,10 @@ case "$arch" in
   arm64 | aarch64) arch=aarch64 ;;
   *) echo "package: unsupported CPU $arch" >&2; exit 1 ;;
 esac
+if [[ $os-$arch == macos-x86_64 ]]; then
+  echo "package: there is no Apollo for Intel Macs; 0.2.5 is the last one for them" >&2
+  exit 1
+fi
 if [[ $os == linux ]]; then
   echo "package: only macOS and Windows ship" >&2
   exit 1

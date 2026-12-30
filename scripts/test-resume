@@ -15,7 +15,6 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) file=apollo-core-linux-x86_64.tar.gz ;;
   Linux-aarch64) file=apollo-core-linux-aarch64.tar.gz ;;
   Darwin-arm64) file=apollo-core-macos-aarch64.tar.gz ;;
-  Darwin-x86_64) file=apollo-core-macos-x86_64.tar.gz ;;
   MINGW* | MSYS*) file=apollo-core-windows-x86_64.zip ;;
   *) echo "test-resume: not for $(uname -sm)" >&2; exit 2 ;;
 esac
