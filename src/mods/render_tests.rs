@@ -325,6 +325,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.async_function("highlightCode", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("pasteText", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("sendText", |_| Ok(async { Ok(HostValue::Null) }));
+    module = module.async_function("ask", |_| Ok(async { Ok(to_host(&json!({ "repo": null, "folder": "/fixture/repo", "home": "/fixture", "worktrees": [] }))) }));
     module = module.async_function("pickFolder", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("pickFiles", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("nextCommand", |_| Ok(std::future::pending::<apollo_shell::HostResult>()));

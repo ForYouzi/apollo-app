@@ -27,6 +27,9 @@ fn reply_timeout(cmd: &Value) -> Duration {
         if action == "agent.rename" { return Duration::from_secs(15); }
         if action == "agent.interrupt" { return Duration::from_secs(75); }
         if action == "machine.update" { return Duration::from_secs(605); }
+        // Git may write a whole checkout, and the space's terminal starts after it.
+        if matches!(action, "worktree.new" | "worktree.remove") { return Duration::from_secs(760); }
+        if action.starts_with("worktree.") { return Duration::from_secs(135); }
         // Dialing a machine takes as long as ssh takes to give up.
         if action.starts_with("machine.") { return Duration::from_secs(75); }
     }
@@ -111,7 +114,7 @@ pub fn client(args: &[String]) -> i32 {
         [verb] if verb == "status" => json!({ "status": true }),
         [verb] if verb == "ls" => json!({ "ls": true }),
         [verb, command, rest @ ..] if verb == "do" => match parse_args(rest) {
-            Ok(a) => json!({ "do": command, "args": a }),
+            Ok(a) => json!({ "do": command, "args": here(command, a, std::env::current_dir().ok()) }),
             Err(e) => return fail(&e),
         },
         _ => return fail("usage: apollo-app ls | apollo-app commands | apollo-app status | apollo-app shot [file.png] | apollo-app do <command> [--arg value ... | json]"),
@@ -138,6 +141,15 @@ pub fn client(args: &[String]) -> i32 {
         println!("{}", serde_json::to_string_pretty(&reply).unwrap_or_default());
     }
     if reply.get("error").is_some() { 1 } else { 0 }
+}
+
+/// A shell's `worktree.*` is about the repository it is in, unless it names one.
+fn here(command: &str, mut args: Value, folder: Option<PathBuf>) -> Value {
+    if command.starts_with("worktree.") && ["space", "folder", "machine"].iter().all(|k| args.get(k).is_none_or(Value::is_null)) && let Some(folder) = folder {
+        if args.is_null() { args = json!({}); }
+        if let Some(args) = args.as_object_mut() { args.insert("folder".into(), folder.to_string_lossy().into()); }
+    }
+    args
 }
 
 /// `--name api --argv '["pi"]'` (values that parse as JSON are JSON), or one JSON object.
@@ -216,6 +228,18 @@ mod tests {
         // A machine is always a name: `null` there would mean the one in front.
         let args: Vec<String> = ["--machine", "null", "--name", "null", "--confirmed", "true"].map(String::from).into();
         assert_eq!(parse_args(&args).unwrap(), json!({ "machine": "null", "name": null, "confirmed": true }));
+    }
+
+    #[test]
+    fn a_shells_worktree_commands_are_about_its_own_repository() {
+        let folder = || Some(PathBuf::from("/code/shop/src"));
+        assert_eq!(here("worktree.new", Value::Null, folder()), json!({ "folder": "/code/shop/src" }));
+        assert_eq!(here("worktree.remove", json!({ "branch": "x" }), folder()), json!({ "branch": "x", "folder": "/code/shop/src" }));
+        for named in [json!({ "space": "w1" }), json!({ "folder": "/other" }), json!({ "machine": "box" })] {
+            assert_eq!(here("worktree.list", named.clone(), folder()), named);
+        }
+        assert_eq!(here("tab.new", json!({}), folder()), json!({}));
+        assert!(reply_timeout(&json!({ "do": "worktree.new" })) > Duration::from_secs(600));
     }
 
     #[test]

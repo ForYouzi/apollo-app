@@ -67,6 +67,62 @@ Mod 可以添加自己的操作，这里没有列出。
 | `id` | 是 |
 | `index` | 是 |
 
+## `worktree.list`
+
+列出一个仓库的 git 工作树：某个空间（默认：当前显示的空间）或文件夹所在的仓库；在 shell 中运行的 `apollo-app do` 使用它所在的文件夹。回答包含 repo（不在 git 中时为 null）、main 和 folder（主检出和当前检出）、linked（当前检出是工作树）、directory（新工作树的位置）以及 worktrees：每个都有 path、branch、main、committed（秒）、locked（原因）和显示它的 space。
+
+| 参数 | 必填 |
+|---|---|
+| `space` | 否 |
+| `folder` | 否 |
+| `machine` | 否 |
+
+## `worktree.new`
+
+为某个空间或文件夹所在的仓库（同 worktree.list）新建一个 git 工作树，并在其中新建一个空间。已存在的分支会被检出；新分支从 from 开始（分支、标签或提交；默认：当前提交）。没有 branch 时，按键会询问，脚本会得到一个建议的名称，例如 worktree/calm-river-3f2a。path 是它的文件夹（默认：settings.json 中的 worktrees.directory，再加上仓库和分支）。name、tab、argv、task 和 focus 与 space.new 相同。回答中还有 path 和 branch。
+
+| 参数 | 必填 |
+|---|---|
+| `branch` | 否 |
+| `from` | 否 |
+| `path` | 否 |
+| `name` | 否 |
+| `space` | 否 |
+| `folder` | 否 |
+| `machine` | 否 |
+| `tab` | 否 |
+| `argv` | 否 |
+| `task` | 否 |
+| `focus` | 否 |
+
+## `worktree.open`
+
+按分支或路径显示一个 git 工作树的空间；没有空间显示它时，在其中新建一个空间（按键两者都没有时会询问）。focus 为 false 时保持当前显示的空间。
+
+| 参数 | 必填 |
+|---|---|
+| `branch` | 否 |
+| `path` | 否 |
+| `space` | 否 |
+| `folder` | 否 |
+| `machine` | 否 |
+| `focus` | 否 |
+
+## `worktree.remove`
+
+按空间、路径或分支移除一个 git 工作树，并关闭它的空间。它的分支会保留；git 忽略的文件会一起删除。按键会先询问。对于脚本，以下情况会拒绝并说明原因：工作树被锁定；没有 confirmed true 而有空间会关闭、其中的终端会结束；没有 force true 而会丢失未提交的更改、不在任何分支上的提交，或子模块中未推送的提交。check true 不移除任何东西，只说明会丢失什么。
+
+| 参数 | 必填 |
+|---|---|
+| `space` | 否 |
+| `path` | 否 |
+| `branch` | 否 |
+| `folder` | 否 |
+| `machine` | 否 |
+| `confirmed` | 否 |
+| `force` | 否 |
+| `check` | 否 |
+
 ## `tab.new`
 
 在一个空间中新建标签页（默认：选中的空间；名称默认：无，按编号称呼），其中有一个从 folder 开始的终端（默认：当前聚焦终端的文件夹），可选一个智能体（argv）及其第一条消息（task）；或者以一个 mod 作为唯一的窗格（`mod` 及其 `props`：文件、看板）。它会立即显示；focus 为 false 时把它加到所在空间的末尾，并保持当前显示的空间和目标空间选中的标签页。没有打开的空间时，用户新建标签页会新建一个空间（同 space.new）。

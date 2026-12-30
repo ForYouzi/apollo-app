@@ -804,7 +804,7 @@ shortcuts must then be added by hand.
 
 ## Commands
 
-The one way to change anything; keys, mods (`run(name, args)`), menus and
+The one way to change anything; keys, mods (`run(name, args)`, or `await ask(name, args)` for what it answers), menus and
 you use the same list. `apollo-app commands` prints every one with its arguments
 (which are required) and what it does. Unknown argument names are errors and list
 valid names; they never fall back to the current target. For example, closing a
@@ -824,6 +824,26 @@ The main ones:
   `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
+- Git worktrees, each with a space of its own: `worktree.list {space?, folder?, machine?}`,
+  `worktree.new {branch?, from?, path?, name?, space?, folder?, machine?, tab?, argv?, task?, focus?}`,
+  `worktree.open {branch | path, space?, folder?, machine?, focus?}` and
+  `worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?}`.
+  The repository is the one a space (default: the shown one) or a folder is in; `apollo-app do` in a
+  shell takes the folder it runs in. A space on another machine has its worktrees there: pass its
+  `space`, or `machine` and `folder`.
+  `worktree.new` checks out a branch that exists; a new one starts at `from` (a branch, tag or commit;
+  default: the commit that is checked out). Without `branch` a script gets a suggested name, such as
+  `worktree/calm-river-3f2a`. `path` is a folder of its own, else `worktrees.directory` says where.
+  It answers like `space.new`, with `path` and `branch`:
+  `apollo-app do worktree.new --from main --argv '["claude"]' --task "Fix the login" --focus false`.
+  `worktree.list` answers `repo` (null outside git), `main`, `folder`, `linked`, `directory` and `worktrees`: each with
+  `path`, `branch`, `main`, `committed`, `locked` and the `space` that shows it.
+  `worktree.remove` closes the worktree's space too. The branch stays; files that git ignores go. It
+  refuses and says why when the worktree is locked, when a space would close without
+  `confirmed: true`, and when work would be lost without `force: true`: uncommitted changes, commits
+  on no branch, a submodule's unpushed commits (`loses` in the answer names them; `check: true`
+  only looks). Read what would be lost before you pass `force`. For keys, `worktree.new`,
+  `worktree.open` and `worktree.remove` open their dialogs.
 - Other machines: `machine.add {target?}`, `machine.connect {machine?}`, `machine.disconnect {machine?}`,
   `machine.rename {machine?, name}`, `machine.update {machine?}` (copies this computer's
   apollo-core there), `machine.remove {machine?, confirmed?}`. `machine` defaults to the shown
@@ -1050,12 +1070,12 @@ What's about the user, never a look:
   `appHome()` stay on Windows.
   Setup can install `apc` in the distro or continue without WSL. Apollo keeps the
   distro running after the window closes and releases it when you switch environments.
-- `worktrees`: `{ "directory": "~/Developer/worktrees" }` sets where the shipped
-  New worktree dialog creates checkouts: `<directory>/<repo>/<branch>` (branch
+- `worktrees`: `{ "directory": "~/Developer/worktrees" }` sets where `worktree.new`
+  and its dialog create checkouts: `<directory>/<repo>/<branch>` (branch
   slashes become dashes). Default: `~/.apollo/worktrees`. Use an absolute path or
   `~` / `~/...`; Windows paths work too. The setting lives in this app's
   settings.json; the path and `~` refer to the space's machine, including remote
-  spaces. Read when New worktree opens; existing checkouts are not moved, and
+  spaces. Read for each new one; existing checkouts are not moved, and
   Open / Remove worktree still use Git's checkout list. No mod clones needed.
   The app does not read Apollo TUI's config.toml; set its `[worktrees] directory`
   to the same place if both should create checkouts together.
@@ -1274,7 +1294,7 @@ has 131 programs (agents, editors, runtimes, tools, databases, infra);
   space's first terminal is), or with `{branch, tab?, argv?}` to make one at once with
   that first tab; checkouts go to
   `<worktrees.directory>/<repo>/<branch>` on the space's machine (default
-  `~/.apollo/worktrees`; see settings.json above); the
+  `~/.apollo/worktrees`; see settings.json above); it shows what the `worktree.*` commands do; the
   default sidebar nests worktree spaces under their repo's and shows each
   space's repo, branch, ahead/behind and uncommitted changes). Shipped mods
   are Apollo's; duplicate with `mod.clone` before editing.

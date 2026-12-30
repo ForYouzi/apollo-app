@@ -515,6 +515,8 @@ fn scan_dir(root: &Path, prefix: &str, previous: &BTreeMap<String, Found>) -> BT
 pub enum Request {
     FromProject { owner: String, request: Box<Request> },
     Run { name: String, args: Value },
+    /// `ask`: a command, and what it answers.
+    Ask { name: String, args: Value, reply: async_channel::Sender<Value> },
     /// `pasteText`: into a terminal the window shows, without Enter.
     PasteText { terminal: String, text: String, reply: async_channel::Sender<Result<(), String>> },
     /// `sendText`: into any core terminal, with Enter.
@@ -1221,6 +1223,14 @@ fn run_remote_with_limit(machine: &str, command: &str, args: &[String], cwd: Opt
     Ok((code, bytes("stdout")?, bytes("stderr")?))
 }
 
+/// Runs a program here, or on another machine.
+pub(crate) fn run_on(on: Option<&str>, command: &str, args: &[String], cwd: Option<String>, limit: Duration) -> Result<(i32, String, String), String> {
+    match on {
+        Some(machine) => run_remote_with_limit(machine, command, args, cwd, limit).map(|(c, o, e)| (c, String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned())),
+        None => run_blocking(command, args, cwd, limit),
+    }
+}
+
 type InstalledCache = std::collections::HashMap<Option<String>, (std::time::Instant, Vec<String>, Vec<String>)>;
 
 /// Keeps what a check that began at `started` found, and gives the answer to use: checks can end
@@ -1389,10 +1399,7 @@ fn read_remote_with(
 fn exec_future(command: String, args: Vec<String>, cwd: Option<String>, on: Option<String>, limit: Duration) -> impl std::future::Future<Output = Result<HostValue, HostError>> + Send {
     let (tx, rx) = async_channel::bounded(1);
     let run = move || {
-        let r = match on {
-            Some(m) => run_remote_with_limit(&m, &command, &args, cwd, limit).map(|(c, o, e)| (c, String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned())),
-            None => run_blocking(&command, &args, cwd, limit),
-        };
+        let r = run_on(on.as_deref(), &command, &args, cwd, limit);
         let _ = tx.send_blocking(r);
     };
     #[cfg(not(test))]
@@ -1417,6 +1424,7 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
         None => request(req),
     };
     let run = send.clone();
+    let ask = send.clone();
     let overlay = send.clone();
     let reads = Rc::new(RefCell::new(LiveReads::default()));
     LIVE_READS.with_borrow_mut(|copies| {
@@ -1484,6 +1492,13 @@ fn module(inst: Instance, copy: u64, project: Option<String>) -> HostModule {
                 pasted.recv().await.map_err(|_| HostError::new("the window closed"))?.map_err(HostError::new)?;
                 Ok(HostValue::Null)
             })
+        })
+        .async_function("ask", move |a| {
+            let (name, args) = (a.string(0)?.to_owned(), a.get(1).map(from_host).unwrap_or(Value::Null));
+            if checking() { return Err(HostError::new("a check runs no commands")); }
+            let (reply, answer) = async_channel::bounded(1);
+            ask(Request::Ask { name, args, reply });
+            Ok(async move { Ok(to_host(&answer.recv().await.map_err(|_| HostError::new("the window closed"))?)) })
         })
         .async_function("sendText", |a| {
             let (terminal, text) = (a.string(0)?.to_owned(), a.string(1)?.to_owned());

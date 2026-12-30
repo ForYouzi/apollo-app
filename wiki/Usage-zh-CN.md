@@ -62,6 +62,25 @@ apollo-core 会原样保存你输入的名称。Apollo、apollo-core 或电脑�
 在终端文字中按住 Ctrl 点击一个活动终端的地址即可速览；macOS 上用 Cmd 点击。
 像 `t7` 这样的地址，指与显示它的终端在同一台机器上的终端。`vps/t7` 指另一台机器上的终端。
 
+## Git 工作树
+
+Git 工作树是一个仓库的另一个检出，有自己的分支。在 Apollo 中它有自己的空间，可以在本机，也可以在另一台机器上。右键点击一个空间，可以选择 **New worktree**、**Open worktree** 和 **Remove worktree**；命令面板中也有它们。
+
+新的工作树放在 `~/.apollo/worktrees/<仓库>/<分支>`。settings.json 中的 `"worktrees": { "directory": "..." }` 可以选择另一个文件夹。
+
+智能体和脚本可以用命令做同样的事。在 shell 中，它们针对你所在的仓库：
+
+```sh
+apollo-app do worktree.new --from main
+apollo-app do worktree.list
+apollo-app do worktree.open --branch fix-login
+apollo-app do worktree.remove --branch fix-login --confirmed true
+```
+
+`worktree.new` 从当前提交开始一个新分支，或者从 `--from` 开始。没有 `--branch` 时，它会选一个名称，例如 `worktree/calm-river-3f2a`。`--path` 选择文件夹，`--name` 选择空间的名称。
+
+移除工作树会关闭它的空间，并保留它的分支。Git 忽略的文件会一起删除。如果会丢失未提交的更改、不在任何分支上的提交，或子模块中未推送的提交，对话框会先说明。这时命令会拒绝，直到你传入 `--force true`。
+
 ## 文件与更改
 
 **Files** 在终端旁边显示空间的文件夹。**Changes** 在终端的位置显示仓库中更改的内容。两者都从标签栏打开，也可以在命令面板中用 **Show files** 和 **Show Git changes** 打开，键盘焦点会随之移到那里。

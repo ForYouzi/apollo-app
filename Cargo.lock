@@ -283,6 +283,7 @@ dependencies = [
  "gpui-pre-platform",
  "gpui-pre-wgpu",
  "gpui-pre-windows",
+ "icu_normalizer",
  "image",
  "jiff",
  "libc",
