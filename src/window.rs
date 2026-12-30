@@ -2494,9 +2494,9 @@ impl AppWindow {
                     let Some((machine, slot)) = this.documents.iter_mut().find(|(_, s)| s.request == request && s.pending.is_some()) else { return };
                     let Some(result) = slot.pending.take().and_then(|rx| rx.try_recv().ok()) else { return };
                     let machine = machine.clone();
-                    if this.documents_updated(None, vec![(machine, result)], window, cx) { this.sync(window, cx); }
-                    // What was done meanwhile.
-                    this.flush_documents(false, window, cx);
+                    if this.documents_updated(None, vec![(machine.clone(), result)], window, cx) { this.sync(window, cx); }
+                    // What was done meanwhile. One that can't be reached is asked again with the next listing.
+                    if this.documents.get(&machine).is_some_and(|slot| slot.available) { this.flush_documents(false, window, cx); }
                 });
             }).detach();
         }

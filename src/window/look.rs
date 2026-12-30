@@ -10,6 +10,8 @@ mod readme;
 #[cfg(unix)]
 mod restore;
 mod scenes;
+#[cfg(unix)]
+mod shared;
 
 use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext};

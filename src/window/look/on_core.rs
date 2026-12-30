@@ -252,11 +252,11 @@ fn a_terminal_is_parked_adopted_interrupted_and_closed_on_a_real_core() {
 
 /// Another machine: a second core in folders of its own beside the first, reached by a command.
 #[cfg(unix)]
-struct Machine(PathBuf);
+pub(super) struct Machine(pub(super) PathBuf);
 
 #[cfg(unix)]
 impl Machine {
-    fn new() -> Machine {
+    pub(super) fn new() -> Machine {
         use std::os::unix::fs::PermissionsExt;
         let root = PathBuf::from(std::env::var_os("HOME").unwrap());
         let (home, reach) = (root.join("box"), root.join("reach"));

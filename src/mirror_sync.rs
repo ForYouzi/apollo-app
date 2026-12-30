@@ -213,36 +213,11 @@ pub fn fits(layout: &Layout, core: &Core, machine: &str, live: &HashMap<String, 
         && apollo_layout::fits(layout, &seen(layout, &writer(core), here().map(|(a, r)| living(a, r)).collect()))
 }
 
-fn owner(me: &Writer) -> String { format!("{}:{}:{}", me.computer, me.pid, me.started_ms) }
-
-/// So long nobody else repairs.
-const LEASE_MS: u64 = 15_000;
-const LEASE: &str = "apollo.lease.layout";
-
 /// Brings a machine's layout and its terminals together again, from what the core has now. Every
-/// window and Apollo TUI do that when a core comes back, so on this computer one after the other.
-/// Programs that wait start again. Those that did not.
+/// window and Apollo TUI do that when a core comes back: the first one writes, the others read that
+/// and find nothing to do. Programs that wait start again. Those that did not.
 pub fn repair(core: &Core, machine: &str) -> anyhow::Result<Vec<String>> {
     let me = writer(core);
-    let owner = owner(&me);
-    // Another machine's core keeps such a document for its own clients only: there the version alone decides.
-    let lease = machine.is_empty();
-    if lease {
-        let held = core.call("doc.get", json!({"name":LEASE}))?;
-        let theirs = held["value"]["owner"].as_str().is_some_and(|o| o != owner) && held["value"]["expires_ms"].as_u64().is_some_and(|at| at > now_ms() && at <= now_ms() + LEASE_MS);
-        if theirs { return Ok(Vec::new()); }
-        let mine = json!({"name":LEASE, "ephemeral":true, "version":held["version"], "value":{"owner":owner, "expires_ms":now_ms() + LEASE_MS}});
-        if let Err(e) = core.call("doc.set", mine) { return if apc::error_kind(&e) == Some("conflict") { Ok(Vec::new()) } else { Err(e) }; }
-    }
-    let result = repair_now(core, machine, &me);
-    if lease {
-        let held = core.call("doc.get", json!({"name":LEASE}))?;
-        if held["value"]["owner"] == owner { let _ = core.call("doc.set", json!({"name":LEASE, "ephemeral":true, "version":held["version"], "value":null})); }
-    }
-    result
-}
-
-fn repair_now(core: &Core, machine: &str, me: &Writer) -> anyhow::Result<Vec<String>> {
     let timeout = Duration::from_secs(10);
     for _ in 0..3 {
         let (layout, version) = read(core, machine, timeout).map_err(|_| anyhow::anyhow!("the layout can't be read"))?;
@@ -250,14 +225,20 @@ fn repair_now(core: &Core, machine: &str, me: &Writer) -> anyhow::Result<Vec<Str
         let list = core.call("terminal.list", json!({"on":on(machine)}))?;
         let listed = || list["terminals"].as_array().into_iter().flatten().filter_map(|t| Some((t["address"].as_str()?, t)));
         let live = listed().map(|(address, t)| living(address, t)).collect();
-        let done = apollo_layout::repair(&layout, &seen(&layout, me, live));
+        let done = apollo_layout::repair(&layout, &seen(&layout, &me, live));
         if done.layout != layout {
             match set(core, machine, &done.layout, version, timeout) {
                 Err(e) if apc::error_kind(&e) == Some("conflict") => continue,
                 written => { written?; }
             }
         }
-        label(core, machine, label_changes(&layout, &done.layout));
+        // By what they have, not by what changed: who wrote before may have died before this.
+        let has = |terminal: &str, name: &str| listed().find(|(address, _)| local(address) == terminal).and_then(|(_, t)| t["labels"][name].as_str().map(str::to_owned));
+        let mut labels = label_changes(&Layout::default(), &done.layout);
+        labels.extend(label_changes(&layout, &done.layout).into_iter().filter(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str())));
+        for (terminal, labels) in &mut labels { labels.retain(|name, value| has(terminal, name) != *value); }
+        labels.retain(|(_, labels)| !labels.is_empty());
+        label(core, machine, labels);
         let ended = end(core, machine, done.kill);
         if !ended.is_empty() { forget(core, machine, ended, timeout)?; }
         return Ok(waiting(&done.layout, listed()).into_iter().filter(|address| !starts_again(core, address)).collect());
@@ -414,7 +395,6 @@ mod tests {
             let listed = records.clone();
             let mut core = apc::with_test_rpc(move |request| {
                 let (method, params) = (request["method"].as_str().unwrap(), &request["params"]);
-                if params["name"] == LEASE { return Some(Ok(json!({}))); }
                 Some(Ok(match method {
                     "doc.get" => json!({ "version": version, "value": document }),
                     "doc.set" => {
@@ -438,30 +418,9 @@ mod tests {
             let live = records.as_array().unwrap().iter().map(|r| (r["address"].as_str().unwrap().to_owned(), r.clone())).collect();
             assert!(!fits(&layout, &core, machine, &live, &HashSet::new()));
             assert_eq!(repair(&core, machine).unwrap(), [""; 0]);
-            assert_eq!(*asked.lock().unwrap(), [format!("terminal.kill {}", at("t2")), format!("terminal.recover {}", at("t1"))], "{machine}");
+            assert_eq!(*asked.lock().unwrap(), [format!("terminal.label {}", at("t1")), format!("terminal.kill {}", at("t2")), format!("terminal.recover {}", at("t1"))], "{machine}");
             let Ok((now, _)) = read(&core, machine, Duration::from_secs(5)) else { panic!("no layout") };
             assert_eq!((now.workspaces.len(), now.workspaces[0].name.as_deref(), now.closing.len()), (1, Some("shop"), 0));
-        }
-    }
-
-    #[test]
-    fn another_ones_lease_is_left_alone_until_it_ends() {
-        for (expires, own, repairs) in [(10_000, false, false), (10_000, true, true), (-1_000, false, true), (3_600_000, false, true)] {
-            let asked = std::sync::Arc::new(std::sync::Mutex::new(0));
-            let hears = asked.clone();
-            let mut lease = json!({ "owner": "other", "expires_ms": now_ms().saturating_add_signed(expires) });
-            let mut core = apc::with_test_rpc(move |request| {
-                if request["params"]["name"] != LEASE {
-                    if request["method"] == "terminal.list" { *hears.lock().unwrap() += 1; }
-                    return Some(Ok(json!({})));
-                }
-                if request["method"] == "doc.set" { lease = request["params"]["value"].clone(); }
-                Some(Ok(json!({ "version": 1, "value": lease })))
-            });
-            std::sync::Arc::get_mut(&mut core).unwrap().hello = json!({ "core": { "id": "here" } });
-            if own { core.call("doc.set", json!({ "name": LEASE, "value": { "owner": owner(&writer(&core)), "expires_ms": now_ms() + 9_000 } })).unwrap(); }
-            repair(&core, "").unwrap();
-            assert_eq!(*asked.lock().unwrap() == 1, repairs, "{expires} {own}");
         }
     }
 }
