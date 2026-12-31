@@ -161,7 +161,8 @@ export default class Changes extends View {
   sync(cx) {
     this.repo.follow(cx);
     // A folder can become another repository; the page stays with the one it found.
-    const found = this.trees?.scan?.root ?? this.repo.root;
+    // Not before the worktrees are known, which are asked about by the folder it was opened on.
+    const found = this.trees ? this.trees.scan?.root : this.repo.root;
     if (this.page && this.repo.root && found && this.pin.cwd !== found) { this.pin = { ...this.pin, cwd: found }; this.repo.settle(); }
     const key = this.key, saved = key ? shared(key) : null, text = JSON.stringify(saved ?? null);
     if (key !== this.shownKey) {

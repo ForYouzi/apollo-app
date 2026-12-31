@@ -110,6 +110,21 @@ test("commits are its own when neither the main checkout nor a main branch has t
   expect(of(q)).toEqual({ main: [1, true], clean: [0, false] });
 });
 
+test("the main branch is one, and a checkout without a commit has none", async () => {
+  const of = (p: any) => p.trees.trees.map((t: any) => [t.branch, t.files, t.commits]);
+  // An old master beside main says nothing.
+  const r = repository(), cart = r.tree("cart"); r.git(r.dir, ["branch", "master"]); r.commit(r.dir); r.write(join(cart, "n.txt"));
+  const p = panel({ cwd: r.dir }); is(await p.show(), cart); expect(of(p)).toEqual([["main", 0, 0], ["cart", 1, 0]]);
+  // Nothing is committed in the main checkout yet.
+  const u = repository(), linked = u.tree("linked"); u.git(u.dir, ["checkout", "-q", "--orphan", "new"]); u.commit(linked);
+  const q = panel({ cwd: linked }); is(await q.show(), linked); expect(of(q)).toEqual([["new", 2, 0], ["linked", 0, 1]]);
+  // A bare one says by its HEAD which branch is the main one.
+  const b = repository(), bare = join(b.top, "bare.git"), dev = join(b.top, "dev"), work = join(b.top, "work");
+  b.git(b.dir, ["branch", "-qm", "develop"]); b.git(b.top, ["clone", "-q", "--bare", b.dir, bare]);
+  b.git(bare, ["worktree", "add", "-q", dev, "develop"]); b.git(bare, ["worktree", "add", "-q", "-b", "work", work]); b.commit(work);
+  const s = panel({ cwd: dev }); is(await s.show(), dev); expect(of(s)).toEqual([["develop", 0, 0], ["work", 0, 1]]);
+});
+
 test("a signature that Git shows is no part of the answer", async () => {
   const r = repository(), cart = r.tree("cart"), key = join(r.top, "key"); r.write(join(cart, "n.txt"));
   if (spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]).status !== 0) return;
@@ -193,6 +208,36 @@ test("a slow Git does not hold the panel, and then moves nothing", async () => {
   go(); hold = null; while (p.trees.reading) await p.cx.sleep(5); await p.cx.sleep(5);
   is(p.trees.place().cwd, r.dir);
   p.trees.open(); is(await p.show(), cart);
+});
+
+test("a slow answer is about its own repository, whoever asked and wherever the panels are by then", async () => {
+  const r = repository(), cart = r.tree("cart"), o = repository(), other = o.tree("other"); r.write(join(cart, "n.txt")); o.write(join(other, "n.txt"));
+  const slow = () => { let go!: () => void; hold = new Promise((done) => { go = done; }); return () => { go(); hold = null; }; };
+  const rest = async (...all: any[]) => { for (const p of all) while (p.trees.reading) await p.cx.sleep(5); await all[0].cx.sleep(20); };
+  // Both wait for the first; the one that did not ask goes on to the second, where nothing is late.
+  let go = slow(); const one = { cwd: r.dir }, two = { cwd: r.dir }, a = panel(one), b = panel(two);
+  await Promise.all([a.show(), b.show()]); go(); await rest(a, b);
+  two.cwd = o.dir; is(await b.show(), other);
+  // One that goes on before the first is over.
+  vm = {}; go = slow(); const at = { cwd: r.dir }, c = panel(at), d = panel({ cwd: r.dir }); await Promise.all([c.show(), d.show()]);
+  at.cwd = o.dir; go(); is(await c.show(), other); await rest(c, d);
+  // And the one that stayed has its row, on what it showed.
+  is(d.trees.place().cwd, r.dir); expect(d.trees.trees.map((t: any) => [t.branch, t.shown])).toEqual([["main", true], ["cart", false]]);
+});
+
+test("a panel that comes back chooses again, unless another one shows it", async () => {
+  const r = repository(), cart = r.tree("cart"), files = panel({ cwd: r.dir }), changes = panel({ cwd: r.dir });
+  is(await files.show(), r.dir); is(await changes.show(), r.dir);
+  r.write(join(cart, "n.txt")); await files.again();
+  // The other one is on screen: nothing moves under it.
+  changes.trees.place(); files.trees.back(); is(await files.show(), r.dir);
+  // It is not any more. Drawing this one doesn't count.
+  const now = Date.now; Date.now = () => now() + 5000;
+  try { files.trees.place(); files.trees.back(); is(await files.show(), cart); } finally { Date.now = now; }
+  // A new copy, long after.
+  vm = {}; r.git(cart, ["stash", "-uq"]); const old = panel({ cwd: r.dir }); is(await old.show(), r.dir); r.git(cart, ["stash", "pop", "-q"]);
+  Date.now = () => now() + 60000;
+  try { const fresh = panel({ cwd: r.dir }); fresh.trees.place(); is(await fresh.show(), cart); } finally { Date.now = now; }
 });
 
 test("Git is asked once for both, on the machine of the folder, and not again before it is time", async () => {

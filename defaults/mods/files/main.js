@@ -92,12 +92,16 @@ async function directory(path, on) {
   return out;
 }
 
-// Whether every place of this panel in the layout is folded away. One that is elsewhere, such as in a tab, is there to see.
-function folded(node, hidden = false) {
-  const here = hidden || node?.hidden === true;
-  if (node?.content?.mod === "files") return here;
-  const said = (node?.children ?? []).map(child => folded(child, here || node.type === "stack" && Boolean(node.active) && node.active !== child.id)).filter(one => one !== null);
-  return said.length ? said.every(Boolean) : null;
+// Whether every place of this panel in the layout is folded away. A copy doesn't know which one it is, so with one in a
+// tab or a pane, or in none of these, it is there to see.
+function folded(node) {
+  const places = (node, hidden) => {
+    const here = hidden || node?.hidden === true;
+    if (node?.content?.mod === "files") return [here];
+    return (node?.children ?? []).flatMap(child => places(child, here || node.type === "stack" && Boolean(node.active) && node.active !== child.id));
+  };
+  const all = places(node, false);
+  return all.length > 0 && all.every(Boolean) && !panes().some(pane => pane.mod === "files");
 }
 
 export default class Files extends View {
@@ -127,8 +131,8 @@ export default class Files extends View {
     this.windowActive = active;
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
-    const away = folded(layout()) === true;
-    if (this.away && !away) context.catchUp = true;
+    const away = folded(layout());
+    if (this.away && !away) { context.catchUp = true; this.trees.back(); }
     this.away = away;
     if (!active || away) return;
     this.trees.look(cx);

@@ -97,8 +97,9 @@ done
 W=$(cat "$T.tree")
 B= N=
 if [ -n "$H" ]; then
-  # Where none of these is, the main checkout has the main branch, whatever its name.
-  for n in refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master $(git worktree list --porcelain | sed -n '/^$/q;s/^branch //p'); do
+  # Where none of these is, the main checkout, or a bare repository, has the main branch, whatever its name.
+  P=$(git worktree list --porcelain | sed -n '1s/^worktree //p') P=$(unset GIT_DIR GIT_WORK_TREE; git -C "$P" symbolic-ref -q HEAD)
+  for n in refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master $P; do
     b=$(git merge-base "$H" "$n" 2>/dev/null) || continue
     if [ "$b" != "$H" ]; then B=$b; N=$(git rev-parse --abbrev-ref "$n"); fi
     break

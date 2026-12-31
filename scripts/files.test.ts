@@ -142,13 +142,17 @@ test("Files uses guest shell only for WSL on Windows", async () => {
 });
 
 test("Files knows when it is folded away", () => {
-  const folded = new Function(`${source.slice(source.indexOf("function folded("), source.indexOf("\nexport default class"))}; return folded;`)();
+  let panes: any[] = [];
+  const folded = new Function("panes", `${source.slice(source.indexOf("function folded("), source.indexOf("\nexport default class"))}; return folded;`)(() => panes);
   const files = { id: "files", content: { mod: "files" } }, tab = { id: "main", content: { tab: "active" } };
   const stack = (active: string, more = {}) => ({ id: "panel", children: [{ id: "body", type: "stack", active, children: [files, { id: "log", content: { mod: "log" } }] }], ...more });
   const page = (...children: any[]) => folded({ id: "root", type: "row", children: [tab, ...children] });
   expect([page(files), page({ ...files, hidden: true }), page(stack("files")), page(stack("log")), page(stack("files", { hidden: true }))]).toEqual([false, true, false, true, true]);
   // In two places, one of them to see; and in none, such as in a tab.
-  expect([page(stack("log"), files), page(), folded(null)]).toEqual([false, null, null]);
+  expect([page(stack("log"), files), page()]).toEqual([false, false]);
+  // A tab or a pane can have one too, and which copy this is nobody says.
+  panes = [{ pane: "p1", mod: "files" }];
+  expect(page(stack("log"))).toBe(false);
 });
 
 test("Files works from the keyboard and gives it back", async () => {
