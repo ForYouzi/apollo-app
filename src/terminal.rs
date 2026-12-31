@@ -255,8 +255,6 @@ pub struct TerminalView {
     shown_in: Cell<u64>,
     /// When the person last typed or sent an active pointer event here.
     typed_at: Cell<Option<Instant>>,
-    /// A field beside it has the keyboard, not the view: it takes its size here once, as with the focus.
-    written_beside: Cell<bool>,
     /// Scrolled this gesture, in lines, toward the next whole one.
     scrolled: Point<f32>,
     /// Search UI and query belong to this terminal view, not the window. Each
@@ -547,7 +545,6 @@ impl TerminalView {
             tells_focus: Cell::new(false),
             shown_in: Cell::new(0),
             typed_at: Cell::new(None),
-            written_beside: Cell::new(false),
             kept_away: None,
             scrolled: point(0.0, 0.0),
             search_open: false,
@@ -721,7 +718,7 @@ impl TerminalView {
                 Some(attached.stream)
             }
             // Gone for good (removed, finished, unknown) versus a connection problem.
-            Err(e) if crate::apc::error_kind(&e) == Some("unavailable") || format!("{e:#}").contains("lost the core") || format!("{e:#}").contains("no reply") => {
+            Err(e) if crate::apc::error_kind(&e) == Some("unavailable") || format!("{e:#}").contains("lost the core") || format!("{e:#}").contains(crate::apc::NO_ANSWER) => {
                 self.lost = true;
                 None
             }
@@ -758,9 +755,6 @@ impl TerminalView {
 
     #[cfg(test)]
     pub(crate) fn test_vt<R>(&self, look: impl FnOnce(&mut Vt) -> R) -> R { look(&mut self.grid.borrow_mut().vt) }
-
-    /// A person writes to it in a field: it is shown as large as the view, whoever had it before.
-    pub(crate) fn written_beside(&self) { self.written_beside.set(true); }
 
     #[cfg(test)]
     pub(crate) fn test_sizes(&self) -> ((u16, u16), (u16, u16)) { let g = self.grid.borrow(); ((g.vt.cols, g.vt.rows), g.fitted) }
@@ -980,7 +974,6 @@ impl TerminalView {
                         size_changed |= g.leads != Some(leads);
                         g.leads = Some(leads);
                         size_changed |= g.resize_vt(cols, rows);
-                        if self.written_beside.take() && !leads { g.request_fit(); }
                     }
                     Stream::SizeControl { .. } => {}
                     Stream::Closed(why) if why["reason"] == "size_control_lost" => {

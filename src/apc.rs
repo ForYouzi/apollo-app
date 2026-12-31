@@ -462,6 +462,9 @@ fn patience(method: &str, params: &Value) -> Duration {
     })
 }
 
+/// What a person reads when core says nothing: it may have done what it was asked for all the same.
+pub const NO_ANSWER: &str = "apollo-core didn't answer in time. Look whether it was done before you try again";
+
 /// The supported core API generation; a generation change requires a matching app update.
 pub const GENERATION: u64 = 2;
 /// What the app calls on the core: a core without one of them can't run it.
@@ -826,7 +829,7 @@ impl Core {
         match reply {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(anyhow::Error::new(RpcError(e)).context(method.to_owned())),
-            Err(_) => Err(unanswered("no reply from core")),
+            Err(_) => Err(anyhow::Error::new(crate::logs::Known { message: NO_ANSWER.into(), why: "no reply from core" })),
         }
     }
 
@@ -1511,7 +1514,7 @@ mod tests {
     #[test]
     fn a_stream_that_comes_too_late_is_closed() {
         let (core, frames) = test_core(false);
-        assert!(core.call_timeout("terminal.attach", json!({}), Duration::from_millis(1)).unwrap_err().to_string().contains("no reply"));
+        assert!(core.call_timeout("terminal.attach", json!({}), Duration::from_millis(1)).unwrap_err().to_string().contains(NO_ANSWER));
         core.routes.lock().unwrap().early.insert(3, vec![Stream::Data(b"paint".to_vec())]);
         core.routes.lock().unwrap().answered(&core.writer, 1, Ok(json!({"channel": 3})));
         assert_eq!(closed(&frames), [3]);

@@ -103,7 +103,11 @@ const CART_TESTS: &str = "\x1b[1mWrite tests for the cart discount.\x1b[0m\r
 \r
 \x1b[38;5;174m●\x1b[0m Both pass. Next are the edges: no discount, all of it, and one that leaves half a cent.\r
 \r
-\x1b[33m* Writing tests...\x1b[0m \x1b[90m4m\x1b[0m\r\n";
+\x1b[33m* Writing tests...\x1b[0m \x1b[90m4m · esc to interrupt\x1b[0m\r
+\x1b[?7l\x1b[999;1H\x1b[3A{rule}\r
+> Also try an empty cart\x1b7\r
+{rule}\r
+  \x1b[33m⏵⏵ accept edits on\x1b[0m \x1b[90m(shift+tab to cycle)\x1b[0m\x1b[?7h\x1b8";
 
 const DISCOUNT: &str = "\x1b[1mAdd a discount to the cart, with tests.\x1b[0m\r\n\r
 \x1b[38;5;174m●\x1b[0m The total takes a discount now. One agent writes the tests, another one checks the rounding.\r\n";
@@ -131,7 +135,7 @@ const LOST: &str = "\x18\r\x1b[0m\x1b[2K[line to devbox lost; reconnecting...]";
 
 fn screens(of: &[(&str, &str)]) -> HashMap<String, String> {
     let prompt = |folder: &str, branch: &str| format!("\x1b[1;32m{folder}\x1b[0m \x1b[90m{branch}\x1b[0m $ ");
-    of.iter().map(|(terminal, text)| ((*terminal).to_owned(), text.replace("{shop}", &prompt("storefront", "discount")).replace("{api}", &prompt("api", "login-fix")))).collect()
+    of.iter().map(|(terminal, text)| ((*terminal).to_owned(), text.replace("{shop}", &prompt("storefront", "discount")).replace("{api}", &prompt("api", "login-fix")).replace("{rule}", &format!("\x1b[90m{}\x1b[0m", "─".repeat(220))))).collect()
 }
 
 fn labels(space: &str, tab: &str) -> Value { json!({ "apollo.space": space, "apollo.tab": tab }) }
@@ -278,6 +282,8 @@ fn readme() {
     } else {
         (called(with_devbox(&home, run == "readme-away")), vec![("t1", "working", 14), ("devbox/t3", "blocked", 2), ("devbox/t4", "working", 48), ("t2", "working", 4), ("devbox/t5", "idle", 9)])
     };
+    // Core knows it too, for the bar over a helper.
+    for (agent, _, minutes) in &since { world.terminals.iter_mut().find(|t| t["address"] == *agent).unwrap()["status_ms"] = minutes_ago(*minutes).into(); }
     let since: serde_json::Map<_, _> = since.into_iter().map(|(agent, status, minutes)| (agent.to_owned(), json!({ "s": status, "at": minutes_ago(minutes) }))).collect();
     let store = mods::app_dir().join("data/sheet-side/store-lists.json");
     std::fs::create_dir_all(store.parent().unwrap()).unwrap();
@@ -354,7 +360,6 @@ fn on_this_computer(look: &mut Look, home: &str) {
     look.run("tab.select", json!({ "index": 3 }));
     look.run("agent.focus", json!({ "terminal": "t8" }));
     look.wait();
-    look.keys("shift-a l s o space t r y space a n space e m p t y space c a r t");
     shoot(look, "child");
     look.close();
 
