@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Publishes the packages of a release that is tagged, in the workflow or by hand:
 #
-#   scripts/publish <tag> <folder with only the packages> <file with its text> [--generate-notes]
+#   scripts/publish <tag> <folder with only the packages> <file with its text>
 #
 # A draft first: each file goes up alone and is tried again, then all come back and are compared. Only
 # then everybody sees it. It stops at the first error, and run again it goes on with the draft.
 # A tag with a "-" is a prerelease, and never the latest one.
 set -euo pipefail
-tag=$1 folder=$2 text=$3 more=${4:-}
+tag=$1 folder=$2 text=$3
 repo=${GITHUB_REPOSITORY:-apollo-dev-tools/apollo-app}
 version=${tag#v}
 stop() { echo "publish: $*" >&2; exit 1; }
@@ -26,7 +26,7 @@ cat SHA256SUMS
 state=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null) || state=none
 case $state in
   true) ;;
-  none) gh release create "$tag" --repo "$repo" --draft --verify-tag --title "Apollo $version" ${more:+"$more"} --notes-file "$text" ;;
+  none) gh release create "$tag" --repo "$repo" --draft --verify-tag --title "Apollo $version" --notes-file "$text" ;;
   *) stop "$tag is public already" ;;
 esac
 for file in "${packages[@]}" SHA256SUMS; do

@@ -141,8 +141,8 @@ don't run it in agent sessions.
 ## Documentation
 
 `wiki/` is the only documentation, and it describes the current version only:
-no history, no changelog, no plans. What a release changed is in its merged pull
-requests, which GitHub lists on the release.
+no history, no changelog, no plans. What a release changed is on its page on GitHub, which
+`scripts/release-notes` writes.
 
 Each page has an English `<Page>.md` and a Simplified Chinese `<Page>-zh-CN.md`
 with the same headings and facts, linked to each other and listed in
@@ -181,7 +181,9 @@ Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 
 ## Releases
 
-Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
+Bump `version` in Cargo.toml and Cargo.lock. Write what is new for people into
+`distribution/whats-new.md`, about this release only, with its tag on the first line; the rest of the
+page comes from the milestone and the commits (`scripts/release-notes`, the same parts as in core and TUI). Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.
 Settings shows the version, so draw the pictures of `README.md` again after the bump:
 `scripts/look <test program> assets/screenshots` (it opens no window).
@@ -200,4 +202,5 @@ downloaded and compared, and only then public. When GitHub has no Mac and the ma
 the Mac package can come from the maintainer's Mac: build it with `scripts/package` from a clean
 checkout of the tag, run the checks of release.yml on it, take the Windows zip from the run
 (`gh run download <run> -n windows-x86_64`), cancel that run, and give both to
-`scripts/publish <tag> <folder> <text>`. The release text says where the Mac package was built.
+`scripts/publish <tag> <folder> <text>`, with the text of `scripts/release-notes <tag>`, changed to say
+where the Mac package was built.

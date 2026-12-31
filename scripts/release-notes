@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# The text of a release, in the order that all three Apollo projects have:
+#
+#   scripts/release-notes <tag> >text.md
+#
+# "What's new" is distribution/whats-new.md, which says on its first line for which tag it is. The rest is looked up.
+# A lookup that fails, or finds nothing, stops it: no part is left out in silence. SIGNED and NOTARIZED (true) say how
+# the Mac package was signed. It needs the whole history and its tags.
+set -euo pipefail
+tag=$1
+repo=${GITHUB_REPOSITORY:-apollo-dev-tools/apollo-app}
+version=${tag#v} site=https://github.com/$repo
+cd "$(dirname "$0")/.."
+stop() { echo "release-notes: $*" >&2; exit 1; }
+# What people wrote stands there as they wrote it.
+plain() { sed 's/[][\\`*_<>]/\\&/g'; }
+
+new=distribution/whats-new.md
+[[ $(head -1 "$new") == "<!-- $tag -->" ]] || stop "the first line of $new is not <!-- $tag -->"
+new=$(tail -n +2 "$new")
+[[ $new == *[![:space:]]* ]] || stop "distribution/whats-new.md says nothing"
+! grep -q '^##\? ' <<<"$new" || stop "distribution/whats-new.md has a heading of its own as large as those of this page"
+
+[[ $(git rev-parse --is-shallow-repository) == false ]] || stop "the history is cut off"
+before=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$tag^") || stop "no release before $tag"
+changes=$(git log --first-parent --format=%s "$before..$tag" | plain | sed -E "s|\(#([0-9]+)\)\$|([#\1]($site/pull/\1))|; s/^/- /")
+[[ -n $changes ]] || stop "nothing changed since $before"
+
+milestone=$(gh api --paginate "repos/$repo/milestones?state=all&per_page=100" --jq ".[] | select(.title == \"${tag%%-*}\") | .number") || stop "cannot read the milestones"
+[[ $milestone =~ ^[0-9]+$ ]] || stop "no milestone ${tag%%-*}"
+issues=$(gh api --paginate "repos/$repo/issues?milestone=$milestone&state=closed&per_page=100" --jq '.[] | select(.pull_request | not) | select(.state_reason == "completed") | "\(.number) \(.title)"') || stop "cannot read the issues"
+[[ -n $issues ]] || stop "no issue of ${tag%%-*} is completed"
+issues=$(sort -n <<<"$issues" | plain | sed -E "s|^([0-9]+) |- [#\1]($site/issues/\1) |")
+
+if [[ ${NOTARIZED:-} == true ]]; then mac="The Mac app is signed with a Developer ID and notarized: it opens like any app."
+elif [[ ${SIGNED:-} == true ]]; then mac="The Mac app is signed with a Developer ID, but not notarized: [how to open it the first time]($site/wiki/Install)."
+else mac="The Mac app is signed ad hoc: [how to open it the first time]($site/wiki/Install)."; fi
+file() { echo "[$1]($site/releases/download/$tag/$1)"; }
+
+cat <<END
+## What's new
+
+$(sed '/./,$!d' <<<"$new")
+
+## Downloads
+
+- macOS (Apple silicon): $(file "apollo-app-$version-macos-aarch64.zip")
+- Windows (x86_64): $(file "apollo-app-$version-windows-x86_64.zip")
+- Checksums: $(file SHA256SUMS)
+
+$mac The Windows app is not signed. There is no build for Intel Macs: [0.2.5]($site/releases/tag/v0.2.5) is the last one for them.
+
+## Resolved issues
+
+$issues
+
+## Changes since $before
+
+$changes
+
+[Compare]($site/compare/$before...$tag)
+
+## Verification
+
+- The tests passed on Linux and Windows for this commit, also with a real apollo-core, before anything was published.
+- Both packages were unpacked, and the program in each said its version. On the Mac package, the signature, the processor and the oldest macOS (11) were checked; the Windows package has exactly the files it should have.
+- Every file was downloaded from this page again and compared before the release became public.
+END
