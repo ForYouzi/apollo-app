@@ -1,0 +1,226 @@
+# The tests on one system, for ci.yml and mac-tests.yml. A called workflow has only its own `env`.
+name: tests
+
+on:
+  workflow_call:
+    inputs:
+      platform: { type: string, required: true }
+      runner: { type: string, required: true }
+
+permissions:
+  contents: read
+
+env:
+  # In the cache key: ghostty-sys can't tell when Zig changes.
+  ZIG_VERSION: 0.16.0
+  # File/line backtraces without full debug info: smaller target, faster cache.
+  CARGO_PROFILE_DEV_DEBUG: "1"
+  CARGO_PROFILE_TEST_DEBUG: "1"
+  # Incremental state only bloats a cache: CI builds each commit once.
+  CARGO_INCREMENTAL: "0"
+  SAVE_CACHES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+jobs:
+  tests:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      # The one of rust-toolchain.toml.
+      - name: Rust version
+        run: sed -n 's/^channel = "\(.*\)"/RUST_TOOLCHAIN=\1/p' rust-toolchain.toml | tr -d '\r' >>"$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      # Zig packages whose host can be down (vendor/zig-packages/README.md).
+      - name: Seed Zig packages
+        run: scripts/zig-seed
+      # The whole target/, like release.yml: rust-cache drops the vendored crates.
+      # Keyed by what the dependencies build from, so a source-only push
+      # restores an exact hit and saves nothing (no cache per commit).
+      - name: Restore build cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &cache-paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-v3-${{ inputs.platform }}-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', 'scripts/gpui-base.Cargo.lock', '.github/workflows/tests.yml') }}
+          restore-keys: ci-v3-${{ inputs.platform }}-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        # A stuck package mirror fails here in minutes, not at the job's limit.
+        timeout-minutes: 10
+        run: |
+          scripts/ci-apt \
+            pkg-config clang libclang-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev mesa-vulkan-drivers libfontconfig-dev libfreetype-dev
+      - name: Windows build dependencies
+        if: runner.os == 'Windows'
+        run: printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - name: Keep unchanged sources fresh
+        run: scripts/ci-sources restore
+      # Compile the screenshot harness everywhere, even without a desktop.
+      # Disable optimized dev dependencies in CI to reduce test compile time.
+      - name: Pick packages
+        run: echo "PKGS=-p apollo-app -p apollo-shell" >>"$GITHUB_ENV"
+      - name: Build tests
+        id: build
+        run: |
+          cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run
+          if [ "$RUNNER_OS" = Linux ]; then
+            bash scripts/test-base --no-opt --no-run
+          fi
+      - name: Note the sources the cache was built from
+        if: env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true'
+        run: scripts/ci-sources record
+      - name: Save build cache
+        if: env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cache-paths
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Tests
+        run: |
+          only=()
+          if [ "$RUNNER_OS" != Linux ]; then
+            for t in tests/*.rs; do
+              name=$(basename "$t" .rs)
+              [ "$name" = shot_pixels ] || only+=(--test "$name")
+            done
+            only+=(--bins --lib)
+          fi
+          threads=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            threads=(-- --test-threads 4)
+          fi
+          cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-fail-fast "${only[@]}" "${threads[@]}"
+      # After a failed test too: one push shows everything that is wrong. The job fails all the same.
+      - name: Get apollo-core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
+        run: scripts/ci-core target/core
+      # A real apollo-core, crashed. By hand on a Mac.
+      - name: Claude Code comes back after a crash
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
+        timeout-minutes: 10
+        run: |
+          APC_BIN="$PWD/target/core" scripts/test-resume cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --bins
+      # The app installs the release of apollo-core there.
+      - name: The app on a real WSL
+        id: wsl
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        timeout-minutes: 25
+        run: |
+          program=$(cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1 | tr -d '\r')
+          APC_BIN="$PWD/target/core" scripts/on-wsl "$(cygpath -u "$program")" target/debug/apollo-app.exe target/wsl
+      - name: Keep the picture
+        if: ${{ !cancelled() && steps.wsl.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wsl
+          path: target/wsl
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Test Windows installer and uninstaller
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        shell: powershell
+        run: |
+          ./scripts/test-install-windows.ps1
+          ./scripts/test-uninstall-windows.ps1
+      # Our Windows GPUI copy is outside the workspace, so the suite above never
+      # runs its tests. The runner has no GPU: its WARP device is the software
+      # renderer people without one get.
+      - name: Windows renderer tests (WARP)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
+        run: cargo test --locked --config 'profile.dev.package."*".opt-level=0' -p gpui-pre-windows --lib
+      # Windows runners lack an interactive desktop. Linux uses headless Vulkan in the suite above;
+      # macOS exercises the native window renderer here.
+      - name: Screenshot pixels
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform == 'macos-aarch64' }}
+        timeout-minutes: 5
+        env:
+          APOLLO_SHOT_NATIVE_TEST: "1"
+        run: |
+          cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --test shot_pixels
+      - name: Windows of Apollo on a real apollo-core
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform == 'linux-x86_64' }}
+        timeout-minutes: 15
+        run: |
+          program=$(cargo test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run --message-format=json-render-diagnostics |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1)
+          APC_BIN="$PWD/target/core" scripts/on-core "$program"
+      - name: Test vendored gpui-base
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform == 'linux-x86_64' }}
+        run: bash scripts/test-base --no-opt -- --test-threads 4
+      - name: Install Bun
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then # Its installer needs unzip, which is not there.
+            curl -fsSLo "$RUNNER_TEMP/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip
+            7z x -y -o"$RUNNER_TEMP/bun" "$RUNNER_TEMP/bun.zip" > /dev/null
+            cygpath -w "$RUNNER_TEMP/bun/bun-windows-x64" >> "$GITHUB_PATH"
+          else
+            curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
+            echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+          fi
+      # Rust: what nothing on this system uses, with every public item of our crates counted.
+      # Mods: a file, export, import or method without a user.
+      - name: Nothing unused
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python=python3
+          if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+          $python scripts/dead-code.py test --locked $PKGS \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.apollo-shell.opt-level=0' \
+            --no-run
+          bun install --frozen-lockfile
+          bun test scripts/unused.test.ts
+      # What the Changes page has git do to a person's files, with each system's own git and shell.
+      - name: Test Changes on real repositories
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform != 'linux-x86_64' }}
+        run: bun test scripts/changes-repo.test.ts --timeout 60000
+      - name: Test Bun scripts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform == 'linux-x86_64' }}
+        run: |
+          bun install --frozen-lockfile
+          bun run test:scripts
+      - name: Only one name
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform == 'linux-x86_64' }}
+        run: scripts/check-name
+      - name: Check documentation
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform == 'linux-x86_64' }}
+        run: |
+          bun test scripts/docs.test.ts scripts/mac-notarize.test.ts
+          bun scripts/docs.ts check
