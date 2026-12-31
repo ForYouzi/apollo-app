@@ -172,7 +172,8 @@ jobs:
             --test shot_pixels
       - name: Windows of Apollo on a real apollo-core
         if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform == 'linux-x86_64' }}
-        timeout-minutes: 15
+        # All of them take a bit less than 15 minutes, one after the other.
+        timeout-minutes: 30
         run: |
           program=$(cargo test --locked $PKGS \
             --config 'profile.dev.package."*".opt-level=0' \

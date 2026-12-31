@@ -459,8 +459,10 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     look.run("agent.focus", json!({ "terminal": last }));
     until(&mut look, "it is shown", |look| agents(look).contains(&(last.clone(), true)));
     look.wait();
-    // Tab: the keys go to the program.
-    look.keys("tab ctrl-d");
+    // Tab: the keys go to the program. It is listed before it reads, and a Ctrl+D from before that may get lost on Windows.
+    look.keys("tab h i enter");
+    until(&mut look, "the last child reads", |_| other("terminal.read", json!({ "terminal": last }))["text"].as_str().unwrap().matches("hi").count() == 2);
+    look.keys("ctrl-d");
     until(&mut look, "its starter is there again", |look| agents(look).contains(&(starter.clone(), true)) && look.edit(|this, _, _| this.overlays.is_empty()));
     look.take("back-at-starter");
 
