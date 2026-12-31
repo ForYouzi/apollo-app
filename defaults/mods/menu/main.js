@@ -22,8 +22,6 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
-// What people call the agent that started another: its name, its pane's, else the core's.
-const nameOf = (t) => t.agent_name || panes().find((p) => p.terminal === t.address)?.name || t.name || t.address;
 
 function items(p, git) {
   p = p ?? {};
@@ -56,7 +54,7 @@ function items(p, git) {
                 : ["Send right-clicks to pane", "terminal.right_click", { terminal: term.address, to: "program" }],
             ]
           : []),
-        ...(parent ? [[`Send back to ${nameOf(parent)}`, "terminal.park", { terminal: term.address }]] : []),
+        ...(parent ? [[`Send back to ${parent.names.short}`, "terminal.park", { terminal: term.address }]] : []),
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
       ];
     }
@@ -83,7 +81,7 @@ function items(p, git) {
       const alone = agents().filter((a) => a.tab === agent.tab).length < 2;
       // What takes the name off that its card shows.
       const named = agent.agent_name ? ["agent.rename", { terminal, name: "" }] : agent.pane_name ? ["pane.rename", { pane, name: "" }]
-        : alone && spaces().some((s) => s.tabs.some((c) => c.id === agent.tab && c.named)) ? ["tab.rename", { id: agent.tab, name: "" }] : null;
+        : alone && spaces().some((s) => s.tabs.some((c) => c.id === agent.tab && c.named && !c.automatic)) ? ["tab.rename", { id: agent.tab, name: "" }] : null;
       return [
         ["Rename agent", "agent.rename", { terminal }],
         ...(named ? [["Use its own title", ...named]] : []),
@@ -91,7 +89,7 @@ function items(p, git) {
         ...(agent.status === "working" ? [["Interrupt", "agent.interrupt", { terminal }]] : []),
         ["Split right", "pane.split", { direction: "right", pane }],
         ["Split down", "pane.split", { direction: "down", pane }],
-        parent ? [`Send back to ${nameOf(parent)}`, "terminal.park", { terminal }] : ["Keep in the background", "agent.background", { terminal }],
+        parent ? [`Send back to ${parent.names.short}`, "terminal.park", { terminal }] : ["Keep in the background", "agent.background", { terminal }],
         ["Close", "pane.close", { pane }],
       ];
     }

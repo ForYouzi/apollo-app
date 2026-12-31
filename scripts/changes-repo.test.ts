@@ -421,7 +421,7 @@ describe("nothing a person wrote is lost", () => {
   });
   test("ticking an agent's committed answer is not resolving its comment", async () => {
     const { h, p, cx, comment, done } = await start(); saved.set(p.key, { ...readReview(null), comments: [comment] }); p.review = readReview(saved.get(p.key)); p.build = () => {}; p.color = () => {};
-    p.paste = async () => null; p.give({ address: "t1", program: { name: "Claude" } }, cx); await done(); h.write("f", "newer\n"); h.git("commit", "-qam", "agent"); h.kept.review = saved.get(p.key); h.kept.about = h.kept.review.comments;
+    p.paste = async () => null; p.give({ address: "t1", names: { short: "Claude" } }, cx); await done(); h.write("f", "newer\n"); h.git("commit", "-qam", "agent"); h.kept.review = saved.get(p.key); h.kept.about = h.kept.review.comments;
     await h.open(); p.view(h.file("f"), cx); await done(); h.kept.review = saved.get(p.key); await h.open(); expect(h.repo.counts.new).toBe(0); p.tidy(); expect(saved.get(p.key).comments).toHaveLength(1);
     // Committed just as it was given: then it is over.
     // Neither is a long time, nor a comment of an older version that does not know what it was given on.

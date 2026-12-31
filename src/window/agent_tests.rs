@@ -179,7 +179,7 @@ fn a_new_terminal_has_the_names_of_its_pane_and_space_from_its_start() {
 
 #[gpui::test]
 fn launch_names(cx: &mut gpui::TestAppContext) {
-    use serde_json::json;
+    use serde_json::{Value, json};
     if !running_alone("launch_names") { return; }
     let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[]}));
     let (send, requests) = std::sync::mpsc::channel();
@@ -194,23 +194,19 @@ fn launch_names(cx: &mut gpui::TestAppContext) {
         this.core = core;
         this.documents.entry(String::new()).or_default().available = true;
     });
-    for (name, args, pane, space) in [
-        ("space.new", json!({"folder":"/src/storefront"}), "storefront #1", "storefront"),
-        ("tab.new", json!({"name":"release"}), "storefront #2", "storefront"),
-        ("pane.split", json!({"direction":"right"}), "storefront #3", "storefront"),
-        ("space.new", json!({"name":"店面","folder":"/src/storefront"}), "店面 #1", "店面"),
+    for (name, args, given, order) in [
+        ("space.new", json!({"folder":"/src/storefront"}), [Value::Null, Value::Null], "1.1"),
+        ("tab.new", json!({"name":"release"}), [Value::Null, "release".into()], "2.1"),
+        ("pane.split", json!({"direction":"right"}), [Value::Null, "release".into()], "2.2"),
+        ("space.new", json!({"name":"店面","folder":"/src/storefront"}), ["店面".into(), Value::Null], "1.1"),
     ] {
         view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
         cx.run_until_parked();
         let labels = requests.try_recv().unwrap();
-        assert_eq!((labels["apollo.pane-name"].as_str(), labels["apollo.space-name"].as_str()), (Some(pane), Some(space)), "{name}: {labels}");
-        // As the window calls it once it is there.
-        view.update_in(cx, |this, _, _| {
-            let space = this.model.active_space().unwrap();
-            let id = labels["apollo.pane"].as_str().unwrap();
-            let node = space.tabs.iter().find_map(|t| t.root.find(id)).unwrap();
-            assert_eq!(this.model.default_pane_name(space, node, "/"), pane);
-        });
+        // Core names it by these. What nobody named has no label, so core knows that.
+        assert_eq!(["apollo.given-space", "apollo.given-tab"].map(|label| labels[label].clone()), given, "{name}: {labels}");
+        assert_eq!((&labels["apollo.order"], &labels["apollo.given-pane"]), (&json!(order), &Value::Null), "{name}: {labels}");
+        for old in ["apollo.pane-name", "apollo.space-name", "where"] { assert_eq!(labels[old], Value::Null, "{name}: {old}"); }
     }
     // Two at once, in one space: the second counts the one that is on its way.
     view.update_in(cx, |this, window, cx| for name in ["one", "two"] { this.run_as("tab.new", json!({"name":name}), false, window, cx); });
@@ -1046,6 +1042,59 @@ fn closing_asks(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn everything_is_called_as_core_calls_it() {
+    in_own_process("names_of_core");
+}
+
+#[gpui::test]
+fn names_of_core(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("names_of_core") { return; }
+    let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let record = |address: &str, title: &str, names: Value| {
+        let mut record = json!({"address":address,"state":"live","title":title,"labels":{},"foreground":{"argv":["claude"]},"status":{"state":"idle","app":"claude-code"}});
+        if names.is_object() { record["names"] = names; }
+        record
+    };
+    let names = |short: &str, given: bool| json!({"agent":if given { short.to_owned() } else { format!("shop \u{b7} {short}") },"short":short,"given":given,"tab":"Fix the login","workspace":"shop","folder":"web","cwd":"/src/web"});
+    view.update_in(cx, |this, window, cx| {
+        this.core = crate::apc::with_test_rpc(|_| Some(Ok(json!({}))));
+        this.documents.entry(String::new()).or_default().available = true;
+        this.model.add_space("s", "", "/src/old", crate::model::Tab::new("t", "", "p", "t1"));
+        this.model.split("p", crate::layout::Axis::Row, "p2", "t2");
+        this.model.add_tab("s", crate::model::Tab::new("t3", "", "p3", "t3"));
+        this.terminals_listed(json!({"terminals":[record("t1", "* Fix the login", names("Fix the login", false)), record("t2", "", names("web #2", false)), record("t3", "Secret plan", Value::Null)]}), window, cx);
+        this.publish(cx);
+    });
+    let published = |what: &str| if what == "terminals" { crate::mods::published_terminals() } else { crate::mods::published(what) };
+    let short = |what: &str| published(what).as_array().unwrap().iter().map(|one| one["names"]["short"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    // One that core says nothing of yet is called by its program, whatever its title is.
+    for what in ["agents", "panes", "terminals"] { assert_eq!(short(what), ["Fix the login", "web #2", "Claude Code"], "{what}"); }
+    assert_eq!(published("terminals")[0]["names"], names("Fix the login", false), "all of it, for mods");
+    let space = published("spaces")[0].clone();
+    assert_eq!((&space["name"], &space["named"]), (&json!("shop"), &json!(false)));
+    assert_eq!([0, 1].map(|i| (space["tabs"][i]["title"].clone(), space["tabs"][i]["name"].clone())), [(json!("Fix the login"), json!("1")), (json!("Claude Code"), json!("2"))]);
+    assert_eq!(published("panes")[1]["default_name"], "web #0", "its folder, and the number that a pane has");
+    view.update_in(cx, |this, window, cx| {
+        assert_eq!((this.names_of("t1").agent.as_str(), this.place_of("t1").as_deref()), ("shop \u{b7} Fix the login", Some("shop")));
+        assert_eq!(crate::logs::terminal("t1"), "t1", "a title is no name for the log");
+        // What a person types shows at once, before core says it too.
+        this.run_as("pane.rename", json!({"pane":"p2","name":"server"}), false, window, cx);
+        this.run_as("tab.rename", json!({"id":"t","name":"deploy"}), false, window, cx);
+        this.run_as("space.rename", json!({"id":"s","name":"Store"}), false, window, cx);
+        assert_eq!((this.names_of("t2").agent.as_str(), this.place_of("t1").as_deref()), ("server", Some("Store / deploy")));
+        this.publish(cx);
+    });
+    let space = published("spaces")[0].clone();
+    assert_eq!((&space["name"], &space["tabs"][0]["title"], short("panes")[1].as_str()), (&json!("Store"), &json!("deploy"), "server"));
+    // A machine that is away has no terminals in the list. What they are called stays.
+    view.update_in(cx, |this, _, _| {
+        this.live.clear();
+        assert_eq!(this.names_of("t1").short, "Fix the login");
+    });
+}
+
+#[test]
 fn an_agent_that_another_one_started_calls_once_when_it_needs_the_person() {
     in_own_process("child_calls");
 }
@@ -1071,7 +1120,7 @@ fn child_calls(cx: &mut gpui::TestAppContext) {
     assert_eq!(now("working"), [""; 0]);
     let called = now("blocked");
     assert_eq!(called.len(), 1, "{called:?}");
-    assert!(called[0].contains(" needs you | local / ") && called[0].ends_with("| t3"), "{called:?}");
+    assert_eq!(called, ["Claude Code needs you | local | t3"], "the space, and no tab that nobody named");
     for state in ["blocked", "working", "done", "working", "idle"] { assert_eq!(now(state), [""; 0], "{state}"); }
     assert_eq!(now("blocked").len(), 1, "the next question");
 }

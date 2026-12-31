@@ -124,20 +124,13 @@ impl AppWindow {
         }
     }
 
-    /// What the agents lists call it.
-    fn peek_name(&self, agent: &str) -> String {
-        let said = |key: &str| self.live.get(agent)?[key].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-        said("agent_name").or_else(|| self.was_called(agent)).or_else(|| said("name")).or_else(|| said("template"))
-            .or_else(|| self.program(agent)["name"].as_str().map(str::to_owned)).unwrap_or_else(|| agent.to_owned())
-    }
-
     /// The peek with its field: `screen` is its bar and its terminal. Whoever has the keys, the field
     /// is the same but for its bar, its cursor and the color of its border.
     pub(super) fn with_peek_field(&self, screen: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let Some((agent, field)) = self.peek_field() else { return screen };
         let z = settings::z;
         let (keys, asks, empty) = (self.peek_keys, self.model.status(agent) == Some("blocked"), field.input.read(cx).value().is_empty());
-        let hint = if asks { "Tab to answer with keys".to_owned() } else { format!("Message to {}", self.peek_name(agent)) };
+        let hint = if asks { "Tab to answer with keys".to_owned() } else { format!("Message to {}", self.names_of(agent).agent) };
         let line = if keys { "Tab: back to the text" } else if asks && !empty { "Tab to answer with keys" } else { "Enter sends · Shift+Enter: new line · Tab: keys to the program" };
         let (input, to) = (field.input.clone(), agent.to_owned());
         let write = div()

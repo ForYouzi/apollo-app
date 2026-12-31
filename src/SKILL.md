@@ -84,7 +84,8 @@ A name means one agent on its machine: one that is in use fails. apollo-core kee
 agent, so it is there after a restart, in every window and in Apollo TUI. Where a command takes
 `--terminal`, that name works too: `apollo-app do agent.focus --terminal "Fix login"`.
 `ls` and `status` (in `terminals`) print it as `agent_name` for each terminal, `null` without one; `status` also has the
-one of the agent that is shown. In `ls`, `started` has the terminals an agent started that have no pane. Its address and its `apc run --name` stay as they are.
+one of the agent that is shown. What a person sees is `names` in `ls`: `agent` is the whole name (`Shop · Fix the login`),
+`short` the same without the space. Call an agent by that name when you speak to a person, not by its address. In `ls`, `started` has the terminals an agent started that have no pane. Its address and its `apc run --name` stay as they are.
 
 After a crash or a restart, agents come back in their conversations when their hook is installed:
 `apollo-app integration status`, `install <agent>`, `update`, `uninstall <agent>`, with `--machine <name>`

@@ -267,9 +267,7 @@ the Files panel the keyboard (arrow keys, Enter, Esc) once it shows; the command
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a
 panel without it. `tab.new {mod: "changes", props: {root, on, wide: true}}` opens one repository in a
 tab. Comments and viewed marks are kept per machine and repository in `shared()`.
-`sheet-pane` draws pane headers: its agent's name, else the pane's name, else what the agent says it is
-doing, else the pane's `default_name` (`storefront #1`: the space, and the smallest number free there when
-the pane was made). A double-click renames the agent, or the pane when no agent runs there. There is no
+`sheet-pane` draws pane headers with `names.short` of what the pane shows. A double-click renames the agent, or the pane when no agent runs there. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
 show their folder's git branch.
@@ -924,7 +922,7 @@ The main ones:
   in beside it like any tab), `tab.close {id?, confirmed?, keep_agents?}` (closing the last tab
   closes its space and asks first unless confirmed; `keep_agents: true`: its agents run on in the
   background, and only the rest ends, so it asks only when there is some),
-  `tab.rename {id?, name}` ("": its number again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
+  `tab.rename {id?, name}` ("": called after its first agent again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
   skip settled tabs).
@@ -949,8 +947,7 @@ The main ones:
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}` (both: a sub-agent `terminal.show` put there stays), `pane.go {direction}`,
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name` and `agents()[i].pane_name`, kept with its tab, so every
-  window shows it; its header, the tab bar and agents list show it in place of the title an
-  agent sets, the tab bar until someone names the tab; the agent's own name comes before it), `pane.resize {direction, pane?, px? | share?}` (moves
+  window shows it; it stands for the title an agent sets, and the agent's own name comes before it), `pane.resize {direction, pane?, px? | share?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard
   resize mode is a mod that runs it on h/j/k/l; `share`, 0 to 1, instead gives the pane that much of
   the nearest split on that axis, also in a tab in the back, and answers `{share}`: what it has then),
@@ -1042,10 +1039,17 @@ The main ones:
   the document `apollo.names`, so they are there after a restart, in every window and in Apollo TUI.
   A name belongs to that kind of agent: with none running in the terminal, or another kind, it isn't
   shown and others can take it, and it is back when its agent runs there again. It answers once
-  core has saved it. With `kind`, it fails when another kind runs there now, or the name left there is another kind's. Read it as `agent_name`
+  core has saved it. With `kind`, it fails when another kind runs there now, or the name left there is another kind's. Read what someone gave as `agent_name`
   on `agents()`, `panes()`, `terminals()` and a space's tabs. It never changes a pane's or tab's
   name, nor the address or `apc run --name` agents talk to it by.
   Every command with `terminal` takes the name of an agent too: `terminal.peek {terminal: "Fix login"}`.
+  **What to call things:** show `names` of `agents()`, `panes()` and `terminals()`, `title` of a tab and `name` of a
+  space. apollo-core works them out, so Apollo, Apollo TUI, `apc ls` and messages between agents say the same.
+  `names.agent` is the whole name: the one someone gave (to the agent, else its pane, else its tab when it is alone
+  there) or the one of `apc run --name`, alone; else the space and the title of its session (`Shop · Fix the login`),
+  and before it has one its folder and its pane's number (`Shop · api #2`). `names.short` is without the space, for
+  where that is on the screen already. A tab is called after its first agent, and an unnamed space after the
+  checkout of its first terminal. Don't make names from `title`, `name` or `program` yourself.
   What looks like an address (`t7`, `box/t7`) is only ever one. `box/Fix login` is only the one on `box`. A name without a machine that
   agents on two machines have fails, and the error lists their addresses.
   `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
@@ -1133,7 +1137,7 @@ From a shell:
 ```sh
 apollo-app do tab.new --name "fix login" --argv '["claude"]' --task "look at the login bug"
 apollo-app do pane.split:right
-apollo-app ls          # spaces, their tabs and terminals, with `agent_name` (sub-agents under their parent, in `started`)
+apollo-app ls          # spaces, their tabs and terminals, with `names` and `agent_name` (sub-agents under their parent, in `started`)
 apollo-app status      # what's on screen: layout, focus, overlays, zoom, errors from files and mods; `terminals`, each with `agent_name`
                        # --space <id or name>: only that one; --mine: the one your terminal is in; --table: to read
 apollo-app commands    # every command and its arguments; --schema: JSON Schema of them and of every answer
@@ -1236,8 +1240,8 @@ What's about the user, never a look:
   It counts as soon as the file is saved. `APOLLO_APP_LOG=debug` sets it for one start.
   What fails again and again is one line until it works again. At no level does the log have
   what is typed or printed, prompts, arguments, the clipboard, contents of files, keys,
-  or what a server, ssh, an agent or a mod says; only the names of agents, panes, spaces,
-  machines and mods.
+  or what a server, ssh, an agent or a mod says, such as the title of a session; only the names that people
+  gave agents, panes and spaces, and those of machines and mods.
 - `updates`: In release builds, `"auto"` (default) and `"notify"` both check
   hourly and only notify you. `"off"` checks only on Check now or
   `app.check_updates`. Download opens Apollo's GitHub Releases page;

@@ -48,15 +48,10 @@ export default class Peek extends View {
     const st = this.status();
     const pic = icon(k?.program, 14, t.foreground);
     const parent = k?.parent ? terminals().find((p) => p.address === k.parent) : null;
-    const pane = panes().find((p) => p.terminal === terminal), home = Boolean(pane);
-    const given = (k) => k?.agent_name || panes().find((p) => p.terminal === k?.address)?.name;
-    // What an agent says it is at work on, without its status glyph, as its card shows it.
-    const doing = (k) => k.program?.agent && k.title !== k.address ? (k.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").trim() : "";
+    const home = panes().some((p) => p.terminal === terminal);
     // A pane stays on its terminal's machine: without a space there, nothing can keep it. One in the
     // background gets a new space.
     const listed = agents().find((a) => a.address === terminal), background = Boolean(listed?.background);
-    // Its card calls it by what its pane and its tab were called, or by what it is at work on.
-    const was = background && !listed.starter ? listed.pane_name || (listed.tab_name !== k?.program?.name && listed.tab_name) || doing(k) : "";
     const machine = terminal?.includes("/") ? terminal.split("/")[0] : null, room = home || background || spaces().some((s) => (s.machine ?? null) === machine);
     // One that another agent started: "↳ tests · working · from claude".
     const child = !home && Boolean(listed?.starter), dot = () => div().flex_none().text_color(t.dim).child("·");
@@ -73,11 +68,11 @@ export default class Peek extends View {
       .when(!child, (el) => el.child(div().w(12).flex_none().text_color(t[st] ?? t.dim).when(st === "working", (el) => el.frames(SPIN, 90)).child(glyph)))
       .when(child, (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).flex_none().text_color(t.dim)))
       .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().truncate().font_semibold().text_color(t.foreground).child(given(k) || was || (!st && pane?.default_name) || k?.name || k?.template || k?.program?.name || terminal || ""))
+      .child(div().truncate().font_semibold().text_color(t.foreground).child(k?.names.short ?? terminal ?? ""))
       .when(child, (el) => el.child(dot()))
       .when(Boolean(st), (el) => el.child(div().flex_none().text_color(t[st] ?? t.dim).child(WORDS[st] ?? st)))
       .when(child && Boolean(parent), (el) => el.child(dot()))
-      .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${given(parent) || parent.name || doing(parent) || parent.program?.name || parent.address}`)))
+      .when(Boolean(parent), (el) => el.child(div().truncate().text_color(t.dim).child(`from ${parent?.names.short}`)))
       .child(div().flex_1())
       .when(room, (el) =>
         el.child(

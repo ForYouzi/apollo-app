@@ -273,17 +273,17 @@ function hereEntries(terminal) {
     else if (agent.pane_name) add("Agent", "Use the agent's own title", "pane.rename", { pane: agent.pane, name: "" }, "automatic name");
   }
   if (tab?.named) add("Tab", "Take the tab's name away", "tab.rename", { id: tab.id, name: "" }, "automatic own title number");
-  const title = apart(everyone, agentName);
+  const title = apart(everyone, (a) => a.names.agent);
   for (const a of everyone) if (a !== agent) add("Agent", `Go to agent: ${title(a)}`, "agent.focus", { terminal: a.address }, `switch ${a.space_name ?? ""} ${a.program?.name ?? ""} ${a.status ?? ""}`);
   const parent = own?.parent && live.find((k) => k.address === own.parent);
-  if (parent && panes().some((p) => p.terminal === terminal)) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  if (parent && panes().some((p) => p.terminal === terminal)) add("Agent", `Send back to ${parent.names.short}`, "terminal.park", { terminal }, "sub-agent helper parent");
   else if (agent?.pane) add("Agent", "Keep agent in the background", "agent.background", { terminal }, "detach hide run on without a tab");
   if (tab && everyone.some((a) => a.tab === tab.id)) add("Tab", "Close tab, keep agents", "tab.close", { id: tab.id, keep_agents: true }, "background detach run on");
   const shown = new Set(panes().map((p) => p.terminal));
   // Those in the background that no agent there started.
   const loose = new Set(everyone.filter((a) => a.background && !a.starter).map((a) => a.address));
   const helpers = live.filter(k => (k.parent || loose.has(k.address)) && k.state === "live" && !shown.has(k.address));
-  const named = apart(helpers, (k) => loose.has(k.address) && agentName(everyone.find((a) => a.address === k.address)) || helperName(k));
+  const named = apart(helpers, (k) => k.names.short);
   for (const k of helpers) {
     const name = named(k);
     if (loose.has(k.address)) {
@@ -343,16 +343,6 @@ function ownLines(command) {
     const title = typeof args.name === "string" && args.name.trim() ? args.name : `Run ${args.line}`;
     return [{ name: "shell.run", args, group: "Terminal", title, words: `${args.line} my own command key shell`, modArgs: command.args, id: entryId("shell.run", args) }];
   });
-}
-
-// What a person knows an agent by: its name, its pane's, else what it says it does.
-const helperName = (k) => k.agent_name || k.name || k.template || k.program?.name || k.address;
-// One in the background goes by what its pane and its tab were called, or by its title, as on its card.
-const backgroundName = (a) => a.agent_name || a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || (a.title !== a.address && a.title);
-function agentName(a) {
-  if (!a.pane) return a.background && !a.starter && backgroundName(a) || helperName(terminals().find((k) => k.address === a.address) ?? a);
-  const says = (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}~/]+/u, "").trim();
-  return a.agent_name || a.pane_name || (says && !/^[~/]|^[A-Za-z]:\\|@/.test(says) ? says : a.program?.name || a.address);
 }
 
 // `start`: the agents this space's machine can start.

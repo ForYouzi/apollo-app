@@ -3,6 +3,7 @@
 // looks each up in the palette's list. One that has no place there needs a reason in its LEFT_OUT.
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { called } from "./called";
 
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 type Command = { name: string; args: { name: string; required: boolean }[]; about: string };
@@ -40,7 +41,7 @@ const openOverlay = (spec: any) => run(`${spec.mod}.${spec.props?.action}`, {});
 class Element { constructor(found: any[] = []) { return new Proxy(this, { get: (_t, key) => (...args: any[]) => { if (key === "on_click") found.push(args[0]); if (key === "when" && args[0]) args[1](new Element(found)); return new Element(found); } }) as any; } }
 const clicks: any[] = [], element = () => new Element(clicks);
 const apollo: Record<string, any> = {
-  ...Object.fromEntries(["spaces", "panes", "agents", "terminals", "machines", "layout"].map((k) => [k, () => (world as any)[k]])),
+  ...Object.fromEntries(["spaces", "panes", "agents", "terminals", "machines", "layout"].map((k) => [k, () => ["agents", "terminals"].includes(k) ? called((world as any)[k]) : (world as any)[k]])),
   commands: () => commands, machineRecords: () => [], machineLabel: (name: string) => name, focused: () => ({ terminal: "t1" }),
   layouts: () => ["main", "terminals"], layoutOptions: () => ({}), themes: () => [["apollo"], ["graphite"], ["ink"], ["moss"], ["atom-one-dark"], ["paper", true]].map(([name, light]) => ({ name, light: Boolean(light) })),
   settings: () => ({ dark: world.dark }), shared: (key: string) => key === "agents.sort" ? world.sort : undefined, setShared() {}, theme: () => ({}), keys: () => [], directKey: () => null,

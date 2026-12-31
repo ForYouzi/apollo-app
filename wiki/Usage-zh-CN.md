@@ -49,6 +49,8 @@ apollo-core 重启时，或与其他机器的连接中断时，程序会继续�
 
 右键点击智能体或它的窗格并选择 **Rename agent**，可以为它命名。命令面板中也有这一项，用于你当前所在的智能体。每个智能体都可以命名，包括由其他智能体启动的和其他机器上的。右键点击智能体还可以把它连同它启动的智能体固定到顶部、中断它、拆分它的窗格或关闭它；选择 **Use its own title** 会去掉你起的名称。
 
+你没有起名时，智能体以它的会话标题命名；还没有标题时，以它的文件夹和窗格编号命名，例如 `api #2`。标签页以它的第一个智能体命名，空间以它的第一个终端所在的检出目录命名。Apollo TUI、`apc ls` 和智能体之间的消息使用同样的名称，并在前面加上空间：`Shop · Fix the login`。
+
 一个名称在它的机器上只指一个智能体。如果那里已有另一个智能体用了它，输入框会显示 **Agent name already in use**。如果两个智能体还是得到了同一个名称，例如两个程序同时命名，较早的那个保留它，后一个得到带编号的名称，例如 `Fix login 2`。
 
 名称由 apollo-core 保存。Apollo、apollo-core 或电脑重启后它仍然在，每个窗口和 Apollo TUI 都会显示它。名称属于这个智能体：它结束后，或者终端中运行另一类智能体时，显示平常的名称，别的智能体也可以使用这个名称。这个智能体再次在那里运行时，你起的名称会恢复。
@@ -306,10 +308,10 @@ Apollo 在自己的主目录 `~/.config/apollo-app` 中写入 `app.log`。每条
 2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.1
 2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.0
 2026-12-29T17:31:40.007Z info  app[4242]: machine "devbox": unreachable
-2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "storefront #1", space "storefront"): core says unavailable
+2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "server", space "storefront"): core says unavailable
 ```
 
-终端用它的地址指明，并在括号中写出它的智能体、窗格和空间的名称，没有的则省略。
+终端用它的地址指明，并在括号中写出你给它的智能体、窗格和空间起的名称，没有的则省略。
 apollo-core 用同样的格式写入它自己的[日志](https://github.com/apollo-dev-tools/apollo-core/wiki/Usage-zh-CN#日志)。
 
 在 `settings.json` 中选择记录多少内容：
@@ -331,7 +333,7 @@ apollo-core 用同样的格式写入它自己的[日志](https://github.com/apol
 
 日志绝不包含你输入的内容、程序的输出、提示词和消息、程序的参数、剪贴板、文档和设置的内容，以及密钥。
 ssh、服务器、智能体或 mod 给出的信息可能引用这些内容。因此日志用 Apollo 自己的话说明什么失败了，并附上错误代码。
-日志会包含终端地址，智能体、窗格、空间、机器和 mod 的名称，以及 Apollo 主目录中的路径。
+日志会包含终端地址，你给智能体、窗格和空间起的名称，机器和 mod 的名称，以及 Apollo 主目录中的路径。
 从 shell 启动的窗口只在那里输出它无法启动的原因。
 
 [首页](Home-zh-CN) · [English](Usage)

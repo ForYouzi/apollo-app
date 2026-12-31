@@ -6,7 +6,7 @@
 use crate::layout::{Axis, Content, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 /// A named piece of work in a space: its terminals and how they're split.
 #[derive(Clone, Debug)]
@@ -86,12 +86,12 @@ pub struct Model {
     /// The selected space.
     pub active: Option<String>,
     pub recent: Vec<Recent>,
-    /// Each pane's live folder, for its display name.
-    pub pane_folders: BTreeMap<String, String>,
+    /// What core calls each terminal. The last ones stay while a machine is away.
+    pub names: HashMap<String, Names>,
     pub agents: HashMap<String, Agent>,
     seq: u64,
-    /// Where each terminal works now: its repo (worktrees included) and branch.
-    pub folder_info: HashMap<String, FolderInfo>,
+    /// The git branch in the folder of each terminal.
+    pub branches: HashMap<String, Option<String>>,
 }
 
 /// Apollo's attention priority: blocked > done > working > idle > nothing.
@@ -265,21 +265,31 @@ impl Model {
         self.spaces.iter_mut().flat_map(|p| p.tabs.iter_mut()).find(|c| c.root.find(node).is_some())
     }
 
-    /// Adds a space at the end and selects it.
-    /// What a space is called: its name, else its first terminal's checkout
-    /// (a worktree's own folder; outside git its folder), as Apollo names workspaces.
+    /// What core says of the first terminal in there that it says it of.
+    fn said<'a>(&'a self, tabs: &'a [Tab], of: impl Fn(&'a Names) -> Option<&'a String>) -> Option<String> {
+        let mut terminals = tabs.iter().flat_map(|c| c.root.terminals()).filter_map(|n| self.names.get(n.terminal()?));
+        terminals.find_map(|names| of(names).filter(|name| !name.is_empty()).cloned())
+    }
+
+    /// What a space is called: the name someone gave it, else what core calls it. One without a
+    /// terminal has only its folder.
     pub fn space_name(&self, p: &Space, home: &str) -> String {
         if !p.name.is_empty() {
             return p.name.clone();
         }
-        let first = p.tabs.iter().flat_map(|c| c.root.terminals()).next();
-        let folder = first
-            .and_then(|n| n.terminal().and_then(|a| self.folder_info.get(a)).map(|f| f.top.clone()).or_else(|| self.pane_folders.get(&n.id).cloned()))
-            .unwrap_or_else(|| p.folder.clone());
-        folder_name(&folder, home)
+        self.said(&p.tabs, |names| names.workspace.as_ref()).unwrap_or_else(|| folder_name(&p.folder, home))
     }
 
-    /// What a tab is called: its name, else its place in its space (1, 2, ...).
+    /// What the tab bar calls a tab: the name someone gave it, else what core calls it. None: it has no
+    /// terminal that core knows, and nobody named it.
+    pub fn tab_title(&self, c: &Tab) -> Option<String> {
+        if !c.name.is_empty() && !c.automatic {
+            return Some(c.name.clone());
+        }
+        self.said(std::slice::from_ref(c), |names| names.tab.as_ref()).or_else(|| Some(c.name.clone()).filter(|name| !name.is_empty()))
+    }
+
+    /// A tab's name, else its place in its space (1, 2, ...).
     pub fn tab_name(p: &Space, c: &Tab) -> String {
         if !c.name.is_empty() {
             return c.name.clone();
@@ -287,10 +297,11 @@ impl Model {
         (p.tabs.iter().position(|x| x.id == c.id).unwrap_or(0) + 1).to_string()
     }
 
-    /// What a pane is called while nobody gave it or its agent a name: its space and its number there
-    /// (`storefront #1`).
+    /// What a pane is called while nothing says more: its folder and its number in its space
+    /// (`storefront #1`). One without a terminal has the name of its space.
     pub fn default_pane_name(&self, p: &Space, pane: &Node, home: &str) -> String {
-        format!("{} #{}", self.space_name(p, home), pane.number.unwrap_or_default())
+        let folder = pane.terminal().and_then(|a| self.names.get(a)).map(|names| names.folder.clone()).filter(|folder| !folder.is_empty());
+        format!("{} #{}", folder.unwrap_or_else(|| self.space_name(p, home)), pane.number.unwrap_or_default())
     }
 
     /// Rearranges existing panes in one tab without changing their terminal addresses.
@@ -608,11 +619,28 @@ pub fn addresses(node: &Node) -> Vec<String> {
     node.terminals().iter().filter_map(|n| n.terminal().map(str::to_owned)).collect()
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct FolderInfo {
-    /// The checkout's top folder (a worktree's own), else the folder itself.
-    pub top: String,
-    pub branch: Option<String>,
+/// What a terminal is called, from its record in core: everybody shows these. They can hold the title
+/// that a program set, so they never go into the log.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Names {
+    /// The whole name. `short` is without the space, for where that is on the screen already.
+    pub agent: String,
+    pub short: String,
+    /// A person gave it.
+    pub given: bool,
+    /// Those of a terminal in a pane.
+    pub tab: Option<String>,
+    pub workspace: Option<String>,
+    /// The name of the checkout it is in, `~` for the home folder.
+    pub folder: String,
+    /// The folder in full.
+    pub cwd: String,
+}
+
+impl Names {
+    /// As if a person had called it that.
+    pub fn called(self, name: String) -> Self { Self { agent: name.clone(), short: name, given: true, ..self } }
 }
 
 /// A space as mods see it. `name` is what to call it; `named`: someone gave it
@@ -771,10 +799,16 @@ mod tests {
         m.add_tab("p1", Tab::new("c3", "", "x3", "t3"));
         let p = m.space("p1").unwrap().clone();
         assert_eq!(m.space_name(&p, "/home/me"), "~");
-        m.pane_folders.insert("x1".into(), "/src/notes".into());
-        assert_eq!(m.space_name(&p, "/home/me"), "notes");
-        m.folder_info.insert("t1".into(), FolderInfo { top: "/src/apollo".into(), branch: Some("main".into()) });
-        assert_eq!(m.space_name(&p, "/home/me"), "apollo");
+        let names = |workspace: &str, tab: &str| Names { tab: Some(tab.into()), workspace: Some(workspace.into()), folder: "notes".into(), ..Default::default() };
+        m.names.insert("t2".into(), names("apollo", "review"));
+        assert_eq!(m.space_name(&p, "/home/me"), "apollo", "all in it say the same");
+        m.names.insert("t3".into(), names("apollo", "Fix the login"));
+        assert_eq!(p.tabs.iter().map(|c| m.tab_title(c)).collect::<Vec<_>>(), [None, Some("review".into()), Some("Fix the login".into())]);
+        // What a person typed shows at once; what the app called it doesn't.
+        for (automatic, title) in [(false, "deploy"), (true, "Fix the login")] {
+            assert_eq!(m.tab_title(&Tab { name: "deploy".into(), automatic, ..p.tabs[2].clone() }).as_deref(), Some(title));
+        }
+        assert_eq!(["t1", "t2"].map(|t| m.default_pane_name(&p, &Node { number: Some(4), ..pane("x", t) }, "/home/me")), ["apollo #4", "notes #4"]);
         let names: Vec<String> = p.tabs.iter().map(|c| Model::tab_name(&p, c)).collect();
         assert_eq!(names.iter().map(String::as_str).collect::<Vec<_>>(), ["1", "review", "3"]);
         m.space_mut("p1").unwrap().name = "api".into();

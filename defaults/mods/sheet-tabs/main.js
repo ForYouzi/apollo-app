@@ -4,23 +4,7 @@ import { machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, 
 import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
-// Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
-const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 28;
-
-// An automatic tab name follows the pane's name, then the agent's live title.
-function label(tab, lead) {
-  const prog = lead?.program?.name;
-  if (tab.agent_name) return tab.agent_name; // The agent in its focused pane; null when the person named the tab.
-  const base = tab.named ? tab.name : prog ?? "Terminal";
-  if (lead?.name && (!tab.named || (tab.automatic && tab.name === prog))) return lead.name;
-  if (!lead?.program?.agent) return base;
-  const live = clean(lead.title);
-  // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
-  const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (!tab.named || (tab.automatic && tab.name === prog)) && telling ? live : base;
-}
 
 // Windows: whether the core, and so every terminal on this computer, runs as administrator.
 // The integrity level's id is the same in every language.
@@ -247,7 +231,7 @@ export default class Tabs extends View {
           .text_color(t.foreground).when(i === this.menu.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_click(() => pick(tab))
           .child(div().size(14).flex_none().when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14))))
-          .child(div().flex_1().min_w(0).truncate().child(label(tab, lead)))
+          .child(div().flex_1().min_w(0).truncate().child(tab.title))
           .when(tab.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
           .when(tab.status === "blocked" || tab.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])));
       }));
@@ -303,7 +287,7 @@ export default class Tabs extends View {
     const item = (c, i) => {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
       const program = lead?.program;
-      const name = label(c, lead);
+      const name = c.title;
       const ink = c.active ? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(7).items_center().flex_none().text_size("normal")

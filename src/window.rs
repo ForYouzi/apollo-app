@@ -644,8 +644,6 @@ pub struct AppWindow {
     notification_actions: VecDeque<(String, Value)>,
     /// What the last command made or why it didn't (for callers that wait for it).
     reply: Option<Value>,
-    /// The `where` label last written per terminal address.
-    written_where: HashMap<String, Value>,
     /// The names of agents, by machine; the empty key is this core.
     names: HashMap<String, crate::names::Slot>,
     /// What hooks said: by terminal the process in front there, and the conversation it has open.
@@ -827,7 +825,6 @@ impl AppWindow {
             alerts_seen: 0,
             alerted: Vec::new(),
             reply: None,
-            written_where: HashMap::new(),
             names: HashMap::new(),
             conversations: HashMap::new(),
             renaming: HashSet::new(),
@@ -1570,18 +1567,6 @@ impl AppWindow {
         }
     }
 
-    /// Live folders used for unnamed spaces; not restart state.
-    fn note_pane_folders(&mut self) {
-        let panes: Vec<(String, String)> =
-            self.model.tabs().flat_map(|c| c.root.terminals()).filter_map(|n| Some((n.id.clone(), n.terminal()?.to_owned()))).collect();
-        self.model.pane_folders.retain(|p, _| panes.iter().any(|(id, _)| id == p));
-        for (pane, addr) in panes {
-            if let Some(cwd) = self.cwds.get(&addr) {
-                self.model.pane_folders.insert(pane, cwd.clone());
-            }
-        }
-    }
-
     /// Writes the clicks to the layout's state file and, only when something
     /// else changed (a mod docked, `layout.set`), the layout file.
     fn save(&mut self) {
@@ -1590,7 +1575,6 @@ impl AppWindow {
         if QUITTING.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
-        self.note_pane_folders();
         let mut state = layout_sync::State::between(&self.file_chrome, &self.chrome);
         state.theme = self.picked_theme.clone();
         if self.layout_file_ok {
@@ -2430,10 +2414,11 @@ impl AppWindow {
             .map(|(i, p)| {
                 // The branch of the terminal the space shows first.
                 let first = p.active_tab().and_then(|c| c.focused_pane()).and_then(|pane| m.address_of(&pane));
-                let branch = first.and_then(|a| m.folder_info.get(&a)).and_then(|f| f.branch.clone());
+                let branch = first.and_then(|a| m.branches.get(&a)).cloned().flatten();
                 let mut space = model::space_json(m, p, i, branch.as_deref(), &home);
                 for (tab, c) in space["tabs"].as_array_mut().into_iter().flatten().zip(&p.tabs) {
                     tab["agent_name"] = self.tab_agent_name(c).into();
+                    tab["title"] = self.tab_title(c).into();
                 }
                 space
             })
@@ -2452,7 +2437,7 @@ impl AppWindow {
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, props }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "agent_terminal": null, "agent_name": null, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "agent_terminal": null, "agent_name": null, "names": null, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
                         continue;
                     }
                     let Some(addr) = p.terminal() else { continue };
@@ -2463,7 +2448,8 @@ impl AppWindow {
                     panes.push(json!({
                         "pane": p.id, "terminal": addr, "tab": ctx.id, "title": title.clone().unwrap_or_default(), "name": p.title, "default_name": m.default_pane_name(pr, p, &home),
                         "agent_terminal": self.agent_in(&p.id), "agent_name": self.terminal_in(&p.id).and_then(|t| self.agent_name(&t).map(str::to_owned)),
-                        "cwd": self.cwds.get(addr), "branch": m.folder_info.get(addr).and_then(|f| f.branch.clone()),
+                        "names": self.names_of(&self.terminal_in(&p.id).unwrap_or_else(|| addr.to_owned())),
+                        "cwd": self.cwds.get(addr), "branch": m.branches.get(addr),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
                     }));
@@ -2512,50 +2498,6 @@ impl AppWindow {
         changed |= mods::publish_floats(self.float_placements());
         if changed {
             self.refresh_snapshot_mods(cx);
-        }
-        self.write_where(cx);
-    }
-
-    /// Tells the core where each terminal lives, in words: the `where` label,
-    /// `<space> / <tab>`, which apc shows in its picker and `ls`.
-    /// Sub-agents get their parent's. The ids (`apollo.space`,
-    /// `apollo.tab`) are what the app groups by; only this follows renames
-    /// and moves. With it, for the core's log: what the pane and the space are
-    /// called. Written only when it changes.
-    fn write_where(&mut self, cx: &mut Context<Self>) {
-        let mut want: HashMap<String, Value> = HashMap::new();
-        for addr in self.live.keys().filter(|a| self.model.pane_of(a).is_none()) {
-            let mut cur = addr.clone();
-            for _ in 0..32 {
-                let Some(p) = self.live.get(&cur).and_then(|r| r.get("parent")).and_then(Value::as_str) else { break };
-                if self.model.pane_of(p).is_some() {
-                    let place = self.live.get(p).and_then(|r| r.pointer("/labels/where")).filter(|place| place.is_string());
-                    if let Some(place) = place { want.insert(addr.clone(), json!({ "where": place })); }
-                    break;
-                }
-                cur = p.to_owned();
-            }
-        }
-        self.written_where.retain(|a, _| self.live.contains_key(a) && want.contains_key(a));
-        for (addr, labels) in want {
-            if self.written_where.get(&addr) == Some(&labels) || !self.live.contains_key(&addr) || crate::apc::of_apollo_tui(&addr, &self.live) {
-                continue;
-            }
-            // Off the UI thread (a terminal on a slow machine answers late); a
-            // failed write is forgotten so the next publish tries again.
-            self.written_where.insert(addr.clone(), labels.clone());
-            let core = self.core.clone();
-            cx.spawn(async move |this, cx| {
-                let params = json!({ "terminal": addr, "labels": labels });
-                let Err(e) = cx.background_executor().spawn(async move { core.call("terminal.label", params) }).await else { return };
-                logs::debug!("cannot say where {} is: {}", logs::terminal(&addr), logs::why(e.as_ref()));
-                let _ = this.update(cx, |this, _| {
-                    if this.written_where.get(&addr) == Some(&labels) {
-                        this.written_where.remove(&addr);
-                    }
-                });
-            })
-            .detach();
         }
     }
 
@@ -2937,6 +2879,7 @@ impl AppWindow {
     fn terminals_listed(&mut self, v: Value, window: &mut Window, cx: &mut Context<Self>) {
         let mut list = v.get("terminals").cloned().unwrap_or(Value::Array(vec![]));
         let mut live = HashMap::new();
+        let mut names = HashMap::new();
         for t in list.as_array_mut().into_iter().flatten() {
             let Some(obj) = t.as_object_mut() else { continue };
             let report = obj.remove("status").unwrap_or(Value::Null);
@@ -2953,7 +2896,10 @@ impl AppWindow {
             }
             let name = obj.get("address").and_then(Value::as_str).and_then(|address| self.given_name(address, obj));
             obj.insert("agent_name".into(), name.into());
+            // Kept apart from the record: what the log knows of a terminal comes from that.
+            let said = obj.remove("names").and_then(|names| serde_json::from_value(names).ok());
             if let Some(a) = obj.get("address").and_then(Value::as_str) {
+                if let Some(said) = said { names.insert(a.to_owned(), said); }
                 live.insert(a.to_owned(), Value::Object(obj.clone()));
             }
             obj.remove(crate::apc::AGENT_SINCE);
@@ -2962,6 +2908,13 @@ impl AppWindow {
         logs::know(&live);
         let was = self.shown_view(None).filter(|v| !live.keys().any(|a| v.is(a)));
         self.live = live;
+        let panes = self.model.all_addresses();
+        self.model.names.retain(|address, _| panes.contains(address));
+        self.model.names.extend(names);
+        for t in list.as_array_mut().into_iter().flatten() {
+            let names = t["address"].as_str().map(|address| self.names_of(address));
+            t["names"] = json!(names);
+        }
         self.closing_terminals.retain(|addr, completed| !*completed || self.live.contains_key(addr));
         // A new sub-agent changes only this list; mods that show teams need to redraw.
         let terminals_changed = mods::publish_terminals(list);
@@ -3087,7 +3040,7 @@ impl AppWindow {
         if self.person.notifications == settings::NotificationDelivery::Off {
             return;
         }
-        let name = self.called(addr).unwrap_or_else(|| "An agent".into());
+        let name = self.names_of(addr).short;
         let place = self.place_of(addr);
         let (title, level) = match alert {
             model::Alert::Blocked => (format!("{name} needs you"), "error"),
@@ -3102,22 +3055,37 @@ impl AppWindow {
         if self.person.notifications == settings::NotificationDelivery::System { self.if_it_rings(addr, window, cx, show); } else { show(self, window, cx); }
     }
 
-    /// What a terminal is called: its agent, its pane, itself, or the program it runs.
-    fn called(&self, addr: &str) -> Option<String> {
-        let title = || self.model.pane_of(addr).and_then(|p| self.model.tab_of(&p)?.root.find(&p)?.title.clone())
-            .or_else(|| self.detached(addr)?.label.clone().filter(|name| !name.is_empty()));
-        self.agent_name(addr).map(str::to_owned).or_else(title)
-            .or_else(|| self.live.get(addr).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned))
-            .or_else(|| self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name))
+    /// What a terminal is called, as core has it. What a person just typed shows at once, before core
+    /// says it too. One that core has no names of yet is called by its program.
+    fn names_of(&self, addr: &str) -> model::Names {
+        let names = self.model.names.get(addr).cloned().unwrap_or_else(|| {
+            let program = self.program(addr)["name"].as_str().unwrap_or_default().to_owned();
+            model::Names { agent: program.clone(), short: program, ..Default::default() }
+        });
+        let of_pane = || self.model.pane_of(addr).and_then(|p| self.model.tab_of(&p)?.root.find(&p)?.title.clone());
+        match self.agent_name(addr).map(str::to_owned).or_else(of_pane) {
+            Some(given) => names.called(given),
+            None => names,
+        }
     }
 
-    /// Its space and tab. A sub-agent lives where its top agent does. One in the background has no tab.
+    /// What the tab bar calls a tab.
+    fn tab_title(&self, tab: &Tab) -> String {
+        self.model.tab_title(tab).or_else(|| {
+            let terminal = tab.root.terminals().first()?.terminal()?.to_owned();
+            self.program(&terminal)["name"].as_str().map(str::to_owned)
+        }).unwrap_or_else(|| "Terminal".into())
+    }
+
+    /// Its space, and its tab if someone named that. A sub-agent lives where its top agent does. One in
+    /// the background has no tab.
     fn place_of(&self, addr: &str) -> Option<String> {
         let root = self.root_agent(addr);
         if self.is_unplaced(&root) { return Some(self.came_from_name(&root)); }
         let pane = self.model.pane_of(&root)?;
         let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
-        Some(format!("{} / {}", self.model.space_name(p, &self::home()), Model::tab_name(p, c)))
+        let space = self.model.space_name(p, &self::home());
+        Some(if c.name.is_empty() || c.automatic { space } else { format!("{space} / {}", c.name) })
     }
 
     /// Says once that a pane's folder was gone when the core wanted to start it again. It waits
@@ -3128,7 +3096,7 @@ impl AppWindow {
         self.folderless.retain(|addr| missing.contains_key(addr));
         for (addr, folder) in missing {
             if !self.folderless.insert(addr.clone()) { continue; }
-            let name = self.called(&addr).unwrap_or_else(|| "A terminal".into());
+            let name = self.names_of(&addr).short;
             let place = self.place_of(&addr).map(|place| format!("{place}: ")).unwrap_or_default();
             let notification = json!({
                 "title": format!("{name} waits for its folder"), "level": "error", "timeout": 12000,
@@ -3280,7 +3248,7 @@ impl AppWindow {
     fn track_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let home = mods::home().to_string_lossy().into_owned();
         let mut todo: HashMap<(Option<String>, String), Vec<String>> = HashMap::new();
-        let (mut moved, mut behind) = (false, Vec::new());
+        let mut behind = Vec::new();
         for (addr, rec) in &self.live {
             // Core's live folder of what runs there (any machine), else the shell's.
             let front = rec.get("foreground").and_then(|f| f.get("pid")).and_then(Value::as_u64);
@@ -3301,7 +3269,6 @@ impl AppWindow {
             let busy = busy(rec);
             let last = self.folders_checked.get_mut(addr);
             if recheck(last.as_deref(), &cwd, busy, self.window_active) {
-                moved |= self.cwds.get(addr) != Some(&cwd);
                 self.cwds.insert(addr.clone(), cwd.clone());
                 let repo = last.as_ref().is_none_or(|l| l.cwd != cwd || l.repo); // until git says otherwise
                 self.folders_checked.insert(addr.clone(), FolderCheck { at: Instant::now(), cwd: cwd.clone(), busy, repo });
@@ -3325,10 +3292,6 @@ impl AppWindow {
                 });
             }).detach();
         }
-        // Refresh unnamed spaces when a terminal moves.
-        if moved {
-            self.save();
-        }
         let check = self.focused_terminal(window, cx).is_some_and(|t| todo.values().any(|addrs| addrs.contains(&t.address)));
         self.track_projects(window, cx, check);
         // Once per machine and folder, however many terminals are there.
@@ -3336,7 +3299,7 @@ impl AppWindow {
             let home = home.clone();
             cx.spawn(async move |this, cx| {
                 let asked = cwd.clone();
-                let (info, repo) = cx.background_executor().spawn(async move { folder_info(&asked, &home, on.as_deref()) }).await;
+                let (branch, repo) = cx.background_executor().spawn(async move { branch_of(&asked, &home, on.as_deref()) }).await;
                 let _ = this.update(cx, |this, cx| {
                     let mut changed = false;
                     // Not one that moved on meanwhile: its own answer is coming.
@@ -3344,8 +3307,8 @@ impl AppWindow {
                         if let Some(check) = this.folders_checked.get_mut(&addr) {
                             check.repo = repo;
                         }
-                        if this.model.folder_info.get(&addr) != Some(&info) {
-                            this.model.folder_info.insert(addr, info.clone());
+                        if this.model.branches.get(&addr) != Some(&branch) {
+                            this.model.branches.insert(addr, branch.clone());
                             changed = true;
                         }
                     }
@@ -4385,7 +4348,7 @@ impl AppWindow {
                 let id = Self::owned(&args, "id").or_else(|| self.model.active_tab().map(|c| c.id.clone()));
                 let current = id.as_deref().and_then(|i| self.model.tab(i)).map(|c| c.name.clone());
                 args["id"] = json!(id);
-                ("rename tab", "empty: its number", current)
+                ("rename tab", "empty: named after its agent", current)
             }
         };
         // Once: a second rename press closes the open prompt instead of stacking another.
@@ -4497,7 +4460,7 @@ impl AppWindow {
             }
             "tab.rename" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to rename") };
-                let Some(name) = Self::arg(a, "name") else { return self.fail("tab.rename needs name (empty: its number)") };
+                let Some(name) = Self::arg(a, "name") else { return self.fail("tab.rename needs name (empty: named after its agent)") };
                 let Some(c) = self.model.tab_mut(&id) else { return self.fail(format!("no tab {id:?}")) };
                 c.name = name.trim().to_owned();
                 c.automatic = false;
@@ -5686,7 +5649,7 @@ impl AppWindow {
                 "terminal": addr, "pane": pane, "status": this.model.status(addr),
                 "app": this.model.agents.get(addr).and_then(|a| a.app.clone()),
                 "name": this.live.get(addr).and_then(|r| r.get("name")).cloned(), "agent_name": this.agent_name(addr),
-                "sub_agents": sub_agents, "started": started,
+                "names": this.names_of(addr), "sub_agents": sub_agents, "started": started,
             })
         }
         let spaces: Vec<Value> = m
@@ -5699,7 +5662,7 @@ impl AppWindow {
                     .iter()
                     .map(|c| {
                         let terms: Vec<Value> = c.root.terminals().iter().filter_map(|n| Some(terminal(self, &children, Some(&n.id), n.terminal()?, 0))).collect();
-                        json!({ "id": c.id, "name": Model::tab_name(p, c), "active": Some(&c.id) == active.as_ref(), "settled": c.settled.is_some(), "terminals": terms })
+                        json!({ "id": c.id, "name": self.tab_title(c), "active": Some(&c.id) == active.as_ref(), "settled": c.settled.is_some(), "terminals": terms })
                     })
                     .collect();
                 json!({ "id": p.id, "name": m.space_name(p, &home()), "folder": p.folder, "machine": p.machine, "active": m.active.as_deref() == Some(&p.id), "tabs": tabs })
@@ -7007,14 +6970,12 @@ pub static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// Numbers layout requests, to find what one answers.
 static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// The repo a folder is in (a worktree counts as its main checkout's), else the
-/// folder itself, and the branch; and whether it is a repo (or git couldn't say).
-fn folder_info(cwd: &str, home: &str, on: Option<&str>) -> (model::FolderInfo, bool) {
-    let none = model::FolderInfo { top: cwd.into(), branch: None };
+/// The git branch in a folder, and whether it is in a repo (or git couldn't say).
+fn branch_of(cwd: &str, home: &str, on: Option<&str>) -> (Option<String>, bool) {
     if on.is_none() && cwd == home {
-        return (none, false);
+        return (None, false);
     }
-    let args = ["-C", cwd, "rev-parse", "--show-toplevel", "--abbrev-ref", "HEAD"].map(str::to_owned);
+    let args = ["-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"].map(str::to_owned);
     let ran = match on {
         Some(m) => mods::run_remote(m, "git", &args, None).ok().map(|(code, out, err)| (code == 0, out, err)),
         None if crate::wsl::active().is_some() => crate::wsl::command("git", None).args(&args).output().ok().map(|o| (o.status.success(), o.stdout, o.stderr)),
@@ -7024,12 +6985,10 @@ fn folder_info(cwd: &str, home: &str, on: Option<&str>) -> (model::FolderInfo, b
         // Only git's own "no" means no repo; a failed run, a repo without commits
         // or one git won't read are asked again.
         let no = ran.is_some_and(|(_, _, err)| String::from_utf8_lossy(&err).to_lowercase().contains("not a git repository"));
-        return (none, !no);
+        return (None, !no);
     };
-    let out: Vec<String> = String::from_utf8_lossy(&out).lines().map(str::to_owned).collect();
-    let [top, head] = out.as_slice() else { return (none, true) };
-    let branch = (head != "HEAD").then(|| head.clone());
-    (model::FolderInfo { top: top.clone(), branch }, true)
+    let head = String::from_utf8_lossy(&out).trim().to_owned();
+    ((!head.is_empty() && head != "HEAD").then_some(head), true)
 }
 
 /// Whether a person who runs this wants to see a pane: it goes to one, or makes one.
@@ -11062,7 +11021,7 @@ export default class extends View {
         // The same place gives the same names: they are written again.
         for _ in 0..2 {
             run(cx, "terminal.keep", "t2");
-            let named: Vec<_> = requests.try_iter().filter(|(t, labels)| t == "t2" && labels["apollo.pane-name"] == "one #2").map(|(_, labels)| (labels["apollo.space-name"].clone(), labels["apollo.pane"].is_string())).collect();
+            let named: Vec<_> = requests.try_iter().filter(|(t, labels)| t == "t2" && labels["apollo.pane-number"] == "2").map(|(_, labels)| (labels["apollo.given-space"].clone(), labels["apollo.pane"].is_string())).collect();
             assert_eq!(named, [(json!("one"), true)]);
             run(cx, "terminal.park", "t2");
         }
@@ -11656,20 +11615,20 @@ export default class extends View {
             this.model.add_space("s", "", "/src/storefront", crate::model::Tab::new("t", "", "p", "t1"));
             this.model.split("p", crate::layout::Axis::Row, "p2", "t2");
             let live = |address: &str, parent: Value, labels: Value| json!({"address":address,"parent":parent,"state":"live","labels":labels,"foreground":{"argv":["zsh"]}});
-            this.terminals_listed(json!({"terminals":[live("t1", Value::Null, json!({})), live("t2", Value::Null, json!({"where":"storefront"})), live("t3", json!("t2"), json!({}))]}), window, cx);
+            this.terminals_listed(json!({"terminals":[live("t1", Value::Null, json!({})), live("t2", Value::Null, json!({})), live("t3", json!("t2"), json!({}))]}), window, cx);
         });
-        assert_eq!(written(cx), [("t3".into(), json!({"where":"storefront"}))], "a helper is where its starter is");
+        assert_eq!(written(cx), [], "core knows by itself where a helper is");
         view.update_in(cx, |this, window, cx| this.run_as("pane.rename", json!({"pane":"p2","name":"server"}), false, window, cx));
-        assert_eq!(written(cx), [("t2".into(), json!({"apollo.pane-name":"server"}))]);
+        assert_eq!(written(cx), [("t2".into(), json!({"apollo.given-pane":"server"}))]);
         view.update_in(cx, |this, window, cx| this.run_as("space.rename", json!({"id":"s","name":"shop"}), false, window, cx));
-        assert_eq!(written(cx), [("t1".into(), json!({"apollo.pane-name":"shop #1","apollo.space-name":"shop","where":"shop"})), ("t2".into(), json!({"apollo.space-name":"shop","where":"shop"}))]);
+        assert_eq!(written(cx), [("t1".into(), json!({"apollo.given-space":"shop"})), ("t2".into(), json!({"apollo.given-space":"shop"}))]);
         // Its pane is taken away: it is nowhere now.
         view.update_in(cx, |this, window, cx| this.run_as("terminal.park", json!({"terminal":"t2"}), false, window, cx));
         let gone = written(cx);
         // Once before that is written, and after it, as another client can have given them again meanwhile.
         assert_eq!((gone.len(), gone[0].0.as_str()), (2, "t2"));
         assert!(gone[0].1["apollo.sent-back"].as_str().unwrap().parse::<u64>().is_ok() && gone[1].1["apollo.sent-back"] == "");
-        for name in ["apollo.pane", "apollo.pane-name", "apollo.space-name", "where"] { assert_eq!(gone[0].1[name], "", "{name}"); }
+        for name in ["apollo.pane", "apollo.tab-id", "apollo.pane-number", "apollo.order", "apollo.given-pane", "apollo.given-space"] { assert_eq!(gone[0].1[name], "", "{name}"); }
     }
 
     #[test]

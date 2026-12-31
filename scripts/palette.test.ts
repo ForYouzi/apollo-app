@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { called } from "./called";
 
 // Exercise the shipped palette's handler with the pixel deltas from GPUI.
 class Element {
@@ -45,7 +46,7 @@ const values = {
     { name: "machine.add", args: [{ name: "target", required: false }], about: "Add a machine." },
     { name: "machine.rename", args: [{ name: "machine", required: false }], about: "Name a machine." },
     ...["agent.rename", "agent.interrupt", "pane.close"].map((name) => ({ name, args: [], about: "" })),
-  ], layouts: () => ["main", "apollo"], shared: (key: string) => key === "agents.sort" ? app.sort : "main", ...Object.fromEntries(["agents", "machines", "panes", "spaces", "terminals"].map((k) => [k, () => app[k] ?? []])),
+  ], layouts: () => ["main", "apollo"], shared: (key: string) => key === "agents.sort" ? app.sort : "main", ...Object.fromEntries(["agents", "machines", "panes", "spaces", "terminals"].map((k) => [k, () => ["agents", "terminals"].includes(k) ? called(app[k]) : app[k] ?? []])),
   machineRecords: () => app.records ?? null, focused: () => app.focused ?? null, layout: () => app.layout ?? {}, machineLabel: (name: string) => ({ devbox: "DevBox" } as any)[name] ?? name,
   setShared: (...args: unknown[]) => ran.push(args), run: (...args: unknown[]) => ran.push(args), openOverlay: (spec: unknown) => ran.push(spec), closeOverlay() {}, props: () => ({}),
   localStorage: { getItem: () => null, setItem() {} },
@@ -342,10 +343,10 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   app.records = null;
   expect(does("Show files")).toEqual([["layout.select", { stack: "body", child: "files" }], ["layout.show", { id: "panel" }], ["files.open", {}]]);
   expect(does("Show Git changes")).toEqual([["layout.select", { stack: "center", child: "changes" }], ["changes.open", {}]]);
-  // The name someone gave it comes first.
-  app.terminals[1].agent_name = "Second Look";
-  expect(entries().map((e: any) => e.title)).toContain("End helper: Second Look");
-  app.terminals[1].agent_name = null;
+  // The list doesn't say where an agent is, so its whole name is there.
+  app.agents.push({ address: "t4", pane: "p4", names: { agent: "Shop \u00b7 Fix it", short: "Fix it" } });
+  expect(entries().map((e: any) => e.title)).toContain("Go to agent: Shop \u00b7 Fix it");
+  app.agents.pop();
   // One that waits for its folder can start elsewhere.
   expect(titles).not.toContain("Start in another folder…");
   app.terminals[0].waiting = true;
@@ -368,7 +369,7 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   app.terminals.pop();
   // Agents in the background, and what sends one there.
   app.agents = [{ address: "t1", pane: "p1", tab: "x" }, { address: "t5", pane: "", tab: "", background: true, title: "Fix the flaky test", program: { name: "Codex" } }, { address: "t6", pane: "", tab: "", background: true, title: "t6", starter: "t5" }];
-  app.terminals.push({ address: "t5", state: "live", program: { name: "Codex" } }, { address: "t6", parent: "t5", state: "live", name: "review" });
+  app.terminals.push({ address: "t5", state: "live", title: "Fix the flaky test", program: { name: "Codex" } }, { address: "t6", parent: "t5", state: "live", name: "review" });
   app.spaces[1].tabs = [{ id: "w" }, { id: "x", active: true }];
   const runs = (title: string) => { const e = entries().find((e: any) => e.title === title); return e && [e.name, e.args]; };
   expect(runs("Keep agent in the background")).toEqual(["agent.background", { terminal: "t1" }]);

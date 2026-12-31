@@ -909,11 +909,11 @@ pub fn publish_terminals(mut v: Value) -> bool {
     })
 }
 /// By address, for terminals that are published already.
-pub fn publish_agent_names(names: &HashMap<String, Option<String>>) -> bool {
+pub fn publish_agent_names(names: &HashMap<String, (Option<String>, Value)>) -> bool {
     publish("terminals", |s| {
         let old = s.terminals.clone();
         for terminal in s.terminals.as_array_mut().into_iter().flatten() {
-            if let Some(name) = terminal["address"].as_str().and_then(|address| names.get(address)) { terminal["agent_name"] = json!(name); }
+            if let Some((given, names)) = terminal["address"].as_str().and_then(|address| names.get(address)) { (terminal["agent_name"], terminal["names"]) = (json!(given), names.clone()); }
         }
         (old, s.terminals.clone())
     })

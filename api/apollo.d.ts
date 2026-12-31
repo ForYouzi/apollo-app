@@ -144,8 +144,10 @@ export interface TabInfo {
   named: boolean;
   /** The app gave it that name, after what was started there (terminal.open, terminal.keep): nobody named it. */
   automatic: boolean;
-  /** What to call it instead of an automatic name: the name of the agent in its focused pane.
-   *  Null when someone named the tab, or that agent has no name. */
+  /** What the tab bar calls it: the name someone gave it, else what its first agent is called, else its
+   *  program. Show this; `name` is only a number when nobody named it. */
+  title: string;
+  /** The name someone gave the agent in its focused pane. Null when someone named the tab, or that agent has none. */
   agent_name: string | null;
   /** The one its space shows. */
   active: boolean;
@@ -222,8 +224,28 @@ export interface Program {
   agent: boolean;
 }
 
+/** What a terminal is called. apollo-core works it out, so Apollo, Apollo TUI and `apc ls` say the same.
+ *  Without a name that someone gave: the title of its session, else its folder and its number ("api #2"). */
+export interface Names {
+  /** The whole name, with the space in front: "Shop · Fix the login". A name that someone gave stands alone. */
+  agent: string;
+  /** The same without the space, for where that is on the screen already. */
+  short: string;
+  /** Someone gave it: to the agent, its pane or its tab. */
+  given: boolean;
+  /** What its tab and its space are called. Null without a pane. */
+  tab: string | null;
+  workspace: string | null;
+  /** The name of the checkout it is in now, or of the folder outside git; "~" for the home folder. */
+  folder: string;
+  /** That folder in full. */
+  cwd: string;
+}
+
 export interface AgentInfo {
   address: string;
+  /** What to call it. */
+  names: Names;
   /** "" for one without a pane: `agent.focus` opens it. Its tab is "" too, and tab_index 0. One that
    *  another agent started has the space of that one, and is never "done": it reports to its starter. */
   pane: string;
@@ -250,8 +272,7 @@ export interface AgentInfo {
   title: string;
   /** Its pane's name (`pane.rename`), or null. */
   pane_name: string | null;
-  /** The name someone gave this agent (`agent.rename`), or null. Show it before anything else, then
-   *  pane_name. No other agent on its machine has it. apollo-core keeps it, for the kind of agent it was given to. */
+  /** The name someone gave this agent (`agent.rename`), or null; `names` has it, too. No other agent on its machine has it. apollo-core keeps it, for the kind of agent it was given to. */
   agent_name: string | null;
   /** Higher = changed more recently. */
   seq: number;
@@ -297,12 +318,14 @@ export interface PaneInfo {
   title: string;
   /** The name someone gave it (`pane.rename`), or null. */
   name: string | null;
-  /** What to call it with no name and no agent: its space and its number there, "storefront #1".
+  /** What to call what this pane shows. Null for a mod pane. */
+  names: Names | null;
+  /** Its folder and its number in the space, "storefront #1"; for a mod pane, the space and that number.
    *  The number stays until the pane closes. */
   default_name: string;
   /** The agent this pane shows now (its own terminal's, or a swapped-in one's), or null. */
   agent_terminal?: string | null;
-  /** The name someone gave that agent (`agent.rename`), or null. Show it before `name`. */
+  /** The name someone gave that agent (`agent.rename`), or null. */
   agent_name?: string | null;
   /** Its live folder, and the git branch there. */
   cwd: string | null;
@@ -334,7 +357,7 @@ export function panes(): PaneInfo[];
 export function setAgentOrder(addresses: string[]): null;
 
 /** Every core terminal as `apc ls --json` describes it (address, argv, name, template, parent,
- *  labels, state, ...), with `agent_name` (see AgentInfo), `status` as a plain word, the agent's report in `report`, and
+ *  labels, state, ...), with `names` (see Names) and `agent_name` (see AgentInfo), `status` as a plain word, the agent's report in `report`, and
  *  `program` (see Program). Parent addresses use the same machine names as `address`;
  *  parents on this computer use bare terminal IDs. Parents that cannot be mapped
  *  stay as the core reported them. View-local selection uses TerminalCell positions;

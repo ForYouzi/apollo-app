@@ -394,6 +394,7 @@ impl EventLines {
             "turn" => set(&["turn"]),
             "title" => set(&["title"]),
             "labels" => set(&["labels"]),
+            "names" => t["names"] = data.clone(),
             "keep" => set(&["keep", "recovery", "waiting", "die_with_parent"]),
             // Until its folder is there again, if that is what it waits for.
             "waiting" => set(&["waiting", "missing_folder"]),

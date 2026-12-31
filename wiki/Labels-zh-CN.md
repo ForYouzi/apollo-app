@@ -74,7 +74,7 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 调用同时写入两者。
 
 在桌面应用中，mod 用 `agent.rename {terminal, name}` 命名，并
-从 `agents()` 读取 `agent_name`；它们从不自己写入这些标签。
+从 `agents()` 读取 `names`；它们从不自己写入这些标签。
 
 ## `apollo.conversation`、`apollo.resume`：智能体如何恢复
 
@@ -83,12 +83,23 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 所指明的进程有效。[Agents](https://github.com/apollo-dev-tools/apollo-core/wiki/Agents-zh-CN)
 页面描述了它们。其他程序不写入它们。
 
-## `apollo.pane-name`、`apollo.space-name`：终端在哪里
+## `apollo.given-pane`、`apollo.given-tab`、`apollo.given-space`：人起的名称
 
-显示该终端的窗格不算智能体名称时的名称，例如
-`server` 或 `storefront #1`，以及它所在空间的名称。core 在日志中用它们
-指明终端。两个客户端都会写入它们，以及共享[布局](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout-zh-CN)的其他标签：
-`apollo.pane`、`apollo.op`、`apollo.by`、`apollo.detached` 和 `where`。
+人给显示该终端的窗格、它的标签页和它的空间起的名称。没有起名时就没有该标签：
+自动名称从不写入。两个客户端都会写入它们，以及共享[布局](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout-zh-CN)的其他标签：
+`apollo.pane`、`apollo.tab-id`、`apollo.pane-number`、`apollo.order`、`apollo.op`、`apollo.by` 和 `apollo.detached`。
+
+core 根据这些标签、标题和文件夹，得出终端、它的标签页和它的空间叫什么。
+结果在终端记录的 `names` 中，每个客户端都显示它：
+
+| 对象 | 取第一个存在的 |
+| --- | --- |
+| 智能体 | 人给它、它的窗格，或它独占的标签页起的名称；`apc run --name` 的名称；它的会话标题；它的文件夹和窗格编号，例如 `api #2` |
+| 标签页 | 人给它起的名称；它的第一个智能体的名称；它的程序 |
+| 空间 | 人给它起的名称；它的第一个终端所在的检出目录 |
+
+`names.agent` 在标题或文件夹前面带有空间（`Shop · Fix the login`），`names.short` 不带。
+人起的名称和 `apc run --name` 的名称单独显示。
 
 ## `apollo.space=<id 或名称>`、`apollo.tab=<id 或名称>`：给程序一个位置
 

@@ -281,7 +281,24 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
     values
 }
 
-fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostModule {
+/// What the app always adds: what core calls each terminal, and the title of each tab. A test that is
+/// not about names gets the name or title that its record has.
+fn with_names(values: &mut BTreeMap<String, Value>) {
+    let first = |record: &Value, keys: &[&str]| keys.iter().find_map(|key| record[*key].as_str().filter(|name| !name.is_empty())).unwrap_or_default().to_owned();
+    for list in ["agents", "terminals", "panes"] {
+        for record in values.get_mut(list).and_then(Value::as_array_mut).into_iter().flatten() {
+            if !record["names"].is_null() || list == "panes" && record["terminal"].is_null() { continue; }
+            let short = first(record, &["agent_name", "pane_name", "name", "title", "address"]);
+            record["names"] = json!({ "agent": short, "short": short });
+        }
+    }
+    for tab in values.get_mut("spaces").and_then(Value::as_array_mut).into_iter().flatten().filter_map(|space| space["tabs"].as_array_mut()).flatten() {
+        if tab["title"].is_null() { tab["title"] = first(tab, &["agent_name", "name"]).into(); }
+    }
+}
+
+fn module(mut values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostModule {
+    with_names(&mut values);
     let settings_frame = values.contains_key("unavailableLayoutOptions");
     let mut module = HostModule::new("apollo");
     let bound: Vec<(String, String, String)> = values["keys"].as_array().into_iter().flatten().map(|k| { let field = |name: &str| k[name].as_str().unwrap().to_owned(); (field("section"), field("keys"), field("action")) }).collect();
@@ -798,113 +815,29 @@ fn shipped_initial_descriptions(cx: &mut TestAppContext) {
 /// and the agents list; the title the agent sets doesn't replace it, a tab the
 /// person named keeps its name, and a cleared name shows the agent's title again.
 #[gpui::test]
-fn a_named_pane_keeps_its_name_over_the_agent_title(cx: &mut TestAppContext) {
-    cx.update(apollo_shell::init);
-    let staged = Staged::new();
-    const LIVE: &str = "Claude Code: session title";
-    // `name`: the pane's name, or none; `tab`: the tab's name and whether someone gave it.
-    let values = |name: Option<&str>, tab: (&str, bool)| {
-        // As the app calls one after its program (`tab.automatic`).
-        let mut v = fixture(true, props(), updates("current", "current"));
-        v.get_mut("spaces").unwrap()[0]["tabs"][0]["name"] = json!(tab.0);
-        v.get_mut("spaces").unwrap()[0]["tabs"][0]["named"] = json!(tab.1);
-        v.get_mut("spaces").unwrap()[0]["tabs"][0]["automatic"] = json!(tab.0 == "Pi");
-        for item in v.get_mut("panes").unwrap().as_array_mut().unwrap() {
-            item["title"] = json!(LIVE);
-            item["name"] = Value::Null;
-        }
-        for item in v.get_mut("agents").unwrap().as_array_mut().unwrap() {
-            item["title"] = json!(LIVE);
-            item["pane_name"] = Value::Null;
-        }
-        // The other agent reads differently, so a row is never found by the wrong one.
-        v.get_mut("panes").unwrap()[1]["title"] = json!("Other agent");
-        v.get_mut("agents").unwrap()[1]["title"] = json!("Other agent");
-        v.get_mut("panes").unwrap()[0]["name"] = json!(name);
-        v.get_mut("agents").unwrap()[0]["pane_name"] = json!(name);
-        v
-    };
-    let mut render = |entry: &str, mut v: BTreeMap<String, Value>| {
-        if entry == "mods/sheet-side" {
-            v.insert("props".into(), json!({"part":"agents"}));
-        }
-        v.insert("checking".into(), json!(true));
-        describe_with_values(cx, &staged, entry, v, None).unwrap()
-    };
-    let lists = ["mods/tabs", "mods/agents", "mods/sheet-tabs", "mods/sheet-side"];
-    for entry in lists.into_iter().chain(["mods/pane", "mods/sheet-pane"]) {
-        let named = render(entry, values(Some("Kept name"), ("1", false)));
-        assert!(named.contains("Kept name"), "{entry}: {named}");
-        // A digits-only name is still the person's, not a tab number.
-        let digits = render(entry, values(Some("123"), ("1", false)));
-        assert!(digits.contains("123"), "{entry}: {digits}");
-        let cleared = render(entry, values(None, ("1", false)));
-        assert!(!cleared.contains("Kept name"), "{entry}: {cleared}");
-    }
-    // The tab bar and agents list follow the agent's title again once the name is cleared.
-    for entry in lists {
-        let cleared = render(entry, values(None, ("1", false)));
-        assert!(cleared.contains("session title"), "{entry}: {cleared}");
-        // A tab the person named keeps its name over the pane's; an agent is called as its pane is.
-        let tab = render(entry, values(Some("Kept name"), ("Release", true)));
-        let bar = entry.ends_with("tabs");
-        assert_eq!((tab.contains("Release"), tab.contains("Kept name")), (bar, !bar), "{entry}: {tab}");
-        // A tab named after its program (an automatic name) follows the pane's name.
-        let program = render(entry, values(Some("Kept name"), ("Pi", true)));
-        assert!(program.contains("Kept name"), "{entry}: {program}");
-        // Unless it was a person who called it that.
-        let mut own = values(None, ("Pi", true));
-        own.get_mut("spaces").unwrap()[0]["tabs"][0]["automatic"] = json!(false);
-        assert!(!render(entry, own).contains("session title"), "{entry}");
-    }
-    // Two agents in one tab: each row reads its own pane's name (agents()[i].pane_name).
-    let mut many = values(None, ("1", false));
-    let mut second = many["agents"][0].clone();
-    second["address"] = json!("t3");
-    second["pane"] = json!("p3");
-    second["pane_name"] = json!("Second agent");
-    many.get_mut("agents").unwrap().as_array_mut().unwrap().push(second);
-    let mut pane = many["panes"][0].clone();
-    pane["pane"] = json!("p3");
-    pane["terminal"] = json!("t3");
-    pane["focused"] = json!(false);
-    pane["name"] = json!("Second agent");
-    many.get_mut("panes").unwrap().as_array_mut().unwrap().push(pane);
-    for entry in ["mods/agents", "mods/sheet-side"] {
-        let tree = render(entry, many.clone());
-        assert!(tree.contains("Second agent"), "{entry}: {tree}");
-    }
-}
-
-/// The name someone gave the agent, then the pane's own, then what the agent says, then the name every pane has.
-#[gpui::test]
-fn a_pane_is_called_by_the_first_name_there_is(cx: &mut TestAppContext) {
+fn tabs_agents_and_panes_are_called_as_core_calls_them(cx: &mut TestAppContext) {
     cx.update(apollo_shell::init);
     let staged = Staged::new();
     let (agent, shell) = (json!({"key":"claude","name":"Claude Code","agent":true}), json!({"key":"shell","name":"zsh","shell":true}));
-    let named = "Fix Login \u{b7} \u{4fee}\u{590d}";
-    for (given, pane, program, expected) in [
-        (json!(named), json!("server"), &agent, named),
-        (Value::Null, json!("server"), &agent, "server"),
-        (Value::Null, Value::Null, &agent, "Checking the tests"),
-        (Value::Null, json!("server"), &shell, "server"),
-        // Its agent has ended.
-        (Value::Null, Value::Null, &shell, "storefront #2"),
-    ] {
-        let runs = program["agent"] == true;
-        for header in ["mods/sheet-pane", "mods/pane", "mods/terminals-pane", "mods/peek"] {
-            // These two show the agent's program there, as they always did.
-            let expected = if expected == "Checking the tests" && matches!(header, "mods/pane" | "mods/peek") { "Claude Code" } else { expected };
-            let mut values = fixture(true, json!({"pane":"p1","terminal":"t1"}), updates("current", "current"));
-            values.insert("machines".into(), json!([]));
-            let title = if runs { "Checking the tests" } else { "vim" };
+    // What each record says besides: none of it is a name.
+    let others = ["Raw title", "old pane", "storefront #2", "Claude Code", "zsh", "Tab 7"];
+    for (short, program) in [("Fix Login \u{b7} \u{4fee}\u{590d}", &agent), ("123", &agent), ("web #2", &shell)] {
+        let names = json!({"agent":format!("Shop \u{b7} {short}"),"short":short,"given":false,"tab":"Release","workspace":"Shop","folder":"web","cwd":"/src/web"});
+        for entry in ["mods/tabs", "mods/sheet-tabs", "mods/terminals-bar", "mods/agents", "mods/sheet-side", "mods/sheet-pane", "mods/pane", "mods/terminals-pane", "mods/peek"] {
+            let mut values = fixture(true, if entry == "mods/sheet-side" { json!({"part":"agents"}) } else { json!({"pane":"p1","terminal":"t1"}) }, updates("current", "current"));
+            values.insert("checking".into(), json!(true));
+            values.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true}]));
+            values.insert("spaces".into(), json!([{"id":"s1","index":1,"name":"Shop","folder":"/src/web","machine":null,"active":true,"status":"idle",
+                "tabs":[{"id":"c1","index":7,"name":"Tab 7","named":false,"automatic":false,"title":"Release","active":true,"status":"idle","panes":1}]}]));
+            let runs = program["agent"] == true;
             values.insert("panes".into(), json!([{"pane":"p1","tab":"c1","terminal":"t1","focused":true,"status":runs.then_some("idle"),"cwd":"/x",
-                "name":pane,"agent_name":given,"agent_terminal":"t1","default_name":"storefront #2","title":title,"program":program}]));
-            values.insert("terminals".into(), json!([{"address":"t1","agent_name":given,"title":title,"program":program}]));
-            values.insert("agents".into(), if runs { json!([{"address":"t1","pane":"p1","status":"idle"}]) } else { json!([]) });
-            let tree = describe_with_values(cx, &staged, header, values, None).unwrap();
-            let shown: Vec<&str> = [named, "server", "Checking the tests", "Claude Code", "storefront #2", "zsh", "vim"].into_iter().filter(|name| tree.contains(&format!("text \"{name}\""))).collect();
-            assert_eq!(shown, [expected], "{header}: {tree}");
+                "name":null,"agent_name":null,"agent_terminal":"t1","default_name":"storefront #2","title":"Raw title","program":program,"names":names}]));
+            values.insert("terminals".into(), json!([{"address":"t1","title":"Raw title","program":program,"names":names}]));
+            values.insert("agents".into(), json!([{"address":"t1","pane":"p1","tab":"c1","space":"s1","space_name":"Shop","status":"idle","seq":1,"title":"Raw title","pane_name":"old pane","program":program,"names":names}]));
+            let tree = describe_with_values(cx, &staged, entry, values, None).unwrap();
+            let shown = if entry.contains("tabs") || entry.ends_with("bar") { "Release" } else { short };
+            assert!(tree.contains(shown), "{entry}: {tree}");
+            for other in others { assert!(!tree.contains(&format!("text \"{other}\"")), "{entry} {other}: {tree}"); }
         }
     }
 }
@@ -1034,6 +967,7 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
         v.insert("terminals".into(), json!([{"address":"t1","state":"live"},{"address":"devbox/t1","parent":"t1","state":"live","name":"review"}]));
         let child = &mut v.get_mut("agents").unwrap()[0];
         for (key, value) in [("pane", ""), ("tab", ""), ("space", "s1"), ("space_name", "Local")] { child[key] = json!(value); }
+        child["names"] = json!({"agent":"review","short":"review"});
     };
     let across = part(cx, "machines", 268, "connected", "working", "this.spaces.folded.add(null);", &helper);
     order(&across, &["\"machine-devbox\"", "\"agent-devbox/t1\""]);

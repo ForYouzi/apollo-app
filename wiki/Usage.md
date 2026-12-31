@@ -49,6 +49,8 @@ Choose **Settings → Alerts** to show notifications in Apollo or through the op
 
 Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top with those it started, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
+Without a name from you, an agent is called by the title of its session, and before it has one by its folder and the number of its pane, such as `api #2`. A tab is called after its first agent, and a space after the checkout that its first terminal is in. Apollo TUI, `apc ls` and messages between agents use the same names, with the space in front: `Shop · Fix the login`.
+
 A name means one agent on its machine. When another agent there has it already, the box says **Agent name already in use**. If two agents get the same name anyway, for example from two programs at once, the older one keeps it and the next one gets a number, such as `Fix login 2`.
 
 apollo-core keeps the name. It is still there after Apollo, apollo-core or the computer restarts, and every window and Apollo TUI show it. The name belongs to that agent: when it ends, or another kind of agent runs in the terminal, the usual name shows, and another agent can take the name. Yours is back when the agent runs there again.
@@ -306,10 +308,10 @@ Apollo writes `app.log` in its home, `~/.config/apollo-app`. Each entry is one l
 2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.1
 2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.0
 2026-12-29T17:31:40.007Z info  app[4242]: machine "devbox": unreachable
-2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "storefront #1", space "storefront"): core says unavailable
+2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "server", space "storefront"): core says unavailable
 ```
 
-A terminal has its address and, in parentheses, the names of its agent, pane and space, as far as there are any.
+A terminal has its address and, in parentheses, the names that you gave its agent, pane and space, as far as there are any.
 apollo-core writes its own [logs](https://github.com/apollo-dev-tools/apollo-core/wiki/Usage#logs) in the same form.
 
 Choose how much is logged in `settings.json`:
@@ -331,7 +333,7 @@ At 1 MB the log moves to `app.log.1`, in place of an older one. There are never 
 
 The log never holds what you type, what programs print, prompts and messages, the arguments of programs, the clipboard, contents of documents and settings, or keys.
 What ssh, a server, an agent or a mod says can quote such things. So the log says what failed in Apollo's own words, with an error code.
-It does hold terminal addresses, the names of agents, panes, spaces, machines and mods, and paths in Apollo's home.
+It does hold terminal addresses, the names that you gave agents, panes and spaces, the names of machines and mods, and paths in Apollo's home.
 A window started from a shell prints there only why it can't start.
 
 [Home](Home) · [简体中文](Usage-zh-CN)

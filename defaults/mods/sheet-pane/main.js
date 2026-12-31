@@ -58,12 +58,7 @@ export default class Pane extends View {
     const base = theme();
     const background = p.program_background;
     const t = background ? programInk(base, background) : base;
-    // A program that sets no title leaves the terminal's address ("t16"): that isn't a name.
-    const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
-    // What the agent is at work on, without its status glyph; a folder or its own name says nothing new.
-    const doing = p.program?.agent && title && !/[/\\@]/.test(title) ? title.replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim() : "";
-    // Its agent's name, what someone called the pane, what the agent says; else the space and its number there.
-    const name = p.agent_name || p.name || (!p.program?.agent && !p.status && p.default_name) || (doing.toLowerCase() !== p.program?.key && doing) || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+    const name = p.names?.short ?? p.name ?? p.default_name; // One with a mod has no terminal.
     // It shows an agent that another one started and that has no pane of its own.
     const child = Boolean(p.agent_terminal) && p.agent_terminal !== p.terminal && agents().some(a => a.address === p.agent_terminal && Boolean(a.starter));
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);

@@ -153,6 +153,7 @@ pub fn document() -> Value {
         "error": object(&[("error", text())]),
         "$defs": { "terminal": object(&[
             ("terminal", text()), ("pane~", text()), ("status~", text()), ("app~", text()), ("name~", text()), ("agent_name~", text()),
+            ("names", object(&[("agent", text()), ("short", text()), ("given", yes()), ("tab~", text()), ("workspace~", text()), ("folder", text()), ("cwd", text())])),
             ("sub_agents", list(text())), ("started", list(json!({ "$ref": "#/$defs/terminal" }))),
         ]) },
     })

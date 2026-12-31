@@ -42,24 +42,6 @@ function spaceAvatar(name) {
   return EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?");
 }
 
-// A row reads what the tab bar reads: clean() and label() are the tabs mod's.
-const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
-function label(tab, lead) {
-  const prog = lead?.program?.name;
-  if (tab.agent_name) return tab.agent_name; // The agent in its focused pane; null when the person named the tab.
-  const base = tab.named ? tab.name : prog ?? "Terminal";
-  if (lead?.name && (!tab.named || (tab.automatic && tab.name === prog))) return lead.name;
-  if (!lead?.program?.agent) return base;
-  const live = clean(lead.title);
-  // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
-  const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (!tab.named || (tab.automatic && tab.name === prog)) && telling ? live : base;
-}
-
-// What an agent's card calls it.
-const called = (k) => k.agent_name || k.name || k.template || k.program?.name || k.address;
-
 function by(items, key) {
   const groups = new Map();
   for (const item of items) {
@@ -135,6 +117,7 @@ export default class Picker extends View {
     const children = by(live, "parent");
     const paned = new Set(allPanes.map((p) => p.terminal));
     const terms = new Map(live.map((x) => [x.address, x]));
+    const shown = (address) => terms.get(address)?.names.short ?? address;
     const paneless = new Set(agents().filter((a) => a.pane === "").map((a) => a.address));
     // Team counts include children with panes. Search leaves them to their own tabs.
     function descendants(root, stopAtPane) {
@@ -158,7 +141,7 @@ export default class Picker extends View {
         if (this.move && ctx.id === from) continue;
         const mine = all.get(ctx.id) ?? [];
         const own = perTab.get(ctx.id) ?? [];
-        const first = own.find((p) => p.program?.agent) ?? own[0], name = label(ctx, first);
+        const first = own.find((p) => p.program?.agent) ?? own[0], name = ctx.title;
         const who = mine.map((a) => a.program?.name ?? "agent").join(" · ");
         let found = [{ hint: "", agent: null }];
         if (words.length) {
@@ -172,29 +155,27 @@ export default class Picker extends View {
             add(to, p.agent_terminal && p.agent_terminal !== p.terminal ? null : p.agent_name, p.title, p.name, p.program?.name, p.default_name);
             if (!term) continue;
             add(to, term.agent_name, term.title, term.name);
-            // One without a name goes by what its card says.
-            for (const child of descendants(term.address, true)) add(paneless.has(child.address) ? child.address : null, child.agent_name, child.title, child.name, called(child));
+            for (const child of descendants(term.address, true)) add(paneless.has(child.address) ? child.address : null, child.title, child.name, child.names.short);
           }
           const text = [w.name, name, who].join(" ");
-          // A pane's default name starts with its space's, which says nothing about its agent.
+          // A pane's default name starts with its folder's, mostly that of its space, which says nothing about its agent.
           const plain = new Set(own.map((p) => p.default_name)), tells = (s, word) => s?.toLowerCase().includes(word) && !(plain.has(s) && w.name.toLowerCase().includes(word));
           // The tab, and each agent there that it doesn't lead to; else what they say together.
           const tab = matches(words, text, [[null, names.get(null)]]), rows = [tab && { ...tab, own: true }];
           // The agent the tab's own row is called after is not listed again: that row goes to it.
-          const lead = own.find((p) => ctx.agent_name && p.agent_name === ctx.agent_name) ?? first;
           for (const [agent, its] of names) {
             const row = agent && matches(words, text, [[agent, its]]);
             if (!row || !its.some((s) => words.some((word) => tells(s, word)))) continue;
-            if (rows[0] && agent === (lead.agent_terminal || lead.terminal)) rows[0].agent = agent === lead.terminal ? agent : null; // A child shown there is there.
-            else rows.push({ hint: row.hint || called(terms.get(agent) ?? { address: agent }), agent });
+            if (rows[0] && agent === (first.agent_terminal || first.terminal)) rows[0].agent = agent === first.terminal ? agent : null; // A child shown there is there.
+            else rows.push({ hint: row.hint || shown(agent), agent });
           }
           found = rows.filter(Boolean);
           if (!found.length) found = [matches(words, text, names)].filter(Boolean);
           // Who each row is, for two of one name: its agent, or the one whose name says why the tab is there.
           for (const f of found) {
-            if (f.agent && !f.own) { f.is = { address: f.agent, name: called(terms.get(f.agent) ?? { address: f.agent }) }; continue; }
-            const p = own.find((p) => p.agent_name && (ctx.agent_name === p.agent_name || f.hint.includes(p.agent_name)));
-            if (p) f.is = { address: p.agent_terminal ?? p.terminal, name: p.agent_name, tab: Boolean(ctx.agent_name) };
+            if (f.agent && !f.own) { f.is = { address: f.agent, name: shown(f.agent) }; continue; }
+            const p = own.find((p) => p.agent_name && (name === p.agent_name || f.hint.includes(p.agent_name)));
+            if (p) f.is = { address: p.agent_terminal ?? p.terminal, name: p.agent_name, tab: name === p.agent_name };
           }
         }
         let team = 0;
@@ -218,7 +199,7 @@ export default class Picker extends View {
     // Those in the background have no tab to go to: a row for each.
     const names = new Map();
     const back = agents().filter((a) => a.background && !this.move).map((a) => {
-      const k = terms.get(a.address) ?? a, name = a.agent_name || a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || clean(a.title !== a.address ? a.title : "") || called(k);
+      const k = terms.get(a.address) ?? a, name = a.names.short;
       names.set(name, (names.get(name) ?? 0) + 1);
       return { kind: "agent", id: `agent-${a.address}`, agent: a.address, status: a.status, name, who: a.program?.name ?? "agent", hint: a.space_name, says: [k.name, k.title] };
     });
