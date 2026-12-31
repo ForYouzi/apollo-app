@@ -3642,7 +3642,7 @@ impl AppWindow {
     /// then a shell that stays.
     fn powershell_argv(sh: &[String]) -> Vec<String> {
         let cmd = sh.get(4..).unwrap_or_default();
-        vec!["powershell.exe".into(), "-NoLogo".into(), "-NoExit".into(), "-Command".into(), crate::programs::powershell_line(cmd)]
+        vec!["powershell.exe".into(), "-NoLogo".into(), "-NoExit".into(), "-Command".into(), crate::programs::powershell_stays(cmd)]
     }
 
     /// An agent with its first message, in a shell that stays when the agent exits
@@ -3657,7 +3657,7 @@ impl AppWindow {
             let sh = shell();
             if cfg!(windows) && crate::wsl::active().is_none() {
                 // PowerShell has no `-ic`: run it, then stay. `&` finds npm's `.cmd` shims too.
-                return vec![sh, "-NoExit".into(), "-Command".into(), crate::programs::powershell_line(&cmd)];
+                return vec![sh, "-NoExit".into(), "-Command".into(), crate::programs::powershell_stays(&cmd)];
             }
             // macOS and WSL terminal sessions load login profiles, including their PATH.
             unix_agent_argv(sh, cmd, cfg!(target_os = "macos") || crate::wsl::active().is_some())

@@ -351,6 +351,21 @@ fn everything_has_one_name(on: Option<&str>) {
     look.settle();
     look.keys("c d space . . / . . / d o c s enter");
     both(&mut look, "another checkout", ["docs \u{b7} docs #1", "docs #1", "docs #1", "docs"].map(str::to_owned), ["docs \u{b7} Plan it", "Plan it", "Plan it", "docs"]);
+    // Its program ends, and the shell that stays goes on in the folder it has, and elsewhere. On Windows that is PowerShell.
+    look.keys("e x i t enter");
+    both(&mut look, "the shell that stays", shell("shop"), ["shop \u{b7} Plan it", "Plan it", "Plan it", "shop"]);
+    look.keys("c d space . . / . . / d o c s enter");
+    both(&mut look, "that shell in another checkout", ["docs \u{b7} docs #1", "docs #1", "docs #1", "docs"].map(str::to_owned), ["docs \u{b7} Plan it", "Plan it", "Plan it", "docs"]);
+    // The same in a new terminal, which has only the shell of its machine.
+    look.run("space.new", json!({ "folder": folder, "machine": on.unwrap_or_default() }));
+    let last = |look: &mut Look, short: &str| {
+        let (here, there) = names_of_all(look, &core);
+        here == there && here.as_array().is_some_and(|all| all.len() == 3 && all[2][2] == short)
+    };
+    until(&mut look, "a new terminal", |look| last(look, "shop #1"));
+    look.settle();
+    look.keys("c d space . . / . . / d o c s enter");
+    until(&mut look, "the new terminal in another checkout", |look| last(look, "docs #1"));
     drop(machine);
 }
 

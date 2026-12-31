@@ -351,6 +351,16 @@ pub fn powershell_line(cmd: &[String]) -> String {
     format!("& {}", cmd.iter().map(|w| powershell_quote(w)).collect::<Vec<_>>().join(" "))
 }
 
+/// PowerShell's `cd` never tells Windows, so core couldn't see the folder of a shell that stays after its agent
+/// ended. Each prompt does, after the person's own ran, as core has it for the shells it starts itself
+/// (`PROMPT_HOOK` in its windows_exec.rs).
+const PROMPT_HOOK: &str = "$global:__apc_prompt = $function:prompt; function global:prompt { $p = & $global:__apc_prompt; \
+     $l = $ExecutionContext.SessionState.Path.CurrentLocation; \
+     if ($l.Provider.Name -eq 'FileSystem') { try { [Environment]::CurrentDirectory = $l.ProviderPath } catch {} }; $p }; ";
+
+/// `powershell_line` for a shell that stays (`-NoExit`). The prompt first: Ctrl+C can end the rest.
+pub fn powershell_stays(cmd: &[String]) -> String { format!("{PROMPT_HOOK}{}", powershell_line(cmd)) }
+
 pub(crate) fn powershell_quote(word: &str) -> String {
     let mut s = String::from("'");
     for ch in word.chars() {
@@ -362,9 +372,9 @@ pub(crate) fn powershell_quote(word: &str) -> String {
     s + "'"
 }
 
-/// The words back from `powershell_line`.
+/// The words back from `powershell_line` and `powershell_stays`.
 fn powershell_words(line: &str) -> Option<Vec<String>> {
-    let mut chars = line.strip_prefix("& ")?.chars().peekable();
+    let mut chars = line.strip_prefix(PROMPT_HOOK).unwrap_or(line).strip_prefix("& ")?.chars().peekable();
     let mut words = Vec::new();
     while let Some(c) = chars.next() {
         if c == ' ' {
@@ -637,6 +647,9 @@ mod tests {
         assert_eq!(key(None, &["/opt/homebrew/bin/fish", "-lic", "command $argv[2..]; exec $argv[1] -li", "/opt/homebrew/bin/fish", "cursor-agent"]), "cursor");
         let line = powershell_line(&["codex".into(), "fix it".into()]);
         assert_eq!(key(None, &["pwsh.exe", "-NoExit", "-Command", &line]), "codex");
+        let stays = powershell_stays(&["codex".into(), "fix it".into()]);
+        assert!(stays.starts_with("$global:__apc_prompt = ") && stays.ends_with(&format!("; {line}")), "{stays}");
+        assert_eq!(key(None, &["pwsh.exe", "-NoExit", "-Command", &stays]), "codex");
         assert_eq!(key(None, &[r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoExit", "-Command", &line]), "codex");
         assert_eq!(key(None, &[r"C:\Program Files\PowerShell\7\pwsh.exe"]), "shell");
         assert_eq!(key(None, &[r"C:\Windows\powershell.exe"]), "shell");
