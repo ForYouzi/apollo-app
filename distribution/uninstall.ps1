@@ -45,7 +45,10 @@ function Remove-ApolloUserPath($Destination, $RegistryPath) {
     }
 }
 
-function Remove-ApolloApp($Destination, $Menu, $RegistryPath, $EnvironmentPath) {
+# Where the app gives Windows its name for notifications (BUNDLE_ID in src/brand.rs).
+$apolloNotificationsKey = 'Software\Classes\AppUserModelId\apollo.dev.tools.apollo'
+
+function Remove-ApolloApp($Destination, $Menu, $RegistryPath, $EnvironmentPath, $NotificationsPath) {
     $entry = Get-ItemProperty -LiteralPath "HKCU:\$RegistryPath"
     if ($entry.DisplayName -ne 'Apollo' -or $entry.InstallLocation -ne $Destination) {
         throw 'The Installed Apps entry does not belong to this Apollo install.'
@@ -76,6 +79,7 @@ function Remove-ApolloApp($Destination, $Menu, $RegistryPath, $EnvironmentPath) 
         if (-not (Get-ChildItem -LiteralPath $Destination -Force)) { [IO.Directory]::Delete($Destination) }
     }
     if (-not (Test-Path -LiteralPath $Destination)) { Remove-ApolloUserPath $Destination $EnvironmentPath }
+    [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($NotificationsPath, $false)
     [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKey($RegistryPath, $false)
 }
 
@@ -91,7 +95,7 @@ Set-Location -LiteralPath ([IO.Path]::GetTempPath())
 $programs = [Environment]::GetFolderPath('Programs')
 $menu = if ($programs) { Join-Path $programs 'Apollo.lnk' }
 try {
-    Remove-ApolloApp $dir $menu $apolloUninstallKey 'Environment'
+    Remove-ApolloApp $dir $menu $apolloUninstallKey 'Environment' $apolloNotificationsKey
     if (-not $Quiet) { Write-Host 'Apollo was uninstalled. Your settings and apollo-core are unchanged.' }
 } catch {
     if (-not $Quiet) { Write-Host "Could not uninstall Apollo. Quit Apollo and try again. $_" }

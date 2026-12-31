@@ -11,6 +11,22 @@ macro_rules! name {
 pub(crate) use name;
 /// Shared by system notifications and scripts/brand-plist for the macOS Info.plist.
 pub const BUNDLE_ID: &str = "apollo.dev.tools.apollo";
+/// What it was up to 1.0.0. Windows still has the app's name under it, for notifications.
+#[cfg(windows)]
+const OLD_BUNDLE_ID: &str = "com.foryouzi.apollo";
+
+/// Takes the entry of the old id away: nothing shows notifications under it any more.
+#[cfg(windows)]
+pub fn forget_old_id() { forget(OLD_BUNDLE_ID); }
+
+#[cfg(windows)]
+fn forget(id: &str) {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+    let path: Vec<u16> = format!(r"Software\Classes\AppUserModelId\{id}").encode_utf16().chain([0]).collect();
+    // SAFETY: the path ends with a zero and outlives the call. An entry that isn't there is no fault.
+    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, path.as_ptr()) };
+}
+
 pub const APP_ID: &str = "apollo-app";
 #[cfg(any(target_os = "macos", test))]
 pub const BUNDLE: &str = "Apollo.app";
@@ -31,6 +47,23 @@ mod tests {
         assert!(include_str!("main.rs").contains("cx.set_app_identity(brand::BUNDLE_ID, brand::NAME)"));
         assert_eq!(RELEASES_PAGE, format!("https://github.com/{GITHUB_REPO}/releases"));
         assert!(crate::HELP.starts_with("apollo-app: the Apollo desktop app. With no arguments"), "{}", crate::HELP);
+    }
+
+    /// Uninstalled, or with a new id: Windows doesn't keep the app's name for notifications.
+    #[test]
+    fn the_entry_for_notifications_goes() {
+        let uninstall = include_str!("../distribution/uninstall.ps1");
+        assert!(uninstall.contains(&format!("'Software\\Classes\\AppUserModelId\\{BUNDLE_ID}'")));
+        #[cfg(windows)]
+        {
+            let id = format!("apollo.test.{}", std::process::id());
+            let key = format!(r"HKCU\Software\Classes\AppUserModelId\{id}");
+            let reg = |args: &[&str]| std::process::Command::new("reg").args(args).output().unwrap().status.success();
+            assert!(reg(&["add", &key, "/v", "DisplayName", "/d", "x", "/f"]) && reg(&["query", &key]));
+            forget(&id);
+            assert!(!reg(&["query", &key]));
+            forget(&id);
+        }
     }
 
     #[test]
@@ -182,7 +215,8 @@ if [[ $os == windows ]]; then
         assert!(release.contains("\n  build:\n    needs: [validate, ci-passed]\n"), "builds must wait for ci");
         assert!(release.contains("\n  publish:\n    needs: [build, ci-passed]\n"), "publishing must wait for ci");
         assert!(!release.contains("needs.ci-passed.result == 'skipped'"), "ci-passed must never be skipped");
-        assert!(release.contains("[[ \"$GITHUB_REF_NAME\" == *-* ]] && kind=--prerelease"), "a tag with a '-' is a prerelease");
+        // What it does is tested in scripts/publish.test.ts.
+        assert!(release.contains("scripts/publish \"$GITHUB_REF_NAME\" dist ") && !release.contains("gh release"), "one script publishes, a draft first");
     }
 
     /// macOS builds sign with a Developer ID and notarize once the secrets exist, and

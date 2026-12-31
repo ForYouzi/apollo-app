@@ -194,3 +194,10 @@ is behind `api/` or the API changes are uncommitted. Then push the tag
 on `main`, waits for that commit's ci, builds zips for macOS on Apple silicon
 and Windows (none for Intel Macs), and publishes them with `SHA256SUMS` to the GitHub
 release (a tag with a `-`, like `v0.0.3-rc.1`, is a prerelease).
+
+`scripts/publish` does that last step: a draft, each file alone and tried again, everything
+downloaded and compared, and only then public. When GitHub has no Mac and the maintainer says so,
+the Mac package can come from the maintainer's Mac: build it with `scripts/package` from a clean
+checkout of the tag, run the checks of release.yml on it, take the Windows zip from the run
+(`gh run download <run> -n windows-x86_64`), cancel that run, and give both to
+`scripts/publish <tag> <folder> <text>`. The release text says where the Mac package was built.

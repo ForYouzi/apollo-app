@@ -12,7 +12,7 @@ const old = "her" + "dr", command = "h" + "c", owner = "ForYou" + "zi";
 async function check(file?: string, line = "", broken = "") {
   const dir = await mkdtemp(join(tmpdir(), "check-name-"));
   try {
-    for (const path of ["scripts/check-name", "scripts/install-windows.ps1", "README.md", "NOTICE", "src/import.rs", "wiki/Install.md", "wiki/Install-zh-CN.md"]) {
+    for (const path of ["scripts/check-name", "scripts/install-windows.ps1", "README.md", "NOTICE", "src/brand.rs", "src/import.rs", "wiki/Install.md", "wiki/Install-zh-CN.md"]) {
       await mkdir(dirname(join(dir, path)), { recursive: true });
       await cp(join(root, path), join(dir, path));
     }
@@ -48,7 +48,7 @@ test("anywhere else it is found, also in vendored code, lock files and beside wh
 }, 60_000); // 26 repositories: more than the usual 5 seconds on a busy machine.
 
 test("the address the project had before is nowhere, also where the old name is allowed", async () => {
-  for (const file of ["src/a.rs", "NOTICE", "wiki/Install.md", "README.md"]) {
+  for (const file of ["src/a.rs", "src/brand.rs", "NOTICE", "wiki/Install.md", "README.md"]) {
     for (const line of [`https://github.com/${owner}/apollo-app`, `com.${owner.toLowerCase()}.apollo`]) {
       const { code, out } = await check(file, line);
       expect([file, code, out.includes(line)]).toEqual([file, 1, true]);

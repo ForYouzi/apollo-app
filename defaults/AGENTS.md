@@ -1067,7 +1067,7 @@ The main ones:
   programs such as Claude Code hide their images. Terminals the app opens start without them.
 - Commands on events (`apollo-plugin.toml`): `hooks.list` answers every one, of mods and of plugins, with `runs` false when
   another client's newer copy runs instead. `hooks.runs {id?, limit?}` answers what they did in this session: `state`
-  (running, done, failed, lost, refused), `exit_code`, `stdout` and `stderr`.
+  (running, done, failed, lost, refused, too_long), `exit_code`, `stdout` and `stderr`.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`, `agent.alert` (the agent
   that alerted last and still waits). They go to
   sub-agents and agents in the background too: one without a pane opens over the tab.

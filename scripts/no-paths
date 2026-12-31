@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Fails when the name of a folder is anywhere in the files of an app: nobody needs to know whose
+# computer built it (scripts/package).
+#
+#   scripts/no-paths <app> <folder> ...
+set -euo pipefail
+app=$1
+shift
+names=()
+for folder in "$@"; do names+=(-e "${folder%/}/"); done
+status=0
+found=$(LC_ALL=C grep -raoF "${names[@]}" -- "$app") || status=$?
+case $status in
+  1) exit 0 ;; # Nothing.
+  0) echo "no-paths: folders of this computer are in the app:" >&2; sort <<<"$found" | uniq -c >&2 ;;
+  *) echo "no-paths: could not look through $app" >&2 ;;
+esac
+exit 1

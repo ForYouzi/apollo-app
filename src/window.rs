@@ -5,6 +5,7 @@
 //! anything: keys, mods, menus and agents all run them.
 
 use crate::apc::Core;
+mod agent_files;
 mod agent_names;
 mod background;
 mod corners;
@@ -689,6 +690,8 @@ pub struct AppWindow {
     folderless: HashSet<String>,
     /// When the last pass was, and what it saw.
     agents_told_at: Option<(Instant, u64)>,
+    /// Hears when one of them writes down what its hook doesn't say.
+    agent_files: Option<agent_files::AgentFiles>,
     /// Launch labels keep a terminal list event from placing a pane before its run reply.
     /// By pane: the space it goes to, and its number there.
     launch_view: LaunchView,
@@ -847,6 +850,17 @@ impl AppWindow {
             agents_told: Some(Default::default()),
             folderless: HashSet::new(),
             agents_told_at: None,
+            agent_files: {
+                let (tx, wrote) = async_channel::bounded(1);
+                cx.spawn(async move |this, cx| {
+                    while wrote.recv().await.is_ok() {
+                        // While a pass is running, the next tick makes another one.
+                        let done = this.update(cx, |this: &mut Self, cx| { this.agents_told_at = None; this.tend_agents(cx); });
+                        if done.is_err() { break; }
+                    }
+                }).detach();
+                Some(agent_files::AgentFiles::new(tx))
+            },
             launch_view: LaunchView::default(),
             navigation_revision: 0,
             early: Default::default(),
@@ -1025,7 +1039,7 @@ impl AppWindow {
                     let (sub, result) = cx.background_executor().spawn(async move {
                         let sub = local_core.subscribe().ok();
                         let result = crate::mirror_sync::round(&local_core, crate::mirror_sync::Work {
-                            machine: String::new(), write: None, before: None, clock,
+                            machine: String::new(), write: None, leaving: Vec::new(), before: None, clock,
                         });
                         (sub, result)
                     }).await;
@@ -2563,7 +2577,8 @@ impl AppWindow {
             // What was written meanwhile by others is read after it.
             if write.is_none() { slot.dirty = false; } else { slot.wrote = Some(Instant::now()); }
             let before = (write.is_some() && machine.is_empty() && crate::hooks::is_on()).then(|| slot.shared.changes());
-            let work = crate::mirror_sync::Work { machine: sure, write, before, clock: slot.clock.clone() };
+            let leaving = write.as_ref().map(|(layout, _)| slot.shared.leaving(layout, slot.clock.now_ms())).unwrap_or_default();
+            let work = crate::mirror_sync::Work { machine: sure, write, leaving, before, clock: slot.clock.clone() };
             let core = self.core.clone();
             // Quit can block the foreground before the continuation gets a turn.
             let job = cx.background_executor().spawn(async move {
@@ -2641,7 +2656,9 @@ impl AppWindow {
                     break;
                 }
                 let before = (machine.is_empty() && crate::hooks::is_on()).then(|| slot.shared.changes());
-                let work = crate::mirror_sync::Work { machine: sure.clone(), write: slot.shared.write(), before, clock: slot.clock.clone() };
+                let write = slot.shared.write();
+                let leaving = write.as_ref().map(|(layout, _)| slot.shared.leaving(layout, slot.clock.now_ms())).unwrap_or_default();
+                let work = crate::mirror_sync::Work { machine: sure.clone(), write, leaving, before, clock: slot.clock.clone() };
                 let (_, result) = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
                 self.documents_updated(None, vec![(machine.clone(), result)], window, cx);
             }
@@ -2967,7 +2984,7 @@ impl AppWindow {
         }
     }
 
-    /// Every few seconds, and at once when an agent comes or opens another conversation: tells the
+    /// Every few seconds, and at once when an agent comes, opens another conversation or writes that down: tells the
     /// core how to bring the agents back in their conversations (resume.rs).
     fn tend_agents(&mut self, cx: &mut Context<Self>) {
         if self.draining { return; }
@@ -2976,15 +2993,17 @@ impl AppWindow {
         if self.agents_told_at.is_some_and(|(at, last)| last == news && at.elapsed() < Duration::from_secs(3)) { return; }
         let Some(mut told) = self.agents_told.take() else { return }; // a pass is running
         self.agents_told_at = Some((Instant::now(), news));
+        let mut files = self.agent_files.take();
         let (cores, on, home, generation) = (crate::resume::Cores::new(&self.core), settings::get().restore_agents, mods::home(), self.core_generation);
         cx.spawn(async move |this, cx| {
-            let told = cx.background_executor().spawn(async move {
+            let (told, files) = cx.background_executor().spawn(async move {
                 crate::resume::tend(&panes, on, &home, generation, &cores, &mut told);
-                told
+                if let Some(files) = &mut files { files.follow(&told.files()); }
+                (told, files)
             }).await;
             let _ = this.update(cx, |this, _| {
                 this.conversations = told.conversations();
-                this.agents_told = Some(told);
+                (this.agents_told, this.agent_files) = (Some(told), files);
             });
         }).detach();
     }
@@ -3937,7 +3956,7 @@ impl AppWindow {
                     (params["outlive_parent"], labels["apollo.untied"]) = (false.into(), "".into());
                 }
                 // It is no longer only over the tab.
-                if keep && record["labels"][crate::mirror_sync::POPUP].is_string() { labels[crate::mirror_sync::POPUP] = "".into(); }
+                for old in [crate::mirror_sync::POPUP, apollo_layout::SENT_BACK_LABEL] { if keep && record["labels"][old].is_string() { labels[old] = "".into(); } }
                 if params["outlive_parent"].is_boolean() { before["outlive_parent"] = (record["die_with_parent"] != true).into(); }
                 if let Err(e) = core.call("terminal.keep", params) { return settle(e); }
                 if labels == json!({}) { return Ok(Value::Null); }
@@ -7124,7 +7143,10 @@ fn run_launch(core: &Core, launch: &TerminalLaunch, labels: Value, display: Valu
                     argv
                 }
                 None if no_sh => AppWindow::powershell_argv(argv),
-                None => argv.to_vec(),
+                None => {
+                    env.extend(crate::remote_shell::variable(argv).map(|(name, words)| (name, words.into())));
+                    argv.to_vec()
+                }
             };
             core.run_with(argv, cwd, labels.clone(), on, launch.size, display.clone(), json!({ "env": env }))
         };
@@ -11644,7 +11666,9 @@ export default class extends View {
         // Its pane is taken away: it is nowhere now.
         view.update_in(cx, |this, window, cx| this.run_as("terminal.park", json!({"terminal":"t2"}), false, window, cx));
         let gone = written(cx);
-        assert_eq!((gone.len(), gone[0].0.as_str()), (1, "t2"));
+        // Once before that is written, and after it, as another client can have given them again meanwhile.
+        assert_eq!((gone.len(), gone[0].0.as_str()), (2, "t2"));
+        assert!(gone[0].1["apollo.sent-back"].as_str().unwrap().parse::<u64>().is_ok() && gone[1].1["apollo.sent-back"] == "");
         for name in ["apollo.pane", "apollo.pane-name", "apollo.space-name", "where"] { assert_eq!(gone[0].1[name], "", "{name}"); }
     }
 

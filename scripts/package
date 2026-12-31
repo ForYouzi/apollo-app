@@ -63,6 +63,17 @@ for notice in LICENSE NOTICE THIRD-PARTY-NOTICES; do
   [[ -s $notice ]] || { echo "package: $notice is missing or empty" >&2; exit 1; }
 done
 # APOLLO_RELEASE lets the app check and update apollo-core (src/update.rs).
+if [[ $os == macos ]]; then
+  # The compilers write where a source file is into the program. Of folders that are in each other
+  # the last one that fits counts. /private is how macOS itself calls /tmp and /var.
+  cargo_home=${CARGO_HOME:-$HOME/.cargo}
+  for at in "$HOME=/home" "$cargo_home=/cargo" "$root=/apollo-app" "/private$root=/apollo-app"; do
+    RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$at"
+    CFLAGS="${CFLAGS:-} -ffile-prefix-map=$at"
+    CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$at"
+  done
+  export RUSTFLAGS CFLAGS CXXFLAGS
+fi
 APOLLO_RELEASE=1 cargo build --release --locked ${triple:+--target "$triple"}
 
 work=$(mktemp -d)
@@ -86,6 +97,7 @@ else
   cp assets/icons/Assets.car "$app/Contents/Resources/Assets.car"
   cp LICENSE NOTICE THIRD-PARTY-NOTICES "$app/Contents/Resources/"
   scripts/brand-plist "$version" > "$app/Contents/Info.plist"
+  scripts/no-paths "$app" "$HOME" "$cargo_home" "$root"
   cmp "$app/Contents/Resources/THIRD-PARTY-NOTICES" THIRD-PARTY-NOTICES
   scripts/mac-sign "$app"
   scripts/mac-notarize "$app"

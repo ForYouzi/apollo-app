@@ -38,20 +38,22 @@ try {
         Assert ($entry.QuietUninstallString -eq ($entry.UninstallString + ' -Quiet')) 'Quiet command missing'
         Assert ($entry.NoModify -eq 1 -and $entry.NoRepair -eq 1) 'Uninstall flags missing'
 
+        [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$registry\Notifications").SetValue('DisplayName', 'Apollo')
         if ($kind -eq 'ExpandString') {
             # A sharing violation must leave Installed Apps usable for another attempt.
             $lock = [IO.File]::OpenRead($menu)
             $failed = $false
-            try { Remove-ApolloApp $destination $menu "$registry\Uninstall" "$registry\Environment" }
+            try { Remove-ApolloApp $destination $menu "$registry\Uninstall" "$registry\Environment" "$registry\Notifications" }
             catch { $failed = $true }
             finally { $lock.Dispose() }
             Assert ($failed -and (Test-Path "$destination\uninstall-apollo.ps1") -and (Test-Path "HKCU:\$registry\Uninstall")) 'Cannot retry after a locked shortcut'
         }
-        Remove-ApolloApp $destination $menu "$registry\Uninstall" "$registry\Environment"
+        Remove-ApolloApp $destination $menu "$registry\Uninstall" "$registry\Environment" "$registry\Notifications"
         $raw = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
         Assert ($raw -ceq "$kept;C:\other\apollo-app") "Unrelated PATH entries changed: $raw"
         Assert ($envKey.GetValueKind('Path') -eq $kind) 'PATH registry type changed'
         Assert (-not (Test-Path "HKCU:\$registry\Uninstall")) 'Installed Apps entry remains'
+        Assert (-not (Test-Path "HKCU:\$registry\Notifications")) 'The entry for notifications remains'
         Assert ((Test-Path $menu) -eq ($kind -eq 'String')) 'Wrong shortcut removed'
         Assert (-not (Test-Path $destination)) 'Apollo install remains'
         foreach ($suffix in '.old', '.old-backup', '.new', '.install-stage', '-other', '.new.json', '.download') {
@@ -61,7 +63,7 @@ try {
 
     Register-ApolloUninstall "$tmp\other" '1.2.3' "$registry\Uninstall"
     $refused = $false
-    try { Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment" } catch { $refused = $true }
+    try { Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment" "$registry\Notifications" } catch { $refused = $true }
     Assert ($refused -and (Test-Path "HKCU:\$registry\Uninstall")) 'Removed another registration'
     Remove-Item -LiteralPath "HKCU:\$registry\Uninstall"
 
@@ -72,7 +74,7 @@ try {
     foreach ($file in 'other-app.exe', 'uninstall.ps1', 'personal.txt') {
         New-Item -ItemType File -Path "$destination\$file" | Out-Null
     }
-    Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment"
+    Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment" "$registry\Notifications"
     Assert ((Get-ChildItem -LiteralPath $destination).Count -eq 3) 'Removed unrelated files'
     $raw = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     Assert ($raw -ceq "$kept;$destination") 'Removed shared PATH entry'
@@ -82,7 +84,7 @@ try {
     foreach ($file in 'apollo-app.exe', 'apollo-app.svg', 'uninstall-apollo.ps1') {
         New-Item -ItemType File -Path "$destination\$file" | Out-Null
     }
-    Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment"
+    Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment" "$registry\Notifications"
     Assert (-not (Test-Path "$destination\apollo-app.exe")) 'Apollo remains in mixed folder'
     foreach ($file in 'other-app.exe', 'uninstall.ps1', 'personal.txt') {
         Assert (Test-Path "$destination\$file") "Removed $file from mixed folder"
@@ -92,7 +94,7 @@ try {
 
     Remove-Item -LiteralPath (Split-Path $destination) -Recurse -Force
     Register-ApolloUninstall $destination '1.2.3' "$registry\Uninstall"
-    Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment"
+    Remove-ApolloApp $destination $null "$registry\Uninstall" "$registry\Environment" "$registry\Notifications"
     Assert (-not (Test-Path "HKCU:\$registry\Uninstall")) 'Orphaned Installed Apps entry remains'
     $raw = $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     Assert ($raw -ceq $kept) 'Orphaned PATH entry remains'

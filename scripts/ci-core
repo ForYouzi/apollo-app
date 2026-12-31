@@ -15,10 +15,12 @@ version=$(tr -d '[:space:]' <"$(dirname "$0")/../distribution/core-version")
 from="https://github.com/apollo-dev-tools/apollo-core/releases/download/v$version"
 mkdir -p "$1"
 out=$(cd "$1" && pwd) got=$(mktemp -d)
+trap 'rm -rf "$got"' EXIT
 for name in SHA256SUMS "$file"; do curl -sSfL --retry 3 -o "$got/$name" "$from/$name"; done
 sums() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
-# `*` marks a file read as binary. No line for it: no check, so nothing is run.
-(cd "$got" && grep -E " [ *]$file\$" SHA256SUMS | sums -c -)
+# `*` marks a file read as binary. `shasum -c` is content with a line that is no checksum.
+sum=$(awk -v file="$file" '$2 == file || $2 == "*" file { print $1 }' "$got/SHA256SUMS")
+[[ -n "$sum" && "$(sums "$got/$file" | cut -d' ' -f1)" == "$sum" ]] || { echo "ci-core: $file is not what SHA256SUMS says" >&2; exit 1; }
 if [[ "$file" == *.zip ]]; then
   /c/Windows/System32/tar.exe -xf "$(cygpath -w "$got/$file")" -C "$(cygpath -w "$out")"
 else

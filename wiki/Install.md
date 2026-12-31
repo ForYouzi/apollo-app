@@ -29,7 +29,11 @@ Unzip the `apollo-app` folder anywhere; `apollo-app.exe` opens the app.
 Adding the folder to your PATH gives you the `apollo-app` command.
 To upgrade, quit Apollo and replace the whole `apollo-app` folder; unzipping over it would keep files an older release had.
 
-If you installed Apollo from source with `just install`, uninstall it from **Settings → Apps → Installed apps**. This keeps your settings, mods and apollo-core. The zip doesn't register an uninstaller; quit Apollo and delete the extracted folder instead.
+If you installed Apollo from source with `just install`, uninstall it from **Settings → Apps → Installed apps**. This keeps your settings, mods and apollo-core. The zip doesn't register an uninstaller; quit Apollo and delete the extracted folder instead. Windows then still knows the name of Apollo for notifications. That does nothing; this takes it away:
+
+```powershell
+reg delete "HKCU\Software\Classes\AppUserModelId\apollo.dev.tools.apollo" /f
+```
 
 ### Without a GPU
 
@@ -65,7 +69,7 @@ apollo-app import ~/.config/herdr-app
 ```
 
 - It copies your settings, keys, themes, fonts, and the layouts and mods you made or changed. On Windows the folder is `%USERPROFILE%\.config\herdr-app`.
-- In mods it changes the names Apollo has changed, such as the module they import. It lists the files it changed, and the lines it isn't sure of. The old files stay as they are.
+- In mods it changes the names Apollo has changed, such as the module they import, and the names of commands where a command is run. It lists the files it changed, and the lines it isn't sure of. The old files stay as they are.
 - The new folder must be empty. If you have opened the new Apollo already, quit it and move `~/.config/apollo-app` aside first.
 - On macOS the command is there after the first start. Before it, run `/Applications/Apollo.app/Contents/MacOS/Apollo import ~/.config/herdr-app`.
 

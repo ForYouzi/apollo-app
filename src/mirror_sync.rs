@@ -7,7 +7,7 @@ use crate::{
     shared::Shared,
 };
 use apollo_agents::{Conversation, processes::{Owner, Processes}, resume::{self, CONVERSATION_LABEL, PID_LABEL, RESUME_LABEL}};
-use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, gone, label_changes, missing_labels};
+use apollo_layout::{Labels, Layout, LiveTerminal, Seen, Writer, gone, label_changes, missing_labels, sent_back_labels};
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, HashMap, HashSet}, sync::mpsc, time::{Duration, Instant}};
 
@@ -139,6 +139,9 @@ pub struct Work {
     pub machine: String,
     /// With the version it was made from.
     pub write: Option<(Layout, u64)>,
+    /// Labels that go before `write`: with one, a program without a place would get its old one again,
+    /// when the window dies before core heard the rest. Without the write, a repair gives them again.
+    pub leaving: Vec<(String, Labels)>,
     /// The layout that `write` changes, when hooks of mods hear of that.
     pub before: Option<hooks::Before>,
     pub clock: Clock,
@@ -186,6 +189,10 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
     let deadline = Instant::now() + timeout;
     let result = match work.write {
         Some((layout, version)) => {
+            // Without this it isn't written now. A core that takes no such labels has none to take away.
+            if let Err(e) = label(core, &work.machine, work.leaving) && apc::error_kind(&e) != Some("invalid_params") {
+                return (work.machine, rpc_error(e));
+            }
             let noted = work.before.map(|before| hooks::note(core, &before, &layout, version)).unwrap_or_default();
             let became = |written: bool| hooks::became(core, &noted, written);
             match set(core, &work.machine, &work.clock, &layout, version, timeout) {
@@ -213,15 +220,19 @@ fn set(core: &Core, machine: &str, clock: &Clock, layout: &Layout, version: u64,
     answer["version"].as_u64().ok_or_else(|| anyhow::anyhow!("Layout write returned no version"))
 }
 
-/// Gives a machine's terminals their labels, as its layout says. `machine` is its id.
-pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) {
+/// Gives a machine's terminals their labels, as its layout says. `machine` is its id. The first
+/// thing that went wrong; the others have theirs.
+pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) -> anyhow::Result<()> {
+    let mut done = Ok(());
     for (terminal, labels) in labels {
         let address = crate::mirror::qualify(&terminal, on(machine));
         let labels: serde_json::Map<_, _> = labels.into_iter().map(|(name, value)| (name.to_owned(), value.unwrap_or_default().into())).collect();
         if let Err(e) = core.call("terminal.label", json!({"terminal":address, "labels":labels})) && apc::error_kind(&e) != Some("not_found") {
             crate::logs::error!("cannot give {} its labels: {}", crate::logs::terminal(&address), crate::logs::why(e.as_ref()));
+            done = done.and(Err(e));
         }
     }
+    done
 }
 
 /// The id of the core of this computer: by it a process there is known.
@@ -339,9 +350,9 @@ fn sent_back<'a>(layout: &Layout, records: impl Iterator<Item = (&'a str, &'a Va
 }
 
 /// Whether the programs have what goes with their places: their labels, and that they go on, or no longer.
-pub fn kept(layout: &Layout, machine: &str, live: &HashMap<String, Value>) -> bool {
+pub fn kept(layout: &Layout, machine: &str, clock: &Clock, live: &HashMap<String, Value>) -> bool {
     let here = || live.iter().filter(|(address, _)| of(address) == machine).map(|(a, r)| (a.as_str(), r));
-    missing_labels(layout, &here().map(|(a, r)| living(a, r)).collect::<Vec<_>>()).is_empty() && loose(layout, machine, live).is_empty() && sent_back(layout, here()).is_empty()
+    missing_labels(layout, &here().map(|(a, r)| living(a, r)).collect::<Vec<_>>()).is_empty() && sent_back_labels(layout, &here().map(|(a, r)| living(a, r)).collect::<Vec<_>>(), clock.now_ms()).is_empty() && loose(layout, machine, live).is_empty() && sent_back(layout, here()).is_empty()
 }
 
 /// Brings a machine's layout and its terminals together again, from what the core has now. Every
@@ -358,7 +369,16 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock, resting: &HashSet<Strin
         // Core lists those of its machines, too, when it is asked for its own: box/t1 is not t1. The
         // addresses have its name, whatever it is now.
         let here = |address: &str| of(address).is_empty() == machine.is_empty();
-        let listed: HashMap<String, Value> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?.to_owned(), t.clone()))).filter(|(address, _)| here(address)).collect();
+        let mut listed: HashMap<String, Value> = list["terminals"].as_array().ok_or_else(|| anyhow::anyhow!("core lists no terminals"))?.iter().filter_map(|t| Some((t["address"].as_str()?.to_owned(), t.clone()))).filter(|(address, _)| here(address)).collect();
+        // What a window that died was sending back to its starter has no place any more, whatever it says.
+        let back = sent_back_labels(&layout, &listed.iter().map(|(a, t)| living(a, t)).collect::<Vec<_>>(), clock.now_ms());
+        if !back.is_empty() {
+            for (address, record) in &mut listed {
+                let Some((_, gone)) = back.iter().find(|(terminal, _)| terminal == local(address)) else { continue };
+                if let Some(labels) = record["labels"].as_object_mut() { labels.retain(|name, _| !gone.contains_key(name.as_str())); }
+            }
+            let _ = label(core, machine, back);
+        }
         let live: Vec<_> = listed.iter().map(|(address, t)| living(address, t)).collect();
         let done = apollo_layout::repair(&layout, &seen(&layout, core, clock, live.clone()));
         if done.layout != layout {
@@ -373,7 +393,16 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock, resting: &HashSet<Strin
         let mut labels = label_changes(&layout, &done.layout);
         labels.retain(|(terminal, _)| !done.layout.terminals().contains(&terminal.as_str()));
         labels.extend(missing_labels(&done.layout, &live));
-        label(core, machine, labels);
+        if !labels.is_empty() {
+            let given: Vec<_> = labels.iter().filter(|(_, labels)| labels.contains_key(apollo_layout::PANE_LABEL)).map(|(terminal, _)| terminal.clone()).collect();
+            let _ = label(core, machine, labels);
+            // One can have lost its place while it got them. Then they are wrong, and nobody else knows.
+            if let Ok((now, _)) = read(core, machine, clock, timeout) {
+                let wrong = given.into_iter().filter(|terminal| done.layout.terminals().contains(terminal.as_str()) && !now.remembers(terminal) && !now.closing.contains_key(terminal));
+                let none = |terminal: String| label_changes(&done.layout, &now).into_iter().find(|(of, _)| *of == terminal);
+                let _ = label(core, machine, wrong.filter_map(none).collect());
+            }
+        }
         // Also one that a script started for a space: when the agent that started it ends, it goes on.
         let name = listed.keys().next().map_or("", |address| of(address));
         let at = |terminal: &str| crate::mirror::qualify(terminal, on(machine));
@@ -394,14 +423,14 @@ pub fn repair(core: &Core, machine: &str, clock: &Clock, resting: &HashSet<Strin
             let conversation = if is_new && agents { imported(core, address, &listed, at).map_err(|e| not_started(&at(&terminal), &e)) } else { Ok(None) };
             // It gets a shell, and must not look like the one that has the conversation when this ends halfway.
             if is_new && agents && matches!(conversation, Ok(None)) && held(record).is_some_and(|held| held.pid == 0) {
-                label(core, machine, vec![(terminal.clone(), [(CONVERSATION_LABEL, None), (RESUME_LABEL, None)].into())]);
+                let _ = label(core, machine, vec![(terminal.clone(), [(CONVERSATION_LABEL, None), (RESUME_LABEL, None)].into())]);
             }
             // Its terminal was made where there is surely a folder. Only the layout knows its own.
             let folder = if is_new { done.layout.panes().find(|(.., pane)| pane.terminal.as_ref() == Some(&terminal)).and_then(|(space, _, _, pane)| pane.cwd.clone().or_else(|| Some(space.cwd.clone()))) } else { None };
             let started = conversation.and_then(|conversation| start_again(core, &at(&terminal), conversation, folder.filter(|folder| !folder.is_empty())));
             match started {
                 Err(why) => failed.push((terminal, why)),
-                Ok(()) if is_new => label(core, machine, vec![(terminal, [(IMPORTED, None)].into())]),
+                Ok(()) if is_new => { let _ = label(core, machine, vec![(terminal, [(IMPORTED, None)].into())]); }
                 Ok(()) => {}
             }
         }
@@ -580,7 +609,7 @@ mod tests {
                 "doc.set" => Err(json!({ "message": "no", "data": { "kind": kind } })),
                 _ => Ok(json!({ "version": 4, "value": layout() })),
             }));
-            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), before: None, clock: Clock::default() }).1 {
+            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), leaving: Vec::new(), before: None, clock: Clock::default() }).1 {
                 Outcome::Conflict(there, 4) if there == layout() => "there",
                 Outcome::Refused(_) => "never",
                 Outcome::Unavailable(_) => "later",
@@ -648,14 +677,14 @@ mod tests {
             let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let hears = calls.clone();
             let gave_up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let gives_up = gave_up.clone();
+            let leaving = gave_up.clone();
             let core = apc::with_test_rpc(move |request| Some(match request["method"].as_str().unwrap() {
                 "doc.get" => Ok(json!({ "version": 1, "value": layout() })),
                 "terminal.list" => Ok(json!({ "terminals": [first, second] })),
                 "terminal.processes" => Ok(json!({ "complete": !first["labels"]["apollo.conversation-pid"].as_str().is_some_and(|pid| pid == "22"), "processes": [{ "pid": 9, "name": "sh", "argv": ["sh"] }, { "pid": 20, "name": "claude", "argv": ["claude"] }] })),
                 method => {
                     let params = &request["params"];
-                    if params["labels"]["apollo.conversation"] == "" { gives_up.store(true, std::sync::atomic::Ordering::SeqCst); }
+                    if params["labels"]["apollo.conversation"] == "" { leaving.store(true, std::sync::atomic::Ordering::SeqCst); }
                     if method != "terminal.label" || params["labels"]["tui.import.run"].is_string() { hears.lock().unwrap().push((method.to_owned(), params.clone())); }
                     if method == "terminal.resume" && !resumed.is_empty() { Err(json!({ "message": "no", "data": { "kind": resumed } })) } else { Ok(json!({})) }
                 }
@@ -800,7 +829,7 @@ mod tests {
                     method => { hears.lock().unwrap().push((method.to_owned(), request["params"]["terminal"].clone())); json!({}) }
                 })));
                 assert!(fits(&layout(), &core, machine, &Clock::default(), &live, &HashSet::new()), "its place is right");
-                assert_eq!(kept(&layout(), machine, &live), asked.is_empty(), "{more}");
+                assert_eq!(kept(&layout(), machine, &Clock::default(), &live), asked.is_empty(), "{more}");
                 repair(&core, machine, &Clock::default(), &HashSet::new(), true).unwrap();
                 assert_eq!(*calls.lock().unwrap(), asked.iter().map(|method| ((*method).to_owned(), json!(at("t1")))).collect::<Vec<_>>(), "{more}");
             }
@@ -858,6 +887,93 @@ mod tests {
         }
     }
 
+    /// The window that sends t9 back can die at any moment: t9 is back, or has its pane as before.
+    #[test]
+    fn a_helper_that_is_sent_back_never_gets_its_pane_again() {
+        for machine in ["", "box"] {
+            let at = |id: &str| crate::mirror::qualify(id, on(machine));
+            let adopted = layout().apply(&Intent::Adopt { terminal: "t9".into(), content: Box::new(Pane::new("t9".into())), to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None } }).unwrap().layout;
+            let pane = adopted.panes().find(|(.., pane)| pane.terminal.as_deref() == Some("t9")).unwrap().2.to_owned();
+            let labels: serde_json::Map<_, _> = missing_labels(&adopted, &[living("t9", &json!({"created_ms": 1}))]).remove(0).1.into_iter().map(|(name, value)| (name.to_owned(), value.unwrap_or_default().into())).collect();
+            // It dies after so many calls.
+            for (calls, again) in [(0, false), (1, false), (2, false), (2, true)] {
+                let mut shared = crate::shared::Shared::default();
+                shared.read(adopted.clone(), 1);
+                shared.act_and_tell(Intent::Release { pane: pane.clone() }, None).unwrap();
+                let write = shared.write();
+                let leaving = shared.leaving(&write.as_ref().unwrap().0, now_ms());
+                assert_eq!(leaving.iter().map(|(terminal, _)| terminal.as_str()).collect::<Vec<_>>(), ["t9"]);
+                let state = std::sync::Arc::new(std::sync::Mutex::new((1u64, json!(adopted), Value::Object(labels.clone()), calls)));
+                let (there, given) = (state.clone(), Value::Object(labels.clone()));
+                let addresses = ["t1", "t2", "t9"].map(at);
+                let core = apc::with_test_rpc(move |request| {
+                    let mut there = there.lock().unwrap();
+                    let params = &request["params"];
+                    let changes = ["doc.set", "terminal.label"].contains(&request["method"].as_str().unwrap());
+                    if changes && there.3 == 0 { return Some(Err(json!({ "code": -32000, "message": "gone", "data": { "kind": "unavailable" } }))); }
+                    if changes { there.3 -= 1; }
+                    Some(Ok(match request["method"].as_str().unwrap() {
+                        "doc.get" => json!({ "version": there.0, "value": there.1 }),
+                        "doc.set" => {
+                            // Another window had looked at the layout just before, and gave t9 its labels again.
+                            if again { for (name, value) in given.as_object().unwrap() { there.2[name] = value.clone(); } }
+                            there.0 += 1; there.1 = params["value"].clone();
+                            json!({ "version": there.0 })
+                        }
+                        "terminal.label" => {
+                            if params["terminal"] == json!(addresses[2]) {
+                                for (name, value) in params["labels"].as_object().unwrap() { if value == "" { there.2.as_object_mut().unwrap().remove(name); } else { there.2[name] = value.clone(); } }
+                            }
+                            json!({})
+                        }
+                        "terminal.list" => json!({ "terminals": addresses.iter().map(|a| json!({ "address": a, "created_ms": 1, "keep": true, "labels": if *a == addresses[2] { there.2.clone() } else { json!({}) } })).collect::<Vec<_>>() }),
+                        _ => json!({}),
+                    }))
+                });
+                round(&core, Work { machine: machine.into(), write, leaving, before: None, clock: Clock::default() });
+                // Another window finds what this one left.
+                state.lock().unwrap().3 = 100;
+                repair(&core, machine, &Clock::default(), &HashSet::new(), true).unwrap();
+                let left = state.lock().unwrap();
+                let has_pane = Layout::read(left.1.clone()).unwrap().terminals().contains("t9");
+                assert_eq!((has_pane, left.2.get("apollo.pane").is_some()), if calls == 2 { (false, false) } else { (true, true) }, "{machine} {calls} {again}");
+                assert_eq!(left.2.get("apollo.sent-back").is_some(), calls == 1, "for a minute it can still go back");
+            }
+            // Core doesn't take the labels now, but would take the layout: that isn't written. One that never
+            // takes them has none.
+            for kind in ["unavailable", "invalid_params"] {
+                let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let hears = asked.clone();
+                let core = apc::with_test_rpc(move |request| {
+                    hears.lock().unwrap().push(request["method"].as_str().unwrap().to_owned());
+                    if request["method"] == "doc.set" { return Some(Ok(json!({ "version": 2 }))); }
+                    Some(Err(json!({ "code": -32000, "message": "no", "data": { "kind": kind } })))
+                });
+                let leaving = vec![("t9".to_owned(), [("apollo.pane", None)].into())];
+                let outcome = round(&core, Work { machine: machine.into(), write: Some((layout(), 1)), leaving, before: None, clock: Clock::default() }).1;
+                assert!(if kind == "unavailable" { matches!(outcome, Outcome::Unavailable(_)) } else { matches!(outcome, Outcome::Written(_, 2)) });
+                assert_eq!(*asked.lock().unwrap(), if kind == "unavailable" { vec!["terminal.label"] } else { vec!["terminal.label", "doc.set"] });
+            }
+            // A repair gave t9 its labels by the layout that it had read, and meanwhile t9 lost its place.
+            let state = std::sync::Arc::new(std::sync::Mutex::new((json!(adopted), Vec::new())));
+            let (there, addresses, after) = (state.clone(), ["t1", "t2", "t9"].map(at), json!(layout()));
+            let core = apc::with_test_rpc(move |request| {
+                let mut there = there.lock().unwrap();
+                Some(Ok(match request["method"].as_str().unwrap() {
+                    "doc.get" => json!({ "version": 1, "value": there.0 }),
+                    "terminal.list" => json!({ "terminals": addresses.iter().map(|a| json!({ "address": a, "created_ms": 1, "keep": true, "labels": {} })).collect::<Vec<_>>() }),
+                    "terminal.label" => {
+                        if request["params"]["terminal"] == json!(addresses[2]) { there.0 = after.clone(); there.1.push(request["params"]["labels"]["apollo.pane"].clone()); }
+                        json!({})
+                    }
+                    _ => json!({}),
+                }))
+            });
+            repair(&core, machine, &Clock::default(), &HashSet::new(), true).unwrap();
+            assert_eq!(state.lock().unwrap().1, [json!(pane), json!("")], "and they go again");
+        }
+    }
+
     /// A window took the pane of t9 away, to send it back to its starter, and died before core heard that.
     #[test]
     fn a_helper_that_was_sent_back_is_tied_again_whoever_died_before_it_was() {
@@ -888,7 +1004,7 @@ mod tests {
                             json!({})
                         }
                     })));
-                    if tied { assert!(!kept(&there, machine, &live)); }
+                    if tied { assert!(!kept(&there, machine, &Clock::default(), &live)); }
                     repair(&core, machine, &Clock::default(), &HashSet::new(), true).unwrap();
                     let again = [json!({ "terminal": at("t9"), "keep": false, "outlive_parent": false }), json!({ "terminal": at("t9"), "labels": { "apollo.untied": "" } })];
                     assert_eq!(*calls.lock().unwrap(), if tied && !meanwhile { &again[..] } else { &[] }, "{labels} {placed} {meanwhile}");
