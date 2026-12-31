@@ -228,6 +228,7 @@ export default class Files extends View {
         let covered = dirtyAtListing;
         if (top?.code === 0) {
           const root = top.stdout.trim();
+          this.trees.found(cwd, root);
           const scan = await repoStatus(root, on, request, cx, () => this.context === context);
           if (!scan || !this.current(context)) return;
           const { status, started, pollAt, watchAt } = scan;

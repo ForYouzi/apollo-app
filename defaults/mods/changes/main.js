@@ -45,7 +45,7 @@ export default class Changes extends View {
     // A view of one repository, opened for it, shows that.
     this.trees = p.root ? null : new Worktrees(this.page ? () => this.pin : location, (cx) => cx.notify());
     this.switcher = this.trees && new Switcher(this.trees, (cx) => { this.leaveWords(); this.repo.refresh(cx, true); }, () => this.handle.focus());
-    this.repo = new Repo(p.root ? () => ({ cwd: p.root, on: p.on ?? null }) : () => this.trees.place(), (cx) => {
+    this.repo = new Repo(p.root ? () => ({ cwd: p.root, on: p.on ?? null }) : () => this.trees.place(this.page), (cx) => {
       this.stale = true;
       this.tidy();
       this.color(cx);
@@ -160,10 +160,6 @@ export default class Changes extends View {
   // Follows the repository in front and what other copies saved; true when the rows must be rebuilt.
   sync(cx) {
     this.repo.follow(cx);
-    // A folder can become another repository; the page stays with the one it found.
-    // Not before the worktrees are known, which are asked about by the folder it was opened on.
-    const found = this.trees ? this.trees.scan?.root : this.repo.root;
-    if (this.page && this.repo.root && found && this.pin.cwd !== found) { this.pin = { ...this.pin, cwd: found }; this.repo.settle(); }
     const key = this.key, saved = key ? shared(key) : null, text = JSON.stringify(saved ?? null);
     if (key !== this.shownKey) {
       // Words that were not added or committed yet wait for you in the repository they are about.

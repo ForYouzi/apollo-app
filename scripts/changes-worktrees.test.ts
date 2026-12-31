@@ -18,7 +18,8 @@ let vm: any, asked: { cwd: string, on: string | null }[], hold: Promise<void> | 
 beforeEach(() => { vm = {}; asked = []; hold = null; broken = false; });
 
 const exec = async (command: string, args: string[], { cwd, on }: any) => {
-  asked.push({ cwd, on });
+  // Where the root is comes first, and is no work.
+  if (args[0] !== "rev-parse") asked.push({ cwd, on });
   await hold;
   if (broken) throw new Error("the machine is away");
   const r = spawnSync(command, args, { cwd, env });
@@ -43,8 +44,10 @@ function panel(at: { cwd: string, on?: string | null }, Trees = load().Worktrees
   const cx: any = { sleep: (ms: number) => new Promise((done) => setTimeout(done, Math.min(ms, 5))), spawn(task: any) { let over = false; task(cx).finally(() => { over = true; }); return { is_done: () => over }; } };
   let drawn = 0;
   const trees = new Trees(() => ({ cwd: at.cwd, on: at.on ?? null }), () => { drawn++; });
-  const again = async () => { trees.look(cx, true); while (trees.reading) await cx.sleep(5); await cx.sleep(5); };
-  return { trees, cx, again, show: async () => { await trees.ready(cx); return trees.place().cwd; }, get drawn() { return drawn; } };
+  // Until Git said everything that was asked.
+  const rest = async () => { while (trees.turn || trees.repo?.reading && !trees.repo.reading.done) await cx.sleep(5); await cx.sleep(5); };
+  const again = async () => { trees.look(cx, true); await rest(); };
+  return { trees, cx, again, rest, show: async () => { await trees.ready(cx); return trees.place().cwd; }, get drawn() { return drawn; } };
 }
 const is = (path: string, other: string) => expect(plain(path)).toBe(plain(other));
 
@@ -200,12 +203,12 @@ test("a slow Git does not hold the panel, and then moves nothing", async () => {
   const p = panel({ cwd: r.dir }), start = Date.now();
   is(await p.show(), r.dir);
   expect(Date.now() - start).toBeLessThan(5000);
-  go(); hold = null; while (p.trees.reading) await p.cx.sleep(5); await p.cx.sleep(5);
+  go(); hold = null; await p.rest();
   is(p.trees.place().cwd, r.dir);
   expect([p.trees.trees.length, p.drawn > 0]).toEqual([2, true]);
   // The same when it is opened again.
   hold = new Promise((done) => { go = done; }); p.trees.open(); is(await p.show(), r.dir);
-  go(); hold = null; while (p.trees.reading) await p.cx.sleep(5); await p.cx.sleep(5);
+  go(); hold = null; await p.rest();
   is(p.trees.place().cwd, r.dir);
   p.trees.open(); is(await p.show(), cart);
 });
@@ -213,7 +216,7 @@ test("a slow Git does not hold the panel, and then moves nothing", async () => {
 test("a slow answer is about its own repository, whoever asked and wherever the panels are by then", async () => {
   const r = repository(), cart = r.tree("cart"), o = repository(), other = o.tree("other"); r.write(join(cart, "n.txt")); o.write(join(other, "n.txt"));
   const slow = () => { let go!: () => void; hold = new Promise((done) => { go = done; }); return () => { go(); hold = null; }; };
-  const rest = async (...all: any[]) => { for (const p of all) while (p.trees.reading) await p.cx.sleep(5); await all[0].cx.sleep(20); };
+  const rest = async (...all: any[]) => { for (const p of all) await p.rest(); };
   // Both wait for the first; the one that did not ask goes on to the second, where nothing is late.
   let go = slow(); const one = { cwd: r.dir }, two = { cwd: r.dir }, a = panel(one), b = panel(two);
   await Promise.all([a.show(), b.show()]); go(); await rest(a, b);
@@ -230,10 +233,10 @@ test("a panel that comes back chooses again, unless another one shows it", async
   is(await files.show(), r.dir); is(await changes.show(), r.dir);
   r.write(join(cart, "n.txt")); await files.again();
   // The other one is on screen: nothing moves under it.
-  changes.trees.place(); files.trees.back(); is(await files.show(), r.dir);
+  changes.trees.look(changes.cx); files.trees.back(); is(await files.show(), r.dir);
   // It is not any more. Drawing this one doesn't count.
   const now = Date.now; Date.now = () => now() + 5000;
-  try { files.trees.place(); files.trees.back(); is(await files.show(), cart); } finally { Date.now = now; }
+  try { files.trees.look(files.cx); files.trees.back(); is(await files.show(), cart); } finally { Date.now = now; }
   // A new copy, long after.
   vm = {}; r.git(cart, ["stash", "-uq"]); const old = panel({ cwd: r.dir }); is(await old.show(), r.dir); r.git(cart, ["stash", "pop", "-q"]);
   Date.now = () => now() + 60000;
@@ -244,10 +247,33 @@ test("a late answer moves nothing later either, also below the root", async () =
   const r = repository(), cart = r.tree("cart"); r.write(join(cart, "n.txt"));
   let go!: () => void; hold = new Promise((done) => { go = done; });
   const p = panel({ cwd: join(r.dir, "src") }); is(await p.show(), join(r.dir, "src"));
-  go(); hold = null; while (p.trees.reading) await p.cx.sleep(5); await p.cx.sleep(20);
+  go(); hold = null; await p.rest();
   // Every poll and every edit comes by here, alone and with others.
   for (let i = 0; i < 3; i++) { is(await p.show(), join(r.dir, "src")); await p.again(); }
   p.trees.open(); is(await p.show(), cart);
+});
+
+test("a page opened again from a folder below the root follows the rules at once, and not at the next poll", async () => {
+  const r = repository(), cart = r.tree("cart"), at = { cwd: r.dir }, p = panel(at);
+  is(await p.show(), r.dir); r.write(join(cart, "n.txt"));
+  at.cwd = join(r.dir, "src"); p.trees.open(); is(await p.show(), cart);
+  for (let i = 0; i < 3; i++) { await p.again(); is(await p.show(), cart); }
+  // What was chosen is about the repository, whatever the folder is called.
+  p.trees.pick(r.dir); at.cwd = r.dir; is(await p.show(), r.dir); at.cwd = join(r.dir, "src"); is(await p.show(), at.cwd);
+  is(p.trees.place(true).cwd, r.dir);
+});
+
+test("a panel that comes back in another folder of the repository chooses again", async () => {
+  const r = repository(), cart = r.tree("cart"), at = { cwd: r.dir }, p = panel(at);
+  is(await p.show(), r.dir); r.write(join(cart, "n.txt"));
+  at.cwd = join(r.dir, "src"); p.trees.back(); is(await p.show(), cart);
+});
+
+test("opened after the shown one was removed, or while the person picks another one", async () => {
+  const r = repository(), cart = r.tree("cart"), login = r.tree("login"), p = panel({ cwd: r.dir }); r.write(join(cart, "n.txt"));
+  is(await p.show(), cart); r.git(r.dir, ["worktree", "remove", "--force", cart]); r.write(join(login, "n.txt"));
+  p.trees.open(); is(await p.show(), login);
+  p.trees.open(); const opening = p.show(); p.trees.pick(r.dir); is(await opening, r.dir);
 });
 
 test("two panels that come back together choose again", async () => {
@@ -276,3 +302,171 @@ test("Git is asked once for both, on the machine of the folder, and not again be
   broken = true; await a.again();
   expect([asked.length, a.trees.trees.length]).toEqual([2, 2]);
 });
+
+// The same rules in any order, on a clock and a Git of its own: two panels that ask as Repo and Files do, and a
+// person and an agent who do what they like. `WORKTREE_ORDERS` tries more; a failure names its seed.
+async function anyOrder(seed: number, steps = 40) {
+  let state = seed * 2654435761 >>> 0, now = 1.7e12, order = 0;
+  const random = () => { state = state + 0x6d2b79f5 >>> 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const chance = (p: number) => random() < p, one = <T>(all: T[]): T => all[Math.floor(random() * all.length)];
+  const timers: { at: number, order: number, go: () => void }[] = [], shared = {}, log: string[] = [];
+  const after = (ms: number) => new Promise<void>((go) => { timers.push({ at: now + ms, order: order++, go }); });
+  const calm = async () => { for (let i = 0; i < 40; i++) await null; };
+  const fail = (what: string): never => { throw new Error(`seed ${seed}: ${what}\n${log.slice(-25).join("\n")}`); };
+
+  // Git: what is there now, and how long an answer takes.
+  type Tree = { path: string, files: number, commits: number, time: number, picked?: boolean };
+  const day = 86400, seconds = () => Math.floor(now / 1000);
+  const tree = (path: string): Tree => ({ path, files: 0, commits: 0, time: seconds() - 9 * day });
+  const world = new Map<string, Tree[]>([["/a", [tree("/a"), tree("/a-cart"), tree("/a/.trees/login")]], ["/b", [tree("/b"), tree("/b-one")]], ["/a/nested", [tree("/a/nested")]]]);
+  const inside = (path: string) => [...world].flatMap(([repo, trees]) => trees.map((t) => ({ repo, t }))).filter(({ t }) => `${path}/`.startsWith(`${t.path}/`)).sort((a, b) => b.t.path.length - a.t.path.length)[0];
+  const removed = new Set<string>(); // A folder below another one is still what was shown when it is gone.
+  let slow = false, late = 0, runs: { repo: string, at: number }[] = [];
+  const git = async (copy: any, args: string[], cwd: string) => {
+    const found = inside(cwd), scan = args[0] !== "rev-parse";
+    if (scan && found) runs.push({ repo: found.repo, at: now });
+    const trees = found && world.get(found.repo)!;
+    const out = !found ? "" : scan ? `${trees!.map((t) => `worktree ${t.path}\nHEAD 1234567890\nbranch refs/heads/${t.path.split("/").pop()}\n`).join("\n")}\n=\n${trees!.map((t) => `${t.files} ${t.commits} ${t.time} ${t.path}\n`).join("")}` : `${found.t.path}\n`;
+    await after(slow ? 100 + random() * 6000 : 5 + random() * 60);
+    if (copy.closed) await new Promise(() => {});
+    return { code: found ? 0 : 128, stdout: out, stderr: "" };
+  };
+
+  // A panel, as Repo and Files are one: refresh, ready, place; every half second a tick, every ten a poll.
+  const front = { cwd: "/a", on: null }, waits = 2500;
+  const open = (name: string, page = false) => {
+    const copy: any = { name, page, closed: false, hidden: false, away: false, pin: { ...front } };
+    const cx: any = {
+      sleep: async (ms: number) => { await after(ms); if (copy.closed) await new Promise(() => {}); },
+      spawn(task: any) { let over = false; task(cx).then(() => { over = true; }, (e: any) => { over = true; copy.error = e; }); return { is_done: () => over || copy.closed }; },
+    };
+    const { Worktrees } = new Function("exec", "globalThis", "Date", `${code}\nreturn { Worktrees };`)((_: string, args: string[], { cwd }: any) => git(copy, args, cwd), shared, { now: () => now });
+    copy.cx = cx; copy.trees = new Worktrees(page ? () => copy.pin : () => ({ ...front }));
+    const place = () => copy.trees.place(page), key = () => JSON.stringify(place());
+    copy.screen = () => { const { cwd } = place(); return [...removed].find((path) => `${cwd}/`.startsWith(`${path}/`)) ?? inside(cwd)?.t.path ?? null; };
+    copy.refresh = (force = false) => {
+      const { cwd } = place(), next = key();
+      if (next !== copy.context?.key) { copy.context = { key: next }; copy.loading = false; }
+      const context = copy.context, current = () => copy.context === context && key() === context.key;
+      if (copy.loading) { context.again ||= force; return; }
+      context.again = false; context.poll = now + 10000; copy.loading = true;
+      cx.spawn(async () => {
+        try {
+          await copy.trees.ready(cx);
+          if (!current()) return;
+          const top = await git(copy, ["rev-parse"], cwd);
+          if (current() && top.code === 0) copy.trees.found(cwd, top.stdout.trim());
+        } finally { if (copy.context === context) copy.loading = false; }
+      });
+    };
+    copy.tick = () => {
+      if (copy.away && !copy.hidden) { copy.context.again = true; if (!page) copy.trees.back(); }
+      copy.away = copy.hidden;
+      if (copy.hidden) return;
+      copy.trees.look(cx);
+      if (key() !== copy.context.key || !copy.loading && (copy.context.again || now >= copy.context.poll)) copy.refresh();
+    };
+    copy.refresh();
+    cx.spawn(async () => { for (;;) { await cx.sleep(500); copy.tick(); } });
+    return copy;
+  };
+  const panels = [open("files"), open("changes", chance(0.5))];
+  const seen = () => panels.filter((p) => !p.hidden), about = (p: any) => inside((p.page ? p.pin : front).cwd);
+
+  const picked = new Map<string, string>(), chosen = new Set<string>(), unsure = new Set<string>(), something = (path?: string) => { const t = path && inside(path)?.t; return Boolean(t && t.path === path && (t.files || t.commits)); };
+  // What must hold at every moment. `until`: by then everything a person did is on screen.
+  let until = now + waits, lost = new Map<any, number>(), idle = 0;
+  const shown = new Map<any, string | null>();
+  const check = () => {
+    for (const p of panels) {
+      if (p.error) fail(`${p.name} threw ${p.error}`);
+      const arrived = p.arrived;
+      p.arrived = p.trees.at?.root;
+      if (p.hidden) { shown.delete(p); lost.delete(p); continue; }
+      const path = p.trees.place(p.page).cwd, is = p.screen(), was = shown.get(p);
+      if (is !== was) log.push(`${((now - 1.7e12) / 1000).toFixed(1)}   ${p.name}: ${was} -> ${is}`);
+      if (is !== was && was !== undefined && now > until && inside(was!)?.t.path === was) {
+        // A late answer can still say that the folder is in another repository, what the person chose there, and what the other panel shows.
+        const at = about(p), root = at?.t.path, late = arrived !== root && (chosen.has(`${root} ${is}`) || seen().some((o) => o !== p && o.screen() === is) || inside(was!)?.repo !== at?.repo);
+        if (!late) fail(`${p.name} moved from ${was} to ${is} by itself`);
+      }
+      shown.set(p, is);
+      // A removed one is left soon; a slow Git is asked less often.
+      if (is && world.get(about(p)?.repo)?.some((t) => t.path === about(p)!.t.path) && !world.get(about(p).repo)!.some((t) => t.path === is)) {
+        if (now <= until) lost.delete(p);
+        else if (!lost.has(p)) lost.set(p, now);
+        else if (now - lost.get(p)! > (now < late + 40000 || slow ? 50000 : 13500)) fail(`${p.name} still shows ${path}`);
+      } else lost.delete(p);
+    }
+  };
+  const run = async (ms: number) => {
+    const end = now + ms;
+    for (;;) {
+      await calm(); check();
+      const next = timers.sort((a, b) => a.at - b.at || a.order - b.order)[0];
+      if (!next || next.at > end) break;
+      timers.shift(); now = Math.max(now, next.at); next.go();
+    }
+    now = end;
+  };
+  // The rules in the issue's words. `picked` is what the person chose last in this repository.
+  // A panel arrived where the chosen one has nothing just now: whether it chose again depends on the other panel and on Git.
+  const arrives = (path: string) => { const root = inside(path)?.t.path; if (root && picked.has(root) && !something(picked.get(root))) unsure.add(root); };
+  const ruled = (root: string, repo: string) => {
+    const trees = world.get(repo)!, own = trees.find((t) => t.path === root)!, choice = trees.find((t) => t.path === picked.get(root)), others = trees.filter((t) => t !== trees[0] && (t.files || t.commits && seconds() - t.time < day));
+    if (choice && (choice.files || choice.commits)) return choice.path;
+    if (own.files || own.commits || own !== trees[0]) return root;
+    return others.length === 1 ? others[0].path : root;
+  };
+  const event = (what: string, moves = true) => { log.push(`${((now - 1.7e12) / 1000).toFixed(1)} ${what} | ${panels.map((p) => `${p.name}${p.page ? "*" : ""}${p.hidden ? "-" : ""}=${p.trees.place(p.page).cwd}`).join(" ")}`); if (moves) until = Math.max(until, now + waits); };
+
+  await run(chance(0.5) ? 3000 : random() * 300);
+  for (let i = 0; i < steps; i++) {
+    const kind = random(), files = panels[0], changes = panels[1];
+    if (kind < 0.2) { // An agent works.
+      const t = one([...world.values()].flat()), how = one(["files", "clean", "commit", "old"]);
+      if (how === "files") t.files = 1 + Math.floor(random() * 5); else if (how === "clean") t.files = t.commits = 0; else { t.files = 0; t.commits++; t.time = seconds() - (how === "old" ? 3 * day : 0); }
+      event(`${how} in ${t.path}`, false);
+    } else if (kind < 0.27) { // A worktree goes, or comes.
+      const trees = world.get(one(["/a", "/b"]))!, in_front = [front.cwd, changes.pin.cwd].map((path) => inside(path)?.t), gone = trees.slice(1).filter((t) => !in_front.includes(t));
+      if (gone.length && chance(0.6)) { const t = one(gone); trees.splice(trees.indexOf(t), 1); removed.add(t.path); for (const [root, path] of picked) if (path === t.path) picked.delete(root); event(`remove ${t.path}`, false); }
+      else { const path = `${trees[0].path}-t${i}`; trees.push({ ...tree(path), files: chance(0.5) ? 1 : 0 }); event(`add ${path}`, false); }
+    } else if (kind < 0.42) { // The folder in front moves. Inside of one worktree that is no reason for anything.
+      const all = [...world.values()].flat().map((t) => t.path), before = inside(front.cwd)?.t;
+      front.cwd = chance(0.4) ? `${inside(front.cwd)?.t.path ?? "/a"}${one(["", "/src", "/lib/deep"])}` : chance(0.08) ? "/nowhere" : `${one(all)}${one(["", "", "/src"])}`;
+      event(`cd ${front.cwd}`, inside(front.cwd)?.t !== before || panels.some((p) => p.trees.turn)); arrives(front.cwd);
+    } else if (kind < 0.57) { // Changes is opened.
+      const sure = !slow && chance(0.7);
+      if (sure) await run(Math.max(300, late - now)); // No answer from before.
+      changes.hidden = false; if (changes.page) changes.pin = { ...front };
+      const at = about(changes), want = at && ruled(at.t.path, at.repo), known = at && !(unsure.has(at.t.path) && something(picked.get(at.t.path)));
+      if (at && sure && !something(picked.get(at.t.path))) { picked.delete(at.t.path); unsure.delete(at.t.path); }
+      if (!sure) arrives(front.cwd);
+      event("open"); changes.trees.open(); changes.refresh(true);
+      if (sure && at) { await run(2400); if (known && changes.screen() !== want) fail(`opened on ${changes.screen()}, not on ${want}`); }
+    } else if (kind < 0.67) { // The person picks one.
+      const p = one(seen().length ? seen() : panels), all = p.hidden ? [] : p.trees.trees;
+      if (all.length) { const t = one(all) as any, root = p.trees.repo.root; if (inside(t.path)?.t.path === t.path && about(p)?.t.path === root) { event(`pick ${t.path} in ${p.name}`); p.trees.pick(t.path); p.refresh(true); picked.set(root, t.path); chosen.add(`${root} ${t.path}`); unsure.delete(root); if (p.screen() !== t.path) fail(`picked ${t.path}, shows ${p.screen()}`); } }
+    } else if (kind < 0.8) { const p = one(panels); p.hidden = !p.hidden; event(`${p.hidden ? "hide" : "show"} ${p.name}`); arrives(front.cwd); }
+    else if (kind < 0.85) { const p = one(panels), n = panels.indexOf(p); p.closed = true; panels[n] = open(p.name, p.page); event(`new copy of ${p.name}`); arrives(front.cwd); }
+    else if (kind < 0.92) { slow = !slow; until = Math.max(until, late = now + 9000); event(slow ? "slow" : "fast", false); }
+    else { // Nothing happens, for long.
+      await run(Math.max(slow ? 9000 : 3500, late - now)); const from = now, asked = runs.length, visible = seen().length; event("quiet", false); await run(40000);
+      const mine = runs.slice(asked);
+      if (!visible && mine.length) fail(`Git ran ${mine.length} times for nobody`);
+      for (const repo of world.keys()) { const n = mine.filter((r) => r.repo === repo).length; if (n > 2 * (now - from) / 10000 + 2) fail(`Git ran ${n} times in ${repo}`); }
+      const [a, b] = panels; idle++;
+      if (!a.hidden && !b.hidden && about(a)?.t === about(b)?.t && a.screen() !== b.screen()) fail(`${a.screen()} and ${b.screen()} at once`);
+      for (const p of seen()) for (const t of p.trees.trees) { const is = inside(t.path)?.t; if (!slow && is?.path === t.path && is.files !== t.files) fail(`${p.name} says ${t.files} files in ${t.path}, there are ${is.files}`); }
+    }
+    await run(chance(0.3) ? random() * 100 : chance(0.5) ? random() * 3000 : random() * 15000);
+  }
+  for (const p of panels) p.closed = true;
+  return idle;
+}
+test("in any order nothing moves by itself, and an opened page follows the rules", async () => {
+  let idle = 0;
+  const from = Number(process.env.WORKTREE_SEED ?? 1), orders = Number(process.env.WORKTREE_ORDERS ?? 150);
+  for (let seed = from; seed < from + orders; seed++) idle += await anyOrder(seed);
+  expect(idle).toBeGreaterThanOrEqual(orders > 10 ? orders : 0);
+}, 600000);

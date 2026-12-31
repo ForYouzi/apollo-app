@@ -64,7 +64,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
     },
     () => ({ active: at.active }), vm, { now: () => now }, chunkPath, newFile, order, parseFile, replaced, splitDiff,
     // Which worktree it is has tests of its own.
-    class { constructor(front: () => any) { this.place = front; } place: () => any; trees = []; ready() {} look() {} }, class { news = null; }, () => null, tidy, unquote,
+    class { constructor(front: () => any) { this.place = front; } place: () => any; trees = []; ready() {} look() {} found() {} }, class { news = null; }, () => null, tidy, unquote,
     // A snapshot of what the last status said; each one holds other contents.
     async (_name: string, _args: string[], { root }: { root: string }) => {
       const files = last.get(root) ?? [], id = (++made).toString(16).padStart(40, "0"), none = "0".repeat(40);

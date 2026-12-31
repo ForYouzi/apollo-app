@@ -122,9 +122,6 @@ export class Repo {
   open(cx) { this.want = null; this.opening = {}; this.trees?.open(); this.refresh(cx, true); }
   choose(view, cx) { this.want = view; this.refresh(cx, true); }
 
-  // The same place under another name: what is on screen is still right.
-  settle() { if (this.context) this.context.key = this.key(); }
-
   // Called while drawing: follows the folder in front.
   follow(cx) {
     if (this.key() !== this.context?.key) this.refresh(cx);
@@ -212,6 +209,7 @@ export class Repo {
         if (!this.current(context)) return;
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }), root = firstLine(top.stdout);
         if (!this.current(context)) return;
+        if (top.code === 0) this.trees?.found(cwd, root);
         if (top.code !== 0 || (this.root && this.root !== root)) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); }
         if (top.code !== 0) { this.error = "Not a git repository"; return; }
         this.watch(root, context, cx);

@@ -630,7 +630,7 @@ test("a worktree inside the folder is another one, also while it loads and when 
   const h = setup({ "a.txt": "1\n" }), inside = join(h.dir, ".trees/cart"); h.git("worktree", "add", "-q", "-b", "cart", inside);
   // By the long name, as Git answers: the temporary folder of Windows can have a short one.
   const plain = (path: string | null) => path && realpathSync.native(path).replace(/\\/g, "/"), roots = [inside, h.dir];
-  h.repo.trees = { look() {}, ready() {}, open() {}, holds: (path: string) => plain(path) === plain(inside), within: (path: string) => roots.map(plain).find((root) => `${plain(path)}/`.startsWith(`${root}/`)) ?? null };
+  h.repo.trees = { look() {}, ready() {}, open() {}, found() {}, holds: (path: string) => plain(path) === plain(inside), within: (path: string) => roots.map(plain).find((root) => `${plain(path)}/`.startsWith(`${root}/`)) ?? null };
   writeFileSync(join(h.dir, "a.txt"), "main\n"); writeFileSync(join(inside, "a.txt"), "cart\n"); mkdirSync(join(h.dir, "sub"));
   await h.load();
   // The worktree itself is no change of the main checkout.
