@@ -11,6 +11,7 @@ const code = file("changes").replace(/\r/g, "").replace(/^import .*;\n/gm, "").r
 const windows = process.platform === "win32", dirs: string[] = [];
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
 const env = { ...process.env, GIT_CONFIG_GLOBAL: windows ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" };
+// By the long name: the temporary folder of Windows can have a short one, and Git answers with the long one.
 const plain = (path: string) => path.replace(/\\/g, "/").toLowerCase();
 
 let vm: any, asked: { cwd: string, on: string | null }[], hold: Promise<void> | null, broken: boolean;
@@ -26,7 +27,7 @@ const exec = async (command: string, args: string[], { cwd, on }: any) => {
 const load = () => new Function("exec", "globalThis", `${code}\nreturn { Worktrees, readTrees, choose, hasWork, hasChanges, same };`)(exec, vm);
 
 function repository() {
-  const top = realpathSync(mkdtempSync(join(tmpdir(), "changes trees-"))), dir = join(top, "storefront"); dirs.push(top); mkdirSync(dir);
+  const top = realpathSync.native(mkdtempSync(join(tmpdir(), "changes trees-"))), dir = join(top, "storefront"); dirs.push(top); mkdirSync(dir);
   const git = (cwd: string, args: string[], more = {}) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env: { ...env, ...more }, stdio: "pipe" }).toString();
   const write = (path: string, text = "x\n") => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
   git(dir, ["init", "-q", "-b", "main"]); write(join(dir, "a.txt")); mkdirSync(join(dir, "src")); write(join(dir, "src/b.txt")); git(dir, ["add", "-A"]); git(dir, ["commit", "-qm", "start"]);
@@ -173,7 +174,7 @@ test("a branch that is not there, a new repository, and a folder that is none", 
   const r = repository(), cart = r.tree("cart"); r.write(join(cart, "n.txt")); r.git(cart, ["checkout", "-q", "--detach"]);
   const p = panel({ cwd: r.dir }); await p.show();
   expect(p.trees.trees[1]).toMatchObject({ branch: null, head: r.git(cart, ["rev-parse", "HEAD"]).slice(0, 7), files: 1 });
-  const none = realpathSync(mkdtempSync(join(tmpdir(), "none-"))); dirs.push(none);
+  const none = realpathSync.native(mkdtempSync(join(tmpdir(), "none-"))); dirs.push(none);
   const q = panel({ cwd: none }); is(await q.show(), none); expect(q.trees.trees).toEqual([]);
   r.git(none, ["init", "-q"]); await q.again(); is(q.trees.place().cwd, none);
 });

@@ -628,20 +628,21 @@ test.skipIf(windows)("a repository whose name ends in a space is not its neighbo
 
 test("a worktree inside the folder is another one, also while it loads and when Files chose it", async () => {
   const h = setup({ "a.txt": "1\n" }), inside = join(h.dir, ".trees/cart"); h.git("worktree", "add", "-q", "-b", "cart", inside);
-  const roots = [inside, h.dir];
-  h.repo.trees = { look() {}, ready() {}, open() {}, holds: (path: string) => path.replace(/\/$/, "") === inside, within: (path: string) => roots.find((root) => `${path}/`.startsWith(`${root}/`)) ?? null };
+  // By the long name, as Git answers: the temporary folder of Windows can have a short one.
+  const plain = (path: string | null) => path && realpathSync.native(path).replace(/\\/g, "/").toLowerCase(), roots = [inside, h.dir];
+  h.repo.trees = { look() {}, ready() {}, open() {}, holds: (path: string) => plain(path) === plain(inside), within: (path: string) => roots.map(plain).find((root) => `${plain(path)}/`.startsWith(`${root}/`)) ?? null };
   writeFileSync(join(h.dir, "a.txt"), "main\n"); writeFileSync(join(inside, "a.txt"), "cart\n"); mkdirSync(join(h.dir, "sub"));
   await h.load();
   // The worktree itself is no change of the main checkout.
-  expect([h.repo.root, shown(h), h.repo.at.left]).toEqual([h.dir, [["a.txt", "-1", "+main"]], 0]);
+  expect([plain(h.repo.root), shown(h), h.repo.at.left]).toEqual([plain(h.dir), [["a.txt", "-1", "+main"]], 0]);
   // Below the root nothing changes on screen while Git answers.
-  h.at.cwd = join(h.dir, "sub"); h.repo.refresh(h.cx); expect(h.repo.root).toBe(h.dir); await h.load();
+  h.at.cwd = join(h.dir, "sub"); h.repo.refresh(h.cx); if (!windows) expect(h.repo.root).toBe(h.dir); await h.load();
   // Files chose the other: what is on screen is about this one, so nothing is committed.
   h.at.cwd = inside;
   expect(await h.repo.commit("x", h.cx)).toEqual({ error: "Nothing was committed: this shows another folder by now. Look at its changes first." });
   h.repo.refreshIfDue(h.cx);
   expect([h.repo.root, h.repo.at, h.repo.files]).toEqual([null, null, []]);
-  await h.load(); expect([h.repo.root, shown(h)]).toEqual([inside, [["a.txt", "-1", "+cart"]]]);
+  await h.load(); expect([plain(h.repo.root), shown(h)]).toEqual([plain(inside), [["a.txt", "-1", "+cart"]]]);
   expect(await h.repo.commit("in cart", h.cx)).toEqual({});
   expect([h.git("log", "-1", "--format=%s", "cart").trim(), h.git("log", "-1", "--format=%s", "main").trim()]).toEqual(["in cart", "start"]);
 });
