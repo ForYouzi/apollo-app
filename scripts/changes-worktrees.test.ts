@@ -240,6 +240,31 @@ test("a panel that comes back chooses again, unless another one shows it", async
   try { const fresh = panel({ cwd: r.dir }); fresh.trees.place(); is(await fresh.show(), cart); } finally { Date.now = now; }
 });
 
+test("a late answer moves nothing later either, also below the root", async () => {
+  const r = repository(), cart = r.tree("cart"); r.write(join(cart, "n.txt"));
+  let go!: () => void; hold = new Promise((done) => { go = done; });
+  const p = panel({ cwd: join(r.dir, "src") }); is(await p.show(), join(r.dir, "src"));
+  go(); hold = null; while (p.trees.reading) await p.cx.sleep(5); await p.cx.sleep(20);
+  // Every poll and every edit comes by here, alone and with others.
+  for (let i = 0; i < 3; i++) { is(await p.show(), join(r.dir, "src")); await p.again(); }
+  p.trees.open(); is(await p.show(), cart);
+});
+
+test("two panels that come back together choose again", async () => {
+  const r = repository(), cart = r.tree("cart"), o = repository(), at = { cwd: r.dir }, a = panel(at), b = panel(at);
+  is(await a.show(), r.dir); is(await b.show(), r.dir);
+  at.cwd = o.dir; await Promise.all([a.show(), b.show()]); r.write(join(cart, "n.txt"));
+  const now = Date.now; Date.now = () => now() + 60000;
+  try {
+    at.cwd = r.dir;
+    // Both are drawn before either of them asks.
+    a.trees.place(); b.trees.place();
+    const both = await Promise.all([a.show(), b.show()]);
+    for (const p of [a, b]) is(p.trees.place().cwd, cart);
+    is(both[1], cart);
+  } finally { Date.now = now; }
+});
+
 test("Git is asked once for both, on the machine of the folder, and not again before it is time", async () => {
   const r = repository(), at = { cwd: r.dir, on: "devbox" }; r.tree("cart");
   const { Worktrees } = load(), a = panel(at, Worktrees), b = panel(at, load().Worktrees);

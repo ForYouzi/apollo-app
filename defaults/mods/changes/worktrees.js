@@ -98,7 +98,7 @@ export class Worktrees {
   place() {
     const front = this.front(), { scan, shown } = this;
     if (!shown) return front;
-    shown.users.set(this, Date.now());
+    if (this.visited) shown.users.set(this, Date.now());
     return same(shown.path, scan.root) ? front : { ...front, cwd: shown.path };
   }
 
@@ -123,8 +123,13 @@ export class Worktrees {
   /** This panel was hidden and is there again. */
   back() { this.visit = null; }
 
-  // The place in front, for all of its folders once its root is known.
-  get here() { const { cwd, on } = this.front(); return cwd ? at(on, this.scan?.root ?? cwd) : null; }
+  // Whether this panel has come to the repository in front already. Its root can be known only later, and the folder in
+  // front can be another one of it by then.
+  get visited() {
+    const { cwd, on } = this.front(), { visit } = this;
+    if (!cwd || !visit || (visit.on ?? null) !== (on ?? null)) return false;
+    return same(visit.cwd, cwd) || Boolean(this.scan?.root) && same(all.scans.get(at(on, visit.cwd))?.root, this.scan.root);
+  }
   // Whether another panel has what is shown on screen.
   get used() {
     const users = this.shown?.users ?? new Map(), now = Date.now();
@@ -135,7 +140,7 @@ export class Worktrees {
   // Before a folder is shown: waits for Git, but not for long. Who comes to it chooses, if nobody else is there.
   async ready(cx) {
     const { cwd, on } = this.front();
-    if (!cwd || this.visit !== null && this.visit === this.here) return;
+    if (!cwd || this.visited) return;
     const until = Date.now() + PATIENCE, choosing = this.opening || Boolean(this.shown) && !this.used;
     this.opening = false;
     this.look(cx, choosing);
@@ -146,7 +151,7 @@ export class Worktrees {
     // What is on screen from here on stays, whatever Git says in the end.
     if (this.reading) scan.late = true;
     else if (choosing && shown && !(shown.picked && scan.trees.some((t) => same(t.path, shown.path) && hasChanges(t)))) write(on, scan, choose(scan.trees, scan.root));
-    this.visit = this.here;
+    this.visit = { cwd, on };
   }
 
   get reading() { const { scan } = this; return scan?.task && !scan.done && !scan.task.is_done(); }
@@ -154,7 +159,7 @@ export class Worktrees {
   /** Reads them again when it is time, or at once. Only for who is on screen. */
   look(cx, now = false) {
     const { cwd, on } = this.front();
-    this.shown?.users.set(this, Date.now());
+    if (this.visited) this.shown?.users.set(this, Date.now());
     if (!cwd || this.reading || !now && Date.now() < (this.scan?.next ?? 0)) return;
     const key = at(on, cwd), before = all.scans.get(key), started = Date.now(), scan = { root: before?.root ?? null, trees: before?.trees ?? [], done: false, late: false };
     scan.over = new Promise((done) => { scan.end = done; });
