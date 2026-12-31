@@ -647,6 +647,26 @@ test("a worktree inside the folder is another one, also while it loads and when 
   expect([h.git("log", "-1", "--format=%s", "cart").trim(), h.git("log", "-1", "--format=%s", "main").trim()]).toEqual(["in cart", "start"]);
 });
 
+test("what is on screen belongs to the folder it was read from, and with another one in front nothing is done to it", async () => {
+  const h = setup({ "a.txt": "1\n" }), inside = join(h.dir, ".trees/cart"); h.git("worktree", "add", "-q", "-b", "cart", inside);
+  const Worktrees = new Function("exec", "globalThis", `${code("worktrees.js")}\nreturn Worktrees`)(async (command: string, args: string[], { cwd }: any) => { const r = spawnSync(command, args, { cwd, env }); return { code: r.status, stdout: r.stdout.toString() }; }, {});
+  h.repo.trees = new Worktrees(() => ({ cwd: h.at.cwd, on: null })); h.repo.place = () => h.repo.trees.place();
+  writeFileSync(join(h.dir, "a.txt"), "main\n"); await h.load();
+  const file = h.file("a.txt"), { at } = h.repo; expect(at).not.toBeNull();
+  h.at.cwd = inside;
+  // Before anything is drawn, and after.
+  for (const drawn of [false, true]) {
+    if (drawn) { h.repo.follow(h.cx); expect([h.repo.root, h.repo.at, h.repo.files]).toEqual([null, null, []]); }
+    expect((await h.repo.undo(file, null, h.cx, at)).error).toStartWith("Nothing was undone: this shows another folder by now.");
+    expect(await h.repo.look(file, () => null, 1)).toBeNull();
+    expect(readFileSync(join(h.dir, "a.txt"), "utf8")).toBe("main\n");
+  }
+  await h.load(); h.at.cwd = h.dir; await h.load(); await h.load();
+  // Opened again, it can become another one: nothing is done until that is known.
+  h.repo.trees.open(); expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toStartWith("Nothing was undone");
+  await h.load(); expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toBeUndefined();
+});
+
 test("the whole branch of a worktree starts at the main checkout, whatever its branch is called", async () => {
   const h = setup({ "a.txt": "1\n" }), cart = join(scratch, "cart-of-develop"); h.git("branch", "-qm", "develop"); h.git("worktree", "add", "-q", "-b", "cart", cart);
   writeFileSync(join(cart, "a.txt"), "cart\n"); execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-qam", "work"], { cwd: cart, env });

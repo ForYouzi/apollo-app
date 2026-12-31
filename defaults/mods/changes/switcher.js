@@ -94,7 +94,7 @@ export class Switcher {
   }
 
   /** What to say below the row, or null. */
-  get news() { const { gone } = this.trees; return gone ? `${gone} was removed. This is ${this.trees.name(this.trees.place().cwd)}.` : null; }
+  get news() { const { gone } = this.trees; return gone ? `${gone} was removed. This is ${this.trees.name(this.trees.path)}.` : null; }
   /** Where there is something, for when nothing is here. */
   get elsewhere() { const names = this.trees.trees.filter((t) => t.work && !t.shown).map(called); return names.length ? `There is work in ${together(names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names)}.` : null; }
 }

@@ -164,6 +164,9 @@ export class Repo {
     });
   }
 
+  // Whether what is on screen was read from the folder that it is about now. Nothing is done to it else.
+  get here() { return !this.trees?.waiting && this.context?.key === this.key() && this.context.root === this.root; }
+
   // One visit to a folder: results from an earlier visit to the same folder are stale too.
   current(context) {
     return this.context === context && this.key() === context.key;
@@ -210,6 +213,7 @@ export class Repo {
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }), root = firstLine(top.stdout);
         if (!this.current(context)) return;
         if (top.code === 0) this.trees?.found(cwd, root);
+        context.root = top.code === 0 ? root : null;
         if (top.code !== 0 || (this.root && this.root !== root)) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); }
         if (top.code !== 0) { this.error = "Not a git repository"; return; }
         this.watch(root, context, cx);
@@ -382,7 +386,7 @@ export class Repo {
   // because each starts from the one before.
   look(file, seen, now) {
     const { at } = this, { path, entry: e } = file;
-    if (!at || !e || !file.hash) return Promise.resolve(null);
+    if (!at || !this.here || !e || !file.hash) return Promise.resolve(null);
     const next = (this.looking ?? Promise.resolve()).then(async () => {
       for (;;) {
         const before = seen();
@@ -406,7 +410,7 @@ export class Repo {
   // Gives { error } or { note } or {}; null when it can't run now.
   async commit(message, cx, paths = null, at = this.at) {
     if (!message || !at || this.busy || this.loading || this.conflicts) return null;
-    if (this.context?.key !== this.key()) return { error: "Nothing was committed: this shows another folder by now. Look at its changes first." };
+    if (!this.here) return { error: "Nothing was committed: this shows another folder by now. Look at its changes first." };
     if (paths && paths.join(" ").length > 20000) return { error: "Commit failed: these are too many files to name one by one. Tick all of them, or none, to commit everything." };
     this.busy = true;
     try {
@@ -426,6 +430,7 @@ export class Repo {
   // Takes a file's change back, or only the change `line` is part of. Gives { undone } to put it back with, or { error }.
   async undo(file, line, cx, at = this.at) {
     if (!at || this.busy || this.view === "branch" || !file.entry) return { error: "Nothing was undone. Try again in a moment." };
+    if (!this.here || at.root !== this.root) return { error: "Nothing was undone: this shows another folder by now. Look at its changes first." };
     const patch = line ? patchOf(file, line) : "", { om, oid, nm, nid } = file.entry;
     if (patch === null || patch.length > 20000) return { error: "Nothing was undone: this change can't be taken out by itself. Undo the file's changes instead." };
     this.busy = true;

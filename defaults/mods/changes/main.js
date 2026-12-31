@@ -101,6 +101,9 @@ export default class Changes extends View {
     if (this.wide) cx.spawn(async (cx) => { await cx.sleep(50); if (!this.away) this.handle.focus(); });
   }
 
+  // Which worktree this is about is not decided yet: nothing of any is shown, and nothing is done to one.
+  get held() { return Boolean(this.trees?.waiting); }
+
   // Another page, or the terminals, have this one's place.
   get away() { return this.page && findPage(layout())?.on === false; }
 
@@ -643,6 +646,7 @@ export default class Changes extends View {
       if (key === "enter" && !m.shift && this.typing === this.words) cx.stop_propagation();
       return;
     }
+    if (this.held) return;
     if (key === "f" && held) { this.openFind(cx); cx.stop_propagation(); return; }
     this.hint = null;
     const row = this.picking, done = () => { cx.stop_propagation(); cx.notify(); };
@@ -816,7 +820,7 @@ export default class Changes extends View {
   }
 
   header(t, bare) {
-    const { files, view, counts, base, rewritten } = this.repo, viewed = files.filter((f) => isViewed(this.review, f)).length, sum = (k) => files.reduce((n, f) => n + f[k], 0), at = this.review.seen?.at;
+    const { view, counts, base, rewritten } = this.repo, files = this.held ? [] : this.repo.files, viewed = files.filter((f) => isViewed(this.review, f)).length, sum = (k) => files.reduce((n, f) => n + f[k], 0), at = this.review.seen?.at;
     const views = [["uncommitted", "Uncommitted", "Uncommitted"], ["new", at ? `New since ${clock(at)}` : "New", "New"], ["branch", "Whole branch", "Branch"]].filter(([id]) => counts[id] > 0 || id === view), many = views.length > 1;
     // The views and the way back come first; counts and switches show where they fit.
     const need = many ? views.length * 110 + 330 : 420, room = this.width >= need + 120;
@@ -960,7 +964,7 @@ export default class Changes extends View {
     if (this.menu) return menuRender(this);
     this.back = focused()?.terminal ?? this.back;
     this.sync(cx);
-    const t = theme(), { error, waiting, loading, root, limited } = this.repo, bare = props()?.bare === true;
+    const { held } = this, t = theme(), { error, waiting, loading, root, limited } = held ? { loading: true } : this.repo, rows = held ? 0 : this.rows.length, bare = props()?.bare === true;
     const size = settings().font_size, under = contrast(t.foreground, t.background) >= 4.5 ? t.background : t.surface;
     if (this.painted?.under !== under || this.painted.theme !== JSON.stringify(t)) this.painted = { under, theme: JSON.stringify(t), colors: paint(t, under) };
     const several = this.trees?.trees.length > 0, news = this.switcher?.news;
@@ -976,12 +980,12 @@ export default class Changes extends View {
       .when(Boolean(news), (el) => el.child(div().px(14).py(6).text_size("small").text_color(t.muted).child(news)))
       .when(Boolean(this.finding), (el) => el.child(this.findBar(t)))
       .when(limited, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child("Showing the first 1,000 changed files")))
-      .child(this.rows.length
+      .child(rows
         ? h_flex().flex_1().min_h(0).items_stretch().when(this.width >= 720, (el) => el.child(this.fileList(t))).child(this.reviewArea(d))
         : v_flex().flex_1().p(14).gap(4).text_color(t.muted).child(error || waiting || (loading ? "Loading changes…" : root ? this.repo.view === "new" ? "Nothing new since your last look" : "No changes" : "No folder"))
           .when(several && Boolean(root) && !error && !loading && Boolean(this.switcher.elsewhere), (el) => el.child(div().text_size("small").child(this.switcher.elsewhere))))
-      .when(Boolean(error) && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.ansi1).child(error)))
-      .when(Boolean(waiting) && !error && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child(waiting)))
+      .when(Boolean(error) && rows > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.ansi1).child(error)))
+      .when(Boolean(waiting) && !error && rows > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child(waiting)))
       .when(Boolean(this.hint), (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.foreground).child(this.hint)))
       .when(Boolean(this.note), (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.ansi1).child(this.note)))
       .when(Boolean(root), (el) => el.child(this.footer(t)))

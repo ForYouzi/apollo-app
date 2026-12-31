@@ -125,16 +125,21 @@ export default class Files extends View {
 
   key() { return JSON.stringify(this.trees.place()); }
 
+  // Folded away and there again: seen before it is drawn, so that nothing of before is.
+  unfold() {
+    const away = folded(layout());
+    if (this.away && !away) { if (this.context) this.context.catchUp = true; this.trees.back(); }
+    this.away = away;
+  }
+
   refreshIfDue(cx) {
     const active = window()?.active !== false, context = this.context;
     const refocused = active && this.windowActive === false;
     this.windowActive = active;
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
-    const away = folded(layout());
-    if (this.away && !away) { context.catchUp = true; this.trees.back(); }
-    this.away = away;
-    if (!active || away) return;
+    this.unfold();
+    if (!active || this.away) return;
     this.trees.look(cx);
     // Changes may have chosen another worktree: both show the same.
     if (this.key() !== context.key) { this.refresh(cx); cx.notify(); return; }
@@ -291,7 +296,7 @@ export default class Files extends View {
 
   onKey(e, cx) {
     const { key, modifiers: m = {} } = e;
-    if (m.platform || m.control || m.alt) return;
+    if (m.platform || m.control || m.alt || this.trees.waiting) return;
     if (this.file) {
       if (key !== "escape") return;
       this.show(null); this.handle.focus();
@@ -388,12 +393,13 @@ export default class Files extends View {
   }
 
   render(cx) {
+    this.unfold();
     if (this.key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
     this.checkKeys();
     const t = theme();
     const font = this.code ? settings() : null;
-    const bare = props()?.bare === true, several = !this.file && this.trees.trees.length > 0, news = this.switcher.news;
+    const bare = props()?.bare === true, held = Boolean(this.trees.waiting), file = held ? null : this.file, several = !file && this.trees.trees.length > 0, news = this.switcher.news;
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size("normal")
       // Only while the keyboard is here: a click in the list browses, and the terminal keeps the keys.
       .when(this.keys, el => el.track_focus(this.handle)).on_key_down((e, cx) => this.onKey(e, cx))
@@ -402,15 +408,15 @@ export default class Files extends View {
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size("normal"))
         .when(!bare, el => el.border_b(1).border_color(t.border))
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); if (this.keys) this.handle.focus(); cx.notify(); }).child("←")))
+        .when(Boolean(file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); if (this.keys) this.handle.focus(); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size("small").text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size("small").text_color(t.dim).child(held ? "" : file ?? this.root?.split(/[\\/]/).pop() ?? "")))
       .when(several, el => el.child(this.switcher.row(t, this.width)))
       .when(Boolean(news), el => el.child(div().px(14).py(6).text_size("small").text_color(t.muted).child(news)))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(this.rows(t))
-        .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size("small").text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+      .when(!file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(held ? [] : this.rows(t))
+        .when(held || Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size("small").text_color(t.dim).child((!held && this.error) || (held || this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size("small").text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
-      .when(Boolean(this.file), el => el.child(this.code
+      .when(Boolean(file), el => el.child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")))
       .when(several && this.switcher.open, el => el.child(this.switcher.list(t, (bare ? 32 : 42) + 34, this.width)));
