@@ -286,7 +286,7 @@ fn everything_has_one_name(on: Option<&str>) {
     let agent = script_file(&root.join("agent.sh"), "printf '\\033]7501;state=idle:app=claude-code\\033\\\\ready\\n'\nwhile read -r title; do printf '\\033]2;%s\\007' \"$title\"; done\n");
     // The terminals of the space: the first is a shell, the second the agent. What each step expects of them: the
     // whole and the short name, the tab and the space.
-    let mut step = |look: &mut Look, what: &str, expected: &[[&str; 4]]| {
+    let step = |look: &mut Look, what: &str, expected: &[[&str; 4]]| {
         until(look, what, |look| {
             let (here, there) = names_of_all(look, &core);
             here == there && here.as_array().unwrap().iter().map(|one| json!([one[1], one[2], one[3], one[4]])).collect::<Vec<_>>() == expected.iter().map(|one| json!(one)).collect::<Vec<_>>()
@@ -298,7 +298,7 @@ fn everything_has_one_name(on: Option<&str>) {
     until(&mut look, "the agent", |look| agents(look).len() == 1);
     let terminal = agents(&mut look)[0].clone();
     let shell = |space: &str| [format!("{space} \u{b7} shop #1"), "shop #1".into(), "sh".into(), space.to_owned()];
-    let mut both = |look: &mut Look, what: &str, shell: [String; 4], agent: [&str; 4]| step(look, what, &[shell.each_ref().map(String::as_str), agent]);
+    let both = |look: &mut Look, what: &str, shell: [String; 4], agent: [&str; 4]| step(look, what, &[shell.each_ref().map(String::as_str), agent]);
     both(&mut look, "an agent without a title", shell("shop"), ["shop \u{b7} shop #2", "shop #2", "shop #2", "shop"]);
     look.keys("F i x space i t enter");
     both(&mut look, "the title of its session", shell("shop"), ["shop \u{b7} Fix it", "Fix it", "Fix it", "shop"]);
