@@ -323,7 +323,9 @@ fn everything_has_one_name(on: Option<&str>) {
     look.run("pane.rename", json!({ "name": "" }));
     look.run("space.rename", json!({ "name": "" }));
     both(&mut look, "no names", shell("shop"), ["shop \u{b7} Plan it", "Plan it", "Plan it", "shop"]);
-    // The space goes where its first terminal goes.
+    // The space goes where its first terminal goes. Not on another machine with Windows: core sees no `cd` in a Git
+    // shell that other shells started (https://github.com/apollo-dev-tools/apollo-core/issues/78).
+    if cfg!(windows) && on.is_some() { return; }
     look.run("tab.select", json!({ "index": 1 }));
     look.settle();
     look.keys("c d space . . / . . / d o c s enter");
