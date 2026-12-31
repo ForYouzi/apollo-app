@@ -629,7 +629,7 @@ test.skipIf(windows)("a repository whose name ends in a space is not its neighbo
 test("a worktree inside the folder is another one, also while it loads and when Files chose it", async () => {
   const h = setup({ "a.txt": "1\n" }), inside = join(h.dir, ".trees/cart"); h.git("worktree", "add", "-q", "-b", "cart", inside);
   // By the long name, as Git answers: the temporary folder of Windows can have a short one.
-  const plain = (path: string | null) => path && realpathSync.native(path).replace(/\\/g, "/").toLowerCase(), roots = [inside, h.dir];
+  const plain = (path: string | null) => path && realpathSync.native(path).replace(/\\/g, "/"), roots = [inside, h.dir];
   h.repo.trees = { look() {}, ready() {}, open() {}, holds: (path: string) => plain(path) === plain(inside), within: (path: string) => roots.map(plain).find((root) => `${plain(path)}/`.startsWith(`${root}/`)) ?? null };
   writeFileSync(join(h.dir, "a.txt"), "main\n"); writeFileSync(join(inside, "a.txt"), "cart\n"); mkdirSync(join(h.dir, "sub"));
   await h.load();
