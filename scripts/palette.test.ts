@@ -23,6 +23,7 @@ const element = () => new Element();
 let platform = "linux";
 const icons: string[] = [];
 let dark = true;
+let textSize = 1;
 const home = "/home/app";
 let app: Record<string, any> = {};
 const ran: any[] = [];
@@ -48,7 +49,7 @@ const values = {
   machineRecords: () => app.records ?? null, focused: () => app.focused ?? null, layout: () => app.layout ?? {}, machineLabel: (name: string) => ({ devbox: "DevBox" } as any)[name] ?? name,
   setShared: (...args: unknown[]) => ran.push(args), run: (...args: unknown[]) => ran.push(args), openOverlay: (spec: unknown) => ran.push(spec), closeOverlay() {}, props: () => ({}),
   localStorage: { getItem: () => null, setItem() {} },
-  themes: () => shipped.map(([name, light]) => ({ name, light })), settings: () => ({ dark }),
+  themes: () => shipped.map(([name, light]) => ({ name, light })), settings: () => ({ dark, ui_text_normal: textSize }),
   appHome: () => home,
   readdir: async (path: string) => {
     if (path !== `${home}/mods`) throw new Error("no such folder");
@@ -148,6 +149,38 @@ test("palette scrolls past group titles with small movements", () => {
     }
     expect(view.scroll).toBe(view.maxScroll);
   }
+});
+
+test("the keys stand in one column before the names, also where there is none", () => {
+  const bound = [{ section: "global", keys: "cmd-t", action: "tab.new" }];
+  app.keys = bound;
+  for (const [os, width, scale] of [["macos", 80, 1], ["linux", 112, 1], ["windows", 112, 1], ["macos", 120, 1.5]] as const) {
+    platform = os; textSize = scale;
+    const view = new Palette();
+    view.query = ""; view.at = 0; view.scroll = 0; view.input = {}; view.handle = {};
+    view.rows = () => [["tab.new", "New tab"], ["tab.settle", "Put tab away"]].map(([name, title]) => ({ head: "Tab", e: { id: name, name, title, args: {} } }));
+    const cells = all(view.render(), "pl-").map((row) => row.nodes[0]);
+    expect(cells.map((cell) => cell.calls.w[0])).toEqual([width, width]);
+    expect(cells.map((cell) => cell.nodes.flatMap((key) => key.nodes))).toEqual([[os === "macos" ? "\u2318T" : "Super T"], []]);
+  }
+  app.keys = undefined; textSize = 1;
+});
+
+test("the chosen row is whole and in view at every text size", () => {
+  for (textSize of [0.7, 1, 1.2, 1.5]) {
+    const view = new Palette();
+    view.query = ""; view.at = 0; view.scroll = 0; view.input = {}; view.handle = {};
+    view.rows = () => Array.from({ length: 40 }, (_, i) => ({ head: `Group ${Math.floor(i / 6)}`, e: { id: `test-${i}`, name: "test", title: `Command ${i}`, args: {} } }));
+    for (const key of [...Array(45).fill("down"), "pageup", "pagedown", ...Array(45).fill("up")]) {
+      view.render().calls.on_key_down[0]({ key }, { notify() {}, stop_propagation() {} });
+      const list = find(view.render(), "palette-rows")!, row = all(list, `pl-test-${view.at}`).find((r) => r.calls.id[0] === `pl-test-${view.at}`)!;
+      expect(row.calls.top[0]).toBeGreaterThanOrEqual(0);
+      expect(row.calls.bottom[0]).toBeGreaterThanOrEqual(0);
+      // A line of text is 1.2 times its size.
+      expect(list.calls.h[0] - row.calls.top[0] - row.calls.bottom[0]).toBeGreaterThanOrEqual(13 * textSize * 1.2);
+    }
+  }
+  textSize = 1;
 });
 
 test("palette offers only the themes that can show in the current appearance", () => {
