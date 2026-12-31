@@ -2618,6 +2618,11 @@ impl AppWindow {
     fn rename_machine(&mut self, old: &str, new: &str, slot: Option<&crate::mirror_sync::Slot>) {
         let view = crate::mirror::View::capture(&self.model).renamed(old, new);
         self.model.spaces.retain(|s| s.machine.as_deref() != Some(old));
+        // While it is away no list says them again.
+        self.model.names = std::mem::take(&mut self.model.names).into_iter().map(|(address, names)| match address.split_once('/') {
+            Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), names),
+            _ => (address, names),
+        }).collect();
         self.model.agents = std::mem::take(&mut self.model.agents).into_iter().map(|(address, agent)| match address.split_once('/') {
             Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), agent),
             _ => (address, agent),

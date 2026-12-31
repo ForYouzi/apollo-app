@@ -96,7 +96,7 @@ are called. It is in the terminal's record as `names`, and every client shows th
 | Of | First one that there is |
 | --- | --- |
 | Agent | The name a person gave it, its pane, or its tab when it is alone there; the name of `apc run --name`; the title of its session; its folder and the number of its pane, such as `api #2` |
-| Tab | The name a person gave it; what its first agent is called; its program |
+| Tab | The name a person gave it; what its first agent is called; without an agent, what its first terminal is called, such as `api #1` |
 | Space | The name a person gave it; the checkout of its first terminal |
 
 `names.agent` has the space in front of a title or a folder (`Shop · Fix the login`), and `names.short` doesn't.

@@ -293,11 +293,11 @@ fn everything_has_one_name(on: Option<&str>) {
         });
     };
     look.run("space.new", json!({ "folder": folder, "argv": ["/bin/sh"], "machine": on.unwrap_or_default() }));
-    step(&mut look, "a shell", &[["shop \u{b7} shop #1", "shop #1", "sh", "shop"]]);
+    step(&mut look, "a shell", &[["shop \u{b7} shop #1", "shop #1", "shop #1", "shop"]]);
     look.run("tab.new", json!({ "folder": folder, "argv": agent }));
     until(&mut look, "the agent", |look| agents(look).len() == 1);
     let terminal = agents(&mut look)[0].clone();
-    let shell = |space: &str| [format!("{space} \u{b7} shop #1"), "shop #1".into(), "sh".into(), space.to_owned()];
+    let shell = |space: &str| [format!("{space} \u{b7} shop #1"), "shop #1".into(), "shop #1".into(), space.to_owned()];
     let both = |look: &mut Look, what: &str, shell: [String; 4], agent: [&str; 4]| step(look, what, &[shell.each_ref().map(String::as_str), agent]);
     both(&mut look, "an agent without a title", shell("shop"), ["shop \u{b7} shop #2", "shop #2", "shop #2", "shop"]);
     look.keys("F i x space i t enter");
@@ -327,7 +327,7 @@ fn everything_has_one_name(on: Option<&str>) {
     look.run("tab.select", json!({ "index": 1 }));
     look.settle();
     look.keys("c d space . . / . . / d o c s enter");
-    both(&mut look, "another checkout", ["docs \u{b7} docs #1", "docs #1", "sh", "docs"].map(str::to_owned), ["docs \u{b7} Plan it", "Plan it", "Plan it", "docs"]);
+    both(&mut look, "another checkout", ["docs \u{b7} docs #1", "docs #1", "docs #1", "docs"].map(str::to_owned), ["docs \u{b7} Plan it", "Plan it", "Plan it", "docs"]);
     drop(machine);
 }
 

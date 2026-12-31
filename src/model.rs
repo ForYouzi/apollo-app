@@ -815,6 +815,19 @@ mod tests {
         assert_eq!(m.space_name(m.space("p1").unwrap(), "/home/me"), "api");
     }
 
+    /// Core knows nothing of a tab without a terminal.
+    #[test]
+    fn a_tab_or_space_with_only_a_mod_keeps_the_name_of_the_layout() {
+        let mut m = Model::default();
+        let board = |id: &str, name: &str| Tab::with_pane(id, name, Node::block(&format!("x-{id}"), Content::Mod { name: "board".into(), props: Value::Null }));
+        m.add_space("p1", "", "/home/me/notes", board("c1", "Board"));
+        m.add_tab("p1", Tab { automatic: true, ..board("c2", "Board") });
+        m.names.insert("t9".into(), Names { tab: Some("Other".into()), workspace: Some("other".into()), ..Default::default() });
+        let p = m.space("p1").unwrap();
+        assert_eq!(p.tabs.iter().map(|c| m.tab_title(c)).collect::<Vec<_>>(), [Some("Board".into()), Some("Board".into())]);
+        assert_eq!(m.space_name(p, "/home/me"), "notes");
+    }
+
     #[test]
     fn alerts_follow_apollo() {
         let alert = Model::alert;

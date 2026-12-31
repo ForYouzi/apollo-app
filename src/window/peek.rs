@@ -124,13 +124,16 @@ impl AppWindow {
         }
     }
 
+    /// The whole name: nothing else near the field says which space it is in.
+    pub(super) fn message_hint(&self, agent: &str) -> String { format!("Message to {}", self.names_of(agent).agent) }
+
     /// The peek with its field: `screen` is its bar and its terminal. Whoever has the keys, the field
     /// is the same but for its bar, its cursor and the color of its border.
     pub(super) fn with_peek_field(&self, screen: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let Some((agent, field)) = self.peek_field() else { return screen };
         let z = settings::z;
         let (keys, asks, empty) = (self.peek_keys, self.model.status(agent) == Some("blocked"), field.input.read(cx).value().is_empty());
-        let hint = if asks { "Tab to answer with keys".to_owned() } else { format!("Message to {}", self.names_of(agent).agent) };
+        let hint = if asks { "Tab to answer with keys".to_owned() } else { self.message_hint(agent) };
         let line = if keys { "Tab: back to the text" } else if asks && !empty { "Tab to answer with keys" } else { "Enter sends · Shift+Enter: new line · Tab: keys to the program" };
         let (input, to) = (field.input.clone(), agent.to_owned());
         let write = div()

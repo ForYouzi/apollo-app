@@ -1048,7 +1048,7 @@ The main ones:
   `names.agent` is the whole name: the one someone gave (to the agent, else its pane, else its tab when it is alone
   there) or the one of `apc run --name`, alone; else the space and the title of its session (`Shop · Fix the login`),
   and before it has one its folder and its pane's number (`Shop · api #2`). `names.short` is without the space, for
-  where that is on the screen already. A tab is called after its first agent, and an unnamed space after the
+  where that is on the screen already. A tab is called after its first agent (without one, after its first terminal), and an unnamed space after the
   checkout of its first terminal. Don't make names from `title`, `name` or `program` yourself.
   What looks like an address (`t7`, `box/t7`) is only ever one. `box/Fix login` is only the one on `box`. A name without a machine that
   agents on two machines have fails, and the error lists their addresses.

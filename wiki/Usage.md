@@ -49,7 +49,7 @@ Choose **Settings → Alerts** to show notifications in Apollo or through the op
 
 Right-click an agent or its pane and choose **Rename agent** to name it. The command palette has it too, for the agent you are in. You can name every agent, also one that another agent started or one on another machine. Right-click an agent to pin it to the top with those it started, interrupt it, split its pane or close it, or choose **Use its own title** to take your name away.
 
-Without a name from you, an agent is called by the title of its session, and before it has one by its folder and the number of its pane, such as `api #2`. A tab is called after its first agent, and a space after the checkout that its first terminal is in. Apollo TUI, `apc ls` and messages between agents use the same names, with the space in front: `Shop · Fix the login`.
+Without a name from you, an agent is called by the title of its session, and before it has one by its folder and the number of its pane, such as `api #2`. A tab is called after its first agent (without one, after its first terminal), and a space after the checkout that its first terminal is in. Apollo TUI, `apc ls` and messages between agents use the same names, with the space in front: `Shop · Fix the login`.
 
 A name means one agent on its machine. When another agent there has it already, the box says **Agent name already in use**. If two agents get the same name anyway, for example from two programs at once, the older one keeps it and the next one gets a number, such as `Fix login 2`.
 

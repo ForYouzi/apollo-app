@@ -145,7 +145,7 @@ export interface TabInfo {
   /** The app gave it that name, after what was started there (terminal.open, terminal.keep): nobody named it. */
   automatic: boolean;
   /** What the tab bar calls it: the name someone gave it, else what its first agent is called, else its
-   *  program. Show this; `name` is only a number when nobody named it. */
+   *  first terminal. Show this; `name` is only a number when nobody named it. */
   title: string;
   /** The name someone gave the agent in its focused pane. Null when someone named the tab, or that agent has none. */
   agent_name: string | null;

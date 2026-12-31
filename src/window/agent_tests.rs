@@ -1091,6 +1091,12 @@ fn names_of_core(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, _, _| {
         this.live.clear();
         assert_eq!(this.names_of("t1").short, "Fix the login");
+        assert_eq!(this.message_hint("t1"), "Message to shop \u{b7} Fix the login");
+        // Also when the machine is called something else meanwhile.
+        this.model.names.insert("box/t1".into(), serde_json::from_value(names("Plan it", false)).unwrap());
+        this.rename_machine("box", "den", None);
+        assert_eq!((this.names_of("den/t1").short.as_str(), this.model.names.contains_key("box/t1")), ("Plan it", false));
+        assert_eq!(this.names_of("t1").short, "Fix the login", "this computer's stay");
     });
 }
 

@@ -17,7 +17,7 @@ const world = {
   dark: true, platform: "linux", sort: "priority",
   spaces: [
     { id: "a", name: "docs", tabs: [] },
-    { id: "b", name: "storefront", active: true, named: true, tabs: [{ id: "b1", name: "checkout", active: true, named: true }, { id: "b2", name: "2" }, { id: "b3", name: "logs", settled: true }] },
+    { id: "b", name: "storefront", active: true, named: true, tabs: [{ id: "b1", name: "checkout", active: true, named: true }, { id: "b2", name: "2" }, { id: "b3", name: "3", title: "logs", settled: true }] },
     { id: "c", name: "api", tabs: [] }, { id: "devbox/d", name: "infra", machine: "devbox", tabs: [] },
   ] as any[],
   panes: [{ pane: "p1", tab: "b1", terminal: "t1", focused: true, agent_terminal: "t1" }, { pane: "p3", tab: "b2", terminal: "t3" }],
@@ -98,6 +98,7 @@ test("every command is in the palette, or has a reason not to be", () => {
   expect(list().filter((e) => commands.some((c) => c.name === e.name && c.about === e.words)).map((e) => e.name)).toEqual([]);
   const titles = list().map((e) => e.title);
   expect(titles.filter((title, i) => titles.indexOf(title) !== i)).toEqual([]);
+  expect(titles).toContain("Bring back tab: logs");
 });
 
 test("a reason is given only for what is not there", () => {

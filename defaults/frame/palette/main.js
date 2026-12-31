@@ -261,7 +261,7 @@ function hereEntries(terminal) {
   }
   const tabs = space?.tabs ?? [], tab = tabs.find((c) => c.active);
   if (tab && tabs.filter((c) => !c.settled).length > 1) for (const [side, by] of [["left", -1], ["right", 1]]) add("Tab", `Move tab ${side}`, "tab.move", { id: tab.id, by }, "order");
-  for (const c of tabs) if (c.settled) add("Tab", `Bring back tab: ${c.name}`, "tab.unsettle", { id: c.id }, "settled away");
+  for (const c of tabs) if (c.settled) add("Tab", `Bring back tab: ${c.title}`, "tab.unsettle", { id: c.id }, "settled away");
   const live = terminals(), own = live.find((k) => k.address === terminal);
   const everyone = agents(), agent = everyone.find((a) => a.address === terminal);
   // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
