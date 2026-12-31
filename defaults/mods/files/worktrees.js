@@ -1,7 +1,30 @@
 // Which worktree of the repository in front Changes and Files show. An agent that works in one with `cd` in its
 // own commands does not move the folder of its terminal, so the folder in front alone does not say it.
 // Both mods have this file, the same (a test compares them), and share what is read and what is shown.
-import { exec } from "apollo";
+import { exec, focused, panes, spaces, terminals } from "apollo";
+
+// Which agent, or shell, the person is at, and since when. Every copy that looks notes it.
+const current = globalThis[Symbol.for("apollo.current.v1")] ??= { who: null, since: 0 };
+
+/** The folder that each terminal is in now: { address, cwd }. Its own `cwd` is only where it began, and three agents
+ *  side by side can have begun in one folder and work in three. */
+export function folders() {
+  const now = new Map(panes().filter((p) => p.terminal && p.cwd).map((p) => [p.terminal, p.cwd]));
+  return terminals().map((t) => ({ address: t.address, cwd: now.get(t.address) ?? t.names?.cwd ?? t.cwd }));
+}
+
+/** Where the current agent works: the folder of its program now, not the one its terminal began in. That is the pane with
+ *  the focus, or the one that had it before a panel took it, and what is shown in it or over the tab. */
+export function location() {
+  const space = spaces().find((s) => s.active), f = focused(), pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
+  const address = f?.shown ?? f?.terminal ?? null, who = address ?? f?.pane ?? null;
+  if (who !== current.who) Object.assign(current, { who, since: Date.now() });
+  const at = { who, since: current.since };
+  // A pane with a view of one repository is about that.
+  if (pane?.mod === "changes" && pane.props?.root) return { ...at, cwd: pane.props.root, on: pane.props.on ?? null };
+  const on = address ? (address.includes("/") ? address.split("/")[0] : null) : f?.pane === null ? null : space?.machine ?? null;
+  return { ...at, cwd: (address && folders().find((t) => t.address === address)?.cwd) || f?.cwd || space?.folder, on };
+}
 
 // By machine and root: `trees` as Git told them last, and `choice`, what every panel in front of it shows.
 const repos = globalThis[Symbol.for("apollo.worktrees.v2")] ??= new Map();
@@ -70,9 +93,12 @@ function choose(trees, root, now = Date.now()) {
   return !main || !same(main.path, root) || hasChanges(main) || others.length !== 1 ? root : others[0].path;
 }
 
+// The root of the folder's checkout, whether that is a worktree beside the main one, and what the repository is called.
 const rootOf = async ({ cwd, on }) => {
-  const r = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
-  return r?.code === 0 ? r.stdout.replace(/\r?\n$/, "") : null;
+  const r = await exec("git", ["rev-parse", "--show-toplevel", "--absolute-git-dir"], { cwd, on }).catch(() => null);
+  if (r?.code !== 0) return { root: null };
+  const [root, folder = ""] = r.stdout.split(/\r?\n/), main = /^(.*)[\\/]worktrees[\\/][^\\/]+$/.exec(folder)?.[1];
+  return { root, linked: Boolean(main), title: (main?.replace(/[\\/]\.git$/, "") ?? root).split(/[\\/]/).pop().replace(/(.)\.git$/, "$1") };
 };
 
 const here = (a, b) => same(a.cwd, b.cwd) && (a.on ?? null) === (b.on ?? null);
@@ -85,7 +111,7 @@ async function wait(cx, until, busy, over) { while (busy() && Date.now() < until
 // hidden panel is there again. Until it is decided which worktree that shows, the panel is `waiting` and shows nothing
 // of any. What it shows then stays: only a person moves it, or the worktree is removed.
 export class Worktrees {
-  // `front()` gives the folder in front as { cwd, on }; `changed(cx)` runs when there is something new to draw.
+  // `front()` gives the folder in front as { cwd, on }, and since when who works there is the current one; `changed(cx)` runs when there is something new to draw.
   constructor(front, changed = () => {}) {
     this.front = front; this.changed = changed;
     // Where this panel is: { cwd, on, root, over }, `root` null when Git knows none. It shows the root and not the choice
@@ -103,15 +129,22 @@ export class Worktrees {
   }
 
   /** Whether it is not decided yet what to show. */
-  get waiting() { const front = this.front(); return Boolean(front.cwd) && (Boolean(this.due) || !this.repo && !here(this.at ?? {}, front)); }
+  get waiting() { const front = this.front(); return Boolean(front.cwd) && (Boolean(this.due) || !this.repo && !here(this.at ?? {}, front) || this.outdated(this.repo)); }
+
+  // Who works in a worktree beside the main checkout is shown that one first, whatever was chosen before the person came
+  // to them.
+  outdated(repo) { return Boolean(repo?.linked) && !same(repo.choice.path, repo.root) && !(repo.choice.picked && repo.choice.time >= (this.front().since ?? 0)); }
+
+  /** What the repository is called. */
+  get title() { return this.repo?.title ?? null; }
 
   // The one that is shown.
   get path() { const { repo, at } = this; return repo && (at.over === repo.choice ? repo.root : repo.choice.path); }
 
   // The folder to show now. The one in front stays as it is, below its root too, but for who shows the `whole` repository.
   place(whole = false) {
-    const front = this.front(), { repo, path } = this;
-    return !repo || !whole && same(path, repo.root) ? front : { ...front, cwd: path };
+    const { cwd, on } = this.front(), { repo, path } = this;
+    return { cwd: !repo || !whole && same(path, repo.root) ? cwd : path, on };
   }
 
   /** Every worktree, the one that is shown marked; empty when there is only one, and while that is not decided. */
@@ -141,6 +174,7 @@ export class Worktrees {
   // Before a folder is shown. Waits for Git, but not for long.
   async ready(cx) {
     const front = this.front(), { due, at } = this;
+    if (!due && this.outdated(this.repo)) decide(this.repo, this.repo.root);
     if (!front.cwd || !due && at?.root && here(at, front)) { this.turn = null; return; }
     if (!this.turn || !here(this.turn, front) || this.turn.due !== due) {
       // A folder that Git knew nothing of is on screen: what it says now is late.
@@ -155,7 +189,7 @@ export class Worktrees {
     const until = Date.now() + PATIENCE, moved = () => this.turn !== turn || !here(turn, this.front());
     turn.over = new Promise((done) => { turn.end = done; });
     turn.task = cx.spawn(async (cx) => {
-      turn.root = await rootOf(turn);
+      Object.assign(turn, await rootOf(turn));
       turn.asking = false;
       turn.end();
       if (!turn.late || this.turn !== turn) return;
@@ -176,7 +210,8 @@ export class Worktrees {
     }
     if (turn.root) {
       const repo = this.of(turn), before = repo.choice;
-      if (turn.due === "open" || !before || (turn.due || !this.stays(turn)) && !this.others(repo)) {
+      if (turn.linked && (!before || this.outdated(repo))) decide(repo, repo.root);
+      else if (turn.due === "open" || !before || (turn.due || !this.stays(turn)) && !this.others(repo)) {
         let reading;
         do {
           reading = this.read(repo, cx, true);
@@ -194,6 +229,7 @@ export class Worktrees {
   // `told`: whether Git said in time what there is. If not, it is the folder in front.
   settle(repo, turn, before, told) {
     const { choice } = repo, opened = turn.due === "open";
+    if (choice && this.outdated(repo)) { decide(repo, repo.root); return; }
     // What another panel shows stays there. Only opening Changes counts for both, unless it is hidden again by now.
     if (choice && this.others(repo) && !(opened && Date.now() - this.seen < 1200 && (told || choice.picked))) return;
     // What the person chose stays while it has something to show, and whatever is in there when that was after this began.
@@ -220,15 +256,15 @@ export class Worktrees {
     const repo = this.of(turn);
     // Late, the folder in front is on screen already, and stays, whatever was chosen for others.
     repo.users.add(this);
-    if (!repo.choice || turn.late && !stays && !repo.choice.picked && !this.others(repo)) decide(repo, repo.root);
+    if (!repo.choice || this.outdated(repo) || turn.late && !stays && !repo.choice.picked && !this.others(repo)) decide(repo, repo.root);
     else if (turn.late && !stays) this.at.over = repo.choice;
     // It can be hidden by now.
-    if (Date.now() - this.seen < IN_USE) this.look(cx);
+    if (Date.now() - this.seen < IN_USE) this.read(repo, cx, false);
   }
 
-  of({ on, root }) {
+  of({ on, root, linked, title }) {
     const id = key(on, root);
-    if (!repos.has(id)) repos.set(id, { root, on: on ?? null, trees: [], choice: null, gone: null, users: new Set(), next: 0, reading: null });
+    if (!repos.has(id)) repos.set(id, { root, linked, title, on: on ?? null, trees: [], choice: null, gone: null, users: new Set(), next: 0, reading: null });
     return repos.get(id);
   }
 
@@ -242,6 +278,7 @@ export class Worktrees {
   look(cx, now = false) {
     const { at, due, repo, turn } = this, front = this.front();
     this.seen = Date.now();
+    if (!due && this.outdated(repo)) { decide(repo, repo.root); this.changed(cx); }
     // Nobody waits for who shows it to be done with the last folder: it was opened, or the folder moved, maybe into
     // another repository, though what is shown did not.
     if (front.cwd && (due ? !turn || turn.due !== due || !here(turn, front) : !here(turn ?? at ?? {}, front))) cx.spawn(async (cx) => { await this.ready(cx); this.changed(cx); });

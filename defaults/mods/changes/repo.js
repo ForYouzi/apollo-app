@@ -1,5 +1,5 @@
 // The changed files of one repository, kept up to date. No drawing here.
-import { spaces, panes, focused, exec, watchFolder, window } from "apollo";
+import { exec, watchFolder, window } from "apollo";
 import { chunkPath, newFile, order, parseFile, patchOf, replaced, splitDiff, tidy, unquote } from "./diff.js";
 import { script } from "./git.js";
 
@@ -45,15 +45,6 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
     return scan;
   }
   return null;
-}
-
-// The folder in front: the focused pane's, or the repository a wide view of this panel shows.
-export function location() {
-  const space = spaces().find((s) => s.active), f = focused();
-  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
-  if (pane?.mod === "changes" && pane.props?.root) return { cwd: pane.props.root, on: pane.props.on ?? null };
-  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on };
 }
 
 // The person's git settings must not change the text we read.
@@ -134,10 +125,10 @@ export class Repo {
     this.windowActive = active;
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
-    if (!active || this.idle()) return;
-    // Also while a commit runs: the page can be opened then.
-    this.trees?.look(cx);
-    if (this.busy) return;
+    if (this.idle()) return;
+    // Also while a commit runs, and when a script opened it while the person is in another program.
+    if (active || this.trees?.due) this.trees?.look(cx);
+    if (!active || this.busy) return;
     // Files may have chosen another worktree: both show the same.
     if (this.trees && this.key() !== context.key) { this.refresh(cx); this.changed(cx); return; }
     if (this.loading) return;

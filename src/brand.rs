@@ -234,9 +234,11 @@ if [[ $os == windows ]]; then
         assert!(release.contains("if [[ $SIGNED == true ]]; then s=$(codesign -dvv \"$a\" 2>&1); [[ $s == *\"Authority=Developer ID Application:\"* ]]; fi"), "a signed build must be checked for its Developer ID");
         assert!(!release.contains("codesign -dvv \"$a\" 2>&1 | grep -q"), "grep -q after codesign's long output fails the step with SIGPIPE under pipefail");
         assert!(release.contains("if [[ $NOTARIZED == true ]]; then xcrun stapler validate \"$a\"; fi"), "a notarized build must carry its ticket");
-        for notes in ["macOS builds are signed with a Developer ID and notarized.", "macOS builds are signed with a Developer ID but not notarized;", "macOS builds are ad-hoc signed;"] {
-            assert!(release.contains(notes), "release notes lack {notes:?}");
+        let page = include_str!("../scripts/release-notes");
+        for notes in ["The Mac app is signed with a Developer ID and notarized", "The Mac app is signed with a Developer ID, but not notarized", "The Mac app is signed ad hoc"] {
+            assert!(page.contains(notes), "release notes lack {notes:?}");
         }
+        assert!(release.contains("      SIGNED: ${{ secrets.APPLE_CERTIFICATE_P12 != '' }}\n") && release.contains("          scripts/release-notes \"$GITHUB_REF_NAME\" > "), "the page says how the app is signed");
         let package_script = include_str!("../scripts/package").replace("\r\n", "\n");
         assert!(package_script.contains("  scripts/mac-sign \"$app\"\n  scripts/mac-notarize \"$app\"\n  ditto "), "scripts/package must notarize the signed app before zipping it");
     }

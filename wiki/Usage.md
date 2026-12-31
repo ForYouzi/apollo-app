@@ -131,13 +131,13 @@ Removing a worktree closes its space and keeps its branch. Files that Git ignore
 
 ## Files and changes
 
-**Files** shows the space's folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both open from the tab bar, or from the command palette with **Show files** and **Show Git changes**, which also puts the keyboard there.
+**Files** shows a folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both are about the current agent's work: the one whose pane has the focus, or had it when you clicked the button. Its program's folder now counts, not the one its terminal began in, so agents side by side in one tab can each have a repository of their own. The header says which repository you see. Both open from the tab bar, or from the command palette with **Show files** and **Show Git changes**, which also puts the keyboard there.
 
 In **Files**, ↑ and ↓ move, → and ← open and close a folder, Enter opens a file or a folder, and Esc goes back: from a file to the list, from the list to the terminal.
 
 ## Reviewing changes
 
-Click **Changes** to open it. Click it again, press Esc, use the keys that close a tab, or go to any tab, space or agent to get back to the terminal. It stays on the repository you opened it for, on this computer or another machine, and keeps your place.
+Click **Changes** to open it. Click it again, press Esc, use the keys that close a tab, or go to any tab, space or agent to get back to the terminal. It stays on that agent's repository while it is open, on this computer or another machine, and keeps your place. When you come back to it with another agent, it is about that one. **Files** follows at once. Your comments, ticks and an unsent commit message stay with their repository.
 
 It puts every changed file in one scroll: source first, then tests, documents and generated files.
 
@@ -160,7 +160,7 @@ The line you are reading stays where it is when an agent edits the files. A file
 
 An agent can work in a [Git worktree](#git-worktrees) while its terminal stays in the main checkout. When the repository has more than one worktree, **Changes** and **Files** have a row under their header with the branch and folder of the one you see, and how many others have work. Click the branch, or press `b`, for the list: each worktree with its branch, its folder, and how many files changed or how many commits it has of its own. Those where nobody works are under **Older, without work**. One choice counts for both.
 
-When you open them, they show the worktree you chose before, as long as there is something to see in it. Else they show the folder in front. When that is the main checkout without changes, and exactly one other worktree has work, they show that one. Work is changed files, or commits of its own with the last one less than a day old. What you see never moves to another worktree while it is open. When it is removed, you are back in the folder in front, and a line says so.
+When the current agent works in a worktree beside the main checkout, they show that one, until you choose another. In the main checkout, they show the worktree you chose before, as long as there is something to see in it. Else they show the folder in front. When that is the main checkout without changes, and exactly one other worktree has work, they show that one. Work is changed files, or commits of its own with the last one less than a day old. They say that they load until this is decided. What you see then doesn't move to another worktree by itself. When it is removed, you are back in the folder in front, and a line says so.
 
 Apollo can't tell which agent made a change.
 

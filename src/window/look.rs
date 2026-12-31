@@ -16,6 +16,7 @@ mod on_core;
 mod own_commands;
 mod readme;
 mod restore;
+mod scopes;
 mod shared;
 #[cfg(unix)]
 mod ssh;

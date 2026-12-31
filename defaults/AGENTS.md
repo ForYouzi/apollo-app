@@ -254,7 +254,9 @@ works, a dot one that needs the person or is done. `#2` after a name is the numb
 shield marks this computer's tabs while the core runs as administrator. The welcome sets which of Files and Changes have a button in
 shared `"workspace.panels"`. The Changes page (`changes` mod) takes the terminals' place: it is
 beside the tab block in the stack `center`, and its button, Esc and any command of a person that
-goes to a pane show the terminals again. It shows the repository it was opened on in one scroll:
+goes to a pane show the terminals again. Changes and Files are about the current agent's repository: the one
+of the pane with the focus, by the folder its program is in now (`panes()` has it as `cwd`; that of `terminals()` is where it began).
+The page stays with it while it is open. It shows in one scroll:
 uncommitted work, what is new since comments were given or files ticked, or the whole branch. The
 person can comment on lines and give the comments to an agent whose folder is in that repository, in any
 of its worktrees, on the same machine: they arrive as one paste in its input ("Please address these review

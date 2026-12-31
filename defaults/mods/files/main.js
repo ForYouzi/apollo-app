@@ -1,9 +1,9 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, apc, exec, nextCommand, readTextFile, run, watchFolder, theme, settings, window, props, layout } from "apollo";
+import { panes, focused, apc, exec, nextCommand, readTextFile, run, watchFolder, theme, settings, window, props, layout } from "apollo";
 import { Switcher } from "./switcher.js";
-import { Worktrees } from "./worktrees.js";
+import { location, Worktrees } from "./worktrees.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("apollo.repoStatus.v2")] ??= new Map();
@@ -49,12 +49,6 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
   return null;
 }
 
-function location() {
-  const space = spaces().find(s => s.active), f = focused();
-  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
-  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
-}
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
@@ -139,8 +133,9 @@ export default class Files extends View {
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
     this.unfold();
-    if (!active || this.away) return;
-    this.trees.look(cx);
+    if (this.away) return;
+    if (active || this.trees.due) this.trees.look(cx);
+    if (!active) return;
     // Changes may have chosen another worktree: both show the same.
     if (this.key() !== context.key) { this.refresh(cx); cx.notify(); return; }
     if (this.loading) return;
@@ -187,7 +182,7 @@ export default class Files extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders, file: this.file });
+        this.saved.set(this.context.key, { folders: this.folders, file: this.file ?? this.context.opens });
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
@@ -412,7 +407,7 @@ export default class Files extends View {
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); if (this.keys) this.handle.focus(); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size("small").text_color(t.dim).child(held ? "" : file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size("small").text_color(t.dim).child(held ? "" : file ?? this.trees.title ?? this.root?.split(/[\\/]/).pop() ?? "")))
       .when(several, el => el.child(this.switcher.row(t, this.width)))
       .when(Boolean(news), el => el.child(div().px(14).py(6).text_size("small").text_color(t.muted).child(news)))
       .when(!file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(held ? [] : this.rows(t))

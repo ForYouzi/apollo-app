@@ -4,15 +4,15 @@
 // right-click menu and editors.js opens files.
 import { View, div, list, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, ListScrollHandle, Scrollbar, ScrollHandle, SelectableText, Textarea, TextareaState } from "gpui-base";
-import { agents, focused, highlightCode, nextCommand, pasteText, layout, props, run, settings, setShared, shared, spaces, terminals, theme, window as appWindow } from "apollo";
+import { agents, focused, highlightCode, nextCommand, pasteText, layout, props, run, settings, setShared, shared, spaces, theme, window as appWindow } from "apollo";
 import { buildRows, changeOf, codeSides, colorFull, colorLines, findIn, follow, language, markWords, mergeRuns, overlay, patchOf, rangesOf } from "./diff.js";
 import { FOLDERS, installed, openDefault, openIn, reveal } from "./editors.js";
 import { menuInit, menuRender, openMenu, pickMenu } from "./menu.js";
 import { agentsFor, isEmpty, isViewed, lineId, message, newComment, placeComments, prune, question, readReview, reviewKey, tick, wasViewed, whereNow } from "./review.js";
 import { contrast, over, paint } from "./paint.js";
-import { location, Repo } from "./repo.js";
+import { Repo } from "./repo.js";
 import { Switcher } from "./switcher.js";
-import { same, Worktrees } from "./worktrees.js";
+import { folders, location, same, Worktrees } from "./worktrees.js";
 
 const BIG = 1500; // Changed lines a file may have before it starts folded.
 const CUT = 10000; // Characters shown of one line.
@@ -84,6 +84,8 @@ export default class Changes extends View {
       box.on("blur", (_e, cx) => { if (this.typing === box) this.typing = null; cx.notify(); });
     }
     this.repo.start(cx);
+    // Also while it is hidden: who is the current agent, for the next time that it is there.
+    cx.timer.every(500, (cx) => this.appear(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -108,6 +110,14 @@ export default class Changes extends View {
 
   // Another page, or the terminals, have this one's place.
   get away() { return this.page && findPage(layout())?.on === false; }
+
+  // The page is there again, by whatever way: with the current agent as it was left, else about the one that is now.
+  appear(cx) {
+    if (!this.page) return;
+    const away = this.away, now = location(), { pin } = this;
+    if (this.wasAway && !away && (now.since !== pin.since || now.cwd !== pin.cwd || now.on !== pin.on)) this.open(cx);
+    this.wasAway = away;
+  }
 
   // The repository in front, and the space it is in, for opening files beside it.
   pinned() { this.pin = location(); this.space = spaces().find((s) => s.active)?.id; }
@@ -550,7 +560,7 @@ export default class Changes extends View {
 
   candidates() {
     const { root, on } = this.repo, roots = this.trees?.trees.map((t) => t.path) ?? [];
-    return root ? agentsFor(agents(), terminals(), { on, root, roots: [root, ...roots.filter((path) => !same(path, root))] }) : [];
+    return root ? agentsFor(agents(), folders(), { on, root, roots: [root, ...roots.filter((path) => !same(path, root))] }) : [];
   }
 
   // The worktree on screen, for an agent that is somewhere else (`agent.at`), or null.
@@ -822,6 +832,9 @@ export default class Changes extends View {
       .when(!off, (el) => el.cursor_pointer().on_click((_e, cx) => act(cx))).child(label);
   }
 
+  /** What the repository on screen is called. */
+  get title() { return this.trees?.title ?? this.repo.root?.split(/[\\/]/).pop() ?? ""; }
+
   header(t, bare) {
     const { files, view, counts, base, rewritten } = this.held ? { files: [], view: "uncommitted", counts: {} } : this.repo, viewed = files.filter((f) => isViewed(this.review, f)).length, sum = (k) => files.reduce((n, f) => n + f[k], 0), at = this.review.seen?.at;
     const views = [["uncommitted", "Uncommitted", "Uncommitted"], ["new", at ? `New since ${clock(at)}` : "New", "New"], ["branch", "Whole branch", "Branch"]].filter(([id]) => counts[id] > 0 || id === view), many = views.length > 1;
@@ -833,7 +846,8 @@ export default class Changes extends View {
       .when(many, (el) => el.children(views.map(([id, label, brief]) => small(this.button(`view-${id}`, `${room ? label : brief} · ${counts[id]}`, t, (cx) => { this.repo.choose(id, cx); cx.notify(); }, { on: id === view })))))
       .when(view === "branch" && Boolean(base) && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size("small").text_color(t.muted).child(`since ${base?.name} ${base?.commit.slice(0, 7)}`)))
       .when(view === "new" && rewritten && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size("small").text_color(t.muted).child("Your last look was on other commits, so this can hold older work")))
-      .child(div().flex_1())
+      // So that nobody commits in the wrong one.
+      .child(div().flex_1().min_w(0).truncate().pl(4).text_size("small").text_color(t.muted).child(this.held ? "" : this.title))
       .when(files.length > 0 && this.width > need + 180, (el) => el.child(div().flex_none().text_size("small").text_color(t.muted).child(`${viewed}/${files.length} viewed`)))
       .when(files.length > 0 && this.width > (many ? need + 80 : 290), (el) => el.child(div().flex_none().text_size("small").text_color(t.ansi2).child(`+${sum("add")}`)).child(div().flex_none().pr(4).text_size("small").text_color(t.ansi1).child(`−${sum("del")}`)))
       .when(files.length > 0 && this.width >= TWO, (el) => el.child(small(this.button("split", "Side by side", t, (cx) => this.toggleSplit(cx), { on: this.split }))))
@@ -966,6 +980,7 @@ export default class Changes extends View {
   render(cx) {
     if (this.menu) return menuRender(this);
     this.back = focused()?.terminal ?? this.back;
+    this.appear(cx);
     this.sync(cx);
     const { held } = this, t = theme(), { error, waiting, loading, root, limited } = held ? { loading: true } : this.repo, rows = held ? 0 : this.rows.length, bare = props()?.bare === true;
     const size = settings().font_size, under = contrast(t.foreground, t.background) >= 4.5 ? t.background : t.surface;
