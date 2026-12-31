@@ -1,6 +1,6 @@
 # Contributing
 
-[ForYouzi/apollo-app](https://github.com/ForYouzi/apollo-app) takes issues and pull requests for the app; send pull requests to its `main` branch.
+[apollo-dev-tools/apollo-app](https://github.com/apollo-dev-tools/apollo-app) takes issues and pull requests for the app; send pull requests to its `main` branch.
 
 Apollo is built to be changed by your agent. If what you want can be done with a mod or a layout, build it, there is no need to wait for us.
 
@@ -12,7 +12,7 @@ Please open an issue for:
 - bugs in Apollo itself or in the layouts and mods it ships with;
 - things a mod cannot do yet (a missing API, an event, a setting).
 
-Problems in apollo-core belong in [ForYouzi/apollo-core](https://github.com/ForYouzi/apollo-core/issues).
+Problems in apollo-core belong in [apollo-dev-tools/apollo-core](https://github.com/apollo-dev-tools/apollo-core/issues).
 
 ## Code contributions
 

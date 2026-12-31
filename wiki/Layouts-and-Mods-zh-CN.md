@@ -2,7 +2,7 @@
 
 你可以改变整个窗口，而不只是颜色。布局负责排列窗口；mod 负责绘制其中的面板。
 
-请阅读[布局与 mod 指南](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md)。Apollo 每次启动都会把同一份指南写入你的应用目录，因此人和智能体使用同一个依据。
+请阅读[布局与 mod 指南](https://github.com/apollo-dev-tools/apollo-app/blob/main/defaults/AGENTS.md)。Apollo 每次启动都会把同一份指南写入你的应用目录，因此人和智能体使用同一个依据。
 它涵盖布局、设置、按键、浮层、mod 代码和应用 API。
 
 要实时获取文件夹的变化，`watchFolder(path)` 返回一个可以 await 的 promise，并带有
@@ -35,7 +35,7 @@ on = "pane.agent_status_changed"
 command = ["sh", "-c", "echo $APOLLO_PANE_ID >> $APOLLO_PLUGIN_STATE_DIR/log"]
 ```
 
-Apollo TUI 的插件使用同样的文件。[Hooks](https://github.com/ForYouzi/apollo-core/wiki/Hooks-zh-CN) 页面列出了所有事件，以及命令会得到什么。
+Apollo TUI 的插件使用同样的文件。[Hooks](https://github.com/apollo-dev-tools/apollo-core/wiki/Hooks-zh-CN) 页面列出了所有事件，以及命令会得到什么。
 
 ```sh
 apollo-app do hooks.list

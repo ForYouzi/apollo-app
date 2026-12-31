@@ -5,14 +5,14 @@ import { dirname, join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 // This file must pass the check too.
-const old = "her" + "dr", command = "h" + "c";
+const old = "her" + "dr", command = "h" + "c", owner = "ForYou" + "zi";
 
 // Runs the check on a repository with its real exceptions, and a line added to one file.
 // `broken` is a git command that fails.
 async function check(file?: string, line = "", broken = "") {
   const dir = await mkdtemp(join(tmpdir(), "check-name-"));
   try {
-    for (const path of ["scripts/check-name", "scripts/look", "scripts/install-windows.ps1", "README.md", "NOTICE", "src/import.rs", "wiki/Install.md", "wiki/Install-zh-CN.md"]) {
+    for (const path of ["scripts/check-name", "scripts/install-windows.ps1", "README.md", "NOTICE", "src/brand.rs", "src/import.rs", "wiki/Install.md", "wiki/Install-zh-CN.md"]) {
       await mkdir(dirname(join(dir, path)), { recursive: true });
       await cp(join(root, path), join(dir, path));
     }
@@ -37,7 +37,7 @@ test("the old name is only where the plan has it", async () => {
 });
 
 test("anywhere else it is found, also in vendored code, lock files and beside what is allowed", async () => {
-  for (const file of ["src/a.rs", "vendor/kit/src/a.rs", "vendor/kit/LICENSE", "Cargo.lock", "bun.lock", "licenses/a.txt", "THIRD-PARTY-NOTICES", "tests/import.rs", "tests/look-differences.txt", "README.md", "scripts/look", "scripts/install-windows.ps1"]) {
+  for (const file of ["src/a.rs", "vendor/kit/src/a.rs", "vendor/kit/LICENSE", "Cargo.lock", "bun.lock", "licenses/a.txt", "THIRD-PARTY-NOTICES", "tests/import.rs", "tests/a.txt", "README.md", "scripts/install-windows.ps1"]) {
     for (const line of [`run ${old} now`, `run ${command} now`]) {
       const { code, out } = await check(file, line);
       expect([file, code, out.includes(line)]).toEqual([file, 1, true]);
@@ -46,6 +46,15 @@ test("anywhere else it is found, also in vendored code, lock files and beside wh
   expect((await check(`src/${old}.rs`)).code).toBe(1);
   expect((await check(`defaults/${command}.js`)).code).toBe(1);
 }, 60_000); // 26 repositories: more than the usual 5 seconds on a busy machine.
+
+test("the address the project had before is nowhere, also where the old name is allowed", async () => {
+  for (const file of ["src/a.rs", "src/brand.rs", "NOTICE", "wiki/Install.md", "README.md"]) {
+    for (const line of [`https://github.com/${owner}/apollo-app`, `com.${owner.toLowerCase()}.apollo`]) {
+      const { code, out } = await check(file, line);
+      expect([file, code, out.includes(line)]).toEqual([file, 1, true]);
+    }
+  }
+}, 60_000);
 
 test("a check that can't look is no pass", async () => {
   for (const broken of ["grep", "ls-files"]) expect([broken, (await check(undefined, "", broken)).code]).toEqual([broken, 1]);

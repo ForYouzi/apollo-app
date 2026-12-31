@@ -2,7 +2,7 @@
 
 You can change the whole window, not just its colors. Layouts arrange it; mods draw the panels inside it.
 
-Read the [layout and mod guide](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md). This is the same guide Apollo writes into your app home on every start, so people and agents work from one source of truth.
+Read the [layout and mod guide](https://github.com/apollo-dev-tools/apollo-app/blob/main/defaults/AGENTS.md). This is the same guide Apollo writes into your app home on every start, so people and agents work from one source of truth.
 It covers layouts, settings, keys, overlays, mod code and the app API.
 
 For live folder updates, `watchFolder(path)` returns an awaitable promise with
@@ -35,7 +35,7 @@ on = "pane.agent_status_changed"
 command = ["sh", "-c", "echo $APOLLO_PANE_ID >> $APOLLO_PLUGIN_STATE_DIR/log"]
 ```
 
-Plugins of Apollo TUI use the same file. The page [Hooks](https://github.com/ForYouzi/apollo-core/wiki/Hooks) lists the events and what a command gets.
+Plugins of Apollo TUI use the same file. The page [Hooks](https://github.com/apollo-dev-tools/apollo-core/wiki/Hooks) lists the events and what a command gets.
 
 ```sh
 apollo-app do hooks.list

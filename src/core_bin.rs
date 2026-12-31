@@ -247,7 +247,7 @@ fn login_path_answer(out: &str) -> Option<std::ffi::OsString> {
 pub fn release_file(name: &str) -> String {
     match std::env::var("APC_RELEASES_URL") {
         Ok(base) => format!("{}/core/{}", base.trim_end_matches('/'), if name == "manifest.json" { "latest.json" } else { name }),
-        Err(_) => format!("https://github.com/ForYouzi/apollo-core/releases/latest/download/{name}"),
+        Err(_) => format!("https://github.com/apollo-dev-tools/apollo-core/releases/latest/download/{name}"),
     }
 }
 
@@ -456,7 +456,7 @@ pub(crate) mod tests {
     #[test]
     fn a_release_is_on_github() {
         if std::env::var_os("APC_RELEASES_URL").is_some() { return; }
-        let at = "https://github.com/ForYouzi/apollo-core/releases/latest/download";
+        let at = "https://github.com/apollo-dev-tools/apollo-core/releases/latest/download";
         assert_eq!(release_file("manifest.json"), format!("{at}/manifest.json"));
         assert_eq!(install_command(), if cfg!(windows) { format!("powershell -c \"irm {at}/install.ps1 | iex\"") } else { format!("curl -fsSL {at}/install.sh | sh") });
     }

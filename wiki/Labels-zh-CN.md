@@ -65,7 +65,7 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 用户对智能体的称呼，与输入的完全一致：一行任意文本，最多
 1024 字节。名称保存在该机器 core 的文档 `apollo.names` 中，
 在那里一个名称只指一个智能体；标签跟随它。规则见
-[Agents](https://github.com/ForYouzi/apollo-core/wiki/Agents-zh-CN) 页面。程序只作为标签写入的名称会被接管，
+[Agents](https://github.com/apollo-dev-tools/apollo-core/wiki/Agents-zh-CN) 页面。程序只作为标签写入的名称会被接管，
 如果另一个智能体已用了它，则加上编号。
 
 `apollo.name-kind` 是该名称所属的智能体种类：那个页面中的词
@@ -80,14 +80,14 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 
 智能体的钩子写入 `apollo.conversation`、`apollo.conversation-pid` 和
 `apollo.conversation-folder`；第一个看到该智能体的客户端写入 `apollo.resume`。它们只对
-所指明的进程有效。[Agents](https://github.com/ForYouzi/apollo-core/wiki/Agents-zh-CN)
+所指明的进程有效。[Agents](https://github.com/apollo-dev-tools/apollo-core/wiki/Agents-zh-CN)
 页面描述了它们。其他程序不写入它们。
 
 ## `apollo.pane-name`、`apollo.space-name`：终端在哪里
 
 显示该终端的窗格不算智能体名称时的名称，例如
 `server` 或 `storefront #1`，以及它所在空间的名称。core 在日志中用它们
-指明终端。两个客户端都会写入它们，以及共享[布局](https://github.com/ForYouzi/apollo-core/wiki/Layout-zh-CN)的其他标签：
+指明终端。两个客户端都会写入它们，以及共享[布局](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout-zh-CN)的其他标签：
 `apollo.pane`、`apollo.op`、`apollo.by`、`apollo.detached` 和 `where`。
 
 ## `apollo.space=<id 或名称>`、`apollo.tab=<id 或名称>`：给程序一个位置
@@ -109,7 +109,7 @@ blocked 变为 idle 而没有再次工作时，回合不变。
 
 用户自己的命令，由桌面应用的一个窗口显示在标签页上方。它不在任何布局中。
 它的值用 JSON 说明是哪个窗口：`{computer, pid, started_ms}`，即共享
-[布局](https://github.com/ForYouzi/apollo-core/wiki/Layout-zh-CN)中的 writer。该窗口不在后，
+[布局](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout-zh-CN)中的 writer。该窗口不在后，
 那台计算机上的下一个窗口会结束该命令。命令得到窗格后，此标签会被移除。
 
 ## Apollo TUI 的终端

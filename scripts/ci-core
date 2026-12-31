@@ -1,36 +1,30 @@
 #!/usr/bin/env bash
-# TODO: apollo-core v0.1.0 is not released yet; once it is, remove this file and its steps in ci.yml, and test-resume downloads it.
+# The release of apollo-core that this app needs at least (distribution/core-version), with its
+# SHA-256 checked, into a folder: apollo-core and apc. For tests; the app has core's own installer.
 #
-#   scripts/ci-core <folder>          apollo-core and apc, built from a pinned commit
-#   scripts/ci-core <folder> <url>    the same on Linux, also as a release that installers get from <url> (APC_RELEASES_URL)
+#   scripts/ci-core <folder>
 set -euo pipefail
-commit=a0be5d9507fb91f21e80b49de06573e1b713fa21
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) file=apollo-core-linux-x86_64.tar.gz ;;
+  Linux-aarch64) file=apollo-core-linux-aarch64.tar.gz ;;
+  Darwin-arm64) file=apollo-core-macos-aarch64.tar.gz ;;
+  MINGW* | MSYS*) file=apollo-core-windows-x86_64.zip ;;
+  *) echo "ci-core: there is no apollo-core for $(uname -sm)" >&2; exit 2 ;;
+esac
+version=$(tr -d '[:space:]' <"$(dirname "$0")/../distribution/core-version")
+from="https://github.com/apollo-dev-tools/apollo-core/releases/download/v$version"
 mkdir -p "$1"
-out=$(cd "$1" && pwd)
-source=$(mktemp -d)
-git -C "$source" init -q
-git -C "$source" remote add origin https://github.com/ForYouzi/apollo-core
-git -C "$source" fetch -q --depth 1 origin "$commit"
-git -C "$source" checkout -q FETCH_HEAD
-git -C "$source" submodule update -q --init --depth 1
-cd "$source"
-# As its releases are built, but for the slow optimization of the whole program.
-CARGO_TARGET_DIR="$source/target" CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
-  cargo build --release --locked -p apollo-core
-if [[ ${RUNNER_OS:-} == Windows ]]; then
-  # With one time, as in the release: core takes two files of the same size and time for one program.
-  cp -p target/release/apollo-core.exe "$out/apollo-core.exe"
-  cp -p target/release/apollo-core.exe "$out/apc.exe"
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-conpty.ps1 -Dest "$(cygpath -w "$out")"
+out=$(cd "$1" && pwd) got=$(mktemp -d)
+trap 'rm -rf "$got"' EXIT
+for name in SHA256SUMS "$file"; do curl -sSfL --retry 3 -o "$got/$name" "$from/$name"; done
+sums() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+# `*` marks a file read as binary. `shasum -c` is content with a line that is no checksum.
+sum=$(awk -v file="$file" '$2 == file || $2 == "*" file { print $1 }' "$got/SHA256SUMS")
+[[ -n "$sum" && "$(sums "$got/$file" | cut -d' ' -f1)" == "$sum" ]] || { echo "ci-core: $file is not what SHA256SUMS says" >&2; exit 1; }
+if [[ "$file" == *.zip ]]; then
+  /c/Windows/System32/tar.exe -xf "$(cygpath -w "$got/$file")" -C "$(cygpath -w "$out")"
 else
-  cp target/release/apollo-core "$out/apollo-core"
-  ln -sf apollo-core "$out/apc"
+  tar xzf "$got/$file" -C "$out"
+  [[ -e "$out/apc" ]] || ln -s apollo-core "$out/apc"
 fi
 "$out/apc" --version
-if [[ -n ${2:-} ]]; then
-  version=$("$out/apc" --version | cut -d' ' -f2)
-  mkdir -p "$out/core/$version"
-  sh scripts/package target/release/apollo-core "$out/core/$version/apollo-core-linux-x86_64.tar.gz"
-  RELEASES_URL=$2 python3 scripts/manifest "$out/core/$version" >"$out/core/latest.json"
-  cp distribution/install.sh "$out/core/"
-fi

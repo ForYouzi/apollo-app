@@ -8,11 +8,11 @@ Copyright the herdr contributors, licensed under the Apache License, Version 2.0
 What changed from it:
 - the name, the icon, and every name inside: the command, folders, variables,
   the module mods import, labels and the program's identity;
-- it runs its terminals on apollo-core (https://github.com/ForYouzi/apollo-core)
+- it runs its terminals on apollo-core (https://github.com/apollo-dev-tools/apollo-core)
   and on no other core;
 - names for agents, which core keeps, and one flat list of them;
 - its own releases; no usage data, no feedback service, and no updating of itself;
 - fixes and changes to the window, layouts, mods and links, listed in the pull
-  requests of https://github.com/ForYouzi/apollo-app.
+  requests of https://github.com/apollo-dev-tools/apollo-app.
 
 LICENSE has the license. THIRD-PARTY-NOTICES lists what else is inside.

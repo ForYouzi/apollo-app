@@ -258,6 +258,8 @@ fn main() {
         .with_assets(apollo_shell::AppAssets::new(mods::app_dir()).following_links())
         .run(move |cx| {
             cx.set_app_identity(brand::BUNDLE_ID, brand::NAME);
+            #[cfg(windows)]
+            brand::forget_old_id();
             let fonts = settings::BUNDLED_FONTS.iter().map(|f| std::borrow::Cow::Borrowed(*f)).collect();
             if cx.text_system().add_fonts(fonts).is_err() {
                 logs::error!("cannot load the fonts that come with the app");

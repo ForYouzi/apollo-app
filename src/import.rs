@@ -7,7 +7,7 @@
 
 use crate::mods::{self, Installed};
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
@@ -61,6 +61,10 @@ fn import(from: &Path, home: &Path) -> io::Result<String> {
         if folder.try_exists().map_err(at(&folder))? { files(&folder, &target, &mut Vec::new(), &mut Report::default())?; } else { report.lost(&folder); }
     }
 
+    if cfg!(windows) && target.is_dir() {
+        fill_into(from, &target, &mut report)?;
+        return Ok(report.text(from, home));
+    }
     let parent = target.parent().unwrap_or(&target);
     std::fs::create_dir_all(parent).map_err(at(parent))?;
     let name = format!("{}.import-{}", target.file_name().unwrap_or_default().to_string_lossy(), std::process::id());
@@ -107,9 +111,40 @@ fn overlap(a: &Path, b: &Path) -> bool { a.starts_with(b) || b.starts_with(a) }
 fn move_in(stage: &Path, home: &Path) -> io::Result<()> {
     let empty = std::fs::metadata(home).ok();
     if let Some(empty) = &empty { std::fs::set_permissions(stage, empty.permissions())?; }
-    // Only Unix puts a folder in the place of an empty one. This removes no other.
-    if cfg!(windows) && empty.is_some() { std::fs::remove_dir(home)?; }
-    std::fs::rename(stage, home).inspect_err(|_| if cfg!(windows) && empty.is_some() { let _ = std::fs::create_dir(home); })
+    std::fs::rename(stage, home)
+}
+
+/// Into a folder that is there and stays, for Windows: that puts no folder in the place of another. The
+/// files are made in it, so they have its access rules, and moved up when all are there.
+fn fill_into(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
+    let stage = home.join(format!(".import-{}", std::process::id()));
+    std::fs::create_dir(&stage).map_err(at(&stage))?;
+    let left = |error: io::Error| io::Error::other(format!("{error} ({} is left of this try)", stage.display()));
+    let clean = |error| if std::fs::remove_dir_all(&stage).is_ok() { error } else { left(error) };
+    fill(from, &stage, report).map_err(clean)?;
+    let mut moved = false;
+    // Once a part was in its place, somebody can have written in it: then nothing is removed.
+    move_up(&stage, home, &mut moved).map_err(at(home)).map_err(|error| if moved { left(error) } else { clean(error) })
+}
+
+/// All that is in `stage` goes into the folder that it is in, or nothing does. `moved`: something went.
+fn move_up(stage: &Path, home: &Path, moved_any: &mut bool) -> io::Result<()> {
+    for entry in std::fs::read_dir(home)? {
+        if entry?.path() != stage { return Err(io::Error::other("it is not empty any more")); }
+    }
+    let mut moved = Vec::new();
+    for entry in std::fs::read_dir(stage)?.collect::<io::Result<Vec<_>>>()? {
+        let to = home.join(entry.file_name());
+        // What came in between is somebody else's.
+        let done = if to.symlink_metadata().is_ok() { Err(io::Error::other("it is not empty any more")) } else { std::fs::rename(entry.path(), &to) };
+        if let Err(error) = done {
+            for (from, to) in moved { let _ = std::fs::rename(to, from); }
+            return Err(error);
+        }
+        *moved_any = true;
+        moved.push((entry.path(), to));
+    }
+    std::fs::remove_dir(stage)
 }
 
 fn fill(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
@@ -133,7 +168,7 @@ fn fill(from: &Path, home: &Path, report: &mut Report) -> io::Result<()> {
     for name in ["keys.json", "programs.json", "AGENTS.local.md"] {
         if let Some(mut bytes) = report.read(&from.join(name))? {
             if name == "keys.json" && let Ok(text) = std::str::from_utf8(&bytes) {
-                let new = current(text);
+                let new = keys(text);
                 if new != text { report.renamed.push(name.into()); }
                 bytes = new.into_bytes();
             }
@@ -371,15 +406,124 @@ fn own_mods(from: &Path, home: &Path, installed: &Installed, report: &mut Report
 }
 
 /// The other app still knows the commands by what they were called in its 0.1.0, in keys and in mods:
-/// projects became spaces, contexts tabs, the start popup the new tab.
-fn current(text: &str) -> String {
+/// projects became spaces, contexts tabs, the start popup the new tab. Changes those that are commands
+/// by `is_command` (where the quoted name begins and ends), and says where the others are.
+fn current(text: &str, is_command: impl Fn(usize, usize) -> bool) -> (String, Vec<usize>) {
     let word = regex::Regex::new(r#"(["'`])(project\.|context\.|mod\.open:start)(\w*)(["'`:])"#).unwrap();
-    word.replace_all(text, |c: &regex::Captures| {
+    let mut left = Vec::new();
+    let new = word.replace_all(text, |c: &regex::Captures| {
         let new = match &c[2] { "project." => "space.", "context." => "tab.", _ => "tab.new" };
         let new = format!("{new}{}", &c[3]);
         // Only a command that was renamed: a mod named `project` keeps its own.
-        if crate::commands::find(&new).is_some() { format!("{}{new}{}", &c[1], &c[4]) } else { c[0].to_owned() }
-    }).into_owned()
+        if crate::commands::find(&new).is_none() { return c[0].to_owned(); }
+        let at = c.get(0).unwrap().start();
+        if is_command(at, c.get(4).unwrap().start()) { return format!("{}{new}{}", &c[1], &c[4]); }
+        left.push(at);
+        c[0].to_owned()
+    }).into_owned();
+    (new, left)
+}
+
+/// The keys with the new names. A command is what a key has, or the `command` of that:
+/// `{"global": {"cmd-n": "project.new", "cmd-t": {"command": "context.new", "args": {…}}}}`.
+fn keys(text: &str) -> String {
+    let before = |at: usize| {
+        let (mut depth, mut quoted, mut escaped, mut words) = (0, None, false, Vec::new());
+        for (i, c) in text[..at].char_indices() {
+            match (quoted, c) {
+                (Some(_), _) if escaped => escaped = false,
+                (Some(_), '\\') => escaped = true,
+                (Some(from), '"') => { words.push(&text[from + 1..i]); quoted = None; }
+                (Some(_), _) => {}
+                (None, '"') => quoted = Some(i),
+                (None, '{') => depth += 1,
+                (None, '}') => depth -= 1,
+                _ => {}
+            }
+        }
+        (quoted.is_none() && text[..at].trim_end().ends_with(':')).then(|| (depth, words.last().copied().unwrap_or_default()))
+    };
+    current(text, |at, _| matches!(before(at), Some((2, _) | (3, "command")))).0
+}
+
+/// What of the module `apollo` takes a command: `run("project.new")`.
+const TAKES_COMMANDS: &str = "run|ask|shortcut|directKey";
+
+/// The code with nothing in its strings and comments, and where each string begins. Every byte keeps its
+/// place. What isn't read right (a pattern with a quote in an odd place) only leaves more in doubt.
+fn bare(code: &str) -> (String, HashSet<usize>) {
+    let bytes = code.as_bytes();
+    let (mut out, mut strings) = (bytes.to_vec(), HashSet::new());
+    // In a template, how deep in braces its code is.
+    let (mut templates, mut depth, mut i) = (Vec::new(), 0usize, 0);
+    let mut last = b';';
+    let blank = |out: &mut Vec<u8>, from: usize, to: usize| for byte in &mut out[from..to.min(bytes.len())] { if *byte != b'\n' { *byte = b' '; } };
+    // The end of what begins at `from`, or of its part up to `${`.
+    let end = |from: usize, quote: u8| {
+        let (mut at, mut class) = (from, false);
+        while at < bytes.len() {
+            match bytes[at] {
+                b'\\' => at += 1,
+                b'[' if quote == b'/' => class = true,
+                b']' if quote == b'/' => class = false,
+                byte if byte == quote && !class => return (at, false),
+                b'$' if quote == b'`' && bytes.get(at + 1) == Some(&b'{') => return (at, true),
+                b'\n' if quote != b'`' => return (at, false),
+                _ => {}
+            }
+            at += 1;
+        }
+        (bytes.len(), false)
+    };
+    while i < bytes.len() {
+        let next = bytes.get(i + 1).copied();
+        match bytes[i] {
+            b'/' if next == Some(b'/') => { let to = i + code[i..].find('\n').unwrap_or(code.len() - i); blank(&mut out, i, to); i = to; continue; }
+            b'/' if next == Some(b'*') => { let to = code[i + 2..].find("*/").map_or(code.len(), |n| i + n + 4); blank(&mut out, i, to); i = to; continue; }
+            b'/' if b"(,=:[!&|?{};+".contains(&last) || code[..i].trim_end().ends_with("return") => { let (to, _) = end(i + 1, b'/'); blank(&mut out, i + 1, to); i = to; last = b'/'; }
+            quote @ (b'"' | b'\'' | b'`') => {
+                strings.insert(i);
+                let (to, code) = end(i + 1, quote);
+                blank(&mut out, i + 1, to);
+                if code { templates.push(depth); depth = 0; i = to + 1; last = b'{'; } else { i = to; last = quote; }
+            }
+            b'{' => { depth += 1; last = b'{'; }
+            b'}' if depth == 0 && !templates.is_empty() => {
+                depth = templates.pop().unwrap();
+                let (to, code) = end(i + 1, b'`');
+                blank(&mut out, i + 1, to);
+                if code { templates.push(depth); depth = 0; i = to + 1; last = b'{'; } else { i = to; last = b'`'; }
+            }
+            b'}' => { depth = depth.saturating_sub(1); last = b'}'; }
+            byte if byte.is_ascii_whitespace() => {}
+            byte => last = byte,
+        }
+        i += 1;
+    }
+    (String::from_utf8(out).unwrap_or_default(), strings)
+}
+
+/// Whether the word at `at` in `bare` code is the first argument of what `takes` commands, by how it is
+/// called there, also in a choice: `run(all ? "project.close" : "context.close")`. `directKey` takes any number.
+fn is_argument(code: &str, at: usize, takes: &regex::Regex) -> bool {
+    let (mut inside, mut later) = (0, false);
+    for (i, c) in code[..at].char_indices().rev() {
+        match c {
+            ')' | ']' | '}' => inside += 1,
+            '[' | '{' if inside == 0 => return false,
+            '(' if inside == 0 => {
+                let before = code[..i].trim_end();
+                // Only brackets around a part of the argument.
+                if before.ends_with(['(', '?', ':', ',']) && !before.ends_with("?.") { continue; }
+                return takes.is_match(before) && (!later || before.trim_end_matches("?.").ends_with("directKey"));
+            }
+            '(' | '[' | '{' => inside -= 1,
+            ',' if inside == 0 => later = true,
+            ';' if inside == 0 => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 const COMMENT: &str = r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/|//[^\n]*";
@@ -434,7 +578,31 @@ fn convert(source: &str) -> (String, Vec<(usize, String)>) {
         text = re(&format!(r#"(\bexec\(\s*)(["'`]){old}["'`]"#)).replace_all(&text, format!("$1${{2}}{new}${{2}}")).into_owned();
     }
     text = re(r#"(["'`])herdr\.(space|tab|seen|pinned|launch|right-click)\b"#).replace_all(&text, "${1}apollo.$2").into_owned();
-    text = current(&text.replace("frame/welcome/herdr.png", "frame/welcome/apollo.png"));
+    text = text.replace("frame/welcome/herdr.png", "frame/welcome/apollo.png");
+    let (code, strings) = bare(&text);
+    // What it takes out of the module, `run as go` too, and `h.run` where the module goes by `h`.
+    let of = spaces.iter().map(|name| regex::escape(name)).collect::<Vec<_>>().join("|");
+    let taken = re(&format!(r#"\{{([^{{}}]*)\}}{gap}(?:from{gap}["']apollo["']|={gap}(?:await\s+import{gap}\({gap}["']apollo["']{}))"#, if of.is_empty() { String::new() } else { format!(r"|(?:{of})\s*(?:[;,\n]|$)") }));
+    let one = re(&format!(r"(?:^|[,\s])({TAKES_COMMANDS})(?:\s*(?:\bas\b|:)\s*([\w$]+))?\s*(?:,|$)"));
+    // Not one in a comment, and none whose name is something else's too: which one is called is in doubt.
+    let is_twice = |name: &str| {
+        let name = regex::escape(name);
+        re(&format!(r"\b(?:function\s*\*?|const|let|var|class)\s+{name}(?:[^\w$]|$)|(?:^|[^\w$.]){name}\s*=>|\((?:[^()]*[^\w$.])?{name}(?:[^\w$(][^()]*)?\)\s*(?:=>|\{{)")).is_match(&code)
+    };
+    let mut own: Vec<String> = taken.captures_iter(&text).filter(|c| code.as_bytes()[c.get(0).unwrap().start()] == b'{').flat_map(|c| {
+        let names = re(COMMENT).replace_all(&c[1], "").into_owned();
+        names.split(',').filter_map(|name| one.captures(name.trim()).map(|c| c.get(2).unwrap_or_else(|| c.get(1).unwrap()).as_str().to_owned())).filter(|name| !is_twice(name)).map(|name| regex::escape(&name)).collect::<Vec<_>>()
+    }).collect();
+    own.push("$never".into());
+    let member = if of.is_empty() { String::new() } else { format!(r"|(?:^|[^\w$.])(?:{of})\s*(?:\?\.|\.)\s*(?:{TAKES_COMMANDS})") };
+    let takes = re(&format!(r"(?:(?:^|[^\w$.])(?:{}){member})\s*(?:\?\.)?$", own.join("|")));
+    // `{ command: "project.new" }` is the same in every list of commands.
+    let named = re(r#"[{,]\s*(?:command|"\s*"|'\s*')\s*:\s*$"#);
+    let is_command = |at: usize| strings.contains(&at) && (is_argument(&code, at, &takes) || named.is_match(&code[..at]) && re(r#"command["']?\s*:\s*$"#).is_match(&text[..at]));
+    let (new, others) = current(&text, |at, _| is_command(at));
+    // Text that only looks like a command, or one that comes about in a way not seen above.
+    unsure.extend(others.into_iter().map(|at| line(&text, at)));
+    text = new;
 
     // Also a member `hc`, and one taken out of an object: this may be the module by a way not seen above.
     let left = re(r#"(?i)herdr|["'`]hc["' `]|\bHC_[A-Z]|\.\s*hc\b|\{(?:[^{}]*,)?\s*hc\s*[,:=}]"#);
@@ -489,7 +657,12 @@ mod tests {
             (r#"exec("hc", ["ls"]); exec('herdr-core', []); exec("git", ["hc"]);"#, r#"exec("apc", ["ls"]); exec('apollo-core', []); exec("git", ["hc"]);"#),
             (r#"t.labels?.["herdr.space"]; hc(["label", a, `herdr.pinned=1`]);"#, r#"t.labels?.["apollo.space"]; hc(["label", a, `apollo.pinned=1`]);"#),
             (r#"image("frame/welcome/herdr.png")"#, r#"image("frame/welcome/apollo.png")"#),
-            (r#"run("project.select", { index: 2 }); run('context.new'); run(`mod.open:start`); run("project.mine");"#, r#"run("space.select", { index: 2 }); run('tab.new'); run(`tab.new`); run("project.mine");"#),
+            (r#"import { props, run } from "herdr"; run("project.select", { index: 2 }); run('context.new'); run(`mod.open:start`); run("project.mine");"#, r#"import { props, run } from "apollo"; run("space.select", { index: 2 }); run('tab.new'); run(`tab.new`); run("project.mine");"#),
+            (r#"import { run as go } from "herdr"; import * as h from "herdr"; go("project.new"); h?.run?.(one ? ("context.close") : `project.select:${n}`);"#, r#"import { run as go } from "apollo"; import * as h from "apollo"; go("space.new"); h?.run?.(one ? ("tab.close") : `space.select:${n}`);"#),
+            (r#"const { run } = await import("herdr"); const t = `${/["')]/.test(a) ? "(" : run("project.new")}`; // it's
+run("context.new");"#, r#"const { run } = await import("apollo"); const t = `${/["')]/.test(a) ? "(" : run("space.new")}`; // it's
+run("tab.new");"#),
+            (r#"import { directKey } from "herdr"; directKey("pane.close", "context.close"); [{ label: "New", command: "project.new" }, { "command": 'context.new' }]"#, r#"import { directKey } from "apollo"; directKey("pane.close", "tab.close"); [{ label: "New", command: "space.new" }, { "command": 'tab.new' }]"#),
         ] {
             assert_eq!(convert(old).0, new);
         }
@@ -499,6 +672,28 @@ mod tests {
         // The module by another way: its function may be the one that has a new name.
         let (_, unsure) = convert("let h;\nh = await import(\"herdr\");\nh.hc([]);\nimport(\"herdr\").then(({ run, hc }) => hc([]));\nconst { apc: hc } = h, all = { run };\nhc([]);\n");
         assert_eq!(unsure.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [2, 3, 4]);
+        // A name that only looks like a command, or that may be one: said, and not changed.
+        for (old, lines) in [
+            ("const file = \"project.new\";\nrun(\"tab.rename\", { name: \"project.new\" });", vec![1, 2]),
+            ("items = [\n  [\"New\", \"context.new\"],\n];\nfetch(\"project.close\"); log(a, run(b), 'context.new');", vec![2, 4]),
+            ("const example = 'run(\"project.new\")';\ndatabase.run(\"project.new\");\nrun(\"project.new\"); // of nobody knows whom\n/*\n run(\"project.new\") */", vec![1, 2, 3, 5]),
+            ("const mine = \"project.mine\";", vec![]),
+        ] {
+            let old = &format!("import {{ run }} from \"apollo\"; {old}").replace("import { run } from \"apollo\"; const example", "const example");
+            let (text, unsure) = convert(old);
+            assert_eq!(text, *old);
+            assert_eq!(unsure.iter().map(|(n, _)| *n).collect::<Vec<_>>(), lines, "{old}");
+        }
+        // The module's `run` is only in a comment, or another one has its name.
+        for old in [
+            "// import { run } from \"apollo\";\nrun(\"project.new\");",
+            "import { run } from \"apollo\"; items.forEach((run, i) => \nrun(\"project.new\"));",
+            "import { run } from \"apollo\"; function go(run) {\nrun(\"project.new\"); }",
+            "import { run as go } from \"apollo\"; { const go = 1;\ngo(\"project.new\"); }",
+        ] {
+            let (text, unsure) = convert(old);
+            assert_eq!((text.as_str(), unsure.iter().map(|(n, _)| *n).collect::<Vec<_>>()), (old, vec![2]));
+        }
         // Not surely right: said, and the code stays as it was.
         for (old, lines) in [
             ("const { hc = none } = await import(\"herdr\");", vec![1]),
@@ -511,6 +706,65 @@ mod tests {
             assert_eq!(text.replace("apollo", "herdr"), old);
             assert_eq!(unsure.iter().map(|(n, _)| *n).collect::<Vec<_>>(), lines, "{old}");
         }
+    }
+
+    #[test]
+    fn keys_get_the_new_names_only_where_they_are_commands() {
+        let old = r#"{
+  "global": { "cmd-n": "project.new", "cmd-1": "project.select:1", "cmd-\"": "context.new",
+    "cmd-r": { "command": "context.rename", "args": { "name": "project.new", "command": "project.new" } },
+    "cmd-e": "send:'project.new'", "project.new": "mod.open:start", "cmd-m": "project.mine" },
+  "terminal": { "cmd-w": "context.close" }
+}"#;
+        let new = r#"{
+  "global": { "cmd-n": "space.new", "cmd-1": "space.select:1", "cmd-\"": "tab.new",
+    "cmd-r": { "command": "tab.rename", "args": { "name": "project.new", "command": "project.new" } },
+    "cmd-e": "send:'project.new'", "project.new": "tab.new", "cmd-m": "project.mine" },
+  "terminal": { "cmd-w": "tab.close" }
+}"#;
+        assert_eq!(keys(old), new);
+        assert_eq!(keys(new), new);
+    }
+
+    /// The settings folder can be there with rules of its own: on Windows it stays, as another one can't take its place.
+    #[test]
+    fn an_empty_folder_gets_the_files_and_stays_what_it_was() {
+        let root = crate::test_tmp().join(format!("apollo-import-into-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (old, home) = (root.join("old"), root.join("home"));
+        write(&old.join("settings.json"), b"{}").unwrap();
+        write(&old.join("mods/own/main.js"), b"1").unwrap();
+        std::fs::create_dir(&home).unwrap();
+        #[cfg(windows)]
+        let rules = |path: &Path| String::from_utf8_lossy(&std::process::Command::new("icacls").arg(path).output().unwrap().stdout).into_owned();
+        // The group of guests, by its number: its name is in the language of the system.
+        #[cfg(windows)]
+        let before = {
+            let guests = || rules(&home).lines().count();
+            let none = guests();
+            assert!(std::process::Command::new("icacls").arg(&home).args(["/grant", "*S-1-5-32-546:(OI)(CI)R"]).output().unwrap().status.success());
+            assert_eq!(guests(), none + 1);
+            rules(&home)
+        };
+        #[cfg(unix)]
+        let before = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&home).unwrap());
+        fill_into(&old, &home, &mut Report::default()).unwrap();
+        #[cfg(windows)]
+        {
+            assert_eq!(rules(&home), before);
+            assert!(rules(&home.join("settings.json")).lines().count() > 2 && rules(&home.join("mods/own/main.js")).lines().any(|line| line.contains("(I)(R)")), "{}", rules(&home.join("mods/own/main.js")));
+        }
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&home).unwrap()), before);
+        assert_eq!(names(&home).unwrap(), ["mods", "settings.json"]);
+        // Somebody's file came in between: it stays, and nothing else is there.
+        let (busy, stage) = (root.join("busy"), root.join("busy/.import"));
+        write(&stage.join("settings.json"), b"{}").unwrap();
+        write(&busy.join("theirs"), b"1").unwrap();
+        let mut moved = false;
+        assert!(move_up(&stage, &busy, &mut moved).is_err() && !moved);
+        assert_eq!((names(&busy).unwrap(), names(&stage).unwrap()), (vec!["theirs".to_owned()], vec!["settings.json".to_owned()]));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

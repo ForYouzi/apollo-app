@@ -35,12 +35,12 @@ The default app home is `~/.config/apollo-app`, including on macOS and Windows (
 This folder holds your settings, keys, layouts, mods, generated agent guide and API types.
 It also holds mod data, shared state, window positions, this screen's focus and zoom, and the last version that ran.
 Mods may store sensitive data here. Apollo does not encrypt this folder.
-The [installed guide's file map](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#the-files) explains the files.
+The [installed guide's file map](https://github.com/apollo-dev-tools/apollo-app/blob/main/defaults/AGENTS.md#the-files) explains the files.
 
 The app's [log](Usage#logs) is there too. It never holds what you type, what programs print, or what a server says.
 
 Spaces, tabs and splits are stored in each machine's core document, not in the app home.
-Terminals and their output belong to [apollo-core](https://github.com/ForYouzi/apollo-core).
+Terminals and their output belong to [apollo-core](https://github.com/apollo-dev-tools/apollo-core).
 Removing the app home does not stop the core or erase its data.
 
 The app exposes a local control socket in its home so agents can inspect and drive the window.
@@ -58,14 +58,14 @@ SSH keeps a login open for 10 minutes after its last use. A key in your SSH agen
 
 ## Updates and signing
 
-Apollo never updates itself, in release builds or source builds. Download new versions from [Apollo's releases](https://github.com/ForYouzi/apollo-app/releases); each release lists SHA-256 checksums in `SHA256SUMS`.
+Apollo never updates itself, in release builds or source builds. Download new versions from [Apollo's releases](https://github.com/apollo-dev-tools/apollo-app/releases); each release lists SHA-256 checksums in `SHA256SUMS`.
 A checksum published beside the download detects a damaged file; it is not an independent signature.
 
 Release builds check GitHub for newer Apollo releases. The shared `updates` modes `"auto"` and `"notify"` both check hourly and only notify you. `"off"` leaves manual checks available. `APOLLO_APP_NO_UPDATE=1` disables in-app checks and updates, including apollo-core updates. On macOS, Finder and Dock launches don't inherit shell environment variables; use `"updates": "off"` in `settings.json` to disable background checks.
 
-apollo-core updates separately. Release builds read the list of [its latest release](https://github.com/ForYouzi/apollo-core/releases/latest) for a newer core of the same generation, and Settings → Updates installs it with the core's own updater (`apc update`). A core a package manager owns is left to that package manager.
+apollo-core updates separately. Release builds read the list of [its latest release](https://github.com/apollo-dev-tools/apollo-core/releases/latest) for a newer core of the same generation, and Settings → Updates installs it with the core's own updater (`apc update`). A core a package manager owns is left to that package manager.
 
-The [release notes](https://github.com/ForYouzi/apollo-app/releases) say whether the macOS builds are ad-hoc signed, signed with a Developer ID, or also notarized. Windows builds are not signed.
+The [release notes](https://github.com/apollo-dev-tools/apollo-app/releases) say whether the macOS builds are ad-hoc signed, signed with a Developer ID, or also notarized. Windows builds are not signed.
 Do not assume a download is notarized or certificate-signed.
 
 ## Usage data

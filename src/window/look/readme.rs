@@ -1,11 +1,13 @@
-//! The pictures in README.md, of this version only: `scripts/look readme` draws them into a folder.
+//! The pictures in README.md, of this version only: `scripts/look` draws them into a folder.
 //! Everything in them is invented.
-use super::scenes::{tab, terminal};
 use super::*;
 
 pub(super) const WINDOW: Size<Pixels> = Size { width: px(1280.), height: px(760.) };
 /// The window is drawn at twice its size, and made smaller for the page.
 const PICTURE: (u32, u32) = (1600, 950);
+
+/// What every picture of Apollo is drawn with: code, and everything else. They are on the maintainer's Mac.
+const FONTS: [&str; 2] = ["Rec Mono St.Helens", "Rec Sans Mt.Baker"];
 
 const DEV: &str = "$ bun run dev\r
 \x1b[90m[storefront]\x1b[0m listening on \x1b[4;36mhttp://localhost:3000\x1b[0m\r
@@ -222,14 +224,14 @@ fn shoot(look: &mut Look, name: &str) {
     println!("{}", path.display());
 }
 
-/// Does nothing without `APOLLO_LOOK`, as `pictures`. A run for each world, since a process has one.
+/// Does nothing without `APOLLO_LOOK`, the folder the pictures go to: `scripts/look` sets it. A run for each world, since a process has one.
 #[::std::prelude::v1::test]
 fn readme() {
     let Some(out) = std::env::var_os("APOLLO_LOOK").map(PathBuf::from) else { return };
     let run = std::env::var("APOLLO_LOOK_KIND").unwrap();
     let home = mods::home().to_str().unwrap().to_owned();
     mods::write_workspace().unwrap();
-    std::fs::write(settings::path(), json!({ "appearance": "dark" }).to_string()).unwrap();
+    std::fs::write(settings::path(), json!({ "appearance": "dark", "font": FONTS[0], "ui_font": FONTS[1] }).to_string()).unwrap();
     // Since when each agent does what it does.
     let start = Instant::now();
     let (mut world, since) = if run == "readme-here" {
@@ -244,6 +246,8 @@ fn readme() {
     if run != "readme-here" { devbox(&mut world, "connected", 90); }
     let mut look = open("readme", out, Arc::new(Mutex::new(world)), |world| core(world.clone()));
     look.wait();
+    let have = look.edit(|_, _, cx| cx.text_system().all_font_names());
+    for font in FONTS { assert!(have.iter().any(|name| name == font), "{font} has to be installed"); }
     match run.as_str() {
         "readme-here" => on_this_computer(&mut look, &home),
         "readme-devbox" => on_devbox(&mut look),
@@ -338,7 +342,7 @@ fn on_devbox(look: &mut Look) {
     // The key that shows where a link goes.
     let modifiers = gpui::Modifiers { platform: cfg!(target_os = "macos"), control: !cfg!(target_os = "macos"), ..Default::default() };
     look.cx.update_window(look.window, |_, window, cx| window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-        position: point(px(845.), px(178.)), pressed_button: None, modifiers,
+        position: point(px(845.), px(162.)), pressed_button: None, modifiers,
     }), cx)).unwrap();
     look.wait();
     shoot(look, "link");
@@ -355,4 +359,25 @@ fn away(look: &mut Look) {
     look.edit(|this, _, _| this.core_generation += 1);
     look.wait();
     shoot(look, "remote-away");
+}
+
+pub(super) fn terminal(address: &str, title: &str, cwd: &str, argv: &[&str], status: Option<(&str, &str)>, labels: Value) -> Value {
+    json!({
+        "address": address, "state": "live", "argv": ["/bin/zsh", "-l"], "cwd": cwd, "title": title,
+        "foreground": { "argv": argv, "cwd": cwd, "name": argv[0] },
+        "status": status.map(|(app, state)| json!({ "app": app, "state": state })),
+        // Long ago: the words for it stay the same however long a run takes.
+        "status_ms": status.map(|_| 1_700_000_000_000u64), "created_ms": 1_700_000_000_000u64,
+        "turn": 1, "labels": labels, "parent": null, "keep": true, "cols": 100, "rows": 30,
+    })
+}
+
+/// Panes are (id, terminal, the name a person gave it).
+pub(super) fn tab(id: &str, name: &str, kind: &str, panes: &[(&str, &str, &str)]) -> Value {
+    let pane = |(id, terminal, name): &(&str, &str, &str)| {
+        let mut pane = json!({ "id": id, "type": "block", "content": { "terminal": terminal } });
+        if !name.is_empty() { pane["title"] = json!(name); }
+        pane
+    };
+    json!({ "id": id, "name": name, "root": { "id": id, "type": kind, "children": panes.iter().map(pane).collect::<Vec<_>>() } })
 }

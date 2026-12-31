@@ -6,7 +6,20 @@ pub fn check(commands: &[String]) -> Vec<String> {
 }
 
 pub fn launch(command: Vec<String>) -> Vec<String> {
-    in_shell("\"$@\"; exec \"$0\" -li", "command $argv[2..]; exec $argv[1] -li", "\"$@\"; exec \"${SHELL:-sh}\" -i", command)
+    let take = if command.iter().any(|word| word.contains('\\')) { TAKE_WORDS } else { "" };
+    in_shell(&format!("{take}\"$@\"; exec \"$0\" -li"), "set -e APOLLO_WORDS; command $argv[2..]; exec $argv[1] -li", &format!("{take}\"$@\"; exec \"${{SHELL:-sh}}\" -i"), command)
+}
+
+/// The words of a command, quoted for a shell, when one has a backslash. As arguments they would be
+/// others on Windows: see `LINE`. Fish has no such shell, and takes the arguments. Only the script of
+/// such a command reads it, and that always comes with it.
+const WORDS: &str = "APOLLO_WORDS";
+const TAKE_WORDS: &str = r#"[ -z "$APOLLO_WORDS" ] || eval "set -- $APOLLO_WORDS"; unset APOLLO_WORDS; "#;
+
+/// The variable that goes with what `launch` made of a command. None: its arguments arrive as they are.
+pub fn variable(argv: &[String]) -> Option<(String, String)> {
+    let words = argv.get(4..).filter(|words| words.iter().any(|word| word.contains('\\')) && launch(words.to_vec()) == argv)?;
+    Some((WORDS.into(), words.iter().map(|word| format!("'{}'", word.replace('\'', r"'\''"))).collect::<Vec<_>>().join(" ")))
 }
 
 /// The variable that a person's line comes in, gone before the line runs. As an argument it would be
@@ -70,6 +83,29 @@ fn a_line_with_backslashes_and_quotes_runs_as_it_was_written() {
         let said = String::from_utf8(out.stdout).unwrap();
         assert!(said.ends_with("\\\\server\\share\nit's \"so\"\n[]\nC:\\a\\\\b\n"), "{said:?} {:?}", String::from_utf8_lossy(&out.stderr));
     }
+}
+
+/// The first message to an agent, the same way.
+#[cfg(test)]
+#[test]
+fn a_command_with_backslashes_and_quotes_starts_as_it_was_written() {
+    let words = ["printf", r"%s\n", r"\\server\share", r#"it's "so" $HOME"#, r"C:\a\\b\", "", "next\nline"].map(String::from).to_vec();
+    let argv = launch(words);
+    let (name, value) = variable(&argv).unwrap();
+    // As over a line to Windows, where Git's sh has read the arguments.
+    let read: Vec<_> = argv[1..4].iter().cloned().chain(argv[4..].iter().map(|word| word.replace(r"\\", r"\"))).collect();
+    for args in [&argv[1..], &read[..]] {
+        let out = std::process::Command::new(crate::on_core::sh()).args(args).env("SHELL", "/bin/sh").env("HOME", crate::test_tmp()).env(&name, &value).stdin(std::process::Stdio::null()).output().unwrap();
+        let said = String::from_utf8(out.stdout).unwrap();
+        assert!(said.contains("\\\\server\\share\nit's \"so\" $HOME\nC:\\a\\\\b\\\n\nnext\nline\n"), "{said:?} {:?}", String::from_utf8_lossy(&out.stderr));
+    }
+    let plain = launch(vec!["printf".into(), "%s".into(), "it's / so".into()]);
+    assert_eq!(variable(&plain), None, "nothing to save");
+    // Somebody else's variable of that name is none of its business.
+    let out = std::process::Command::new(crate::on_core::sh()).args(&plain[1..]).env("SHELL", "/bin/sh").env("HOME", crate::test_tmp()).env(&name, "echo no; echo no").stdin(std::process::Stdio::null()).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(said.contains("it's / so") && !said.contains("no"), "{said:?}");
+    assert_eq!(variable(&["sh".into(), "-c".into(), r"printf '\\'".into(), "sh".into(), r"\\".into()]), None, "a command of somebody else");
 }
 
 #[cfg(all(test, unix))]

@@ -1,13 +1,13 @@
 # 安装
 
-从 [Apollo 的发布页](https://github.com/ForYouzi/apollo-app/releases/latest)下载 zip：
+从 [Apollo 的发布页](https://github.com/apollo-dev-tools/apollo-app/releases/latest)下载 zip：
 
 | Zip | 适用于 |
 |---|---|
 | `apollo-app-<version>-macos-aarch64.zip` | Apple 芯片的 macOS |
 | `apollo-app-<version>-windows-x86_64.zip` | x64 的 Windows |
 
-没有适用于 Intel Mac 的构建。[Apollo 0.2.5](https://github.com/ForYouzi/apollo-app/releases/tag/v0.2.5) 是最后一个能在 Intel Mac 上运行的版本。
+没有适用于 Intel Mac 的构建。[Apollo 0.2.5](https://github.com/apollo-dev-tools/apollo-app/releases/tag/v0.2.5) 是最后一个能在 Intel Mac 上运行的版本。
 
 每个版本还附有 `SHA256SUMS`，用来核对下载的文件。
 
@@ -29,7 +29,11 @@ xattr -dr com.apple.quarantine /Applications/Apollo.app
 把该文件夹加入 PATH 后，就能使用 `apollo-app` 命令。
 升级时，先退出 Apollo，再替换整个 `apollo-app` 文件夹；直接解压覆盖会留下旧版本的文件。
 
-如果你是用 `just install` 从源码安装的 Apollo，请在**设置 → 应用 → 安装的应用**中卸载。你的设置、mod 和 apollo-core 会保留。zip 不会注册卸载程序；请退出 Apollo，然后删除解压出的文件夹。
+如果你是用 `just install` 从源码安装的 Apollo，请在**设置 → 应用 → 安装的应用**中卸载。你的设置、mod 和 apollo-core 会保留。zip 不会注册卸载程序；请退出 Apollo，然后删除解压出的文件夹。之后 Windows 仍会记得 Apollo 用于通知的名称。它不起任何作用；下面的命令会删除它：
+
+```powershell
+reg delete "HKCU\Software\Classes\AppUserModelId\apollo.dev.tools.apollo" /f
+```
 
 ### 没有 GPU 时
 
@@ -44,7 +48,7 @@ xattr -dr com.apple.quarantine /Applications/Apollo.app
 
 ## apollo-core
 
-Apollo 只在 [apollo-core](https://github.com/ForYouzi/apollo-core) 中运行你的终端，不使用其他 core。它的命令是 `apollo-core`，简写为 `apc`。
+Apollo 只在 [apollo-core](https://github.com/apollo-dev-tools/apollo-core) 中运行你的终端，不使用其他 core。它的命令是 `apollo-core`，简写为 `apc`。
 
 - **还没有安装。** 点击 **Install it for me**。Apollo 会运行 apollo-core 自己的安装程序（来自 GitHub），并先显示这条命令。它安装到 `~/.local/bin`，在 Windows 上安装到 `%LOCALAPPDATA%\Programs\apollo-core`。使用 WSL 时，安装到你所用的发行版中。
 - **安装在别处。** 点击 **I have it somewhere…**，然后选择该文件。
@@ -65,7 +69,7 @@ apollo-app import ~/.config/herdr-app
 ```
 
 - 它会复制你的设置、按键、主题、字体，以及你自己制作或修改过的布局和 mod。在 Windows 上，该目录是 `%USERPROFILE%\.config\herdr-app`。
-- 它会在 mod 中替换 Apollo 改过的名称，例如它们导入的模块，并列出它改过的文件和它不能确定的行。旧文件保持不变。
+- 它会在 mod 中替换 Apollo 改过的名称，例如它们导入的模块，以及运行命令处的命令名称，并列出它改过的文件和它不能确定的行。旧文件保持不变。
 - 新目录必须为空。如果你已经打开过新的 Apollo，请先退出它，并把 `~/.config/apollo-app` 移到别处。
 - 在 macOS 上，首次启动后才有这个命令。在此之前，请运行 `/Applications/Apollo.app/Contents/MacOS/Apollo import ~/.config/herdr-app`。
 
@@ -83,7 +87,7 @@ apollo-app import ~/.config/herdr-app
 
 Apollo 从不自行下载或安装自己。在发布版本中，**Settings → Updates** 控制如何检查 GitHub 上的 Apollo 新版本和 apollo-core：
 
-- `"auto"`（默认）和 `"notify"` 都会每小时检查一次并通知你。点击 Download 会打开 [Apollo 的发布页](https://github.com/ForYouzi/apollo-app/releases)。
+- `"auto"`（默认）和 `"notify"` 都会每小时检查一次并通知你。点击 Download 会打开 [Apollo 的发布页](https://github.com/apollo-dev-tools/apollo-app/releases)。
 - `"off"` 只在你选择 **Check now** 时检查。在 `settings.json` 中设置 `"updates": "off"` 即可使用此模式。
 
 `APOLLO_APP_NO_UPDATE=1` 会关闭应用内的检查和更新。在 macOS 上，从 Finder 和 Dock 启动的应用不会继承 shell 的环境变量。

@@ -111,6 +111,8 @@ pub fn runs(core: &Core, id: Option<&str>, limit: usize) -> Result<Value, String
             End::Code(code) => (if code == 0 { "done" } else { "failed" }, Some(code)),
             End::Lost => ("lost", None),
             End::Refused => ("refused", None),
+            // Its system takes no program with so much given to it: it never ran.
+            End::TooLong => ("too_long", None),
         };
         let about = run.about.unwrap_or_default();
         json!({ "id": about.plugin, "event": about.event.or(about.action), "command": about.argv, "state": state, "exit_code": code,

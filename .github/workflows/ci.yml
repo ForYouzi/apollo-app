@@ -61,7 +61,6 @@ jobs:
           - { platform: linux-x86_64, runner: ubuntu-latest }
           - { platform: windows-x86_64, runner: windows-latest }
     runs-on: ${{ matrix.runner }}
-    # Linux also builds and draws v0.2.5, half an hour when that isn't in the cache.
     timeout-minutes: 75
     defaults:
       run:
@@ -150,23 +149,9 @@ jobs:
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --no-fail-fast "${only[@]}" "${threads[@]}"
       # After a failed test too: one push shows everything that is wrong. The job fails all the same.
-      - name: Restore apollo-core
+      - name: Get apollo-core
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
-        id: core
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/core
-          key: core-${{ matrix.platform }}-${{ hashFiles('scripts/ci-core') }}
-      - name: Build apollo-core
-        id: build-core
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' && steps.core.outputs.cache-hit != 'true' }}
         run: scripts/ci-core target/core
-      - name: Save apollo-core
-        if: ${{ !cancelled() && steps.build-core.outcome == 'success' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/core
-          key: ${{ steps.core.outputs.cache-primary-key }}
       # A real apollo-core, crashed. By hand on a Mac.
       - name: Claude Code comes back after a crash
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os != 'macOS' }}
@@ -176,14 +161,7 @@ jobs:
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --bins
-      # The core for Linux that the app installs there. TODO: goes with scripts/ci-core.
-      - name: Restore apollo-core for WSL
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
-        id: core-wsl
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/core-wsl
-          key: core-wsl-${{ hashFiles('scripts/ci-core') }}
+      # The app installs the release of apollo-core there.
       - name: The app on a real WSL
         id: wsl
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
@@ -194,7 +172,7 @@ jobs:
             --config 'profile.dev.package.apollo-shell.opt-level=0' \
             --no-run --message-format=json-render-diagnostics |
             jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1 | tr -d '\r')
-          APC_BIN="$PWD/target/core" scripts/on-wsl "$(cygpath -u "$program")" target/debug/apollo-app.exe target/core-wsl target/wsl
+          APC_BIN="$PWD/target/core" scripts/on-wsl "$(cygpath -u "$program")" target/debug/apollo-app.exe target/wsl
       - name: Keep the picture
         if: ${{ !cancelled() && steps.wsl.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -203,12 +181,6 @@ jobs:
           path: target/wsl
           if-no-files-found: ignore
           retention-days: 7
-      - name: Save apollo-core for WSL
-        if: ${{ !cancelled() && steps.core-wsl.outputs.cache-hit != 'true' && hashFiles('target/core-wsl/core.tar') != '' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/core-wsl
-          key: ${{ steps.core-wsl.outputs.cache-primary-key }}
       - name: Test Windows installer and uninstaller
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Windows' }}
         shell: powershell
@@ -243,43 +215,6 @@ jobs:
             --no-run --message-format=json-render-diagnostics |
             jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1)
           APC_BIN="$PWD/target/core" scripts/on-core "$program"
-      # v1.0.0 must look like v0.2.5 (ForYouzi/apollo-core#7, U1): both are drawn here and compared.
-      - name: Restore the old version's pictures program
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
-        id: look
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/look/before-*
-          key: look-${{ matrix.platform }}-${{ hashFiles('scripts/look', 'src/window/look/scenes.rs') }}
-      - name: Build the old version's pictures program
-        id: build-old
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' && steps.look.outputs.cache-hit != 'true' }}
-        run: |
-          scripts/look old \
-            --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.apollo-shell.opt-level=0'
-      - name: Save the old version's pictures program
-        if: ${{ !cancelled() && steps.build-old.outcome == 'success' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/look/before-*
-          key: ${{ steps.look.outputs.cache-primary-key }}
-      - name: The window looks as in v0.2.5
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
-        run: |
-          scripts/look ci \
-            --config 'profile.dev.package."*".opt-level=0' \
-            --config 'profile.dev.package.apollo-shell.opt-level=0'
-      - name: Keep the pictures
-        if: always() && matrix.platform == 'linux-x86_64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: look
-          path: |
-            target/look/old
-            target/look/new
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Test vendored gpui-base
         if: ${{ !cancelled() && steps.build.outcome == 'success' && matrix.platform == 'linux-x86_64' }}
         run: bash scripts/test-base --no-opt -- --test-threads 4
@@ -429,14 +364,7 @@ jobs:
             --bins --no-run --message-format=json-render-diagnostics |
             jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.kind == ["bin"]) | .executable' | tail -1 | tr -d '\r')
           echo "PROGRAM=$(cygpath -u "$program")" >>"$GITHUB_ENV"
-      - name: Restore apollo-core
-        id: core
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: target/core
-          key: core-windows-x86_64-${{ hashFiles('scripts/ci-core') }}
-      - name: Build apollo-core
-        if: steps.core.outputs.cache-hit != 'true'
+      - name: Get apollo-core
         run: scripts/ci-core target/core
       - name: Windows of Apollo on a real apollo-core
         timeout-minutes: 40

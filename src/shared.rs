@@ -7,7 +7,7 @@ use crate::{
     mirror::{View, local, qualify},
     model::{Model, Space, Tab},
 };
-use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Spot, Tree, What, label_changes};
+use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Spot, Tree, What, label_changes, leaving_labels};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -36,6 +36,8 @@ struct Sent {
     number: u64,
     version: u64,
     layout: Layout,
+    /// This write's own word in the layout.
+    mark: String,
 }
 
 struct Act {
@@ -89,11 +91,26 @@ impl Shared {
     pub fn write(&mut self) -> Option<(Layout, u64)> {
         if self.writes { return None; }
         let act = if self.alone { self.waiting.first() } else { self.waiting.last() }?;
-        let layout = self.alone.then(|| self.saved.apply(&act.intent).ok()).flatten().map_or_else(|| self.now.clone(), |done| done.layout);
-        self.sent.push(Sent { number: act.number, version: self.version, layout: layout.clone() });
+        let number = act.number;
+        let alone = self.alone.then(|| self.saved.apply(&act.intent).ok()).flatten().map(|done| done.layout);
+        let mark = self.now.mark(random());
+        let mut layout = alone.unwrap_or_else(|| self.now.clone());
+        // Alone it has none yet.
+        let mark = if layout.has_mark(&mark) { mark } else { layout.mark(random()) };
+        // The same once more, as the last try didn't get there: that one, or each try would be kept.
+        if let Some(last) = self.sent.last().filter(|last| (last.number, last.version) == (number, self.version)) {
+            layout.writes = last.layout.writes.clone();
+            if layout == last.layout { self.writes = true; return Some((layout, self.version)); }
+            layout.mark(random());
+        }
+        self.sent.push(Sent { number, version: self.version, layout: layout.clone(), mark });
         self.writes = true;
         Some((layout, self.version))
     }
+
+    /// The labels to give before this write: those of a place go from the programs that lose theirs with
+    /// it and run on, such as helpers that go back to their starters. Later, a repair would give it back.
+    pub fn leaving(&self, layout: &Layout, now_ms: u64) -> Vec<(String, Labels)> { leaving_labels(&self.saved, layout, now_ms) }
 
     /// The write under way is in the core.
     pub fn written(&mut self, layout: Layout, version: u64) -> Follows {
@@ -110,11 +127,19 @@ impl Shared {
         follows
     }
 
-    /// Whether what the core has now is what was sent: then it was written, whatever the answer was.
+    /// Whether what was sent is in what the core has now: then it was written, whatever the answer was,
+    /// and whoever wrote after it.
     pub fn found(&mut self, layout: &Layout, version: u64) -> Option<Follows> {
-        let at = self.sent.iter().rposition(|sent| sent.layout == *layout)?;
+        let at = self.sent.iter().rposition(|sent| sent.layout == *layout || layout.has_mark(&sent.mark))?;
         self.sent.truncate(at + 1);
-        Some(self.written(layout.clone(), version))
+        let alone = self.sent[at].layout == *layout;
+        let mut follows = self.written(layout.clone(), version);
+        if !alone {
+            // Somebody can have given a program that was to end another place.
+            follows.ends.retain(|terminal| !layout.terminals().contains(terminal.as_str()));
+            self.read(layout.clone(), version);
+        }
+        Some(follows)
     }
 
     /// No clear answer, or none was possible: what the core has says what became of it.
@@ -141,8 +166,14 @@ impl Shared {
         let before = std::mem::replace(&mut self.now, layout.clone());
         let old = std::mem::replace(&mut self.saved, layout);
         (self.version, self.writes) = (version, false);
-        // A write whose answer was lost, and after which somebody else wrote.
+        // A write whose answer was lost, and after which somebody else wrote so often that its mark is gone.
         let arrived = self.sent.iter().filter(|sent| self.waiting.iter().any(|act| act.number <= sent.number && is_there(&act.intent, &old, &sent.layout, &self.now))).map(|sent| sent.number).max();
+        // So many wrote since that this can't be known: then such a change is not made once more, or it
+        // could undo what they did.
+        let unknown = self.sent.iter().filter(|sent| version.saturating_sub(sent.version) > apollo_layout::WRITES_MAX as u64).map(|sent| sent.number).max();
+        for act in self.waiting.extract_if(.., |act| unknown.is_some_and(|last| act.number <= last) && !arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
+            if let Some(told) = act.told { let _ = told.try_send(Err("the layout has changed too much since".into())); }
+        }
         // One that was made from this version can still arrive.
         self.sent.retain(|sent| sent.version >= version);
         for act in self.waiting.extract_if(.., |act| arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
@@ -159,7 +190,7 @@ impl Shared {
                 false
             }
         });
-        self.now != before
+        (&self.now.workspaces, &self.now.detached) != (&before.workspaces, &before.detached)
     }
 
     /// Nobody waits any longer for what can't be written.
@@ -260,6 +291,9 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
         Intent::Started { .. } | Intent::Abort { .. } | Intent::Ended { .. } | Intent::Gone { .. } => Vec::new(),
     }
 }
+
+/// Another number each time.
+fn random() -> u64 { std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) }
 
 /// Before what is no terminal in `things`.
 const NO_TERMINAL: &str = "no terminal: ";
@@ -1014,12 +1048,13 @@ mod tests {
         }
     }
 
-    /// The answer to a write is lost, and somebody else writes before this window looks.
+    /// The answer to a write is lost, and somebody else writes before this window looks. Its mark says
+    /// that it is there, also for what no other sign tells; after many writes that is gone.
     #[test]
     fn what_arrived_without_an_answer_is_not_done_twice_when_others_wrote_after_it() {
         let name = |name: &str| Intent::Rename { what: What::Workspace("w1".into()), name: Some(name.into()) };
         let files = Intent::Show { content: Box::new(mod_pane("files", Value::Null)), to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None } };
-        for arrived in [true, false] {
+        for (arrived, later) in [(true, 1), (true, 40), (false, 1)] {
             let mut day = Day::new();
             let a = day.start(space("storefront"));
             let b = day.beside(&a, Axis::Row);
@@ -1032,13 +1067,67 @@ mod tests {
             day.shared.not_written();
             // Not sent yet.
             day.shared.act(Intent::Rename { what: What::Pane(a.clone()), name: Some("logs".into()) }).unwrap();
-            let theirs = if arrived { &sent } else { &before }.apply(&name("shop")).unwrap().layout;
-            assert!(day.shared.found(&theirs, version + 2).is_none());
-            day.shared.read(theirs, version + 2);
+            let mut theirs = if arrived { &sent } else { &before }.apply(&name("shop")).unwrap().layout;
+            for n in 0..later { theirs.mark(n); }
+            let follows = day.shared.found(&theirs, version + 2);
+            assert_eq!(follows.is_some(), arrived && later == 1);
+            if follows.is_none() { day.shared.read(theirs, version + 2); }
             let shown = &day.shared.layout().workspaces[0];
-            assert_eq!(shown.tabs.iter().map(|t| t.layout.panes().join(" ")).collect::<Vec<_>>(), [format!("{b} {a}"), "w1:p3".into()], "{arrived}");
+            assert_eq!(shown.tabs.iter().map(|t| t.layout.panes().join(" ")).collect::<Vec<_>>(), [format!("{b} {a}"), "w1:p3".into()], "{arrived} {later}");
             assert_eq!((shown.name.as_deref(), shown.tabs[0].panes[&a].label.as_deref(), day.shared.waiting.len()), (Some("shop"), Some("logs"), if arrived { 1 } else { 3 }));
             assert_eq!(hears.try_recv().is_ok_and(|told| told.is_ok()), arrived);
+        }
+    }
+
+    /// A pane that moved in its own tab: nothing but the mark says so, and the other client moved it on.
+    #[test]
+    fn what_somebody_changed_after_a_write_without_an_answer_stays() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        let c = day.beside(&b, Axis::Row);
+        let (layout, version) = day.shared.write().unwrap();
+        day.shared.written(layout, version + 1);
+        let beside = |pane: &str, to: &str| Intent::MovePane { pane: pane.into(), to: Spot::Beside { pane: to.into(), split: split(Axis::Row), ratio: 0.5, before: true } };
+        day.shared.act(beside(&c, &a)).unwrap();
+        day.shared.act(Intent::Close { what: What::Pane(b.clone()), layout: None, by: me(), now_ms: 2 }).unwrap();
+        let (sent, _) = day.shared.write().unwrap();
+        day.shared.not_written();
+        let mut theirs = sent.apply(&beside(&a, &c)).unwrap().layout;
+        theirs.mark(1);
+        let follows = day.shared.found(&theirs, version + 2).unwrap();
+        assert_eq!((follows.ends, day.shared.is_saved(), day.shared.version), (vec!["t2".to_owned()], true, version + 2));
+        assert_eq!(day.shared.layout().workspaces[0].tabs[0].layout.panes(), [a.as_str(), c.as_str()]);
+        assert_eq!(day.shared.layout(), &theirs);
+    }
+
+    /// The same, but so many wrote after it that nobody knows: the move isn't made over what they did.
+    #[test]
+    fn a_move_that_may_be_there_already_is_not_made_again_after_many_writes() {
+        let before_a = Intent::MovePane { pane: "w1:p2".into(), to: Spot::Beside { pane: "w1:p1".into(), split: split(Axis::Row), ratio: 0.5, before: true } };
+        let swap = Intent::Swap { one: "w1:p1".into(), other: "w1:p2".into() };
+        for (act, later, order) in [(&before_a, 40, ["w1:p1", "w1:p2"]), (&before_a, 1, ["w1:p2", "w1:p1"]), (&swap, 40, ["w1:p1", "w1:p2"]), (&swap, 1, ["w1:p2", "w1:p1"])] {
+            let mut day = Day::new();
+            let a = day.start(space("storefront"));
+            day.beside(&a, Axis::Row);
+            let (before, version) = day.shared.write().unwrap();
+            day.shared.written(before.clone(), version + 1);
+            let (told, hears) = async_channel::bounded(1);
+            day.shared.act_and_tell(act.clone(), Some(told)).unwrap();
+            // However often it is tried, it is one write.
+            let first = day.shared.write().unwrap();
+            for _ in 0..3 {
+                day.shared.not_written();
+                assert_eq!(day.shared.write().as_ref(), Some(&first));
+            }
+            assert_eq!(day.shared.sent.len(), 1);
+            day.shared.not_written();
+            let mut theirs = before;
+            for n in 0..later { theirs.mark(n); }
+            assert!(day.shared.found(&theirs, version + 1 + later).is_none());
+            day.shared.read(theirs, version + 1 + later);
+            assert_eq!(day.shared.layout().workspaces[0].tabs[0].layout.panes(), order, "{later}");
+            assert_eq!(hears.try_recv().is_ok_and(|told| told.is_err()), later == 40);
         }
     }
 }

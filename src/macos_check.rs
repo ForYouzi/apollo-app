@@ -283,7 +283,7 @@ impl Drop for Job {
 fn submit(args: &[String]) -> io::Result<i32> {
     let mut interrupts = Some(Interrupts::install()?);
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
-    let label = format!("com.foryouzi.apollo.check.{}.{stamp}", std::process::id());
+    let label = format!("{}.check.{}.{stamp}", crate::brand::BUNDLE_ID, std::process::id());
     let domain = format!("gui/{}", unsafe { libc::getuid() });
     let dir = PathBuf::from(format!("/tmp/apollo-check-{}-{stamp}", std::process::id()));
     fs::DirBuilder::new().mode(0o700).create(&dir)?;
@@ -433,7 +433,7 @@ mod tests {
             return;
         }
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let label = format!("com.foryouzi.apollo.check.test.{}.{stamp}", std::process::id());
+        let label = format!("{}.check.test.{}.{stamp}", crate::brand::BUNDLE_ID, std::process::id());
         let dir = crate::test_tmp().join(format!("apollo-check-test-{stamp}"));
         fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
         let mut job = Job { dir, target: format!("{domain}/{label}"), loaded: false, handed_off: false };

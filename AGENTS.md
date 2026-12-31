@@ -1,7 +1,7 @@
 # Apollo
 
 Apollo is a native GPUI desktop app for terminals and coding agents. It runs
-its terminals in [apollo-core](https://github.com/ForYouzi/apollo-core). It
+its terminals in [apollo-core](https://github.com/apollo-dev-tools/apollo-core). It
 began as a fork (see `NOTICE`), and the two projects are separate now: a fix
 from there is ported by hand, never merged.
 
@@ -15,7 +15,7 @@ variables are `APOLLO_*`, mods import from `"apollo"`, and labels are
 `apollo.*`. The core is `apollo-core`, `apc` for short. Labels are shared with Apollo TUI, so
 their meaning and spelling change in both or not at all.
 `scripts/check-name` fails when an old name shows up anywhere but in the places
-it lists.
+it lists, or the GitHub account from before `apollo-dev-tools` anywhere.
 
 The brand (name, bundle id, icon, executable) lives in `src/brand.rs`;
 `scripts/brand-plist` renders the macOS Info.plist from
@@ -184,7 +184,9 @@ Commit messages: lowercase conventional commits (`feat:`, `fix:`, `ci:`,
 Bump `version` in Cargo.toml and Cargo.lock. Run `just api-bless`
 and commit the updated `api/released/` compatibility floor with the release.
 Settings shows the version, so draw the pictures of `README.md` again after the bump:
-`scripts/look readme <test program> assets/screenshots` (it opens no window).
+`scripts/look <test program> assets/screenshots` (it opens no window).
+Every picture in the docs has "Rec Mono St.Helens" for code and "Rec Sans Mt.Baker" for the
+rest, so both have to be installed. The app's own defaults are other fonts.
 For a manual release on Unix, run `just pre-release` before tagging; it fails if `api/released/`
 is behind `api/` or the API changes are uncommitted. Then push the tag
 `v<version>` on a `main` commit whose ci passed. Only that tag push runs
@@ -192,3 +194,10 @@ is behind `api/` or the API changes are uncommitted. Then push the tag
 on `main`, waits for that commit's ci, builds zips for macOS on Apple silicon
 and Windows (none for Intel Macs), and publishes them with `SHA256SUMS` to the GitHub
 release (a tag with a `-`, like `v0.0.3-rc.1`, is a prerelease).
+
+`scripts/publish` does that last step: a draft, each file alone and tried again, everything
+downloaded and compared, and only then public. When GitHub has no Mac and the maintainer says so,
+the Mac package can come from the maintainer's Mac: build it with `scripts/package` from a clean
+checkout of the tag, run the checks of release.yml on it, take the Windows zip from the run
+(`gh run download <run> -n windows-x86_64`), cancel that run, and give both to
+`scripts/publish <tag> <folder> <text>`. The release text says where the Mac package was built.

@@ -97,7 +97,14 @@ struct Seen {
     refused: Option<((u32, u64), Command)>,
     /// The conversation that a newer terminal has instead of this one.
     lost: Option<String>,
+    /// Where its agent writes down what its hook doesn't say.
+    writes: Vec<File>,
 }
+
+/// A file that an agent writes when it opens a conversation, or when that has its first message: its
+/// folder, whether it is in a folder of that, and its name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct File { pub folder: PathBuf, pub below: bool, pub name: String }
 
 /// By address.
 #[derive(Default)]
@@ -107,6 +114,9 @@ pub struct Told {
 }
 
 impl Told {
+    /// What to look at again at once when it changes. Every few seconds is too late for a crash.
+    pub fn files(&self) -> std::collections::BTreeSet<File> { self.seen.values().flat_map(|seen| seen.writes.iter().cloned()).collect() }
+
     /// The conversations that hooks told: by terminal the process that is in front there, and the id.
     pub fn conversations(&self) -> HashMap<String, (u32, String)> {
         self.seen.iter().filter_map(|(address, seen)| {
@@ -276,6 +286,17 @@ fn claude_folder(running: &Running, home: &Path) -> PathBuf {
     if running.folder.is_empty() { home.join(".claude") } else { PathBuf::from(&running.folder) }
 }
 
+/// The files by which this Claude says more than its hook did.
+fn writes(running: &Running, home: &Path) -> Vec<File> {
+    let new = running.labels.get(NEW_LABEL).is_some_and(|new| !new.is_empty());
+    if running.agent != Agent::Claude || running.conversation.is_some() && !new { return Vec::new(); }
+    let folder = claude_folder(running, home);
+    let mut files = vec![File { folder: folder.join("sessions"), below: false, name: format!("{}.json", running.who.pid) }];
+    let session = session(&folder, &running.who).filter(|session| !session.started);
+    files.extend(session.map(|session| File { folder: folder.join("projects"), below: true, name: format!("{}.jsonl", session.conversation.id()) }));
+    files
+}
+
 /// Whether the hook missed the first message of this Claude: its label says that there is none, and its
 /// file has one.
 fn missed_a_message(running: &Running, is_here: bool, home: &Path) -> bool {
@@ -353,6 +374,7 @@ pub fn tend(panes: &[Pane], on: bool, home: &Path, generation: u64, system: &dyn
         // For every client, and for when the file can't be read: once there is a message, there is one.
         if seen.running.as_ref().is_some_and(|running| missed_a_message(running, system.is_here(&pane.address), home))
             && system.label(&pane.address, &[(NEW_LABEL, "")]).is_ok() && let Some(running) = &mut seen.running { running.labels.remove(NEW_LABEL); }
+        seen.writes = seen.running.as_ref().filter(|_| on && system.is_here(&pane.address)).map(|running| writes(running, home)).unwrap_or_default();
         let Some(running) = &seen.running else { continue };
         let start = running.start.as_deref().filter(|_| on);
         let itself = matches!(running.agent, Agent::GithubCopilot | Agent::Pi) && on;
@@ -1282,6 +1304,32 @@ mod tests {
             system.pass(&home, true, 20, told);
             assert!(system.back().unwrap().argv.contains(&ID.to_owned()), "{:?}", system.said);
         }
+    }
+
+    /// Its session file says another conversation, and that one's file its first message: nothing else
+    /// has to be watched, and nothing for one whose hook says it all.
+    #[test]
+    fn the_files_of_an_agent_without_its_hook_are_watched() {
+        let home = home("files");
+        let mut system = running(&["claude"]);
+        let mut told = Told::default();
+        let file = |folder: &str, below, name: String| File { folder: home.join(".claude").join(folder), below, name };
+        let sessions = file("sessions", false, "20.json".into());
+        for (message, files) in [(false, vec![file("projects", true, format!("{ID}.jsonl")), sessions.clone()]), (true, vec![sessions.clone()])] {
+            write_session(&home.join(".claude"), 20, ID, message);
+            system.pass(&home, true, 20, &mut told);
+            assert_eq!(told.files().into_iter().collect::<Vec<_>>(), files);
+        }
+        system.pass(&home, false, 20, &mut told);
+        assert!(told.files().is_empty(), "none comes back");
+        system.opened("t1", 20, &format!("claude/{ID}"));
+        system.pass(&home, true, 20, &mut told);
+        assert!(told.files().is_empty(), "its hook says it");
+        // The hook says that it has no message yet, and can miss that one.
+        write_session(&home.join(".claude"), 20, ID, false);
+        system.hook("t1", &[(NEW_LABEL, "20")]);
+        system.pass(&home, true, 20, &mut told);
+        assert_eq!(told.files().len(), 2);
     }
 
     /// npm's Claude Code as Windows lists it: no groups, and one program in front.

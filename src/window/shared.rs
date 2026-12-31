@@ -216,7 +216,7 @@ impl AppWindow {
             let (named, ends, at) = (follows.ends.clone(), follows.ends, sure.clone());
             // Off the UI thread: a kill waits for the program to go, and for slow machines.
             let gone = cx.background_executor().spawn(async move {
-                mirror_sync::label(&there, &at, follows.labels);
+                let _ = mirror_sync::label(&there, &at, follows.labels);
                 mirror_sync::end(&there, &at, ends)
             }).await;
             let _ = this.update(cx, |this, _| {
@@ -246,7 +246,7 @@ impl AppWindow {
             let on = (!machine.is_empty()).then_some(machine.as_str());
             let resting = slot.resting(|terminal| self.live.get(&qualify(terminal, on)).is_some_and(|record| record["pid"].is_u64()));
             let layout = slot.shared.layout();
-            if mirror_sync::fits(layout, &core, machine, &slot.clock, &self.live, &resting) && (soon || mirror_sync::kept(layout, machine, &self.live)) { continue; }
+            if mirror_sync::fits(layout, &core, machine, &slot.clock, &self.live, &resting) && (soon || mirror_sync::kept(layout, machine, &slot.clock, &self.live)) { continue; }
             slot.mending = true;
             // As `sure`, which can't be asked here.
             let machine = self.machine_names.iter().find(|(_, name)| *name == machine).map_or(machine, |(id, _)| id).clone();

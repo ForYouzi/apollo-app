@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Fails when the name of the app Apollo was forked from, or of its core's command, is written
 # anywhere but in the places below. There is one name: see AGENTS.md, "Names".
+# The same for the GitHub account the project was under up to 1.0.0. Only the id that the app had by
+# it is still in src/brand.rs, to clean up after it.
 # Vendored code, licenses and lock files have no exception: none of them has the words.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,15 +14,13 @@ allowed=(
   scripts/check-name
 )
 # Files where only some words are allowed. Their other lines, and the rest of these, are checked.
-some=(README.md scripts/install-windows.ps1 scripts/look)
+some=(README.md scripts/install-windows.ps1)
 rest() {
   case $1 in
     # The thanks.
     README.md) awk '/^## /{skip = $0 == "## Thanks, herdr"} !skip' "$1" ;;
     # The folder Apollo was in up to v0.2.5: the installer moves it.
     scripts/install-windows.ps1) sed "s/'Programs\\\\herdr-app'//" "$1" ;;
-    # It builds and runs v0.2.5, which has the old names, to compare the pictures. Goes when v1.0.0 is out.
-    scripts/look) sed -E 's/HERDR_APP_(HOME|NO_UPDATE|NO_SOUND)//g; s/herdr-(app|shell)//g; s/`hc` and `apc`//; s/for core in hc apc;//' "$1" ;;
   esac
 }
 
@@ -37,6 +37,9 @@ look() {
 }
 look git grep -nIi 'herdr' -- . "${allowed[@]/#/:!}" "${some[@]/#/:!}"
 look git grep -nIwi 'hc' -- . "${allowed[@]/#/:!}" "${some[@]/#/:!}"
+look git grep -nIi 'foryouzi' -- . ':!scripts/check-name' ':!src/brand.rs'
+text=$(sed 's/^const OLD_BUNDLE_ID: &str = "com\.foryouzi\.apollo";//' src/brand.rs) || { echo "check-name: could not read src/brand.rs" >&2; exit 1; }
+look grep -niE --label=src/brand.rs -H 'foryouzi' <<<"$text"
 files=$(git ls-files) || { echo "check-name: could not list the files" >&2; exit 1; }
 look grep -iE 'herdr|(^|/)hc(\.|$)' <<<"$files"
 for file in "${some[@]}"; do
@@ -44,6 +47,6 @@ for file in "${some[@]}"; do
   look grep -niE --label="$file" -H 'herdr|\bhc\b' <<<"$text"
 done
 if [[ $found == 1 ]]; then
-  echo "The old name is written above. Use apollo, apollo-app, apollo-core or apc." >&2
+  echo "An old name is written above. Use apollo, apollo-app, apollo-core or apc, and github.com/apollo-dev-tools." >&2
   exit 1
 fi

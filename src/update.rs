@@ -532,7 +532,7 @@ mod tests {
         assert_eq!(parse_latest(&release("v0.0.6", false, false, &page("v0.0.6"))), Some(AppRelease { version: "0.0.6".into(), url: page("v0.0.6") }));
         assert_eq!(parse_latest(&release("1.2.30", false, false, &page("1.2.30"))).map(|r| r.version), Some("1.2.30".into()));
         // Not ours, or not a link at all: the Releases page instead.
-        for url in ["https://evil.example/ForYouzi/apollo-app/releases/x", "https://github.com/ForYouzi/apollo-app-evil/releases/x", "javascript:alert(1)"] {
+        for url in ["https://evil.example/apollo-dev-tools/apollo-app/releases/x", "https://github.com/apollo-dev-tools/apollo-app-evil/releases/x", "javascript:alert(1)"] {
             assert_eq!(parse_latest(&release("v0.0.7", false, false, url)).map(|r| r.url), Some(crate::brand::RELEASES_PAGE.into()), "{url}");
         }
         for (tag, draft, pre) in [("v0.0.7", true, false), ("v0.0.7-rc.1", false, true), ("v0.0.7", false, true), ("nightly", false, false), ("v0.0", false, false), ("v0.0.7.1", false, false), ("v0.0.x", false, false), ("", false, false)] {

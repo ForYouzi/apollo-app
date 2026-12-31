@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Publishes the packages of a release that is tagged, in the workflow or by hand:
+#
+#   scripts/publish <tag> <folder with only the packages> <file with its text> [--generate-notes]
+#
+# A draft first: each file goes up alone and is tried again, then all come back and are compared. Only
+# then everybody sees it. It stops at the first error, and run again it goes on with the draft.
+# A tag with a "-" is a prerelease, and never the latest one.
+set -euo pipefail
+tag=$1 folder=$2 text=$3 more=${4:-}
+repo=${GITHUB_REPOSITORY:-apollo-dev-tools/apollo-app}
+version=${tag#v}
+stop() { echo "publish: $*" >&2; exit 1; }
+sums() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+
+[[ -s $text ]] || stop "no text in $text"
+text=$(cd "$(dirname "$text")" && pwd)/$(basename "$text")
+packages=("apollo-app-$version-macos-aarch64.zip" "apollo-app-$version-windows-x86_64.zip")
+cd "$folder"
+for file in "${packages[@]}"; do [[ -s $file ]] || stop "$file is missing"; done
+others=$(find . -mindepth 1 ! -name SHA256SUMS ! -name "${packages[0]}" ! -name "${packages[1]}")
+[[ -z $others ]] || stop "other files are here: $others"
+sums "${packages[@]}" >SHA256SUMS
+cat SHA256SUMS
+
+state=$(gh release view "$tag" --repo "$repo" --json isDraft --jq .isDraft 2>/dev/null) || state=none
+case $state in
+  true) ;;
+  none) gh release create "$tag" --repo "$repo" --draft --verify-tag --title "Apollo $version" ${more:+"$more"} --notes-file "$text" ;;
+  *) stop "$tag is public already" ;;
+esac
+for file in "${packages[@]}" SHA256SUMS; do
+  for try in 1 2 3 4 5; do
+    if gh release upload "$tag" "$file" --repo "$repo" --clobber; then continue 2; fi
+    sleep $((try * ${PUBLISH_PAUSE:-10}))
+  done
+  stop "$file did not go up, $tag is still a draft"
+done
+
+back=$(mktemp -d)
+trap 'rm -rf "$back"' EXIT
+gh release download "$tag" --repo "$repo" --dir "$back"
+diff -r . "$back" || stop "what GitHub has is not what is here, $tag is still a draft"
+kind=--latest
+[[ $tag != *-* ]] || kind=--prerelease
+gh release edit "$tag" --repo "$repo" --draft=false "$kind"
+echo "publish: $tag is public"

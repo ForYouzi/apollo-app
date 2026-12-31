@@ -234,7 +234,7 @@ fn updates(app: &str, core: &str) -> Value {
     json!({
         "app": {
             "version": "0.1.0", "latest": latest, "available": latest,
-            "url": if latest.is_some() { "https://github.com/ForYouzi/apollo-app/releases/tag/v0.1.1" } else { "https://github.com/ForYouzi/apollo-app/releases" },
+            "url": if latest.is_some() { "https://github.com/apollo-dev-tools/apollo-app/releases/tag/v0.1.1" } else { "https://github.com/apollo-dev-tools/apollo-app/releases" },
             "updates": false, "ready": null, "downloading": false, "error": null,
         },
         "core": {"version":"0.1.5", "ready":(core == "ready").then_some("0.1.6"), "managed":(core == "managed").then_some("homebrew"), "error":(core == "error").then_some("offline"), "updating":core == "updating"},

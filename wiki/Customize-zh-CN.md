@@ -54,7 +54,7 @@ Apollo 自己的文字（面板、菜单、对话框、链接预览）使用界�
 
 ## 按键
 
-在 `keys.json` 中更改任意按键；格式见 mod 指南的[按键一节](https://github.com/ForYouzi/apollo-app/blob/main/defaults/AGENTS.md#keys-keysjson)，其中包括用 JSON 对象写出带名称和类型的命令参数。
+在 `keys.json` 中更改任意按键；格式见 mod 指南的[按键一节](https://github.com/apollo-dev-tools/apollo-app/blob/main/defaults/AGENTS.md#keys-keysjson)，其中包括用 JSON 对象写出带名称和类型的命令参数。
 [命令参考](Commands-zh-CN)列出了可以绑定的每个命令。
 
 ### 你自己的命令

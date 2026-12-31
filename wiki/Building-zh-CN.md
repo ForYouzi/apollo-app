@@ -1,12 +1,12 @@
 # 构建
 
-错误报告、mod API 请求和代码贡献，见[贡献指南](https://github.com/ForYouzi/apollo-app/blob/main/CONTRIBUTING.md)。
+错误报告、mod API 请求和代码贡献，见[贡献指南](https://github.com/apollo-dev-tools/apollo-app/blob/main/CONTRIBUTING.md)。
 
-克隆仓库时要包含子模块。使用 Rust 1.101.0 和 Zig 0.16.0，即 [CI](https://github.com/ForYouzi/apollo-app/blob/main/.github/workflows/ci.yml) 使用的版本。
+克隆仓库时要包含子模块。使用 Rust 1.101.0 和 Zig 0.16.0，即 [CI](https://github.com/apollo-dev-tools/apollo-app/blob/main/.github/workflows/ci.yml) 使用的版本。
 Linux 需要该工作流中列出的开发包。
 
 ```sh
-git clone --recurse-submodules https://github.com/ForYouzi/apollo-app.git
+git clone --recurse-submodules https://github.com/apollo-dev-tools/apollo-app.git
 cd apollo-app
 just build
 just test
@@ -20,7 +20,7 @@ just install
 
 ## 文档
 
-`wiki/` 文件夹就是文档。推送到 `main` 会把它发布到 [GitHub wiki](https://github.com/ForYouzi/apollo-app/wiki)。
+`wiki/` 文件夹就是文档。推送到 `main` 会把它发布到 [GitHub wiki](https://github.com/apollo-dev-tools/apollo-app/wiki)。
 页面之间用页面名称互相链接，例如 `[使用](Usage-zh-CN)`。
 每个页面都有英文版（`Usage.md`）和简体中文版（`Usage-zh-CN.md`），两者一起修改，并在侧边栏中各列出一次。
 
@@ -48,6 +48,6 @@ python scripts/bench.py --bin <app executable> --set spinners --seconds 20
 
 ## 发布
 
-见 [AGENTS.md](https://github.com/ForYouzi/apollo-app/blob/main/AGENTS.md#releases) 中的 "Releases"：更新版本号，确认 mod API，然后在 CI 已通过的 `main` 提交上推送 `v<version>` 标签。
+见 [AGENTS.md](https://github.com/apollo-dev-tools/apollo-app/blob/main/AGENTS.md#releases) 中的 "Releases"：更新版本号，确认 mod API，然后在 CI 已通过的 `main` 提交上推送 `v<version>` 标签。
 
 [首页](Home-zh-CN) · [English](Building)

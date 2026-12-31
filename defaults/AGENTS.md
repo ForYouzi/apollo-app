@@ -1067,7 +1067,7 @@ The main ones:
   programs such as Claude Code hide their images. Terminals the app opens start without them.
 - Commands on events (`apollo-plugin.toml`): `hooks.list` answers every one, of mods and of plugins, with `runs` false when
   another client's newer copy runs instead. `hooks.runs {id?, limit?}` answers what they did in this session: `state`
-  (running, done, failed, lost, refused), `exit_code`, `stdout` and `stderr`.
+  (running, done, failed, lost, refused, too_long), `exit_code`, `stdout` and `stderr`.
 - Agents: `agent.next`, `agent.prev`, `agent.select {index}`, `agent.focus {terminal}`, `agent.alert` (the agent
   that alerted last and still waits). They go to
   sub-agents and agents in the background too: one without a pane opens over the tab.
@@ -1446,7 +1446,7 @@ command = ["sh", "-c", "echo $APOLLO_PANE_ID >> $APOLLO_PLUGIN_STATE_DIR/log"]
 ```
 
 - It is the format of plugins of Apollo TUI, and all of it is on the page
-  [Hooks](https://github.com/ForYouzi/apollo-core/wiki/Hooks): the events, the variables and when each runs. `startup` runs
+  [Hooks](https://github.com/apollo-dev-tools/apollo-core/wiki/Hooks): the events, the variables and when each runs. `startup` runs
   once when a session of the core begins, not with every window. A folder with nothing but this file is fine.
 - A command starts in the folder of the mod, without a shell. `APOLLO_PLUGIN_EVENT_JSON` has the event, and
   `APOLLO_WORKSPACE_ID`, `APOLLO_TAB_ID` and `APOLLO_PANE_ID` say where. `APOLLO_PLUGIN_CONFIG_DIR` is

@@ -125,7 +125,7 @@ fn two_windows_writing_the_layout_at_once_agree_on_a_real_core() {
     look.script("first", "sleep 600");
     let other = Core::connect().unwrap();
     for turn in 0..10 {
-        let Outcome::Read(layout, version) = round(&core, Work { machine: String::new(), write: None, before: None, clock: Clock::default() }).1 else { panic!("no layout") };
+        let Outcome::Read(layout, version) = round(&core, Work { machine: String::new(), write: None, leaving: Vec::new(), before: None, clock: Clock::default() }).1 else { panic!("no layout") };
         let named = |name: String| {
             let mut value = serde_json::to_value(&layout).unwrap();
             value["workspaces"][0]["name"] = name.into();
@@ -135,7 +135,7 @@ fn two_windows_writing_the_layout_at_once_agree_on_a_real_core() {
         let outcomes: Vec<_> = std::thread::scope(|s| {
             [(&core, "a"), (&other, "b")].map(|(core, who)| {
                 let write = Some((named(format!("{who}{turn}")), version));
-                s.spawn(move || round(core, Work { machine: String::new(), write, before: None, clock: Clock::default() }).1)
+                s.spawn(move || round(core, Work { machine: String::new(), write, leaving: Vec::new(), before: None, clock: Clock::default() }).1)
             }).map(|t| t.join().unwrap()).into()
         });
         let (mut won, mut lost) = (vec![], vec![]);
