@@ -139,6 +139,8 @@ export class Repo {
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
     if (!active || this.busy || this.idle()) return;
     this.trees?.look(cx);
+    // Files may have chosen another worktree: both show the same.
+    if (this.trees && this.key() !== context.key) { this.refresh(cx); this.changed(cx); return; }
     if (this.loading) return;
     const now = Date.now();
     if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
@@ -176,7 +178,8 @@ export class Repo {
     if (visiting) {
       this.context?.watch?.pending?.cancel();
       // Another folder of the same repository, most likely: what is on screen stays until git says otherwise.
-      const same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`);
+      // Not a worktree inside its folder, which has files of its own.
+      const tree = this.trees?.within(cwd), same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`) && (!tree || slashes(tree) === slashes(this.root));
       this.context = { key: next, on, dirtyAt: 0, made: null }; this.waiting = null;
       if (!same) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; }
       this.loading = false;
@@ -404,7 +407,8 @@ export class Repo {
   // Commits what is on screen: everything, or only the files named. `at` is the snapshot that was on screen.
   // Gives { error } or { note } or {}; null when it can't run now.
   async commit(message, cx, paths = null, at = this.at) {
-    if (!message || !at || this.busy || this.loading || this.conflicts || this.context?.key !== this.key()) return null;
+    if (!message || !at || this.busy || this.loading || this.conflicts) return null;
+    if (this.context?.key !== this.key()) return { error: "Nothing was committed: this shows another folder by now. Look at its changes first." };
     if (paths && paths.join(" ").length > 20000) return { error: "Commit failed: these are too many files to name one by one. Tick all of them, or none, to commit everything." };
     this.busy = true;
     try {

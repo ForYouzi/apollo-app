@@ -44,7 +44,7 @@ export default class Changes extends View {
     if (this.page) this.pinned();
     // A view of one repository, opened for it, shows that.
     this.trees = p.root ? null : new Worktrees(this.page ? () => this.pin : location, (cx) => cx.notify());
-    this.switcher = this.trees && new Switcher(this.trees, (cx) => { this.leaveWords(); this.repo.refresh(cx, true); });
+    this.switcher = this.trees && new Switcher(this.trees, (cx) => { this.leaveWords(); this.repo.refresh(cx, true); }, () => this.handle.focus());
     this.repo = new Repo(p.root ? () => ({ cwd: p.root, on: p.on ?? null }) : () => this.trees.place(), (cx) => {
       this.stale = true;
       this.tidy();

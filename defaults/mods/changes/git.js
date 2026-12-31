@@ -97,7 +97,8 @@ done
 W=$(cat "$T.tree")
 B= N=
 if [ -n "$H" ]; then
-  for n in refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master; do
+  # Where none of these is, the main checkout has the main branch, whatever its name.
+  for n in refs/remotes/origin/HEAD refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master $(git worktree list --porcelain | sed -n '/^$/q;s/^branch //p'); do
     b=$(git merge-base "$H" "$n" 2>/dev/null) || continue
     if [ "$b" != "$H" ]; then B=$b; N=$(git rev-parse --abbrev-ref "$n"); fi
     break

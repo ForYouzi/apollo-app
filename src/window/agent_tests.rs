@@ -1145,12 +1145,19 @@ fn agents_of_core(cx: &mut gpui::TestAppContext) {
             // The shell is in front while it is stopped.
             let mut stopped = record.clone();
             stopped["suspended"] = true.into();
-            if kind == Some("amp") {
-                this.terminals_listed(json!({"terminals":[stopped]}), window, cx);
-                assert_eq!(this.model.status("t1"), None);
-            }
+            this.terminals_listed(json!({"terminals":[stopped]}), window, cx);
+            assert_eq!(this.model.status("t1"), None, "{record}");
         });
     }
+    // Nothing is in front yet, or any more.
+    view.update_in(cx, |this, window, cx| {
+        let mut nothing = record("t1", json!(["x"]), found(20, Value::Null));
+        for front in [Value::Null, json!({"pid":null,"argv":null})] {
+            nothing["foreground"] = front;
+            this.terminals_listed(json!({"terminals":[nothing]}), window, cx);
+            assert_eq!(this.model.status("t1"), None, "{nothing}");
+        }
+    });
 }
 
 #[test]

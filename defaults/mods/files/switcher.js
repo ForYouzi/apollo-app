@@ -18,13 +18,13 @@ const says = (tree) => tree.files ? count(tree.files, "file") : tree.commits ? c
 
 /** The main checkout, then those with work, the newest first; apart from them the ones where nobody works. */
 function sorted(trees) {
-  const [main, ...rest] = trees, by = (a, b) => Number(b.work) - Number(a.work) || b.time - a.time, lives = (t) => t.work || t.front || t.shown;
-  return { now: [main, ...rest.filter(lives).sort(by)].filter(Boolean), older: rest.filter((t) => !lives(t)).sort(by) };
+  const main = trees.filter((t) => t.main), rest = trees.filter((t) => !t.main), by = (a, b) => Number(b.work) - Number(a.work) || b.time - a.time, lives = (t) => t.work || t.front || t.shown;
+  return { now: [...main, ...rest.filter(lives).sort(by)], older: rest.filter((t) => !lives(t)).sort(by) };
 }
 
 export class Switcher {
-  // `picked(cx)` runs after the person chose one.
-  constructor(trees, picked) { this.trees = trees; this.picked = picked; this.open = false; this.older = false; this.at = -1; this.closed = 0; }
+  // `picked(cx)` runs after the person chose one, and `opened()` when the list is there, for the keys.
+  constructor(trees, picked, opened = () => {}) { this.trees = trees; this.picked = picked; this.opened = opened; this.open = false; this.older = false; this.at = -1; this.closed = 0; }
 
   get rows() { const { now, older } = sorted(this.trees.trees); return [...now, ...older.length ? [{ fold: older.length }] : [], ...this.older ? older : []]; }
 
@@ -32,7 +32,7 @@ export class Switcher {
     // The press on the button closed it already, as one outside of the list.
     if (!this.open && Date.now() - this.closed < 300) return;
     this.open = !this.open; this.older = false; this.at = this.rows.findIndex((r) => r.shown);
-    if (this.open) this.trees.look(cx, true);
+    if (this.open) { this.opened(); this.trees.look(cx, true); }
     cx.notify();
   }
   close(cx) { if (this.open) { this.open = false; this.closed = Date.now(); cx.notify(); } }

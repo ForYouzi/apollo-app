@@ -23,7 +23,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
   let now = 1, made = 0;
   const sleepers: { at: number, wake: () => void }[] = [];
   const watches = new Set<(paths: string[]) => void>();
-  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "replaced", "splitDiff", "Worktrees", "Switcher", "tidy", "unquote", "script", "ScrollHandle", "nextCommand",
+  const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date", "chunkPath", "newFile", "order", "parseFile", "replaced", "splitDiff", "Worktrees", "Switcher", "layout", "tidy", "unquote", "script", "ScrollHandle", "nextCommand",
     source.replace(/^import .*;\n/gm, "").replace("export default class", "return class").replace("export class Repo", "return class Repo").replace("export function", "function"))(
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
@@ -64,7 +64,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
     },
     () => ({ active: at.active }), vm, { now: () => now }, chunkPath, newFile, order, parseFile, replaced, splitDiff,
     // Which worktree it is has tests of its own.
-    class { constructor(front: () => any) { this.place = front; } place: () => any; trees = []; ready() {} look() {} }, class { news = null; }, tidy, unquote,
+    class { constructor(front: () => any) { this.place = front; } place: () => any; trees = []; ready() {} look() {} }, class { news = null; }, () => null, tidy, unquote,
     // A snapshot of what the last status said; each one holds other contents.
     async (_name: string, _args: string[], { root }: { root: string }) => {
       const files = last.get(root) ?? [], id = (++made).toString(16).padStart(40, "0"), none = "0".repeat(40);

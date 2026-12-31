@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 
 // Which worktree Changes and Files show, against real repositories.
 setDefaultTimeout(60000);
-const file = (mod: string) => readFileSync(new URL(`../defaults/mods/${mod}/worktrees.js`, import.meta.url), "utf8");
+const file = (mod: string, name = "worktrees") => readFileSync(new URL(`../defaults/mods/${mod}/${name}.js`, import.meta.url), "utf8");
 const code = file("changes").replace(/\r/g, "").replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
 const windows = process.platform === "win32", dirs: string[] = [];
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
@@ -47,7 +47,7 @@ function panel(at: { cwd: string, on?: string | null }, Trees = load().Worktrees
 }
 const is = (path: string, other: string) => expect(plain(path)).toBe(plain(other));
 
-test("both mods have the same file", () => expect(file("files")).toBe(file("changes")));
+test("both mods have the same files", () => { for (const name of ["worktrees", "switcher"]) expect(file("files", name)).toBe(file("changes", name)); });
 
 test("the folder in front stays while nobody works elsewhere, and below its root too", async () => {
   const r = repository(), p = panel({ cwd: join(r.dir, "src") });
@@ -97,6 +97,37 @@ test("nothing moves while it is on screen; opened again, only what the person ch
   p.trees.open(); is(await p.show(), cart);
 });
 
+test("commits are its own when neither the main checkout nor a main branch has them", async () => {
+  // Another name than main, and nothing of it is pushed anywhere.
+  const r = repository(), of = (p: any) => Object.fromEntries(p.trees.trees.map((t: any) => [t.branch, [t.commits, t.work]]));
+  r.git(r.dir, ["branch", "-qm", "develop"]); const cart = r.tree("cart"); r.commit(cart);
+  const p = panel({ cwd: r.dir }); is(await p.show(), cart);
+  expect(of(p)).toEqual({ develop: [0, false], cart: [1, true] });
+  // Main is ahead of what is pushed: a worktree that starts there has none of its own.
+  const o = repository(); o.git(o.dir, ["update-ref", "refs/remotes/origin/main", "HEAD"]); o.commit(o.dir); o.tree("clean");
+  const q = panel({ cwd: o.dir }); is(await q.show(), o.dir);
+  expect(of(q)).toEqual({ main: [1, true], clean: [0, false] });
+});
+
+test("a signature that Git shows is no part of the answer", async () => {
+  const r = repository(), cart = r.tree("cart"), key = join(r.top, "key"); r.write(join(cart, "n.txt"));
+  if (spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]).status !== 0) return;
+  r.git(r.dir, ["config", "gpg.format", "ssh"]); r.git(r.dir, ["config", "user.signingkey", `${key}.pub`]); r.git(r.dir, ["config", "log.showSignature", "true"]);
+  r.git(cart, ["add", "-A"]); r.git(cart, ["-c", "commit.gpgsign=true", "commit", "-qm", "signed"]);
+  const p = panel({ cwd: r.dir }); is(await p.show(), cart);
+  expect(p.trees.trees.map((t: any) => [t.branch, t.commits])).toEqual([["main", 0], ["cart", 1]]);
+});
+
+test("a bare repository is no checkout", async () => {
+  const r = repository(), bare = join(r.top, "bare.git"), one = join(r.top, "one"), two = join(r.top, "two");
+  r.git(r.top, ["clone", "-q", "--bare", r.dir, bare]); r.git(bare, ["worktree", "add", "-q", "-b", "one", one]);
+  const p = panel({ cwd: one }); is(await p.show(), one); expect(p.trees.trees).toEqual([]);
+  r.git(bare, ["worktree", "add", "-q", "-b", "two", two]); r.write(join(two, "n.txt")); await p.again();
+  // Who is in one of them went there.
+  p.trees.open(); is(await p.show(), one);
+  expect(p.trees.trees.map((t: any) => [t.branch, t.work])).toEqual([["one", false], ["two", true]]);
+});
+
 test("one choice counts for both, and another repository has its own", async () => {
   const r = repository(), other = repository(), cart = r.tree("cart"), at = { cwd: r.dir };
   const changes = panel(at), files = panel(at);
@@ -121,6 +152,12 @@ test("a worktree that is removed gives way to the folder in front, and says so",
   }
   p.trees.open(); await p.show();
   expect(p.trees.gone).toBeNull();
+  // The page is about the root by then, though it was opened from a folder below it.
+  const at = { cwd: join(r.dir, "src") }, page = panel(at), again = r.tree("again"); r.write(join(again, "n.txt"));
+  page.trees.open(); is(await page.show(), again);
+  at.cwd = r.dir; is(page.trees.place().cwd, again);
+  r.git(r.dir, ["worktree", "remove", "--force", again]); await page.again();
+  is(page.trees.place().cwd, r.dir); expect(page.trees.gone).toBe("again");
 });
 
 test("a worktree inside the repository's folder is no change of it", async () => {
@@ -129,6 +166,7 @@ test("a worktree inside the repository's folder is no change of it", async () =>
   is(await p.show(), inside);
   expect(p.trees.trees.map((t: any) => [t.branch, t.files])).toEqual([["main", 0], ["inside", 1]]);
   expect([inside, `${r.dir}/.work trees/a b/`, r.dir, join(r.dir, "src")].map((path) => p.trees.holds(path))).toEqual([true, true, true, false]);
+  expect([join(inside, "sub"), join(r.dir, "src"), "/elsewhere"].map((path) => p.trees.within(path)).map((path: any) => path && plain(path))).toEqual([plain(inside), plain(r.dir), null]);
 });
 
 test("a branch that is not there, a new repository, and a folder that is none", async () => {
@@ -149,6 +187,11 @@ test("a slow Git does not hold the panel, and then moves nothing", async () => {
   go(); hold = null; while (p.trees.reading) await p.cx.sleep(5); await p.cx.sleep(5);
   is(p.trees.place().cwd, r.dir);
   expect([p.trees.trees.length, p.drawn > 0]).toEqual([2, true]);
+  // The same when it is opened again.
+  hold = new Promise((done) => { go = done; }); p.trees.open(); is(await p.show(), r.dir);
+  go(); hold = null; while (p.trees.reading) await p.cx.sleep(5); await p.cx.sleep(5);
+  is(p.trees.place().cwd, r.dir);
+  p.trees.open(); is(await p.show(), cart);
 });
 
 test("Git is asked once for both, on the machine of the folder, and not again before it is time", async () => {

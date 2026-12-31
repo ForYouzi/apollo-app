@@ -352,6 +352,24 @@ mod look {
             let told = panel.host.pasted.borrow().last().cloned().unwrap_or_default();
             assert!(told.starts_with(&format!("Please address this review comment on the changes in the worktree {} (branch cart-discount). The files are in that folder:", dir.join("worktrees/cart-discount").display())), "{told:?}");
         }
+        // What is written for one stays with it, and goes to no other.
+        let mut panel = Panel::open(&repo, false, json!({"bare":true}), 900., 620.);
+        panel.press(50., 53., None);
+        panel.pick_tree("cart-discount");
+        panel.press(300., 565., None);
+        panel.keys("h a l f");
+        panel.press(50., 53., None);
+        panel.pick_tree("login-redirect");
+        panel.says(&["login-redirect", "login.ts"]);
+        panel.press(50., 53., None);
+        panel.pick_tree("cart-discount");
+        panel.press(300., 565., None);
+        panel.keys("enter");
+        let said = |of: &str| String::from_utf8(Command::new("git").current_dir(&repo).args(["log", "-1", "--format=%s", of]).output().unwrap().stdout).unwrap();
+        assert_eq!(["cart-discount", "main", "login-redirect"].map(|of| said(of).trim().to_owned()), ["half", "start", "login"]);
+        write(&dir.join("worktrees/cart-discount"), "src/more.ts", "x\n");
+        write(&dir.join("worktrees/cart-discount"), "src/again.ts", "x\n");
+        drop(panel);
         // Taken away while it is shown.
         let mut panel = Panel::open(&repo, false, json!({"bare":true}), 420., 620.);
         panel.press(50., 53., None);

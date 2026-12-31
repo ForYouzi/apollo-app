@@ -1,7 +1,7 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, apc, exec, nextCommand, readTextFile, run, watchFolder, theme, settings, window, props } from "apollo";
+import { spaces, panes, focused, apc, exec, nextCommand, readTextFile, run, watchFolder, theme, settings, window, props, layout } from "apollo";
 import { Switcher } from "./switcher.js";
 import { Worktrees } from "./worktrees.js";
 
@@ -92,9 +92,18 @@ async function directory(path, on) {
   return out;
 }
 
+// Whether every place of this panel in the layout is folded away. One that is elsewhere, such as in a tab, is there to see.
+function folded(node, hidden = false) {
+  const here = hidden || node?.hidden === true;
+  if (node?.content?.mod === "files") return here;
+  const said = (node?.children ?? []).map(child => folded(child, here || node.type === "stack" && Boolean(node.active) && node.active !== child.id)).filter(one => one !== null);
+  return said.length ? said.every(Boolean) : null;
+}
+
 export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
+    this.width = 0; this.away = false;
     this.trees = new Worktrees(location, cx => cx.notify());
     this.switcher = new Switcher(this.trees, cx => this.refresh(cx));
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
@@ -118,8 +127,13 @@ export default class Files extends View {
     this.windowActive = active;
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
-    if (!active) return;
+    const away = folded(layout()) === true;
+    if (this.away && !away) context.catchUp = true;
+    this.away = away;
+    if (!active || away) return;
     this.trees.look(cx);
+    // Changes may have chosen another worktree: both show the same.
+    if (this.key() !== context.key) { this.refresh(cx); cx.notify(); return; }
     if (this.loading) return;
     const now = Date.now();
     if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
@@ -379,13 +393,14 @@ export default class Files extends View {
       // Only while the keyboard is here: a click in the list browses, and the terminal keeps the keys.
       .when(this.keys, el => el.track_focus(this.handle)).on_key_down((e, cx) => this.onKey(e, cx))
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
+      .on_size_change(({ width }, cx) => { const now = Math.round(width / (settings()?.zoom || 1)); if (now !== this.width) { this.width = now; cx.notify(); } })
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size("normal"))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); if (this.keys) this.handle.focus(); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size("small").text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
-      .when(several, el => el.child(this.switcher.row(t, 0)))
+      .when(several, el => el.child(this.switcher.row(t, this.width)))
       .when(Boolean(news), el => el.child(div().px(14).py(6).text_size("small").text_color(t.muted).child(news)))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(this.rows(t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size("small").text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
@@ -393,6 +408,6 @@ export default class Files extends View {
       .when(Boolean(this.file), el => el.child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")))
-      .when(several && this.switcher.open, el => el.child(this.switcher.list(t, (bare ? 32 : 42) + 34, 0)));
+      .when(several && this.switcher.open, el => el.child(this.switcher.list(t, (bare ? 32 : 42) + 34, this.width)));
   }
 }

@@ -626,6 +626,33 @@ test.skipIf(windows)("a repository whose name ends in a space is not its neighbo
   expect(await h.repo.redo(undone, h.cx)).toBe(null);
 });
 
+test("a worktree inside the folder is another one, also while it loads and when Files chose it", async () => {
+  const h = setup({ "a.txt": "1\n" }), inside = join(h.dir, ".trees/cart"); h.git("worktree", "add", "-q", "-b", "cart", inside);
+  const roots = [inside, h.dir];
+  h.repo.trees = { look() {}, ready() {}, open() {}, holds: (path: string) => path.replace(/\/$/, "") === inside, within: (path: string) => roots.find((root) => `${path}/`.startsWith(`${root}/`)) ?? null };
+  writeFileSync(join(h.dir, "a.txt"), "main\n"); writeFileSync(join(inside, "a.txt"), "cart\n"); mkdirSync(join(h.dir, "sub"));
+  await h.load();
+  // The worktree itself is no change of the main checkout.
+  expect([h.repo.root, shown(h), h.repo.at.left]).toEqual([h.dir, [["a.txt", "-1", "+main"]], 0]);
+  // Below the root nothing changes on screen while Git answers.
+  h.at.cwd = join(h.dir, "sub"); h.repo.refresh(h.cx); expect(h.repo.root).toBe(h.dir); await h.load();
+  // Files chose the other: what is on screen is about this one, so nothing is committed.
+  h.at.cwd = inside;
+  expect(await h.repo.commit("x", h.cx)).toEqual({ error: "Nothing was committed: this shows another folder by now. Look at its changes first." });
+  h.repo.refreshIfDue(h.cx);
+  expect([h.repo.root, h.repo.at, h.repo.files]).toEqual([null, null, []]);
+  await h.load(); expect([h.repo.root, shown(h)]).toEqual([inside, [["a.txt", "-1", "+cart"]]]);
+  expect(await h.repo.commit("in cart", h.cx)).toEqual({});
+  expect([h.git("log", "-1", "--format=%s", "cart").trim(), h.git("log", "-1", "--format=%s", "main").trim()]).toEqual(["in cart", "start"]);
+});
+
+test("the whole branch of a worktree starts at the main checkout, whatever its branch is called", async () => {
+  const h = setup({ "a.txt": "1\n" }), cart = join(scratch, "cart-of-develop"); h.git("branch", "-qm", "develop"); h.git("worktree", "add", "-q", "-b", "cart", cart);
+  writeFileSync(join(cart, "a.txt"), "cart\n"); execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-qam", "work"], { cwd: cart, env });
+  h.at.cwd = cart; await h.load();
+  expect([h.repo.view, h.repo.counts.branch, h.repo.base.name, shown(h)]).toEqual(["branch", 1, "develop", [["a.txt", "-1", "+cart"]]]);
+});
+
 // Things a second reviewer broke. An agent works at the worst moment, or the repository is an unusual one.
 describe("nothing is lost, and nothing false is said", () => {
   const status = (h: any) => h.git("status", "--porcelain"), folder = (h: any, u: any) => join(h.dir, u.folder), hook = (h: any, name: string, text: string) => { h.write(`.git/hooks/${name}`, `#!/bin/sh\n${text}\n`); chmodSync(join(h.dir, `.git/hooks/${name}`), 0o755); };

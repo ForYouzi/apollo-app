@@ -14,11 +14,14 @@ const SETTLED: Duration = Duration::from_secs(3);
 /// say; then the app's own table of programs does, which has more kinds.
 fn found(record: &Record) -> Option<&Value> {
     let agent = record.get("agent").filter(|agent| agent["kind"].is_string())?;
-    let front = &record.get("foreground")?["pid"];
+    let front = record.get("foreground").map(|front| &front["pid"]).filter(|pid| pid.is_u64())?;
     // Never one from before. Windows has no groups; there core's word is all there is.
     let its = agent["pid"] == *front || agent["group"].is_null() || agent["group"] == *front;
-    (its && record.get("suspended") != Some(&Value::Bool(true))).then_some(agent)
+    (its && !stopped(record)).then_some(agent)
 }
+
+/// With Ctrl+Z: the shell is in front, whatever is listed.
+fn stopped(record: &Record) -> bool { record.get("suspended") == Some(&Value::Bool(true)) }
 
 /// The kind of it.
 pub(super) fn found_kind(record: &Record) -> Option<&str> { found(record)?["kind"].as_str() }
@@ -28,7 +31,7 @@ fn runs(record: &Record) -> bool {
     record.get("status").is_some_and(Value::is_string) || runs_known(record)
 }
 
-pub(super) fn runs_known(record: &Record) -> bool { found(record).is_some() || crate::programs::runs_agent(&foreground(record)) }
+pub(super) fn runs_known(record: &Record) -> bool { !stopped(record) && (found(record).is_some() || crate::programs::runs_agent(&foreground(record))) }
 
 /// What runs in front there. Never what the terminal was started with: that may have ended.
 fn foreground(record: &Record) -> Vec<String> {
