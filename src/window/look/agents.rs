@@ -1,6 +1,6 @@
 //! Agents and their names on a real apollo-core (`scripts/on-core`): what a hook says brings each
 //! back in its conversation, here and on another machine, and a name means one agent in every client.
-use super::{on_core::{reached, start}, *};
+use super::{on_core::{self, reached, start}, *};
 use crate::{integration, names, resume};
 
 const HERE: &str = "11111111-2222-3333-4444-555555555555";
@@ -250,3 +250,89 @@ fn a_name_means_one_agent_in_every_client_on_a_real_core() {
         names.live.len() == 1 && names.dormant.is_empty()
     });
 }
+
+/// The names of everything that this window shows, for each terminal with a pane, and what the core says.
+fn names_of_all(look: &mut Look, core: &Core) -> (Value, Value) {
+    let here = look.edit(|_, _, _| {
+        let (spaces, panes, agents) = (mods::published("spaces"), mods::published("panes"), mods::published("agents"));
+        let spaces = spaces.as_array().unwrap();
+        panes.as_array().unwrap().iter().map(|pane| {
+            let (space, tab) = spaces.iter().find_map(|space| Some((space, space["tabs"].as_array()?.iter().find(|tab| tab["id"] == pane["tab"])?))).unwrap();
+            let agent = agents.as_array().unwrap().iter().find(|agent| agent["address"] == pane["terminal"]);
+            assert!(agent.is_none_or(|agent| agent["names"] == pane["names"]), "{agent:?} {pane}");
+            json!([pane["terminal"], pane["names"]["agent"], pane["names"]["short"], tab["title"], space["name"]])
+        }).collect::<Vec<_>>()
+    });
+    let there: Vec<_> = here.iter().map(|one| {
+        let names = &core.call("terminal.get", json!({ "terminal": one[0] })).unwrap()["names"];
+        json!([one[0], names["agent"], names["short"], names["tab"], names["workspace"]])
+    }).collect();
+    (json!(here), json!(there))
+}
+
+/// The window, the core and with it `apc ls` and messages between agents have one name for each agent, tab and space.
+fn everything_has_one_name(on: Option<&str>) {
+    let Some((mut look, core)) = start() else { return };
+    let machine = on.map(|name| {
+        let machine = on_core::Machine::new();
+        core.call_timeout("machine.add", json!({ "via": machine.via(), "name": name }), Duration::from_secs(30)).unwrap();
+        look.wait();
+        machine
+    });
+    let root = mods::home().join("named");
+    for folder in ["shop/.git", "shop/src", "docs/.git"] { std::fs::create_dir_all(root.join(folder)).unwrap(); }
+    let folder = root.join("shop/src");
+    // What is typed into it is the title of its session.
+    let agent = script_file(&root.join("agent.sh"), "printf '\\033]7501;state=idle:app=claude-code\\033\\\\ready\\n'\nwhile read -r title; do printf '\\033]2;%s\\007' \"$title\"; done\n");
+    // The terminals of the space: the first is a shell, the second the agent. What each step expects of them: the
+    // whole and the short name, the tab and the space.
+    let mut step = |look: &mut Look, what: &str, expected: &[[&str; 4]]| {
+        until(look, what, |look| {
+            let (here, there) = names_of_all(look, &core);
+            here == there && here.as_array().unwrap().iter().map(|one| json!([one[1], one[2], one[3], one[4]])).collect::<Vec<_>>() == expected.iter().map(|one| json!(one)).collect::<Vec<_>>()
+        });
+    };
+    look.run("space.new", json!({ "folder": folder, "argv": ["/bin/sh"], "machine": on.unwrap_or_default() }));
+    step(&mut look, "a shell", &[["shop \u{b7} shop #1", "shop #1", "sh", "shop"]]);
+    look.run("tab.new", json!({ "folder": folder, "argv": agent }));
+    until(&mut look, "the agent", |look| agents(look).len() == 1);
+    let terminal = agents(&mut look)[0].clone();
+    let shell = |space: &str| [format!("{space} \u{b7} shop #1"), "shop #1".into(), "sh".into(), space.to_owned()];
+    let mut both = |look: &mut Look, what: &str, shell: [String; 4], agent: [&str; 4]| step(look, what, &[shell.each_ref().map(String::as_str), agent]);
+    both(&mut look, "an agent without a title", shell("shop"), ["shop \u{b7} shop #2", "shop #2", "shop #2", "shop"]);
+    look.keys("F i x space i t enter");
+    both(&mut look, "the title of its session", shell("shop"), ["shop \u{b7} Fix it", "Fix it", "Fix it", "shop"]);
+    let listed = std::process::Command::new("apc").args(["ls", "--json"]).output().unwrap();
+    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let of = listed["terminals"].as_array().unwrap().iter().find(|one| one["address"] == terminal.as_str()).unwrap();
+    assert_eq!(["agent_name", "tab_name", "workspace_name"].map(|name| of[name].as_str().unwrap()), ["shop \u{b7} Fix it", "Fix it", "shop"], "{of}");
+    look.keys("P l a n space i t enter");
+    both(&mut look, "another title", shell("shop"), ["shop \u{b7} Plan it", "Plan it", "Plan it", "shop"]);
+    // Each name that a person gives, and what is left when it is taken away again.
+    look.run("space.rename", json!({ "name": "Store" }));
+    both(&mut look, "a named space", shell("Store"), ["Store \u{b7} Plan it", "Plan it", "Plan it", "Store"]);
+    look.run("tab.rename", json!({ "name": "deploy" }));
+    both(&mut look, "a named tab with one agent", shell("Store"), ["deploy", "deploy", "deploy", "Store"]);
+    look.run("pane.rename", json!({ "name": "server" }));
+    both(&mut look, "a named pane", shell("Store"), ["server", "server", "deploy", "Store"]);
+    look.run("agent.rename", json!({ "terminal": terminal, "name": "App dev" }));
+    both(&mut look, "a named agent", shell("Store"), ["App dev", "App dev", "deploy", "Store"]);
+    look.run("tab.rename", json!({ "name": "" }));
+    both(&mut look, "its tab is called after it", shell("Store"), ["App dev", "App dev", "App dev", "Store"]);
+    look.run("agent.rename", json!({ "terminal": terminal, "name": "" }));
+    look.run("pane.rename", json!({ "name": "" }));
+    look.run("space.rename", json!({ "name": "" }));
+    both(&mut look, "no names", shell("shop"), ["shop \u{b7} Plan it", "Plan it", "Plan it", "shop"]);
+    // The space goes where its first terminal goes.
+    look.run("tab.select", json!({ "index": 1 }));
+    look.settle();
+    look.keys("c d space . . / . . / d o c s enter");
+    both(&mut look, "another checkout", ["docs \u{b7} docs #1", "docs #1", "sh", "docs"].map(str::to_owned), ["docs \u{b7} Plan it", "Plan it", "Plan it", "docs"]);
+    drop(machine);
+}
+
+#[::std::prelude::v1::test]
+fn everything_has_one_name_on_a_real_core() { everything_has_one_name(None); }
+
+#[::std::prelude::v1::test]
+fn everything_on_another_machine_has_one_name_on_a_real_core() { everything_has_one_name(Some("box")); }

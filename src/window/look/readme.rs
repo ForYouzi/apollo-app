@@ -143,6 +143,32 @@ fn child(address: &str, name: &str, cwd: &str, argv: &[&str], status: (&str, &st
     child
 }
 
+/// The names that core gives these: by the title of the session, else by the folder and the number of the pane.
+fn called(mut world: World) -> World {
+    let folder = |t: &Value| t["cwd"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    for (machine, document) in &world.documents {
+        for space in document["spaces"].as_array().unwrap() {
+            let (space_name, mut number) = (space["name"].as_str().unwrap(), 0);
+            for tab in space["tabs"].as_array().unwrap() {
+                let node: Node = serde_json::from_value(tab["root"].clone()).unwrap();
+                let mut tab_name = tab["name"].as_str().filter(|name| !name.is_empty()).map(str::to_owned);
+                for address in model::addresses(&node) {
+                    number += 1;
+                    let address = if machine.is_empty() { address } else { format!("{machine}/{address}") };
+                    let t = world.terminals.iter_mut().find(|t| t["address"] == address.as_str()).unwrap();
+                    let title = t["title"].as_str().unwrap().trim_start_matches("\u{2733} ").to_owned();
+                    let short = if t["status"].is_null() { format!("{} #{number}", folder(t)) } else { title };
+                    t["names"] = json!({ "agent": format!("{space_name} \u{b7} {short}"), "short": short, "given": false, "tab": tab_name.get_or_insert(short.clone()), "workspace": space_name, "folder": folder(t), "cwd": t["cwd"] });
+                }
+            }
+        }
+    }
+    for t in world.terminals.iter_mut().filter(|t| t["parent"].is_string()) {
+        t["names"] = json!({ "agent": t["labels"]["apollo.name"], "short": t["labels"]["apollo.name"], "given": true, "folder": folder(t), "cwd": t["cwd"] });
+    }
+    world
+}
+
 /// A project of this computer: three spaces, with an agent of another kind or state in each. One of
 /// them started two more, and one goes to the background (`on_this_computer`).
 fn here(home: &str) -> World {
@@ -235,9 +261,9 @@ fn readme() {
     // Since when each agent does what it does.
     let start = Instant::now();
     let (mut world, since) = if run == "readme-here" {
-        (here(&home), vec![("t5", "blocked", 2), ("t7", "working", 6), ("t4", "working", 14), ("t6", "idle", 41), ("t8", "working", 4), ("t9", "idle", 3), ("t11", "working", 22)])
+        (called(here(&home)), vec![("t5", "blocked", 2), ("t7", "working", 6), ("t4", "working", 14), ("t6", "idle", 41), ("t8", "working", 4), ("t9", "idle", 3), ("t11", "working", 22)])
     } else {
-        (with_devbox(&home, run == "readme-away"), vec![("t1", "working", 14), ("devbox/t3", "blocked", 2), ("devbox/t4", "working", 48), ("t2", "working", 4), ("devbox/t5", "idle", 9)])
+        (called(with_devbox(&home, run == "readme-away")), vec![("t1", "working", 14), ("devbox/t3", "blocked", 2), ("devbox/t4", "working", 48), ("t2", "working", 4), ("devbox/t5", "idle", 9)])
     };
     let since: serde_json::Map<_, _> = since.into_iter().map(|(agent, status, minutes)| (agent.to_owned(), json!({ "s": status, "at": minutes_ago(minutes) }))).collect();
     let store = mods::app_dir().join("data/sheet-side/store-lists.json");

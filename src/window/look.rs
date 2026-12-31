@@ -409,8 +409,8 @@ fn a_name_and_a_child_agent_live_on_a_real_core() {
     look.run("agent.rename", json!({ "terminal": starter, "name": name }));
     until(&mut look, "the name is shown", |look| shown(look, &starter).as_deref() == Some(name));
     let labels = || other("terminal.get", json!({ "terminal": starter }))["labels"].clone();
-    until(&mut look, "the pane's name is written", |_| labels()["apollo.pane-name"] == "storefront #1");
-    assert_eq!((&labels()["apollo.name"], &labels()["apollo.name-kind"], &labels()["apollo.space-name"]), (&json!(name), &json!("claude"), &json!("storefront")));
+    until(&mut look, "the name of its space is written", |_| labels()["apollo.given-space"] == "storefront");
+    assert_eq!((&labels()["apollo.name"], &labels()["apollo.name-kind"], &labels()["apollo.pane-number"]), (&json!(name), &json!("claude"), &json!("1")));
     let document = other("doc.get", json!({ "name": apollo_layout::DOCUMENT }));
     assert_eq!(document["value"]["workspaces"][0]["tabs"][0]["panes"]["w1:p1"]["number"], 1, "{document}");
     // Named by another window: this one shows it.
