@@ -1,0 +1,21 @@
+# The tests of ci.yml on a Mac. GitHub has too few of them and often drops the job, so it is a run
+# of its own: nothing waits for it, and it makes no other run red (AGENTS.md).
+name: mac-tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push cancels the runs before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac-tests:
+    uses: ./.github/workflows/tests.yml
+    with: { platform: macos-aarch64, runner: macos-latest }
