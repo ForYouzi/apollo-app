@@ -408,6 +408,12 @@ describe("nothing a person wrote is lost", () => {
     return { p, cx, done: () => Promise.all(tasks) };
   }
   const start = async () => { const h = setup({ "f": "old\n" }); h.write("f", "new\n"); await h.load(); const file = h.file("f"); return { h, file, ...page(h), comment: newComment(file, file.hunks[0].lines[1], "body", "c") }; };
+  test("no mark is kept for a file while another folder is in front, or while that is not known", async () => {
+    const { h, p, cx, file, done } = await start(); p.build = () => {}; p.color = () => {};
+    h.at.cwd = tmpdir(); p.view(file, cx); await done(); expect(saved.get(p.key)).toBeUndefined();
+    h.at.cwd = h.dir; p.trees = h.repo.trees = { waiting: true }; p.view(file, cx); expect([p.held, saved.get(p.key)]).toEqual([true, undefined]);
+    p.trees = h.repo.trees = null; p.view(file, cx); await done(); expect(p.held).toBe(false); expect(Object.keys(saved.get(p.key).viewed)).toEqual(["f"]);
+  });
   test("a comment reworded while its file was committed", async () => {
     const { h, p, cx, comment } = await start(), old = { ...comment, given: { to: "Claude", at: 1 } };
     saved.set(p.key, { ...readReview(null), comments: [old] }); p.target = { key: p.key, saved: old };
@@ -665,6 +671,14 @@ test("what is on screen belongs to the folder it was read from, and with another
   // Opened again, it can become another one: nothing is done until that is known.
   h.repo.trees.open(); expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toStartWith("Nothing was undone");
   await h.load(); expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toBeUndefined();
+  // Opened while a commit runs its hooks: that is decided all the same.
+  writeFileSync(join(h.dir, "a.txt"), "main\n"); await h.load();
+  h.repo.busy = true; h.repo.open(h.cx); expect(h.repo.trees.waiting).toBe(true);
+  h.repo.refreshIfDue(h.cx); for (let i = 0; i < 400 && h.repo.trees.waiting; i++) await new Promise((done) => setTimeout(done, 5));
+  expect(h.repo.trees.waiting).toBe(false); h.repo.busy = false;
+  // Of another folder nothing is left, the counts neither.
+  await h.load(); expect(h.repo.counts.uncommitted).toBe(1);
+  h.at.cwd = tmpdir(); h.repo.refresh(h.cx); expect([h.repo.counts, h.repo.base]).toEqual([{ uncommitted: 0, new: 0, branch: 0 }, null]);
 });
 
 test("the whole branch of a worktree starts at the main checkout, whatever its branch is called", async () => {

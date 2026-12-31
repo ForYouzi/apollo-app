@@ -194,7 +194,7 @@ export default class Files extends View {
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false;
-      if (saved?.file) this.show(saved.file, cx);
+      this.context.opens = saved?.file;
     }
     const context = this.context;
     const now = Date.now();
@@ -221,6 +221,8 @@ export default class Files extends View {
         // It can be another worktree than the folder in front: then this ends, and the next one is about that.
         await this.trees.ready(cx);
         if (!this.current(context)) return;
+        // What was open here is again, now that it is known that this is shown.
+        if (context.opens) { this.show(context.opens, cx); context.opens = null; }
         this.watch(cwd, context, cx);
         const dirtyAtListing = context.dirtyAt;
         for (const path of ["", ...this.folders]) {
@@ -263,7 +265,7 @@ export default class Files extends View {
   // The keyboard comes here: to the file on show, else to the list.
   take(cx) {
     this.keys = true;
-    if (this.code) this.code.focus();
+    if (this.code && !this.trees.waiting) this.code.focus();
     else { this.at ??= this.last ?? this.list()[0]?.path ?? null; this.handle.focus(); }
     cx.notify();
   }
@@ -415,7 +417,7 @@ export default class Files extends View {
       .when(Boolean(news), el => el.child(div().px(14).py(6).text_size("small").text_color(t.muted).child(news)))
       .when(!file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(held ? [] : this.rows(t))
         .when(held || Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size("small").text_color(t.dim).child((!held && this.error) || (held || this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
-        .when(this.limited, el => el.child(div().p(8).text_size("small").text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
+        .when(this.limited && !held, el => el.child(div().p(8).text_size("small").text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(file), el => el.child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")))

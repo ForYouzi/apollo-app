@@ -88,6 +88,7 @@ export default class Changes extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "open") this.open(cx);
+        else if (this.held && ["find", "menu", "next", "previous"].includes(command)) continue;
         else if (command === "find") this.openFind(cx);
         else if (command.startsWith("pick-")) { try { pickMenu(command.slice(5), cx); } catch (e) { this.note = String(e.message ?? e); } cx.notify(); }
         else if (command === "focus") this.handle.focus();
@@ -101,8 +102,9 @@ export default class Changes extends View {
     if (this.wide) cx.spawn(async (cx) => { await cx.sleep(50); if (!this.away) this.handle.focus(); });
   }
 
-  // Which worktree this is about is not decided yet: nothing of any is shown, and nothing is done to one.
-  get held() { return Boolean(this.trees?.waiting); }
+  // Which worktree this is about is not decided yet, or it is another one than on screen, which a commit still holds:
+  // nothing of any is shown, and nothing is done to one.
+  get held() { return Boolean(this.trees?.waiting) || Boolean(this.repo.busy && this.repo.context?.key !== this.repo.key()); }
 
   // Another page, or the terminals, have this one's place.
   get away() { return this.page && findPage(layout())?.on === false; }
@@ -113,6 +115,7 @@ export default class Changes extends View {
   // The page was opened: on the repository in front now, from its start.
   open(cx) {
     if (this.page) this.pinned();
+    this.leaveWords();
     this.asking = null; this.choosing = false;
     this.repo.open(cx);
     this.editors.clear();
@@ -304,7 +307,7 @@ export default class Changes extends View {
   }
 
   view(file, cx) {
-    if (!file?.hash) return;
+    if (!file?.hash || !this.repo.here) return;
     const viewed = isViewed(this.review, file);
     this.folds.delete(file.path);
     this.save((review) => tick(review, file, !viewed));
@@ -389,7 +392,7 @@ export default class Changes extends View {
     // It acts on what was under the pointer, or not at all.
     const still = (act) => (cx) => {
       const now = this.rows[this.index.get(row.key)];
-      if (this.key !== own || !now || now.file.hash !== hash || (line && now.line?.text !== row.line?.text)) { this.note = `${file.path} changed meanwhile. Right-click it again.`; cx.notify(); return; }
+      if (this.held || this.key !== own || !now || now.file.hash !== hash || (line && now.line?.text !== row.line?.text)) { this.note = `${file.path} changed meanwhile. Right-click it again.`; cx.notify(); return; }
       return act(cx);
     };
     const picked = globalThis.window.selected_text(), here = { root, path: file.path, on, line: this.nearest(file, line) }, key = JSON.stringify([on, root]);
@@ -820,7 +823,7 @@ export default class Changes extends View {
   }
 
   header(t, bare) {
-    const { view, counts, base, rewritten } = this.repo, files = this.held ? [] : this.repo.files, viewed = files.filter((f) => isViewed(this.review, f)).length, sum = (k) => files.reduce((n, f) => n + f[k], 0), at = this.review.seen?.at;
+    const { files, view, counts, base, rewritten } = this.held ? { files: [], view: "uncommitted", counts: {} } : this.repo, viewed = files.filter((f) => isViewed(this.review, f)).length, sum = (k) => files.reduce((n, f) => n + f[k], 0), at = this.review.seen?.at;
     const views = [["uncommitted", "Uncommitted", "Uncommitted"], ["new", at ? `New since ${clock(at)}` : "New", "New"], ["branch", "Whole branch", "Branch"]].filter(([id]) => counts[id] > 0 || id === view), many = views.length > 1;
     // The views and the way back come first; counts and switches show where they fit.
     const need = many ? views.length * 110 + 330 : 420, room = this.width >= need + 120;
@@ -978,7 +981,7 @@ export default class Changes extends View {
       .child(this.header(t, bare))
       .when(several, (el) => el.child(this.switcher.row(t, this.width)))
       .when(Boolean(news), (el) => el.child(div().px(14).py(6).text_size("small").text_color(t.muted).child(news)))
-      .when(Boolean(this.finding), (el) => el.child(this.findBar(t)))
+      .when(Boolean(this.finding) && !held, (el) => el.child(this.findBar(t)))
       .when(limited, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child("Showing the first 1,000 changed files")))
       .child(rows
         ? h_flex().flex_1().min_h(0).items_stretch().when(this.width >= 720, (el) => el.child(this.fileList(t))).child(this.reviewArea(d))
@@ -986,8 +989,8 @@ export default class Changes extends View {
           .when(several && Boolean(root) && !error && !loading && Boolean(this.switcher.elsewhere), (el) => el.child(div().text_size("small").child(this.switcher.elsewhere))))
       .when(Boolean(error) && rows > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.ansi1).child(error)))
       .when(Boolean(waiting) && !error && rows > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child(waiting)))
-      .when(Boolean(this.hint), (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.foreground).child(this.hint)))
-      .when(Boolean(this.note), (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.ansi1).child(this.note)))
+      .when(Boolean(this.hint) && !held, (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.foreground).child(this.hint)))
+      .when(Boolean(this.note) && !held, (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.ansi1).child(this.note)))
       .when(Boolean(root), (el) => el.child(this.footer(t)))
       .when(several && this.switcher.open, (el) => el.child(this.switcher.list(t, (bare ? 36 : 42) + 34, this.width)));
   }

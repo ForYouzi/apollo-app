@@ -170,7 +170,7 @@ export class Worktrees {
       // Git doesn't even say which repository it is: the folder in front, or what is known of the one it was.
       turn.late = true;
       if (!this.repo) this.at = { cwd: turn.cwd, on: turn.on ?? null, root: null };
-      else if (turn.due) this.settle(this.repo, turn, this.repo.choice, false);
+      else if (turn.due) { this.at.over = null; this.settle(this.repo, turn, this.repo.choice, false); }
       this.due = turn.due = null;
       return;
     }
@@ -195,7 +195,7 @@ export class Worktrees {
   settle(repo, turn, before, told) {
     const { choice } = repo, opened = turn.due === "open";
     // What another panel shows stays there. Only opening Changes counts for both, unless it is hidden again by now.
-    if (choice && this.others(repo) && !(opened && Date.now() - this.seen < 800 && (told || choice.picked))) return;
+    if (choice && this.others(repo) && !(opened && Date.now() - this.seen < 1200 && (told || choice.picked))) return;
     // What the person chose stays while it has something to show, and whatever is in there when that was after this began.
     if (choice?.picked && (!told || choice.time >= turn.since || repo.trees.some((t) => same(t.path, choice.path) && hasChanges(t)))) {
       // Opening Changes counts for a panel that this was too late for, too.
@@ -212,7 +212,7 @@ export class Worktrees {
 
   // From here on the panel is there.
   enter(turn, cx) {
-    const stays = this.stays(turn), over = stays ? this.at.over : null;
+    const stays = this.stays(turn), over = stays && !turn.due ? this.at.over : null;
     this.at = { cwd: turn.cwd, on: turn.on ?? null, root: turn.root, over };
     this.turn = null;
     if (this.due === turn.due) this.due = null;

@@ -134,8 +134,10 @@ export class Repo {
     this.windowActive = active;
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
-    if (!active || this.busy || this.idle()) return;
+    if (!active || this.idle()) return;
+    // Also while a commit runs: the page can be opened then.
     this.trees?.look(cx);
+    if (this.busy) return;
     // Files may have chosen another worktree: both show the same.
     if (this.trees && this.key() !== context.key) { this.refresh(cx); this.changed(cx); return; }
     if (this.loading) return;
@@ -181,7 +183,7 @@ export class Repo {
       // Not a worktree inside its folder, which has files of its own.
       const tree = this.trees?.within(cwd), same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`) && (!tree || slashes(tree) === slashes(this.root));
       this.context = { key: next, on, dirtyAt: 0, made: null }; this.waiting = null;
-      if (!same) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; }
+      if (!same) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; this.base = null; this.rewritten = false; this.counts = { uncommitted: 0, new: 0, branch: 0 }; }
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
@@ -212,7 +214,7 @@ export class Repo {
         if (!this.current(context)) return;
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }), root = firstLine(top.stdout);
         if (!this.current(context)) return;
-        if (top.code === 0) this.trees?.found(cwd, root);
+        this.trees?.found(cwd, top.code === 0 ? root : null);
         context.root = top.code === 0 ? root : null;
         if (top.code !== 0 || (this.root && this.root !== root)) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); }
         if (top.code !== 0) { this.error = "Not a git repository"; return; }

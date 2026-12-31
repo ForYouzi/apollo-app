@@ -300,6 +300,14 @@ test("a slow list: it loads until that is decided, and the folder in front stays
   } finally { Date.now = now; }
 });
 
+test("a panel that Git was too slow for shows the same as the other one when it is there again", async () => {
+  const r = repository(), cart = r.tree("cart"), changes = panel({ cwd: r.dir }), files = panel({ cwd: r.dir }); r.write(join(cart, "n.txt"));
+  is(await changes.show(), cart); changes.trees.pick(cart);
+  let go!: () => void; hold = new Promise((done) => { go = done; });
+  is(await files.show(), r.dir); go(); hold = null; await files.rest(); is(files.trees.place().cwd, r.dir);
+  files.trees.back(); is(await files.show(), cart);
+});
+
 test("a worktree below the main checkout is known as another one, wherever the folder in front is", async () => {
   const r = repository(), inside = r.tree("inside", join(r.dir, ".trees/inside")), at = { cwd: r.dir }, p = panel(at); r.write(join(r.dir, "mine.txt"));
   is(await p.show(), r.dir);
@@ -475,6 +483,7 @@ async function anyOrder(seed: number, steps = 40) {
       const t = one([...world.values()].flat()), how = one(["files", "clean", "commit", "old"]);
       if (how === "files") t.files = 1 + Math.floor(random() * 5); else if (how === "clean") t.files = t.commits = 0; else { t.files = 0; t.commits++; t.time = seconds() - (how === "old" ? 3 * day : 0); }
       event(`${how} in ${t.path}`);
+      for (const p of panels) if (p.trees.waiting) arrives(about(p)?.t.path ?? "");
     } else if (kind < 0.27) { // A worktree goes, or comes.
       const trees = world.get(one(["/a", "/b"]))!, in_front = [front.cwd, changes.pin.cwd].map((path) => inside(path)?.t), gone = trees.slice(1).filter((t) => !in_front.includes(t));
       if (gone.length && chance(0.6)) { const t = one(gone); trees.splice(trees.indexOf(t), 1); removed.add(t.path); for (const [root, path] of picked) if (path === t.path) picked.delete(root); event(`remove ${t.path}`); }
