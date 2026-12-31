@@ -258,10 +258,13 @@ shared `"workspace.panels"`. The Changes page (`changes` mod) takes the terminal
 beside the tab block in the stack `center`, and its button, Esc and any command of a person that
 goes to a pane show the terminals again. It shows the repository it was opened on in one scroll:
 uncommitted work, what is new since comments were given or files ticked, or the whole branch. The
-person can comment on lines and give the comments to an agent whose folder is in that repository, on
-the same machine: they arrive as one paste in its input ("Please address these review comments on the
-changes in this repository:", then `file:line`, the quoted line and the comment), and the person
-presses Enter. It can also undo a change, open a file in an editor, and commit only ticked files.
+person can comment on lines and give the comments to an agent whose folder is in that repository, in any
+of its worktrees, on the same machine: they arrive as one paste in its input ("Please address these review
+comments on the changes in this repository:", then `file:line`, the quoted line and the comment), and the person
+presses Enter. For an agent in another folder the text says "in the worktree <folder> (branch <branch>)" instead:
+the files are in that folder, not in yours. Changes and Files have a row to choose the worktree when the
+repository has more than one. By themselves they show the folder in front, or the only other worktree with work
+when that is a clean main checkout: an agent may work in a worktree with `cd` in its commands and is still seen. It can also undo a change, open a file in an editor, and commit only ticked files.
 `changes.next`, `changes.previous`, `changes.find`, `changes.menu` (what a right-click offers, for the row the keys are on), `changes.wrap` and `changes.split` work while it is open. `files.open` gives
 the Files panel the keyboard (arrow keys, Enter, Esc) once it shows; the command palette has Show files and Show Git changes. In your own layout, put
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a

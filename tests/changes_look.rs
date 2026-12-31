@@ -76,7 +76,8 @@ mod look {
         module = module.function("props", move |_| Ok(to_host(&props.borrow())))
             .function("layout", move |_| Ok(to_host(&json!({"id":"center","type":"stack","active":if *on.borrow() { "changes" } else { "main" },"children":[{"id":"main","type":"block","content":{"tab":"active"}},{"id":"changes","type":"block","content":{"mod":"changes"}}]}))))
             .function("openOverlay", move |a| { opened.borrow_mut().push(from_host(a.value(0)?)); Ok(HostValue::Str("o1".into())) })
-            .function("closeOverlay", |_| Ok(HostValue::Null));
+            .function("closeOverlay", |_| Ok(HostValue::Null))
+            .function("home", |_| Ok(HostValue::Str(std::env::temp_dir().canonicalize().unwrap().to_str().unwrap().into())));
         let at = host.cwd.clone();
         *at.borrow_mut() = folder.clone();
         let place = move || { let cwd = at.borrow().clone(); json!({"pane":"p1","terminal":"t1","cwd":cwd}) };
@@ -90,6 +91,7 @@ mod look {
             .function("run", move |a| { runs.borrow_mut().push(json!([a.string(0)?, a.get(1).map(from_host)])); Ok(HostValue::Null) })
             .async_function("pasteText", move |a| { pasted.borrow_mut().push(a.string(1)?.into()); Ok(std::future::ready(Ok(HostValue::Null))) })
             .async_function("nextCommand", move |_| { let told = told.clone(); Ok(async move { match told.recv().await { Ok(c) => Ok(HostValue::Str(c)), Err(_) => std::future::pending().await } }) })
+            .async_function("apc", |_| Ok(std::future::ready(Ok(HostValue::Null))))
             .async_function("writeTextFile", |a| { std::fs::write(a.string(0)?, a.string(1)?).unwrap(); Ok(std::future::ready(Ok(HostValue::Null))) })
             .cancellable_async_function("watchFolder", HostValue::Array(vec![]), move |_| {
                 let edits = edits.clone();
@@ -145,7 +147,8 @@ mod look {
 
     struct Panel { cx: HeadlessAppContext, window: AnyWindowHandle, host: Host, runtime: Rc<ShellRuntime>, root: Entity<apollo_shell::ShellRoot>, menu: Vec<String>, menu_id: f64 }
     impl Panel {
-        fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
+        fn open(repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self { Self::of("changes", repo, light, props, width, height) }
+        fn of(name: &str, repo: &Path, light: bool, props: Value, width: f32, height: f32) -> Self {
             let mods = repo.parent().unwrap().join("app");
             let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_platform(true).text_system(), Arc::new(apollo_shell::AppAssets::new(mods.clone())), || {
                 // Only pictures need the GPU, which a build machine can lack.
@@ -168,7 +171,7 @@ mod look {
             let runtime = ShellRuntime::new_isolated().unwrap();
             let mut shown = None;
             let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-                let root = runtime.try_load(mods.join("mods/changes"), window, cx).unwrap();
+                let root = runtime.try_load(mods.join("mods").join(name), window, cx).unwrap();
                 shown = Some(root.clone());
                 cx.new(|_| Rooted(root, light))
             }).unwrap().into();
@@ -258,6 +261,23 @@ mod look {
             }
             self.cx.update_window(menu, |_, window, _| window.remove_window()).unwrap();
         }
+        /// Clicks a worktree in the open list, by the keys: they go through it from the one that is shown.
+        fn pick_tree(&mut self, name: &str) {
+            let tree = self.tree();
+            assert!(tree.contains("worktree-list") && tree.contains(name), "{name}: {tree}");
+            for step in ["up", "up", "up", "up", "up"] { self.keys(step); }
+            let at = self.rows().iter().position(|row| row == name).unwrap_or_else(|| panic!("{name} is not in {:?}", self.rows()));
+            for _ in 0..at { self.keys("down"); }
+            self.keys("enter");
+        }
+        /// The branches in the open list, in its order.
+        fn rows(&mut self) -> Vec<String> {
+            let tree = self.tree();
+            let list = &tree[tree.find("worktree-list").unwrap()..];
+            let mut found: Vec<_> = ["main", "cart-discount", "login-redirect"].iter().filter_map(|name| Some((list.find(&format!("\"{name}\""))?, (*name).to_owned()))).collect();
+            found.sort();
+            found.into_iter().map(|(_, name)| name).collect()
+        }
         /// What the page says outside its scroll.
         fn says(&mut self, texts: &[&str]) {
             let tree = self.tree();
@@ -279,16 +299,104 @@ mod look {
         fn review(&self) -> Value { self.host.shared.borrow().iter().find(|(key, _)| key.starts_with("changes.review")).map(|(_, v)| v.clone()).unwrap_or(Value::Null) }
     }
 
+    /// A clean checkout, two worktrees where somebody works, and an old one.
+    fn with_worktrees(dir: &Path) -> PathBuf {
+        let repo = dir.join("storefront");
+        write(&repo, "src/lib/price.ts", "export type Item = { price: number; qty: number };\nexport const total = (items: Item[]) => items.reduce((s, i) => s + i.price * i.qty, 0);\n");
+        write(&repo, "src/routes/cart.ts", "export const cart = () => [];\n");
+        write(&repo, "tests/cart.test.ts", "test(\"cart\", () => {});\n");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "start"]);
+        let tree = |name: &str| { let path = dir.join("worktrees").join(name); git(&repo, &["worktree", "add", "-q", "-b", name, path.to_str().unwrap()]); path };
+        let cart = tree("cart-discount");
+        write(&cart, "src/lib/price.ts", "export type Item = { price: number; qty: number };\n\n/** Total in cents, with an optional discount between 0 and 1. */\nexport const total = (items: Item[], discount = 0) => {\n  const sum = items.reduce((s, i) => s + i.price * i.qty, 0);\n  return Math.round(sum * (1 - discount));\n};\n");
+        write(&cart, "tests/discount.test.ts", "test(\"discount\", () => {});\n");
+        let login = tree("login-redirect");
+        write(&login, "src/routes/login.ts", "export const login = () => \"/\";\n");
+        git(&login, &["add", "-A"]);
+        git(&login, &["commit", "-qm", "login"]);
+        let old = tree("search-spike");
+        write(&old, "spike.ts", "x\n");
+        git(&old, &["add", "-A"]);
+        git(&old, &["-c", "core.hooksPath=/dev/null", "commit", "-qm", "spike", "--date", "2025-01-01T00:00:00Z"]);
+        // Its time is the one of the commit, not of the author.
+        let out = Command::new("git").current_dir(&old).args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--amend", "--no-edit"]).env("GIT_COMMITTER_DATE", "2025-01-01T00:00:00Z").output().unwrap();
+        assert!(out.status.success());
+        repo
+    }
+
+    /// The row that says which worktree is shown, in both panels.
+    fn worktrees(dir: &Path) {
+        let repo = with_worktrees(dir);
+        for (name, width, light) in [("worktrees-wide", 900., false), ("worktrees-narrow", 300., false), ("worktrees-light", 420., true)] {
+            let mut panel = Panel::open(&repo, light, json!({"bare":true}), width, 620.);
+            // Two have work, so none is guessed.
+            panel.says(&["main", if width >= 420. { "2 more with work" } else { "2 more" }, "No changes", "There is work in cart-discount and login-redirect."]);
+            panel.picture(&format!("{name}-first"));
+            panel.press(50., 53., None);
+            panel.says(&["2 files", "1 commit", "Older, without work"]);
+            panel.picture(&format!("{name}-open"));
+            // Main, then the one with the newest commit, then the other: each line is 45 high.
+            panel.pick_tree("cart-discount");
+            assert!(!panel.tree().contains("worktree-list"));
+            panel.says(if width >= 720. { &["cart-discount", "price.ts", "discount.test.ts"] } else { &["cart-discount", "changes-diff"] });
+            assert_eq!(panel.tree().contains("Commit all to cart-discount"), width >= 520.);
+            // A press on the list is none on the code below it.
+            panel.press(50., 53., None);
+            panel.picture(&format!("{name}-cart"));
+            panel.keys("escape");
+            assert!(!panel.tree().contains("comment-words"));
+            // The agent is in the main checkout: it hears which folder is meant.
+            panel.keys("n c w h y ? enter cmd-enter");
+            let told = panel.host.pasted.borrow().last().cloned().unwrap_or_default();
+            assert!(told.starts_with(&format!("Please address this review comment on the changes in the worktree {} (branch cart-discount). The files are in that folder:", dir.join("worktrees/cart-discount").display())), "{told:?}");
+        }
+        // Taken away while it is shown.
+        let mut panel = Panel::open(&repo, false, json!({"bare":true}), 420., 620.);
+        panel.press(50., 53., None);
+        panel.pick_tree("login-redirect");
+        panel.says(&["login-redirect", "changes-diff"]);
+        git(&repo, &["worktree", "remove", "--force", dir.join("worktrees/login-redirect").to_str().unwrap()]);
+        panel.press(50., 53., None);
+        panel.settle();
+        panel.says(&["login-redirect was removed. This is main."]);
+        panel.keys("escape");
+        panel.picture("worktrees-removed");
+        drop(panel);
+        // One inside the repository's folder is no change of that.
+        git(&repo, &["worktree", "add", "-q", "-b", "inside", repo.join("trees/inside").to_str().unwrap()]);
+        let mut panel = Panel::open(&repo, false, json!({"bare":true}), 420., 620.);
+        panel.press(50., 53., None);
+        panel.press(60., 97., None);
+        panel.says(&["main", "No changes", "There is work in cart-discount."]);
+        drop(panel);
+        git(&repo, &["worktree", "remove", "--force", repo.join("trees/inside").to_str().unwrap()]);
+        // Files: the only one with work by now.
+        for (name, width) in [("worktrees-files", 300.), ("worktrees-files-narrow", 200.)] {
+            let mut panel = Panel::of("files", &repo, false, json!({"bare":true}), width, 620.);
+            panel.says(&["cart-discount", "src", "tests"]);
+            panel.picture(name);
+            panel.press(50., 49., None);
+            panel.picture(&format!("{name}-open"));
+            // The keyboard stays in the terminal here, so with the mouse: main is the first.
+            panel.press(60., 93., None);
+            panel.says(&["main", "1 more"]);
+            assert!(!panel.tree().contains("worktree-list"));
+        }
+    }
+
     pub fn main() {
         let dir = std::env::temp_dir().join(format!("apollo-changes-look-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
         // A copy: loading a mod writes its type files beside it.
-        for name in ["changes", "files"] {
+        for name in ["changes", "files", "workspace-chrome"] {
             let (from, to) = (Path::new(env!("CARGO_MANIFEST_DIR")).join("defaults/mods").join(name), dir.join("app/mods").join(name));
             std::fs::create_dir_all(&to).unwrap();
             for file in std::fs::read_dir(from).unwrap().flatten() { std::fs::copy(file.path(), to.join(file.file_name())).unwrap(); }
         }
+        worktrees(&dir);
         let repo = reviewed(&dir);
 
         for (name, light, width) in [("side-dark", false, 360.), ("side-light", true, 360.), ("narrow", false, 184.), ("narrow-light", true, 184.)] {

@@ -392,6 +392,9 @@ fn module(mut values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> Hos
                 "exec" if first == "wsl.exe" && a.get(1).map(from_host) == Some(json!(["--list", "--quiet"])) => {
                     Some(json!({"code":0,"stdout":"Ubuntu\nDebian\ndocker-desktop\n","stderr":""}))
                 }
+                "exec" if first == "git" && a.get(1).map(from_host).is_some_and(|v| v.as_array().is_some_and(|v| v.last() == Some(&json!("apollo-trees")))) => {
+                    Some(json!({"code":0,"stdout":"/fixture/project\nworktree /fixture/project\nHEAD 1111\n=\n","stderr":""}))
+                }
                 "exec"
                     if first == "git"
                         && [
@@ -571,6 +574,8 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
                         ("f\0recovered.txt\0", false)
                     } else if args.iter().any(|arg| arg == "--show-toplevel") {
                         ("/fixture/project\n", false)
+                    } else if args.iter().any(|arg| arg == "apollo-trees") {
+                        ("/fixture/project\nworktree /fixture/project\nHEAD 1111\n=\n", false)
                     } else if args.iter().any(|arg| arg == "apollo-snap") {
                         // No commit yet: the snapshot against the empty tree.
                         ("\n1111\n\n\n0000\n\nrefs/heads/main\n3333\n=\n:000000 100644 0000 2222 A\trecovered.txt\n=\n=\n=\n=\n=\n=\n=\n=\n.\n", false)

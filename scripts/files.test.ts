@@ -144,10 +144,11 @@ test("Files uses guest shell only for WSL on Windows", async () => {
 test("Files works from the keyboard and gives it back", async () => {
   let here = true;
   const ran: unknown[] = [], focus: string[] = [], scrolled: number[] = [];
-  const Files = new Function("View", "ScrollHandle", "nextCommand", "run", "focused", "window", "spaces", "panes", "readTextFile", "theme", "EditorState",
+  const Files = new Function("View", "ScrollHandle", "nextCommand", "run", "focused", "window", "spaces", "panes", "readTextFile", "theme", "EditorState", "Worktrees", "Switcher",
     `${source.replace(/^import .*;$/gm, "").replace("export default class", "class")}; return Files;`)(
     class {}, { new: () => ({ scroll_to_item: (i: number) => scrolled.push(i) }) }, () => new Promise(() => {}), (...args: unknown[]) => ran.push(args),
     () => ({ pane: "p1", terminal: "t1" }), () => ({}), () => [], () => [], async () => "text", () => ({}), { new: () => ({ focus: () => focus.push("file"), release() {} }) },
+    class { trees = []; }, class { key() { return false; } },
   );
   const files = new Files(), tasks: Promise<void>[] = [], cx: any = { notify() {}, stop_propagation() {}, spawn: (f: Function) => { tasks.push(f(cx)); }, focus_handle: () => ({ focus: () => focus.push("tree"), is_focused: () => here }), timer: { every() {} } };
   files.refresh = () => {};

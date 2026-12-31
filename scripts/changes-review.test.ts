@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { newFile, parseFile, splitDiff } from "../defaults/mods/changes/diff.js";
-import { agentsFor, follow, isViewed, lineId, message, newComment, placeComments, whereNow, prune, readReview, reviewKey, wasViewed } from "../defaults/mods/changes/review.js";
+import { agentsFor, follow, isViewed, lineId, message, newComment, placeComments, question, whereNow, prune, readReview, reviewKey, wasViewed } from "../defaults/mods/changes/review.js";
 
 const parseDiff = (text: string) => splitDiff(text).map(parseFile);
 const diff = (body: string, start = 10) => parseDiff(`diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -${start},9 +${start},9 @@\n${body}`)[0];
@@ -148,6 +148,11 @@ test("the agent gets the place, the code and the words, in reading order", () =>
   const comments = [newComment(other, lines(other)[0], "Rename\nthis", "c1"), newComment(file, at(file, "new"), " Check it. ", "c2"), newComment(file, at(file, "old"), "Why?", "c3")];
   expect(message(comments)).toBe("Please address these review comments on the changes in this repository:\n\na.rs:11 (removed line)\n> old\nWhy?\n\na.rs:11\n> new\nCheck it.\n\ntests/b.rs:1\n> one\nRename\nthis");
   expect(message([newComment(file, at(file, "new"), "x", "c")])).toStartWith("Please address this review comment");
+  // For an agent that is somewhere else: the paths are not those of its own folder.
+  const where = { path: "/w/cart", branch: "cart" };
+  expect(message(comments, where)).toStartWith("Please address these review comments on the changes in the worktree /w/cart (branch cart). The files are in that folder:\n\na.rs:11");
+  expect(message(comments, { path: "/w/cart", branch: null })).toContain("in the worktree /w/cart. The files");
+  expect([question(file, at(file, "new"), "new"), question(file, at(file, "new"), "new", where)]).toEqual(["About a.rs:11:\n> new\n", "In the worktree /w/cart (branch cart), about a.rs:11:\n> new\n"]);
 });
 
 describe("agents that can take comments", () => {
@@ -161,6 +166,12 @@ describe("agents that can take comments", () => {
   });
   test("the focused one first, then the one that changed last", () => {
     expect(found([agent("t1", { seq: 2 }), agent("t2", { seq: 9 }), agent("t4", { focused: true })])).toEqual(["t4", "t2", "t1"]);
+  });
+  test("those in other worktrees too, after the ones that are here, and each with its own", () => {
+    const at = (root: string, roots: string[]) => agentsFor([agent("t1", { focused: true }), agent("t2"), agent("t3"), agent("t4")], terminals, { on: null, root, roots }).map((a: any) => [a.address, a.at]);
+    expect(at("/r2", ["/r2", "/r"])).toEqual([["t3", "/r2"], ["t1", "/r"], ["t2", "/r"], ["t4", "/r"]]);
+    // One inside another.
+    expect(at("/r/inner", ["/r/inner", "/r"])).toEqual([["t4", "/r/inner"], ["t1", "/r"], ["t2", "/r"]]);
   });
   test("Windows folders match whatever their case and slashes", () => {
     expect(agentsFor([agent("w")], [{ address: "w", cwd: "C:\\Work\\App\\src" }], { on: null, root: "c:/work/app" }).length).toBe(1);

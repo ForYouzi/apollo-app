@@ -177,16 +177,19 @@ export function prune(review, { now, branch }, over = () => false, at = Date.now
 
 const place = (c) => `${c.path}:${c.line}${c.side === "o" ? " (removed line)" : ""}`;
 
-export function message(comments) {
+// `where`: the worktree they are about, for an agent that is in another folder.
+const inTree = ({ path, branch }) => `the worktree ${path}${branch ? ` (branch ${branch})` : ""}`;
+
+export function message(comments, where = null) {
   const sorted = [...comments].sort((a, b) => order(a.path, b.path) || a.line - b.line || (a.side < b.side ? 1 : -1));
-  const intro = `Please address ${sorted.length === 1 ? "this review comment" : "these review comments"} on the changes in this repository:`;
+  const intro = `Please address ${sorted.length === 1 ? "this review comment" : "these review comments"} on the changes in ${where ? `${inTree(where)}. The files are in that folder` : "this repository"}:`;
   return [intro, ...sorted.map((c) => `${place(c)}${c.changed ? " (changed since)" : ""}\n> ${c.text.length > QUOTED ? `${c.text.slice(0, QUOTED)}…` : c.text}\n${c.body.trim()}`)].join("\n\n");
 }
 
 // Code to ask an agent about, for its message box: the person writes the question after it.
-export function question(file, line, text) {
+export function question(file, line, text, where = null) {
   const quoted = text.split("\n").slice(0, 40).map((l) => `> ${l.length > QUOTED ? `${l.slice(0, QUOTED)}…` : l}`).join("\n");
-  return `About ${file.path}${line ? `:${line.next ?? line.old}${line.next === undefined ? " (removed line)" : ""}` : ""}:\n${quoted}\n`;
+  return `${where ? `In ${inTree(where)}, about` : "About"} ${file.path}${line ? `:${line.next ?? line.old}${line.next === undefined ? " (removed line)" : ""}` : ""}:\n${quoted}\n`;
 }
 
 const folder = (path) => {
@@ -194,12 +197,17 @@ const folder = (path) => {
   return /^[a-z]:/i.test(p) ? p.toLowerCase() : p;
 };
 
-// Agents working in this repository, the likeliest first.
-export function agentsFor(agents, terminals, { on, root }) {
-  const top = folder(root), cwd = new Map(terminals.map((t) => [t.address, folder(t.cwd)]));
+// The worktree that a folder is in: one can be inside another.
+const treeOf = (path, roots) => roots.filter((root) => `${folder(path)}/`.startsWith(`${folder(root)}/`)).sort((a, b) => b.length - a.length)[0] ?? null;
+
+// Agents working in this repository, the likeliest first: also those in its other worktrees (`roots`), as one can work
+// in a worktree without going there. `at` is the worktree where it is.
+export function agentsFor(agents, terminals, { on, root, roots = [root] }) {
+  const cwd = new Map(terminals.map((t) => [t.address, t.cwd])), here = (a) => folder(a.at) === folder(root);
   const machine = (address) => address.includes("/") ? address.split("/")[0] : null;
   return agents
     // One without a pane has no message box on screen to put them in.
-    .filter((a) => a.pane !== "" && machine(a.address) === (on ?? null) && cwd.has(a.address) && `${cwd.get(a.address)}/`.startsWith(`${top}/`))
-    .sort((a, b) => Number(b.focused) - Number(a.focused) || b.seq - a.seq);
+    .filter((a) => a.pane !== "" && machine(a.address) === (on ?? null) && cwd.has(a.address))
+    .map((a) => ({ ...a, at: treeOf(cwd.get(a.address), roots) })).filter((a) => a.at !== null)
+    .sort((a, b) => Number(here(b)) - Number(here(a)) || Number(b.focused) - Number(a.focused) || b.seq - a.seq);
 }

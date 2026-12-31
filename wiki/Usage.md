@@ -156,6 +156,14 @@ A view shows only when it has something in it.
 
 The line you are reading stays where it is when an agent edits the files. A file with more than 1,500 changed lines starts folded, and a view lists the first 1,000 files. A line shows its first 10,000 characters. Copying takes the selected lines that are on screen.
 
+### Worktrees
+
+An agent can work in a [Git worktree](#git-worktrees) while its terminal stays in the main checkout. When the repository has more than one worktree, **Changes** and **Files** have a row under their header with the branch and folder of the one you see, and how many others have work. Click the branch, or press `b`, for the list: each worktree with its branch, its folder, and how many files changed or how many commits it has of its own. Those where nobody works are under **Older, without work**. One choice counts for both.
+
+When you open them, they show the worktree you chose before, as long as there is something to see in it. Else they show the folder in front. When that is the main checkout without changes, and exactly one other worktree has work, they show that one. Work is changed files, or commits of its own with the last one less than a day old. What you see never moves to another worktree while it is open. When it is removed, you are back in the folder in front, and a line says so.
+
+Apollo can't tell which agent made a change.
+
 ### Comments for an agent
 
 1. Click a line and write what should change. Enter adds the comment; Shift+Enter starts a new line. The comment stays under its line, and is still there after a restart. Text you have not added yet stays there as a draft until Apollo closes.
@@ -163,7 +171,7 @@ The line you are reading stays where it is when an agent edits the files. A file
 3. Read them there, add to them if you like, and press Enter yourself. Apollo never sends them for you.
 4. Open Changes again when the agent is done. Each comment says **Code changed since** or **No change here**. Click **Resolve** when you are happy with it, or click **Ask again** to change it and give it once more.
 
-The button offers agents that work in this repository. When there are several, you pick one; when there is none, it copies the comments. Apollo says that code changed, never that it is fixed; when it can't tell, it says nothing. A comment you gave goes away when you resolve it, or when its file is committed just as it was.
+The button offers agents in any worktree of this repository, first those in the one you see. When an agent is in another folder, the comments begin with the folder and the branch they are about. When there are several, you pick one; when there is none, it copies the comments. Apollo says that code changed, never that it is fixed; when it can't tell, it says nothing. A comment you gave goes away when you resolve it, or when its file is committed just as it was.
 
 ### Right-click
 
@@ -197,6 +205,7 @@ Committing is off while files have conflicts or a merge or rebase is not finishe
 | `v` | Tick the file as viewed |
 | `w` | Wrap on or off |
 | `s` | Side by side on or off |
+| `b` | The list of worktrees |
 | `/`, Cmd+F (macOS), Ctrl+F | Find; Enter and Shift+Enter go through the results |
 | Cmd+Enter (macOS), Ctrl+Enter | Give the comments to the agent |
 | Esc | Close the comment box or Find, then go back to the terminal |

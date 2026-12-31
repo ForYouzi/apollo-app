@@ -97,8 +97,9 @@ const why = (r) => {
 export class Repo {
   // `place()` gives { cwd, on }; `changed(cx)` runs when there is something new to draw. `seen(on, root)`
   // gives the last look (see review.js) and `about(on, root)` the comments; `idle()` is true
-  // while nobody can see this.
-  constructor(place, changed, { seen = () => null, about = () => [], idle = () => false } = {}) {
+  // while nobody can see this. `trees` says which worktree `place()` is (worktrees.js).
+  constructor(place, changed, { seen = () => null, about = () => [], idle = () => false, trees = null } = {}) {
+    this.trees = trees;
     this.place = place; this.changed = changed; this.seen = seen; this.about = about; this.idle = idle;
     this.at = null; this.now = new Map(); this.texts = new Map(); this.moves = new Map();
     // What is compared: "uncommitted", "new" (since the last look) or "branch"; `want` when a person chose it.
@@ -118,7 +119,7 @@ export class Repo {
   key() { return JSON.stringify([this.place(), this.want]); }
 
   // The page was opened, or a person chose what to compare.
-  open(cx) { this.want = null; this.opening = {}; this.refresh(cx, true); }
+  open(cx) { this.want = null; this.opening = {}; this.trees?.open(); this.refresh(cx, true); }
   choose(view, cx) { this.want = view; this.refresh(cx, true); }
 
   // The same place under another name: what is on screen is still right.
@@ -136,7 +137,9 @@ export class Repo {
     this.windowActive = active;
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
-    if (!active || this.loading || this.busy || this.idle()) return;
+    if (!active || this.busy || this.idle()) return;
+    this.trees?.look(cx);
+    if (this.loading) return;
     const now = Date.now();
     if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
   }
@@ -201,6 +204,9 @@ export class Repo {
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
+        // It can be another worktree than the folder in front: then this ends, and the next one is about that.
+        await this.trees?.ready(cx);
+        if (!this.current(context)) return;
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }), root = firstLine(top.stdout);
         if (!this.current(context)) return;
         if (top.code !== 0 || (this.root && this.root !== root)) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); }
@@ -232,7 +238,7 @@ export class Repo {
         if (this.opening === opening) this.opening = null;
         // Of every file: a commit takes the ones that are not listed too.
         this.conflicts = found.conflicts.size > 0;
-      } catch (e) { if (this.current(context)) this.error = String(e); }
+      } catch (e) { if (this.current(context)) { this.error = String(e); this.trees?.look(cx, true); } } // The worktree may be gone.
       finally {
         if (this.context === context) this.loading = false;
         if (context.soon) { context.dirtyAt = Date.now() + 1; context.watchAt = Date.now() + context.soon; context.soon = 0; }
@@ -259,7 +265,7 @@ export class Repo {
     const conflicts = new Set(names(parts[4])), now = list(parts[1]), listed = new Set(now.map((e) => e.path));
     // Git names these too, but has no text for them: repositories inside this one, huge files, and what can't be read.
     const note = (path, letter, note) => ({ path, letter, hash: "", note: conflicts.has(path) ? "Conflict without a text diff" : note });
-    const rest = [...list(parts[5]).map((e) => note(e.path, "M", e.om === "160000" ? "Another repository" : UNREADABLE)), ...names(parts[5]).map((path) => note(path, "A", path.endsWith("/") ? "Another repository" : UNREADABLE)), ...[...conflicts].map((path) => note(path, "M")), ...names(parts[6]).map((path) => note(path, "M", "Staged, but the file itself is not like that any more"))]
+    const rest = [...list(parts[5]).map((e) => note(e.path, "M", e.om === "160000" ? "Another repository" : UNREADABLE)), ...names(parts[5]).filter((path) => !this.trees?.holds(`${root}/${path}`)).map((path) => note(path, "A", path.endsWith("/") ? "Another repository" : UNREADABLE)), ...[...conflicts].map((path) => note(path, "M")), ...names(parts[6]).map((path) => note(path, "M", "Staged, but the file itself is not like that any more"))]
       .filter((e, i, all) => !listed.has(e.path) && all.findIndex((o) => o.path === e.path) === i);
     // A file that is only left out of the snapshot now (it grew, or is ignored) was not deleted.
     const only = seen?.paths && new Set(seen.paths), unread = new Map(rest.map((e) => [e.path, e])), there = bits(parts[7]), looked = last ? list(parts[2]) : [];
