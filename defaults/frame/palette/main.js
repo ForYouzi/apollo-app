@@ -20,7 +20,7 @@ const GAP = 12;
 function sizes(mac) {
   const { ui_text_normal: normal = 1, ui_text_small: small = 1 } = settings();
   const px = (at1) => Math.round(at1 * Math.max(1, normal, normal * small));
-  return { row: px(24), head: px(22), search: px(28), keys: px(mac ? 80 : 112) };
+  return { row: px(24), head: px(22), search: px(30), keys: px(mac ? 80 : 112) };
 }
 const GROUPS = ["Recent", "Tab", "Pane", "Space", "Agent", "Machine", "Layout", "Terminal", "Window", "Mod", "App"];
 
@@ -696,6 +696,7 @@ export default class Palette extends View {
         cx.notify();
       })
       .child(
+        // A solid block above the keys, joined to the field: the eye finds where to type.
         h_flex()
           .h(search)
           .flex_none()
@@ -703,11 +704,9 @@ export default class Palette extends View {
           .gap(GAP)
           .items_center()
           .rounded(6)
-          .border_1()
-          .border_color(t.accent)
-          .bg(t.background)
-          // The border takes one px of the keys' column, so what you type starts where the names do.
-          .child(h_flex().w(KEYS_W - 1).flex_none().justify_end().child(svg(mac ? "frame/palette/command.svg" : "mods/workspace-chrome/search.svg").size(16).text_color(t.dim)))
+          .bg(t.canvas)
+          .child(h_flex().w(KEYS_W).h_full().flex_none().items_center().justify_center().rounded_l(6).bg(t.accent)
+            .child(svg(mac ? "frame/palette/command.svg" : "mods/workspace-chrome/search.svg").size(16).text_color(t.accent_foreground)))
           .child(Input.new(this.input).flex_1().h_full().text_size("normal").text_color(t.foreground))
           .child(div().text_size("small").text_color(t.dim).child("Esc")),
       )
