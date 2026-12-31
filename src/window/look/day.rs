@@ -43,7 +43,7 @@ fn a_day_is_a_few_lines_without_what_others_say() {
         r#"mod "failing" failed: console.error"#,
         r#"mod "failing" failed: unhandled rejection in gpui.spawn"#,
         "cannot start a terminal on this machine: core says spawn_failed",
-        "cannot save the name of the agent in t1 (agent \"Fix login\", pane \"storefront #1\", space \"storefront\"): core says unavailable",
+        "cannot save the name of the agent in t1 (agent \"Fix login\", pane \"server\", space \"storefront\"): core says unavailable",
         r#"machine "devbox": connected"#,
         r#"machine "devbox": unreachable"#,
         r#"machine "devbox": connected"#,
@@ -57,7 +57,7 @@ fn a_day_is_a_few_lines_without_what_others_say() {
     ]);
     let debug = lines("debug");
     assert!(debug.iter().any(|line| line.starts_with("space.new started t9")), "{debug:#?}");
-    assert!(debug.iter().any(|line| line == r#"ended t1 (agent "Fix login", pane "storefront #1", space "storefront")"#), "{debug:#?}");
+    assert!(debug.iter().any(|line| line == r#"ended t1 (agent "Fix login", pane "server", space "storefront")"#), "{debug:#?}");
     assert!(debug.iter().any(|line| line.starts_with("cannot connect to apollo-core: ")), "{debug:#?}");
 }
 
@@ -90,9 +90,11 @@ fn a_day(cx: &mut gpui::TestAppContext) {
     mods::set_shared("layout".into(), json!("test"));
     mods::set_shared("frame.welcomed".into(), json!("test"));
 
-    let labels = json!({ "apollo.name": "Fix login", "apollo.name-kind": "claude", "apollo.pane-name": "storefront #1", "apollo.space-name": "storefront" });
+    let labels = json!({ "apollo.name": "Fix login", "apollo.name-kind": "claude", "apollo.given-pane": "server", "apollo.given-space": "storefront" });
+    let mut first = terminal("t1", "SECRET-title", "/srv/SECRET-folder", &["claude", "SECRET-prompt"], Some(("claude-code", "working")), labels);
+    first["names"] = json!({ "agent": "SECRET-title", "short": "SECRET-title", "given": false, "tab": "SECRET-title", "workspace": "SECRET-folder", "folder": "SECRET-folder", "cwd": "/srv/SECRET-folder" });
     let world = Arc::new(Mutex::new(World {
-        terminals: vec![terminal("t1", "SECRET-title", "/srv/SECRET-folder", &["claude", "SECRET-prompt"], Some(("claude-code", "working")), labels)],
+        terminals: vec![first],
         screens: [("t1".to_owned(), "SECRET-output\r\n".to_owned())].into(),
         documents: [(String::new(), json!({ "SECRET-key": 1, "spaces": [{ "id": "w1", "name": "storefront", "folder": "/srv/SECRET-folder", "tabs": [tab("w1:t1", "", "row", &[("w1:p1", "t1", "")])] }] }))].into(),
         machines: json!({ "machines": [] }),

@@ -11,14 +11,17 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exists, readdir, readFile } from "fs/promises";
 import { agents, appHome, commands, focused, knownAgents, machineLabel, machineRecords, machines, panes, spaces, terminals, layout, layoutOptions, layouts, keys, run, theme, themes, settings, props, closeOverlay, openOverlay, shared, window as win } from "apollo";
 
-// The list keeps one height while you move: rows and group titles have fixed
-// heights, and the window shows as many as fit in LIST_H.
-// 10 rows: with the search line it fits the popup (at most 85% of the
-// window) down to ~580 px windows at zoom 1.3.
-const SHOWN = 10;
-const ROW_H = 32;
-const HEAD_H = 26;
-const LIST_H = SHOWN * ROW_H;
+// The list keeps one height while you move, and shows as many rows and group titles as fit.
+// With the search line it fits the popup (at most 85% of the window) down to ~550 px windows at zoom 1.3.
+const LIST_H = 312;
+const GAP = 12;
+// The heights of rows, group titles and the search line, and the width of the keys. They grow with
+// the text. Keys are words outside a Mac ("Ctrl ⇧ Page Down").
+function sizes(mac) {
+  const { ui_text_normal: normal = 1, ui_text_small: small = 1 } = settings();
+  const px = (at1) => Math.round(at1 * Math.max(1, normal, normal * small));
+  return { row: px(24), head: px(22), search: px(30), keys: px(mac ? 80 : 112) };
+}
 const GROUPS = ["Recent", "Tab", "Pane", "Space", "Agent", "Machine", "Layout", "Terminal", "Window", "Mod", "App"];
 
 // The palette's names for commands: [command, args, group, title, keywords].
@@ -258,7 +261,7 @@ function hereEntries(terminal) {
   }
   const tabs = space?.tabs ?? [], tab = tabs.find((c) => c.active);
   if (tab && tabs.filter((c) => !c.settled).length > 1) for (const [side, by] of [["left", -1], ["right", 1]]) add("Tab", `Move tab ${side}`, "tab.move", { id: tab.id, by }, "order");
-  for (const c of tabs) if (c.settled) add("Tab", `Bring back tab: ${c.name}`, "tab.unsettle", { id: c.id }, "settled away");
+  for (const c of tabs) if (c.settled) add("Tab", `Bring back tab: ${c.title}`, "tab.unsettle", { id: c.id }, "settled away");
   const live = terminals(), own = live.find((k) => k.address === terminal);
   const everyone = agents(), agent = everyone.find((a) => a.address === terminal);
   // Two of one name: their addresses tell them apart, as ending the wrong one can't be undone.
@@ -270,17 +273,17 @@ function hereEntries(terminal) {
     else if (agent.pane_name) add("Agent", "Use the agent's own title", "pane.rename", { pane: agent.pane, name: "" }, "automatic name");
   }
   if (tab?.named) add("Tab", "Take the tab's name away", "tab.rename", { id: tab.id, name: "" }, "automatic own title number");
-  const title = apart(everyone, agentName);
+  const title = apart(everyone, (a) => a.names.agent);
   for (const a of everyone) if (a !== agent) add("Agent", `Go to agent: ${title(a)}`, "agent.focus", { terminal: a.address }, `switch ${a.space_name ?? ""} ${a.program?.name ?? ""} ${a.status ?? ""}`);
   const parent = own?.parent && live.find((k) => k.address === own.parent);
-  if (parent && panes().some((p) => p.terminal === terminal)) add("Agent", `Send back to ${parent.agent_name || panes().find((p) => p.terminal === parent.address)?.name || parent.name || parent.address}`, "terminal.park", { terminal }, "sub-agent helper parent");
+  if (parent && panes().some((p) => p.terminal === terminal)) add("Agent", `Send back to ${parent.names.short}`, "terminal.park", { terminal }, "sub-agent helper parent");
   else if (agent?.pane) add("Agent", "Keep agent in the background", "agent.background", { terminal }, "detach hide run on without a tab");
   if (tab && everyone.some((a) => a.tab === tab.id)) add("Tab", "Close tab, keep agents", "tab.close", { id: tab.id, keep_agents: true }, "background detach run on");
   const shown = new Set(panes().map((p) => p.terminal));
   // Those in the background that no agent there started.
   const loose = new Set(everyone.filter((a) => a.background && !a.starter).map((a) => a.address));
   const helpers = live.filter(k => (k.parent || loose.has(k.address)) && k.state === "live" && !shown.has(k.address));
-  const named = apart(helpers, (k) => loose.has(k.address) && agentName(everyone.find((a) => a.address === k.address)) || helperName(k));
+  const named = apart(helpers, (k) => k.names.short);
   for (const k of helpers) {
     const name = named(k);
     if (loose.has(k.address)) {
@@ -340,16 +343,6 @@ function ownLines(command) {
     const title = typeof args.name === "string" && args.name.trim() ? args.name : `Run ${args.line}`;
     return [{ name: "shell.run", args, group: "Terminal", title, words: `${args.line} my own command key shell`, modArgs: command.args, id: entryId("shell.run", args) }];
   });
-}
-
-// What a person knows an agent by: its name, its pane's, else what it says it does.
-const helperName = (k) => k.agent_name || k.name || k.template || k.program?.name || k.address;
-// One in the background goes by what its pane and its tab were called, or by its title, as on its card.
-const backgroundName = (a) => a.agent_name || a.pane_name || (a.tab_name !== a.program?.name && a.tab_name) || (a.title !== a.address && a.title);
-function agentName(a) {
-  if (!a.pane) return a.background && !a.starter && backgroundName(a) || helperName(terminals().find((k) => k.address === a.address) ?? a);
-  const says = (a.title ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}~/]+/u, "").trim();
-  return a.agent_name || a.pane_name || (says && !/^[~/]|^[A-Za-z]:\\|@/.test(says) ? says : a.program?.name || a.address);
 }
 
 // `start`: the agents this space's machine can start.
@@ -590,7 +583,7 @@ export default class Palette extends View {
   }
 
   title(t, text, hits, on) {
-    if (!hits?.length) return div().text_color(on ? t.foreground : t.muted).child(text);
+    if (!hits?.length) return div().truncate().text_color(on ? t.foreground : t.muted).child(text);
     const parts = [];
     let cur = "";
     let lit = false;
@@ -615,6 +608,8 @@ export default class Palette extends View {
     // One continuous strip: each row (and the group title before it) at a
     // fixed y. Scrolling moves the strip in pixels, only as far as it takes to
     // keep the selected row (and its group's title, if it opens one) in view.
+    const mac = win()?.platform === "macos";
+    const { row: ROW_H, head: HEAD_H, search, keys: KEYS_W } = sizes(mac);
     const tops = [];
     let y = 0;
     rows.forEach((r, i) => {
@@ -632,7 +627,6 @@ export default class Palette extends View {
       if (sel.row + ROW_H > this.scroll + LIST_H) this.scroll = sel.row + ROW_H - LIST_H;
     }
     this.scroll = Math.max(0, Math.min(this.scroll, this.maxScroll));
-    const mac = win()?.platform === "macos";
     // In a scrolling list each item is placed at its edges from the model
     // above, not stacked: GPUI rounds every height to whole pixels, and a
     // stack of rounded heights drifts away from the model (19 px at zoom 1.3
@@ -645,27 +639,28 @@ export default class Palette extends View {
     const list = [];
     rows.forEach((r, i) => {
       const { head, title, row } = tops[i];
-      if (head && visible(title, row)) list.push(place(h_flex(), title, row).px(14).pb(4).items_end().text_size("small").font_semibold().text_color(t.dim).child(r.head));
+      if (head && visible(title, row)) list.push(place(h_flex(), title, row).pl(KEYS_W + GAP).items_center().text_size("small").font_semibold().text_color(t.dim).child(r.head));
       if (!visible(row, row + ROW_H)) return;
       const on = chosen && i === this.at;
       const k = keyOf(r.e, bound);
       list.push(
         place(h_flex(), row, row + ROW_H)
           .id(`pl-${choiceOf(r.e)}`)
-          .mx(6)
-          .px(10)
-          .gap(10)
+          .pr(8)
+          .gap(GAP)
           .items_center()
-          .rounded(7)
+          .rounded(5)
           .cursor_pointer()
           .text_size("normal")
           .when(on, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .on_click(() => this.choose(choiceOf(r.e)))
-          .when(Boolean(r.e.child), (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).mr(-4).flex_none().text_color(t.dim)))
-          .child(div().flex_1().min_w(0).child(this.title(t, r.e.title, r.hits, on)))
-          .when(Boolean(this.query), (el) => el.child(div().text_size("small").text_color(t.dim).child(r.e.group)))
-          .when(Boolean(k), (el) => el.child(div().flex_none().text_size("small").text_color(t.dim).child(formatShortcut(k, mac)))),
+          // Its place stays empty without a key, so all names start at the same x. A helper has its sign there.
+          .child(h_flex().w(KEYS_W).flex_none().justify_end().text_size("small").text_color(t.accent)
+            .when(Boolean(k), (el) => el.child(div().truncate().child(formatShortcut(k, mac))))
+            .when(!k && Boolean(r.e.child), (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).text_color(t.dim))))
+          .child(div().flex_1().min_w(0).overflow_hidden().child(this.title(t, r.e.title, r.hits, on)))
+          .when(Boolean(this.query), (el) => el.child(div().flex_none().text_size("small").text_color(t.dim).child(r.e.group))),
       );
     });
     return v_flex()
@@ -673,8 +668,8 @@ export default class Palette extends View {
       .track_focus(this.handle)
       .w_full()
       .min_h(0)
-      .p(18)
-      .gap(10)
+      .p(6)
+      .gap(4)
       .bg(t.popover)
       .on_key_down((e, cx) => {
         const k = e.key;
@@ -682,8 +677,8 @@ export default class Palette extends View {
         // Stops at the ends: wrapping jumps out of sight.
         if (k === "down") this.at = Math.min(this.at + 1, rows.length - 1);
         else if (k === "up") this.at = Math.max(this.at - 1, 0);
-        else if (k === "pagedown") this.at = Math.min(this.at + SHOWN, rows.length - 1);
-        else if (k === "pageup") this.at = Math.max(this.at - SHOWN, 0);
+        else if (k === "pagedown") this.at = Math.min(this.at + Math.floor(LIST_H / ROW_H), rows.length - 1);
+        else if (k === "pageup") this.at = Math.max(this.at - Math.floor(LIST_H / ROW_H), 0);
         else return;
         this.on = null;
         this.untouched = false;
@@ -691,17 +686,17 @@ export default class Palette extends View {
         cx.notify();
       })
       .child(
+        // A solid block above the keys, joined to the field: the eye finds where to type.
         h_flex()
-          .h(36)
+          .h(search)
           .flex_none()
-          .px(10)
-          .gap(10)
+          .pr(8)
+          .gap(GAP)
           .items_center()
-          .rounded(9)
-          .border_1()
-          .border_color(t.accent)
-          .bg(t.background)
-          .child(svg(win()?.platform === "macos" ? "frame/palette/command.svg" : "mods/workspace-chrome/search.svg").size(16).text_color(t.dim))
+          .rounded(6)
+          .bg(t.canvas)
+          .child(h_flex().w(KEYS_W).h_full().flex_none().items_center().justify_center().rounded_l(6).bg(t.accent)
+            .child(svg(mac ? "frame/palette/command.svg" : "mods/workspace-chrome/search.svg").size(16).text_color(t.accent_foreground)))
           .child(Input.new(this.input).flex_1().h_full().text_size("normal").text_color(t.foreground))
           .child(div().text_size("small").text_color(t.dim).child("Esc")),
       )
@@ -710,7 +705,6 @@ export default class Palette extends View {
           ? div()
               .id("palette-rows")
               .relative()
-              .mb(6)
               .when(fixed, (el) => el.h(LIST_H).overflow_hidden())
               .on_scroll_wheel((e, cx) => {
                 // The event bridge converts both wheel and touchpad deltas to pixels.

@@ -22,7 +22,7 @@ const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f
 // A line's text on screen: a very long one is cut.
 const shown = (text) => text.length > CUT ? `${text.slice(0, CUT)}… (line cut)` : text;
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
-const nameOf = (agent) => agent.agent_name || agent.pane_name || agent.program?.name || agent.app || "the agent";
+const nameOf = (agent) => agent.names.short;
 
 // The page of the layout that takes the terminals' place: { stack, tab, on }, or null when this is a panel or a tab.
 function findPage(node) {
@@ -890,7 +890,7 @@ export default class Changes extends View {
         .child(this.button("put-back", "Put back", t, (cx) => this.putBack(cx))).child(this.button("undone-ok", "Done", t, (cx) => { this.undone = null; cx.notify(); }))))
       .when(unsent.length > 0, (el) => el
         .when(this.choosing, (el) => el.children(found.map((a) => h_flex().id(`give-${a.address}`).h(28).px(8).gap(8).items_center().rounded(7).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.give(a, cx))
-          .child(div().flex_none().child(nameOf(a))).child(div().flex_1().min_w(0).truncate().text_size("small").text_color(t.muted).child(a.title || a.tab_name || "")))))
+          .child(div().flex_none().child(nameOf(a))).child(div().flex_1().min_w(0).truncate().text_size("small").text_color(t.muted).child(a.space_name)))))
         .child(h_flex().gap(8).items_center()
           .child(this.button("give", this.giving ? "Giving…" : !found.length ? `Copy ${count(unsent.length, "comment")}` : `Give ${this.width > 300 ? count(unsent.length, "comment") : unsent.length} to ${found.length === 1 ? nameOf(found[0]) : "…"}`, t, (cx) => this.hand(cx), { solid: true, off: this.giving }).min_w(0).flex_shrink(1))
           .child(div().flex_1())

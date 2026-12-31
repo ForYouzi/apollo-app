@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
+import { called } from "./called";
 
 // Exercise the shipped view and its event handlers without a window or a core.
 // Size callbacks use physical pixels, while element dimensions use zoomed units.
@@ -30,7 +31,10 @@ let closed = 0;
 const values: Record<string, any> = {
   machineLabel: (name: string) => name, View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
   Input: { new: element }, InputState: { new: () => ({ handlers: {} as Record<string, any>, on(name: string, handler: any) { this.handlers[name] = handler; }, focus() {} }) },
-  agents: () => testAgents, panes: () => testPanes, spaces: () => testSpaces, terminals: () => testTerms, theme: () => ({ hover: "hover" }),
+  agents: () => called(testAgents), panes: () => called(testPanes), terminals: () => called(testTerms),
+  // What the tab bar calls a tab: here its name, unless a test says more.
+  spaces: () => testSpaces.map((space) => ({ ...space, tabs: space.tabs.map((tab: any) => ({ title: tab.agent_name ?? tab.name, ...tab })) })),
+  theme: () => ({ hover: "hover" }),
   settings: () => ({ zoom: 1.2 }), props: () => ({}), shared: () => ({}),
   setShared() {}, closeOverlay() { closed++; }, openOverlay() {}, run(...args: unknown[]) { commands.push(args); }, apc() {},
 };
@@ -214,8 +218,8 @@ test("picker rows show and match the label the tab bar shows", () => {
   const view = picker(0);
   const claude = { key: "claude", name: "Claude Code", agent: true };
   testSpaces = [{ id: "api", name: "api", status: "working", tabs: [
-    { id: "agent-tab", name: "1", named: false },
-    { id: "shell-tab", name: "2", named: false },
+    { id: "agent-tab", name: "1", named: false, title: "Apollo session names" },
+    { id: "shell-tab", name: "2", named: false, title: "zsh" },
     { id: "mine-tab", name: "fix login", named: true },
   ] }];
   testPanes = [
@@ -291,18 +295,19 @@ test("picker explains only the words missing from the row, across panes and live
 
 test("picker finds a tab by its program when the pane has a name", () => {
   const view = picker(0);
-  testSpaces = [{ id: "s", name: "Studio", status: "working", tabs: [{ id: "a", name: "1", named: false }] }];
+  testSpaces = [{ id: "s", name: "Studio", status: "working", tabs: [{ id: "a", name: "1", named: false, title: "Review" }] }];
   testPanes = [{ tab: "a", terminal: "t1", title: "main.rs", name: "Review", program: { name: "Neovim", key: "nvim" } }];
   const row = find(search(view, "neovim"), "pk-a");
   expect([row.nodes[1].nodes, row.nodes[2].nodes]).toEqual([["Review"], ["Neovim"]]);
   // The row says so already: no hint.
   testPanes[0].name = null;
+  testSpaces[0].tabs[0].title = "Neovim";
   expect(find(search(view, "neovim"), "pk-a").nodes[1].nodes).toEqual(["Neovim"]);
 });
 
 test("picker stops search at another pane even in a cycle and keeps team counts", () => {
   const view = picker(0);
-  testSpaces = [{ name: "Studio", status: "working", tabs: [{ id: "a", name: "1" }, { id: "b", name: "2" }] }];
+  testSpaces = [{ name: "Studio", status: "working", tabs: [{ id: "a", name: "1", title: "Codex" }, { id: "b", name: "2", title: "zsh" }] }];
   testPanes = [{ tab: "a", terminal: "t1" }, { tab: "b", terminal: "t2" }];
   testAgents = [{ tab: "a", address: "t1", program: { name: "Codex" } }];
   testTerms = [
@@ -359,7 +364,7 @@ test("picker reaches every agent, also those in another split, of one name, or n
   testTerms = [
     { address: "t1", state: "live", program: claude }, { address: "t2", state: "live", agent_name: "Fix login", program: codex }, { address: "t3", state: "live" },
     { address: "t4", state: "live", parent: "t1", agent_name: "Reviewer", title: "Checks the api", program: claude }, { address: "t5", state: "live", parent: "t1", agent_name: "Reviewer", title: "Checks the docs", program: claude },
-    { address: "t6", state: "live", parent: "t4", agent_name: "Release", program: claude }, { address: "t7", state: "live", parent: "t1", title: "t7", program: claude },
+    { address: "t6", state: "live", parent: "t4", agent_name: "Release", program: claude }, { address: "t7", state: "live", parent: "t1", title: "t7", names: { short: "Claude Code" }, program: claude },
     { address: "t9", state: "live", agent_name: "Writer", program: claude },
   ];
   const rows = (query: string) => {
@@ -412,7 +417,7 @@ test("picker has a row for each agent in the background, as no tab leads to it",
   testSpaces = [{ id: "s", name: "Studio", status: "working", active: true, tabs: [{ id: "a", name: "Release", named: true, active: true }] }];
   testPanes = [{ pane: "p1", terminal: "t1", tab: "a", title: "One", program: claude, agent_terminal: "t1", focused: true }];
   const back = (address: string, more = {}) => ({ address, tab: "", pane: "", tab_name: "", background: true, space_name: "api", status: "blocked", program: claude, title: address, ...more });
-  testAgents = [{ tab: "a", pane: "p1", address: "t1", program: claude }, back("t5", { title: "✳ Fix the flaky test" }), back("t6", { agent_name: "Reviewer" }), back("t7", { agent_name: "Reviewer" })];
+  testAgents = [{ tab: "a", pane: "p1", address: "t1", program: claude }, back("t5", { title: "Fix the flaky test" }), back("t6", { agent_name: "Reviewer" }), back("t7", { agent_name: "Reviewer" })];
   testTerms = testAgents.map((a: any) => ({ address: a.address, state: "live", title: a.title, program: claude, agent_name: a.agent_name }));
   const rows = () => view.rows().map((r: any) => r.kind === "head" ? r.label ?? r.w.name : r.kind === "ctx" ? r.name : r.kind === "agent" ? [r.name, r.hint, r.agent] : null).filter(Boolean);
   expect(rows()).toEqual(["Studio", "Release", "Background", ["Fix the flaky test", "api", "t5"], ["Reviewer (t6)", "api", "t6"], ["Reviewer (t7)", "api", "t7"]]);
@@ -507,7 +512,7 @@ test("picker shows the address of agents that share a name, also on the row of t
     testPanes = [["t1", "a", true], ["t9", "b", false]].map(([t, tab, focused]: any) => ({ pane: `p-${t}`, terminal: t, tab, title: "", program: claude, agent_terminal: t, agent_name: (names as any)[t] ?? null, focused }));
     testAgents = [["t1", "a"], ["t5", ""], ["t9", "b"]].map(([address, tab]) => ({ address, tab, pane: tab && `p-${address}`, agent_name: (names as any)[address] ?? null, program: claude }));
     testSpaces = [{ id: "s", name: "storefront", status: "working", active: true, tabs: [
-      { id: "a", name: "1", named: false, active: true, agent_name: names.t1 ?? null, ...tab }, { id: "b", name: "2", named: false, agent_name: names.t9 ?? null },
+      { id: "a", name: "1", named: false, active: true, title: (tab as any).name ?? names.t1 ?? "Claude Code", ...tab }, { id: "b", name: "2", named: false, title: names.t9 ?? "Claude Code" },
     ] }];
     search(view, query);
     return view.rows().filter((r: any) => r.kind === "ctx").map((r: any) => r.hint ? `${r.name} | ${r.hint}` : r.name);
@@ -515,7 +520,7 @@ test("picker shows the address of agents that share a name, also on the row of t
   expect(rows({ t1: "Cart fix", t5: "Cart fix" }, "cart")).toEqual(["Cart fix (t1)", "Cart fix | Cart fix (t5)"]);
   // In two tabs, too, and where a person named the tab.
   expect(rows({ t1: "Cart fix", t9: "Cart fix" }, "cart")).toEqual(["Cart fix (t1)", "Cart fix (t9)"]);
-  expect(rows({ t1: "Cart fix", t5: "Cart fix" }, "cart", { name: "Release", named: true, agent_name: null })).toEqual(["Release | Cart fix (t1)", "Release | Cart fix (t5)"]);
+  expect(rows({ t1: "Cart fix", t5: "Cart fix" }, "cart", { name: "Release", named: true })).toEqual(["Release | Cart fix (t1)", "Release | Cart fix (t5)"]);
   // Other names, only one that matches, no name given, or nothing typed: as before.
   expect(rows({ t1: "Cart fix", t5: "Cart tests" }, "cart")).toEqual(["Cart fix", "Cart fix | Cart tests"]);
   expect(rows({ t1: "Cart fix", t5: "Cart fix" }, "")).toEqual(["Cart fix", "Claude Code"]);
@@ -530,7 +535,7 @@ test("picker lists a tab once for the agent its row already leads to", () => {
   const setUp = (tab = {}) => {
     const view = picker(0);
     testSpaces = [{ id: "shop", name: "storefront", status: "working", active: true, tabs: [
-      { id: "work", name: "1", named: false, automatic: false, agent_name: null, ...tab }, { id: "notes", name: "notes", named: true, active: true, agent_name: null },
+      { id: "work", name: "1", named: false, automatic: false, title: (tab as any).name ?? said, ...tab }, { id: "notes", name: "notes", named: true, active: true, agent_name: null },
     ] }];
     testPanes = [
       { pane: "p1", terminal: "t1", tab: "work", title: said, name: said, default_name: "storefront #1", program: claude, agent_terminal: "t1", agent_name: null, focused: false },

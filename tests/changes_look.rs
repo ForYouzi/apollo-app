@@ -60,7 +60,7 @@ mod look {
         let (commands, told) = async_channel::unbounded::<String>();
         let host = Host { commands, opened: Rc::default(), props: Rc::new(RefCell::new(props)), on: Rc::new(RefCell::new(true)), shared: Shared::default(), runs: Rc::default(), pasted: Rc::default(), edited, cwd: Rc::default() };
         let folder = repo.to_str().unwrap().to_owned();
-        let agent = json!({"address":"t1","status":"idle","focused":true,"seq":1,"title":"Fix the totals","tab_name":"Build","pane_name":null,"app":"claude-code","program":{"name":"Claude"}});
+        let agent = json!({"address":"t1","status":"idle","focused":true,"seq":1,"title":"Fix the totals","names":{"agent":"shop · Fix the totals","short":"Fix the totals"},"space_name":"shop","app":"claude-code","program":{"name":"Claude"}});
         let values = [
             ("theme", theme(light)),
             ("settings", json!({"font_size":13,"font_family":"JetBrains Mono","ui_font_family":"Geist","zoom":1})),
@@ -325,7 +325,7 @@ mod look {
         panel.keys("cmd-enter");
         assert_eq!(panel.host.pasted.borrow().len(), 1, "given once: {:?}", panel.host.runs.borrow());
         assert!(panel.host.pasted.borrow()[0].contains("> ") && panel.host.pasted.borrow()[0].ends_with("why?\nok"));
-        assert_eq!(panel.review()["comments"][0]["given"]["to"], "Claude");
+        assert_eq!(panel.review()["comments"][0]["given"]["to"], "Fix the totals");
         panel.picture("given");
         panel.keys("v");
         assert_eq!(panel.review()["viewed"].as_object().unwrap().len(), 1);

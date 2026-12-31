@@ -244,7 +244,7 @@ fn table(world: &Value) -> String {
     let mut rows = vec![["SPACE", "TAB", "PANE", "TERMINAL", "STATUS", "NAME"].map(str::to_owned)];
     fn add(rows: &mut Vec<[String; 6]>, space: &str, tab: &str, terminals: &Value, cell: &dyn Fn(&Value) -> String) {
         for t in terminals.as_array().into_iter().flatten() {
-            let name = ["agent_name", "name", "app"].iter().map(|k| cell(&t[k])).find(|name| name != "-").unwrap_or_else(|| "-".into());
+            let name = cell(&t["names"]["short"]);
             rows.push([space.into(), tab.into(), cell(&t["pane"]), cell(&t["terminal"]), cell(&t["status"]), name]);
             add(rows, space, tab, &t["started"], cell);
         }
@@ -358,12 +358,12 @@ mod tests {
 
     #[test]
     fn a_list_is_of_one_space_or_ones_own_and_a_table_lines_up() {
-        let terminal = |address: &str, name: &str, started: Value| json!({ "terminal": address, "pane": format!("p-{address}"), "status": "idle", "app": "claude", "name": null, "agent_name": name, "sub_agents": [], "started": started });
+        let terminal = |address: &str, name: &str, started: Value| json!({ "terminal": address, "pane": format!("p-{address}"), "status": "idle", "app": "claude", "name": null, "agent_name": null, "names": { "short": name }, "sub_agents": [], "started": started });
         let mut world = json!({ "recent": [], "spaces": [
-            { "id": "w1", "name": "api", "tabs": [{ "name": "1", "terminals": [terminal("t1", "修复\u{1b}[2J", json!([{ "terminal": "t9", "pane": null, "status": null, "app": null, "name": "build", "agent_name": null, "sub_agents": [], "started": [] }]))] }] },
+            { "id": "w1", "name": "api", "tabs": [{ "name": "1", "terminals": [terminal("t1", "修复\u{1b}[2J", json!([{ "terminal": "t9", "pane": null, "status": null, "app": null, "name": "build", "agent_name": null, "names": { "short": "build" }, "sub_agents": [], "started": [] }]))] }] },
             { "id": "w2", "name": "api", "tabs": [{ "name": "board", "terminals": [] }] },
-            { "id": "api", "name": "web", "tabs": [{ "name": "ship it", "terminals": [terminal("t2", "", json!([]))] }] },
-        ], "background": [{ "terminal": "t5", "pane": null, "status": "working", "app": "claude", "name": null, "agent_name": null, "sub_agents": [], "started": [] }] });
+            { "id": "api", "name": "web", "tabs": [{ "name": "ship it", "terminals": [terminal("t2", "claude", json!([]))] }] },
+        ], "background": [{ "terminal": "t5", "pane": null, "status": "working", "app": "claude", "name": null, "agent_name": null, "names": { "short": "Claude Code" }, "sub_agents": [], "started": [] }] });
         // t1 started t2, which has a pane of its own, in another space.
         world["spaces"][0]["tabs"][0]["terminals"][0]["sub_agents"] = json!(["t2", "t9"]);
         let list = |args: &[&str]| List::parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
@@ -387,7 +387,7 @@ api    1        p-t1  t1        idle     修复 [2J
 api    1        -     t9        -        build
 api    board    -     -         -        -
 web    ship it  p-t2  t2        idle     claude
--      -        -     t5        working  claude
+-      -        -     t5        working  Claude Code
 ");
         assert_eq!(table(&json!({ "spaces": [] })), "No terminals.\n");
     }

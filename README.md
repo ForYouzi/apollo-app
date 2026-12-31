@@ -16,7 +16,7 @@
 
 <p align="center">
   <a href="assets/screenshots/hero.png">
-    <img src="assets/screenshots/hero.png" alt="Apollo with a storefront space open: tabs, a dev server beside a shell with git status and the project tree, and a sidebar with a box for this computer that lists its spaces, which agents work or need you, two agents set in below the one that started them, and one in the group Background" width="100%"/>
+    <img src="assets/screenshots/hero.png" alt="Apollo with a storefront space open: tabs, a dev server beside a shell with git status and the project tree, and a sidebar with a box for this computer that lists its spaces, which agents work or need you, one that a person called Reviewer, a new one called storefront #2, two agents set in below the one that started them, and one in the group Background" width="100%"/>
   </a>
   <br/>
   <sub><b>One space per project.</b> Tabs and split panes inside; the sidebar keeps every space and agent one click away.</sub>
@@ -42,11 +42,11 @@
     <td width="50%"><a href="assets/screenshots/background.png"><img src="assets/screenshots/background.png" alt="The menu of an agent in the sidebar, with Keep in the background; below the other agents, the group Background has one that works without a tab" width="100%"/></a><br/><sub><b>Background</b> — an agent runs on without a tab, and stays in the list.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="assets/screenshots/palette.png"><img src="assets/screenshots/palette.png" alt="The command palette open over a split-pane tab, with the actions for tabs and their keys" width="100%"/></a><br/><sub><b>Command palette</b> — every action, with its key.</sub></td>
+    <td width="50%"><a href="assets/screenshots/palette.png"><img src="assets/screenshots/palette.png" alt="The command palette open over a split-pane tab: a field with an accent block where to type, and below it the actions, with their keys in a column on the left" width="100%"/></a><br/><sub><b>Command palette</b> — every action, with its key.</sub></td>
     <td width="50%"><a href="assets/screenshots/settings.png"><img src="assets/screenshots/settings.png" alt="Settings, Look: the zoom, the terminal and interface fonts, and the sizes of normal, small and big text with what each covers" width="100%"/></a><br/><sub><b>Settings</b> — pick a layout, a theme, your fonts and the size of each kind of text.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="assets/screenshots/folded.png"><img src="assets/screenshots/folded.png" alt="The sidebar folded to a strip: a box with a letter for each space and an icon for each of seven agents, with a dot on those that work or need you" width="100%"/></a><br/><sub><b>Folded sidebar</b> — one click leaves only icons, and a dot shows who needs you.</sub></td>
+    <td width="50%"><a href="assets/screenshots/folded.png"><img src="assets/screenshots/folded.png" alt="The sidebar folded to a strip: a box with a letter for each space and an icon for each of eight agents, with a dot on those that work or need you" width="100%"/></a><br/><sub><b>Folded sidebar</b> — one click leaves only icons, and a dot shows who needs you.</sub></td>
     <td width="50%"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel beside a terminal: the project's folders are open, and an M marks the two files that changed" width="100%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
   </tr>
   <tr>

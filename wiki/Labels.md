@@ -74,7 +74,7 @@ name only while an agent of that kind runs in the terminal; without a kind, don'
 show it. Write both in one `terminal.label` call.
 
 In the desktop app, mods name with `agent.rename {terminal, name}` and read
-`agent_name` from `agents()`; they never write the labels themselves.
+`names` from `agents()`; they never write the labels themselves.
 
 ## `apollo.conversation`, `apollo.resume`: how an agent comes back
 
@@ -83,13 +83,24 @@ The hook of an agent writes `apollo.conversation`, `apollo.conversation-pid` and
 only for the process that they name. The page
 [Agents](https://github.com/apollo-dev-tools/apollo-core/wiki/Agents) describes them. Other programs don't write them.
 
-## `apollo.pane-name`, `apollo.space-name`: where a terminal is
+## `apollo.given-pane`, `apollo.given-tab`, `apollo.given-space`: names that people gave
 
-What the pane that shows the terminal is called without its agent's name, such as
-`server` or `storefront #1`, and what its space is called. The core names the
-terminal by them in its log. Both clients write them, with the other labels of the
-shared [layout](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout): `apollo.pane`, `apollo.op`, `apollo.by`, `apollo.detached`
-and `where`.
+What a person called the pane that shows the terminal, its tab and its space. Without such a
+name there is no label: an automatic name is never written. Both clients write them, with the
+other labels of the shared [layout](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout): `apollo.pane`,
+`apollo.tab-id`, `apollo.pane-number`, `apollo.order`, `apollo.op`, `apollo.by` and `apollo.detached`.
+
+From these, the title and the folder, the core works out what the terminal, its tab and its space
+are called. It is in the terminal's record as `names`, and every client shows that:
+
+| Of | First one that there is |
+| --- | --- |
+| Agent | The name a person gave it, its pane, or its tab when it is alone there; the name of `apc run --name`; the title of its session; its folder and the number of its pane, such as `api #2` |
+| Tab | The name a person gave it; what its first agent is called; without an agent, what its first terminal is called, such as `api #1` |
+| Space | The name a person gave it; the checkout of its first terminal |
+
+`names.agent` has the space in front of a title or a folder (`Shop · Fix the login`), and `names.short` doesn't.
+A name that a person gave, and one of `apc run --name`, stands alone.
 
 ## `apollo.space=<id or name>`, `apollo.tab=<id or name>`: a place for a program
 

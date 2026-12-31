@@ -60,25 +60,11 @@ impl AppWindow {
         if let Some(space) = id.and_then(|id| self.model.space(&id)) { return space.clone(); }
         let folder = was.and_then(|d| d.cwd.clone()).or_else(|| self.cwds.get(address).cloned())
             .or_else(|| self.live.get(address)?["cwd"].as_str().map(str::to_owned));
-        model::Space { id: String::new(), name: String::new(), folder: folder.unwrap_or_default(), machine: on(address).map(str::to_owned), tabs: vec![], active: None }
+        let name = self.model.names.get(address).map(|names| names.folder.clone()).unwrap_or_default();
+        model::Space { id: String::new(), name, folder: folder.unwrap_or_default(), machine: on(address).map(str::to_owned), tabs: vec![], active: None }
     }
 
     pub(super) fn came_from_name(&self, address: &str) -> String { self.model.space_name(&self.came_from(address), &home()) }
-
-    /// What the lists call one in the background that no agent there started: as its pane or its tab
-    /// was called, else by what it says it is at work on. None: it has nothing of that.
-    pub(super) fn was_called(&self, address: &str) -> Option<String> {
-        if !self.is_unplaced(address) || self.has_starter(address) { return None; }
-        let program = self.program(address)["name"].as_str().unwrap_or_default().to_owned();
-        let was = self.detached(address).and_then(|d| d.label.clone().filter(|l| !l.is_empty()).or_else(|| d.tab_name.clone().filter(|t| !t.is_empty() && *t != program)));
-        was.or_else(|| {
-            let title = self.live.get(address)?["title"].as_str()?;
-            // Without the sign for its status. A folder or a prompt says less than its program.
-            let said = title.trim_start_matches(|c: char| !c.is_alphanumeric() && !"([{\"'“‘«「/~".contains(c)).trim();
-            let tells = !said.is_empty() && said != address && !said.eq_ignore_ascii_case(&program) && !said.starts_with(['/', '~']) && !said.contains('@');
-            tells.then(|| said.to_owned())
-        })
-    }
 
     /// As `agents()` lists them, at its end.
     pub(super) fn background_json(&self, home: &str, shown: Option<&str>) -> Vec<Value> {

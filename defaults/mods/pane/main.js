@@ -60,7 +60,7 @@ export default class Pane extends View {
     const t = theme();
     const p = this.me();
     if (!p) return div();
-    const name = p.agent_name || p.name || (!p.program?.agent && !p.status && p.default_name) || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const name = p.names?.short ?? p.name ?? p.default_name; // One with a mod has no terminal.
     const pic = icon(p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;

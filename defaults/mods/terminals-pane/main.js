@@ -37,8 +37,8 @@ export default class TerminalsPane extends View {
     const pane = p.pane;
     const g = p.program;
     const where = folder(p.cwd);
-    // Shells often put the folder in their title already.
-    const title = p.agent_name || p.name || (!g?.agent && !p.status && p.default_name) || p.title || "shell";
+    // A name often has the folder in it already.
+    const title = p.names?.short ?? p.name ?? p.default_name;
     const dir = where && !title.includes(where) && !/^[~/]/.test(title) ? where : "";
     return h_flex()
       .id(`tm-head-${pane}`)

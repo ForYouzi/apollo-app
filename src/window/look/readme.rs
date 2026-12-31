@@ -143,8 +143,46 @@ fn child(address: &str, name: &str, cwd: &str, argv: &[&str], status: (&str, &st
     child
 }
 
+/// The names that core gives these: by a person, else by the title of the session, else by the folder and the number
+/// of the pane. A tab is called after its first agent, else after its first terminal.
+fn called(mut world: World) -> World {
+    let folder = |t: &Value| t["cwd"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+    let given = |t: &Value| t["labels"]["apollo.name"].as_str().map(str::to_owned);
+    for (machine, document) in &world.documents {
+        for space in document["spaces"].as_array().unwrap() {
+            let space_name = space["name"].as_str().unwrap();
+            for tab in space["tabs"].as_array().unwrap() {
+                let node: Node = serde_json::from_value(tab["root"].clone()).unwrap();
+                let mut all = Vec::new();
+                for pane in node.panes() {
+                    let address = model::addresses(pane).remove(0);
+                    let address = if machine.is_empty() { address } else { format!("{machine}/{address}") };
+                    let t = world.terminals.iter().position(|t| t["address"] == address.as_str()).unwrap();
+                    let record = &world.terminals[t];
+                    let title = record["title"].as_str().unwrap().trim_start_matches("\u{2733} ");
+                    let number = pane.id.rsplit('p').next().unwrap();
+                    let short = given(record).unwrap_or_else(|| if record["status"].is_null() || title.is_empty() { format!("{} #{number}", folder(record)) } else { title.to_owned() });
+                    all.push((t, short, !record["status"].is_null()));
+                }
+                let first = all.iter().find(|(.., agent)| *agent).unwrap_or(&all[0]).1.clone();
+                let tab_name = tab["name"].as_str().filter(|name| !name.is_empty()).map_or(first, str::to_owned);
+                for (t, short, _) in all {
+                    let t = &mut world.terminals[t];
+                    let named = given(t).is_some();
+                    t["names"] = json!({ "agent": if named { short.clone() } else { format!("{space_name} \u{b7} {short}") }, "short": short, "given": named, "tab": tab_name, "workspace": space_name, "folder": folder(t), "cwd": t["cwd"] });
+                }
+            }
+        }
+    }
+    for t in world.terminals.iter_mut().filter(|t| t["parent"].is_string()) {
+        t["names"] = json!({ "agent": given(t), "short": given(t), "given": true, "folder": folder(t), "cwd": t["cwd"] });
+    }
+    world
+}
+
 /// A project of this computer: three spaces, with an agent of another kind or state in each. One of
-/// them started two more, and one goes to the background (`on_this_computer`).
+/// them started two more, one has a name from a person, one is new and has nothing to do yet, and one goes to the
+/// background (`on_this_computer`).
 fn here(home: &str) -> World {
     let at = |folder: &str| format!("{home}/{folder}");
     let (shop, docs, infra) = (at("storefront"), at("docs-site"), at("infra"));
@@ -154,22 +192,23 @@ fn here(home: &str) -> World {
             terminal("t2", "zsh", &shop, &["zsh"], None, labels("w1", "w1:t1")),
             terminal("t3", "zsh", &shop, &["zsh"], None, labels("w1", "w1:t2")),
             terminal("t4", "✳ Add a cart discount", &shop, &["claude"], Some(("claude-code", "working")), labels("w1", "w1:t3")),
-            terminal("t5", "Fix the login redirect", &shop, &["codex"], Some(("codex", "blocked")), labels("w1", "w1:t4")),
+            terminal("t5", "Read the discount change", &shop, &["codex"], Some(("codex", "blocked")), json!({ "apollo.space": "w1", "apollo.tab": "w1:t4", "apollo.name": "Reviewer", "apollo.name-kind": "codex" })),
             terminal("t6", "✳ Write the install page", &docs, &["claude"], Some(("claude-code", "idle")), labels("w2", "w2:t1")),
             terminal("t7", "Move CI to arm64", &infra, &["copilot"], Some(("copilot", "working")), labels("w3", "w3:t1")),
             child("t8", "Write the cart tests", &shop, &["claude"], ("claude-code", "working"), "t4"),
             child("t9", "Check the rounding", &shop, &["codex"], ("codex", "idle"), "t4"),
+            terminal("t12", "", &shop, &["claude"], Some(("claude-code", "idle")), labels("w1", "w1:t5")),
             // Without labels: with those of a tab, the window would put it back there.
             terminal("t11", "✳ Look for dead links", &docs, &["claude"], Some(("claude-code", "working")), json!({})),
         ],
         screens: screens(&[("t1", DEV), ("t2", TREE), ("t3", DIFF), ("t4", DISCOUNT), ("t6", INSTALL), ("t8", CART_TESTS)]),
         documents: [(String::new(), json!({ "spaces": [
             { "id": "w1", "name": "storefront", "folder": shop, "tabs": [
-                tab("w1:t1", "dev server", "row", &[("w1:p1", "t1", ""), ("w1:p2", "t2", "")]), tab("w1:t2", "tests", "row", &[("w1:p3", "t3", "")]),
-                tab("w1:t3", "", "row", &[("w1:p4", "t4", "")]), tab("w1:t4", "", "row", &[("w1:p5", "t5", "")]),
+                tab("w1:t1", "dev server", "row", &[("w1:p1", "t1", ""), ("w1:p3", "t2", "")]), tab("w1:t2", "tests", "row", &[("w1:p4", "t3", "")]),
+                tab("w1:t3", "", "row", &[("w1:p5", "t4", "")]), tab("w1:t4", "", "row", &[("w1:p6", "t5", "")]), tab("w1:t5", "", "row", &[("w1:p2", "t12", "")]),
             ] },
-            { "id": "w2", "name": "docs-site", "folder": docs, "tabs": [tab("w2:t1", "", "row", &[("w2:p6", "t6", "")]), tab("w2:t2", "", "row", &[("w2:p8", "t11", "")])] },
-            { "id": "w3", "name": "infra", "folder": infra, "tabs": [tab("w3:t1", "", "row", &[("w3:p7", "t7", "")])] },
+            { "id": "w2", "name": "docs-site", "folder": docs, "tabs": [tab("w2:t1", "", "row", &[("w2:p1", "t6", "")]), tab("w2:t2", "", "row", &[("w2:p2", "t11", "")])] },
+            { "id": "w3", "name": "infra", "folder": infra, "tabs": [tab("w3:t1", "", "row", &[("w3:p1", "t7", "")])] },
         ] }))].into(),
         machines: json!({ "machines": [] }),
         ..Default::default()
@@ -195,7 +234,7 @@ fn with_devbox(home: &str, lost: bool) -> World {
             (String::new(), json!({ "spaces": [{ "id": "w1", "name": "storefront", "folder": shop, "tabs": [tab("w1:t1", "", "row", &[("w1:p1", "t1", "")])] }] })),
             ("devbox".into(), json!({ "spaces": [
                 { "id": "w1", "name": "api", "folder": api, "tabs": [tab("w1:t1", "api server", "row", &[("w1:p1", "t1", ""), ("w1:p2", "t2", "")]), tab("w1:t2", "", "row", &[("w1:p3", "t3", "")])] },
-                { "id": "w2", "name": "training", "folder": training, "tabs": [tab("w2:t1", "", "row", &[("w2:p4", "t4", "")])] },
+                { "id": "w2", "name": "training", "folder": training, "tabs": [tab("w2:t1", "", "row", &[("w2:p1", "t4", "")])] },
             ] })),
         ].into(),
         files: vec![format!("{api}/redirect.ts")],
@@ -235,9 +274,9 @@ fn readme() {
     // Since when each agent does what it does.
     let start = Instant::now();
     let (mut world, since) = if run == "readme-here" {
-        (here(&home), vec![("t5", "blocked", 2), ("t7", "working", 6), ("t4", "working", 14), ("t6", "idle", 41), ("t8", "working", 4), ("t9", "idle", 3), ("t11", "working", 22)])
+        (called(here(&home)), vec![("t5", "blocked", 2), ("t7", "working", 6), ("t4", "working", 14), ("t6", "idle", 41), ("t8", "working", 4), ("t9", "idle", 3), ("t11", "working", 22), ("t12", "idle", 1)])
     } else {
-        (with_devbox(&home, run == "readme-away"), vec![("t1", "working", 14), ("devbox/t3", "blocked", 2), ("devbox/t4", "working", 48), ("t2", "working", 4), ("devbox/t5", "idle", 9)])
+        (called(with_devbox(&home, run == "readme-away")), vec![("t1", "working", 14), ("devbox/t3", "blocked", 2), ("devbox/t4", "working", 48), ("t2", "working", 4), ("devbox/t5", "idle", 9)])
     };
     let since: serde_json::Map<_, _> = since.into_iter().map(|(agent, status, minutes)| (agent.to_owned(), json!({ "s": status, "at": minutes_ago(minutes) }))).collect();
     let store = mods::app_dir().join("data/sheet-side/store-lists.json");
@@ -260,7 +299,7 @@ fn readme() {
 fn on_this_computer(look: &mut Look, home: &str) {
     look.run("agent.background", json!({ "terminal": "t11" }));
     look.wait();
-    look.run("pane.focus", json!({ "pane": "w1:p2" }));
+    look.run("pane.focus", json!({ "pane": "w1:p3" }));
     shoot(look, "hero");
     look.click(247., 21., 1);
     look.point(700., 500.);
@@ -321,8 +360,8 @@ fn on_this_computer(look: &mut Look, home: &str) {
 
     // The menu of an agent, by the right button on its card.
     look.run("space.select", json!({ "id": "w2" }));
-    let at = point(px(214.), px(560.));
-    look.point(214., 560.);
+    let at = point(px(214.), px(606.));
+    look.point(214., 606.);
     look.cx.update_window(look.window, |_, window, cx| window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
         button: gpui::MouseButton::Right, position: at, click_count: 1, ..Default::default()
     }), cx)).unwrap();

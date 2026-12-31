@@ -247,12 +247,12 @@ pub fn word(text: &str) -> &str {
     if plain { text } else { "something unusual" }
 }
 
-/// Labels as the core keeps them, by what a line calls them. An agent's name is `agent_name`: its
-/// label can be from an agent that ran there before.
+/// The names that people gave, by what a line calls them. An agent's name is `agent_name`: its label
+/// can be from an agent that ran there before. Never `names`: a program's title can be in there.
 fn known_as(address: &str, record: &Value) -> String {
     const LONGEST: usize = 60;
     let label = |key: &str| record["labels"][key].as_str();
-    let names = [("agent", record["agent_name"].as_str()), ("pane", label("apollo.pane-name")), ("space", label("apollo.space-name"))];
+    let names = [("agent", record["agent_name"].as_str()), ("pane", label("apollo.given-pane")), ("space", label("apollo.given-space"))];
     let names = names.into_iter().filter_map(|(what, name)| {
         let name = name.filter(|name| !name.trim().is_empty())?;
         let mut short: String = name.chars().take(LONGEST).collect();
@@ -356,12 +356,14 @@ mod tests {
     #[test]
     fn a_terminal_has_the_names_there_are_as_core_says_them() {
         assert_eq!(known_as("box/t7", &json!({"labels": {"note": "private", "apollo.name": "of another agent"}})), "box/t7");
-        assert_eq!(known_as("t7", &json!({"agent_name": " ", "labels": {"apollo.pane-name": ""}})), "t7");
-        let labels = json!({"apollo.space-name": "storefront", "apollo.pane-name": "storefront #1"});
-        assert_eq!(known_as("t7", &json!({"agent_name": "Fix login", "labels": labels})), r#"t7 (agent "Fix login", pane "storefront #1", space "storefront")"#);
+        assert_eq!(known_as("t7", &json!({"agent_name": " ", "labels": {"apollo.given-pane": ""}})), "t7");
+        let labels = json!({"apollo.given-space": "storefront", "apollo.given-pane": "server", "apollo.pane-name": "storefront #1", "apollo.space-name": "old"});
+        assert_eq!(known_as("t7", &json!({"agent_name": "Fix login", "labels": labels})), r#"t7 (agent "Fix login", pane "server", space "storefront")"#);
+        let names = json!({"agent": "SECRET", "short": "SECRET", "given": true, "tab": "SECRET", "workspace": "SECRET", "folder": "SECRET", "cwd": "/SECRET"});
+        assert_eq!(known_as("t7", &json!({"title": "SECRET", "names": names, "labels": {}})), "t7");
         assert_eq!(known_as("t7", &json!({"name": "web", "agent_name": r#"修复 "b" \n"#})), r#"t7 (web, agent "修复 \"b\" \\n")"#);
         for (long, short) in [("界".repeat(60), "界".repeat(60)), ("界".repeat(61), "界".repeat(60) + "…")] {
-            assert_eq!(known_as("t7", &json!({"labels": {"apollo.pane-name": long}})), format!("t7 (pane \"{short}\")"));
+            assert_eq!(known_as("t7", &json!({"labels": {"apollo.given-pane": long}})), format!("t7 (pane \"{short}\")"));
         }
     }
 

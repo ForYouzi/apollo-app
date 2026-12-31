@@ -143,7 +143,7 @@ impl AppWindow {
         }
         if !changed { return; }
         logs::know(&self.live);
-        mods::publish_agent_names(&given);
+        mods::publish_agent_names(&given.into_iter().map(|(address, name)| { let names = json!(self.names_of(&address)); (address, (name, names)) }).collect());
         self.publish(cx);
         self.refresh_snapshot_mods(cx);
         cx.notify();
@@ -382,7 +382,7 @@ impl AppWindow {
         let status = self.model.status(address).map(|s| if s == "done" { "idle" } else { s });
         json!({
             "address": address, "pane": "", "space": space.id, "space_name": self.model.space_name(space, home),
-            "tab": "", "tab_index": 0, "tab_name": "", "pane_name": null, "agent_name": self.agent_name(address),
+            "tab": "", "tab_index": 0, "tab_name": "", "pane_name": null, "agent_name": self.agent_name(address), "names": self.names_of(address),
             "status": status, "app": agent.and_then(|a| a.app.clone()), "program": self.program(address),
             "title": record.and_then(|r| r["title"].as_str()).unwrap_or_default(),
             "seq": agent.map_or(0, |a| a.seq), "since": record.and_then(crate::apc::agent_since),

@@ -2,7 +2,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, spaces, run, theme, machineLabel, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "apollo";
+import { agents, run, theme, machineLabel, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout } from "apollo";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -25,34 +25,6 @@ function toggleSidebar() {
   run("layout.resize", { id: "sidebar", px: narrow() ? (shared("sidebar.width") ?? 268) : window()?.platform === "macos" ? 76 : 44 });
 }
 
-// Drops what an agent puts before its title: a status glyph or spinner and the separator
-// after it ("✦  Working", "⠋ - Thinking"), and Codex's blinking "[ ! ] " / "[ . ] " mark.
-// Stops at an opening bracket or quote, so a title that starts with one ("[web] login") keeps it,
-// and at an emoji ("🔴 login", "❤️ deploy"), except for known status marks.
-const clean = (s) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
-
-function leadPanes(all) {
-  const leads = new Map();
-  for (const p of all) {
-    if (!p.terminal) continue;
-    const current = leads.get(p.tab);
-    // First agent, else first focused terminal, else first terminal in the tab.
-    if (!current || (!current.program?.agent && (p.program?.agent || (!current.focused && p.focused)))) leads.set(p.tab, p);
-  }
-  return leads;
-}
-
-function title(tab, l) {
-  const prog = l?.program?.name;
-  // A pane's name (pane.rename, a pane or an agent row) stands for it, as a tab's name does.
-  const fixed = l?.name ?? l?.pane_name;
-  if (fixed && (!tab.named || (tab.automatic && tab.name === prog))) return fixed;
-  const live = clean(l?.title);
-  // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
-  const path = /^[~/]|^[A-Za-z]:\\/.test((l?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling = live && live !== (l?.terminal ?? l?.address) && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== l?.program?.key;
-  return (!tab.named || (tab.automatic && tab.name === prog)) && telling ? live : tab.name;
-}
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
@@ -85,8 +57,6 @@ function families(list) {
 
 // One that another agent started, without a pane of its own; it opens over the tab.
 const paneless = (a) => a.pane === "";
-// What it is called: the name someone gave it, else the core's.
-const called = (k) => k.agent_name || k.name || k.template || k.program?.name || k.address;
 const goTo = (a) => paneless(a) ? run("terminal.peek", { terminal: a.address }) : run("pane.focus", { pane: a.pane });
 
 export default class Agents extends View {
@@ -171,11 +141,8 @@ export default class Agents extends View {
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
-    const live = terminals();
     const now = Date.now();
     this.track(list, now);
-    const tabCounts = new Map();
-    for (const a of list) if (!paneless(a)) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
     // An agent moves with those it started. One of them that needs the person lifts them all.
     const all = families(list), lead = (family) => family.find((a) => a.status === "blocked") ?? family[0];
@@ -190,40 +157,11 @@ export default class Agents extends View {
     list = [...pinned, ...rest.flat(), ...background];
     setAgentOrder(list.map((a) => a.address));
 
-    // A row reads "space \u00b7 detail": the detail is a tab someone named or the
-    // agent's own title, never an automatic tab number unless two rows would
-    // otherwise read the same.
-    // Read the pane snapshot once: every host read copies the whole list into JS.
-    const leads = leadPanes(panes());
-    const terms = new Map(live.map((k) => [k.address, k]));
-    const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
-    // A number is the tab's automatic name, unless it is a pane's own name.
-    const fixed = new Set();
-    const labels = new Map(list.map(a => {
-      // As its pane is called: the agent's name, then the pane's.
-      const term = terms.get(a.address) ?? a;
-      // One whose pane was taken away is called as its row was before that.
-      const alone = a.background && !a.starter;
-      const given = a.agent_name || a.pane_name || (paneless(a) && (alone && title({ name: a.tab_name, named: Boolean(a.tab_name), automatic: true }, a) || called(term)));
-      if (given) { fixed.add(a.address); return [a.address, given]; }
-      const tab = tabs.get(a.tab);
-      const many = tabCounts.get(a.tab) > 1;
-      const l = many ? a : leads.get(a.tab);
-      const shown = tab ? title(many ? { ...tab, named: false } : tab, l) : (a.title || a.program?.name || "");
-      if (shown && shown === (l?.name ?? l?.pane_name)) fixed.add(a.address);
-      return [a.address, shown];
-    }));
+    const labels = new Map(list.map((a) => [a.address, a.names.short]));
     const label = (a) => labels.get(a.address);
-    const detail = new Map(list.map(a => [a.address, /^\d+$/.test(label(a)) && !fixed.has(a.address) ? null : label(a)]));
-    const seen = {};
-    for (const a of list) { const k = `${a.space_name}\u0000${detail.get(a.address) ?? ""}`; seen[k] = (seen[k] ?? 0) + 1; }
-    for (const a of list) {
-      if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
-    }
 
     const row = (a, i) => {
       const pic = icon(a.program, 16, t.foreground);
-      const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
       const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
       if (collapsed) {
@@ -264,10 +202,10 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
-      // Under a space header the space goes without saying; an automatic tab number says nothing.
+      // Under a space header the space goes without saying.
       // Without a space header above (priority, pinned) the row names its space.
       const full = byPriority || isPinned || a.background;
-      const name = full ? a.space_name || label(a) : more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
+      const name = full && a.space_name || label(a);
       return h_flex()
         .id(`ag-${a.address}`)
         .px(8)
@@ -291,8 +229,8 @@ export default class Agents extends View {
         .on_mouse_down("right", () => this.menu(a))
         .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).child(pic)))
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
-          .child(div().min_w(0).max_w(full && more ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
-          .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${more}`))))
+          .child(div().min_w(0).max_w(full ? 120 : 200).truncate().text_color(idle ? t.muted : t.foreground).child(name))
+          .when(full, el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`\u00b7 ${label(a)}`))))
         .when(Boolean(machine), el => el.child(div().text_size("small").text_color(t.dim).child(machineLabel(machine))))
         .when(this.hovered === a.address && !a.starter, el => el.child(pin))
         .when((this.hovered !== a.address || Boolean(a.starter)) && Boolean(when), el => el.child(div().flex_none().text_size("small").text_color(t.dim).child(duration(now - when))))

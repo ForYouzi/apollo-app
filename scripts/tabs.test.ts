@@ -108,11 +108,9 @@ test("each wheel notch switches one tab", () => {
   expect(commands).toEqual(["tab.next", "tab.next", "tab.prev"]);
 });
 
-const label = new Function("View", `${source.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "class Tabs")}; return label;`)(class {});
+const claude = { program: { name: "Claude Code", key: "claude", agent: true } };
 
-const claude = { program: { name: "Claude Code", key: "claude", agent: true }, title: "my-task" };
-
-test("opening an agent from the + menu leaves the tab label free to follow the shell and the next agent", async () => {
+test("opening an agent from the + menu gives the tab no name, so it follows what runs there", async () => {
   const menuSource = await readFile(new URL("../defaults/mods/new-menu/main.js", import.meta.url), "utf8");
   const launches: { name?: string; space: string; argv: string[] }[] = [];
   const globals = {
@@ -133,10 +131,7 @@ test("opening an agent from the + menu leaves the tab label free to follow the s
   for (const launch of launches) {
     expect(launch.space).toBe("s1");
     expect(launch.argv).toEqual(["claude"]);
-    const tab = { name: launch.name || "2", named: Boolean(launch.name) };
-    expect(label(tab, { program: claude.program })).toBe("Claude Code");
-    expect(label(tab, { program: { name: "bash" } })).toBe("bash");
-    expect(label(tab, { program: { key: "codex", name: "Codex", agent: true } })).toBe("Codex");
+    expect(launch.name).toBeUndefined();
   }
 
   // The menu is as tall as its rows: one that is shorter squeezes the agents together.
@@ -149,56 +144,6 @@ test("opening an agent from the + menu leaves the tab label free to follow the s
     const drawn: Element = menu.render();
     expect(px(drawn, "h")).toBe(2 * px(drawn, "p") + drawn.nodes.reduce((sum, child) => sum + tall(child) + 2 * px(child, "my"), 0));
   }
-});
-
-test("a tab Apollo named after its agent follows the agent's session title", () => {
-  expect(label({ name: "Claude Code", named: true, automatic: true }, claude)).toBe("my-task");
-  expect(label({ name: "", named: false }, claude)).toBe("my-task");
-  expect(label({ name: "", named: false }, { ...claude, title: "✦ [web] login" })).toBe("[web] login");
-  expect(label({ name: "Claude Code", named: true, automatic: true }, { ...claude, title: "renamed-task" })).toBe("renamed-task");
-  // One it named otherwise keeps that, as before.
-  expect(label({ name: "reviewer", named: true, automatic: true }, claude)).toBe("reviewer");
-});
-
-test("an empty OSC title published as the terminal address keeps the program label", () => {
-  for (const terminal of ["t2", "remote/t2"]) {
-    const lead = { ...claude, terminal, title: terminal };
-    expect(label({ name: "2", named: false }, lead)).toBe("Claude Code");
-    expect(label({ name: "Claude Code", named: true }, lead)).toBe("Claude Code");
-    expect(label({ name: "fix login", named: true }, lead)).toBe("fix login");
-    expect(label({ name: "2", named: false }, { ...lead, title: "renamed-task" })).toBe("renamed-task");
-  }
-});
-
-test("a name the person gave stays", async () => {
-  expect(label({ name: "fix login", named: true }, claude)).toBe("fix login");
-  // Also the program's own, in every bar and list, whatever its pane is called.
-  const read = async (mod: string, name: string) => {
-    const text = await readFile(new URL(`../defaults/mods/${mod}`, import.meta.url), "utf8");
-    return new Function(`${/^const clean = .*$/m.exec(text)![0]}\n${new RegExp(`^function ${name}\\(tab[^]*?\\n}`, "m").exec(text)![0]}; return ${name};`)();
-  };
-  for (const [mod, name] of [["tabs/main.js", "label"], ["sheet-tabs/main.js", "label"], ["picker/main.js", "label"], ["agents/main.js", "title"]]) {
-    const call = await read(mod, name);
-    for (const lead of [claude, { ...claude, name: "server" }]) {
-      expect([mod, call({ name: "Claude Code", named: true, automatic: false }, lead)]).toEqual([mod, "Claude Code"]);
-      expect([mod, call({ name: "Claude Code", named: true, automatic: true }, lead)]).toEqual([mod, (lead as { name?: string }).name ?? "my-task"]);
-    }
-  }
-});
-
-test("a title that says nothing new keeps the tab's own name", () => {
-  expect(label({ name: "Claude Code", named: true }, { ...claude, title: "Claude Code" })).toBe("Claude Code");
-  expect(label({ name: "Claude Code", named: true }, { ...claude, title: "me@build-box" })).toBe("Claude Code");
-  expect(label({ name: "", named: false }, { ...claude, title: "" })).toBe("Claude Code");
-  expect(label({ name: "", named: false }, { ...claude, title: "~/src/api" })).toBe("Claude Code");
-  expect(label({ name: "", named: false }, { ...claude, title: "✦ /tmp" })).toBe("Claude Code");
-});
-
-test("a shell's title never replaces its tab's name", () => {
-  const shell = { program: { name: "zsh", key: "zsh" }, title: "vim notes.md" };
-  expect(label({ name: "", named: false }, shell)).toBe("zsh");
-  expect(label({ name: "notes", named: true }, shell)).toBe("notes");
-  expect(label({ name: "", named: false }, undefined)).toBe("Terminal");
 });
 
 const sheetSource = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
@@ -220,7 +165,7 @@ function sheetTabs(tabIds: string[], hidden?: string[], facts: Record<string, ob
   const globals = {
     ...values, v_flex: element, theme: () => sheetTheme, checking: () => true,
     machines: () => [{ name: null, connected: true }, { name: "devbox", connected: true }, { name: "lab", connected: false }],
-    spaces: () => ids.length ? [{ active: true, ...facts.space, tabs: ids.map(id => ({ id, named: true, name: id, ...facts[id] })) }] : [],
+    spaces: () => ids.length ? [{ active: true, ...facts.space, tabs: ids.map(id => ({ id, named: true, name: id, title: id, ...facts[id] })) }] : [],
     props: () => ({ hidden }), closeOverlay() {},
     run: (_command: string, { id }: { id: string }) => picked.push(id),
     openOverlay: ({ props }: { props: { hidden: string[] } }) => overlays.push(props.hidden),
@@ -315,6 +260,14 @@ test("one line marks the tab you are in, and no tab is filled, whatever its agen
   const root = sheetTabs(["a", "b", "c", "d"], undefined, { a: { status: "working" }, b: { active: true, status: "blocked" }, c: { status: "done" } }).render();
   expect(["a", "b", "c", "d"].map(id => Boolean(root.findById(`tab-${id}`)!.findById("tab-indicator")))).toEqual([false, true, false, false]);
   for (const id of ["a", "b", "c", "d"]) expect(root.findById(`tab-${id}`)!.calls.bg).toBeUndefined();
+});
+
+test("a tab is called as the app calls it, not by its number or a name of before", () => {
+  const texts = (el: Element): string[] => el.nodes.flatMap((node) => typeof node === "string" ? [node] : node ? texts(node) : []);
+  const facts = { a: { name: "1", named: false, title: "Fix the login" }, b: { name: "Claude Code", named: true, automatic: true, title: "web #2" } };
+  const bar = sheetTabs(["a", "b"], undefined, facts).render();
+  expect(["a", "b"].map((id) => texts(bar.findById(`tab-${id}`)!)[0])).toEqual(["Fix the login", "web #2"]);
+  expect(texts(sheetTabs(["a", "b"], ["b"], facts).render())).toEqual(["web #2"]);
 });
 
 test("a long overflow menu scrolls to the keyboard selection in both directions", () => {
