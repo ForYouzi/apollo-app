@@ -314,7 +314,7 @@ Linux 和 Windows 把 Ctrl+A 留给 shell；需要时可在 `keys.json` 中绑�
 Apollo 在自己的主目录 `~/.config/apollo-app` 中写入 `app.log`。每条记录占一行：UTC 时间、级别、应用及其进程 ID，以及发生的事情。
 
 ```text
-2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.2
+2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.3
 2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.2
 2026-12-29T17:31:40.007Z info  app[4242]: machine "devbox": unreachable
 2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "server", space "storefront"): core says unavailable

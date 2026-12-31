@@ -328,7 +328,7 @@ fn on_this_computer(look: &mut Look, home: &str) {
     look.close();
 
     // A comment as the page saves it, and the pointer on its line.
-    look.point(700., 287.);
+    look.point(700., 321.);
     let line = "return Math.round(sum * (1 - discount));";
     mods::set_shared(format!("changes.review {}", json!([null, format!("{home}/storefront")])), json!({ "comments": [
         { "id": "c1", "path": "src/lib/price.ts", "side": "n", "line": 6, "text": line, "code": format!("  {line}"), "body": "Cap the discount at 1, so a total is never below zero." },
@@ -345,7 +345,7 @@ fn on_this_computer(look: &mut Look, home: &str) {
     look.run("layout.show", json!({ "id": "panel" }));
     look.wait();
     // Opens tests, src and src/lib: that is where files changed.
-    for y in [116., 88., 116.] { look.click(990., y, 1); }
+    for y in [150., 122., 150.] { look.click(990., y, 1); }
     look.point(700., 600.);
     look.wait();
     shoot(look, "files");
