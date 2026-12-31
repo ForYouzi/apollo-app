@@ -292,7 +292,7 @@ fn everything_has_one_name(on: Option<&str>) {
             here == there && here.as_array().unwrap().iter().map(|one| json!([one[1], one[2], one[3], one[4]])).collect::<Vec<_>>() == expected.iter().map(|one| json!(one)).collect::<Vec<_>>()
         });
     };
-    look.run("space.new", json!({ "folder": folder, "argv": ["/bin/sh"], "machine": on.unwrap_or_default() }));
+    look.run("space.new", json!({ "folder": folder, "argv": [sh()], "machine": on.unwrap_or_default() }));
     step(&mut look, "a shell", &[["shop \u{b7} shop #1", "shop #1", "shop #1", "shop"]]);
     look.run("tab.new", json!({ "folder": folder, "argv": agent }));
     until(&mut look, "the agent", |look| agents(look).len() == 1);
