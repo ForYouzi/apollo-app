@@ -1101,6 +1101,59 @@ fn names_of_core(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn an_agent_is_what_core_found_or_what_the_app_knows() {
+    in_own_process("agents_of_core");
+}
+
+#[gpui::test]
+fn agents_of_core(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("agents_of_core") { return; }
+    let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let record = |address: &str, argv: Value, agent: Option<Value>| {
+        let mut record = json!({"address":address,"state":"live","title":"","labels":{"apollo.conversation":"claude/old","apollo.conversation-pid":"20"},"foreground":{"pid":20,"argv":argv},"status":null});
+        if let Some(agent) = agent { record["agent"] = agent; }
+        record
+    };
+    let found = |pid: u32, group: Value| Some(json!({"kind":"amp","pid":pid,"started_ms":1,"group":group,"conversation":"one"}));
+    let node = json!(["node", "/srv/start.js"]);
+    // What core lists, and the kind of agent that is in the list. `None`: none is.
+    let cases = [
+        (record("t1", node.clone(), found(20, json!(20))), Some("amp")),
+        // Below npm's launcher, which leads the group.
+        (record("t1", node.clone(), found(31, json!(20))), Some("amp")),
+        // Windows has no groups.
+        (record("t1", node.clone(), found(31, Value::Null)), Some("amp")),
+        // One from before: something else is in front by now.
+        (record("t1", node.clone(), found(9, json!(9))), None),
+        // Core knows none, or is an older one: the table of the app has more.
+        (record("t1", json!(["goose"]), Some(Value::Null)), Some("goose")),
+        (record("t1", json!(["claude"]), None), Some("claude")),
+        (record("t1", node, Some(Value::Null)), None),
+    ];
+    for (record, kind) in cases {
+        view.update_in(cx, |this, window, cx| {
+            this.core = crate::apc::with_test_rpc(|_| Some(Ok(json!({}))));
+            if this.model.space("s").is_none() { this.model.add_space("s", "", "/src", crate::model::Tab::new("t", "", "p", "t1")); }
+            this.terminals_listed(json!({"terminals":[record]}), window, cx);
+            this.publish(cx);
+            let listed = crate::mods::published("agents").as_array().unwrap().clone();
+            assert_eq!(listed.first().map(|agent| agent["program"]["key"].as_str().unwrap()), kind, "{record}");
+            assert_eq!((this.agent_kind("t1").as_deref(), this.model.status("t1")), (kind, kind.map(|_| "idle")), "{record}");
+            let said = if kind == Some("amp") { "one" } else { "old" };
+            assert_eq!(this.conversation("t1", record.as_object().unwrap()), Some(said), "{record}");
+            // The shell is in front while it is stopped.
+            let mut stopped = record.clone();
+            stopped["suspended"] = true.into();
+            if kind == Some("amp") {
+                this.terminals_listed(json!({"terminals":[stopped]}), window, cx);
+                assert_eq!(this.model.status("t1"), None);
+            }
+        });
+    }
+}
+
+#[test]
 fn an_agent_that_another_one_started_calls_once_when_it_needs_the_person() {
     in_own_process("child_calls");
 }

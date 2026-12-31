@@ -2385,7 +2385,7 @@ impl AppWindow {
     /// How a terminal shows (`program` for mods): its agent, else what it runs.
     fn program(&self, addr: &str) -> Value {
         let rec = self.live.get(addr).and_then(Value::as_object);
-        program_of(rec.and_then(|r| r.get("report")).unwrap_or(&Value::Null), rec.and_then(running_argv))
+        program_of(rec.and_then(|r| r.get("report")).unwrap_or(&Value::Null), rec)
     }
 
     fn publish_layout_options(&self) -> bool {
@@ -2893,7 +2893,7 @@ impl AppWindow {
             obj.remove("progress"); // not shown, and old by the next listing
             let word = crate::apc::status_word(&report).clone();
             obj.insert("status".into(), word);
-            obj.insert("program".into(), program_of(&report, running_argv(obj)));
+            obj.insert("program".into(), program_of(&report, Some(obj)));
             obj.insert("report".into(), report);
             // As the panes show it: a spinning title would change every listing.
             if let Some(title) = obj.get("title").and_then(Value::as_str).map(|t| crate::terminal::shown_title(t).into_owned()) {
@@ -7322,10 +7322,7 @@ fn adoptable(record: &Value, space: &str, tab: Option<&str>, machine: Option<&st
 /// A known agent runs in a terminal: its foreground process (never its launch
 /// argv, which still names an agent after it exits) is one. The lists only hold
 /// terminals in panes, so parked helpers never show.
-fn runs_agent(record: &Value) -> bool {
-    let argv: Vec<String> = record.pointer("/foreground/argv").and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
-    crate::programs::runs_agent(&argv)
-}
+fn runs_agent(record: &Value) -> bool { record.as_object().is_some_and(agent_names::runs_known) }
 
 /// The agent after (or before) the one shown: from its own place when it's in
 /// the order (a kept sub-agent has one), else from its parent's.
@@ -7344,9 +7341,9 @@ fn step_agent(order: &[String], shown: Option<&str>, root: &dyn Fn(&str) -> Stri
     Some(order[i].clone())
 }
 
-fn program_of(report: &Value, argv: Option<&Value>) -> Value {
-    let app = report.get("app").and_then(Value::as_str);
-    let argv: Vec<String> = argv.and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
+fn program_of(report: &Value, record: Option<&serde_json::Map<String, Value>>) -> Value {
+    let app = report.get("app").and_then(Value::as_str).or_else(|| agent_names::found_kind(record?));
+    let argv: Vec<String> = record.and_then(running_argv).and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
     crate::programs::of(app, &argv)
 }
 
