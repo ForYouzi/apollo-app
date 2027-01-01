@@ -230,6 +230,7 @@ test("the header of a pane fades with the pane, but not what its agent needs", a
     const node: Drawn = { says, at: 1, children: [] };
     const el: any = new Proxy({}, { get: (_, key: string) => key === "node" ? node : (...args: any[]) => {
       if (key === "opacity") node.at = args[0];
+      if (key === "bg") node.says ||= `filled ${args[0]}`;
       if (key === "when" && args[0]) args[1](el);
       if (key === "child" && args[0] != null) node.children.push(typeof args[0] === "object" ? args[0].node : { says: String(args[0]), at: 1, children: [] });
       return el;
@@ -244,7 +245,7 @@ test("the header of a pane fades with the pane, but not what its agent needs", a
     const draw = (pane: object, connected = true) => {
       const all = { pane: "p", terminal: "devbox/t1", tab: "t", names: { short: "Orders API" }, cwd: "/far/api", program, status: "blocked", ...pane };
       const Pane = new Function("View", "agents", "div", "svg", "image", "h_flex", "machineLabel", "machines", "panes", "props", "run", "spaces", "theme", "home", source)(
-        class {}, () => [], () => element(), element, element, () => element(), (m: string) => m, () => [{ name: "devbox", connected }], () => [all], () => ({ pane: "p" }), () => {}, () => [{ name: "Shop", tabs: [{ id: "t" }] }], () => ({ blocked: "#ff0000" }), () => "/home/me");
+        class {}, () => [], () => element(), element, element, () => element(), (m: string) => m, () => [{ name: "devbox", connected }], () => [all], () => ({ pane: "p" }), () => {}, () => [{ name: "Shop", tabs: [{ id: "t" }] }], () => ({ blocked: "#ff0000", done: "#00ff00" }), () => "/home/me");
       const view = new Pane();
       view.init?.();
       return new Map(seen(view.render().node));
@@ -257,6 +258,7 @@ test("the header of a pane fades with the pane, but not what its agent needs", a
     }
     if (!mark) continue;
     expect(draw({ veil: 0.3, status: "working" }).get("mods/workspace-chrome/spinner.svg")).toBe(1);
+    expect(draw({ veil: 0.3, status: "done" }).get("filled #00ff00")).toBe(1);
     expect(draw({ veil: 0.3 }, false).get("devbox")).toBe(1);
   }
 });
