@@ -3,7 +3,7 @@
 //! `apollo-agents` knows; here it is read and written, through the core of the machine that the agent
 //! runs on, so this computer, WSL and other machines are the same.
 
-use crate::apc::{Core, error_kind};
+use crate::{apc::{Core, error_kind}, logs};
 use anyhow::{Context as _, Result, anyhow, bail};
 use apollo_agents::{Agent, Os, hooks::{self, Files, Hook, HookState, Machine, Step}};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -83,10 +83,18 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(not(test))]
 pub fn renew(core: &Arc<Core>) {
     let core = core.clone();
-    std::thread::spawn(move || match There::new(core, None).and_then(|there| there.renew()) {
-        Ok(done) => for agent in done { crate::logs::info!("the hook of {} is written again: it was of an older version", hooks::name(agent)); },
-        Err(e) => crate::logs::debug!("cannot look after the hooks of agents: {}", crate::logs::why(e.as_ref())),
+    std::thread::spawn(move || match There::new(core, None).and_then(There::as_the_agents_see_it) {
+        Ok(there) => drop(there.renew()),
+        Err(e) => logs::debug!("cannot look after the hooks of agents: {}", logs::why(e.as_ref())),
     });
+}
+
+/// The version that a file of ours says at its start; none when it isn't ours or doesn't say one.
+fn version_of_ours(bytes: &[u8]) -> Option<u32> {
+    let text = String::from_utf8_lossy(bytes);
+    let says = |what: &str| text.lines().take(10).find_map(|line| line.trim().trim_start_matches(['/', '#']).trim().strip_prefix(what).map(|rest| rest.trim().to_owned()));
+    says("APOLLO_INTEGRATION_ID=")?;
+    says("APOLLO_INTEGRATION_VERSION=")?.parse().ok()
 }
 
 #[cfg(test)]
@@ -109,6 +117,12 @@ impl std::fmt::Display for Changed {
 }
 
 impl std::error::Error for Changed {}
+
+/// Those of the variables that a shell wrote which move the folder of an agent.
+fn known(out: &str) -> BTreeMap<String, String> {
+    let lines = crate::remote_shell::written(out).lines().filter_map(|line| line.trim_end_matches('\r').split_once('='));
+    lines.filter(|(name, _)| hooks::VARIABLES.contains(name)).map(|(name, value)| (name.to_owned(), value.to_owned())).collect()
+}
 
 /// A machine, and its files through its core.
 struct There { core: Arc<Core>, on: Option<String>, machine: Machine }
@@ -136,8 +150,17 @@ impl There {
             return Ok(hooks::VARIABLES.iter().filter_map(|name| Some(((*name).to_owned(), std::env::var(name).ok()?))).collect());
         }
         let all = if self.machine.os == Os::Windows { self.exec(["cmd", "/c", "set"].map(str::to_owned).into())? } else { self.shell("env")? };
-        let lines = crate::remote_shell::written(&all.1).lines().filter_map(|line| line.trim_end_matches('\r').split_once('='));
-        Ok(lines.filter(|(name, _)| hooks::VARIABLES.contains(name)).map(|(name, value)| (name.to_owned(), value.to_owned())).collect())
+        Ok(known(&all.1))
+    }
+
+    /// An app that was started from the Dock or a menu has not the variables of the person's shell, which move the folder of
+    /// an agent. Without them nobody knows where its hook is. Windows gives them to every program.
+    fn as_the_agents_see_it(mut self) -> Result<There> {
+        if self.machine.os == Os::Windows { return Ok(self); }
+        let (code, out, _) = self.shell("env")?;
+        if code != Some(0) || !out.contains("HOME=") { bail!("the shell of the person doesn't say its variables"); }
+        self.machine.env = known(&out);
+        Ok(self)
     }
 
     /// Its exit code, and what it wrote and said was wrong.
@@ -184,19 +207,28 @@ impl There {
 
     /// Writes the hooks again that an older Apollo wrote here, and says which. Only when that is all there is to do: a
     /// change in the person's settings, a file that is not ours, and a hook that is newer or only partly there wait for
-    /// `update`.
-    fn renew(&self) -> Result<Vec<Agent>> {
-        let ours = |bytes: &[u8]| String::from_utf8_lossy(bytes).lines().take(10).any(|line| line.contains("APOLLO_INTEGRATION_ID=") || line.trim() == "name: apollo-agent-state");
-        let mut done = Vec::new();
-        for (agent, hook) in self.states()? {
-            if hook.state != HookState::Outdated || hook.installed.is_none_or(|installed| installed >= hook.expected) { continue; }
-            let plan = hooks::install(agent, &self.machine, self).map_err(anyhow::Error::msg)?;
-            let only_ours = plan.steps.iter().all(|step| matches!(step, Step::Put { before: Some(before), .. } if ours(before)));
-            if !only_ours || plan.steps.is_empty() || !plan.trouble.is_empty() { continue; }
-            self.carry_out(plan)?;
-            done.push(agent);
-        }
-        Ok(done)
+    /// `update`. One agent with something wrong is no reason for the others to wait.
+    fn renew(&self) -> Vec<Agent> {
+        let renewed = |agent: &Agent| match self.renew_one(*agent) {
+            Ok(done) => done,
+            Err(e) => {
+                logs::debug!("the older hook of {} stays: {}", hooks::name(*agent), logs::why(e.as_ref()));
+                false
+            }
+        };
+        hooks::AGENTS.into_iter().filter(renewed).collect()
+    }
+
+    fn renew_one(&self, agent: Agent) -> Result<bool> {
+        let Some(hook) = hooks::check(agent, &self.machine, self).map_err(anyhow::Error::msg)? else { return Ok(false) };
+        if hook.state != HookState::Outdated || hook.installed.is_none_or(|installed| installed >= hook.expected) { return Ok(false); }
+        let plan = hooks::install(agent, &self.machine, self).map_err(anyhow::Error::msg)?;
+        // By what the plan was made from: it is only written over that. A newer Apollo can have been here since the check.
+        let older = |step: &Step| matches!(step, Step::Put { before: Some(before), bytes, .. } if before == bytes || version_of_ours(before).is_some_and(|version| version < hook.expected));
+        if plan.steps.is_empty() || !plan.steps.iter().all(older) || !plan.trouble.is_empty() { return Ok(false); }
+        self.carry_out(plan)?;
+        logs::info!("the hook of {} is written again: it was of an older version", hooks::name(agent));
+        Ok(true)
     }
 
     fn install(&self, agent: Agent) -> Result<Vec<String>> {
@@ -427,24 +459,52 @@ mod tests {
         let there = There::new(core(&home), Some("box".into())).unwrap();
         // None is installed by it.
         let before = tree(&home);
-        assert_eq!((there.renew().unwrap(), tree(&home) == before), (vec![], true));
+        assert_eq!((there.renew(), tree(&home) == before), (vec![], true));
         there.does(&Verb::Install(Agent::Claude)).unwrap();
         let (hook, settings) = (home.join(".claude/hooks/apollo-agent-state.sh"), home.join(".claude/settings.json"));
         let (now, whole) = (std::fs::read_to_string(&hook).unwrap(), tree(&home));
         let version: u32 = now.split("APOLLO_INTEGRATION_VERSION=").nth(1).unwrap().lines().next().unwrap().parse().unwrap();
         let says = |v: u32| now.replace(&format!("APOLLO_INTEGRATION_VERSION={version}"), &format!("APOLLO_INTEGRATION_VERSION={v}"));
-        assert_eq!(there.renew().unwrap(), Vec::<Agent>::new(), "it is current");
+        assert_eq!(there.renew(), [], "it is current");
         std::fs::write(&hook, says(version - 1)).unwrap();
-        assert_eq!(there.renew().unwrap(), [Agent::Claude]);
+        assert_eq!(there.renew(), [Agent::Claude]);
         assert!(tree(&home) == whole);
+        // Something wrong with one agent is no reason for another one to wait.
+        there.does(&Verb::Install(Agent::Codex)).unwrap();
+        let codex = home.join(".codex/apollo-agent-state.sh");
+        let of_codex = std::fs::read_to_string(&codex).unwrap();
+        let older = |text: &str| { let v: u32 = text.split("APOLLO_INTEGRATION_VERSION=").nth(1).unwrap().lines().next().unwrap().parse().unwrap(); text.replace(&format!("VERSION={v}"), &format!("VERSION={}", v - 1)) };
+        std::fs::write(&codex, older(&of_codex)).unwrap();
+        std::fs::write(&hook, says(version - 1)).unwrap();
+        let good = std::fs::read_to_string(&settings).unwrap();
+        std::fs::write(&settings, "{ not json").unwrap();
+        assert_eq!(there.renew(), [Agent::Codex]);
+        assert_eq!((std::fs::read_to_string(&codex).unwrap() == of_codex, std::fs::read_to_string(&hook).unwrap() == says(version - 1)), (true, true));
+        std::fs::write(&settings, good).unwrap();
+        // A newer Apollo wrote it between the look and the plan.
+        std::fs::write(hook.with_extension("next"), says(version + 1)).unwrap();
+        assert_eq!((there.renew(), std::fs::read_to_string(&hook).unwrap() == says(version + 1)), (vec![], true));
         // A newer one, one without a version, one that is not ours, and one that needs a change in the person's settings stay.
         let own = std::fs::read_to_string(&settings).unwrap();
         for (text, set) in [(says(version + 1), &own), (now.replace("APOLLO_INTEGRATION_VERSION", "VERSION"), &own), (format!("echo mine\n# APOLLO_INTEGRATION_VERSION={}\n", version - 1), &own), (says(version - 1), &"{}".to_owned())] {
             std::fs::write(&hook, &text).unwrap();
             std::fs::write(&settings, set).unwrap();
             let before = tree(&home);
-            assert_eq!((there.renew().unwrap(), tree(&home) == before), (vec![], true), "{}", &text[..text.len().min(300)]);
+            assert_eq!((there.renew(), tree(&home) == before), (vec![], true), "{}", &text[..text.len().min(300)]);
         }
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// The folder that the person's shell says, whatever the app was started with, and no guess when it says nothing.
+    #[cfg(unix)]
+    #[test]
+    fn renewing_asks_the_shell_where_an_agent_has_its_folder() {
+        let home = crate::test_tmp().join(format!("apollo-integration-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let there = |path: &str| { let mut there = There::new(core(&home), Some("box".into())).unwrap(); there.machine.env.insert("CODEX_HOME".into(), path.into()); there };
+        assert_eq!(there("/old").as_the_agents_see_it().unwrap().machine.env.get("CODEX_HOME"), None);
+        assert_eq!(known("CLAUDE_CONFIG_DIR=/mine\nOTHER=1\n").get("CLAUDE_CONFIG_DIR").map(String::as_str), Some("/mine"));
+        assert_eq!((version_of_ours(b"#!/bin/sh\n# APOLLO_INTEGRATION_ID=claude\n# APOLLO_INTEGRATION_VERSION=15\n"), version_of_ours(b"# APOLLO_INTEGRATION_VERSION=15\n")), (Some(15), None));
         std::fs::remove_dir_all(&home).unwrap();
     }
 
