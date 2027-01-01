@@ -582,6 +582,21 @@ fn far_helpers(cx: &mut gpui::TestAppContext) {
     listed(cx, list(true, Value::Null));
     listed(cx, list(true, json!(mark)));
     assert_eq!(labels(&requests), []);
+    // Core did not take it: once more, but not with each listing.
+    view.update_in(cx, |this, _, _| {
+        this.marked.clear();
+        let (core, mut fails) = (this.core.clone(), 1);
+        this.core = crate::apc::with_test_rpc(move |request| {
+            if request["method"] == "terminal.label" && request["params"]["labels"]["apollo.group"].is_string() && fails > 0 { fails -= 1; return Some(Err(json!({"message":"busy"}))); }
+            Some(Ok(core.call(request["method"].as_str().unwrap(), request["params"].clone()).unwrap_or_default()))
+        });
+    });
+    for (after, told) in [(0, 0), (30, 0), (31, 1)] {
+        cx.executor().advance_clock(std::time::Duration::from_secs(after));
+        cx.run_until_parked();
+        listed(cx, list(true, Value::Null));
+        assert_eq!(labels(&requests).len(), told, "after {after} more seconds");
+    }
 
     // Its starter is gone. Core may be about to end it: for a while nothing is said of it.
     let agents = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, cx| {

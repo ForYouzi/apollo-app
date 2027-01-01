@@ -2,8 +2,8 @@ Apollo third-party notices
 =========================
 Regenerate with just notices. See licenses/README.md.
 
-Input-SHA256: 55c9e56c3968a3b384a0fab1caae7310f3a52b2fbb9ac5f3ac6a359fdab3f522 Cargo.lock
-Input-SHA256: 83911b63a87fc72975645eb115022bd1f2a60f9ee389b9ecbb24733014325977 Cargo.toml
+Input-SHA256: 2f82884532916a22e7cc1b12f86d9d805e528e86bff2de9ada75d519cea09ce5 Cargo.lock
+Input-SHA256: 4150c529d2944bd69786c48313aa76d142a6e336bdb7b1ff8cc1846e8506894a Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
 Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt
@@ -2687,10 +2687,10 @@ Apache License 2.0 (Apache-2.0)
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
-  apollo-layout 0.0.5 — https://github.com/apollo-dev-tools/apollo-core
   apollo-app 1.1.0
   apollo-agents 0.0.2 — https://github.com/apollo-dev-tools/apollo-core
   apollo-hooks 0.0.2 — https://github.com/apollo-dev-tools/apollo-core
+  apollo-layout 0.0.5 — https://github.com/apollo-dev-tools/apollo-core
   codespan-reporting 0.13.1 — https://github.com/brendanzab/codespan
   crypto-primes 0.7.2 — https://github.com/entropyxyz/crypto-primes
   rustls-platform-verifier 0.7.1 — https://github.com/rustls/rustls-platform-verifier
