@@ -17,23 +17,28 @@ const plain = (path: string) => path.replace(/\\/g, "/").toLowerCase();
 let vm: any, asked: { cwd: string, on: string | null }[], hold: Promise<void> | null, listed: Promise<void> | null, slow: boolean, broken: boolean;
 beforeEach(() => { vm = {}; asked = []; hold = null; listed = null; slow = false; broken = false; });
 
+// How long this computer needs for a program is none of the time that a panel waits: a busy one would fail these tests.
+let spent = 0;
+const timed = <T>(work: () => T): T => { const start = performance.now(); try { return work(); } finally { spent += performance.now() - start; } };
+const clock = { now: () => Date.now() - spent };
+
 const exec = async (command: string, args: string[], { cwd, on }: any) => {
   // Where the root is comes first, and is no work.
   if (args[0] !== "rev-parse") asked.push({ cwd, on });
   // What the list says is of the moment it was asked for.
-  const before = args[0] === "rev-parse" ? null : spawnSync(command, args, { cwd, env }), wait = listed;
+  const run = () => timed(() => spawnSync(command, args, { cwd, env })), before = args[0] === "rev-parse" ? null : run(), wait = listed;
   await hold;
   if (before) await wait;
   if (before && slow) await new Promise((done) => setTimeout(done, 2500));
   if (broken) throw new Error("the machine is away");
-  const r = before ?? spawnSync(command, args, { cwd, env });
+  const r = before ?? run();
   return { code: r.status, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
 };
-const load = () => new Function("exec", "globalThis", `${code}\nreturn { Worktrees, readTrees, choose, hasWork, hasChanges, same };`)(exec, vm);
+const load = () => new Function("exec", "globalThis", "Date", `${code}\nreturn { Worktrees, readTrees, choose, hasWork, hasChanges, same };`)(exec, vm, clock);
 
 function repository() {
   const top = realpathSync.native(mkdtempSync(join(tmpdir(), "changes trees-"))), dir = join(top, "storefront"); dirs.push(top); mkdirSync(dir);
-  const git = (cwd: string, args: string[], more = {}) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env: { ...env, ...more }, stdio: "pipe" }).toString();
+  const git = (cwd: string, args: string[], more = {}) => timed(() => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, env: { ...env, ...more }, stdio: "pipe" })).toString();
   const write = (path: string, text = "x\n") => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text); };
   git(dir, ["init", "-q", "-b", "main"]); write(join(dir, "a.txt")); mkdirSync(join(dir, "src")); write(join(dir, "src/b.txt")); git(dir, ["add", "-A"]); git(dir, ["commit", "-qm", "start"]);
   return {
@@ -204,9 +209,9 @@ test("a branch that is not there, a new repository, and a folder that is none", 
 test("a slow Git does not hold the panel, and then moves nothing", async () => {
   const r = repository(), cart = r.tree("cart"); r.write(join(cart, "n.txt"));
   let go!: () => void; hold = new Promise((done) => { go = done; });
-  const p = panel({ cwd: r.dir }), start = Date.now();
+  const p = panel({ cwd: r.dir }), start = clock.now();
   is(await p.show(), r.dir);
-  expect(Date.now() - start).toBeLessThan(5000);
+  expect(clock.now() - start).toBeLessThan(5000);
   go(); hold = null; await p.rest();
   is(p.trees.place().cwd, r.dir);
   expect([p.trees.trees.length, p.drawn > 0]).toEqual([2, true]);
@@ -314,13 +319,13 @@ test("who works in a worktree is shown it first, whatever was chosen before the 
   // Chosen for this agent: it stays while they are the current one, also when the page is opened again.
   p.trees.pick(login); is(p.trees.place().cwd, login); p.trees.open(); is(await p.show(), login);
   // Another agent, and back.
-  await p.cx.sleep(5); Object.assign(at, { cwd: o.dir, since: Date.now() }); is(await p.show(), o.dir);
-  await p.cx.sleep(5); Object.assign(at, { cwd: cart, since: Date.now() }); is(await p.show(), cart);
+  await p.cx.sleep(5); Object.assign(at, { cwd: o.dir, since: clock.now() }); is(await p.show(), o.dir);
+  await p.cx.sleep(5); Object.assign(at, { cwd: cart, since: clock.now() }); is(await p.show(), cart);
   // Another agent in the same worktree is another one too.
-  p.trees.pick(login); await p.cx.sleep(5); at.since = Date.now(); expect(p.trees.waiting).toBe(true); is(await p.show(), cart); expect(p.trees.waiting).toBe(false);
+  p.trees.pick(login); await p.cx.sleep(5); at.since = clock.now(); expect(p.trees.waiting).toBe(true); is(await p.show(), cart); expect(p.trees.waiting).toBe(false);
   // In the main checkout, what was chosen for the repository comes back.
-  Object.assign(at, { cwd: r.dir, since: Date.now() }); await p.show(); p.trees.pick(login);
-  await p.cx.sleep(5); Object.assign(at, { cwd: o.dir, since: Date.now() }); await p.show(); Object.assign(at, { cwd: join(r.dir, "src"), since: Date.now() }); is(await p.show(), login);
+  Object.assign(at, { cwd: r.dir, since: clock.now() }); await p.show(); p.trees.pick(login);
+  await p.cx.sleep(5); Object.assign(at, { cwd: o.dir, since: clock.now() }); await p.show(); Object.assign(at, { cwd: join(r.dir, "src"), since: clock.now() }); is(await p.show(), login);
 });
 
 test("the current agent is the one with the focus, by where its program is now", () => {

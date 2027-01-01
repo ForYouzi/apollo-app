@@ -225,7 +225,9 @@ impl There {
         let plan = hooks::install(agent, &self.machine, self).map_err(anyhow::Error::msg)?;
         // By what the plan was made from: it is only written over that. A newer Apollo can have been here since the check.
         let older = |step: &Step| matches!(step, Step::Put { before: Some(before), bytes, .. } if before == bytes || version_of_ours(before).is_some_and(|version| version < hook.expected));
-        if plan.steps.is_empty() || !plan.steps.iter().all(older) || !plan.trouble.is_empty() { return Ok(false); }
+        // Another window can have been quicker.
+        let new = plan.steps.iter().any(|step| matches!(step, Step::Put { before: Some(before), bytes, .. } if before != bytes));
+        if !new || !plan.steps.iter().all(older) || !plan.trouble.is_empty() { return Ok(false); }
         self.carry_out(plan)?;
         logs::info!("the hook of {} is written again: it was of an older version", hooks::name(agent));
         Ok(true)
