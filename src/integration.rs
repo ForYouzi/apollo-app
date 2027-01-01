@@ -79,6 +79,16 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// At the start of the app, for this computer: see `There::renew`. Nothing waits for it.
+#[cfg(not(test))]
+pub fn renew(core: &Arc<Core>) {
+    let core = core.clone();
+    std::thread::spawn(move || match There::new(core, None).and_then(|there| there.renew()) {
+        Ok(done) => for agent in done { crate::logs::info!("the hook of {} is written again: it was of an older version", hooks::name(agent)); },
+        Err(e) => crate::logs::debug!("cannot look after the hooks of agents: {}", crate::logs::why(e.as_ref())),
+    });
+}
+
 #[cfg(test)]
 pub(crate) fn does(core: &Arc<Core>, words: &[&str], on: Option<&str>) -> Result<Vec<String>> {
     let (verb, _) = parse(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>())?;
@@ -170,6 +180,23 @@ impl There {
                 Err(e) => Some(Err(anyhow!("{}: {e}", hooks::name(agent)))),
             }).collect()
         })
+    }
+
+    /// Writes the hooks again that an older Apollo wrote here, and says which. Only when that is all there is to do: a
+    /// change in the person's settings, a file that is not ours, and a hook that is newer or only partly there wait for
+    /// `update`.
+    fn renew(&self) -> Result<Vec<Agent>> {
+        let ours = |bytes: &[u8]| String::from_utf8_lossy(bytes).lines().take(10).any(|line| line.contains("APOLLO_INTEGRATION_ID=") || line.trim() == "name: apollo-agent-state");
+        let mut done = Vec::new();
+        for (agent, hook) in self.states()? {
+            if hook.state != HookState::Outdated || hook.installed.is_none_or(|installed| installed >= hook.expected) { continue; }
+            let plan = hooks::install(agent, &self.machine, self).map_err(anyhow::Error::msg)?;
+            let only_ours = plan.steps.iter().all(|step| matches!(step, Step::Put { before: Some(before), .. } if ours(before)));
+            if !only_ours || plan.steps.is_empty() || !plan.trouble.is_empty() { continue; }
+            self.carry_out(plan)?;
+            done.push(agent);
+        }
+        Ok(done)
     }
 
     fn install(&self, agent: Agent) -> Result<Vec<String>> {
@@ -388,6 +415,37 @@ mod tests {
             if path.is_dir() { all.extend(tree(&path)); } else { all.insert(path.clone(), std::fs::read_to_string(&path).unwrap()); }
         }
         all
+    }
+
+    /// At the start, once: an older hook that Apollo wrote is written again, and nothing else is touched.
+    #[cfg(unix)]
+    #[test]
+    fn an_older_hook_of_ours_is_renewed_and_nothing_else() {
+        let home = crate::test_tmp().join(format!("apollo-integration-renew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        for folder in [".claude", ".codex", ".copilot"] { std::fs::create_dir_all(home.join(folder)).unwrap(); }
+        let there = There::new(core(&home), Some("box".into())).unwrap();
+        // None is installed by it.
+        let before = tree(&home);
+        assert_eq!((there.renew().unwrap(), tree(&home) == before), (vec![], true));
+        there.does(&Verb::Install(Agent::Claude)).unwrap();
+        let (hook, settings) = (home.join(".claude/hooks/apollo-agent-state.sh"), home.join(".claude/settings.json"));
+        let (now, whole) = (std::fs::read_to_string(&hook).unwrap(), tree(&home));
+        let version: u32 = now.split("APOLLO_INTEGRATION_VERSION=").nth(1).unwrap().lines().next().unwrap().parse().unwrap();
+        let says = |v: u32| now.replace(&format!("APOLLO_INTEGRATION_VERSION={version}"), &format!("APOLLO_INTEGRATION_VERSION={v}"));
+        assert_eq!(there.renew().unwrap(), Vec::<Agent>::new(), "it is current");
+        std::fs::write(&hook, says(version - 1)).unwrap();
+        assert_eq!(there.renew().unwrap(), [Agent::Claude]);
+        assert!(tree(&home) == whole);
+        // A newer one, one without a version, one that is not ours, and one that needs a change in the person's settings stay.
+        let own = std::fs::read_to_string(&settings).unwrap();
+        for (text, set) in [(says(version + 1), &own), (now.replace("APOLLO_INTEGRATION_VERSION", "VERSION"), &own), (format!("echo mine\n# APOLLO_INTEGRATION_VERSION={}\n", version - 1), &own), (says(version - 1), &"{}".to_owned())] {
+            std::fs::write(&hook, &text).unwrap();
+            std::fs::write(&settings, set).unwrap();
+            let before = tree(&home);
+            assert_eq!((there.renew().unwrap(), tree(&home) == before), (vec![], true), "{}", &text[..text.len().min(300)]);
+        }
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// Its plan must see each file once.
