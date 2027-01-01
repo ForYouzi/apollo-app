@@ -92,6 +92,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `programs.json` | how programs show (name, icon, tile), on top of the built-in table | live |
 | `icons/` | the shipped program icons | written by Apollo (put your own elsewhere) |
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Apollo on every start: don't edit, it won't stick |
+| `seen.json` | what each other machine showed last, so that one that is away is still there after a start | written by Apollo |
 | `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Apollo |
 | `app.log`, `app.log.1` | what the app did and what failed, 1 MB each | written by Apollo |
 | `shared.json`, `data/`, `seen.json`, `installed.json`, `github-mods.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
@@ -112,11 +113,19 @@ document yourself; there is no `spaces.json`. The last change wins; structural
 commands fail while that machine's layout is unavailable. An id is `w1` for a space,
 `w1:t2` for a tab and `w1:p3` for a pane, and none is used twice.
 Mod pane props are stored as given, never machine-qualified. Space order is local
-machine first, then machines by name; `space.move` stays inside its machine's block.
+machine first, then the machines as `apc machine ls` has them; `space.move` stays inside its machine's block.
 In the expanded Spaces sidebar, drag a space to reorder it within its machine;
 the highlighted line shows where it will land.
 
-- A **space** is a place to work, on one machine: this one, or another
+- **A space can be on several machines.** Each machine has a part of it, which is a space in that machine's own layout,
+  and a common mark (`spaces()[i].group`) says that they are one: one name, one color, one entry in the lists and one tab
+  bar, with the tabs of this computer first and then those of the other machines in the order above. `spaces()` has each part.
+  `tab.select {index}`, `tab.next`, `space.select {index}` and `space.next` count over all parts. Programs stay where they run.
+  `space.join {id?, with}` makes two one, `tab.new {machine}` starts on a machine and makes the part that is missing, and
+  `space.leave {id?}` takes a part out. Never join by a name or a repository: only when a person asks. One space has one part on
+  a machine, and devices of an Apollo Network keep their spaces apart. A tab bar of your own shows
+  `spaces().filter((s) => s.group && s.group === space.group)`, or only `space` without a `group`.
+- A **space**, or a part of one, is a place to work, on one machine: this one, or another
   from `apc machine ls` (`spaces()[i].machine`). Apollo leaves out machines
   added with `--hidden` (an agent's short-lived sandbox): no spaces, not in
   `machines()`, and mods listing machines skip `temporary`.
@@ -887,7 +896,10 @@ The main ones:
   each space's `machine`, null here. Without folder, its terminals start in
   the focused terminal's folder when that terminal is on the same machine,
   else in that machine's home),
-  `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": its automatic name again),
+  `space.close {id?, all?, confirmed?, named?}` (of a space on several machines only the part with this `id`, or with
+  `all: true` every part that can be reached; what runs on a machine that is away runs on, also later),
+  `space.rename {id?, name}` ("": its automatic name again; all parts get it, one that is away when it is back),
+  `space.join {id?, with}`, `space.leave {id?}`,
   `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
@@ -924,14 +936,14 @@ The main ones:
   Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
   `machineLabel(name)` gives. Commands, addresses and `--on` take the name apollo-core has,
   in small letters with - for a space (`dev-box`).
-- Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?, env?}` (argv: an
+- Tabs: `tab.new {name?, space?, machine?, folder?, argv?, task?, focus?, env?}` (argv: an
   agent to run, task: its first message). Agents run in your interactive
   shell (including fish), which stays open after the agent exits. A terminal
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
   in beside it like any tab), `tab.close {id?, confirmed?, keep_agents?}` (closing the last tab
-  closes its space and asks first unless confirmed; `keep_agents: true`: its agents run on in the
+  closes its space, or only its part of a space on several machines, and asks first unless confirmed; `keep_agents: true`: its agents run on in the
   background, and only the rest ends, so it asks only when there is some),
   `tab.rename {id?, name}` ("": called after its first agent again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.merge {id?, to, place?, focus?}` (the whole tab goes into another one, with its splits, and its programs run on.

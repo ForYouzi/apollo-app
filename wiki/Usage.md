@@ -2,7 +2,7 @@
 
 ## Spaces, tabs and panes
 
-A **space** holds work on one machine, usually in one repo. Each space has **tabs**. Split a tab into **panes** to put terminals or mod panels beside each other.
+A **space** holds your work on one thing, usually in one repo. It can be on [several machines](#a-space-on-several-machines). Each space has **tabs**. Split a tab into **panes** to put terminals or mod panels beside each other.
 
 An unnamed space follows its first terminal's folder. Name a space or tab when you want a label that stays.
 New tabs start in the focused terminal's folder.
@@ -29,6 +29,18 @@ Arrange the panes of a tab with the mouse or the keyboard:
 - **Drag a pane** by its header. Near a side of another pane it goes beside that one, and in the middle the two trade places. At the edge of the tab it goes beside all others. Esc stops it.
 - **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for half a second first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab. Tabs of two machines cannot share a tab.
 - **Take a pane out again** with **Move pane to a new tab**.
+
+### A space on several machines
+
+A space can have agents and terminals on this computer and on other machines. Each machine has its own part of it, in its own folder. You see one space, with one name and one tab bar.
+
+- **Start something there.** The **+** button says where a new tab starts. Choose a machine, then a terminal or an agent. The first time, Apollo asks for the folder there.
+- **Join two spaces** with **Join with…** in the menu of a space, or **Join space with…** in the command palette. The first one keeps its name. A space has one part on each machine, so two spaces with a part on the same machine cannot be joined.
+- **Take a machine out** in the same menu. What ran there is then a space of its own.
+- **A machine sign** at the left of a tab says that something in it runs on another machine. The header of a pane names the machine. While a machine is away, its sign is red and crossed out.
+- **Close the space**, or only what runs on one machine. Apollo first says what ends now, what ends when a machine is back, and what runs on. If something else is there by the time you answer, it asks again. What runs on a machine that is away is not closed, also not later.
+
+Devices of your Apollo Network keep their spaces for themselves. Programs never move to another machine: only where you see them changes.
 
 **Next pane** and **Previous pane** go through the panes of a tab in turn. **Go back to the last pane** goes to the one you were in before, also in another tab or space (Cmd+; on macOS).
 

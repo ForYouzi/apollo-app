@@ -123,7 +123,7 @@ const menus: Record<string, () => void> = {
   "nothing": () => fromMenu("global", {}),
   "the + button": () => {
     clicks.length = 0;
-    const menu = Object.assign(new NewMenu(), { agents: world.known, handle: {} });
+    const menu = Object.assign(new NewMenu(), { agents: world.known, handle: {}, machine: here().space.machine ?? null });
     menu.render();
     for (const click of clicks) (click as any)({}, { spawn() {}, notify() {} });
   },
@@ -131,7 +131,7 @@ const menus: Record<string, () => void> = {
 const fromMenu = (tab: string, target: any, git?: string) => { for (const [, name, args] of items({ tab, target }, git)) if (name !== "menu") name === "worktree" ? openOverlay({ mod: "worktree", props: args }) : run(name, args); };
 const fromSidebar = (menu: string) => {
   const it = Object.assign(Object.create(SidebarMenu.prototype), { options: { menu, space: here().space.id }, git: "linked" });
-  for (const item of menu === "space" ? it.spaceItems() :  it.machines()) item.action();
+  for (const item of menu === "space" ? it.spaceItems() : it.machines()) item.action();
 };
 
 test("the grouping menu has what there is, with what is chosen", () => {

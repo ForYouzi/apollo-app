@@ -34,12 +34,14 @@ Make a space: its name (default: none, so it's called after where its first term
 
 ## `space.close`
 
-Close a space and end its terminals (asks first unless confirmed).
+Close a space and end its terminals (asks first unless confirmed). Of a space on several machines only the part with this id closes, or all of it with all true; a part whose machine is away runs on. named: the terminals that may end; with any other one there, nothing does and it asks again.
 
 | Argument | Required |
 |---|---|
 | `id` | no |
+| `all` | no |
 | `confirmed` | no |
+| `named` | no |
 
 ## `space.rename`
 
@@ -58,6 +60,23 @@ Give a space a color (default: the shown one): cyan, yellow, blue, magenta, gree
 |---|---|
 | `id` | no |
 | `color` | yes |
+
+## `space.join`
+
+Make two spaces on different machines one (id, default: the active one, and with; a person is asked without it). It keeps the name and place of the first one. Its tabs are then together in one tab bar, and its programs stay where they are. Refused when both are on the same machine.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `with` | no |
+
+## `space.leave`
+
+Take one part of a space that is on several machines out of it: from then on it is a space of its own, with the name it had.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
 
 ## `space.move`
 
@@ -126,12 +145,13 @@ Remove a git worktree, by its space, path or branch, and close its space. Its br
 
 ## `tab.new`
 
-Make a tab in a space (default: the selected one; name default: none, so it's called after its first agent) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). env as in space.new.
+Make a tab in a space (default: the selected one; name default: none, so it's called after its first agent) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). machine starts it on that machine, "" on this computer: in the part that the space has there, or in a new one in folder (a person is asked for it; default: the home there). env as in space.new.
 
 | Argument | Required |
 |---|---|
 | `name` | no |
 | `space` | no |
+| `machine` | no |
 | `folder` | no |
 | `argv` | no |
 | `task` | no |

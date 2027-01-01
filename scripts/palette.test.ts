@@ -550,13 +550,15 @@ test("the menu of a space keeps its choice when git says what else it can do", a
 });
 
 test("the menu of a space on several machines is about all of it by space, and about one part by machine", async () => {
+  let by = "space";
   const source = (await readFile(new URL("../defaults/mods/sheet-side/menus.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
-  const globals = { ...values, window: () => ({}), directKey: () => null, exec() {}, DEFAULT_COLOR: "", PALETTE: [], markFill() {}, coreMachines: async () => [], place: () => null, ScrollHandle: { new: () => ({}) }, machineLabel: (name: string) => name };
+  const globals = { ...values, window: () => ({}), directKey: () => null, exec() {}, DEFAULT_COLOR: "", PALETTE: [], markFill() {}, coreMachines: async () => [], place: () => null, ScrollHandle: { new: () => ({}) }, machineLabel: (name: string) => name, shared: () => by };
   const { SidebarMenu } = new Function(...Object.keys(globals), `${source}\nreturn { SidebarMenu };`)(...Object.values(globals));
   const cx = { notify() {}, stop_propagation() {}, focus_handle: () => ({ focus() {} }), spawn() {} };
   const spaces = [{ id: "a", name: "Shop", group: "g-1", active: true, tabs: [] }, { id: "devbox/c", name: "Shop", group: "g-1", machine: "devbox", tabs: [] }, { id: "gpu/d", name: "models", machine: "gpu", tabs: [] }];
-  const does = (by: string, space: string) => {
-    app = { spaces, shared: { "sidebar.group": by } };
+  const does = (grouped: string, space: string) => {
+    app = { spaces };
+    by = grouped;
     ran.length = 0;
     const items = new SidebarMenu({ menu: "space", space }, cx).spaceItems();
     for (const item of items.slice(items.findIndex((i: any) => i.label === "Color") + 1)) item.action();

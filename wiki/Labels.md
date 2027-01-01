@@ -102,6 +102,12 @@ are called. It is in the terminal's record as `names`, and every client shows th
 `names.agent` has the space in front of a title or a folder (`Shop · Fix the login`), and `names.short` doesn't.
 A name that a person gave, and one of `apc run --name`, stands alone.
 
+## `apollo.group=<mark>`: one space on several machines
+
+The mark of the space that the program belongs to, when that space is on more than one machine. All its parts have the
+same one. Both clients write it with the labels of the place. When a part has to be made again, such as after a start that an
+older client finished, it gets its mark from here.
+
 ## `apollo.space=<id or name>`, `apollo.tab=<id or name>`: a place for a program
 
 A program that somebody starts with `apollo.space` gets a pane in that space, and with

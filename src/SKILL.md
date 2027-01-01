@@ -119,6 +119,14 @@ apollo-app do space.new --name "remote api" --machine vps --folder /srv/api
 ```
 
 The folder is on that machine; tabs and splits in the space stay there.
+A space can be on several machines, with a part on each. Start something of it on another one:
+
+```sh
+apollo-app do tab.new --space w1 --machine vps --folder /srv/shop --argv '["claude"]'
+```
+
+`space.join --id w1 --with vps/w3` makes two spaces one, and `space.leave` takes a part out again. Do it only when the
+person asks. `space.close --id` closes only that part, with `--all true` the whole space.
 New-space keys and clicks follow the focused space's machine. Script commands
 without `--machine` still use this computer; `--machine ''` explicitly chooses it.
 The agent menu checks and starts agents in the remote Unix user's

@@ -637,7 +637,7 @@ export default class extends View {
     let _root = window.update(cx, |_, window, cx| runtime.try_load(&fixture.0, window, cx).unwrap()).unwrap();
     let seen = seen.borrow();
     assert_eq!(seen.len(), 2);
-    assert!(seen[0].contains("space.close: unknown argument(s): space; valid arguments: id, confirmed"), "{}", seen[0]);
+    assert!(seen[0].contains("space.close: unknown argument(s): space; valid arguments: id, all, confirmed, named"), "{}", seen[0]);
     assert!(seen[1].contains("terminal.kill: unknown argument(s): id; valid arguments: terminal"), "{}", seen[1]);
 }
 

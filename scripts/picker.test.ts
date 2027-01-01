@@ -29,7 +29,7 @@ let testAgents: any[] = [];
 let testTerms: any[] = [];
 let closed = 0;
 const values: Record<string, any> = {
-  machineLabel: (name: string) => name, View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
+  machineLabel: (name: string) => name, machineRecords: () => null, View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
   Input: { new: element }, InputState: { new: () => ({ handlers: {} as Record<string, any>, on(name: string, handler: any) { this.handlers[name] = handler; }, focus() {} }) },
   agents: () => called(testAgents), panes: () => called(testPanes), terminals: () => called(testTerms),
   // What the tab bar calls a tab: here its name, unless a test says more.
