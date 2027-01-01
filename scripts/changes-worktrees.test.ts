@@ -335,6 +335,9 @@ test("the current agent is the one with the focus, by where its program is now",
   expect(at({ pane: "p3", terminal: null, shown: null, cwd: null })).toEqual(["/space", null, "p3"]);
   expect(at(null)).toEqual(["/space", null, null]);
   expect(folders()).toEqual([{ address: "t1", cwd: "/works" }, { address: "box/t2", cwd: "/there" }]);
+  // Before anything is known of it, and one without a pane.
+  state.terminals = [{ address: "t9", cwd: "/began", names: { cwd: "" } }, { address: "t8", cwd: "/began", names: { cwd: "" }, foreground: { cwd: "/now" } }];
+  expect(folders().map((t: any) => t.cwd)).toEqual(["/began", "/now"]);
   // Since when: until it is another one.
   state.focused = { pane: "p1", terminal: "t1" }; const { since } = location(); expect(location().since).toBe(since); expect(since).toBeGreaterThan(0);
 });
@@ -373,7 +376,7 @@ test("Git is asked once for both, on the machine of the folder, and not again be
   const r = repository(), at = { cwd: r.dir, on: "devbox" }; r.tree("cart");
   const { Worktrees } = load(), a = panel(at, Worktrees), b = panel(at, load().Worktrees);
   await Promise.all([a.show(), b.show()]);
-  expect(asked).toEqual([{ cwd: r.dir, on: "devbox" }]);
+  expect(asked.map(({ cwd, on }) => [plain(cwd), on])).toEqual([[plain(r.dir), "devbox"]]);
   a.trees.look(a.cx); b.trees.look(b.cx);
   expect(asked.length).toBe(1);
   // What is known of a machine stays while it is away.

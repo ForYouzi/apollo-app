@@ -127,7 +127,7 @@ export class Repo {
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
     if (this.idle()) return;
     // Also while a commit runs, and when a script opened it while the person is in another program.
-    if (active || this.trees?.due) this.trees?.look(cx);
+    if (active || this.trees?.waiting) this.trees?.look(cx);
     if (!active || this.busy) return;
     // Files may have chosen another worktree: both show the same.
     if (this.trees && this.key() !== context.key) { this.refresh(cx); this.changed(cx); return; }

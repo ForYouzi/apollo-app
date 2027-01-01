@@ -10,7 +10,7 @@ const current = globalThis[Symbol.for("apollo.current.v1")] ??= { who: null, sin
  *  side by side can have begun in one folder and work in three. */
 export function folders() {
   const now = new Map(panes().filter((p) => p.terminal && p.cwd).map((p) => [p.terminal, p.cwd]));
-  return terminals().map((t) => ({ address: t.address, cwd: now.get(t.address) ?? t.names?.cwd ?? t.cwd }));
+  return terminals().map((t) => ({ address: t.address, cwd: now.get(t.address) || t.names?.cwd || t.foreground?.cwd || t.cwd }));
 }
 
 /** Where the current agent works: the folder of its program now, not the one its terminal began in. That is the pane with

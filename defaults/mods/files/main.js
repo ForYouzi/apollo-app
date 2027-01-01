@@ -134,7 +134,7 @@ export default class Files extends View {
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
     this.unfold();
     if (this.away) return;
-    if (active || this.trees.due) this.trees.look(cx);
+    if (active || this.trees.waiting) this.trees.look(cx);
     if (!active) return;
     // Changes may have chosen another worktree: both show the same.
     if (this.key() !== context.key) { this.refresh(cx); cx.notify(); return; }
