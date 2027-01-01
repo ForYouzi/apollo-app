@@ -110,11 +110,11 @@ jobs:
           path: target
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
-  # The tests of windows on a real core, as Linux runs them above. On Windows they take 25 minutes: their
+  # The tests of windows on a real core, as Linux runs them above. On Windows they take 25 to 45 minutes: their
   # own job, which builds only what they need.
   windows-real-core:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 95
     defaults:
       run:
         shell: bash
@@ -157,7 +157,7 @@ jobs:
       - name: Get apollo-core
         run: scripts/ci-core target/core
       - name: Windows of Apollo on a real apollo-core
-        timeout-minutes: 40
+        timeout-minutes: 60
         run: APC_BIN="$PWD/target/core" scripts/on-core "$PROGRAM"
 
   # Keep the required check name stable while requiring every platform but the Mac, and the dependency check.
