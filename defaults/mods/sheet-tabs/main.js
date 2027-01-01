@@ -39,17 +39,17 @@ function savedPanels() {
 const partsOf = space => space?.group ? spaces().filter(s => s.group === space.group) : space ? [space] : [];
 const isAway = machine => machines().some(m => m.name === machine && !m.connected);
 
-// While the machine of a part is away, nothing says how its tabs are now.
-function tabsOf(space) {
-  return partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id, status: part.machine && isAway(part.machine) ? null : tab.status })));
-}
-
-// How a tab is that shows a program of a machine which is away: by the others in it.
+// How a tab is when something in it is on a machine which is away: by the others in it.
 const WORST = ["blocked", "done", "working", "idle"];
 const statusOf = (tab, all) => WORST.find(status => all.some(p => p.tab === tab.id && p.status === status && !((p.terminal ?? "").includes("/") && isAway(p.terminal.split("/")[0])))) ?? null;
 
 // The other machines that something in a tab runs on. The header of each pane names its own.
 const machinesIn = (tab, all) => [...new Set(all.filter(p => p.tab === tab.id).map(p => p.terminal || p.pane || "").filter(id => id.includes("/")).map(id => id.split("/")[0]))];
+
+function tabsOf(space, all) {
+  return partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id,
+    status: [part.machine, ...machinesIn(tab, all)].some(machine => machine && isAway(machine)) ? statusOf(tab, all) : tab.status })));
+}
 
 export default class Tabs extends View {
   init(_props, cx) {
@@ -78,7 +78,7 @@ export default class Tabs extends View {
     cx.spawn(async () => {
       for (;;) {
         // "sheet-tabs.last": the space's last tab, for a key.
-        const last = await nextCommand() === "last" && tabsOf(spaces().find(s => s.active)).at(-1);
+        const last = await nextCommand() === "last" && tabsOf(spaces().find(s => s.active), panes()).at(-1);
         if (last) run("tab.select", { id: last.id });
       }
     });
@@ -234,7 +234,7 @@ export default class Tabs extends View {
   renderMenu(t) {
     const close = () => closeOverlay(props().overlay);
     const allPanes = panes();
-    const tabs = tabsOf(spaces().find(s => s.active)).filter(tab => this.menu.ids.includes(tab.id));
+    const tabs = tabsOf(spaces().find(s => s.active), allPanes).filter(tab => this.menu.ids.includes(tab.id));
     const pick = tab => { close(); run("tab.select", { id: tab.id }); };
     return v_flex().id("hidden-tabs").track_focus(this.menu.focus).w_full().min_h(0).p(5).bg(t.popover).text_size("normal")
       .when(tabs.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.menu.scroll))
@@ -266,10 +266,10 @@ export default class Tabs extends View {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
     const space = spaces().find(p => p.active);
-    const shown = tabsOf(space);
+    const allPanes = panes();
+    const shown = tabsOf(space, allPanes);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
-    const allPanes = panes();
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     this.settleSidebar(sidebar?.size?.px, cx);
     this.syncSidebar(sidebar);
@@ -317,7 +317,6 @@ export default class Tabs extends View {
       const squeeze = c.active && narrowTab;
       // One sign, whichever machine it is.
       const far = machinesIn(c, allPanes), lost = far.some(isAway);
-      if (lost) c = { ...c, status: statusOf(c, allPanes) };
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(7).items_center().flex_none().text_size("normal")
         .relative().text_color(ink)
         // The line under it is all that marks the tab you are in.

@@ -6,26 +6,28 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaceBoxes } from "./groups.js";
-import { age, awayOf, badge, bar, foldedBar, guestsOf, joined, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
+import { age, awayOf, badge, bar, foldedBar, guestsOf, joined, keyOf, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
 import { spaces, machines, machineLabel, machineRecords, panes, run, openOverlay, exec, apc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "apollo";
+
+const runsOn = pane => (pane.terminal ?? "").includes("/") ? pane.terminal.split("/")[0] : null;
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
 export function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   // Not that of a program of another machine, which one of its tabs shows.
-  const here = (p) => ((p.terminal ?? "").includes("/") ? p.terminal.split("/")[0] : null) === (s.machine ?? null);
-  return ps.find((p) => tabs.has(p.tab) && p.cwd && here(p))?.cwd || s.folder;
+  return ps.find((p) => tabs.has(p.tab) && p.cwd && runsOn(p) === (s.machine ?? null))?.cwd || s.folder;
 }
 
 function spaceLocations(sp, ps) {
   const spaceByTab = new Map();
   const cwdBySpace = new Map();
+  const machines = new Map(sp.map(s => [s.id, s.machine ?? null]));
   for (const s of sp) for (const tab of s.tabs ?? []) spaceByTab.set(tab.id, s.id);
   // Pane order decides the first live folder, even for a space with multiple tabs.
   for (const pane of ps) {
     const id = spaceByTab.get(pane.tab);
-    if (id && pane.cwd && !cwdBySpace.has(id)) cwdBySpace.set(id, pane.cwd);
+    if (id && pane.cwd && !cwdBySpace.has(id) && runsOn(pane) === machines.get(id)) cwdBySpace.set(id, pane.cwd);
   }
   const locations = sp.map(s => {
     const machine = s.machine ?? null;
@@ -49,6 +51,7 @@ const repoName = (common) => {
   const own = base(common);
   return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
 };
+const WORST = ["blocked", "done", "working", "idle"];
 // Changes made outside Apollo (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
@@ -557,7 +560,7 @@ export class SpaceList {
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = (r, off) => {
       const fill = markFill(t, colors[r.w.id]);
-      return collapsed ? this.tile(r, t, fill, off) : this.row(r, t, fill, fromIndex, sp).when(Boolean(off), el => el.opacity(0.5));
+      return collapsed ? this.tile(r, t, fill, off, r.front, r.w) : this.row(r, t, fill, fromIndex, sp).when(Boolean(off), el => el.opacity(0.5));
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -575,9 +578,14 @@ export class SpaceList {
     }
     const machineNames = [null, ...remote];
     // A space with parts on several machines stands once, in the box of its first one.
-    const guests = guestsOf(sp);
+    const guests = guestsOf(sp), all = joined(sp);
+    // It is in front with any of its parts, and a click stays with that one.
+    const wholeOf = r => {
+      const parts = all.get(keyOf(r.w)), front = parts.find(part => part.active) ?? r.w;
+      return parts.length < 2 ? r : { ...r, front, w: { ...r.w, active: front.active, status: WORST.find(status => parts.some(part => part.status === status && !awayOf(part.machine))) ?? null } };
+    };
     return machineNames.flatMap((m) => {
-      const mine = rows.filter((r) => (r.w.machine ?? null) === m && !(box && guests.has(r.w.id)));
+      const mine = rows.filter((r) => (r.w.machine ?? null) === m && !(box && guests.has(r.w.id))).map(r => box ? wholeOf(r) : r);
       const now = this.stateOf(m, ms), { repair, off, away, connected, rebuilt } = now;
       const folded = this.folded.has(m), status = box && folded ? box.status(m) : null;
       const head = this.machineHead(t, now, { collapsed, folded, status, box: Boolean(box), fold: cx => { this.setFold(m, !folded); cx.notify(); } });
@@ -617,14 +625,15 @@ export class SpaceList {
   }
 
   // Folded: the space's letter in its color, with a dot for how its agents are doing.
-  tile({ w, tree }, t, fill, off, to = w) {
+  // `to`: where a click goes, `menu`: what its menu is about.
+  tile({ w, tree }, t, fill, off, to = w, menu = to) {
     const size = tree ? 24 : 30, emoji = EMOJI.exec(w.name)?.[0];
     return h_flex().relative().h(size + 8).flex_none().items_center().justify_center()
       .when(w.active, el => el.child(foldedBar(fill)))
       .child(h_flex().id(`space-${w.id}`).relative().size(size).rounded(8).items_center().justify_center().cursor_pointer()
         .when(w.active, el => el.bg(emoji ? t.selected : fill))
         .hover(s => s.opacity(0.85))
-        .tooltip(w.name).on_click(() => run("space.select", { id: to.id })).on_mouse_down("right", () => this.menu(to))
+        .tooltip(w.name).on_click(() => run("space.select", { id: to.id })).on_mouse_down("right", () => this.menu(menu))
         .when(!w.active, el => el.child(div().absolute().top(0).left(0).size(size).rounded(8).bg(emoji ? t.raised : fill).opacity(emoji ? 1 : 0.22)))
         .child(emoji ? div().text_size(size / 2).child(emoji) : letterMark(w.name, w.active ? fill : null, size, size / 2, fill))
         .children([off ? null : badge(t, w.status)].filter(Boolean)))
@@ -699,7 +708,7 @@ export class SpaceList {
   }
 
   // A card like an agent's, with a bar in the space's color. A worktree's is set in under its checkout.
-  row({ w, i, g, tree, cwd }, t, fill, fromIndex, sp) {
+  row({ w, i, g, tree, cwd, front }, t, fill, fromIndex, sp) {
     const on = w.active;
     const letters = lettersOn();
     const emoji = letters && EMOJI.exec(w.name)?.[0];
@@ -719,7 +728,7 @@ export class SpaceList {
       .child(bar(fill, on))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .children([this.landing(t, w, i, fromIndex)].filter(Boolean))
-      .when(true, el => this.dragged(el, w, sp))
+      .when(true, el => this.dragged(el, w, sp, front))
       .on_mouse_down("right", () => this.menu(w))
       .tooltip([w.name, g?.top ?? cwd, [g?.branch, ...this.counts(g)].filter(Boolean).join(" ")].filter(Boolean).join(" \u00b7 "))
       .child(

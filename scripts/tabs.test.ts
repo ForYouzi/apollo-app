@@ -163,6 +163,12 @@ test("a tab that shows a program of a machine that is away is as the others in i
   expect(works()).toBe(0); // The one there needs the person.
   connected = false;
   expect(works()).toBe(1); // Nobody knows what that one does now. The one here works.
+  // The same in the list of tabs that are scrolled out of view, and for a tab there that only shows one of here.
+  view.menu = { ids: ["t1"], at: 0, focus: null, scroll: {} };
+  expect(works()).toBe(1);
+  view.menu = null;
+  Object.assign(spaces[0], { machine: "devbox" });
+  expect(works()).toBe(1);
 });
 
 test("the + menu starts a tab of this space on another machine", async () => {

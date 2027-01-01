@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, directKey, exec, machineLabel, machines, openOverlay, panes, props, run, shared, spaces, window } from "apollo";
+import { closeOverlay, directKey, exec, machineLabel, machineRecords, machines, openOverlay, panes, props, run, shared, spaces, window } from "apollo";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
@@ -156,7 +156,8 @@ export class SidebarMenu {
     // One on several machines: by space the menu is about all of it, by machine about what runs there.
     const key = s => s.group ?? s.id, parts = all.filter(s => space && key(s) === key(space)), whole = parts.length > 1 && shared("sidebar.group") === "space";
     const where = m => m ? machineLabel(m) : "this computer", taken = new Set(parts.map(s => s.machine ?? null));
-    const joins = space && all.some(s => key(s) !== key(space) && !all.some(other => key(other) === key(s) && taken.has(other.machine ?? null)));
+    const closed = m => Boolean(m) && Boolean(machineRecords()?.find(k => k.name === m)?.network || machines().some(k => k.name === m && !k.connected));
+    const joins = space && ![...taken].some(closed) && all.some(s => key(s) !== key(space) && !all.some(other => key(other) === key(s) && (taken.has(other.machine ?? null) || closed(other.machine))));
     return [
       command("Rename", "square-pen", "space.rename"),
       ...(space?.named ? [act("Use folder name", "folder", "space.rename", { id, name: "" })] : []),

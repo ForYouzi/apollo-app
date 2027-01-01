@@ -969,6 +969,10 @@ fn a_space_has_a_box_with_a_part_for_each_machine(cx: &mut TestAppContext) {
     let tile = |tree: &str| { let at = tree.find("Str(\"space-s1\")").unwrap(); tree[at..at + tree[at..].find("Str(\"agent-").unwrap()].to_owned() };
     let blocked = fixture(true, json!({}), json!({}))["theme"]["blocked"].as_str().unwrap().to_owned();
     assert!(tile(&other).contains(&blocked) && other[..other.find("Str(\"space-s1\")").unwrap()].contains(".left[Number(0.0)] .top[Number(8.0)]"), "{other}");
+    // By machine, too: what is in front there is in the space that stands here.
+    let there: &dyn Fn(&mut BTreeMap<String, Value>) = &|v| for space in v.get_mut("spaces").unwrap().as_array_mut().unwrap() { space["active"] = json!(space["id"] == "devbox/s7"); };
+    let of = |tree: &str| { let at = tree.find("Str(\"space-s1\")").unwrap(); let card = &tree[at..at + tree[at..].find("Str(\"space-s2\")").unwrap()]; card[..card.rfind(".border_color").unwrap()].to_owned() };
+    for px in [268, 56] { assert_eq!(of(&draw(cx, "machine", px, true, there)), of(&draw(cx, "machine", px, true, none)), "{px}"); }
     // One of devbox that a tab here shows: it stands below its machine all the same, and by machine that one has the frame.
     let mixed: &dyn Fn(&mut BTreeMap<String, Value>) = &|v| {
         let agents = v.get_mut("agents").unwrap();
@@ -976,7 +980,13 @@ fn a_space_has_a_box_with_a_part_for_each_machine(cx: &mut TestAppContext) {
         v.insert("panes".into(), json!([{"pane":"p1","tab":"c1","terminal":"t1","focused":false}, {"pane":"p2","tab":"c1","terminal":"devbox/t1","focused":true}]));
     };
     order(&draw(cx, "space", 268, true, mixed), &["\"part-s1\"", "\"agent-t1\"", "\"part-devbox/s7\"", "\"agent-devbox/t1\"", "\"space-s2\""]);
-    let front = draw(cx, "machine", 268, true, mixed);
+    // That one in front of the others in it: the space is still where its own programs are.
+    let front = draw(cx, "machine", 268, true, &|v| {
+        mixed(v);
+        v.get_mut("spaces").unwrap()[0]["tabs"] = json!([{"id":"c1","index":1,"name":"","title":"Orders API","active":true,"status":"blocked"}]);
+        v.insert("panes".into(), json!([{"pane":"p2","tab":"c1","terminal":"devbox/t1","focused":true,"cwd":"/srv/orders"}, {"pane":"p1","tab":"c1","terminal":"t1","focused":false,"cwd":"/src/checkout"}]));
+    });
+    assert!(front.contains("text \"checkout\"") && !front.contains("text \"orders\""), "{front}");
     assert!(framed(&front, "machine-devbox", &accent) && !framed(&front, "machine-local", &accent), "{front}");
     // One without a tab that is in the background stands outside of every space.
     let loose = draw(cx, "space", 268, true, &|v| v.get_mut("agents").unwrap()[2]["background"] = json!(true));

@@ -110,13 +110,16 @@ export default class Picker extends View {
     closeOverlay(props().overlay);
   }
 
-  // The spaces on machines where this one has no part yet, each once. Devices of an Apollo Network keep theirs.
+  // Nothing goes there or comes from there now: a machine that is away, and a device of an Apollo Network.
+  closed(m) { return Boolean(m) && Boolean(machineRecords()?.find((k) => k.name === m)?.network || machines().some((k) => k.name === m && !k.connected)); }
+
+  // The spaces on machines where this one has no part yet, each once.
   joins(words) {
     const all = spaces(), key = (s) => s.group ?? s.id, mine = all.find((s) => s.id === this.join);
     if (!mine) return [];
     const on = (s) => all.filter((part) => key(part) === key(s)).map((part) => part.machine ?? null), taken = new Set(on(mine));
-    const free = (s) => key(s) !== key(mine) && all.find((part) => key(part) === key(s)) === s
-      && on(s).every((m) => !taken.has(m) && !(m && machineRecords()?.find((k) => k.name === m)?.network));
+    if ([...taken].some((m) => this.closed(m))) return [];
+    const free = (s) => key(s) !== key(mine) && all.find((part) => key(part) === key(s)) === s && on(s).every((m) => !taken.has(m) && !this.closed(m));
     return all.filter((w) => free(w) && words.every((word) => w.name.toLowerCase().includes(word)))
       .map((w) => ({ kind: "join", id: w.id, w, name: w.name, who: on(w).map((m) => m ? machineLabel(m) : "This computer").join(" · "), status: w.status }));
   }
@@ -147,10 +150,11 @@ export default class Picker extends View {
       }
       return result;
     }
-    // A pane goes to any other tab, but not to one on a machine that is away, or on a device of an Apollo Network.
-    const closed = (m) => Boolean(m) && (machineRecords()?.find((k) => k.name === m)?.network || machines().some((k) => k.name === m && !k.connected));
     const moving = this.move || this.merge, from = this.merge ?? (this.move && allPanes.find((p) => p.pane === this.move)?.tab), home = from && spaces().find((s) => s.tabs.some((c) => c.id === from));
-    const groups = spaces().filter((w) => !moving || (w.machine ?? null) === (home?.machine ?? null) || !closed(w.machine) && !closed(home?.machine)).map((w) => {
+    // To another machine goes what runs on one that is there, and only programs are seen there.
+    const gone = (this.merge ? perTab.get(from) ?? [] : allPanes.filter((p) => p.pane === this.move)).map((p) => p.terminal).filter(Boolean).map((t) => t.includes("/") ? t.split("/")[0] : null);
+    const leaves = gone.length > 0 && ![home?.machine, ...gone].some((m) => this.closed(m));
+    const groups = spaces().filter((w) => !moving || (w.machine ?? null) === (home?.machine ?? null) || leaves && !this.closed(w.machine)).map((w) => {
       const ctxs = [];
       for (const ctx of w.tabs) {
         if (moving && ctx.id === from) continue;
@@ -237,7 +241,8 @@ export default class Picker extends View {
     if (this.move) {
       const named = groups.map(({ w }) => w).filter((w) => words.every((word) => w.name.toLowerCase().includes(word)));
       for (const w of named) out.push({ kind: "new", w });
-      out.push({ kind: "space", machine: null });
+      // A new space is on the machine where it runs.
+      if (!gone.some((m) => m !== (home?.machine ?? null) && this.closed(m))) out.push({ kind: "space", machine: null });
       return out;
     }
     out.push({ kind: "new" });

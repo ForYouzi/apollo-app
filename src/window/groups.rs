@@ -170,7 +170,7 @@ impl AppWindow {
     pub(super) fn is_there(&self, machine: Option<&str>) -> bool { self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.available) }
 
     /// What ends with these, each with its helpers. On a machine that is away none of them does now.
-    pub(super) fn closing(&self, ends: Vec<String>, stays: Vec<String>, starts: Vec<String>) -> Closing {
+    pub(super) fn what_ends(&self, ends: Vec<String>, stays: Vec<String>, starts: Vec<String>) -> Closing {
         let own = ends.len();
         let mut ends = self.kill_targets(ends);
         ends[own..].sort();
@@ -182,7 +182,7 @@ impl AppWindow {
     /// What closing a tab, a pane or one program does now: these are the programs in it.
     pub(super) fn closing_programs(&self, programs: Vec<String>, tab: Option<&str>) -> Closing {
         let (ends, stays) = programs.into_iter().partition(|t| self.is_there(shared::on(t)));
-        self.closing(ends, stays, tab.map(|tab| self.starts_in(tab, What::Tab)).unwrap_or_default())
+        self.what_ends(ends, stays, tab.map(|tab| self.starts_in(tab, What::Tab)).unwrap_or_default())
     }
 
     fn starts_in(&self, id: &str, what: fn(String) -> What) -> Vec<String> {
@@ -201,7 +201,7 @@ impl AppWindow {
             let list = if self.is_there(shared::on(&address)) { &mut ends } else { &mut stays };
             if !list.contains(&address) { list.push(address); }
         }
-        self.closing(ends, stays, here.iter().flat_map(|space| self.starts_in(&space.id, What::Workspace)).collect())
+        self.what_ends(ends, stays, here.iter().flat_map(|space| self.starts_in(&space.id, What::Workspace)).collect())
     }
 
     /// Asks a person before a tab, a pane or a program ends with helpers that are not done, or with something that
@@ -286,13 +286,7 @@ impl AppWindow {
         let mut props = json!({ "title": title, "detail": detail, "command": { "name": command, "args": args }, "changed": changed });
         let mut high = 0;
         if each {
-            let away: Vec<String> = { let mut names: Vec<_> = ends.later.iter().filter_map(|t| shared::on(t)).map(machines::label).collect(); names.sort(); names.dedup(); names };
-            let group = |title: String, tone: &str, all: &[String]| (!all.is_empty()).then(|| json!({ "title": title, "tone": tone, "programs": all }));
-            let groups: Vec<_> = [
-                group("These end now".into(), "blocked", &ends.now),
-                group(format!("These end when {} is back: their starter closes", away.join(" and ")), "working", &ends.later),
-                group("These run on".into(), "foreground", &ends.stays),
-            ].into_iter().flatten().collect();
+            let groups = groups_of(ends);
             let rows = |n: usize| if n > MOST { MOST + 1 } else { n };
             high = 124 + groups.iter().map(|group| 36 + 26 * rows(group["programs"].as_array().map_or(0, Vec::len))).sum::<usize>() + if ends.starts.is_empty() { 0 } else { 26 } + if changed { 32 } else { 0 };
             (props["groups"], props["starts"], props["most"]) = (json!(groups), ends.starts.len().into(), MOST.into());
@@ -301,6 +295,19 @@ impl AppWindow {
         if high > 0 { spec["height"] = high.min(640).into(); }
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
+}
+
+/// What a question says of each program.
+pub(super) fn groups_of(ends: &Closing) -> Vec<Value> {
+    let mut away: Vec<_> = ends.later.iter().filter_map(|t| shared::on(t)).map(machines::label).collect();
+    away.sort();
+    away.dedup();
+    let group = |any: bool, title: String, tone: &str, all: &[String]| any.then(|| json!({ "title": title, "tone": tone, "programs": all }));
+    [
+        group(!ends.now.is_empty() || !ends.starts.is_empty(), "These end now".into(), "blocked", &ends.now),
+        group(!ends.later.is_empty(), format!("These end when {} is back: their starter closes", away.join(" and ")), "working", &ends.later),
+        group(!ends.stays.is_empty(), "These run on".into(), "foreground", &ends.stays),
+    ].into_iter().flatten().collect()
 }
 
 /// What the question to the person named, if it was one.

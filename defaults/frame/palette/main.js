@@ -318,8 +318,8 @@ function hereEntries(terminal) {
   }
   // A space on several machines has a part on each, with the same mark.
   const key = (s) => s.group ?? s.id, parts = space ? spaces().filter((s) => key(s) === key(space)) : [], taken = new Set(parts.map((s) => s.machine ?? null));
-  if (space && spaces().some((s) => key(s) !== key(space) && !spaces().some((o) => key(o) === key(s) && taken.has(o.machine ?? null)))) add("Space", "Join space with…", "space.join", {}, "workspace machines together one");
-  const network = (name) => machineRecords()?.find((m) => m.name === name)?.network;
+  const network = (name) => machineRecords()?.find((m) => m.name === name)?.network, closed = (name) => Boolean(name) && (network(name) || machines().some((m) => m.name === name && !m.connected));
+  if (space && ![...taken].some(closed) && spaces().some((s) => key(s) !== key(space) && !spaces().some((o) => key(o) === key(s) && (taken.has(o.machine ?? null) || closed(o.machine))))) add("Space", "Join space with…", "space.join", {}, "workspace machines together one");
   if (space && !network(space.machine)) for (const { name, connected } of machines()) {
     if ((name ?? null) === (space.machine ?? null) || !connected || network(name)) continue;
     add("Tab", `New tab on ${name ? machineLabel(name) : "this computer"}`, "tab.new", { machine: name ?? "" }, "space part start there");

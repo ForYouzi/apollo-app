@@ -13,6 +13,7 @@ test("the last-tab command goes to the last tab of the space in front", async ()
     View: class {}, checking: () => false, props: () => null, ScrollHandle: { new: () => ({}) }, window: () => ({ platform: "macos" }),
     localStorage: { getItem: () => null, setItem() {} },
     spaces: () => [{ tabs: [{ id: "x" }] }, { active: true, tabs: [{ id: "a" }, { id: "b" }] }],
+    panes: () => [],
     nextCommand: () => names.length ? Promise.resolve(names.shift()) : new Promise(() => {}),
     run: (...args: unknown[]) => ran.push(args),
   });

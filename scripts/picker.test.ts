@@ -631,6 +631,16 @@ test("asked where a tab goes, it lists the other tabs, but not of a machine that
   expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w1:t2"]]);
   expect(warns(view.render())).toBe(true);
   boxIsThere = true;
+  // By where its programs run: with one of a machine that is away in it, it stays on its machine.
+  testPanes.push({ pane: "w1:p4", tab: "w1:t2", terminal: "gpu/t1" }, { pane: "w1:p5", tab: "w1:t1", terminal: "box/t2" });
+  view.merge = "w1:t1";
+  expect(said()).toEqual([["ctx", "w1:t2"], ["ctx", "w2:t1"], ["ctx", "box/w1:t1"]]);
+  testSpaces.push({ id: "gpu/w1", name: "models", machine: "gpu", status: "idle", tabs: [{ id: "gpu/w1:t1", name: "1" }] });
+  boxIsThere = false;
+  expect(said()).toEqual([["ctx", "w1:t2"], ["ctx", "w2:t1"]]);
+  view.merge = "w1:t2";
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w2:t1"], ["ctx", "gpu/w1:t1"]]);
+  boxIsThere = true;
 });
 
 test("asked what a space joins, it lists those on machines where it has no part, each once", () => {
@@ -654,6 +664,14 @@ test("asked what a space joins, it lists those on machines where it has no part,
   expect(commands).toEqual([["space.join", { id: "w1", with: "gpu/w2" }]]);
   view.filter = "nothing like it";
   expect(view.render()).toBeDefined();
+  // Only what can be joined now: not with a part on a machine that is away, nor one of those itself.
+  view.filter = ""; view.join = "w2";
+  expect(said()).toEqual([["box/w2", "box"], ["gpu/w1", "gpu · lab"], ["gpu/w2", "gpu"]]);
+  boxIsThere = false;
+  expect(said()).toEqual([["gpu/w1", "gpu · lab"], ["gpu/w2", "gpu"]]);
+  view.join = "box/w2";
+  expect(said()).toEqual([]);
+  boxIsThere = true;
 });
 
 test("asked where a pane goes, it lists the other tabs, a new tab in each space and a new space", () => {
@@ -680,5 +698,11 @@ test("asked where a pane goes, it lists the other tabs, a new tab in each space 
   testPanes.push({ pane: "box/w1:p1", tab: "box/w1:t1", terminal: "box/t1" });
   view.filter = ""; view.move = "box/w1:p1";
   expect(said()).toEqual([["new", "box/w1"], ["space", null]]);
+  // Seen in a tab here, it goes to the other tabs here, and not on to a third machine.
+  testPanes.push({ pane: "w1:p9", tab: "w1:t2", terminal: "box/t9" });
+  testSpaces.push({ id: "gpu/w1", name: "models", machine: "gpu", status: "idle", tabs: [{ id: "gpu/w1:t1", name: "1" }] });
+  view.move = "w1:p9";
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w2:t1"], ["new", "w1"], ["new", "w2"]]);
   boxIsThere = true;
+  expect(said().filter(([kind]: any) => kind === "ctx").map(([, id]: any) => id)).toEqual(["w1:t1", "w2:t1", "box/w1:t1", "gpu/w1:t1"]);
 });

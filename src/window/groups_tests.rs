@@ -250,6 +250,11 @@ fn close_parts(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, window, cx| { { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (true, true); } this.flush_documents(false, window, cx); });
     cx.run_until_parked();
     assert!(ended(&requests).is_empty());
+    // Only something that starts ends now: it is not among what runs on.
+    view.update_in(cx, |this, _, _| {
+        let ends = this.what_ends(vec![], vec!["box/t1".into()], vec!["op".into()]);
+        assert_eq!(super::groups::groups_of(&ends).iter().map(|g| g["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), ["These end now", "These run on"]);
+    });
     // Alone and away, it can't be closed, and says why.
     view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
     assert!(run(cx, "space.close", json!({"id":"box/w1","confirmed":true}), false)["error"].is_string());
