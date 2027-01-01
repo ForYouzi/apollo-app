@@ -112,6 +112,47 @@ const CART_TESTS: &str = "\x1b[1mWrite tests for the cart discount.\x1b[0m\r
 const DISCOUNT: &str = "\x1b[1mAdd a discount to the cart, with tests.\x1b[0m\r\n\r
 \x1b[38;5;174m●\x1b[0m The total takes a discount now. One agent writes the tests, another one checks the rounding.\r\n";
 
+/// The same one on its way, in half a window.
+const CART_PAGE: &str = "\x1b[1mAdd a discount to the cart, with tests.\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m(src/lib/price.ts)\r
+  \x1b[90m└ 2 lines\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mUpdate\x1b[0m(src/lib/price.ts)\r
+  \x1b[90m└ 6 lines added, 1 removed\x1b[0m\r
+    \x1b[90m4\x1b[0m \x1b[32m+ export const total = (items, discount = 0) => {\x1b[0m\r
+    \x1b[90m6\x1b[0m \x1b[32m+   return Math.round(sum * (1 - discount));\x1b[0m\r
+\r
+\x1b[38;5;174m●\x1b[0m The total takes a discount now. Another agent writes\r
+  the tests. Next is the cart page.\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m(src/routes/cart.ts)\r
+  \x1b[90m└ 31 lines\x1b[0m\r
+\r
+\x1b[33m* Editing the cart page...\x1b[0m \x1b[90m14m · esc to interrupt\x1b[0m\r\n";
+
+/// One on devbox that needs the person.
+const REDIRECT: &str = "\x1b[1mPeople land on / after they log in. Fix the redirect.\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m(redirect.ts)\r
+  \x1b[90m└ 24 lines\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mUpdate\x1b[0m(redirect.ts)\r
+  \x1b[90m└ 1 line added, 1 removed\x1b[0m\r
+    \x1b[90m9\x1b[0m \x1b[32m+ return redirect(session.cameFrom ?? \"/orders\");\x1b[0m\r
+\r
+\x1b[32m●\x1b[0m \x1b[1mRun\x1b[0m(bun test)\r
+  \x1b[90m└ 2 pass, 0 fail\x1b[0m\r
+\r
+\x1b[38;5;174m●\x1b[0m It sends people back to where they were.\r
+\r
+\x1b[1mRun this command?\x1b[0m\r
+  git push origin login-fix\r
+\r
+\x1b[33m> 1. Yes\x1b[0m\r
+  2. Yes, and don't ask again for git push\r
+  3. No, and say what to do instead\r\n";
+
 const INSTALL: &str = "\x1b[1mWrite the install page. Keep it short.\x1b[0m\r
 \r
 \x1b[32m●\x1b[0m \x1b[1mRead\x1b[0m(README.md)\r
@@ -233,7 +274,7 @@ fn with_devbox(home: &str, lost: bool) -> World {
             child("t2", "Write the cart tests", &shop, &["claude"], ("claude-code", "working"), "t1"),
             child("devbox/t5", "Test the redirect", api, &["claude"], ("claude-code", "idle"), "devbox/t3"),
         ],
-        screens: screens(&[("devbox/t1", &format!("{API}{after}")), ("devbox/t2", &format!("{LOG}{after}"))]),
+        screens: screens(&[("t1", CART_PAGE), ("devbox/t3", REDIRECT), ("devbox/t1", &format!("{API}{after}")), ("devbox/t2", &format!("{LOG}{after}"))]),
         documents: [
             (String::new(), json!({ "spaces": [{ "id": "w1", "name": "storefront", "folder": shop, "tabs": [tab("w1:t1", "", "row", &[("w1:p1", "t1", "")])] }] })),
             ("devbox".into(), json!({ "spaces": [
@@ -394,6 +435,14 @@ fn on_devbox(look: &mut Look) {
     look.edit(|this, window, cx| this.open_overlay(mods::new_overlay_id(), json!({ "mod": "machine-add", "kind": "dialog", "width": 620, "modal": true, "props": { "tab": "ssh", "address": "me@build-box" } }), window, cx));
     look.wait();
     shoot(look, "setup");
+    look.close();
+
+    // The project here and the one there are one space, and an agent of each is in one tab.
+    look.run("space.join", json!({ "id": "w1", "with": "devbox/w1" }));
+    look.run("sidebar.group", json!({ "by": "space" }));
+    look.run("pane.move", json!({ "pane": "devbox/w1:p3", "to": "w1:p1" }));
+    look.wait();
+    shoot(look, "joined");
 }
 
 fn away(look: &mut Look) {
