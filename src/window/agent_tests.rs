@@ -223,146 +223,39 @@ fn launch_names(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
-fn a_peek_has_a_field_whose_text_goes_to_the_agent() {
-    in_own_process("peek_field");
+fn the_view_of_a_helper_has_the_keyboard_in_its_program() {
+    in_own_process("peek_keys");
 }
 
 #[gpui::test]
-fn peek_field(cx: &mut gpui::TestAppContext) {
-    use serde_json::{Value, json};
-    if !running_alone("peek_field") { return; }
-    let (view, cx, _requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
-    let (send, sent) = std::sync::mpsc::channel();
-    // It refuses a text that says so.
-    let core = crate::apc::with_test_rpc(move |request| {
-        if request["method"] != "terminal.send" { return Some(Ok(json!({}))); }
-        send.send(request["params"].clone()).unwrap();
-        let refused = |kind: &str| Err(json!({ "message": format!("t3 is {kind}"), "data": { "kind": kind } }));
-        Some(match request["params"]["text"].as_str().unwrap() { "too late" => refused("blocked"), "nobody there" => refused("finished"), _ => Ok(json!({})) })
-    });
-    view.update_in(cx, |this, _, _| this.core = core);
-    let open = |cx: &mut gpui::VisualTestContext| { view.update_in(cx, |this, window, cx| { this.run_as("agent.focus", json!({"terminal":"t3"}), true, window, cx); }); cx.run_until_parked(); };
-    let text = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, cx| this.peek_text("t3", cx));
-    // Whether the field has the keyboard, and whether the program has it.
-    let keys = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| (this.peek_written(window, cx), this.peek_term().is_some_and(|t| t.focus.is_focused(window))));
-    let status = |cx: &mut gpui::VisualTestContext, state: &str| view.update_in(cx, |this, window, cx| {
-        let mut list: Vec<Value> = this.live.values().cloned().collect();
-        for t in &mut list { if t["address"] == "t3" { t["status"] = json!({"state":state,"app":"claude-code"}); } else if t["address"] != "t2" { t["status"] = json!({"state":"working","app":"claude-code"}); } else { t["status"] = json!(null); } }
-        this.terminals_listed(json!({"terminals":list}), window, cx);
-    });
-
-    open(cx);
-    assert_eq!(keys(cx), (true, false), "it opens with the cursor in the field");
-    // Core doesn't say yet which process is in front: what is written waits in the field.
-    cx.simulate_input("too early");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!((sent.try_iter().count(), text(cx).as_str()), (0, "too early"));
-    view.update_in(cx, |this, window, cx| {
-        this.live.get_mut("t3").unwrap()["foreground"]["pid"] = json!(10);
-        this.set_peek_text("t3", "", window, cx);
-    });
-    cx.simulate_input("one");
-    for key in ["shift-enter", "alt-enter", "ctrl-j"] { cx.simulate_keystrokes(key); }
-    cx.simulate_input("two");
-    assert_eq!(text(cx), "one\n\n\ntwo");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!((sent.try_iter().collect::<Vec<_>>(), text(cx).as_str()), (vec![json!({"terminal":"t3","text":"one\n\n\ntwo","if_front":10})], ""));
-    // Nothing to send.
-    cx.simulate_keystrokes("space enter");
-    cx.run_until_parked();
-    assert_eq!(sent.try_iter().count(), 0);
-
-    // Tab goes to the program and back; the text stays.
-    cx.simulate_input("later");
-    cx.simulate_keystrokes("tab");
-    assert_eq!((keys(cx), text(cx)), ((false, true), " later".to_owned()));
-    cx.simulate_keystrokes("y enter");
-    assert_eq!((text(cx).as_str(), sent.try_iter().count()), (" later", 0));
-    cx.simulate_keystrokes("tab");
-    assert_eq!(keys(cx), (true, false));
-    // Esc closes it, and what was not sent is there again.
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(view.update_in(cx, |this, _, _| this.overlays.is_empty()));
-    open(cx);
-    assert_eq!((keys(cx), text(cx)), ((true, false), " later".to_owned()));
-
-    // One that asks something is answered with keys: nothing goes out.
-    status(cx, "blocked");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!((sent.try_iter().count(), text(cx).as_str()), (0, " later"));
-    status(cx, "working");
-    // Core knew first, or couldn't: the text is back, before what was written since.
-    let told = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.overlays.iter().filter(|o| o.id != super::PEEK).count());
-    for (words, notices) in [("too late", 0), ("nobody there", 1)] {
-        view.update_in(cx, |this, window, cx| {
-            this.set_peek_text("t3", words, window, cx);
-            this.send_from_peek("t3", window, cx);
-            assert_eq!(this.peek_text("t3", cx), "");
-            this.set_peek_text("t3", "more", window, cx);
-        });
-        cx.run_until_parked();
-        assert_eq!((text(cx), told(cx)), (format!("{words}\nmore"), notices));
-    }
-    // A terminal with a pane is only looked at.
-    view.update_in(cx, |this, window, cx| {
-        this.peek_terminal("t9", window, cx);
-        assert!(this.peek_term().is_none());
-    });
-    // What is written stays with its agent when the machine is called something else.
-    view.update_in(cx, |this, window, cx| {
-        this.live.insert("box/t7".into(), json!({"address":"box/t7","state":"live"}));
-        this.open_peek_field("box/t7", window, cx);
-        this.set_peek_text("box/t7", "a draft", window, cx);
-        this.rename_machine("box", "den", None);
-        assert_eq!((this.peek_text("den/t7", cx).as_str(), this.peek_fields.contains_key("box/t7")), ("a draft", false));
-    });
-}
-
-#[test]
-fn a_message_that_waited_goes_to_the_agent_it_was_written_to_or_back_into_the_field() {
-    in_own_process("peek_message_waits");
-}
-
-#[gpui::test]
-fn peek_message_waits(cx: &mut gpui::TestAppContext) {
+fn peek_keys(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
     use serde_json::json;
-    use std::sync::{Arc, atomic::{AtomicU64, Ordering::SeqCst}};
-    if !running_alone("peek_message_waits") { return; }
-    let (view, cx, _requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
-    let (send, sent) = std::sync::mpsc::channel();
-    let front = Arc::new(AtomicU64::new(10));
-    let now = front.clone();
-    let core = crate::apc::with_test_rpc(move |request| Some(Ok(match request["method"].as_str().unwrap() {
-        "terminal.send" => {
-            if request["params"]["if_front"] != now.load(SeqCst) { return Some(Err(json!({"message":"another program is in front","data":{"kind":"refused"}}))); }
-            let text = request["params"]["text"].as_str().unwrap().to_owned();
-            // It ends once it has this one, and its shell is in front.
-            if text == "bye" { now.store(11, SeqCst); }
-            send.send(text).unwrap();
-            json!({})
-        }
-        _ => json!({}),
-    })));
-    view.update_in(cx, |this, window, cx| {
-        this.core = core;
-        this.live.get_mut("t3").unwrap()["foreground"]["pid"] = json!(10);
-        this.run("agent.focus", json!({"terminal":"t3"}), window, cx);
-    });
-    cx.run_until_parked();
-    let write = |cx: &mut gpui::VisualTestContext, texts: &[&str]| {
-        view.update_in(cx, |this, window, cx| for text in texts {
-            this.set_peek_text("t3", text, window, cx);
-            this.send_from_peek("t3", window, cx);
-        });
+    if !running_alone("peek_keys") { return; }
+    let (view, cx, requests) = with_a_child(cx, "unused", "", json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let over = |cx: &mut gpui::VisualTestContext| {
         cx.run_until_parked();
-        (sent.try_iter().collect::<Vec<_>>(), view.update_in(cx, |this, _, cx| (this.peek_text("t3", cx), this.overlays.iter().filter(|o| o.id != super::PEEK).count())))
+        view.update_in(cx, |this, window, _| this.overlays.iter().find(|o| o.id == super::PEEK).map(|o| this.terms[&o.layout.as_ref().unwrap().terminals()[0].id].focus.is_focused(window)))
     };
-    assert_eq!(write(cx, &["one", "two"]), (vec!["one".into(), "two".into()], (String::new(), 0)));
-    assert_eq!(write(cx, &["bye", "then this", "and this"]), (vec!["bye".into()], ("then this\nand this".into(), 1)));
+    let open = |cx: &mut gpui::VisualTestContext| { view.update_in(cx, |this, window, cx| this.run("agent.focus", json!({"terminal":"t3"}), window, cx)); over(cx) };
+    assert_eq!(open(cx), Some(true));
+    // Its program gets these, as in a pane: none closes the view or takes the keyboard from it.
+    for key in ["escape", "tab", "enter", "shift-enter", "alt-enter", "ctrl-j", "a"] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(over(cx), Some(true), "{key}");
+    }
+    // A box over it gives the keyboard back.
+    view.update_in(cx, |this, window, cx| { this.run("agent.rename", json!({}), window, cx); this.close_overlay("rename", window, cx); });
+    assert_eq!(over(cx), Some(true));
+    // The key that closes a tab closes the view, and a click beside it does; the tab below stays, and the agent runs on.
+    view.update_in(cx, |this, window, cx| this.run_action("tab.close", window, cx));
+    assert_eq!(over(cx), None);
+    assert_eq!(open(cx), Some(true));
+    cx.simulate_mouse_down(point(px(4.), px(4.)), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(point(px(4.), px(4.)), MouseButton::Left, Modifiers::default());
+    assert_eq!(over(cx), None);
+    assert!(!requests.try_iter().any(|(method, _)| method == "terminal.kill" || method == "terminal.send"));
+    view.update_in(cx, |this, _, _| assert_eq!(this.model.address_of("p").as_deref(), Some("t1")));
 }
 
 #[test]
@@ -1091,12 +984,72 @@ fn names_of_core(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, _, _| {
         this.live.clear();
         assert_eq!(this.names_of("t1").short, "Fix the login");
-        assert_eq!(this.message_hint("t1"), "Message to shop \u{b7} Fix the login");
+        assert_eq!(this.names_of("t1").agent, "shop \u{b7} Fix the login");
         // Also when the machine is called something else meanwhile.
         this.model.names.insert("box/t1".into(), serde_json::from_value(names("Plan it", false)).unwrap());
         this.rename_machine("box", "den", None);
         assert_eq!((this.names_of("den/t1").short.as_str(), this.model.names.contains_key("box/t1")), ("Plan it", false));
         assert_eq!(this.names_of("t1").short, "Fix the login", "this computer's stay");
+    });
+}
+
+#[test]
+fn an_agent_is_what_core_found_or_what_the_app_knows() {
+    in_own_process("agents_of_core");
+}
+
+#[gpui::test]
+fn agents_of_core(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("agents_of_core") { return; }
+    let (view, cx) = open_window(cx, "unused", "", json!({"id":"test","type":"row","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
+    let record = |address: &str, argv: Value, agent: Option<Value>| {
+        let mut record = json!({"address":address,"state":"live","title":"","labels":{"apollo.conversation":"claude/old","apollo.conversation-pid":"20"},"foreground":{"pid":20,"argv":argv},"status":null});
+        if let Some(agent) = agent { record["agent"] = agent; }
+        record
+    };
+    let found = |pid: u32, group: Value| Some(json!({"kind":"amp","pid":pid,"started_ms":1,"group":group,"conversation":"one"}));
+    let node = json!(["node", "/srv/start.js"]);
+    // What core lists, and the kind of agent that is in the list. `None`: none is.
+    let cases = [
+        (record("t1", node.clone(), found(20, json!(20))), Some("amp")),
+        // Below npm's launcher, which leads the group.
+        (record("t1", node.clone(), found(31, json!(20))), Some("amp")),
+        // Windows has no groups.
+        (record("t1", node.clone(), found(31, Value::Null)), Some("amp")),
+        // One from before: something else is in front by now.
+        (record("t1", node.clone(), found(9, json!(9))), None),
+        // Core knows none, or is an older one: the table of the app has more.
+        (record("t1", json!(["goose"]), Some(Value::Null)), Some("goose")),
+        (record("t1", json!(["claude"]), None), Some("claude")),
+        (record("t1", node, Some(Value::Null)), None),
+    ];
+    for (record, kind) in cases {
+        view.update_in(cx, |this, window, cx| {
+            this.core = crate::apc::with_test_rpc(|_| Some(Ok(json!({}))));
+            if this.model.space("s").is_none() { this.model.add_space("s", "", "/src", crate::model::Tab::new("t", "", "p", "t1")); }
+            this.terminals_listed(json!({"terminals":[record]}), window, cx);
+            this.publish(cx);
+            let listed = crate::mods::published("agents").as_array().unwrap().clone();
+            assert_eq!(listed.first().map(|agent| agent["program"]["key"].as_str().unwrap()), kind, "{record}");
+            assert_eq!((this.agent_kind("t1").as_deref(), this.model.status("t1")), (kind, kind.map(|_| "idle")), "{record}");
+            let said = if kind == Some("amp") { "one" } else { "old" };
+            assert_eq!(this.conversation("t1", record.as_object().unwrap()), Some(said), "{record}");
+            // The shell is in front while it is stopped.
+            let mut stopped = record.clone();
+            stopped["suspended"] = true.into();
+            this.terminals_listed(json!({"terminals":[stopped]}), window, cx);
+            assert_eq!(this.model.status("t1"), None, "{record}");
+        });
+    }
+    // Nothing is in front yet, or any more.
+    view.update_in(cx, |this, window, cx| {
+        let mut nothing = record("t1", json!(["x"]), found(20, Value::Null));
+        for front in [Value::Null, json!({"pid":null,"argv":null})] {
+            nothing["foreground"] = front;
+            this.terminals_listed(json!({"terminals":[nothing]}), window, cx);
+            assert_eq!(this.model.status("t1"), None, "{nothing}");
+        }
     });
 }
 

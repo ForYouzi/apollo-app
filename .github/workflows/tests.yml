@@ -211,7 +211,7 @@ jobs:
       # What the Changes page has git do to a person's files, with each system's own git and shell.
       - name: Test Changes on real repositories
         if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform != 'linux-x86_64' }}
-        run: bun test scripts/changes-repo.test.ts --timeout 60000
+        run: bun test scripts/changes-repo.test.ts scripts/changes-worktrees.test.ts --timeout 60000
       - name: Test Bun scripts
         if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.platform == 'linux-x86_64' }}
         run: |

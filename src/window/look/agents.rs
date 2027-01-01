@@ -251,6 +251,27 @@ fn a_name_means_one_agent_in_every_client_on_a_real_core() {
     });
 }
 
+/// Core says which agent is in front, with its process, and that there is none any more. Core's own tests have Windows.
+#[cfg(unix)]
+#[::std::prelude::v1::test]
+fn core_says_which_agent_is_in_front_on_a_real_core() {
+    let Some((mut look, _core)) = start() else { return };
+    let program = mods::home().join("amp");
+    std::fs::copy("/bin/sh", &program).unwrap();
+    let live = |look: &mut Look| look.edit(|this, _, _| this.live.values().next().cloned().unwrap_or_default());
+    // Its shell stays when it ends.
+    look.run("space.new", json!({ "argv": ["/bin/sh"] }));
+    until(&mut look, "the shell is in front", |look| live(look)["foreground"]["pid"].is_u64() && live(look).get("agent") == Some(&Value::Null));
+    assert!(agents(&mut look).is_empty());
+    look.wait();
+    let keys = format!("{}\n", program.display());
+    look.edit(|this, _, _| { let t = this.live.keys().next().unwrap().clone(); this.core.call("terminal.send", json!({ "terminal": t, "text": keys })).unwrap(); });
+    until(&mut look, "core found it", |look| { let record = live(look); record["agent"]["kind"] == "amp" && record["agent"]["pid"] == record["foreground"]["pid"] });
+    until(&mut look, "it is in the list", |look| agents(look).len() == 1);
+    look.edit(|this, _, _| { let t = this.live.keys().next().unwrap().clone(); this.core.call("terminal.send", json!({ "terminal": t, "text": "exit\n" })).unwrap(); });
+    until(&mut look, "it is gone", |look| live(look)["agent"].is_null() && agents(look).is_empty());
+}
+
 /// The names of everything that this window shows, for each terminal with a pane, and what the core says.
 fn names_of_all(look: &mut Look, core: &Core) -> (Value, Value) {
     let here = look.edit(|_, _, _| {
@@ -330,6 +351,21 @@ fn everything_has_one_name(on: Option<&str>) {
     look.settle();
     look.keys("c d space . . / . . / d o c s enter");
     both(&mut look, "another checkout", ["docs \u{b7} docs #1", "docs #1", "docs #1", "docs"].map(str::to_owned), ["docs \u{b7} Plan it", "Plan it", "Plan it", "docs"]);
+    // Its program ends, and the shell that stays goes on in the folder it has, and elsewhere. On Windows that is PowerShell.
+    look.keys("e x i t enter");
+    both(&mut look, "the shell that stays", shell("shop"), ["shop \u{b7} Plan it", "Plan it", "Plan it", "shop"]);
+    look.keys("c d space . . / . . / d o c s enter");
+    both(&mut look, "that shell in another checkout", ["docs \u{b7} docs #1", "docs #1", "docs #1", "docs"].map(str::to_owned), ["docs \u{b7} Plan it", "Plan it", "Plan it", "docs"]);
+    // The same in a new terminal, which has only the shell of its machine.
+    look.run("space.new", json!({ "folder": folder, "machine": on.unwrap_or_default() }));
+    let last = |look: &mut Look, short: &str| {
+        let (here, there) = names_of_all(look, &core);
+        here == there && here.as_array().is_some_and(|all| all.len() == 3 && all[2][2] == short)
+    };
+    until(&mut look, "a new terminal", |look| last(look, "shop #1"));
+    look.settle();
+    look.keys("c d space . . / . . / d o c s enter");
+    until(&mut look, "the new terminal in another checkout", |look| last(look, "docs #1"));
     drop(machine);
 }
 

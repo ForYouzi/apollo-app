@@ -203,11 +203,9 @@ the highlighted line shows where it will land.
   below its starter, two steps at most, with a small ↳ before its icon. They move together: in both
   orders, pinned with their starter, in the box of its machine, and one that needs the person lifts
   them all. One with a pane has `starter` null and stands for itself. A server or a test an agent started is no agent:
-  it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one over the tab, with
-  the cursor in a field under its screen: Enter sends the text as one message (`terminal.send`), and
-  text that was not sent is there again next time. Tab gives the keys to the program, for a question
-  it asks, and back to the field. A peek at a terminal with a pane, or at one that is no agent, has no field:
-  its program has the keys. Closing a peek leaves the terminal running, and `terminal.keep` gives one a pane:
+  it is only in `terminals()`. `agent.focus` or `terminal.peek` opens one in a card over the tab, with
+  the keyboard in its program, Esc too. The ✕ in its bar, the key of `tab.close` and a click beside
+  the card close it. Closing a peek leaves the terminal running, and `terminal.keep` gives one a pane:
   a tab in the space of the nearest ancestor with a pane on the terminal's machine, else in the
   shown space or the first one there. The peek's Keep button is hidden if that machine has no space, but not for an agent in the background.
   One that is blocked rings once, as an agent in a pane does; that it is done is news only for its starter.
@@ -256,12 +254,17 @@ works, a dot one that needs the person or is done. `#2` after a name is the numb
 shield marks this computer's tabs while the core runs as administrator. The welcome sets which of Files and Changes have a button in
 shared `"workspace.panels"`. The Changes page (`changes` mod) takes the terminals' place: it is
 beside the tab block in the stack `center`, and its button, Esc and any command of a person that
-goes to a pane show the terminals again. It shows the repository it was opened on in one scroll:
+goes to a pane show the terminals again. Changes and Files are about the current agent's repository: the one
+of the pane with the focus, by the folder its program is in now (`panes()` has it as `cwd`; that of `terminals()` is where it began).
+The page stays with it while it is open. It shows in one scroll:
 uncommitted work, what is new since comments were given or files ticked, or the whole branch. The
-person can comment on lines and give the comments to an agent whose folder is in that repository, on
-the same machine: they arrive as one paste in its input ("Please address these review comments on the
-changes in this repository:", then `file:line`, the quoted line and the comment), and the person
-presses Enter. It can also undo a change, open a file in an editor, and commit only ticked files.
+person can comment on lines and give the comments to an agent whose folder is in that repository, in any
+of its worktrees, on the same machine: they arrive as one paste in its input ("Please address these review
+comments on the changes in this repository:", then `file:line`, the quoted line and the comment), and the person
+presses Enter. For an agent in another folder the text says "in the worktree <folder> (branch <branch>)" instead:
+the files are in that folder, not in yours. Changes and Files have a row to choose the worktree when the
+repository has more than one. By themselves they show the folder in front, or the only other worktree with work
+when that is a clean main checkout: an agent may work in a worktree with `cd` in its commands and is still seen. It can also undo a change, open a file in an editor, and commit only ticked files.
 `changes.next`, `changes.previous`, `changes.find`, `changes.menu` (what a right-click offers, for the row the keys are on), `changes.wrap` and `changes.split` work while it is open. `files.open` gives
 the Files panel the keyboard (arrow keys, Enter, Esc) once it shows; the command palette has Show files and Show Git changes. In your own layout, put
 `{ "mod": "changes", "props": { "wide": true } }` in a stack beside the tab block for a page, or in a

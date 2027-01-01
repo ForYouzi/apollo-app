@@ -28,7 +28,7 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
     assert_eq!((&record["state"], &record["keep"], &record["labels"]["apollo.detached"]), (&json!("live"), &json!(true), &json!("1")), "{record}");
     let layout = core.call("doc.get", json!({ "name": apollo_layout::DOCUMENT })).unwrap();
     assert_eq!(layout["value"]["closing"], json!({}), "nobody has to look after the shell any more");
-    // Both are listed under their names. A click shows it over the tab, with a field to write to it.
+    // Both are listed under their names. A click shows it over the tab, with the keyboard.
     let after = shown(&mut look);
     let mut agents = [&after, &before].map(|s| s["agents"].as_array().unwrap().clone());
     for list in &mut agents { list.sort_by_key(Value::to_string); }
@@ -37,7 +37,7 @@ fn agents_in_the_background_outlive_everything_on_a_real_core() {
     look.run("agent.focus", json!({ "terminal": agent }));
     look.wait();
     // As large as the view, though its pane had another size.
-    let sizes = look.edit(|this, _, cx| this.peek_term().unwrap().view.read(cx).test_sizes());
+    let sizes = look.edit(|this, window, cx| this.focused_terminal(window, cx).unwrap().view.read(cx).test_sizes());
     assert_eq!(sizes.0, sizes.1, "the program's size, and the view's");
     look.keys("h e l l o enter");
     until(&mut look, "it got the message", |_| core.call("terminal.read", json!({ "terminal": agent })).unwrap()["text"].as_str().unwrap().contains("hello"));

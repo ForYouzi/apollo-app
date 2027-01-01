@@ -10,10 +10,28 @@ type Record = serde_json::Map<String, Value>;
 /// After this long what core lists has every label that was written from here.
 const SETTLED: Duration = Duration::from_secs(3);
 
-/// An agent runs in a terminal now: it reports how it is going, or it is one Apollo knows.
-fn runs(record: &Record) -> bool {
-    record.get("status").is_some_and(Value::is_string) || crate::programs::runs_agent(&foreground(record))
+/// The agent that core found in front, with its process. None: it knows none there, or it is an older core and can't
+/// say; then the app's own table of programs does, which has more kinds.
+fn found(record: &Record) -> Option<&Value> {
+    let agent = record.get("agent").filter(|agent| agent["kind"].is_string())?;
+    let front = record.get("foreground").map(|front| &front["pid"]).filter(|pid| pid.is_u64())?;
+    // Never one from before. Windows has no groups; there core's word is all there is.
+    let its = agent["pid"] == *front || agent["group"].is_null() || agent["group"] == *front;
+    (its && !stopped(record)).then_some(agent)
 }
+
+/// With Ctrl+Z: the shell is in front, whatever is listed.
+fn stopped(record: &Record) -> bool { record.get("suspended") == Some(&Value::Bool(true)) }
+
+/// The kind of it.
+pub(super) fn found_kind(record: &Record) -> Option<&str> { found(record)?["kind"].as_str() }
+
+/// An agent runs in a terminal now: it reports how it is going, or it is one core or Apollo knows.
+fn runs(record: &Record) -> bool {
+    record.get("status").is_some_and(Value::is_string) || runs_known(record)
+}
+
+pub(super) fn runs_known(record: &Record) -> bool { !stopped(record) && (found(record).is_some() || crate::programs::runs_agent(&foreground(record))) }
 
 /// What runs in front there. Never what the terminal was started with: that may have ended.
 fn foreground(record: &Record) -> Vec<String> {
@@ -23,7 +41,7 @@ fn foreground(record: &Record) -> Vec<String> {
 
 /// The kind of agent that runs in a terminal now, or None: none does, or nothing tells which.
 fn kind(record: &Record) -> Option<String> {
-    let app = record.get("report").and_then(|r| r["app"].as_str());
+    let app = record.get("report").and_then(|r| r["app"].as_str()).or_else(|| found_kind(record));
     runs(record).then(|| crate::programs::agent_kind(app, &foreground(record)))?
 }
 
@@ -121,9 +139,10 @@ impl AppWindow {
     }
 
     /// What the hook of the agent in front said that it has open. What it said for another one says nothing.
-    fn conversation<'a>(&'a self, address: &str, record: &'a Record) -> Option<&'a str> {
+    pub(super) fn conversation<'a>(&'a self, address: &str, record: &'a Record) -> Option<&'a str> {
         use apollo_agents::resume::{CONVERSATION_LABEL, PID_LABEL};
         let front = record.get("foreground")?["pid"].as_u64()?;
+        if let Some(id) = found(record).and_then(|agent| agent["conversation"].as_str()) { return Some(id); }
         // Below npm's launcher the hook names another process: the pass that looks at them knows.
         if let Some((_, id)) = self.conversations.get(address).filter(|(pid, _)| u64::from(*pid) == front) { return Some(id); }
         if label(record, PID_LABEL)?.parse() != Ok(front) { return None; }

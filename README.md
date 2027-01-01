@@ -35,10 +35,10 @@
 <table>
   <tr>
     <td width="50%"><a href="assets/screenshots/diff.png"><img src="assets/screenshots/diff.png" alt="A tests tab showing a colored git diff and passing bun tests" width="100%"/></a><br/><sub><b>Tabs</b> — a dev server in one, your diff and tests in the next.</sub></td>
-    <td width="50%"><a href="assets/screenshots/changes.png"><img src="assets/screenshots/changes.png" alt="The Changes page: a list of files beside a colored diff with changed words marked, a comment under a line, and a button that gives it to an agent" width="100%"/></a><br/><sub><b>Changes</b> — read what your agents changed, comment on lines, and give the comments back.</sub></td>
+    <td width="50%"><a href="assets/screenshots/changes.png"><img src="assets/screenshots/changes.png" alt="The Changes page: a row that says which worktree is shown and that one more has work, a list of files beside a colored diff with changed words marked, a comment under a line, and a button that gives it to an agent" width="100%"/></a><br/><sub><b>Changes</b> — read what your agents changed, comment on lines, and give the comments back, also in worktrees.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><a href="assets/screenshots/child.png"><img src="assets/screenshots/child.png" alt="An agent called Write the cart tests, open over the tab of the agent that started it: on top its name, that it works and who started it, then its work, and at the bottom a field with a message to it" width="100%"/></a><br/><sub><b>Agents of agents</b> — they stand below the one that started them; click one to look in and write to it.</sub></td>
+    <td width="50%"><a href="assets/screenshots/child.png"><img src="assets/screenshots/child.png" alt="An agent called Write the cart tests, in a card over the dimmed tab of the agent that started it: on top its name, that it works, for how long and who started it, then its work, and at the bottom its own input" width="100%"/></a><br/><sub><b>Agents of agents</b> — they stand below the one that started them; click one to look in and write to it.</sub></td>
     <td width="50%"><a href="assets/screenshots/background.png"><img src="assets/screenshots/background.png" alt="The menu of an agent in the sidebar, with Keep in the background; below the other agents, the group Background has one that works without a tab" width="100%"/></a><br/><sub><b>Background</b> — an agent runs on without a tab, and stays in the list.</sub></td>
   </tr>
   <tr>
@@ -47,7 +47,7 @@
   </tr>
   <tr>
     <td width="50%"><a href="assets/screenshots/folded.png"><img src="assets/screenshots/folded.png" alt="The sidebar folded to a strip: a box with a letter for each space and an icon for each of eight agents, with a dot on those that work or need you" width="100%"/></a><br/><sub><b>Folded sidebar</b> — one click leaves only icons, and a dot shows who needs you.</sub></td>
-    <td width="50%"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel beside a terminal: the project's folders are open, and an M marks the two files that changed" width="100%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
+    <td width="50%"><a href="assets/screenshots/files.png"><img src="assets/screenshots/files.png" alt="The Files panel beside a terminal: a row says which worktree is shown, the project's folders are open, and an M marks the two files that changed" width="100%"/></a><br/><sub><b>Files</b> — the space's folder beside your work.</sub></td>
   </tr>
   <tr>
     <td width="50%"><a href="assets/screenshots/remote.png"><img src="assets/screenshots/remote.png" alt="A sidebar with a box for this computer and one for devbox, each with its spaces, its agents and one that an agent started, beside two terminals whose headers start with devbox and api" width="100%"/></a><br/><sub><b>Other machines</b> — each has a box with its own spaces and agents, and a pane says where it runs.</sub></td>

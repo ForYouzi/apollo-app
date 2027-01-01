@@ -4,13 +4,15 @@
 // right-click menu and editors.js opens files.
 import { View, div, list, svg } from "gpui-kit";
 import { v_flex, h_flex, Input, InputState, ListScrollHandle, Scrollbar, ScrollHandle, SelectableText, Textarea, TextareaState } from "gpui-base";
-import { agents, focused, highlightCode, nextCommand, pasteText, layout, props, run, settings, setShared, shared, spaces, terminals, theme, window as appWindow } from "apollo";
+import { agents, focused, highlightCode, nextCommand, pasteText, layout, props, run, settings, setShared, shared, spaces, theme, window as appWindow } from "apollo";
 import { buildRows, changeOf, codeSides, colorFull, colorLines, findIn, follow, language, markWords, mergeRuns, overlay, patchOf, rangesOf } from "./diff.js";
 import { FOLDERS, installed, openDefault, openIn, reveal } from "./editors.js";
 import { menuInit, menuRender, openMenu, pickMenu } from "./menu.js";
 import { agentsFor, isEmpty, isViewed, lineId, message, newComment, placeComments, prune, question, readReview, reviewKey, tick, wasViewed, whereNow } from "./review.js";
 import { contrast, over, paint } from "./paint.js";
-import { location, Repo } from "./repo.js";
+import { Repo } from "./repo.js";
+import { Switcher } from "./switcher.js";
+import { folders, location, same, Worktrees } from "./worktrees.js";
 
 const BIG = 1500; // Changed lines a file may have before it starts folded.
 const CUT = 10000; // Characters shown of one line.
@@ -40,7 +42,10 @@ export default class Changes extends View {
     // The page stays with the repository it was opened on, whatever an agent shows meanwhile.
     this.page = this.wide && !p.root;
     if (this.page) this.pinned();
-    this.repo = new Repo(p.root ? () => ({ cwd: p.root, on: p.on ?? null }) : this.page ? () => this.pin : location, (cx) => {
+    // A view of one repository, opened for it, shows that.
+    this.trees = p.root ? null : new Worktrees(this.page ? () => this.pin : location, (cx) => cx.notify());
+    this.switcher = this.trees && new Switcher(this.trees, (cx) => { this.leaveWords(); this.repo.refresh(cx, true); }, () => this.handle.focus());
+    this.repo = new Repo(p.root ? () => ({ cwd: p.root, on: p.on ?? null }) : () => this.trees.place(this.page), (cx) => {
       this.stale = true;
       this.tidy();
       this.color(cx);
@@ -49,7 +54,7 @@ export default class Changes extends View {
     }, {
       seen: (on, root) => readReview(shared(reviewKey(on, root))).seen,
       about: (on, root) => [...readReview(shared(reviewKey(on, root))).comments, ...this.drafts.get(reviewKey(on, root)) ?? []],
-      idle: () => this.away,
+      idle: () => this.away, trees: this.trees,
     });
     this.query = ""; this.hits = []; this.hit = -1; this.editors = new Map();
     this.box = InputState.new({ placeholder: "Find in the changes" });
@@ -79,10 +84,13 @@ export default class Changes extends View {
       box.on("blur", (_e, cx) => { if (this.typing === box) this.typing = null; cx.notify(); });
     }
     this.repo.start(cx);
+    // Also while it is hidden: who is the current agent, for the next time that it is there.
+    cx.timer.every(500, (cx) => this.appear(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
         if (command === "open") this.open(cx);
+        else if (this.held && ["find", "menu", "next", "previous"].includes(command)) continue;
         else if (command === "find") this.openFind(cx);
         else if (command.startsWith("pick-")) { try { pickMenu(command.slice(5), cx); } catch (e) { this.note = String(e.message ?? e); } cx.notify(); }
         else if (command === "focus") this.handle.focus();
@@ -96,8 +104,20 @@ export default class Changes extends View {
     if (this.wide) cx.spawn(async (cx) => { await cx.sleep(50); if (!this.away) this.handle.focus(); });
   }
 
+  // Which worktree this is about is not decided yet, or it is another one than on screen, which a commit still holds:
+  // nothing of any is shown, and nothing is done to one.
+  get held() { return Boolean(this.trees?.waiting) || Boolean(this.repo.busy && this.repo.context?.key !== this.repo.key()); }
+
   // Another page, or the terminals, have this one's place.
   get away() { return this.page && findPage(layout())?.on === false; }
+
+  // The page is there again, by whatever way: with the current agent as it was left, else about the one that is now.
+  appear(cx) {
+    if (!this.page) return;
+    const away = this.away, now = location(), { pin } = this;
+    if (this.wasAway && !away && (now.since !== pin.since || now.cwd !== pin.cwd || now.on !== pin.on)) this.open(cx);
+    this.wasAway = away;
+  }
 
   // The repository in front, and the space it is in, for opening files beside it.
   pinned() { this.pin = location(); this.space = spaces().find((s) => s.active)?.id; }
@@ -105,6 +125,7 @@ export default class Changes extends View {
   // The page was opened: on the repository in front now, from its start.
   open(cx) {
     if (this.page) this.pinned();
+    this.leaveWords();
     this.asking = null; this.choosing = false;
     this.repo.open(cx);
     this.editors.clear();
@@ -155,8 +176,6 @@ export default class Changes extends View {
   // Follows the repository in front and what other copies saved; true when the rows must be rebuilt.
   sync(cx) {
     this.repo.follow(cx);
-    // A folder can become another repository; the page stays with the one it found.
-    if (this.page && this.repo.root && this.pin.cwd !== this.repo.root) { this.pin = { ...this.pin, cwd: this.repo.root }; this.repo.settle(); }
     const key = this.key, saved = key ? shared(key) : null, text = JSON.stringify(saved ?? null);
     if (key !== this.shownKey) {
       // Words that were not added or committed yet wait for you in the repository they are about.
@@ -298,7 +317,7 @@ export default class Changes extends View {
   }
 
   view(file, cx) {
-    if (!file?.hash) return;
+    if (!file?.hash || !this.repo.here) return;
     const viewed = isViewed(this.review, file);
     this.folds.delete(file.path);
     this.save((review) => tick(review, file, !viewed));
@@ -383,7 +402,7 @@ export default class Changes extends View {
     // It acts on what was under the pointer, or not at all.
     const still = (act) => (cx) => {
       const now = this.rows[this.index.get(row.key)];
-      if (this.key !== own || !now || now.file.hash !== hash || (line && now.line?.text !== row.line?.text)) { this.note = `${file.path} changed meanwhile. Right-click it again.`; cx.notify(); return; }
+      if (this.held || this.key !== own || !now || now.file.hash !== hash || (line && now.line?.text !== row.line?.text)) { this.note = `${file.path} changed meanwhile. Right-click it again.`; cx.notify(); return; }
       return act(cx);
     };
     const picked = globalThis.window.selected_text(), here = { root, path: file.path, on, line: this.nearest(file, line) }, key = JSON.stringify([on, root]);
@@ -396,7 +415,7 @@ export default class Changes extends View {
     const groups = comment ? [
       [{ label: comment.given ? "Change and ask again" : "Edit", act: (cx) => this.write(row, cx) }, { label: comment.given ? "Resolve" : "Delete", act: (cx) => this.drop(comment, cx) }],
     ] : line ? [
-      [{ label: "Comment", hint: "c", act: still((cx) => this.write(this.side(row, line), cx)) }, ...ask(question(file, line, picked || line.raw))],
+      [{ label: "Comment", hint: "c", act: still((cx) => this.write(this.side(row, line), cx)) }, ...ask(question(file, line, picked || line.raw, agent && this.where(agent)))],
       opens,
       [picked ? copy("Copy", picked) : copy("Copy line", line.raw), copy("Copy path:line", `${file.path}:${line.next ?? line.old}`)],
       view !== "branch" && line.kind !== " " && !file.conflict && patchOf(file, line) ? [{ label: "Undo this change…", act: still((cx) => { this.asking = { file, line, lines: new Set(changeOf(file, line)), at: this.repo.at }; this.go(this.index.get(row.key), cx); }) }] : [],
@@ -539,11 +558,20 @@ export default class Changes extends View {
     cx.notify();
   }
 
-  candidates() { return this.repo.root ? agentsFor(agents(), terminals(), { on: this.repo.on, root: this.repo.root }) : []; }
+  candidates() {
+    const { root, on } = this.repo, roots = this.trees?.trees.map((t) => t.path) ?? [];
+    return root ? agentsFor(agents(), folders(), { on, root, roots: [root, ...roots.filter((path) => !same(path, root))] }) : [];
+  }
+
+  // The worktree on screen, for an agent that is somewhere else (`agent.at`), or null.
+  where(agent) {
+    const tree = this.trees?.trees.find((t) => same(t.path, this.repo.root));
+    return tree && !(agent && same(agent.at, tree.path)) ? tree : null;
+  }
 
   // Puts the comments in the agent's own message box, and shows it. The person presses Enter there.
   give(agent, cx) {
-    const { unsent, key } = this, { at: snapshot } = this.repo, name = nameOf(agent), told = whereNow(this.repo.files, unsent, this.repo.now), text = message(told);
+    const { unsent, key } = this, { at: snapshot } = this.repo, name = nameOf(agent), told = whereNow(this.repo.files, unsent, this.repo.now), text = message(told, this.where(agent));
     this.choosing = false;
     if (!unsent.length || this.giving) return;
     if (agent.status === "blocked") { this.note = `${name} is waiting for an answer. Answer it first.`; cx.notify(); return; }
@@ -583,7 +611,7 @@ export default class Changes extends View {
     if (!this.unsent.length) return;
     if (found.length === 1) this.give(found[0], cx);
     else if (found.length) this.choosing = !this.choosing;
-    else { cx.write_to_clipboard(message(whereNow(this.repo.files, this.unsent, this.repo.now))); this.note = `Copied ${count(this.unsent.length, "comment")}. No agent is working in this repository.`; }
+    else { cx.write_to_clipboard(message(whereNow(this.repo.files, this.unsent, this.repo.now), this.where(null))); this.note = `Copied ${count(this.unsent.length, "comment")}. No agent is working in this repository.`; }
     cx.notify();
   }
 
@@ -615,6 +643,7 @@ export default class Changes extends View {
 
   onKey(e, cx) {
     const { key, modifiers: m = {} } = e, held = m.platform || m.control;
+    if (!this.typing && !held && this.switcher?.key(key, cx)) { cx.stop_propagation(); return; }
     if (key === "escape") {
       if (this.typing === this.words || this.target) { this.leaveWords(); this.handle.focus(); }
       else if (this.typing === this.box || this.finding) this.endFind(cx);
@@ -630,6 +659,7 @@ export default class Changes extends View {
       if (key === "enter" && !m.shift && this.typing === this.words) cx.stop_propagation();
       return;
     }
+    if (this.held) return;
     if (key === "f" && held) { this.openFind(cx); cx.stop_propagation(); return; }
     this.hint = null;
     const row = this.picking, done = () => { cx.stop_propagation(); cx.notify(); };
@@ -802,8 +832,11 @@ export default class Changes extends View {
       .when(!off, (el) => el.cursor_pointer().on_click((_e, cx) => act(cx))).child(label);
   }
 
+  /** What the repository on screen is called. */
+  get title() { return this.trees?.title ?? this.repo.root?.split(/[\\/]/).pop() ?? ""; }
+
   header(t, bare) {
-    const { files, view, counts, base, rewritten } = this.repo, viewed = files.filter((f) => isViewed(this.review, f)).length, sum = (k) => files.reduce((n, f) => n + f[k], 0), at = this.review.seen?.at;
+    const { files, view, counts, base, rewritten } = this.held ? { files: [], view: "uncommitted", counts: {} } : this.repo, viewed = files.filter((f) => isViewed(this.review, f)).length, sum = (k) => files.reduce((n, f) => n + f[k], 0), at = this.review.seen?.at;
     const views = [["uncommitted", "Uncommitted", "Uncommitted"], ["new", at ? `New since ${clock(at)}` : "New", "New"], ["branch", "Whole branch", "Branch"]].filter(([id]) => counts[id] > 0 || id === view), many = views.length > 1;
     // The views and the way back come first; counts and switches show where they fit.
     const need = many ? views.length * 110 + 330 : 420, room = this.width >= need + 120;
@@ -813,7 +846,8 @@ export default class Changes extends View {
       .when(many, (el) => el.children(views.map(([id, label, brief]) => small(this.button(`view-${id}`, `${room ? label : brief} · ${counts[id]}`, t, (cx) => { this.repo.choose(id, cx); cx.notify(); }, { on: id === view })))))
       .when(view === "branch" && Boolean(base) && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size("small").text_color(t.muted).child(`since ${base?.name} ${base?.commit.slice(0, 7)}`)))
       .when(view === "new" && rewritten && this.width >= need + 380, (el) => el.child(div().min_w(0).truncate().pl(4).text_size("small").text_color(t.muted).child("Your last look was on other commits, so this can hold older work")))
-      .child(div().flex_1())
+      // So that nobody commits in the wrong one.
+      .child(div().flex_1().min_w(0).truncate().pl(4).text_size("small").text_color(t.muted).child(this.held ? "" : this.title))
       .when(files.length > 0 && this.width > need + 180, (el) => el.child(div().flex_none().text_size("small").text_color(t.muted).child(`${viewed}/${files.length} viewed`)))
       .when(files.length > 0 && this.width > (many ? need + 80 : 290), (el) => el.child(div().flex_none().text_size("small").text_color(t.ansi2).child(`+${sum("add")}`)).child(div().flex_none().pr(4).text_size("small").text_color(t.ansi1).child(`−${sum("del")}`)))
       .when(files.length > 0 && this.width >= TWO, (el) => el.child(small(this.button("split", "Side by side", t, (cx) => this.toggleSplit(cx), { on: this.split }))))
@@ -880,6 +914,8 @@ export default class Changes extends View {
     }
     const found = unsent.length ? this.candidates() : [];
     const ready = Boolean(this.message.trim() && repo.root && !repo.busy && !repo.loading && !repo.conflicts), commits = repo.view === "uncommitted" && repo.files.length > 0, some = this.picked;
+    // The branch, where there are several and it has room.
+    const tree = this.width >= 520 && this.where(null), to = tree?.branch ? ` to ${tree.branch.length > 24 ? `${tree.branch.slice(0, 23)}…` : tree.branch}` : "";
     this.offer = commits ? { paths: some, at: repo.at } : null;
     const back = undone?.key === this.key;
     // Committing is under Uncommitted; the other views say so.
@@ -898,7 +934,7 @@ export default class Changes extends View {
       .when(elsewhere && !unsent.length && !back, (el) => el.child(h_flex().child(div().flex_1()).child(this.button("to-commit", `Commit ${count(repo.counts.uncommitted, "uncommitted file")}…`, t, (cx) => { repo.choose("uncommitted", cx); this.committing = true; cx.notify(); }))))
       .when(commits && (!unsent.length || this.committing || Boolean(this.message.trim())), (el) => el.child(h_flex().gap(8)
         .child(field("commit-message", this.input, Input.new(this.input).h_full().text_size("small").text_color(t.foreground)).h(32))
-        .child(this.button("commit", repo.busy ? "Working…" : some ? `Commit ${some.length} viewed` : repo.limited ? `Commit all ${repo.counts.uncommitted}` : "Commit all", t, (cx) => this.commit(cx), { solid: true, off: !ready }).h(32))))
+        .child(this.button("commit", repo.busy ? "Working…" : some ? `Commit ${some.length} viewed${to}` : `Commit all${repo.limited ? ` ${repo.counts.uncommitted}` : ""}${to}`, t, (cx) => this.commit(cx), { solid: true, off: !ready }).h(32))))
       .when(this.rows.length > 0 && !this.review.comments.length && shared(KNOWN) !== true, (el) => el.child(div().truncate().text_size("small").text_color(t.muted).child("Click a line to comment on it. Right-click for more.")))
       .when(repo.conflicts, (el) => el.child(div().text_size("small").text_color(t.muted).child("Resolve the conflicts before committing.")));
   }
@@ -944,10 +980,12 @@ export default class Changes extends View {
   render(cx) {
     if (this.menu) return menuRender(this);
     this.back = focused()?.terminal ?? this.back;
+    this.appear(cx);
     this.sync(cx);
-    const t = theme(), { error, waiting, loading, root, limited } = this.repo, bare = props()?.bare === true;
+    const { held } = this, t = theme(), { error, waiting, loading, root, limited } = held ? { loading: true } : this.repo, rows = held ? 0 : this.rows.length, bare = props()?.bare === true;
     const size = settings().font_size, under = contrast(t.foreground, t.background) >= 4.5 ? t.background : t.surface;
     if (this.painted?.under !== under || this.painted.theme !== JSON.stringify(t)) this.painted = { under, theme: JSON.stringify(t), colors: paint(t, under) };
+    const several = this.trees?.trees.length > 0, news = this.switcher?.news;
     const numbers = this.width === 0 || this.width >= 240;
     const d = { t, size, under, colors: this.painted.colors, line: Math.round(size * 1.43), gutter: numbers ? Math.ceil((this.digits ?? 2) * size * 0.62) + 8 : 0, sign: Math.ceil(size * 1.3), font: settings().font_family ?? "JetBrains Mono", ui: settings().ui_font_family ?? "Geist" };
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size("normal")
@@ -956,15 +994,19 @@ export default class Changes extends View {
       .on_size_change(({ width }, cx) => { const now = Math.round(width / (settings().zoom || 1)); if (now !== this.width) { this.width = now; cx.notify(); } })
       .on_key_down((e, cx) => this.onKey(e, cx))
       .child(this.header(t, bare))
-      .when(Boolean(this.finding), (el) => el.child(this.findBar(t)))
+      .when(several, (el) => el.child(this.switcher.row(t, this.width)))
+      .when(Boolean(news), (el) => el.child(div().px(14).py(6).text_size("small").text_color(t.muted).child(news)))
+      .when(Boolean(this.finding) && !held, (el) => el.child(this.findBar(t)))
       .when(limited, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child("Showing the first 1,000 changed files")))
-      .child(this.rows.length
+      .child(rows
         ? h_flex().flex_1().min_h(0).items_stretch().when(this.width >= 720, (el) => el.child(this.fileList(t))).child(this.reviewArea(d))
-        : div().flex_1().p(14).text_color(t.muted).child(error || waiting || (loading ? "Loading changes…" : root ? this.repo.view === "new" ? "Nothing new since your last look" : "No changes" : "No folder")))
-      .when(Boolean(error) && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.ansi1).child(error)))
-      .when(Boolean(waiting) && !error && this.rows.length > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child(waiting)))
-      .when(Boolean(this.hint), (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.foreground).child(this.hint)))
-      .when(Boolean(this.note), (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.ansi1).child(this.note)))
-      .when(Boolean(root), (el) => el.child(this.footer(t)));
+        : v_flex().flex_1().p(14).gap(4).text_color(t.muted).child(error || waiting || (loading ? "Loading changes…" : root ? this.repo.view === "new" ? "Nothing new since your last look" : "No changes" : "No folder"))
+          .when(several && Boolean(root) && !error && !loading && Boolean(this.switcher.elsewhere), (el) => el.child(div().text_size("small").child(this.switcher.elsewhere))))
+      .when(Boolean(error) && rows > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.ansi1).child(error)))
+      .when(Boolean(waiting) && !error && rows > 0, (el) => el.child(div().px(14).py(4).text_size("small").text_color(t.muted).child(waiting)))
+      .when(Boolean(this.hint) && !held, (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.foreground).child(this.hint)))
+      .when(Boolean(this.note) && !held, (el) => el.child(div().px(14).pb(8).text_size("small").text_color(t.ansi1).child(this.note)))
+      .when(Boolean(root), (el) => el.child(this.footer(t)))
+      .when(several && this.switcher.open, (el) => el.child(this.switcher.list(t, (bare ? 36 : 42) + 34, this.width)));
   }
 }

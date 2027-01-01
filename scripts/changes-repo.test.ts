@@ -408,6 +408,12 @@ describe("nothing a person wrote is lost", () => {
     return { p, cx, done: () => Promise.all(tasks) };
   }
   const start = async () => { const h = setup({ "f": "old\n" }); h.write("f", "new\n"); await h.load(); const file = h.file("f"); return { h, file, ...page(h), comment: newComment(file, file.hunks[0].lines[1], "body", "c") }; };
+  test("no mark is kept for a file while another folder is in front, or while that is not known", async () => {
+    const { h, p, cx, file, done } = await start(); p.build = () => {}; p.color = () => {};
+    h.at.cwd = tmpdir(); p.view(file, cx); await done(); expect(saved.get(p.key)).toBeUndefined();
+    h.at.cwd = h.dir; p.trees = h.repo.trees = { waiting: true }; p.view(file, cx); expect([p.held, saved.get(p.key)]).toEqual([true, undefined]);
+    p.trees = h.repo.trees = null; p.view(file, cx); await done(); expect(p.held).toBe(false); expect(Object.keys(saved.get(p.key).viewed)).toEqual(["f"]);
+  });
   test("a comment reworded while its file was committed", async () => {
     const { h, p, cx, comment } = await start(), old = { ...comment, given: { to: "Claude", at: 1 } };
     saved.set(p.key, { ...readReview(null), comments: [old] }); p.target = { key: p.key, saved: old };
@@ -624,6 +630,62 @@ test.skipIf(windows)("a repository whose name ends in a space is not its neighbo
   const { undone, error } = await h.repo.undo(h.file("a.txt"), null, h.cx);
   expect([error, readFileSync(join(tree, "a.txt"), "utf8")]).toEqual([undefined, "1\n"]);
   expect(await h.repo.redo(undone, h.cx)).toBe(null);
+});
+
+test("a worktree inside the folder is another one, also while it loads and when Files chose it", async () => {
+  const h = setup({ "a.txt": "1\n" }), inside = join(h.dir, ".trees/cart"); h.git("worktree", "add", "-q", "-b", "cart", inside);
+  // By the long name, as Git answers: the temporary folder of Windows can have a short one.
+  const plain = (path: string | null) => path && realpathSync.native(path).replace(/\\/g, "/"), roots = [inside, h.dir];
+  h.repo.trees = { look() {}, ready() {}, open() {}, found() {}, holds: (path: string) => plain(path) === plain(inside), within: (path: string) => roots.map(plain).find((root) => `${plain(path)}/`.startsWith(`${root}/`)) ?? null };
+  writeFileSync(join(h.dir, "a.txt"), "main\n"); writeFileSync(join(inside, "a.txt"), "cart\n"); mkdirSync(join(h.dir, "sub"));
+  await h.load();
+  // The worktree itself is no change of the main checkout.
+  expect([plain(h.repo.root), shown(h), h.repo.at.left]).toEqual([plain(h.dir), [["a.txt", "-1", "+main"]], 0]);
+  // Below the root nothing changes on screen while Git answers.
+  h.at.cwd = join(h.dir, "sub"); h.repo.refresh(h.cx); if (!windows) expect(h.repo.root).toBe(h.dir); await h.load();
+  // Files chose the other: what is on screen is about this one, so nothing is committed.
+  h.at.cwd = inside;
+  expect(await h.repo.commit("x", h.cx)).toEqual({ error: "Nothing was committed: this shows another folder by now. Look at its changes first." });
+  h.repo.refreshIfDue(h.cx);
+  expect([h.repo.root, h.repo.at, h.repo.files]).toEqual([null, null, []]);
+  await h.load(); expect([plain(h.repo.root), shown(h)]).toEqual([plain(inside), [["a.txt", "-1", "+cart"]]]);
+  expect(await h.repo.commit("in cart", h.cx)).toEqual({});
+  expect([h.git("log", "-1", "--format=%s", "cart").trim(), h.git("log", "-1", "--format=%s", "main").trim()]).toEqual(["in cart", "start"]);
+});
+
+test("what is on screen belongs to the folder it was read from, and with another one in front nothing is done to it", async () => {
+  const h = setup({ "a.txt": "1\n" }), inside = join(h.dir, ".trees/cart"); h.git("worktree", "add", "-q", "-b", "cart", inside);
+  const Worktrees = new Function("exec", "globalThis", `${code("worktrees.js")}\nreturn Worktrees`)(async (command: string, args: string[], { cwd }: any) => { const r = spawnSync(command, args, { cwd, env }); return { code: r.status, stdout: r.stdout.toString() }; }, {});
+  h.repo.trees = new Worktrees(() => ({ cwd: h.at.cwd, on: null })); h.repo.place = () => h.repo.trees.place();
+  writeFileSync(join(h.dir, "a.txt"), "main\n"); await h.load();
+  const file = h.file("a.txt"), { at } = h.repo; expect(at).not.toBeNull();
+  h.at.cwd = inside;
+  // Before anything is drawn, and after.
+  for (const drawn of [false, true]) {
+    if (drawn) { h.repo.follow(h.cx); expect([h.repo.root, h.repo.at, h.repo.files]).toEqual([null, null, []]); }
+    expect((await h.repo.undo(file, null, h.cx, at)).error).toStartWith("Nothing was undone: this shows another folder by now.");
+    expect(await h.repo.look(file, () => null, 1)).toBeNull();
+    expect(readFileSync(join(h.dir, "a.txt"), "utf8")).toBe("main\n");
+  }
+  await h.load(); h.at.cwd = h.dir; await h.load(); await h.load();
+  // Opened again, it can become another one: nothing is done until that is known.
+  h.repo.trees.open(); expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toStartWith("Nothing was undone");
+  await h.load(); expect((await h.repo.undo(h.file("a.txt"), null, h.cx)).error).toBeUndefined();
+  // Opened while a commit runs its hooks: that is decided all the same.
+  writeFileSync(join(h.dir, "a.txt"), "main\n"); await h.load();
+  h.repo.busy = true; h.repo.open(h.cx); expect(h.repo.trees.waiting).toBe(true);
+  h.repo.refreshIfDue(h.cx); for (let i = 0; i < 400 && h.repo.trees.waiting; i++) await new Promise((done) => setTimeout(done, 5));
+  expect(h.repo.trees.waiting).toBe(false); h.repo.busy = false;
+  // Of another folder nothing is left, the counts neither.
+  await h.load(); expect(h.repo.counts.uncommitted).toBe(1);
+  h.at.cwd = tmpdir(); h.repo.refresh(h.cx); expect([h.repo.counts, h.repo.base]).toEqual([{ uncommitted: 0, new: 0, branch: 0 }, null]);
+});
+
+test("the whole branch of a worktree starts at the main checkout, whatever its branch is called", async () => {
+  const h = setup({ "a.txt": "1\n" }), cart = join(scratch, "cart-of-develop"); h.git("branch", "-qm", "develop"); h.git("worktree", "add", "-q", "-b", "cart", cart);
+  writeFileSync(join(cart, "a.txt"), "cart\n"); execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-qam", "work"], { cwd: cart, env });
+  h.at.cwd = cart; await h.load();
+  expect([h.repo.view, h.repo.counts.branch, h.repo.base.name, shown(h)]).toEqual(["branch", 1, "develop", [["a.txt", "-1", "+cart"]]]);
 });
 
 // Things a second reviewer broke. An agent works at the worst moment, or the repository is an unusual one.

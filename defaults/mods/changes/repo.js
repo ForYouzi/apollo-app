@@ -1,5 +1,5 @@
 // The changed files of one repository, kept up to date. No drawing here.
-import { spaces, panes, focused, exec, watchFolder, window } from "apollo";
+import { exec, watchFolder, window } from "apollo";
 import { chunkPath, newFile, order, parseFile, patchOf, replaced, splitDiff, tidy, unquote } from "./diff.js";
 import { script } from "./git.js";
 
@@ -47,15 +47,6 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
   return null;
 }
 
-// The folder in front: the focused pane's, or the repository a wide view of this panel shows.
-export function location() {
-  const space = spaces().find((s) => s.active), f = focused();
-  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
-  if (pane?.mod === "changes" && pane.props?.root) return { cwd: pane.props.root, on: pane.props.on ?? null };
-  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on };
-}
-
 // The person's git settings must not change the text we read.
 const DIFF = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--full-index", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/", "--inter-hunk-context=0", "-U3"];
 const FILES = 1000, READS = 8, IDS = 100;
@@ -97,8 +88,9 @@ const why = (r) => {
 export class Repo {
   // `place()` gives { cwd, on }; `changed(cx)` runs when there is something new to draw. `seen(on, root)`
   // gives the last look (see review.js) and `about(on, root)` the comments; `idle()` is true
-  // while nobody can see this.
-  constructor(place, changed, { seen = () => null, about = () => [], idle = () => false } = {}) {
+  // while nobody can see this. `trees` says which worktree `place()` is (worktrees.js).
+  constructor(place, changed, { seen = () => null, about = () => [], idle = () => false, trees = null } = {}) {
+    this.trees = trees;
     this.place = place; this.changed = changed; this.seen = seen; this.about = about; this.idle = idle;
     this.at = null; this.now = new Map(); this.texts = new Map(); this.moves = new Map();
     // What is compared: "uncommitted", "new" (since the last look) or "branch"; `want` when a person chose it.
@@ -118,11 +110,8 @@ export class Repo {
   key() { return JSON.stringify([this.place(), this.want]); }
 
   // The page was opened, or a person chose what to compare.
-  open(cx) { this.want = null; this.opening = {}; this.refresh(cx, true); }
+  open(cx) { this.want = null; this.opening = {}; this.trees?.open(); this.refresh(cx, true); }
   choose(view, cx) { this.want = view; this.refresh(cx, true); }
-
-  // The same place under another name: what is on screen is still right.
-  settle() { if (this.context) this.context.key = this.key(); }
 
   // Called while drawing: follows the folder in front.
   follow(cx) {
@@ -136,7 +125,13 @@ export class Repo {
     this.windowActive = active;
     if (!context) return;
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
-    if (!active || this.loading || this.busy || this.idle()) return;
+    if (this.idle()) return;
+    // Also while a commit runs, and when a script opened it while the person is in another program.
+    if (active || this.trees?.waiting) this.trees?.look(cx);
+    if (!active || this.busy) return;
+    // Files may have chosen another worktree: both show the same.
+    if (this.trees && this.key() !== context.key) { this.refresh(cx); this.changed(cx); return; }
+    if (this.loading) return;
     const now = Date.now();
     if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
   }
@@ -162,6 +157,9 @@ export class Repo {
     });
   }
 
+  // Whether what is on screen was read from the folder that it is about now. Nothing is done to it else.
+  get here() { return !this.trees?.waiting && this.context?.key === this.key() && this.context.root === this.root; }
+
   // One visit to a folder: results from an earlier visit to the same folder are stale too.
   current(context) {
     return this.context === context && this.key() === context.key;
@@ -173,9 +171,10 @@ export class Repo {
     if (visiting) {
       this.context?.watch?.pending?.cancel();
       // Another folder of the same repository, most likely: what is on screen stays until git says otherwise.
-      const same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`);
+      // Not a worktree inside its folder, which has files of its own.
+      const tree = this.trees?.within(cwd), same = this.root && (on ?? null) === (this.on ?? null) && `${slashes(cwd)}/`.startsWith(`${slashes(this.root)}/`) && (!tree || slashes(tree) === slashes(this.root));
       this.context = { key: next, on, dirtyAt: 0, made: null }; this.waiting = null;
-      if (!same) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; }
+      if (!same) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); this.error = null; this.limited = false; this.conflicts = false; this.base = null; this.rewritten = false; this.counts = { uncommitted: 0, new: 0, branch: 0 }; }
       this.loading = false;
     }
     // A load left behind in another folder (a slow git, a read that never ends) must not hold this one.
@@ -201,8 +200,13 @@ export class Repo {
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
+        // It can be another worktree than the folder in front: then this ends, and the next one is about that.
+        await this.trees?.ready(cx);
+        if (!this.current(context)) return;
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }), root = firstLine(top.stdout);
         if (!this.current(context)) return;
+        this.trees?.found(cwd, top.code === 0 ? root : null);
+        context.root = top.code === 0 ? root : null;
         if (top.code !== 0 || (this.root && this.root !== root)) { this.root = null; this.at = null; this.files = []; this.cache = new Map(); }
         if (top.code !== 0) { this.error = "Not a git repository"; return; }
         this.watch(root, context, cx);
@@ -232,7 +236,7 @@ export class Repo {
         if (this.opening === opening) this.opening = null;
         // Of every file: a commit takes the ones that are not listed too.
         this.conflicts = found.conflicts.size > 0;
-      } catch (e) { if (this.current(context)) this.error = String(e); }
+      } catch (e) { if (this.current(context)) { this.error = String(e); this.trees?.look(cx, true); } } // The worktree may be gone.
       finally {
         if (this.context === context) this.loading = false;
         if (context.soon) { context.dirtyAt = Date.now() + 1; context.watchAt = Date.now() + context.soon; context.soon = 0; }
@@ -259,7 +263,7 @@ export class Repo {
     const conflicts = new Set(names(parts[4])), now = list(parts[1]), listed = new Set(now.map((e) => e.path));
     // Git names these too, but has no text for them: repositories inside this one, huge files, and what can't be read.
     const note = (path, letter, note) => ({ path, letter, hash: "", note: conflicts.has(path) ? "Conflict without a text diff" : note });
-    const rest = [...list(parts[5]).map((e) => note(e.path, "M", e.om === "160000" ? "Another repository" : UNREADABLE)), ...names(parts[5]).map((path) => note(path, "A", path.endsWith("/") ? "Another repository" : UNREADABLE)), ...[...conflicts].map((path) => note(path, "M")), ...names(parts[6]).map((path) => note(path, "M", "Staged, but the file itself is not like that any more"))]
+    const rest = [...list(parts[5]).map((e) => note(e.path, "M", e.om === "160000" ? "Another repository" : UNREADABLE)), ...names(parts[5]).filter((path) => !this.trees?.holds(`${root}/${path}`)).map((path) => note(path, "A", path.endsWith("/") ? "Another repository" : UNREADABLE)), ...[...conflicts].map((path) => note(path, "M")), ...names(parts[6]).map((path) => note(path, "M", "Staged, but the file itself is not like that any more"))]
       .filter((e, i, all) => !listed.has(e.path) && all.findIndex((o) => o.path === e.path) === i);
     // A file that is only left out of the snapshot now (it grew, or is ignored) was not deleted.
     const only = seen?.paths && new Set(seen.paths), unread = new Map(rest.map((e) => [e.path, e])), there = bits(parts[7]), looked = last ? list(parts[2]) : [];
@@ -375,7 +379,7 @@ export class Repo {
   // because each starts from the one before.
   look(file, seen, now) {
     const { at } = this, { path, entry: e } = file;
-    if (!at || !e || !file.hash) return Promise.resolve(null);
+    if (!at || !this.here || !e || !file.hash) return Promise.resolve(null);
     const next = (this.looking ?? Promise.resolve()).then(async () => {
       for (;;) {
         const before = seen();
@@ -398,7 +402,8 @@ export class Repo {
   // Commits what is on screen: everything, or only the files named. `at` is the snapshot that was on screen.
   // Gives { error } or { note } or {}; null when it can't run now.
   async commit(message, cx, paths = null, at = this.at) {
-    if (!message || !at || this.busy || this.loading || this.conflicts || this.context?.key !== this.key()) return null;
+    if (!message || !at || this.busy || this.loading || this.conflicts) return null;
+    if (!this.here) return { error: "Nothing was committed: this shows another folder by now. Look at its changes first." };
     if (paths && paths.join(" ").length > 20000) return { error: "Commit failed: these are too many files to name one by one. Tick all of them, or none, to commit everything." };
     this.busy = true;
     try {
@@ -418,6 +423,7 @@ export class Repo {
   // Takes a file's change back, or only the change `line` is part of. Gives { undone } to put it back with, or { error }.
   async undo(file, line, cx, at = this.at) {
     if (!at || this.busy || this.view === "branch" || !file.entry) return { error: "Nothing was undone. Try again in a moment." };
+    if (!this.here || at.root !== this.root) return { error: "Nothing was undone: this shows another folder by now. Look at its changes first." };
     const patch = line ? patchOf(file, line) : "", { om, oid, nm, nid } = file.entry;
     if (patch === null || patch.length > 20000) return { error: "Nothing was undone: this change can't be taken out by itself. Undo the file's changes instead." };
     this.busy = true;

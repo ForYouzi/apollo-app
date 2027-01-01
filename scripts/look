@@ -74,6 +74,9 @@ export const total = (items: Item[], discount = 0) => {
 };
 END
         echo 'test("takes a discount off", () => expect(total([{ price: 999, qty: 1 }], 0.1)).toBe(899));' >>tests/cart.test.ts
+        # Where another agent works.
+        git worktree add -q -b search ../worktrees/storefront/search main
+        echo 'export const search = (words: string) => words.trim().toLowerCase();' >../worktrees/storefront/search/src/routes/search.ts
       fi
     )
   done <<'END'

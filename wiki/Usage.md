@@ -66,9 +66,9 @@ A pane is called by the first of these that there is:
 
 The number is the smallest one free in the space when the pane is made. It stays with the pane until you close it. A tab shows the name you gave the tab, then the name you gave the agent in its focused pane.
 
-Click an agent to see it, or go through the list from top to bottom with the keys for the next and the previous agent: Alt+↓ and Alt+↑, on macOS Cmd+] and Cmd+[. An agent without a pane opens in **peek**, over your tab. Write to it in the field at the bottom: Enter sends, and Shift+Enter, Alt+Enter or Ctrl+J starts a new line. Tab gives the keys to its program, for a question with choices, and Tab goes back to the field. An agent that asks something gets no text: answer it with keys. Esc in the field closes the peek, and what you did not send is there the next time. Closing the peek leaves it running, also with the keys, the menu or the palette's **Close pane**. Going to a tab or a space closes it, too. When it ends, you are back at the agent that started it. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
+Click an agent to see it, or go through the list from top to bottom with the keys for the next and the previous agent: Alt+↓ and Alt+↑, on macOS Cmd+] and Cmd+[. An agent without a pane opens in **peek**, over your tab. It is a card in the middle, and the rest is dimmed. The bar on top says its name, what it does and for how long, and who started it. The keyboard is in its program, as in a pane: Esc goes there, too. Close the card with **✕**, with Ctrl+Shift+W (macOS: Cmd+W), or with a click beside it. The agent runs on, and the tab below stays. Going to a tab or a space closes it, too. When it ends, you are back at the agent that started it. Keep it as a tab if you want it beside your other work. Right-click it to do that at once, or to end it.
 
-![An agent in peek over the tab of the agent that started it: on top its name, that it works and who started it, then its work, and at the bottom the field with a message to it](https://raw.githubusercontent.com/apollo-dev-tools/apollo-app/main/assets/screenshots/child.png)
+![An agent in peek, a card over the dimmed tab of the agent that started it: on top its name, that it works, for how long and who started it, then its work, and at the bottom its own input](https://raw.githubusercontent.com/apollo-dev-tools/apollo-app/main/assets/screenshots/child.png)
 
 Ctrl-click a live terminal address in terminal text to peek at it; use Cmd-click on macOS.
 An address such as `t7` means a terminal on the same machine as the terminal showing it. `vps/t7` names one on another machine.
@@ -131,13 +131,13 @@ Removing a worktree closes its space and keeps its branch. Files that Git ignore
 
 ## Files and changes
 
-**Files** shows the space's folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both open from the tab bar, or from the command palette with **Show files** and **Show Git changes**, which also puts the keyboard there.
+**Files** shows a folder beside the terminals. **Changes** shows what changed in the repository, in place of the terminals. Both are about the current agent's work: the one whose pane has the focus, or had it when you clicked the button. Its program's folder now counts, not the one its terminal began in, so agents side by side in one tab can each have a repository of their own. The header says which repository you see. Both open from the tab bar, or from the command palette with **Show files** and **Show Git changes**, which also puts the keyboard there.
 
 In **Files**, ↑ and ↓ move, → and ← open and close a folder, Enter opens a file or a folder, and Esc goes back: from a file to the list, from the list to the terminal.
 
 ## Reviewing changes
 
-Click **Changes** to open it. Click it again, press Esc, use the keys that close a tab, or go to any tab, space or agent to get back to the terminal. It stays on the repository you opened it for, on this computer or another machine, and keeps your place.
+Click **Changes** to open it. Click it again, press Esc, use the keys that close a tab, or go to any tab, space or agent to get back to the terminal. It stays on that agent's repository while it is open, on this computer or another machine, and keeps your place. When you come back to it with another agent, it is about that one. **Files** follows at once. Your comments, ticks and an unsent commit message stay with their repository.
 
 It puts every changed file in one scroll: source first, then tests, documents and generated files.
 
@@ -156,6 +156,14 @@ A view shows only when it has something in it.
 
 The line you are reading stays where it is when an agent edits the files. A file with more than 1,500 changed lines starts folded, and a view lists the first 1,000 files. A line shows its first 10,000 characters. Copying takes the selected lines that are on screen.
 
+### Worktrees
+
+An agent can work in a [Git worktree](#git-worktrees) while its terminal stays in the main checkout. When the repository has more than one worktree, **Changes** and **Files** have a row under their header with the branch and folder of the one you see, and how many others have work. Click the branch, or press `b`, for the list: each worktree with its branch, its folder, and how many files changed or how many commits it has of its own. Those where nobody works are under **Older, without work**. One choice counts for both.
+
+When the current agent works in a worktree beside the main checkout, they show that one, until you choose another. In the main checkout, they show the worktree you chose before, as long as there is something to see in it. Else they show the folder in front. When that is the main checkout without changes, and exactly one other worktree has work, they show that one. Work is changed files, or commits of its own with the last one less than a day old. They say that they load until this is decided. What you see then doesn't move to another worktree by itself. When it is removed, you are back in the folder in front, and a line says so.
+
+Apollo can't tell which agent made a change.
+
 ### Comments for an agent
 
 1. Click a line and write what should change. Enter adds the comment; Shift+Enter starts a new line. The comment stays under its line, and is still there after a restart. Text you have not added yet stays there as a draft until Apollo closes.
@@ -163,7 +171,7 @@ The line you are reading stays where it is when an agent edits the files. A file
 3. Read them there, add to them if you like, and press Enter yourself. Apollo never sends them for you.
 4. Open Changes again when the agent is done. Each comment says **Code changed since** or **No change here**. Click **Resolve** when you are happy with it, or click **Ask again** to change it and give it once more.
 
-The button offers agents that work in this repository. When there are several, you pick one; when there is none, it copies the comments. Apollo says that code changed, never that it is fixed; when it can't tell, it says nothing. A comment you gave goes away when you resolve it, or when its file is committed just as it was.
+The button offers agents in any worktree of this repository, first those in the one you see. When an agent is in another folder, the comments begin with the folder and the branch they are about. When there are several, you pick one; when there is none, it copies the comments. Apollo says that code changed, never that it is fixed; when it can't tell, it says nothing. A comment you gave goes away when you resolve it, or when its file is committed just as it was.
 
 ### Right-click
 
@@ -197,6 +205,7 @@ Committing is off while files have conflicts or a merge or rebase is not finishe
 | `v` | Tick the file as viewed |
 | `w` | Wrap on or off |
 | `s` | Side by side on or off |
+| `b` | The list of worktrees |
 | `/`, Cmd+F (macOS), Ctrl+F | Find; Enter and Shift+Enter go through the results |
 | Cmd+Enter (macOS), Ctrl+Enter | Give the comments to the agent |
 | Esc | Close the comment box or Find, then go back to the terminal |
@@ -305,8 +314,8 @@ It has no names, folders, texts or settings of yours. It sends nothing and does 
 Apollo writes `app.log` in its home, `~/.config/apollo-app`. Each entry is one line: the time in UTC, the level, the app with its process ID, and what happened.
 
 ```text
-2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.2
-2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.2
+2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.3
+2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.4
 2026-12-29T17:31:40.007Z info  app[4242]: machine "devbox": unreachable
 2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "server", space "storefront"): core says unavailable
 ```

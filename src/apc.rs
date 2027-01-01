@@ -380,7 +380,7 @@ impl EventLines {
                 if kind == "lost" {
                     t["pid"] = Value::Null;
                 }
-                t.as_object_mut().map(|r| r.remove("foreground"));
+                t.as_object_mut().map(|r| (r.remove("foreground"), r.remove("agent")));
             }
             "status" => {
                 let changed = status_word(&t["status"]) != status_word(&data["status"]);
@@ -406,6 +406,8 @@ impl EventLines {
             }
             "size" => set(&["cols", "rows"]),
             "foreground" => t["foreground"] = data.clone(),
+            // Null when none is in front any more, which comes before what is.
+            "agent" => t["agent"] = data.clone(),
             _ => return false,
         }
         true
@@ -459,6 +461,9 @@ fn patience(method: &str, params: &Value) -> Duration {
         _ => 10,
     })
 }
+
+/// What a person reads when core says nothing: it may have done what it was asked for all the same.
+pub const NO_ANSWER: &str = "apollo-core didn't answer in time. Look whether it was done before you try again";
 
 /// The supported core API generation; a generation change requires a matching app update.
 pub const GENERATION: u64 = 2;
@@ -824,7 +829,7 @@ impl Core {
         match reply {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(anyhow::Error::new(RpcError(e)).context(method.to_owned())),
-            Err(_) => Err(unanswered("no reply from core")),
+            Err(_) => Err(anyhow::Error::new(crate::logs::Known { message: NO_ANSWER.into(), why: "no reply from core" })),
         }
     }
 
@@ -1152,6 +1157,11 @@ mod tests {
         };
         assert!(tell(&mut lines, "status", json!({"status": {"state": "working"}, "records": {}, "reported": true, "status_ms": 5, "status_by": "hook"})));
         assert_eq!(lines.terminals[0]["status_by"], "hook");
+        // The agent that core finds, which goes before what is in front does.
+        assert!(tell(&mut lines, "agent", json!({"kind": "amp", "pid": 7, "started_ms": 1, "conversation": null})));
+        assert_eq!(lines.terminals[0]["agent"]["kind"], "amp");
+        assert!(tell(&mut lines, "agent", Value::Null));
+        assert_eq!(lines.terminals[0].get("agent"), Some(&Value::Null));
         assert!(tell(&mut lines, "suspended", json!({"suspended": true})));
         assert_eq!((&lines.terminals[0]["suspended"], &lines.terminals[0]["status"]["state"]), (&json!(true), &json!("working")));
         assert!(!tell(&mut lines, "progress", json!({"state": "normal", "percent": 40, "raw": "4;1;40"})), "not shown");
@@ -1504,7 +1514,7 @@ mod tests {
     #[test]
     fn a_stream_that_comes_too_late_is_closed() {
         let (core, frames) = test_core(false);
-        assert!(core.call_timeout("terminal.attach", json!({}), Duration::from_millis(1)).unwrap_err().to_string().contains("no reply"));
+        assert!(core.call_timeout("terminal.attach", json!({}), Duration::from_millis(1)).unwrap_err().to_string().contains(NO_ANSWER));
         core.routes.lock().unwrap().early.insert(3, vec![Stream::Data(b"paint".to_vec())]);
         core.routes.lock().unwrap().answered(&core.writer, 1, Ok(json!({"channel": 3})));
         assert_eq!(closed(&frames), [3]);

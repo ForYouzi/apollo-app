@@ -243,6 +243,13 @@ impl ShellRoot {
         }
     }
 
+    /// APOLLO: what a script draws now, as text.
+    #[cfg(feature = "render-test-support")]
+    pub fn drawn(&self, cx: &gpui::App) -> Option<String> {
+        let view = self.content.clone().downcast::<crate::view::ScriptView>().ok()?;
+        view.read(cx).snapshot().map(crate::RenderSnapshot::debug_tree)
+    }
+
     /// APOLLO: lays the view out at its content's size rather than filling its
     /// parent, for views that float and size themselves.
     pub fn set_fit_content(&mut self, fit: bool, cx: &mut Context<Self>) {
