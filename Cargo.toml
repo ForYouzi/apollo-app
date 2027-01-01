@@ -99,7 +99,7 @@ winresource = "0.1"
 
 [patch.crates-io]
 # Not for main: the branch of apollo-core that becomes 0.0.5.
-apollo-layout = { git = "https://github.com/apollo-dev-tools/apollo-core", rev = "6739f0e" }
+apollo-layout = { git = "https://github.com/apollo-dev-tools/apollo-core", rev = "fc51675" }
 # APOLLO: production frame capture without test-support dependencies.
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }

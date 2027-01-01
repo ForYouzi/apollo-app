@@ -6,7 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaceBoxes } from "./groups.js";
-import { age, awayOf, badge, bar, foldedBar, here, joined, mark, openMenu, tint, CARD, GAP } from "./agents.js";
+import { age, awayOf, badge, bar, foldedBar, guestsOf, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
 import { spaces, machines, machineLabel, machineRecords, panes, run, openOverlay, exec, apc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -562,7 +562,7 @@ export class SpaceList {
     }
     const machineNames = [null, ...remote];
     // A space with parts on several machines stands once, in the box of its first one.
-    const guests = new Set([...joined(sp).values()].flatMap(parts => parts.slice(1).map(part => part.id)));
+    const guests = guestsOf(sp);
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m && !(box && guests.has(r.w.id)));
       const now = this.stateOf(m, ms), { repair, off, away, connected, rebuilt } = now;

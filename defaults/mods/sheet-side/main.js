@@ -1,7 +1,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { agents, checking, apc, directKey, layout, machineLabel, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
-import { AgentList, agentsTall, awayOf, bySpace, groupedBySpace, machineOf } from "./agents.js";
+import { AgentList, agentsTall, awayOf, bySpace, groupedBySpace, guestsOf, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
@@ -185,7 +185,7 @@ export default class SheetSide extends View {
       return { by: "space", machines, agents: of, loose: () => of(null), front: () => this.agents.front,
         status: some => worst(list.filter(a => some.includes(a.space) && !a.background)) };
     }
-    const of = m => list.filter(a => machineOf(a) === m), rows = this.agents.rows(t, folded, machines);
+    const guests = guestsOf(sp), of = m => list.filter(a => machineOf(a) === m), rows = this.agents.rows(t, folded, machines);
     return {
       by: "machine", machines, front: sp.find(s => s.active) ? sp.find(s => s.active).machine ?? null : undefined,
       status: m => worst(of(m)),
@@ -194,7 +194,7 @@ export default class SheetSide extends View {
       agents: m => {
         const cards = rows[machines.indexOf(m)] ?? [];
         if (folded || !cards.length) return cards;
-        const bare = !sp.some(s => (s.machine ?? null) === m);
+        const bare = !sp.some(s => (s.machine ?? null) === m && !guests.has(s.id));
         return [this.heading(t, this.agentsTitle(t, of(m)))
           .when(bare, el => el.child(this.button(t, `sheet-new-space-${m ?? "local"}`, "plus", "New space there", () => run("space.new", { machine: m ?? "" })))), ...cards];
       },

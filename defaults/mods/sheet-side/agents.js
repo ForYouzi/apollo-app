@@ -28,6 +28,8 @@ export function joined(sp) {
   for (const space of sp) all.set(keyOf(space), [...(all.get(keyOf(space)) ?? []), space]);
   return all;
 }
+// The parts that only add to a space which stands on another machine.
+export const guestsOf = sp => new Set([...joined(sp).values()].flatMap(parts => parts.slice(1).map(part => part.id)));
 
 // One that another agent started, without a pane of its own.
 const paneless = a => a.pane === "";

@@ -597,6 +597,14 @@ Take an agent's pane away (default: the one shown). It runs on in the background
 |---|---|
 | `terminal` | no |
 
+## `sidebar.group`
+
+Group the sidebar by "machine" or by "space" (without by: the other one). Only what the sidebar shows changes.
+
+| Argument | Required |
+|---|---|
+| `by` | no |
+
 ## `agent.sort`
 
 Order the agent lists: by "space", or by "priority" (those that need you first).

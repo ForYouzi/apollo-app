@@ -290,7 +290,10 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
         Intent::SetTab { tab, .. } | Intent::Arrange { tab, .. } => vec![(false, Thing::Tab, tab)],
         Intent::SetWorkspace { workspace, .. } | Intent::Mark { workspace, .. } | Intent::Group { workspace, .. } => vec![(false, Thing::Space, workspace)],
         Intent::ShowTab { into, .. } => thing(false, into),
+        Intent::SeenHome { pane, .. } => vec![(false, Thing::Pane, pane)],
         Intent::Begin { to, .. } | Intent::Show { to, .. } | Intent::Attach { to, .. } | Intent::Adopt { to, .. } => place(to).into_iter().collect(),
+        // These name a program or a view, which nothing else ever has.
+        Intent::SeenIn { .. } | Intent::Hide { .. } => Vec::new(),
         Intent::Started { .. } | Intent::Abort { .. } | Intent::Ended { .. } | Intent::Gone { .. } => Vec::new(),
     }
 }

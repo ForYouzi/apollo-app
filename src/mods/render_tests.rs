@@ -942,7 +942,7 @@ fn a_space_has_a_box_with_a_part_for_each_machine(cx: &mut TestAppContext) {
     // An agent on another machine says which, also below the heading of its part. No card repeats its space.
     for (id, names) in [("agent-t1", false), ("agent-devbox/t2", true), ("agent-devbox/t1", true)] {
         let card = card(&space, id);
-        assert_eq!((card.contains("text \"devbox\""), card.contains("Shop \u{b7}")), (names, false), "{id}: {card}");
+        assert_eq!((card.contains("text \"devbox\""), card.contains("text \"Shop")), (names, false), "{id}: {card}");
     }
 
     let machine = draw(cx, "machine", 268, true, none);
