@@ -71,8 +71,7 @@ impl AppWindow {
 
     /// The pane that showed a program goes. When the machine of its tab is away, a later look tidies it.
     pub(super) fn hide_view(&mut self, pane: &str) {
-        let Some(real) = self.mixed.real.get(pane).cloned() else { return };
-        if self.is_there(on(pane)) { self.shared_too(on(pane).map(str::to_owned).as_deref(), Intent::Hide { view: real.view }); }
+        if let Some(real) = self.mixed.real.get(pane).cloned() { self.hide_view_of(pane, real); }
     }
 
     /// Where a real pane is seen, if that is in another tab.
@@ -128,13 +127,14 @@ impl AppWindow {
         let others = self.from_elsewhere_in(&tabs);
         if all { for (pane, _) in &others { self.close_pane(pane, named); } }
         let seen: Vec<String> = self.documents.get(machine.as_deref().unwrap_or("")).map(|slot| slot.shared.layout().panes().filter(|(space, ..)| space.id == local(part, machine.as_deref())).map(|(_, _, id, _)| qualify(id, machine.as_deref())).collect()).unwrap_or_default();
-        let views: Vec<String> = seen.iter().filter_map(|home| self.seen_at(home)).collect();
+        // Once its real pane is gone, nothing here says any more where it was seen.
+        let views: Vec<(String, Real)> = self.mixed.real.iter().filter(|(_, real)| seen.contains(&real.pane)).map(|(pane, real)| (pane.clone(), real.clone())).collect();
         if all || others.is_empty() {
             self.share_close_of(part, What::Workspace, named);
         } else {
             for home in &seen { if self.terminal_at(home).is_some() { self.share_close_of(home, What::Pane, named); } }
         }
-        for view in views { self.hide_view(&view); }
+        for (pane, real) in views { self.hide_view_of(&pane, real); }
     }
 
     fn terminal_at(&self, home: &str) -> Option<String> {
