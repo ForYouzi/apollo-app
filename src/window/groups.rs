@@ -122,7 +122,8 @@ impl AppWindow {
     pub(super) fn mark(&mut self, id: &str, named: bool) -> Result<Group, String> {
         let space = self.model.space(id).ok_or_else(|| format!("no space {id:?}"))?;
         let workspace = local(id, space.machine.as_deref()).to_owned();
-        let has = self.documents.get(space.machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.layout().workspaces.iter().find(|one| one.id == workspace)?.group());
+        let there = self.documents.get(space.machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.layout().workspaces.iter().find(|one| one.id == workspace));
+        let has = there.ok_or_else(|| format!("the layout has no space {id:?}"))?.group();
         if let Some(group) = has.clone().filter(|group| !named || group.name.is_some()) { return Ok(group); }
         let (machine, name) = (space.machine.clone(), self.model.space_name(space, &home()));
         let group = Group { id: format!("g-{:016x}", crate::shared::random()), name: named.then_some(name), named_ms: self.time(machine.as_deref()), extra: Default::default() };
