@@ -151,9 +151,9 @@ test("a tab has one sign when something in it runs on another machine, and a lin
 test("a tab that shows a program of a machine that is away is as the others in it are", async () => {
   const file = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
   const spaces = [{ id: "s1", name: "Shop", active: true, tabs: [{ id: "t1", title: "Fix the login", active: true, status: "blocked" }] }];
-  let connected = true;
+  let connected = true, open = [{ tab: "t1", pane: "p1", terminal: "t1", status: "working" }, { tab: "t1", pane: "p2", terminal: "devbox/t1", status: "blocked" }];
   const more: Record<string, unknown> = { ...values, svg: (path: string) => { const el: any = element(); el.calls.path = [path]; return el; }, v_flex: element, spaces: () => spaces,
-    panes: () => [{ tab: "t1", pane: "p1", terminal: "t1", status: "working" }, { tab: "t1", pane: "p2", terminal: "devbox/t1", status: "blocked" }],
+    panes: () => open,
     machines: () => [{ name: null, connected: true }, { name: "devbox", connected }], SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "",
     PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null };
   const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(...Object.values(more));
@@ -168,6 +168,7 @@ test("a tab that shows a program of a machine that is away is as the others in i
   expect(works()).toBe(1);
   view.menu = null;
   Object.assign(spaces[0], { machine: "devbox" });
+  open = open.slice(0, 1);
   expect(works()).toBe(1);
 });
 
