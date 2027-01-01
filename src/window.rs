@@ -22,6 +22,7 @@ mod pane_size;
 mod presence;
 pub(crate) mod machines;
 mod projects;
+mod seen;
 mod shared;
 mod shell_run;
 mod titlebar;
@@ -709,6 +710,8 @@ pub struct AppWindow {
     /// The machines a person disconnected, as the core listed them last. They have no document.
     machines_off: std::collections::BTreeMap<String, Value>,
     initial_view: Option<crate::mirror::View>,
+    /// What was seen last of each other machine, by its id.
+    seen_last: seen::AllSeen,
     /// What was in front before programs ended a moment ago: a shutdown ends them, and then all is back.
     before_end: Option<Box<crate::mirror::Before>>,
     pointer: Point<Pixels>,
@@ -872,6 +875,7 @@ impl AppWindow {
             },
             machine_names: HashMap::new(),
             machines_off: Default::default(),
+            seen_last: seen::load(),
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
             before_end: None,
             pointer: Point::default(),
@@ -1609,6 +1613,7 @@ impl AppWindow {
         if self.documents.values().any(|s| s.known) && view != self.written_view && write_atomic(&file("view.json"), &view) {
             self.written_view = view;
         }
+        self.save_seen();
     }
 
     /// What installing layouts kept of the person's own, as toasts.
@@ -2485,7 +2490,10 @@ impl AppWindow {
             Some(json!({ "space": p.id, "tab": ctx.id, "terminal": m.address_of(&pane), "shown": self.swapped.get(&pane),
                 "pane": pane, "agent": self.shown_agent(), "cwd": cwd }))
         });
-        let machines = self.documents.iter().map(|(name, slot)| json!({
+        // As core lists them: every client has its spaces and tabs in that order.
+        let mut in_order: Vec<_> = self.documents.iter().collect();
+        in_order.sort_by_key(|(name, _)| if name.is_empty() { 0 } else { 1 + self.model.machines.iter().position(|one| one == *name).unwrap_or(usize::MAX - 1) });
+        let machines = in_order.into_iter().map(|(name, slot)| json!({
             "name": (!name.is_empty()).then_some(name), "layout": slot.layout(), "connected": slot.connected, "since": slot.connected_since,
             "off": false,
         })).chain(self.machines_off.keys().map(|name| json!({
@@ -2653,13 +2661,17 @@ impl AppWindow {
             slot.read_attempted = true;
             let on = (!machine.is_empty()).then_some(machine.as_str());
             let show = match result {
-                Outcome::Read(layout, version) => (!slot.has(version)).then_some((layout, version)),
+                Outcome::Read(layout, version) => (!slot.has(version) || slot.shared.has_lost()).then_some((layout, version)),
                 Outcome::Written(layout, version) => {
                     let follows = slot.shared.written(layout, version);
                     self.follow_write(&machine, follows, cx);
                     None
                 }
                 Outcome::Conflict(layout, version) => Some((layout, version)),
+                Outcome::Lost(layout, version) => {
+                    slot.shared.lost();
+                    Some((layout, version))
+                }
                 Outcome::Refused(why) => {
                     if let Some(tell) = slot.shared.refused(&why) {
                         slot.shared.show(&mut self.model, on);
@@ -2706,6 +2718,7 @@ impl AppWindow {
             let follows = slot.shared.found(&layout, version);
             if follows.is_none() { slot.shared.read(layout, version); }
             let first = !std::mem::replace(&mut slot.known, true);
+            slot.seen = None;
             let front = self.model.active.clone();
             let gone = self.before_end.as_ref().map_or(0, |b| b.missing(&self.model));
             slot.shared.show(&mut self.model, on);
@@ -2716,6 +2729,14 @@ impl AppWindow {
                 if before.missing(&self.model) == 0 && before.is_whole() { self.before_end = None; }
             }
             self.still_open(on);
+            if self.documents.get_mut(&machine).is_some_and(|slot| slot.shared.take_unclosed()) {
+                let there = on.map_or_else(|| "This computer".to_owned(), machines::label);
+                self.layout_notice("Not closed", &format!("{there} was away before it was told. Nothing ended there: close it again if you still want to."), window, cx);
+            }
+            if let Some(space) = self.documents.get_mut(&machine).and_then(|slot| slot.shared.take_changed()) {
+                // With nothing agreed on: it asks again, and closes if nothing is in it any more.
+                if let Err(why) = self.close_space(&json!({ "id": crate::mirror::qualify(&space, on), "confirmed": true, "named": [] }), true, window, cx) { logs::debug!("a space stays: {}", logs::why(&std::io::Error::other(why))); }
+            }
             if let Some(follows) = follows { self.follow_write(&machine, follows, cx); }
             changed = true;
         }
@@ -2778,6 +2799,7 @@ impl AppWindow {
                 slot.unlisted = false;
                 slot.away = crate::mirror_sync::away(state, machine["why"].as_str(), reason.as_deref());
                 slot.connection(state == "connected", machine["since_ms"].as_u64(), reason);
+                changed |= self.show_seen(name);
             }
             if self.model.spaces.iter().any(|s| s.machine.as_deref().is_some_and(|m| !states.contains_key(m))) {
                 let mut view = crate::mirror::View::capture(&self.model);
@@ -3455,15 +3477,19 @@ impl AppWindow {
 
     /// Where a terminal starts by `start_folder` in settings.json. None: it isn't set.
     fn start_folder(&self, on: Option<&str>) -> Option<String> {
-        let folder = self.person.start_folder.as_deref().map(str::trim).filter(|f| !f.is_empty())?;
+        Some(Self::from_home(self.person.start_folder.as_deref().map(str::trim).filter(|f| !f.is_empty())?, on))
+    }
+
+    /// A folder that a person wrote, with `~` for the home on that machine.
+    fn from_home(folder: &str, on: Option<&str>) -> String {
         let in_home = folder.strip_prefix('~').filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\'])).map(|rest| rest.trim_start_matches(['/', '\\']));
-        Some(match (in_home, on) {
+        match (in_home, on) {
             (None, _) => folder.to_owned(),
             // On another machine a folder begins in the home there, and no folder is that home.
             (Some(rest), Some(_)) => rest.to_owned(),
             (Some(""), None) => home(),
             (Some(rest), None) => format!("{}/{rest}", home()),
-        })
+        }
     }
 
     /// The machine a space's terminals run on, None for this one.
@@ -4195,6 +4221,19 @@ impl AppWindow {
         if name == "tab.merge" && args.get("to").is_none_or(Value::is_null) {
             return if person { self.ask_where_to_move(true, &args, window, cx) } else { json!({ "error": "tab.merge needs to: the id of a tab or pane" }) };
         }
+        if person && name == "space.join" && args.get("with").is_none_or(Value::is_null) {
+            let id = Self::owned(&args, "id").or_else(|| self.model.active_space().map(|space| space.id.clone()));
+            return self.ask_in_picker(json!({ "join": id }), window, cx);
+        }
+        // The first time on a machine: which folder there is this space's?
+        if person && name == "tab.new" && args["folder"].is_null() && args["mod"].is_null()
+            && let Some(machine) = Self::arg(&args, "machine") && let Some(title) = self.first_time_on(machine, Self::arg(&args, "space"))
+        {
+            let there = if machine.is_empty() { "this computer".to_owned() } else { machines::label(machine) };
+            let props = json!({ "title": format!("First time on {there}"), "label": format!("Folder there for {title}"), "hint": "empty: the home folder", "save": "Start", "arg": "folder", "command": { "name": name, "args": args } });
+            self.open_overlay("first-time".into(), json!({ "mod": "prompt", "kind": "dialog", "width": 420, "props": props }), window, cx);
+            return json!({ "asked": "folder" });
+        }
         if name == "pane.move" && args.get("to").is_none_or(Value::is_null) {
             return if person { self.ask_where_to_move(false, &args, window, cx) } else { json!({ "error": "pane.move needs to: \"tab\", \"space\", a side, or the id of a space, tab or pane" }) };
         }
@@ -4237,6 +4276,9 @@ impl AppWindow {
             let node = ["id", "space", "pane"].into_iter().find_map(|k| Self::arg(&args, k));
             let target = node.and_then(|id| self.model.space(id).or_else(|| self.model.space_of(id))).or_else(|| self.model.active_space());
             let machine = if name == "space.new" { Self::arg(&args, "machine") }
+                else if name == "tab.new" && Self::arg(&args, "machine").is_some() { Self::arg(&args, "machine").filter(|m| !m.is_empty()) }
+                // It is about every part that can be reached: with one of them there is something to do.
+                else if matches!(name, "space.close" | "space.rename") && let Some(part) = target.and_then(|s| self.model.parts(&s.id).into_iter().find(|part| self.require_document(part.machine.as_deref()).is_ok())) { part.machine.as_deref() }
                 else if name == "terminal.park" || kept { Self::arg(&args, "terminal").and_then(|a| a.split_once('/').map(|(m, _)| m)) }
                 else { target.and_then(|s| s.machine.as_deref()) };
             if let Err(error) = self.require_document(machine) { return json!({"error":error}); }
@@ -4386,21 +4428,7 @@ impl AppWindow {
         match name {
             // ---- spaces
             "space.close" => {
-                let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to close") };
-                let Some(p) = self.model.space(&id) else { return self.fail(format!("no space {id:?}")) };
-                if a.get("confirmed").and_then(Value::as_bool) != Some(true) {
-                    if !person {
-                        return self.fail("space.close ends its terminals: pass confirmed: true");
-                    }
-                    let panes: usize = p.tabs.iter().map(|c| c.root.panes().len()).sum();
-                    let mut detail = format!("{} \u{2014} {} tabs, {} terminals", self.model.space_name(p, &home()), p.tabs.len(), panes);
-                    if let Some(also) = self.not_done(p.tabs.iter().flat_map(|t| model::addresses(&t.root)).collect()) { detail += &format!(". {also}"); }
-                    self.confirm("Close space?", &detail, "space.close", json!({ "id": id, "confirmed": true }), window, cx);
-                    return;
-                }
-                let addrs = self.model.remove_space(&id);
-                self.closing(addrs, person);
-                self.share_close(&id, apollo_layout::What::Workspace);
+                if let Err(why) = self.close_space(a, person, window, cx) { return self.fail(why); }
             }
             "space.rename" => {
                 let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to rename") };

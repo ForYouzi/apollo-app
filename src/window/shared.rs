@@ -122,7 +122,10 @@ impl AppWindow {
     }
 
     /// Its programs end when that is written.
-    pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) {
+    pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) { self.share_close_of(id, what, None); }
+
+    /// `named`: what the question to the person said that ends. With anything else there, nothing does.
+    pub(super) fn share_close_of(&mut self, id: &str, what: fn(String) -> What, named: Option<apollo_layout::Named>) {
         let machine = on(id).map(str::to_owned);
         let what = what(local(id, machine.as_deref()).to_owned());
         // A popup or helper of one window of Apollo TUI only loses its pane.
@@ -132,7 +135,7 @@ impl AppWindow {
             _ => None,
         };
         let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
-        self.shared_too(machine.as_deref(), Intent::Close { what, layout, named: None, by, now_ms });
+        self.shared_too(machine.as_deref(), Intent::Close { what, layout, named, by, now_ms });
     }
 
     fn private_panes(&self, machine: Option<&str>, what: &What) -> Vec<String> {

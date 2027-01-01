@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, machineLabel, panes, spaces, terminals, run, apc, theme, settings, props, closeOverlay, shared, setShared } from "apollo";
+import { agents, machineLabel, machineRecords, panes, spaces, terminals, run, apc, theme, settings, props, closeOverlay, shared, setShared } from "apollo";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
@@ -78,7 +78,8 @@ export default class Picker extends View {
     this.filter = "";
     this.move = props()?.move;
     this.merge = props()?.merge; // A whole tab, which goes into another one.
-    this.input = InputState.new({ placeholder: this.merge ? "Move the tab into another one…" : this.move ? "Move the pane to a tab or space…" : "Go to a tab, space or agent…" });
+    this.join = props()?.join; // A space, which becomes one with another one.
+    this.input = InputState.new({ placeholder: this.join ? "Join with a space on another machine…" : this.merge ? "Move the tab into another one…" : this.move ? "Move the pane to a tab or space…" : "Go to a tab, space or agent…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value().trim();
       this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => ["ctx", "agent"].includes(r.kind))) : 0;
@@ -109,8 +110,20 @@ export default class Picker extends View {
     closeOverlay(props().overlay);
   }
 
+  // The spaces on machines where this one has no part yet, each once. Devices of an Apollo Network keep theirs.
+  joins(words) {
+    const all = spaces(), key = (s) => s.group ?? s.id, mine = all.find((s) => s.id === this.join);
+    if (!mine) return [];
+    const on = (s) => all.filter((part) => key(part) === key(s)).map((part) => part.machine ?? null), taken = new Set(on(mine));
+    const free = (s) => key(s) !== key(mine) && all.find((part) => key(part) === key(s)) === s
+      && on(s).every((m) => !taken.has(m) && !(m && machineRecords()?.find((k) => k.name === m)?.network));
+    return all.filter((w) => free(w) && words.every((word) => w.name.toLowerCase().includes(word)))
+      .map((w) => ({ kind: "join", id: w.id, w, name: w.name, who: on(w).map((m) => m ? machineLabel(m) : "This computer").join(" · "), status: w.status }));
+  }
+
   rows() {
     const words = this.filter.toLowerCase().split(/\s+/).filter(Boolean);
+    if (this.join) return this.joins(words);
     const all = by(agents(), "tab");
     const allPanes = panes();
     const perTab = by(allPanes, "tab");
@@ -255,7 +268,8 @@ export default class Picker extends View {
       return;
     }
     this.close();
-    if (this.merge) { if (r.kind === "ctx") run("tab.merge", { id: this.merge, to: r.ctx.id }); }
+    if (this.join) run("space.join", { id: this.join, with: r.id });
+    else if (this.merge) { if (r.kind === "ctx") run("tab.merge", { id: this.merge, to: r.ctx.id }); }
     else if (this.move) run("pane.move", { pane: this.move, to: r.kind === "ctx" ? r.ctx.id : r.kind === "new" ? r.w.id : "space" });
     else if (r.kind === "ctx") {
       run("tab.select", { id: r.ctx.id });
@@ -354,7 +368,7 @@ export default class Picker extends View {
           .child(div().w(12).child("+"))
           .child(label);
       }
-      const here = r.w?.active && r.ctx.active, status = r.ctx ? r.ctx.status : r.status;
+      const here = r.w?.active && r.ctx?.active, status = r.ctx ? r.ctx.status : r.status;
       return h_flex()
         .id(`pk-${r.id}`)
         .mx(4)
@@ -377,7 +391,7 @@ export default class Picker extends View {
     };
 
     // A space goes with its last tab.
-    const last = this.merge && spaces().find((s) => s.tabs.some((c) => c.id === this.merge)), goes = last?.tabs.length === 1 ? last.name : null;
+    const last = this.merge && spaces().find((s) => s.tabs.some((c) => c.id === this.merge)), goes = last?.tabs.length === 1 && !(last.group && spaces().some((s) => s !== last && s.group === last.group)) ? last.name : null;
     return v_flex()
       .id("picker")
       .track_focus(this.handle)
@@ -394,7 +408,7 @@ export default class Picker extends View {
           this.at = (this.at + (k === "down" ? 1 : pickable.length - 1)) % pickable.length;
           this.on = null;
         }
-        else if (k === "d" && e.modifiers.control && !this.move && !this.merge) {
+        else if (k === "d" && e.modifiers.control && !this.move && !this.merge && !this.join) {
           // Not from an agent's row: it would end the others in that tab, too.
           if (sel?.kind === "ctx" && (sel.own || !sel.agent)) {
             this.close();
@@ -404,7 +418,7 @@ export default class Picker extends View {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().items_center().child(div().flex_1().text_size("big").font_semibold().text_color(t.foreground).child(this.merge ? "Move tab into…" : this.move ? "Move pane to…" : "Go to…")).child(div().id("picker-esc").px(6).py(2).rounded(5).text_size("small").text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
+      .child(h_flex().items_center().child(div().flex_1().text_size("big").font_semibold().text_color(t.foreground).child(this.join ? `Join ${spaces().find((s) => s.id === this.join)?.name ?? "space"} with…` : this.merge ? "Move tab into…" : this.move ? "Move pane to…" : "Go to…")).child(div().id("picker-esc").px(6).py(2).rounded(5).text_size("small").text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
       .when(Boolean(goes), (el) => el.child(div().text_size("small").text_color(t.muted).child(`${goes} closes, its programs run on`)))
       .child(
         h_flex().h(36).flex_none().px(10).gap(8).items_center().rounded(9).border_1().border_color(t.accent).bg(t.background)
@@ -418,7 +432,7 @@ export default class Picker extends View {
             this.listHeight = size.height / settings().zoom;
             cx.notify();
           })
-          .h(Math.min(320, total))
+          .h(this.join && !rows.length ? 30 : Math.min(320, total))
           .min_h(0)
           .mb(6)
           .when(fixed, (el) =>
@@ -429,6 +443,7 @@ export default class Picker extends View {
               while (this.at > 0 && tops[rows.indexOf(pickable[this.at])] + (H[pickable[this.at].kind] ?? 32) > this.scroll + height) this.at--;
               cx.notify();
             }))
+          .when(Boolean(this.join) && !rows.length, (el) => el.child(div().px(10).pb(8).text_color(t.dim).child("No space on another machine can be joined with it.")))
           .children(rows.map((r, i) => (visible(i) ? place(row(r), i) : null)).filter(Boolean)),
       );
   }

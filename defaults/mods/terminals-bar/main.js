@@ -139,7 +139,7 @@ export default class TerminalsBar extends View {
         .on_mouse_down("left", () => this.press(c.id))
         .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_down("right", () =>
-          openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }),
+          openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }),
         )
         .child(tile(t, p))
         .child(
@@ -188,7 +188,8 @@ export default class TerminalsBar extends View {
           .gap(3)
           .rounded(16)
           .bg(C.tray)
-          .children(space.tabs.map(tab)),
+          // A space on several machines has a part on each, with the same mark.
+          .children((space.group ? spaces().filter((s) => s.group === space.group) : [space]).flatMap((part) => part.tabs.map((c) => tab({ ...c, part, active: c.active && part.id === space.id })))),
       )
       .child(div().flex_1())
       .child(iconButton("tm-keys", "command", () => run("app.palette")))

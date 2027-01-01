@@ -153,6 +153,10 @@ export class SidebarMenu {
         ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
         props: { space: id, action } });
     } });
+    // One on several machines: by space the menu is about all of it, by machine about what runs there.
+    const key = s => s.group ?? s.id, parts = all.filter(s => space && key(s) === key(space)), whole = parts.length > 1 && shared("sidebar.group") === "space";
+    const where = m => m ? machineLabel(m) : "this computer", taken = new Set(parts.map(s => s.machine ?? null));
+    const joins = space && all.some(s => key(s) !== key(space) && !all.some(other => key(other) === key(s) && taken.has(other.machine ?? null)));
     return [
       command("Rename", "square-pen", "space.rename"),
       ...(space?.named ? [act("Use folder name", "folder", "space.rename", { id, name: "" })] : []),
@@ -162,7 +166,10 @@ export class SidebarMenu {
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
-      { ...command("Close", "x", "space.close"), separated: true },
+      ...(joins ? [act("Join with…", "layers", "space.join", { id })] : []),
+      ...(parts.length < 2 ? [] : whole ? parts.map(s => act(`Take ${where(s.machine)} out`, "minus", "space.leave", { id: s.id })) : [act(`Take it out of ${space.name}`, "minus", "space.leave", { id })]),
+      ...(parts.length < 2 ? [{ ...command("Close", "x", "space.close"), separated: true }]
+        : [{ ...(whole ? act("Close space", "x", "space.close", { id, all: true }) : act(`Close what runs on ${where(space.machine)}`, "x", "space.close", { id })), separated: true }]),
     ];
   }
 

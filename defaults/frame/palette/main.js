@@ -100,7 +100,7 @@ const PAGES = [["look", "look"], ["keyboard", "Option key"], ["agents", "agents"
 // Every action a person can do is in this list: scripts/actions.test.ts compares it with the commands,
 // the menus and the keys. These get their entries further down, when there is something they can act on.
 const BY_STATE = new Set([
-  "tab.move", "tab.unsettle", "space.move", "space.color", "agent.focus", "agent.background", "agent.sort", "sidebar.group", "terminal.pin", "terminal.right_click",
+  "tab.move", "tab.unsettle", "space.move", "space.color", "space.join", "space.leave", "agent.focus", "agent.background", "agent.sort", "sidebar.group", "terminal.pin", "terminal.right_click",
   "terminal.peek", "terminal.keep", "terminal.kill", "terminal.park", "terminal.start_again", "worktree.new", "worktree.open", "worktree.remove", "layout.toggle", "layout.show", "layout.hide", "layout.resize", "layout.select",
   "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove", "app.theme",
 ]);
@@ -315,6 +315,19 @@ function hereEntries(terminal) {
   if (own) {
     const program = own.labels?.["apollo.right-click"] === "program";
     add("Pane", program ? "Use Apollo right-click menu" : "Send right-clicks to pane", "terminal.right_click", { terminal, to: program ? "menu" : "program" }, "mouse");
+  }
+  // A space on several machines has a part on each, with the same mark.
+  const key = (s) => s.group ?? s.id, parts = space ? spaces().filter((s) => key(s) === key(space)) : [], taken = new Set(parts.map((s) => s.machine ?? null));
+  if (space && spaces().some((s) => key(s) !== key(space) && !spaces().some((o) => key(o) === key(s) && taken.has(o.machine ?? null)))) add("Space", "Join space with…", "space.join", {}, "workspace machines together one");
+  const network = (name) => machineRecords()?.find((m) => m.name === name)?.network;
+  if (space && !network(space.machine)) for (const { name, connected } of machines()) {
+    if ((name ?? null) === (space.machine ?? null) || !connected || network(name)) continue;
+    add("Tab", `New tab on ${name ? machineLabel(name) : "this computer"}`, "tab.new", { machine: name ?? "" }, "space part start there");
+  }
+  if (parts.length > 1) for (const part of parts) {
+    const where = part.machine ? machineLabel(part.machine) : "this computer";
+    add("Space", `Take ${where} out of ${space.name}`, "space.leave", { id: part.id }, "workspace leave split apart");
+    add("Space", `Close what runs of ${space.name} on ${where}`, "space.close", { id: part.id }, "workspace end part");
   }
   if (space?.machine) add("Space", "New space on this computer", "space.new", { machine: "" }, "workspace local");
   for (const { name: machine, connected, off } of machines()) {

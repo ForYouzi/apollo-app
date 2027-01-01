@@ -1,6 +1,7 @@
 //! One space with parts on several machines. Each part is a space in the layout of its own machine, and they
 //! share a mark (`apollo_layout::Group`). So a program is started, closed and repaired only where it runs.
 use super::*;
+use crate::brand::NAME;
 use crate::mirror::local;
 use apollo_layout::{Group, Intent, Source};
 
@@ -13,7 +14,7 @@ impl AppWindow {
         let cores: Vec<String> = names.iter().map(|name| if name.is_empty() { crate::mirror_sync::computer(&self.core).to_owned() } else { self.sure(name) }).collect();
         let sources: Vec<Source> = names.iter().zip(&cores).map(|(name, core)| {
             let slot = &self.documents[name];
-            Source { core, layout: slot.shared.layout(), fresh: slot.available, now_ms: slot.clock.now_ms() }
+            Source { core, layout: slot.seen.as_ref().unwrap_or(slot.shared.layout()), fresh: slot.available, now_ms: slot.clock.now_ms() }
         }).collect();
         then(&names, &sources)
     }
@@ -57,7 +58,7 @@ impl AppWindow {
         for id in [&one, &other] {
             let space = self.model.space(id).ok_or_else(|| format!("no space {id:?}"))?;
             if let Some(machine) = space.machine.as_ref().filter(|machine| self.model.apart.contains(*machine)) {
-                return Err(format!("{} is a device of your Apollo Network: its spaces stay apart.", machines::label(machine)));
+                return Err(format!("{} is a device of your {NAME} Network: its spaces stay apart.", machines::label(machine)));
             }
             self.require_document(space.machine.as_deref())?;
         }
@@ -87,6 +88,12 @@ impl AppWindow {
         Ok(json!({ "ok": true }))
     }
 
+    /// The name of a space that has nothing on this machine yet.
+    pub(super) fn first_time_on(&self, machine: &str, space: Option<&str>) -> Option<String> {
+        let space = space.map_or_else(|| self.model.active_space(), |id| self.model.space(id))?;
+        self.part_on(&space.id, machine).is_none().then(|| self.model.space_name(space, &home()))
+    }
+
     /// The part of a space on this machine (empty: this computer).
     pub(super) fn part_on(&self, space: &str, machine: &str) -> Option<String> {
         self.model.parts(space).into_iter().find(|part| part.machine.as_deref().unwrap_or_default() == machine).map(|part| part.id.clone())
@@ -101,9 +108,10 @@ impl AppWindow {
         };
         if self.model.space(&space).is_none() { return Err(format!("no space {space:?}")); }
         if let Some(part) = self.part_on(&space, machine) { return self.prepare_tab(Some(part), name, folder, argv, task, focus, window); }
-        if self.model.apart.contains(machine) { return Err(format!("{} is a device of your Apollo Network: its spaces stay apart.", machines::label(machine))); }
+        if self.model.apart.contains(machine) { return Err(format!("{} is a device of your {NAME} Network: its spaces stay apart.", machines::label(machine))); }
         self.require_document(on.as_deref())?;
         let group = self.mark(&space)?;
+        let folder = folder.map(|folder| Self::from_home(folder.trim(), on.as_deref()));
         let mut launch = self.prepare_space(group.name.as_deref().unwrap_or_default(), folder, Some(name), argv, task, on, focus, window);
         if let LaunchTarget::Space { group: of, .. } = &mut launch.target { *of = Some(Box::new(group)); }
         Ok(launch)
@@ -115,9 +123,106 @@ impl AppWindow {
         let (machine, name) = (space.machine.clone(), self.model.space_name(space, &home()));
         let group = Group { id: format!("g-{:016x}", crate::shared::random()), name: Some(name), named_ms: self.time(None), extra: Default::default() };
         self.share(machine.as_deref(), Intent::Mark { workspace: local(id, machine.as_deref()).to_owned(), group })?
-            .group.ok_or_else(|| "a newer Apollo wrote this space: update this one".into())
+            .group.ok_or_else(|| format!("a newer {NAME} wrote this space: update this one"))
     }
 }
+
+/// What ends when spaces close. Each is an address, with its machine.
+#[derive(Default)]
+pub(super) struct Closing {
+    now: Vec<String>,
+    /// Programs on a machine that is away: helpers of what ends now. Core ends them when it is back.
+    later: Vec<String>,
+    /// What closing can't reach.
+    pub(super) stays: Vec<String>,
+    /// Programs that are only just being started, by what the layout calls that.
+    starts: Vec<String>,
+}
+
+impl AppWindow {
+    fn is_there(&self, machine: Option<&str>) -> bool { self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.available) }
+
+    /// What closing these parts does now.
+    pub(super) fn closing_of(&self, parts: &[String]) -> Closing {
+        let (here, away): (Vec<_>, Vec<_>) = parts.iter().filter_map(|id| self.model.space(id)).partition(|space| self.is_there(space.machine.as_deref()));
+        let inside = |spaces: &[&model::Space]| spaces.iter().flat_map(|space| &space.tabs).flat_map(|tab| model::addresses(&tab.root)).filter(|t| !crate::apc::of_apollo_tui(t, &self.live)).collect::<Vec<_>>();
+        let (now, later) = self.kill_targets(inside(&here)).into_iter().partition(|t| self.is_there(shared::on(t)));
+        let starts = here.iter().flat_map(|space| {
+            let machine = space.machine.as_deref();
+            let ops = self.documents.get(machine.unwrap_or("")).map(|slot| slot.shared.starts_in(local(&space.id, machine))).unwrap_or_default();
+            ops.into_iter().map(move |op| crate::mirror::qualify(&op, machine))
+        }).collect();
+        Closing { now, later, stays: inside(&away), starts }
+    }
+
+    /// `space.close`: with an id only that part, with `all` every part of it. What a person was asked about
+    /// is in `named`: when something else would end by now, it asks again.
+    pub(super) fn close_space(&mut self, args: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let given = Self::owned(args, "id");
+        // A key or the palette means the space as it stands there.
+        let all = args["all"].as_bool().unwrap_or(person && given.is_none());
+        let id = given.or_else(|| self.model.active_space().map(|space| space.id.clone())).ok_or("no space to close")?;
+        let space = self.model.space(&id).ok_or_else(|| format!("no space {id:?}"))?.clone();
+        let whole: Vec<String> = self.model.parts(&id).iter().map(|part| part.id.clone()).collect();
+        let parts = if all { whole.clone() } else { vec![id.clone()] };
+        let reached: Vec<String> = parts.iter().filter(|id| self.is_there(shared::on(id))).cloned().collect();
+        // It says why it can't.
+        if reached.is_empty() { self.require_document(space.machine.as_deref())?; }
+        let ends = self.closing_of(&parts);
+        let named: Option<HashSet<String>> = args["named"].as_array().map(|all| all.iter().filter_map(|one| one.as_str().map(str::to_owned)).collect());
+        let changed = named.as_ref().is_some_and(|named| [&ends.now, &ends.later, &ends.starts].into_iter().flatten().any(|one| !named.contains(one)));
+        if args["confirmed"] != true || changed {
+            if !person { return Err("space.close ends its terminals: pass confirmed: true".into()); }
+            self.ask_to_close(&id, all, &parts, whole.len() > 1, &ends, changed, window, cx);
+            return Ok(());
+        }
+        for part in reached {
+            let machine = shared::on(&part).map(str::to_owned);
+            // The same once more when it is written: somebody can start something in between.
+            let of = |all: &[String]| all.iter().filter(|one| shared::on(one) == machine.as_deref()).map(|one| local(one, machine.as_deref()).to_owned()).collect();
+            let named = named.as_ref().map(|_| apollo_layout::Named { programs: of(&ends.now), starts: of(&ends.starts) });
+            let addresses = self.model.remove_space(&part);
+            self.closing(addresses, person);
+            self.share_close_of(&part, apollo_layout::What::Workspace, named);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ask_to_close(&mut self, id: &str, all: bool, parts: &[String], joined: bool, ends: &Closing, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(space) = self.model.space(id) else { return };
+        let name = self.model.space_name(space, &home());
+        let place = |machine: Option<&str>| machine.map_or_else(|| "this computer".to_owned(), machines::label);
+        let tabs: Vec<_> = parts.iter().filter_map(|id| self.model.space(id)).flat_map(|space| &space.tabs).collect();
+        let panes: usize = tabs.iter().map(|tab| tab.root.panes().len()).sum();
+        let mut detail = format!("{name} \u{2014} {} tabs, {panes} terminals", tabs.len());
+        if let Some(also) = self.not_done(tabs.iter().flat_map(|tab| model::addresses(&tab.root)).collect()) { detail += &format!(". {also}"); }
+        let named: Vec<_> = [&ends.now, &ends.later, &ends.starts].into_iter().flatten().collect();
+        let command = json!({ "name": "space.close", "args": { "id": id, "all": all, "confirmed": true, "named": named } });
+        let mut props = json!({ "title": "Close space?", "detail": detail, "command": command });
+        let mut rows = 0;
+        // Where not everything ends now, or on more than one machine, each is named.
+        if joined || !ends.later.is_empty() || !ends.stays.is_empty() {
+            props["title"] = if all { format!("Close {name}?") } else { format!("Close {name} on {}?", place(space.machine.as_deref())) }.into();
+            let away: Vec<String> = { let mut names: Vec<_> = ends.later.iter().filter_map(|t| shared::on(t)).map(machines::label).collect(); names.sort(); names.dedup(); names };
+            let group = |title: String, tone: &str, all: &[String]| (!all.is_empty()).then(|| json!({ "title": title, "tone": tone, "programs": all }));
+            let groups: Vec<_> = [
+                group("These end now".into(), "blocked", &ends.now),
+                group(format!("These end when {} is back: their starter closes", away.join(" and ")), "working", &ends.later),
+                group("These run on".into(), "foreground", &ends.stays),
+            ].into_iter().flatten().collect();
+            rows = groups.iter().map(|group| 2 + group["programs"].as_array().map_or(0, Vec::len).min(MOST)).sum::<usize>();
+            (props["groups"], props["starts"], props["most"]) = (json!(groups), ends.starts.len().into(), MOST.into());
+        }
+        props["changed"] = changed.into();
+        let mut spec = json!({ "mod": "confirm", "kind": "dialog", "width": if rows > 0 { 520 } else { 380 }, "props": props });
+        if rows > 0 { spec["height"] = (150 + rows * 26).min(620).into(); }
+        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
+    }
+}
+
+/// So many of each kind does the question name.
+const MOST: usize = 8;
 
 /// By the names of the machines.
 fn named(names: &[String], writes: Vec<(usize, Intent)>) -> Vec<(String, Intent)> {

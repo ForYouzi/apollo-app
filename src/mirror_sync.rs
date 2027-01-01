@@ -35,6 +35,8 @@ pub struct Slot {
     pub clock: Clock,
     /// It was read once, so what the window shows of the machine is its own.
     pub known: bool,
+    /// What the window shows of it until then: what was there before the app started.
+    pub seen: Option<Layout>,
     /// A test put it together (`seed_layouts`).
     #[cfg(test)]
     pub seeded: bool,
@@ -152,6 +154,8 @@ pub enum Outcome {
     Written(Layout, u64),
     /// Somebody wrote since, or the answer was lost: this is there now.
     Conflict(Layout, u64),
+    /// The line was lost with the write on it. This is what the core has now, with it or without.
+    Lost(Layout, u64),
     /// The core never takes this layout.
     Refused(String),
     Undecodable(String),
@@ -199,7 +203,10 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
                 Ok(version) => { became(true); Outcome::Written(layout, version) }
                 Err(e) if apc::error_kind(&e) == Some("invalid_params") => { became(false); Outcome::Refused(format!("{e:#}")) }
                 Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, &work.clock, deadline.saturating_duration_since(Instant::now())) {
-                    Ok((d, v)) => { became(d == layout); Outcome::Conflict(d, v) }
+                    Ok((d, v)) => {
+                        became(d == layout);
+                        if apc::is_unsure(&e) { Outcome::Lost(d, v) } else { Outcome::Conflict(d, v) }
+                    }
                     // The version that the core has says it to the script.
                     Err(e) => e,
                 },
@@ -604,13 +611,14 @@ mod tests {
 
     #[test]
     fn after_a_write_without_a_clear_answer_the_layout_is_read() {
-        for (kind, what) in [("unavailable", "there"), ("conflict", "there"), ("invalid_params", "never"), ("denied", "later")] {
+        for (kind, what) in [("unavailable", "there, and the line was lost"), ("conflict", "there"), ("invalid_params", "never"), ("denied", "later")] {
             let core = apc::with_test_rpc(move |request| Some(match request["method"].as_str().unwrap() {
                 "doc.set" => Err(json!({ "message": "no", "data": { "kind": kind } })),
                 _ => Ok(json!({ "version": 4, "value": layout() })),
             }));
             let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), leaving: Vec::new(), before: None, clock: Clock::default() }).1 {
                 Outcome::Conflict(there, 4) if there == layout() => "there",
+                Outcome::Lost(there, 4) if there == layout() => "there, and the line was lost",
                 Outcome::Refused(_) => "never",
                 Outcome::Unavailable(_) => "later",
                 _ => "else",

@@ -29,6 +29,11 @@ pub struct Shared {
     sent: Vec<Sent>,
     /// The core refused several together: each goes alone, until the one that it doesn't take is found.
     alone: bool,
+    /// The last change when the line was lost with a close in it.
+    lost: Option<u64>,
+    unclosed: bool,
+    /// A space that a person agreed to close, and where something else is by now.
+    changed: Option<String>,
 }
 
 /// A layout with all up to this act, made from this version.
@@ -68,6 +73,28 @@ impl Shared {
     }
 
     pub fn is_saved(&self) -> bool { self.waiting.is_empty() }
+
+    /// A close waits to hear what became of it: the next layout says so, also one of the same version.
+    pub fn has_lost(&self) -> bool { self.lost.is_some() }
+
+    /// The line was lost with a write on it. A close in it is not written once more.
+    pub fn lost(&mut self) { if let Some(number) = self.sent.last().map(|sent| sent.number) { self.lose(number); } }
+
+    fn lose(&mut self, last: u64) {
+        if self.waiting.iter().any(|act| act.number <= last && matches!(act.intent, Intent::Close { .. })) { self.lost = self.lost.max(Some(last)); }
+    }
+
+    /// Whether a close came to nothing since this was asked.
+    pub fn take_unclosed(&mut self) -> bool { std::mem::take(&mut self.unclosed) }
+
+    /// A space that did not close, as more would have ended than the person was told.
+    pub fn take_changed(&mut self) -> Option<String> { self.changed.take().filter(|id| self.now.workspaces.iter().any(|space| space.id == *id)) }
+
+    /// What is being started in a space, and would end with it: by the key in `pending`.
+    pub fn starts_in(&self, space: &str) -> Vec<String> {
+        let has = things(&self.now, Thing::Space).into_iter().find(|(id, _)| *id == space).map(|(_, has)| has).unwrap_or_default();
+        self.now.pending.keys().filter(|op| has.contains(&format!("{NO_TERMINAL}{op}"))).cloned().collect()
+    }
 
     /// Does it here at once. It is written with the next `write`; `told` hears then, or that it can't be.
     pub fn act_and_tell(&mut self, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, Refused> {
@@ -134,7 +161,7 @@ impl Shared {
         self.sent.truncate(at + 1);
         let alone = self.sent[at].layout == *layout;
         let mut follows = self.written(layout.clone(), version);
-        if !alone {
+        if !alone || self.lost.is_some() {
             // Somebody can have given a program that was to end another place.
             follows.ends.retain(|terminal| !layout.terminals().contains(terminal.as_str()));
             self.read(layout.clone(), version);
@@ -174,6 +201,11 @@ impl Shared {
         for act in self.waiting.extract_if(.., |act| unknown.is_some_and(|last| act.number <= last) && !arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
             if let Some(told) = act.told { let _ = told.try_send(Err("the layout has changed too much since".into())); }
         }
+        let lost = self.lost.take();
+        for act in self.waiting.extract_if(.., |act| lost.is_some_and(|last| act.number <= last) && matches!(act.intent, Intent::Close { .. })) {
+            self.unclosed = true;
+            if let Some(told) = act.told { let _ = told.try_send(Err("the line was lost before it was written".into())); }
+        }
         // One that was made from this version can still arrive.
         self.sent.retain(|sent| sent.version >= version);
         for act in self.waiting.extract_if(.., |act| arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
@@ -186,6 +218,7 @@ impl Shared {
                 true
             }
             Err(why) => {
+                if let Intent::Close { what: What::Workspace(id), named: Some(_), .. } = &act.intent { self.changed = Some(id.clone()); }
                 if let Some(told) = &act.told { let _ = told.try_send(Err(why.to_string())); }
                 false
             }
@@ -193,8 +226,10 @@ impl Shared {
         (&self.now.workspaces, &self.now.detached) != (&before.workspaces, &before.detached)
     }
 
-    /// Nobody waits any longer for what can't be written.
+    /// The line is lost: nobody waits any longer for what can't be written now. A close is not written
+    /// later either, or it would end what a person sees again meanwhile.
     pub fn give_up(&mut self, why: &str) {
+        self.lose(self.last);
         for told in self.waiting.iter_mut().filter_map(|act| act.told.take()) { let _ = told.try_send(Err(why.to_owned())); }
     }
 
@@ -992,6 +1027,34 @@ mod tests {
     }
 
     /// Somebody else wrote first: a close ends what was there when a person did it, and nothing new.
+    /// Before the core had it, after it, and when it never went out: nothing ends that nobody asked for now.
+    #[test]
+    fn a_close_is_not_written_again_after_the_line_was_lost() {
+        let close = || Intent::Close { what: What::Tab("w1:t2".into()), layout: None, named: None, by: me(), now_ms: 2 };
+        for (case, arrives, waits) in [("before the core had it", false, false), ("after the core had it", true, false), ("never sent", false, true)] {
+            let mut day = Day::new();
+            day.start(space("storefront"));
+            day.start(Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None });
+            let (saved, version) = day.shared.write().unwrap();
+            day.shared.written(saved.clone(), version + 1);
+            if waits { day.shared.act(Intent::Rename { what: What::Workspace("w1".into()), name: Some("Shop".into()) }).unwrap(); day.shared.write().unwrap(); }
+            day.shared.act(close()).unwrap();
+            let sent = if waits { None } else { day.shared.write() };
+            // Either the core says that it can't be reached, or the next answer does.
+            if waits { day.shared.not_written(); day.shared.give_up("away"); } else { day.shared.lost(); }
+            assert!(day.shared.has_lost(), "{case}");
+            let (now, at) = if arrives { (sent.unwrap().0, version + 2) } else { (saved, version + 1) };
+            let found = day.shared.found(&now, at);
+            if found.is_none() { day.shared.read(now, at); }
+            assert_eq!(found.map(|follows| follows.ends), arrives.then(|| vec!["t2".to_owned()]), "{case}");
+            assert_eq!((day.shared.take_unclosed(), day.shared.has_lost()), (!arrives, false), "{case}");
+            assert_eq!(day.shared.layout().terminals().contains("t2"), !arrives, "{case}");
+            // What ends nothing is still written.
+            let next = day.shared.write().map(|(layout, _)| (layout.closing.is_empty(), layout.workspaces[0].name.clone()));
+            assert_eq!(next, waits.then(|| (true, Some("Shop".into()))), "{case}");
+        }
+    }
+
     #[test]
     fn a_close_done_again_is_refused_when_anything_new_is_in_it() {
         let empty = || Box::new(Pane { terminal: None, ..Pane::default() });

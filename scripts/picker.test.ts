@@ -629,6 +629,29 @@ test("asked where a tab goes, it lists the other tabs of its machine, and says w
   expect(warns(view.render())).toBe(true);
 });
 
+test("asked what a space joins, it lists those on machines where it has no part, each once", () => {
+  const view = picker(1);
+  testSpaces = [
+    { id: "w1", name: "Shop", group: "g-1", active: true, status: "working", tabs: [] },
+    { id: "w2", name: "docs", tabs: [] },
+    { id: "box/w1", name: "Shop", group: "g-1", machine: "box", tabs: [] },
+    { id: "box/w2", name: "there", machine: "box", tabs: [] },
+    { id: "gpu/w1", name: "models", group: "g-2", machine: "gpu", tabs: [] },
+    { id: "lab/w1", name: "models", group: "g-2", machine: "lab", tabs: [] },
+    { id: "gpu/w2", name: "shop-api", machine: "gpu", tabs: [] },
+  ];
+  view.join = "w1";
+  const said = () => view.rows().map((r: any) => [r.id, r.who]);
+  expect(said()).toEqual([["gpu/w1", "gpu · lab"], ["gpu/w2", "gpu"]]);
+  view.filter = "api";
+  expect(said()).toEqual([["gpu/w2", "gpu"]]);
+  commands.length = 0;
+  view.go(view.rows()[0], cx);
+  expect(commands).toEqual([["space.join", { id: "w1", with: "gpu/w2" }]]);
+  view.filter = "nothing like it";
+  expect(view.render()).toBeDefined();
+});
+
 test("asked where a pane goes, it lists the other tabs of its machine, a new tab in each space and a new space", () => {
   const view = picker(1);
   testSpaces = [

@@ -120,13 +120,17 @@ function items(p, git) {
     case "machine": {
       const machine = tg.machine ?? null, m = machines().find((k) => k.name === machine);
       const member = m?.off && machineRecords()?.find((k) => k.name === machine)?.network; // Its name comes from the network.
-      if (!machine) return [["New space", "space.new", { machine: "" }], ["Add a machine", "machine.add", {}]];
+      // What a space on several machines has here.
+      const parts = spaces().filter((s) => s.group && (s.machine ?? null) === machine && spaces().some((o) => o.group === s.group && o.id !== s.id))
+        .flatMap((s) => [[`Close what runs of ${s.name} here`, "space.close", { id: s.id }], [`Take it out of ${s.name}`, "space.leave", { id: s.id }]]);
+      if (!machine) return [["New space", "space.new", { machine: "" }], ["Add a machine", "machine.add", {}], ...parts];
       return [
         ...(m?.connected ? [["New space there", "space.new", { machine }]] : [["Connect", "machine.connect", { machine }]]),
         ...(member ? [] : [["Rename", "machine.rename", { machine }]]),
         ...(m && !m.off ? [["Update apollo-core", "machine.update", { machine }]] : []),
         ...(m?.off ? [] : [["Disconnect", "machine.disconnect", { machine }]]),
         ["Remove", "machine.remove", { machine }],
+        ...parts,
       ];
     }
     default:
@@ -144,7 +148,7 @@ function items(p, git) {
 
 function menuIcon(command, args) {
   const own = { "terminal.pin": args?.pinned === false ? "pin-off" : "pin", "agent.interrupt": "square", "agent.background": "minus", "terminal.keep": "plus", "terminal.kill": "x", "terminal.peek": "search",
-    "machine.add": "plus", "machine.connect": "server", "machine.update": "archive", "machine.disconnect": "minus", "machine.remove": "x" }[command];
+    "space.leave": "minus", "machine.add": "plus", "machine.connect": "server", "machine.update": "archive", "machine.disconnect": "minus", "machine.remove": "x" }[command];
   const name = own ? own : command === "menu" || command === "pane.move" || command === "tab.merge" ? (["up", "down"].includes(args?.to) ? "panel-bottom" : "panel-right") : command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }

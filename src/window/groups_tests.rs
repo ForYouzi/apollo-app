@@ -103,11 +103,11 @@ fn name_all_parts(cx: &mut gpui::TestAppContext) {
     run(cx, "space.rename", json!({"id":"box/w1","name":"Shop"}));
     assert_eq!(names(cx), ["Shop", "Shop"], "from any of its parts");
 
-    view.update_in(cx, |this, _, _| this.documents.get_mut("box").unwrap().available = false);
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
     run(cx, "space.rename", json!({"id":"w1","name":"Store"}));
     assert_eq!(names(cx), ["Store", "Shop"]);
     view.update_in(cx, |this, _, _| assert!(this.model.spaces.iter().filter(|s| s.group.is_some()).all(|s| s.name == "Store"), "it shows the new one already"));
-    view.update_in(cx, |this, _, _| { this.documents.get_mut("box").unwrap().available = true; this.agree_on_names(); });
+    view.update_in(cx, |this, _, _| { { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (true, true); } this.agree_on_names(); });
     cx.run_until_parked();
     assert_eq!(names(cx), ["Store", "Store"]);
 
@@ -157,6 +157,16 @@ fn start_on_a_part(cx: &mut gpui::TestAppContext) {
         assert_eq!(params[0]["labels"]["apollo.group"], json!(here.id), "{params:?}");
         assert!(whole(this).iter().any(|space| space.starts_with("docs: w2:t1 box/")), "{:?}", whole(this));
     });
+    // A person is asked for the folder there, and only then it starts.
+    let asked = view.update_in(cx, |this, window, cx| this.run_as("tab.new", json!({"space":"w2","machine":"zeta"}), true, window, cx));
+    assert_eq!(asked, json!({"asked":"folder"}));
+    view.update_in(cx, |this, window, cx| {
+        let props = this.overlays.iter().find(|o| o.id == "first-time").unwrap().instance.as_ref().unwrap().props.clone();
+        assert_eq!((props["title"].as_str(), props["label"].as_str(), props["arg"].as_str()), (Some("First time on zeta"), Some("Folder there for docs"), Some("folder")));
+        this.close_overlay("first-time", window, cx);
+        assert!(this.part_on("w2", "zeta").is_none());
+    });
+    assert!(started(&requests).is_empty());
     // The next one goes into that part.
     run(cx, "tab.new", json!({"space":"w2","machine":"box"}));
     let (again, second) = place(cx, "box/t21");
@@ -173,5 +183,162 @@ fn start_on_a_part(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, _, _| {
         assert_eq!(this.model.parts("w2").iter().map(|s| (s.id.as_str(), s.tabs.len())).collect::<Vec<_>>(), [("w2", 2)]);
         assert!(this.model.space("w1").is_some() && this.model.space("box/w1").is_some());
+    });
+}
+
+#[test]
+fn a_space_closes_part_by_part_or_whole_and_only_what_was_named_ends() {
+    in_own_process("close_parts");
+}
+
+#[gpui::test]
+fn close_parts(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("close_parts") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args: Value, person: bool| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, person, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    let asked = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| {
+        let found = this.overlays.iter().find(|o| o.instance.as_ref().is_some_and(|i| i.name == "confirm")).map(|o| (o.id.clone(), o.instance.as_ref().unwrap().props.clone()));
+        found.map(|(id, props)| { this.close_overlay(&id, window, cx); props })
+    });
+    let ended = |requests: &std::sync::mpsc::Receiver<(String, Value)>| {
+        let mut all: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().replace("id-", "")).collect();
+        all.sort();
+        all
+    };
+    let seen = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| whole(this));
+    let groups = |props: &Value| props["groups"].as_array().unwrap().iter().map(|g| (g["title"].as_str().unwrap().to_owned(), g["programs"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_owned()).collect::<Vec<_>>())).collect::<Vec<_>>();
+    for with in ["box/w1", "zeta/w1"] { run(cx, "space.join", json!({"id":"w1","with":with}), false); }
+
+    // With an id, that part: as scripts, worktree.remove and the last tab mean it.
+    assert!(run(cx, "space.close", json!({"id":"zeta/w1"}), false)["error"].is_string(), "a script has to say that it means it");
+    run(cx, "space.close", json!({"id":"zeta/w1","confirmed":true}), false);
+    assert_eq!((seen(cx)[0].as_str(), ended(&requests)), ("storefront: w1:t1 w1:t2 box/w1:t1", vec!["zeta/t1".to_owned()]));
+
+    // A person who closes it with a key means all of it, and is told what ends.
+    run(cx, "space.close", json!({}), true);
+    let props = asked(cx).unwrap();
+    assert_eq!((props["title"].as_str(), groups(&props)), (Some("Close storefront?"), vec![("These end now".to_owned(), ["t1", "t2", "t3", "box/t1"].map(str::to_owned).to_vec())]));
+    assert!(ended(&requests).is_empty(), "nothing ends before the answer");
+
+    // Something else is there by the time of the answer: nothing ends, and it asks again.
+    run(cx, "tab.new", json!({"space":"box/w1","machine":"box","focus":false}), false);
+    requests.try_iter().for_each(drop);
+    let command = props["command"].clone();
+    run(cx, command["name"].as_str().unwrap(), command["args"].clone(), true);
+    let again = asked(cx).unwrap();
+    assert!(again["changed"] == true && groups(&again)[0].1.contains(&"box/t20".to_owned()), "{again}");
+    assert!(ended(&requests).is_empty());
+
+    // Its machine goes away: what runs there runs on, and the question says so.
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
+    run(cx, "space.close", json!({}), true);
+    let props = asked(cx).unwrap();
+    assert_eq!(groups(&props), [("These end now".to_owned(), ["t1", "t2", "t3"].map(str::to_owned).to_vec()), ("These run on".to_owned(), ["box/t1", "box/t20"].map(str::to_owned).to_vec())]);
+    let command = props["command"].clone();
+    run(cx, command["name"].as_str().unwrap(), command["args"].clone(), true);
+    assert_eq!(asked(cx), None);
+    assert_eq!(ended(&requests), ["t1", "t2", "t3"]);
+    assert_eq!(seen(cx).iter().filter(|s| s.starts_with("storefront")).count(), 1, "the part there stays: {:?}", seen(cx));
+    // It is back: nothing was kept to end there later.
+    view.update_in(cx, |this, window, cx| { { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (true, true); } this.flush_documents(false, window, cx); });
+    cx.run_until_parked();
+    assert!(ended(&requests).is_empty());
+    // Alone and away, it can't be closed, and says why.
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
+    assert!(run(cx, "space.close", json!({"id":"box/w1","confirmed":true}), false)["error"].is_string());
+}
+
+#[test]
+fn a_close_that_others_changed_meanwhile_asks_again_and_one_on_a_lost_line_is_dropped() {
+    in_own_process("close_meets_others");
+}
+
+#[gpui::test]
+fn close_meets_others(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("close_meets_others") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let asked = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| {
+        let found = this.overlays.iter().find(|o| o.instance.as_ref().is_some_and(|i| i.name == "confirm")).map(|o| (o.id.clone(), o.instance.as_ref().unwrap().props.clone()));
+        found.map(|(id, props)| { this.close_overlay(&id, window, cx); props })
+    });
+    let close = |cx: &mut gpui::VisualTestContext, answer: &'static str| {
+        view.update_in(cx, |this, window, cx| this.run_as("space.close", json!({"id":"w2"}), true, window, cx));
+        cx.run_until_parked();
+        let command = asked(cx).unwrap()["command"].clone();
+        requests.try_iter().for_each(drop);
+        ANSWERS.lock().unwrap().push(answer);
+        view.update_in(cx, |this, window, cx| this.run_as(command["name"].as_str().unwrap(), command["args"].clone(), true, window, cx));
+        cx.run_until_parked();
+        requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].clone()).collect::<Vec<Value>>()
+    };
+    // Between the yes and the write another window starts something in it.
+    let key = (String::new(), apollo_layout::DOCUMENT.to_owned());
+    let (version, value) = crate::apc::TEST_DOCUMENTS.lock().unwrap()[&key].clone();
+    let to = apollo_layout::Spot::NewTab { workspace: "w2".into(), name: None, automatic: false, asked_for: None, at: None };
+    let theirs = apollo_layout::Layout::read(value).unwrap().apply(&apollo_layout::Intent::Adopt { terminal: "theirs".into(), content: Box::new(apollo_layout::Pane::new("theirs".into())), to }).unwrap().layout;
+    crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(key, (version + 1, json!(theirs)));
+    assert!(close(cx, "conflict").is_empty(), "nothing ends");
+    let again = asked(cx).expect("it asks again");
+    assert!(again["changed"] == true && again["command"]["args"]["named"].as_array().unwrap().contains(&json!("theirs")), "{again}");
+
+    // The line is lost before the core has it: it is back, and nothing ends, now or later.
+    assert!(close(cx, "unavailable").is_empty());
+    for _ in 0..3 {
+        view.update_in(cx, |this, window, cx| { for slot in this.documents.values_mut() { (slot.dirty, slot.connected) = (true, true); } this.flush_documents(false, window, cx); });
+        cx.run_until_parked();
+    }
+    assert!(requests.try_iter().all(|(method, _)| method != "terminal.kill"));
+    view.update_in(cx, |this, _, _| {
+        assert!(this.model.space("w2").is_some() && this.documents[""].shared.is_saved(), "it is there again");
+        assert!(!this.closing_terminals.contains_key("t4"), "and what runs in it, too");
+    });
+}
+
+#[test]
+fn a_machine_that_is_away_after_a_start_shows_what_was_there_last() {
+    in_own_process("seen_last");
+}
+
+#[gpui::test]
+fn seen_last(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("seen_last") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let states = |state: &str| Some(json!({"machines":[{"id":"id-zeta","name":"zeta","state":"connected"},{"id":"id-box","name":"box","state":state,"why":"no route"}]}));
+    view.update_in(cx, |this, window, cx| { this.run("space.join", json!({"id":"w1","with":"box/w1"}), window, cx); });
+    cx.run_until_parked();
+    requests.try_iter().for_each(drop);
+    view.update_in(cx, |this, window, cx| {
+        this.model.agents.insert("box/t1".into(), crate::model::Agent { word: Some("working".into()), running: true, ..Default::default() });
+        this.save_view();
+        // Started again, while "box" can't be reached.
+        this.seen_last = super::seen::load();
+        this.documents.remove("box");
+        this.model.spaces.retain(|s| s.machine.as_deref() != Some("box"));
+        this.model.agents.remove("box/t1");
+        this.documents_updated(states("unreachable"), vec![], window, cx);
+        assert_eq!(whole(this)[0], "storefront: w1:t1 w1:t2 box/w1:t1");
+        assert_eq!(this.model.status("box/t1"), Some("working"));
+        assert!(this.require_document(Some("box")).is_err(), "only to look at");
+        let ends = this.closing_of(&["w1".into(), "box/w1".into()]);
+        assert_eq!(ends.stays, ["box/t1"]);
+    });
+    cx.run_until_parked();
+    assert!(requests.try_iter().all(|(_, params)| params["on"] != "id-box"), "nothing goes there");
+    // It is back, and somebody closed that meanwhile: what the machine says counts.
+    view.update_in(cx, |this, window, cx| {
+        this.documents_updated(states("connected"), vec![], window, cx);
+        this.documents_updated(None, vec![("box".into(), crate::mirror_sync::Outcome::Read(apollo_layout::Layout::default(), 9))], window, cx);
+        assert_eq!(whole(this)[0], "storefront: w1:t1 w1:t2");
+        // Taken out of the list: nothing of it is kept.
+        this.documents_updated(Some(json!({"machines":[{"id":"id-zeta","name":"zeta","state":"connected"}]})), vec![], window, cx);
+        this.save_view();
+        assert_eq!(super::seen::load().into_keys().collect::<Vec<_>>(), ["id-zeta"]);
     });
 }

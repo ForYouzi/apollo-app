@@ -80,8 +80,9 @@ const noPlace = (all: Command[]) => {
   // Some have a place only now and then: a panel that is there can be hidden, and a terminal whose folder is gone waits for a start.
   // An agent that no other one started goes to the background, not back to that one.
   const terminal = world.terminals[0] as any;
-  const everything = [true, false].flatMap((usual) => { panel.hidden = usual; terminal.waiting = !usual; terminal.parent = usual ? "t3" : null; return list(); });
-  panel.hidden = true; delete terminal.waiting; terminal.parent = "t3";
+  const two = (world.spaces as any[]).slice(0, 2); // A space on several machines has parts that can be taken out.
+  const everything = [true, false].flatMap((usual) => { for (const part of two) part.group = usual ? null : "g-1"; panel.hidden = usual; terminal.waiting = !usual; terminal.parent = usual ? "t3" : null; return list(); });
+  for (const part of two) delete part.group; panel.hidden = true; delete terminal.waiting; terminal.parent = "t3";
   const names = new Set(everything.flatMap((e) => [e.name, ...(e.steps ?? []).map(([name]: any) => name)]));
   return all.map((c) => c.name).filter((name) => !names.has(name) && !(name in LEFT_OUT));
 };
@@ -124,7 +125,7 @@ const menus: Record<string, () => void> = {
     clicks.length = 0;
     const menu = Object.assign(new NewMenu(), { agents: world.known, handle: {} });
     menu.render();
-    for (const click of clicks) click();
+    for (const click of clicks) (click as any)({}, { spawn() {}, notify() {} });
   },
 };
 const fromMenu = (tab: string, target: any, git?: string) => { for (const [, name, args] of items({ tab, target }, git)) if (name !== "menu") name === "worktree" ? openOverlay({ mod: "worktree", props: args }) : run(name, args); };

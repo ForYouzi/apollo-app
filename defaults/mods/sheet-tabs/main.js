@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, layout, settings } from "apollo";
+import { machineLabel, machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, layout, settings } from "apollo";
 import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -35,11 +35,17 @@ function savedPanels() {
   return {};
 }
 
-// While a space's machine is away, nothing says how its tabs are now.
+// A space on several machines has a part on each, with the same mark. Its tabs are those of all of them.
+const partsOf = space => space?.group ? spaces().filter(s => s.group === space.group) : space ? [space] : [];
+const isAway = machine => machines().some(m => m.name === machine && !m.connected);
+
+// While the machine of a part is away, nothing says how its tabs are now.
 function tabsOf(space) {
-  const tabs = space?.tabs ?? [];
-  return space?.machine && machines().some(m => m.name === space.machine && !m.connected) ? tabs.map(tab => ({ ...tab, status: null })) : tabs;
+  return partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id, status: part.machine && isAway(part.machine) ? null : tab.status })));
 }
+
+// The other machines that something in a tab runs on. The header of each pane names its own.
+const machinesIn = (tab, all) => [...new Set(all.filter(p => p.tab === tab.id).map(p => p.terminal || p.pane || "").filter(id => id.includes("/")).map(id => id.split("/")[0]))];
 
 export default class Tabs extends View {
   init(_props, cx) {
@@ -68,7 +74,7 @@ export default class Tabs extends View {
     cx.spawn(async () => {
       for (;;) {
         // "sheet-tabs.last": the space's last tab, for a key.
-        const last = await nextCommand() === "last" && spaces().find(s => s.active)?.tabs.at(-1);
+        const last = await nextCommand() === "last" && tabsOf(spaces().find(s => s.active)).at(-1);
         if (last) run("tab.select", { id: last.id });
       }
     });
@@ -305,6 +311,8 @@ export default class Tabs extends View {
       const name = c.title;
       const ink = c.active ? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
+      // One sign, whichever machine it is.
+      const far = machinesIn(c, allPanes), lost = far.some(isAway);
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(7).items_center().flex_none().text_size("normal")
         .relative().text_color(ink)
         // The line under it is all that marks the tab you are in.
@@ -315,11 +323,14 @@ export default class Tabs extends View {
         .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_up("left", () => {
           const from = this.pressed; this.let_go();
-          if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
+          // A tab keeps its place among those of its machine.
+          if (from && from !== c.id && shown.some(tab => tab.id === from)) { if (c.part.tabs.some(tab => tab.id === from)) run("tab.move", { id: from, index: c.part.tabs.findIndex(tab => tab.id === c.id) + 1 }); }
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(this.admin) && !space.machine, el => el.child(div().flex_none().tooltip("Runs as administrator").child(svg("mods/sheet-tabs/admin.svg").size(14).text_color(t.muted))))
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }); })
+        .when(far.length > 0, el => el.child(div().id(`tab-far-${c.id}`).flex_none().tooltip(far.map(m => `${machineLabel(m)}${isAway(m) ? " (away)" : ""}`).join(", "))
+          .child(svg(`mods/workspace-chrome/${lost ? "server-off" : "server"}.svg`).size(13).text_color(lost ? t.blocked : t.ansi6 ?? t.muted))))
+        .when(Boolean(this.admin) && !c.part.machine, el => el.child(div().flex_none().tooltip("Runs as administrator").child(svg("mods/sheet-tabs/admin.svg").size(14).text_color(t.muted))))
         .when(Boolean(program?.icon), el => el.child(div().flex_none()
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))
@@ -333,6 +344,7 @@ export default class Tabs extends View {
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
         .when(!compact, el => el.px(2))
+        .when(i > 0, el => el.child(div().id(`tab-line-${c.id}`).absolute().left(-0.5).top(8).w(1).h(12).bg(t.dim).opacity(0.45)))
         // A rename or status dot on this or an earlier tab can push the active one out.
         .on_size_change((size, cx) => {
           this.widths.set(c.id, size.width / settings().zoom);

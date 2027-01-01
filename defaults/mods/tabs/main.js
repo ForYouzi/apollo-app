@@ -22,6 +22,10 @@ function findPage(node) {
   return null;
 }
 
+// A space on several machines has a part on each, with the same mark. Its tabs are those of all of them.
+const partsOf = space => space?.group ? spaces().filter(s => s.group === space.group) : space ? [space] : [];
+const tabsOf = space => partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id })));
+
 export default class Tabs extends View {
   init() {
     this.pressed = null;
@@ -100,7 +104,7 @@ export default class Tabs extends View {
   render() {
     const t = theme();
     const space = spaces().find(p => p.active);
-    const shown = space?.tabs ?? [];
+    const shown = tabsOf(space);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     if (selected !== this.selected || active !== this.selectedIndex) {
@@ -124,10 +128,11 @@ export default class Tabs extends View {
         .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_up("left", () => {
           const from = this.pressed; this.let_go();
-          if (from !== null && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
+          if (from !== null && from !== c.id && shown.some(tab => tab.id === from)) { if (c.part.tabs.some(x => x.id === from)) run("tab.move", { id: from, index: c.part.tabs.findIndex(x => x.id === c.id) + 1 }); }
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }); })
+        .when(panes().some(p => p.tab === c.id && (p.terminal || p.pane || "").includes("/")), el => el.child(svg("mods/workspace-chrome/server.svg").size(13).flex_none().text_color(t.dim)))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))

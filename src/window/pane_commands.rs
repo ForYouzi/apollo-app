@@ -136,7 +136,7 @@ impl AppWindow {
 
     /// What a person should know before the last tab of a space goes into that one.
     pub(super) fn goes_with(&self, tab: &str, into: &str) -> Option<String> {
-        let space = self.model.space_of(tab).filter(|space| space.tabs.len() == 1 && space.tab(into).is_none())?;
+        let space = self.model.space_of(tab).filter(|space| space.tabs.len() == 1 && space.tab(into).is_none() && self.model.parts(&space.id).len() == 1)?;
         Some(format!("{} closes, its programs run on", space.name))
     }
 
@@ -194,7 +194,7 @@ impl AppWindow {
         self.ask_in_picker(json!({ "move": pane }), window, cx)
     }
 
-    fn ask_in_picker(&mut self, props: Value, window: &mut Window, cx: &mut Context<Self>) -> Value {
+    pub(super) fn ask_in_picker(&mut self, props: Value, window: &mut Window, cx: &mut Context<Self>) -> Value {
         let error = |why: String| json!({ "error": why });
         let Some(picker) = self.view_mod("picker") else { return error("the picker is not there: say where with to".into()) };
         let mut spec = self.overlay_defaults("picker", picker);

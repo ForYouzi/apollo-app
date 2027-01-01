@@ -33,7 +33,7 @@ pub const COMMANDS: &[Command] = &[
     // What exists.
     cmd("space.new", &[opt("name"), opt("folder"), opt("tab"), opt("argv"), opt("task"), opt("machine"), opt("focus"), opt("env")],
         "Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called after its first agent), optionally an agent (argv) and its first message (task), and the machine it lives on (`apc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown). env: variables its program starts with, {\"NAME\": \"value\"}."),
-    cmd("space.close", &[opt("id"), opt("confirmed")], "Close a space and end its terminals (asks first unless confirmed)."),
+    cmd("space.close", &[opt("id"), opt("all"), opt("confirmed"), opt("named")], "Close a space and end its terminals (asks first unless confirmed). Of a space on several machines only the part with this id closes, or all of it with all true; a part whose machine is away runs on. named: the terminals that may end; with any other one there, nothing does and it asks again."),
     cmd("space.rename", &[opt("id"), opt("name")], "Rename a space (asks the person when no name; an empty name: called after where its first terminal is again)."),
     cmd("space.color", &[opt("id"), req("color")], "Give a space a color (default: the shown one): cyan, yellow, blue, magenta, green, red, or #rrggbb."),
     cmd("space.join", &[opt("id"), opt("with")], "Make two spaces on different machines one (id, default: the active one, and with; a person is asked without it). It keeps the name and place of the first one. Its tabs are then together in one tab bar, and its programs stay where they are. Refused when both are on the same machine."),
@@ -261,7 +261,7 @@ mod tests {
         }
         let close = find("space.close").unwrap();
         assert_eq!(validate_args(close, &json!({"space": "X", "confirmed": true})),
-            Err("space.close: unknown argument(s): space; valid arguments: id, confirmed".into()));
+            Err("space.close: unknown argument(s): space; valid arguments: id, all, confirmed, named".into()));
         assert!(validate_args(close, &json!({"id": "X", "confirmed": true})).is_ok());
     }
 
@@ -293,7 +293,7 @@ mod tests {
                 for right in [json!(true), json!(false), Value::Null] { assert_eq!(validate_args(c, &json!({ a.name: right })), Ok(())); }
             }
         }
-        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["check", "confirmed", "focus", "keep_agents", "pinned"]);
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["all", "check", "confirmed", "focus", "keep_agents", "pinned"]);
     }
 
     #[test]

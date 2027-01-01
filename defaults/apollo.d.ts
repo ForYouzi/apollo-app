@@ -73,12 +73,12 @@ export function playSound(sound: string): null;
  * the call returns; terminal.keep/park finish in the background and toast on failure.
  * A rename without a name is asked for;
  * "" gives the space or tab Apollo's automatic name again. The main ones:
- * Spaces: space.new {name?, folder?, tab?, argv?, task?, machine?, focus?, env?}, space.close {id?}, space.rename {id?, name},
- *   space.color {id?, color}, space.move {id, index}, space.select {index | id}, space.next, space.prev.
+ * Spaces: space.new {name?, folder?, tab?, argv?, task?, machine?, focus?, env?}, space.close {id?, all?}, space.rename {id?, name},
+ *   space.color {id?, color}, space.join {id?, with} (one on another machine becomes a part of it), space.leave {id?}, space.move {id, index}, space.select {index | id}, space.next, space.prev.
  * Git worktrees: worktree.list {space?, folder?, machine?}, worktree.new {branch?, from?, path?, name?, space?, folder?, machine?, tab?, argv?, task?, focus?},
  *   worktree.open {branch | path, space?, folder?, machine?, focus?}, worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?}.
  *   new and open without a branch or path, and remove without confirmed, open their dialog; ask() gives what the others found or made.
- * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?, env?} (argv: an agent, task: its first message)
+ * Tabs: tab.new {name?, space?, machine?, folder?, argv?, task?, focus?, env?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
  *   tab.close {id?, confirmed?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.merge {id?, to, place?, focus?} (the whole tab beside a pane or a tab), tab.drag {id, to?} (a tab bar, on mouse down; to: the tab the pointer rests on), tab.select {index | id},
  *   tab.next, tab.prev.
@@ -178,6 +178,9 @@ export interface SpaceInfo {
   folder: string;
   /** The machine it lives on (`apc machine ls`), null for this one. */
   machine: string | null;
+  /** Spaces with the same one are parts of one space on several machines: a person sees them as one, with one
+   *  name and the tabs of all of them. Their order is that of spaces(). Null: it is on one machine. */
+  group?: string | null;
   /** The git branch of the terminal it shows first, if any. */
   branch: string | null;
   /** The shown space. */

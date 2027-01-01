@@ -454,10 +454,10 @@ export class SpaceList {
     return out.filter(r => this.shown.has(r.w.id));
   }
 
-  // Every other machine with something to show, by name. Which there are, the window says: `this.machines`
+  // Every other machine with something to show, in the order of core's list. Which there are, the window says: `this.machines`
   // is apc's last answer, and only adds how each one is.
   remotes(sp, more = []) {
-    return [...new Set([...sp.map(s => s.machine), ...more, ...machines().map(m => m.name)].filter(Boolean))].sort();
+    return [...new Set([...machines().map(m => m.name), ...sp.map(s => s.machine), ...more].filter(Boolean))];
   }
 
   // One box around a machine's rows. Each row draws its own piece of the frame, so that the list still
