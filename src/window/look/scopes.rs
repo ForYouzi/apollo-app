@@ -1,7 +1,7 @@
 //! Changes and Files are about the current agent's work: agents side by side in one tab, each in a
 //! repository of its own, though their terminals began in the same folder.
 use super::*;
-use super::on_core::start;
+use super::on_core::{Machine, start};
 
 fn git(folder: &std::path::Path, args: &[&str]) {
     let done = std::process::Command::new("git").current_dir(folder).args(["-c", "user.name=Test", "-c", "user.email=test@example.com"]).args(args).output().unwrap();
@@ -118,4 +118,113 @@ fn changes_and_files_follow_the_current_agent_on_a_real_core() {
         check(format!("Files beside the terminals after a click in the pane of {name}"), is, name);
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The folders in the open list of worktrees, in its order, and where the keys are in it.
+fn rows(look: &mut Look, panel: &str) -> Vec<String> {
+    drawn(look, panel).lines().filter_map(|line| line.trim().strip_prefix("h_flex :id[Str(\"worktree-")?.split("\")]").next().map(str::to_owned))
+        .filter(|id| id != "open" && id != "rows" && id != "list").collect()
+}
+
+/// Every worktree that Git lists is in the list of both panels, wherever it is, and opens there. `machine` is "" for this computer.
+fn every_worktree(look: &mut Look, home: &std::path::Path, machine: &str) {
+    let slashes = |path: &str| path.replace('\\', "/").trim_start_matches("//?/").to_lowercase();
+    std::fs::create_dir_all(home.join("code/shop")).unwrap();
+    std::fs::create_dir_all(home.join("elsewhere")).unwrap();
+    let home = home.canonicalize().unwrap();
+    let home = if cfg!(windows) { PathBuf::from(home.to_str().unwrap().trim_start_matches(r"\\?\")) } else { home };
+    let shop = home.join("code/shop");
+    git(&shop, &["init", "-q", "--initial-branch=main"]);
+    git(&shop, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    let add = |name: &str, folder: PathBuf, detached: bool| {
+        let path = folder.to_str().unwrap();
+        git(&shop, &if detached { vec!["worktree", "add", "-q", "--detach", path] } else { vec!["worktree", "add", "-q", "-b", name, path] });
+        std::fs::write(folder.join(format!("{name}-work.txt")), name).unwrap();
+        folder
+    };
+    let far = add("far", home.join("elsewhere/far"), false);
+    let beside = add("beside", home.join("code/beside"), false);
+    let inside = add("inside", shop.join(".trees/inside"), false);
+    let detached = add("detached", home.join("code/detached"), true);
+    let locked = add("locked", home.join("code/locked"), false);
+    git(&shop, &["worktree", "lock", "--reason", "on a disk", locked.to_str().unwrap()]);
+    let quiet = home.join("code/quiet");
+    git(&shop, &["worktree", "add", "-q", "-b", "quiet", quiet.to_str().unwrap()]);
+
+    // The window is in front, as a person has it: it looks again by itself then.
+    look.cx.update_window(look.window, |_, window, _| window.activate_window()).unwrap();
+    look.run("space.new", json!({ "name": "shop", "folder": shop, "machine": machine, "argv": sleeper() }));
+    look.wait();
+    look.run("layout.show", json!({ "id": "panel" }));
+    look.run("layout.select", json!({ "stack": "center", "child": "changes" }));
+    look.run("changes.open", json!({}));
+    let listed = |look: &mut Look, panel: &str, want: &str| {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !drawn(look, panel).contains(want) { assert!(Instant::now() < end, "{panel} has no {want}: {}", drawn(look, panel)); look.wait(); }
+    };
+    let all = [("far", &far), ("beside", &beside), ("inside", &inside), ("detached", &detached), ("locked", &locked)];
+    for panel in ["changes", "files"] {
+        // The one that is shown isn't counted.
+        listed(look, panel, if panel == "changes" { "5 more" } else { "4 more" });
+        for (name, folder) in all {
+            look.run(&format!("{panel}.{}", if panel == "files" { "open" } else { "focus" }), json!({}));
+            look.wait();
+            look.keys("b");
+            look.wait();
+            // Everything that Git has; the one without work is the only one that is folded away, and comes with a click.
+            let now = rows(look, panel);
+            assert_eq!(now.last().map(String::as_str), Some("older"), "{panel}, {name}: {}", drawn(look, panel));
+            let here: std::collections::BTreeSet<_> = now.iter().map(|path| slashes(path)).filter(|path| path != "older").collect();
+            let want: std::collections::BTreeSet<_> = [&shop].into_iter().chain(all.map(|(_, folder)| folder)).map(|path| slashes(path.to_str().unwrap())).collect();
+            assert_eq!(here, want, "{panel} on {machine:?}");
+            for _ in &now { look.keys("up"); }
+            for _ in 0..now.iter().position(|path| slashes(path) == slashes(folder.to_str().unwrap())).unwrap() { look.keys("down"); }
+            look.keys("enter");
+            // One choice counts for both. Changes is too narrow here for its list of files: its row says which one it is, and
+            // that there is one line.
+            listed(look, "files", &format!("{name}-work.txt"));
+            let parts: Vec<_> = folder.iter().rev().take(2).map(|part| part.to_str().unwrap()).collect();
+            let end = Instant::now() + Duration::from_secs(30);
+            loop {
+                let text = drawn(look, "changes");
+                if slashes(&text).contains(&format!("{}/{}\"", parts[1], parts[0])) && text.contains("text \"+1\"") { break; }
+                assert!(Instant::now() < end, "changes never shows {name}: {text}");
+                look.wait();
+            }
+        }
+    }
+    look.run("changes.focus", json!({}));
+    look.wait();
+    look.keys("b");
+    for _ in 0..8 { look.keys("down"); }
+    look.keys("enter");
+    look.wait();
+    let now = rows(look, "changes");
+    assert!(now.iter().any(|path| slashes(path) == slashes(quiet.to_str().unwrap())), "under the older ones: {now:?}");
+    look.take(&format!("scopes-worktrees{machine}"));
+    look.keys("escape");
+
+    // An agent adds one and removes the one on screen, while nobody does anything here.
+    add("late", home.join("code/late"), false);
+    git(&shop, &["worktree", "remove", "--force", "--force", locked.to_str().unwrap()]);
+    for panel in ["changes", "files"] { listed(look, panel, "locked was removed."); listed(look, panel, "5 more"); }
+    look.keys("b");
+    look.wait();
+    let now: Vec<_> = rows(look, "changes").iter().map(|path| slashes(path)).collect();
+    assert!(now.contains(&slashes(home.join("code/late").to_str().unwrap())) && !now.contains(&slashes(locked.to_str().unwrap())), "{now:?}");
+}
+
+#[::std::prelude::v1::test]
+fn every_worktree_is_listed_and_opens_on_a_real_core() {
+    let Some((mut look, _)) = start() else { return };
+    every_worktree(&mut look, &PathBuf::from(std::env::var_os("HOME").unwrap()), "");
+}
+
+#[::std::prelude::v1::test]
+fn every_worktree_of_another_machine_is_listed_and_opens_on_a_real_core() {
+    let Some((mut look, core)) = start() else { return };
+    let machine = Machine::new();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
+    look.wait();
+    every_worktree(&mut look, &PathBuf::from(std::env::var_os("HOME").unwrap()).join("box"), "box");
 }

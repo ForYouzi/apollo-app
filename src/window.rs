@@ -3004,6 +3004,8 @@ impl AppWindow {
             }
             self.tell_term(&t.view, &t.address, cx);
         }
+        #[cfg(not(test))]
+        if !self.listed_once { crate::integration::renew(&self.core); }
         self.listed_once = true;
         if changed {
             self.sync(window, cx);
