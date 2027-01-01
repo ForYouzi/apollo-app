@@ -281,6 +281,8 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
         Intent::Detach { pane, .. } | Intent::Release { pane } => vec![(true, Thing::Pane, pane)],
         Intent::MovePane { pane, to } => std::iter::once((true, Thing::Pane, pane)).chain(place(to)).collect(),
         Intent::MoveTab { tab, .. } => vec![(true, Thing::Tab, tab)],
+        Intent::MergeTab { tab, into, .. } => std::iter::once((true, Thing::Tab, tab)).chain(thing(false, into)).collect(),
+        Intent::StepPane { pane, unseen, .. } => std::iter::once((true, Thing::Pane, pane)).chain(unseen.iter_mut().map(|one| (false, Thing::Pane, one))).collect(),
         Intent::MoveWorkspace { workspace, .. } => vec![(true, Thing::Space, workspace)],
         Intent::Swap { one, other } => vec![(true, Thing::Pane, one), (true, Thing::Pane, other)],
         Intent::Resize { first, second, .. } => vec![(false, Thing::Pane, first), (false, Thing::Pane, second)],
@@ -300,7 +302,7 @@ const NO_TERMINAL: &str = "no terminal: ";
 
 /// Done twice, a swap is undone, a pane of a mod is there twice, and a moved pane goes once more, away from
 /// what came to it. Anything else changes nothing then.
-fn harms_twice(intent: &Intent) -> bool { matches!(intent, Intent::Swap { .. } | Intent::Show { .. } | Intent::MovePane { .. }) }
+fn harms_twice(intent: &Intent) -> bool { matches!(intent, Intent::Swap { .. } | Intent::Show { .. } | Intent::MovePane { .. } | Intent::MergeTab { .. } | Intent::StepPane { .. }) }
 
 /// Whether what such an intent changed between `old` and `sent` is in the layout that the core has `now`.
 fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool {
@@ -316,6 +318,14 @@ fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool 
         Intent::MovePane { pane, .. } => {
             let tab = |layout: &Layout| layout.panes().find(|(_, _, id, _)| *id == layout.resolve(pane)).map(|(_, tab, ..)| tab.id.clone());
             tab(sent).is_some_and(|there| tab(old).is_some_and(|before| before != there) && tab(now) == Some(there))
+        }
+        Intent::StepPane { pane, .. } => {
+            let tree = |layout: &Layout| layout.panes().find(|(_, _, id, _)| *id == layout.resolve(pane)).map(|(_, tab, ..)| tab.layout.clone());
+            tree(sent).is_some_and(|there| tree(old).is_some_and(|before| before != there) && tree(now) == Some(there))
+        }
+        Intent::MergeTab { tab, .. } => {
+            let has = |layout: &Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).any(|t| t.id == *tab);
+            has(old) && !has(sent) && !has(now)
         }
         Intent::Show { content, .. } => {
             let shows = |layout: &Layout, id: &str| layout.panes().any(|(_, _, pane, has)| pane == id && has.terminal.is_none() && has.app == content.app);
@@ -1045,6 +1055,54 @@ mod tests {
             day.shared.read(theirs, version + 2);
             let tabs: Vec<_> = day.shared.layout().workspaces[0].tabs.iter().map(|t| t.panes.len()).collect();
             assert_eq!(tabs, if arrived { [1, 2] } else { [2, 1] });
+        }
+    }
+
+    /// What only the app knows of a row or column is still there after a step in it.
+    #[test]
+    fn a_step_keeps_the_gap_of_what_it_goes_through() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        let c = day.beside(&b, Axis::Column);
+        let gaps = |day: &Day| { let root = &day.model(None).spaces[0].tabs[0].root; (root.gap, root.children()[1].gap) };
+        let mut root = day.model(None).spaces[0].tabs[0].root.clone();
+        root.gap = Some(4.0);
+        root.children_mut().unwrap()[1].gap = Some(9.0);
+        let look = day.shared.arranged("w1:t1", &root, None).unwrap();
+        day.shared.act(look).unwrap();
+        assert_eq!(gaps(&day), (Some(4.0), Some(9.0)));
+        day.shared.act(Intent::StepPane { pane: c.clone(), to: apollo_layout::Side::Up, unseen: Vec::new() }).unwrap();
+        assert_eq!(day.shared.layout().workspaces[0].tabs[0].layout.panes(), [a.as_str(), c.as_str(), b.as_str()]);
+        assert_eq!(gaps(&day), (Some(4.0), Some(9.0)));
+    }
+
+    /// A tab that went into another one, or a pane that went a step, and no answer: it is done once.
+    #[test]
+    fn a_tab_that_went_into_a_tab_and_a_step_are_not_done_twice() {
+        for arrived in [true, false] {
+            let mut day = Day::new();
+            let a = day.start(space("storefront"));
+            let b = day.start(Spot::NewTab { workspace: "w1".into(), name: Some("Cart tests".into()), automatic: false, asked_for: None, at: None });
+            let c = day.beside(&b, Axis::Column);
+            let d = day.beside(&c, Axis::Row);
+            let (before, version) = day.shared.write().unwrap();
+            day.shared.written(before.clone(), version + 1);
+            let (told, hears) = async_channel::bounded(2);
+            day.shared.act_and_tell(Intent::MergeTab { tab: "w1:t2".into(), into: What::Pane(a.clone()), split: Split::Right, ratio: 0.5, before: false }, Some(told.clone())).unwrap();
+            day.shared.act_and_tell(Intent::StepPane { pane: a.clone(), to: apollo_layout::Side::Right, unseen: Vec::new() }, Some(told)).unwrap();
+            let wanted = day.shared.layout().workspaces[0].clone();
+            assert_eq!((wanted.tabs.len(), wanted.tabs[0].layout.panes()), (1, vec![a.as_str(), b.as_str(), c.as_str(), d.as_str()]));
+            let (sent, _) = day.shared.write().unwrap();
+            day.shared.not_written();
+            let now = if arrived { sent } else { before };
+            if day.shared.found(&now, version + 2).is_none() {
+                day.shared.read(now, version + 2);
+                let (layout, version) = day.shared.write().unwrap();
+                day.shared.written(layout, version + 1);
+            }
+            assert_eq!(day.shared.layout().workspaces[0], wanted, "{arrived}");
+            assert_eq!((hears.try_recv(), hears.try_recv(), day.shared.is_saved()), (Ok(Ok(())), Ok(Ok(())), true), "{arrived}");
         }
     }
 

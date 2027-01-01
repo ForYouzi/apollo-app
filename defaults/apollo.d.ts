@@ -80,14 +80,14 @@ export function playSound(sound: string): null;
  *   new and open without a branch or path, and remove without confirmed, open their dialog; ask() gives what the others found or made.
  * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?, env?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
- *   tab.close {id?, confirmed?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.select {index | id},
+ *   tab.close {id?, confirmed?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.merge {id?, to, place?, focus?} (the whole tab beside a pane or a tab), tab.drag {id} (a tab bar, on mouse down), tab.select {index | id},
  *   tab.next, tab.prev.
  * New spaces and tabs take focus by default. Boolean focus: false keeps the shown
  * space, selected tab and keyboard focus; background tabs are appended in creation order.
  * With no space shown, a new space is shown even with focus: false.
  * env: variables for the program, { NAME: "value" }; also for pane.split and terminal.open.
  * Panes: pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?} (ratio: the part the split pane keeps),
- *   pane.move {to: "tab" | "space" | an id, pane?, place?, focus?} (its program runs on), pane.next, pane.prev, pane.last, pane.close {pane?, confirmed?}, pane.zoom {pane?}, pane.rename {pane?, name},
+ *   pane.move {to: "tab" | "space" | "left" | "right" | "up" | "down" | an id, pane?, place?, focus?} (its program runs on; a side: one step in its tab), pane.next, pane.prev, pane.last, pane.close {pane?, confirmed?}, pane.zoom {pane?}, pane.rename {pane?, name},
  *   pane.resize {direction, pane?, px? | share?},
  *   pane.focus {pane | terminal} (both: a sub-agent terminal.show put there stays), pane.go {direction}, pane.swap {pane?, direction | target}.
  *   Pane menus get target { pane, terminal }.

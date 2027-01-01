@@ -462,7 +462,7 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("agent", { terminal: "t1" })).not.toContain("Keep in the background: agent.background");
   terminals = [{ address: "t1", names: { short: "Fix it" } }, { address: "t2", parent: "t1" }];
   // A tab keeps its agents only when it has one.
-  const close = (id: string) => items({ tab: "tab", target: { id, space: "s1" } }).slice(2);
+  const close = (id: string) => items({ tab: "tab", target: { id, space: "s1" } }).slice(2).filter(([, command]: string[]) => command === "tab.close");
   expect(close("b1")).toEqual([["Close", "tab.close", { id: "b1" }], ["Close, keep agents", "tab.close", { id: "b1", keep_agents: true }]]);
   expect(close("b2")).toEqual([["Close", "tab.close", { id: "b2" }]]);
   // What an agent started and is no agent has no name to give; an agent without a pane has.
@@ -476,6 +476,19 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("pane", { pane: "p1", terminal: "t2" })).toContain("Send back to Lead: terminal.park");
   panes = [{ pane: "p1", terminal: "t1", agent_terminal: null }];
   expect(menu("pane", { pane: "p1", terminal: "t1" })[0]).toBe("Rename: pane.rename");
+  // A pane alone in its tab can only go to another one. With others beside it, it moves among them.
+  const moves = (pane: string) => items({ tab: "move", target: { pane } }).map(([label, command, args]: any[]) => [label, command, args.to]);
+  panes = [{ pane: "p1", tab: "b1" }];
+  expect(moves("p1")).toEqual([["To another tab…", "pane.move", undefined]]);
+  panes.push({ pane: "p2", tab: "b1" });
+  expect(moves("p1")).toEqual([...["Left", "Right", "Up", "Down"].map((side) => [side, "pane.move", side.toLowerCase()]), ["To a new tab", "pane.move", "tab"], ["To another tab…", "pane.move", undefined]]);
+  expect(moves("gone")).toEqual([]);
+  // A tab goes into another one when there is one.
+  const merges = () => menu("tab", { id: "b1", space: "s1" }).includes("Move tab into…: tab.merge");
+  tabs = [{ id: "b1" }];
+  expect(merges()).toBe(false);
+  tabs = [{ id: "b1" }, { id: "b2" }];
+  expect(merges()).toBe(true);
   machines = [{ name: null, connected: true }, { name: "devbox", connected: true, off: false }];
   expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update apollo-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
   machines[1] = { name: "devbox", connected: false, off: false };

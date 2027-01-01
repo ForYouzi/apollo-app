@@ -391,14 +391,16 @@ Properties any node can have:
   On a resizable boundary, the divider's optional `hover` color shows while the pointer
   is over it and `active` while dragging (default: `hover`), e.g.
   `{ "width": 1, "color": "#00000000", "hover": "accent" }` shows a line only then.
-- `movable` (default true): panes can be dragged by the app's top-center grip within a split tab.
+- `movable` (default true): panes can be dragged by their header or the app's top-center grip within a split tab.
   Unlike `resizable`, it inherits: the nearest explicit ancestor wins, through the
   tab tree and then the layout's tab block and its ancestors. Root `"movable": false`
   opts the layout out. Composition terminal blocks aren't tab panes and never drag.
-  Center drop swaps panes; an edge drop places beside it. Escape or dropping outside
-  another pane cancels. Zoomed tabs and one-pane tabs don't drag. The grip appears
-  on top-edge hover, regardless of the header's position or presence. Only the grip
-  starts dragging; header mods don't need drag handlers. `panes()` exposes `movable`.
+  Center drop swaps panes; an edge drop places beside it, and the outermost 24 px of the tab
+  beside all others. Escape or dropping outside another pane cancels. Zoomed tabs and one-pane
+  tabs don't drag. The grip appears on top-edge hover, regardless of the header's position or
+  presence. A header on top drags once the pointer leaves its row, unless the mod stops the mouse
+  down; header mods don't need drag handlers. `panes()` exposes `movable`.
+  A tab bar's tab is dragged over the panes with `tab.drag`. Its middle counts as the right side.
 - `floating`: blocks over this node (below).
 - `window_drag: true`: dragging the node moves the window, a double-click
   maximizes it. A mod's own control inside opts out by stopping the press:
@@ -930,6 +932,12 @@ The main ones:
   closes its space and asks first unless confirmed; `keep_agents: true`: its agents run on in the
   background, and only the rest ends, so it asks only when there is some),
   `tab.rename {id?, name}` ("": called after its first agent again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
+  `tab.merge {id?, to, place?, focus?}` (the whole tab goes into another one, with its splits, and its programs run on.
+  `to` is the id of a pane, to go beside that one, or of a tab, beside all of it; `place` is `"right"` (default),
+  `"left"`, `"up"` or `"down"`. Its name goes, but a tab with one pane gives that pane the name. Only on one machine. In another
+  space its panes get new ids, and a space closes with its last tab. The answer is `{space, tab, pane}`, and without `to` a person is asked.
+  The way back is `pane.move {to: "tab"}`, once for each pane), `tab.drag {id}` (for a tab bar, on mouse down:
+  let go over a pane, the tab goes there),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
   skip settled tabs).
@@ -947,8 +955,10 @@ The main ones:
   new one 30%), `pane.close {pane?, confirmed?}`,
   `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
   tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
-  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Only on its own machine. In another
-  space the pane gets a new id: take it from the answer, `{space, tab, pane}`. Without `to` a person is asked),
+  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Only on its own machine.
+  `"left"`, `"right"`, `"up"` or `"down"` is one step in its tab: past the pane on that side, into the row or
+  column there, or out of its own; several steps reach every arrangement, and at the edge, in a zoomed tab or
+  for a hidden pane nothing happens. In another space the pane gets a new id: take it from the answer, `{space, tab, pane}`. Without `to` a person is asked),
   `pane.next`, `pane.prev` (in turn, in the shown tab), `pane.last` (the pane focused before, also in another
   tab or space),
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}` (both: a sub-agent `terminal.show` put there stays), `pane.go {direction}`,
@@ -968,7 +978,8 @@ The main ones:
   direction; unvisited panes fall back to overlap, then top/left layout order.
   `pane.go` also reaches visible mods whose `mod.json` says `"focusable": true`, and
   starts from that mod while it holds the keyboard.
-  `pane.swap {direction}` uses geometry only. Focus history lasts until the window closes.
+  The shipped keys with Shift and Alt move a pane by steps (`pane.move:left`); in a keys.json of before they
+  swap it. `pane.swap {direction}` uses geometry only. Focus history lasts until the window closes.
   `pane.swap {target}` trades the places of `pane` (default: the focused one) and
   `target`, another pane of the same tab; give `direction` or `target`, not both.
   A swap moves panes, not focus: the focused pane stays focused in its new place.

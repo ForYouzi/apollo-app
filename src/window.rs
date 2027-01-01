@@ -4177,8 +4177,11 @@ impl AppWindow {
         if matches!(name, "terminal.clear" | "terminal.history") {
             return self.terminal_job(name, &args, reply, window, cx);
         }
+        if name == "tab.merge" && args.get("to").is_none_or(Value::is_null) {
+            return if person { self.ask_where_to_move(true, &args, window, cx) } else { json!({ "error": "tab.merge needs to: the id of a tab or pane" }) };
+        }
         if name == "pane.move" && args.get("to").is_none_or(Value::is_null) {
-            return if person { self.ask_where_to_move(&args, window, cx) } else { json!({ "error": "pane.move needs to: \"tab\", \"space\", or the id of a space, tab or pane" }) };
+            return if person { self.ask_where_to_move(false, &args, window, cx) } else { json!({ "error": "pane.move needs to: \"tab\", \"space\", a side, or the id of a space, tab or pane" }) };
         }
         if name == "agent.rename" {
             return self.rename_agent(&args, reply, window, cx);
@@ -4214,7 +4217,7 @@ impl AppWindow {
             if !args.is_object() { args = json!({}); }
             args["machine"] = json!(machine);
         }
-        if matches!(name, "space.new" | "space.close" | "space.rename" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.move" | "pane.split" | "pane.move" | "pane.close" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.keep" | "terminal.park") {
+        if matches!(name, "space.new" | "space.close" | "space.rename" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.move" | "tab.merge" | "pane.split" | "pane.move" | "pane.close" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.keep" | "terminal.park") {
             let kept = name == "terminal.keep" && Self::arg(&args, "terminal").is_some_and(|t| self.is_unplaced(t));
             let node = ["id", "space", "pane"].into_iter().find_map(|k| Self::arg(&args, k));
             let target = node.and_then(|id| self.model.space(id).or_else(|| self.model.space_of(id))).or_else(|| self.model.active_space());
@@ -4587,6 +4590,14 @@ impl AppWindow {
             "pane.move" => {
                 let r = self.move_pane(a);
                 self.answer(r);
+            }
+            "tab.merge" => {
+                let r = self.merge_tab(a);
+                self.answer(r);
+            }
+            "tab.drag" => {
+                let r = self.tab_press(Self::arg(a, "id").unwrap_or_default(), cx);
+                return if let Err(why) = r { self.fail(why) };
             }
             "pane.next" | "pane.prev" | "pane.last" => {
                 let to = if name == "pane.last" { self.pane_before() } else { self.pane_beside(name == "pane.next") };
@@ -6080,6 +6091,10 @@ impl AppWindow {
         }
         let Some(h) = &f.header else { return finish(el.child(body)) };
         let mut head = div().flex_none().h(settings::z(pane_size::header_height(h))).w_full().flex();
+        if !h.bottom() && !h.hover() {
+            let (pane, row) = (n.id.clone(), pane_size::header_height(h));
+            head = head.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| this.header_press(&pane, row, ev.position, cx)));
+        }
         if h.program_background && f.radius.unwrap_or(0.) == 0. && n.radius.unwrap_or(0.) == 0.
             && let Some(term) = self.pane_term(&n.id)
         {
@@ -6993,7 +7008,7 @@ fn goes_to_pane(name: &str, args: &Value) -> bool {
     match name {
         "space.select" | "space.next" | "space.prev" | "tab.select" | "tab.next" | "tab.prev" | "pane.focus" | "pane.next" | "pane.prev" | "pane.last" | "agent.focus" | "agent.next"
         | "agent.prev" | "agent.select" | "agent.alert" | "terminal.keep" | "terminal.show" => true,
-        "space.new" | "tab.new" | "pane.split" | "pane.move" | "terminal.open" => AppWindow::focus(args),
+        "space.new" | "tab.new" | "tab.merge" | "pane.split" | "pane.move" | "terminal.open" => AppWindow::focus(args),
         "shell.run" => matches!(AppWindow::arg(args, "place"), Some("tab" | "right" | "down")),
         _ => false,
     }

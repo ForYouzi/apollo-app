@@ -6,6 +6,7 @@ type Handler = (event: unknown) => void;
 class Element {
   nodes: Element[] = [];
   calls: Record<string, unknown[]> = {};
+  all: [string, unknown[]][] = []; // `calls` has only the last of each.
   findById(id: string): Element | undefined {
     if (this.calls.id?.[0] === id) return this;
     for (const child of this.nodes) {
@@ -19,7 +20,7 @@ class Element {
         if (key === "child") target.nodes.push(args[0] as Element);
         else if (key === "children") target.nodes.push(...(args[0] as Element[]));
         else if (key === "when") { if (args[0]) (args[1] as (el: Element) => void)(proxy); }
-        else target.calls[key] = args;
+        else { target.calls[key] = args; target.all.push([key, args]); }
         return proxy;
       },
     });
@@ -55,6 +56,33 @@ function wheel() {
 beforeEach(() => { commands.length = 0; });
 // Bun runs every test file in one process: give the later ones the real clock.
 afterAll(() => setSystemTime());
+
+test("a press on a tab can become a drag, and resting on another tab brings that one to the front", () => {
+  const ran: unknown[] = [];
+  const Bar = new Function(...Object.keys(values), source.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(
+    ...Object.values({ ...values, run: (...command: unknown[]) => { ran.push(command); } }));
+  const view = new Bar();
+  view.init();
+  const waits: (() => void)[] = [];
+  const cx = { stop_propagation() {}, timer: { after: (_ms: number, then: () => void) => { const at = waits.push(then) - 1; return { cancel() { waits[at] = () => {}; } }; } } };
+  const tab = (id: string) => (view.render() as Element).findById(`tab-${id}`)!;
+  const hover = (id: string, on: boolean) => (tab(id).calls.on_hover[0] as any)(on, cx);
+  // Without a tab in the hand nothing comes to the front.
+  hover("t1", true);
+  expect(waits).toEqual([]);
+  (tab("t1").all.find(([key, args]) => key === "on_mouse_down" && args[0] === "left")![1][1] as any)({ click_count: 1 }, cx);
+  expect(ran.splice(0)).toEqual([["tab.drag", { id: "t1" }]]);
+  hover("t1", true);
+  expect(waits).toEqual([]);
+  // Only the one it stays on.
+  hover("t3", true); hover("t3", false); hover("t2", true);
+  for (const then of waits) then();
+  expect(ran.splice(0)).toEqual([["tab.select", { id: "t2" }]]);
+  // Let go over the panes, where the bar hears nothing of it: the next move says so.
+  (view.render().calls.on_window_mouse_move[0] as any)({ pressed_button: null });
+  hover("t3", true);
+  expect(waits.length).toBe(2);
+});
 
 test("a short touchpad swipe switches one tab", () => {
   const send = wheel();
@@ -193,6 +221,16 @@ function sheetTabs(tabIds: string[], hidden?: string[], facts: Record<string, ob
     pending, cx, viewport, scroll, scrolledTo, picked, overlays,
   };
 }
+
+test("resting on a tab of the default bar with another one in the hand brings it to the front", () => {
+  const sheet = sheetTabs(["a", "b"]);
+  const press = (id: string) => (sheet.render().findById(`tab-${id}`)!.all.find(([key, args]) => key === "on_mouse_down" && args[0] === "left")![1][1] as any)({ click_count: 1 }, sheet.cx);
+  const rest = (id: string) => { (sheet.render().findById(`tab-${id}`)!.calls.on_hover[0] as any)(true, sheet.cx); sheet.measureOnce(); return sheet.picked.splice(0); };
+  expect(rest("b")).toEqual([]);
+  press("a");
+  expect(sheet.picked.splice(0)).toEqual(["a"]); // tab.drag
+  expect([rest("a"), rest("b")]).toEqual([[], ["b"]]);
+});
 
 test("closing and moving tabs keeps overflow counts and popup targets tied to each tab", () => {
   const sheet = sheetTabs(["a", "b", "c", "d"]);

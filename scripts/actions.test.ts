@@ -111,6 +111,8 @@ test("a reason is given only for what is not there", () => {
 
 const menus: Record<string, () => void> = {
   "a pane": () => fromMenu("pane", { pane: "p1", terminal: "t1" }),
+  // With another one beside it, which a step needs.
+  "moving a pane": () => { const all = world.panes as any[]; all.push({ ...all.find((p) => p.pane === "p1"), pane: "beside" }); fromMenu("move", { pane: "p1" }); all.pop(); },
   "a tab": () => fromMenu("tab", { id: here().tab, space: here().space.id }),
   "a space": () => { fromMenu("space", { id: here().space.id }, "linked"); fromSidebar("space"); },
   "an agent": () => fromMenu("agent", { terminal: "t1" }),
@@ -125,7 +127,7 @@ const menus: Record<string, () => void> = {
     for (const click of clicks) click();
   },
 };
-const fromMenu = (tab: string, target: any, git?: string) => { for (const [, name, args] of items({ tab, target }, git)) name === "worktree" ? openOverlay({ mod: "worktree", props: args }) : run(name, args); };
+const fromMenu = (tab: string, target: any, git?: string) => { for (const [, name, args] of items({ tab, target }, git)) if (name !== "menu") name === "worktree" ? openOverlay({ mod: "worktree", props: args }) : run(name, args); };
 const fromSidebar = (menu: string) => {
   const it = Object.assign(Object.create(SidebarMenu.prototype), { options: { menu, space: here().space.id }, git: "linked" });
   for (const item of menu === "space" ? it.spaceItems() : it.machines()) item.action();

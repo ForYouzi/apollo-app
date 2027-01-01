@@ -21,7 +21,16 @@ Programs go on while apollo-core restarts, or while the line to another machine 
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on. A pane stays on its machine. **Next pane** and **Previous pane** go through the panes of a tab in turn. **Go back to the last pane** goes to the one you were in before, also in another tab or space (Cmd+; on macOS).
+Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on. A pane stays on its machine.
+
+Arrange the panes of a tab with the mouse or the keyboard:
+
+- **One step.** **Move pane left**, **right**, **up** and **down** move the pane you are in past or into what is beside it, or out of its row or column. Two panes side by side can so stand one above the other. The keys are Cmd+Alt+Shift and an arrow on macOS, and Alt+Shift+H, J, K or L elsewhere. A `keys.json` that you changed keeps what it has. **Swap pane with…** lets two panes trade places.
+- **Drag a pane** by its header. Near a side of another pane it goes beside that one, and in the middle the two trade places. At the edge of the tab it goes beside all others. Esc stops it.
+- **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for half a second first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab. Tabs of two machines cannot share a tab.
+- **Take a pane out again** with **Move pane to a new tab**.
+
+**Next pane** and **Previous pane** go through the panes of a tab in turn. **Go back to the last pane** goes to the one you were in before, also in another tab or space (Cmd+; on macOS).
 
 The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has every action of Apollo by name, with its key when it has one, so you can keep your hands on the keyboard. It has what the right-click menus of spaces, tabs, panes, agents and machines do, goes to an agent and starts one. A key in `keys.json` can need another one before it, such as `ctrl-b x`. The palette and the list of keys show such a key; menus and hints do not. Most of these are [commands](Commands) too: run one with `apollo-app do`, or bind a key to it in `keys.json`.
 

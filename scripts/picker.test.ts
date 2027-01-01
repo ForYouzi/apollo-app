@@ -608,6 +608,27 @@ test("a row of the picker is one agent or one tab, and never becomes another", (
   expect(enter(view)).toEqual([["tab.select", { id: "a" }], ["agent.focus", { terminal: "t5" }]]);
 });
 
+test("asked where a tab goes, it lists the other tabs of its machine, and says when its space closes", () => {
+  const view = picker(1);
+  testSpaces = [
+    { id: "w1", name: "storefront", active: true, status: "idle", tabs: [{ id: "w1:t1", name: "1", active: true }, { id: "w1:t2", name: "logs", named: true }] },
+    { id: "w2", name: "docs", status: "idle", tabs: [{ id: "w2:t1", name: "guide", named: true }] },
+    { id: "box/w1", name: "there", machine: "box", status: "idle", tabs: [{ id: "box/w1:t1", name: "1" }] },
+  ];
+  testPanes = [{ pane: "w1:p1", tab: "w1:t1", terminal: "t1" }, { pane: "w1:p3", tab: "w1:t2", terminal: "t3" }, { pane: "w2:p1", tab: "w2:t1", terminal: "t4" }, { pane: "box/w1:p1", tab: "box/w1:t1", terminal: "box/t1" }];
+  view.merge = "w1:t2";
+  const said = () => view.rows().filter((r: any) => r.kind !== "head").map((r: any) => [r.kind, r.ctx?.id]);
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w2:t1"]]);
+  commands.length = 0;
+  view.go(view.rows().filter((r: any) => r.kind !== "head")[1], cx);
+  expect(commands).toEqual([["tab.merge", { id: "w1:t2", to: "w2:t1" }]]);
+  const warns = (node: any): boolean => node === "docs closes, its programs run on" || Boolean(node?.nodes?.some(warns) ?? node?.children?.some?.(warns));
+  expect(warns(view.render())).toBe(false);
+  view.merge = "w2:t1";
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w1:t2"]]);
+  expect(warns(view.render())).toBe(true);
+});
+
 test("asked where a pane goes, it lists the other tabs of its machine, a new tab in each space and a new space", () => {
   const view = picker(1);
   testSpaces = [

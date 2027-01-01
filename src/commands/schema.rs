@@ -10,7 +10,9 @@ fn arg(command: &str, name: &str) -> Option<Value> {
     let cell = || json!({ "type": "object", "properties": { "row": { "type": "integer", "minimum": 0 }, "col": { "type": "integer", "minimum": 0 } }, "required": ["row", "col"] });
     Some(match (command, name) {
         ("pane.move", "place") => words(&["right", "down"]),
-        ("pane.move", "to") => json!({ "type": "string", "description": "tab, space, or the id of a space, tab or pane." }),
+        ("pane.move", "to") => json!({ "type": "string", "description": "tab, space, left, right, up, down, or the id of a space, tab or pane." }),
+        ("tab.merge", "place") => words(&["left", "right", "up", "down"]),
+        ("tab.merge", "to") => json!({ "type": "string", "description": "The id of a tab or pane." }),
         ("app.notify", "level") => words(&["info", "success", "warning", "error"]),
         (_, "ratio") => json!({ "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }),
         (_, "env") => json!({ "type": "object", "additionalProperties": { "type": "string" } }),
@@ -90,7 +92,7 @@ fn answer(command: &str) -> Value {
         "pane.split" => object(&[("pane", text()), ("terminal?", text())]),
         "terminal.open" => object(&[("terminal", text()), ("space?", text()), ("tab?", text()), ("pane?", text())]),
         "shell.run" => json!({ "anyOf": [done(), object(&[("terminal", text()), ("space?", text()), ("tab?", text()), ("pane?", text())])] }),
-        "pane.move" => object(&[("space", text()), ("tab", text()), ("pane", text())]),
+        "pane.move" | "tab.merge" => object(&[("space", text()), ("tab", text()), ("pane", text())]),
         // An editor with a window of its own is just opened; one in a terminal gets a tab.
         "terminal.history" => json!({ "anyOf": [done(), object(&[("space", text()), ("tab", text()), ("terminal", text())])] }),
         "terminal.clear" => object(&[("cleared", yes())]),

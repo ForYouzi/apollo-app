@@ -74,6 +74,14 @@ export default class Tabs extends View {
     });
   }
 
+  // Resting on a tab while another one is dragged brings it to the front, so that the other can go into it.
+  rest(id, on, cx) {
+    this.resting?.cancel();
+    this.resting = null;
+    if (on && this.pressed !== null && this.pressed !== id)
+      this.resting = cx.timer.after(500, () => { this.resting = null; if (this.pressed !== null) run("tab.select", { id }); });
+  }
+
   // The scroll position only settles after layout: look once things have moved.
   measure(cx) {
     if (!this.shown.length || this.measuring) return;
@@ -296,7 +304,8 @@ export default class Tabs extends View {
         .when(c.active, el => el.font_medium().child(div().id("tab-indicator").absolute().left(squeeze ? 4 : 9).right(squeeze ? 4 : 9).bottom(0).h(2).rounded(1).bg(t.accent))
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 4))).tooltip(name)))
         .when(!c.active, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); else run("tab.drag", { id: c.id }); })
+        .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
           if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });

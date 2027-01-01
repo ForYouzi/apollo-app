@@ -337,6 +337,38 @@ impl Model {
         true
     }
 
+    /// Puts a pane beside all others of its tab. Returns the tab.
+    pub fn move_to_edge(&mut self, source: &str, edge: crate::layout::Edge) -> Option<String> {
+        use crate::layout::{Edge, Size};
+        let tab = self.tab_of(source).filter(|tab| tab.root.panes().len() > 1 && tab.root.find(source).is_some_and(Node::is_pane))?;
+        let (id, mut root) = (tab.id.clone(), tab.root.clone());
+        let axis = if matches!(edge, Edge::Left | Edge::Right) { Axis::Row } else { Axis::Column };
+        let mut pane = root.remove(source)?;
+        let machine = self.space_of(source).and_then(|s| s.machine.clone());
+        // What is left is one row or column beside the pane. The outermost node keeps its id and its look.
+        let of = root.axis()?;
+        if of != axis {
+            let children = root.children_mut()?;
+            let rest = match children.len() {
+                1 => children.remove(0),
+                _ => Node::container(self.fresh_id_on("s", machine.as_deref()), of, std::mem::take(children)),
+            };
+            let children = if rest.axis() == Some(axis) { vec![rest] } else { vec![Node::container(self.fresh_id_on("s", machine.as_deref()), axis, vec![rest])] };
+            *root.children_mut()? = children;
+        }
+        let group = if of == axis { &mut root } else { &mut root.children_mut()?[0] };
+        let all = group.children_mut()?;
+        // An even share.
+        let weight = |node: &Node| match node.size { Some(Size::Weight { weight }) => weight, _ => 1.0 };
+        pane.size = Some(Size::Weight { weight: all.iter().map(weight).sum::<f32>() / all.len() as f32 });
+        let at = if matches!(edge, Edge::Left | Edge::Top) { 0 } else { all.len() };
+        all.insert(at, pane);
+        let tab = self.tab_mut(&id)?;
+        tab.root = root;
+        tab.focus(source);
+        Some(id)
+    }
+
     pub fn swap_panes(&mut self, pane: &str, target: &str) -> Result<(), String> {
         let is_pane = |m: &Model, id: &str| m.tab_of(id).and_then(|c| c.root.find(id)).is_some_and(Node::is_pane);
         if !is_pane(self, pane) {

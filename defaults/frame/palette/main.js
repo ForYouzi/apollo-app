@@ -32,6 +32,7 @@ const NAMED = [
   ["tab.close", {}, "Tab", "Close tab", "tab kill"],
   ["tab.next", {}, "Tab", "Next tab", "tab"],
   ["tab.prev", {}, "Tab", "Previous tab", "tab"],
+  ["tab.merge", {}, "Tab", "Move tab into…", "merge join another split panes"],
   ["tab.settle", {}, "Tab", "Put tab away", "settle hide later"],
   ["pane.split", { direction: "right" }, "Pane", "Split right", "vertical"],
   ["pane.split", { direction: "down" }, "Pane", "Split down", "horizontal"],
@@ -41,7 +42,8 @@ const NAMED = [
   ["pane.next", {}, "Pane", "Next pane", "focus cycle"],
   ["pane.prev", {}, "Pane", "Previous pane", "focus cycle"],
   ["pane.last", {}, "Pane", "Go back to the last pane", "focus before return toggle"],
-  ...["left", "right", "up", "down"].map((d) => ["pane.swap", { direction: d }, "Pane", `Swap pane ${d}`, "move"]),
+  ...["left", "right", "up", "down"].map((d) => ["pane.move", { to: d }, "Pane", `Move pane ${d}`, "arrange split beside above below"]),
+  ...["left", "right", "up", "down"].map((d) => ["pane.swap", { direction: d }, "Pane", `Swap pane with the one ${{ left: "on the left", right: "on the right", up: "above", down: "below" }[d]}`, "trade exchange"]),
   ...["left", "right", "up", "down"].map((d) => ["pane.resize", { direction: d }, "Pane", `Move pane border ${d}`, "resize size bigger smaller wider"]),
   ["pane.move", {}, "Pane", "Move pane to…", "another tab space send"],
   ["pane.move", { to: "tab" }, "Pane", "Move pane to a new tab", "break out"],
@@ -104,6 +106,7 @@ const BY_STATE = new Set([
 ]);
 // These are left out, and why.
 const LEFT_OUT = {
+  "tab.drag": "what a tab bar says while the pointer has a tab",
   "space.select": "Go to space or tab… lists them by name",
   "tab.select": "Go to space or tab… lists them by name",
   "pane.focus": "Focus pane left, Next pane and the like go to one",
