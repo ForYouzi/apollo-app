@@ -115,7 +115,7 @@ fn one_in_the_background(cx: &mut gpui::TestAppContext) {
 
     // Back where it was, also when another space is shown. Its old tab is still there with that name.
     view.update_in(cx, |this, _, _| {
-        let to = apollo_layout::Spot::NewWorkspace { cwd: "/src/api".into(), name: Some("api".into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None };
+        let to = apollo_layout::Spot::NewWorkspace { cwd: "/src/api".into(), name: Some("api".into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None };
         let made = this.share(None, apollo_layout::Intent::Adopt { terminal: "t5".into(), content: Box::new(apollo_layout::Pane::new("t5".into())), to }).unwrap();
         this.go_to_made(&made, None, true);
         assert_eq!(this.model.active_space().unwrap().name, "api");

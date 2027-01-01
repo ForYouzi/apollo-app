@@ -24,6 +24,7 @@ export default class TerminalsPane extends View {
       .text_color("#5d6168")
       .cursor_pointer()
       .hover((s) => s.bg("#ffffff0d").text_color("#d6d8db"))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()) // Else the header would be dragged by it.
       .on_click((_e, cx) => {
         cx.stop_propagation();
         run(command, args);

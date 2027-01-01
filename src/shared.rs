@@ -288,7 +288,8 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
         Intent::Resize { first, second, .. } => vec![(false, Thing::Pane, first), (false, Thing::Pane, second)],
         Intent::SetPane { pane, .. } => vec![(false, Thing::Pane, pane)],
         Intent::SetTab { tab, .. } | Intent::Arrange { tab, .. } => vec![(false, Thing::Tab, tab)],
-        Intent::SetWorkspace { workspace, .. } => vec![(false, Thing::Space, workspace)],
+        Intent::SetWorkspace { workspace, .. } | Intent::Mark { workspace, .. } | Intent::Group { workspace, .. } => vec![(false, Thing::Space, workspace)],
+        Intent::ShowTab { into, .. } => thing(false, into),
         Intent::Begin { to, .. } | Intent::Show { to, .. } | Intent::Attach { to, .. } | Intent::Adopt { to, .. } => place(to).into_iter().collect(),
         Intent::Started { .. } | Intent::Abort { .. } | Intent::Ended { .. } | Intent::Gone { .. } => Vec::new(),
     }
@@ -324,8 +325,11 @@ fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool 
             tree(sent).is_some_and(|there| tree(old).is_some_and(|before| before != there) && tree(now) == Some(there))
         }
         Intent::MergeTab { tab, .. } => {
-            let has = |layout: &Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).any(|t| t.id == *tab);
-            has(old) && !has(sent) && !has(now)
+            let tabs = |layout: &'_ Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).map(|t| (t.id.clone(), t.panes.keys().cloned().collect::<Vec<_>>())).collect::<Vec<_>>();
+            let of = |layout: &Layout, pane: &str| tabs(layout).into_iter().find(|(_, panes)| panes.iter().any(|id| id == layout.resolve(pane))).map(|(tab, _)| tab);
+            // Not only that the tab is gone, as somebody else can have closed it: its panes are where they went.
+            let panes = tabs(old).into_iter().find(|(id, _)| id == tab).map(|(_, panes)| panes).unwrap_or_default();
+            panes.iter().any(|pane| of(sent, pane).is_some_and(|there| there != *tab && of(now, pane) == Some(there)))
         }
         Intent::Show { content, .. } => {
             let shows = |layout: &Layout, id: &str| layout.panes().any(|(_, _, pane, has)| pane == id && has.terminal.is_none() && has.app == content.app);
@@ -660,7 +664,7 @@ mod tests {
         }
     }
 
-    fn space(name: &str) -> Spot { Spot::NewWorkspace { cwd: format!("/code/{name}"), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None } }
+    fn space(name: &str) -> Spot { Spot::NewWorkspace { cwd: format!("/code/{name}"), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None } }
 
     fn sizes(node: &Node) -> Vec<(String, f32)> { node.children().iter().map(|c| (c.id.clone(), (weight(c) * 1000.0).round() / 1000.0)).collect() }
 
@@ -720,7 +724,7 @@ mod tests {
         let c = day.beside(&b, Axis::Row);
         let layout = day.shared.without(&b);
         assert!(layout.is_some());
-        day.shared.act(Intent::Close { what: What::Pane(b), layout, by: me(), now_ms: 2 }).unwrap();
+        day.shared.act(Intent::Close { what: What::Pane(b), layout, named: None, by: me(), now_ms: 2 }).unwrap();
         assert_eq!(sizes(&day.model(None).spaces[0].tabs[0].root), [(a, 0.75), (c, 0.25)]);
     }
 
@@ -732,7 +736,7 @@ mod tests {
         assert_eq!(day.shared.write(), None, "one at a time");
         let (told, hears) = async_channel::bounded(1);
         // Done while that is under way.
-        day.shared.act_and_tell(Intent::Close { what: What::Pane(a.clone()), layout: None, by: me(), now_ms: 2 }, Some(told)).unwrap();
+        day.shared.act_and_tell(Intent::Close { what: What::Pane(a.clone()), layout: None, named: None, by: me(), now_ms: 2 }, Some(told)).unwrap();
         assert!(day.shared.layout().workspaces.is_empty());
         let follows = day.shared.written(layout.clone(), version + 1);
         assert_eq!(follows.ends, [""; 0], "that one is not written yet");
@@ -788,7 +792,7 @@ mod tests {
         let order = |shared: &Shared| shared.layout().workspaces.iter().flat_map(|s| &s.tabs).map(|t| t.layout.panes().join(" ")).collect::<Vec<_>>();
         let swap = Intent::Swap { one: a.clone(), other: b.clone() };
         let tab = Intent::Show { content: Box::new(mod_pane("files", Value::Null)), to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None } };
-        for act in [swap.clone(), tab, Intent::Close { what: What::Pane(b.clone()), layout: None, by: me(), now_ms: 2 }] { day.shared.act(act).unwrap(); }
+        for act in [swap.clone(), tab, Intent::Close { what: What::Pane(b.clone()), layout: None, named: None, by: me(), now_ms: 2 }] { day.shared.act(act).unwrap(); }
         let (sent, version) = day.shared.write().unwrap();
         day.shared.not_written();
         let done = [a.clone(), "w1:p3".to_owned()];
@@ -842,7 +846,7 @@ mod tests {
     /// Between two writes this window gives ids that another one gives, too: it may have written first.
     #[test]
     fn what_was_done_is_done_again_to_the_same_programs() {
-        let close = |what: What| Intent::Close { what, layout: None, by: me(), now_ms: 2 };
+        let close = |what: What| Intent::Close { what, layout: None, named: None, by: me(), now_ms: 2 };
         let tab = |space: &str| Spot::NewTab { workspace: space.into(), name: None, automatic: false, asked_for: None, at: None };
         let detach = |pane: &str| Intent::Detach { pane: pane.into(), now_ms: 2 };
         let ids = |shared: &Shared| shared.layout().workspaces[0].tabs.iter().map(|t| t.panes.values().map(|p| p.terminal.clone().unwrap()).collect::<Vec<_>>().join("+")).collect::<Vec<_>>();
@@ -879,7 +883,7 @@ mod tests {
             assert_eq!((ids(&shared), shared.layout().closing.len()), (vec!["t1+theirs".to_owned(), "t2".into()], 0));
         }
         // One of two is gone: the other is still closed.
-        let shared = start(&[adopt("t3", Spot::Beside { pane: "w1:p1".into(), split: Split::Right, ratio: 0.5, before: false }), close(What::Tab("w1:t1".into()))], &[close(What::Pane("w1:p1".into())), adopt("theirs", Spot::NewWorkspace { cwd: "/".into(), name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None })]);
+        let shared = start(&[adopt("t3", Spot::Beside { pane: "w1:p1".into(), split: Split::Right, ratio: 0.5, before: false }), close(What::Tab("w1:t1".into()))], &[close(What::Pane("w1:p1".into())), adopt("theirs", Spot::NewWorkspace { cwd: "/".into(), name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None })]);
         assert!(!shared.layout().closing.contains_key("theirs") && shared.layout().terminals().contains("theirs"), "{:?}", shared.layout());
     }
 
@@ -991,7 +995,7 @@ mod tests {
         let tab = || Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None };
         let begin = |to: Spot| Intent::Begin { op: "theirs".into(), content: empty(), to, by: me(), now_ms: 1 };
         let files = |root: &str, to: Spot| Intent::Show { content: Box::new(mod_pane("files", json!({ "root": root }))), to };
-        let close = |what: What| Intent::Close { what, layout: None, by: me(), now_ms: 2 };
+        let close = |what: What| Intent::Close { what, layout: None, named: None, by: me(), now_ms: 2 };
         let ended = |terminal: &str| Intent::Ended { terminal: terminal.into(), kept: true, layout: None, by: me(), now_ms: 2 };
         // t1 and t2 beside each other, t3 in a tab of its own.
         let closed = |before: &[Intent], what: What, theirs: &[Intent]| {
@@ -1056,6 +1060,24 @@ mod tests {
             let tabs: Vec<_> = day.shared.layout().workspaces[0].tabs.iter().map(|t| t.panes.len()).collect();
             assert_eq!(tabs, if arrived { [1, 2] } else { [2, 1] });
         }
+    }
+
+    /// Somebody else closed the tab that this window puts into another one: nothing of that write arrived, so
+    /// what was done in the same one is done again.
+    #[test]
+    fn a_tab_that_was_closed_meanwhile_did_not_go_into_the_other_one() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        day.start(Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None });
+        let (before, version) = day.shared.write().unwrap();
+        day.shared.written(before.clone(), version + 1);
+        day.shared.act(Intent::MergeTab { tab: "w1:t2".into(), into: What::Tab("w1:t1".into()), split: Split::Down, ratio: 0.5, before: false }).unwrap();
+        day.shared.act(Intent::Swap { one: a.clone(), other: b.clone() }).unwrap();
+        day.shared.write().unwrap();
+        let theirs = before.apply(&Intent::Close { what: What::Tab("w1:t2".into()), layout: None, named: None, by: me(), now_ms: 2 }).unwrap().layout;
+        day.shared.read(theirs, version + 2);
+        assert_eq!(day.shared.layout().workspaces[0].tabs[0].layout.panes(), [b.as_str(), a.as_str()], "the swap is not lost");
     }
 
     /// What only the app knows of a row or column is still there after a step in it.
@@ -1148,7 +1170,7 @@ mod tests {
         day.shared.written(layout, version + 1);
         let beside = |pane: &str, to: &str| Intent::MovePane { pane: pane.into(), to: Spot::Beside { pane: to.into(), split: split(Axis::Row), ratio: 0.5, before: true } };
         day.shared.act(beside(&c, &a)).unwrap();
-        day.shared.act(Intent::Close { what: What::Pane(b.clone()), layout: None, by: me(), now_ms: 2 }).unwrap();
+        day.shared.act(Intent::Close { what: What::Pane(b.clone()), layout: None, named: None, by: me(), now_ms: 2 }).unwrap();
         let (sent, _) = day.shared.write().unwrap();
         day.shared.not_written();
         let mut theirs = sent.apply(&beside(&a, &c)).unwrap().layout;

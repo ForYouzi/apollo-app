@@ -27,12 +27,17 @@ pub(super) struct PaneDrag {
     down: Point<Pixels>,
     at: Point<Pixels>,
     moving: bool,
+    /// Escape ended it. The button is still down: letting it go means nothing any more, not even to a tab bar.
+    over: bool,
     target: Option<Place>,
 }
 
 impl PaneDrag {
     #[cfg(test)]
     pub(super) fn is_moving(&self) -> bool { self.moving }
+
+    #[cfg(test)]
+    pub(super) fn has_place(&self) -> bool { self.target.is_some() }
 
     fn pane(&self) -> Option<&str> {
         match &self.what { Dragged::Grip(pane) | Dragged::Header(pane, _) => Some(pane), Dragged::Tab(_) => None }
@@ -143,7 +148,7 @@ impl AppWindow {
     }
 
     fn pane_press(&mut self, what: Dragged, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let mut drag = PaneDrag { what, tab: None, down: at, at, moving: false, target: None };
+        let mut drag = PaneDrag { what, tab: None, down: at, at, moving: false, over: false, target: None };
         if drag.pane().is_some_and(|pane| !self.pane_movable(pane)) { return; }
         drag.tab = self.model.active_tab().map(|tab| tab.id.clone());
         self.pane_drag = Some(drag);
@@ -168,7 +173,7 @@ impl AppWindow {
         let (tab, area) = (self.model.active_tab()?, self.panes_area()?);
         let pane = d.pane();
         match &d.what {
-            Dragged::Tab(id) => if *id == tab.id || self.why_not_merge(id, &tab.id).is_some() { return None; },
+            Dragged::Tab(id) => if self.model.tab(id).is_none() || *id == tab.id || self.why_not_merge(id, &tab.id).is_some() { return None; },
             _ => if d.tab.as_ref() != Some(&tab.id) || tab.zoomed.is_some() { return None; },
         }
         let bounds = self.bounds.borrow();
@@ -190,6 +195,7 @@ impl AppWindow {
             self.cancel_pane_drag(cx);
             return;
         }
+        if d.over { return; }
         d.at = at;
         let far = (at.x - d.down.x).abs().max((at.y - d.down.y).abs()) >= settings::z(4.);
         let was = d.moving;
@@ -205,6 +211,12 @@ impl AppWindow {
         cx.notify();
     }
 
+    /// Escape: all stays as it was.
+    pub(super) fn stop_pane_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = &mut self.pane_drag { (drag.over, drag.moving, drag.target) = (true, false, None); }
+        cx.notify();
+    }
+
     pub(super) fn cancel_pane_drag(&mut self, cx: &mut Context<Self>) {
         if self.pane_drag.take().is_some() {
             cx.notify();
@@ -215,6 +227,7 @@ impl AppWindow {
         let target = self.pane_target(at);
         let Some(d) = self.pane_drag.take() else { return false };
         cx.notify();
+        if d.over { return true; }
         if !d.moving {
             // A click on a header, or something in the tab bar: that is theirs.
             return matches!(d.what, Dragged::Grip(_));
@@ -229,7 +242,9 @@ impl AppWindow {
                 let place = match edge { Edge::Left => "left", Edge::Right => "right", Edge::Top => "up", Edge::Bottom => "down" };
                 self.run("tab.merge", json!({ "id": tab, "to": to, "place": place }), window, cx);
             }
-            (Dragged::Grip(pane) | Dragged::Header(pane, _), Some(place)) => if self.pane_movable(pane) {
+            (Dragged::Grip(pane) | Dragged::Header(pane, _), Some(place)) => if let Err(why) = self.require_document(shared::on(pane)) {
+                self.command_error("pane.move", &why, window, cx);
+            } else if self.pane_movable(pane) {
                 match place {
                     Place::Pane(target, edge) => if self.model.move_pane(pane, &target, edge) {
                         match edge { Some(edge) => self.share_move(pane, &target, edge), None => self.share_swap(pane, &target) }
@@ -253,7 +268,7 @@ impl AppWindow {
     }
 
     pub(super) fn pane_drag_layer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let moving = self.pane_drag.as_ref().is_some_and(|d| d.moving || matches!(d.what, Dragged::Grip(_)));
+        let moving = self.pane_drag.as_ref().is_some_and(|d| d.moving || d.over || matches!(d.what, Dragged::Grip(_)));
         let preview = self.pane_drag.as_ref().and_then(|d| d.target.as_ref()).and_then(|place| {
             let b = match place {
                 Place::Pane(id, edge) => half(*self.bounds.borrow().get(id)?, *edge),

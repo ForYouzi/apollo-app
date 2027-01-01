@@ -74,6 +74,13 @@ export default class Tabs extends View {
     });
   }
 
+  // The button is up, or Escape ended it.
+  let_go() {
+    this.pressed = null;
+    this.resting?.cancel();
+    this.resting = null;
+  }
+
   // Resting on a tab while another one is dragged brings it to the front, so that the other can go into it.
   rest(id, on, cx) {
     this.resting?.cancel();
@@ -304,10 +311,10 @@ export default class Tabs extends View {
         .when(c.active, el => el.font_medium().child(div().id("tab-indicator").absolute().left(squeeze ? 4 : 9).right(squeeze ? 4 : 9).bottom(0).h(2).rounded(1).bg(t.accent))
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 4))).tooltip(name)))
         .when(!c.active, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); else run("tab.drag", { id: c.id }); })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) { this.let_go(); run("tab.rename", { id: c.id }); return; } this.pressed = c.id; run("tab.drag", { id: c.id }); })
         .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null;
+          const from = this.pressed; this.let_go();
           if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
           else run("tab.select", { id: c.id });
         })
@@ -384,8 +391,8 @@ export default class Tabs extends View {
         this.rowWidth = width;
         cx.notify();
       })
-      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
-      .on_mouse_up("left", () => { this.pressed = null; })
+      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.let_go(); })
+      .on_mouse_up("left", () => this.let_go())
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
       .when(toggle, el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .child(Button.new("restore-sidebar").size(24).flex_none().flex().items_center().justify_center().rounded(6)

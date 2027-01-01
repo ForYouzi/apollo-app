@@ -200,7 +200,17 @@ fn merge_tabs(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, window, cx| this.run("tab.rename", json!({"id":"w1:t2","name":"Cart tests"}), window, cx));
     assert_eq!(merge(cx, json!({"id":"w1:t2","to":"w1:t1","place":"down"})), json!({"space":"w1","tab":"w1:t1","pane":"w1:p3"}));
     assert_eq!(seen(cx), ("w1:t1 down(right(t1, t2), t3); w2:t1 t4; box/w1:t1 box/t1".into(), "w1:p3".into()));
-    view.update_in(cx, |this, _, _| assert_eq!(this.model.tab("w1:t1").unwrap().root.find("w1:p3").unwrap().title.as_deref(), Some("Cart tests")));
+    let title = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.model.tab_of("w1:p3").unwrap().root.find("w1:p3").unwrap().title.clone());
+    assert_eq!(title(cx).as_deref(), Some("Cart tests"));
+    // A pane that has a name keeps it. In the back, what is in front stays.
+    let tab = back(cx, "w1:p3");
+    view.update_in(cx, |this, window, cx| {
+        this.run("tab.rename", json!({"id":tab,"name":"Another name"}), window, cx);
+        this.run("pane.focus", json!({"pane":"w2:p1"}), window, cx);
+    });
+    assert_eq!(merge(cx, json!({"id":tab,"to":"w1:t1","focus":false}))["tab"], "w1:t1");
+    assert_eq!((title(cx).as_deref(), seen(cx).1.as_str()), (Some("Cart tests"), "w2:p1"));
+    view.update_in(cx, |this, window, cx| this.run("pane.focus", json!({"pane":"w1:p3"}), window, cx));
     // Beside one pane, on each side.
     for (place, is) in [("left", "right(t3, t1, t2)"), ("right", "right(t1, t3, t2)"), ("up", "right(down(t3, t1), t2)"), ("down", "right(down(t1, t3), t2)")] {
         let tab = back(cx, "w1:p3");
@@ -216,7 +226,7 @@ fn merge_tabs(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
     let before = seen(cx);
-    // In the back: what is in front stays. Nothing else is done to what is asked wrongly.
+    // Nothing is done to what is asked wrongly.
     for (args, why) in [
         (json!({"id":"w1:t1","to":"box/w1:t1"}), "runs on this computer. Tabs of two machines cannot share a tab yet."),
         (json!({"id":"box/w1:t1","to":"w1:p1"}), "runs on box. Tabs of two machines"),
@@ -256,8 +266,24 @@ fn drag_panes(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
     if !running_alone("drag_panes") { return; }
     let (view, cx, requests) = with_spaces(cx);
+    // A header that hears clicks, as the shipped ones do, and a button in it that keeps the press to itself.
+    let folder = crate::mods::app_dir().join("mods/head");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("mod.json"), r#"{ "place": "none" }"#).unwrap();
+    std::fs::write(folder.join("main.js"), r#"import { View, div } from "gpui-kit";
+import { props, setShared, shared } from "apollo";
+export default class extends View {
+  render() {
+    const pane = props().pane, heard = what => setShared("heard", [...(shared("heard") ?? []), `${what} ${pane}`]);
+    return div().id(`h-${pane}`).size_full().flex().on_click(() => heard("header"))
+      .child(div().flex_1()).child(div().id(`b-${pane}`).size(20).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); heard("button"); }));
+  }
+}"#).unwrap();
     view.update_in(cx, |this, window, cx| {
-        let header = json!({"content":{"mod":"unused"},"height":30});
+        let mut head = this.folders["unused"].clone();
+        head.dir = folder;
+        this.folders.insert("head".into(), head);
+        let header = json!({"content":{"mod":"head"},"height":30});
         *this.chrome_mut() = serde_json::from_value(json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active","pane":{"header":header}}}]})).unwrap();
         this.sync(window, cx);
     });
@@ -278,6 +304,24 @@ fn drag_panes(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, _, _| assert!(this.pane_drag.as_ref().is_some_and(|d| !d.is_moving())));
     up(cx, start + point(px(30.), px(4.)));
     assert_eq!(is(cx), ("right(t1, t2)".into(), false));
+    // The header and its buttons hear their clicks. Slid off a button, nothing is dragged.
+    let button = { let b = of(cx, "w1:p2"); point(b.right() - px(8.), b.origin.y + px(10.)) };
+    cx.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    up(cx, button);
+    assert_eq!(crate::mods::shared("heard").unwrap(), json!(["header w1:p2", "button w1:p2"]));
+    cx.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    to(cx, button + point(px(0.), px(90.)));
+    assert!(!is(cx).1);
+    up(cx, button + point(px(0.), px(90.)));
+    // By its grip, a small move on that row isn't for the edge above it either.
+    cx.simulate_mouse_move(start, None, Modifiers::default());
+    paint(cx);
+    let grip = { let b = of(cx, "w1:p2"); point(b.center().x, b.origin.y + px(15.)) };
+    cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::default());
+    to(cx, grip + point(px(9.), px(3.)));
+    view.update_in(cx, |this, _, _| { let drag = this.pane_drag.as_ref().unwrap(); assert!(drag.is_moving() && !drag.has_place()); });
+    up(cx, grip + point(px(9.), px(3.)));
+    assert_eq!(is(cx), ("right(t1, t2)".into(), false));
     // To the edge of the tab: beside all.
     let area = of(cx, "w1:t1");
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
@@ -288,11 +332,23 @@ fn drag_panes(cx: &mut gpui::TestAppContext) {
     // Escape leaves all as it is.
     let start = header(cx, "w1:p2");
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-    let left = point(area.left() + px(5.), area.center().y);
+    let left = point(area.left() + px(5.), area.origin.y + area.size.height * 0.3);
     to(cx, left);
     cx.simulate_keystrokes("escape");
+    to(cx, below);
+    view.update_in(cx, |this, _, _| assert!(!this.pane_drag.as_ref().unwrap().has_place(), "over, also when it goes on"));
+    up(cx, below);
+    assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    // Nothing moves while the layout can't be written, and the window says why.
+    view.update_in(cx, |this, _, _| this.documents.get_mut("").unwrap().available = false);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    to(cx, left);
     up(cx, left);
     assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    view.update_in(cx, |this, _, _| {
+        assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Toast));
+        this.documents.get_mut("").unwrap().available = true;
+    });
 
     // A tab out of the bar, which only says where the button went down.
     let press = |cx: &mut gpui::VisualTestContext, tab: &str| view.update_in(cx, |this, window, cx| {
@@ -309,9 +365,15 @@ fn drag_panes(cx: &mut gpui::TestAppContext) {
     // One of another machine isn't taken, and the label says why.
     press(cx, "box/w1:t1");
     to(cx, on_two);
-    view.update_in(cx, |this, _, _| assert!(this.drag_label().unwrap().1.unwrap().contains("Tabs of two machines cannot share a tab yet.")));
+    view.update_in(cx, |this, _, _| {
+        assert!(this.drag_label().unwrap().1.unwrap().contains("Tabs of two machines cannot share a tab yet."));
+        assert!(!this.pane_drag.as_ref().unwrap().has_place(), "no place is marked for it");
+    });
     up(cx, on_two);
     assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    // One that somebody closed meanwhile isn't dropped anywhere.
+    press(cx, "w9:gone");
+    assert!(!is(cx).1);
     // The middle of a pane counts as its right side.
     press(cx, "w1:t2");
     to(cx, on_two);

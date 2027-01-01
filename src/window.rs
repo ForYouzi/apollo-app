@@ -3571,7 +3571,7 @@ impl AppWindow {
         content.cwd = Some(launch.cwd.clone()).filter(|cwd| !cwd.is_empty());
         let named = |name: &str| (!name.is_empty()).then(|| name.to_owned());
         let to = match &launch.target {
-            LaunchTarget::Space { name, tab_name } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, at: None },
+            LaunchTarget::Space { name, tab_name } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None },
             LaunchTarget::Tab { name, automatic } => self.new_tab_spot(&launch.space, name, *automatic, launch.focus),
             LaunchTarget::Split { target, axis, ratio } => Self::beside(target, *axis, *ratio),
         };
@@ -7508,7 +7508,7 @@ impl Render for AppWindow {
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
                     if this.pane_drag.is_some() {
-                        this.cancel_pane_drag(cx);
+                        this.stop_pane_drag(cx);
                         cx.stop_propagation();
                     } else if cx.stop_active_drag(window) {
                         cx.stop_propagation();

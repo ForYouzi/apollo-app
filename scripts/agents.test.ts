@@ -272,7 +272,7 @@ test("a double-click on a pane's header names the agent that is shown there", as
   const ran: unknown[] = [];
   const Pane = new Function("View", "agents", "div", "svg", "image", "h_flex", "machineLabel", "machines", "panes", "props", "run", "spaces", "theme", "home", header)(
     class {}, () => [{ address: "t1", starter: null }, { address: "t3", starter: "t1" }], element, (path: string) => { icons.push(path); return element(); }, element, element, (m: string) => m, () => [], () => [pane], () => ({ pane: "p" }), (...args: unknown[]) => ran.push(args), () => [], () => ({}), () => "/home/me");
-  const click = (count: number) => { calls.on_mouse_down({ click_count: count }); calls.on_click({}); };
+  const click = (count: number) => { calls.on_mouse_down({ click_count: count }, { stop_propagation() {} }); calls.on_click({}); };
   new Pane().render();
   // With the sign of one that another agent started.
   expect(icons.some((path) => path.includes("corner-down-right"))).toBe(true);

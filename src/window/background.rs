@@ -142,7 +142,7 @@ impl AppWindow {
         let there = |space: &&model::Space| space.machine.as_deref() == machine;
         let from = self.came_from(address);
         let Some(space) = self.model.space(&from.id).or_else(|| self.model.active_space().filter(there)).or_else(|| self.model.spaces.iter().find(there)) else {
-            return Some(Spot::NewWorkspace { cwd: from.folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None });
+            return Some(Spot::NewWorkspace { cwd: from.folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None });
         };
         let was = self.detached(address).map(|d| d.tab_name.clone().unwrap_or_default());
         // A name that the tab got from its program goes on following that. Its old tab may still be there.

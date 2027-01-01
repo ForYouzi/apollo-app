@@ -132,7 +132,7 @@ impl AppWindow {
             _ => None,
         };
         let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
-        self.shared_too(machine.as_deref(), Intent::Close { what, layout, by, now_ms });
+        self.shared_too(machine.as_deref(), Intent::Close { what, layout, named: None, by, now_ms });
     }
 
     fn private_panes(&self, machine: Option<&str>, what: &What) -> Vec<String> {

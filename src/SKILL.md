@@ -67,10 +67,10 @@ apollo-app do app.notify --title "Build done" --body "42 s" --level success
 `pane.move {pane?, to, place?, focus?}` gives a pane another place; its program runs on. `to` is `tab` (a new tab),
 `space` (a new space), or the id of a space (a new tab there), a tab or a pane (beside it, `place` right or down).
 `left`, `right`, `up` and `down` move it one step in its tab; it stays where it is at the edge.
+It stays on its machine. In another space the pane gets a new id, which the answer has.
 
 `tab.merge {id?, to, place?, focus?}` puts a whole tab, with its splits, beside a pane or all of another tab; its
 programs run on. `place` is right, left, up or down. In another space its panes get new ids. `pane.move` to `tab` takes a pane out again.
-It stays on its machine. In another space the pane gets a new id, which the answer has.
 
 A split you make for yourself must not take the person's typing: pass `--focus false`. `--ratio 0.7` leaves the split
 pane 70% of the room. `--env '{"PORT":"3000"}'` starts the program with variables; `space.new`, `tab.new` and

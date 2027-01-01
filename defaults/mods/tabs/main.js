@@ -31,6 +31,13 @@ export default class Tabs extends View {
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
   }
 
+  // The button is up, or Escape ended it.
+  let_go() {
+    this.pressed = null;
+    this.resting?.cancel();
+    this.resting = null;
+  }
+
   // Resting on a tab while another one is dragged brings it to the front, so that the other can go into it.
   rest(id, on, cx) {
     this.resting?.cancel();
@@ -113,10 +120,10 @@ export default class Tabs extends View {
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); else run("tab.drag", { id: c.id }); })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) { this.let_go(); run("tab.rename", { id: c.id }); return; } this.pressed = c.id; run("tab.drag", { id: c.id }); })
         .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null;
+          const from = this.pressed; this.let_go();
           if (from !== null && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
           else run("tab.select", { id: c.id });
         })
@@ -150,8 +157,8 @@ export default class Tabs extends View {
         }).child(svg(icon).size(14)).child(label);
     };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
-      .on_mouse_up("left", () => { this.pressed = null; })
+      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.let_go(); })
+      .on_mouse_up("left", () => this.let_go())
       .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })

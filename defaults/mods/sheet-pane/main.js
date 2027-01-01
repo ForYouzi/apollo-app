@@ -43,6 +43,7 @@ export default class Pane extends View {
       .rounded(4)
       .text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()) // Else the header would be dragged by it.
       .on_click((_e, cx) => {
         cx.stop_propagation();
         run(command, args);
@@ -81,7 +82,7 @@ export default class Pane extends View {
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       // With the agent that is shown: the first click of a double-click keeps a child of its agent there.
       .on_click(() => run("pane.focus", { pane, ...(p.agent_terminal && { terminal: p.agent_terminal }) }))
-      .on_mouse_down("left", e => { if (e.click_count === 2) p.agent_terminal ? run("agent.rename", { terminal: p.agent_terminal }) : run("pane.rename", { pane }); })
+      .on_mouse_down("left", (e, cx) => { if (e.click_count !== 2) return; cx.stop_propagation(); p.agent_terminal ? run("agent.rename", { terminal: p.agent_terminal }) : run("pane.rename", { pane }); })
       .when(Boolean(machine), el => el.child(h_flex().id(`ph-machine-${pane}`).flex_none().max_w(180).min_w(0).gap(6).items_center().opacity(away ? 1 : rest)
         .text_color(away ? t.blocked : t.muted).tooltip(away ? `${machineLabel(machine)} is away` : `Runs on ${machineLabel(machine)}`)
         .child(svg("mods/workspace-chrome/server.svg").size(12).flex_none()).child(div().min_w(0).truncate().child(machineLabel(machine)))).child(step())

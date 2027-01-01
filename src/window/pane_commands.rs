@@ -73,7 +73,7 @@ impl AppWindow {
             "tab" => (!alone).then(|| new_tab(&space.id)),
             "space" => {
                 let folder = self.model.address_of(&pane).and_then(|a| self.cwds.get(&a).cloned()).unwrap_or_else(|| space.folder.clone());
-                (!alone || space.tabs.len() > 1).then_some(Spot::NewWorkspace { cwd: folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None })
+                (!alone || space.tabs.len() > 1).then_some(Spot::NewWorkspace { cwd: folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None })
             }
             _ => match there {
                 None => return Err(format!("no tab, space or pane {to:?}")),

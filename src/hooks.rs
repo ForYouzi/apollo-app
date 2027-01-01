@@ -263,7 +263,7 @@ mod tests {
             told(&before, &layout)
         };
         let adopt = |terminal: &str, to: Spot| { let mut content = Pane::new(terminal.into()); content.cwd = Some("/src".into()); Intent::Adopt { terminal: terminal.into(), content: Box::new(content), to } };
-        let space = |name: &str| Spot::NewWorkspace { cwd: "/src".into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None };
+        let space = |name: &str| Spot::NewWorkspace { cwd: "/src".into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None };
         let tab = || Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None };
         let beside = |pane: &str| Spot::Beside { pane: pane.into(), split: Split::Right, ratio: 0.5, before: false };
         assert_eq!(step(vec![adopt("t1", space("shop"))]), ["workspace.created w1", "tab.created w1:t1", "pane.created w1:p1"]);
@@ -276,11 +276,11 @@ mod tests {
         assert_eq!(step(vec![Intent::MoveWorkspace { workspace: "w2".into(), at: 0 }]), ["workspace.moved w2"]);
         // To another workspace: a new id, and the tab it leaves goes.
         assert_eq!(step(vec![Intent::MovePane { pane: "w1:p2".into(), to: beside("w2:p1") }]), ["pane.moved w2:p2", "tab.closed w1:t2"]);
-        assert_eq!(step(vec![Intent::Close { what: What::Pane("w1:p3".into()), layout: None, by: by(), now_ms: 1 }]), ["pane.closed w1:p3"]);
+        assert_eq!(step(vec![Intent::Close { what: What::Pane("w1:p3".into()), layout: None, named: None, by: by(), now_ms: 1 }]), ["pane.closed w1:p3"]);
         // Gone without an exit of its program, and its exit, which the core tells.
         assert_eq!(step(vec![Intent::Detach { pane: "w2:p2".into(), now_ms: 1 }]), [""; 0]);
         assert_eq!(step(vec![Intent::Ended { terminal: "t1".into(), kept: false, layout: None, by: by(), now_ms: 2 }]), ["tab.closed w1:t1", "workspace.closed w1"]);
-        assert_eq!(step(vec![Intent::Close { what: What::Workspace("w2".into()), layout: None, by: by(), now_ms: 3 }]), ["pane.closed w2:p1", "tab.closed w2:t1", "workspace.closed w2"]);
+        assert_eq!(step(vec![Intent::Close { what: What::Workspace("w2".into()), layout: None, named: None, by: by(), now_ms: 3 }]), ["pane.closed w2:p1", "tab.closed w2:t1", "workspace.closed w2"]);
     }
 
     #[test]

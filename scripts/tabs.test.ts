@@ -78,10 +78,40 @@ test("a press on a tab can become a drag, and resting on another tab brings that
   hover("t3", true); hover("t3", false); hover("t2", true);
   for (const then of waits) then();
   expect(ran.splice(0)).toEqual([["tab.select", { id: "t2" }]]);
+  // Let go before it waited long enough: what comes next is not about that tab.
+  waits.length = 0;
+  hover("t3", true);
+  (view.render().calls.on_window_mouse_move[0] as any)({ pressed_button: null });
+  (tab("t1").all.find(([key, args]) => key === "on_mouse_down" && args[0] === "left")![1][1] as any)({ click_count: 1 }, cx);
+  for (const then of waits) then();
+  expect(ran.splice(0)).toEqual([["tab.drag", { id: "t1" }]]);
+  waits.length = 0;
+  // A double click asks for a name, and has no tab in the hand.
+  (view.render().calls.on_window_mouse_move[0] as any)({ pressed_button: null });
+  (tab("t1").all.find(([key, args]) => key === "on_mouse_down" && args[0] === "left")![1][1] as any)({ click_count: 2 }, cx);
+  expect([view.pressed, ran.splice(0)]).toEqual([null, [["tab.rename", { id: "t1" }]]]);
+  view.pressed = "t1";
   // Let go over the panes, where the bar hears nothing of it: the next move says so.
   (view.render().calls.on_window_mouse_move[0] as any)({ pressed_button: null });
   hover("t3", true);
-  expect(waits.length).toBe(2);
+  expect(waits).toEqual([]);
+});
+
+test("the tab bar of the terminal desk drags tabs, too", async () => {
+  const ran: unknown[] = [], file = await readFile(new URL("../defaults/mods/terminals-bar/main.js", import.meta.url), "utf8");
+  const Bar = new Function(...Object.keys(values), "home", "win", "appHome", file.replace(/^import .*;\n/gm, "").replace("export default class", "return class"))(
+    ...Object.values({ ...values, run: (...command: unknown[]) => { ran.push(command); } }), () => "/home/me", () => ({}), () => "");
+  const view = new Bar();
+  view.init?.();
+  let wait: (() => void) | null = null;
+  const cx = { stop_propagation() {}, timer: { after: (_ms: number, then: () => void) => { wait = then; return { cancel() { wait = null; } }; } } };
+  const on = (id: string, event: string) => (view.render() as Element).findById(`tm-${id}`)!.all.filter(([key, args]) => key === event && (event !== "on_mouse_down" || args[0] === "left")).map(([, args]) => args.at(-1) as any);
+  on("t1", "on_hover").forEach(hover => hover(true, cx));
+  expect(wait).toBeNull();
+  on("t1", "on_mouse_down").forEach(press => press({ click_count: 1 }, cx));
+  on("t2", "on_hover").forEach(hover => hover(true, cx));
+  wait!();
+  expect(ran).toEqual([["tab.drag", { id: "t1" }], ["tab.select", { id: "t2" }]]);
 });
 
 test("a short touchpad swipe switches one tab", () => {

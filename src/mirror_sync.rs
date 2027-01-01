@@ -741,7 +741,7 @@ mod tests {
     fn layout() -> Layout {
         let mut layout = Layout::default();
         for (terminal, name) in [("t1", "storefront"), ("t2", "docs")] {
-            let to = Spot::NewWorkspace { cwd: "/code".into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None };
+            let to = Spot::NewWorkspace { cwd: "/code".into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None };
             layout = layout.apply(&Intent::Adopt { terminal: terminal.into(), content: Box::new(Pane::new(terminal.into())), to }).unwrap().layout;
         }
         layout
@@ -842,7 +842,7 @@ mod tests {
         for machine in ["", "box"] {
             let at = |id: &str| crate::mirror::qualify(id, on(machine));
             let mut layout = layout();
-            layout = layout.apply(&Intent::Close { what: What::Workspace("w2".into()), layout: None, by: Writer { computer: "here".into(), pid: 1, started_ms: 1 }, now_ms: 1 }).unwrap().layout;
+            layout = layout.apply(&Intent::Close { what: What::Workspace("w2".into()), layout: None, named: None, by: Writer { computer: "here".into(), pid: 1, started_ms: 1 }, now_ms: 1 }).unwrap().layout;
             let records = json!([
                 { "address": at("t1"), "created_ms": 1, "cwd": "/code", "waiting": true, "reason": "signaled", "labels": { "apollo.pane": "w1:p1", "apollo.by": "tui" } },
                 { "address": at("t2"), "created_ms": 1, "cwd": "/code", "labels": { "apollo.pane": "w2:p1" } },
