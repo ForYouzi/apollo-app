@@ -337,6 +337,10 @@ export interface PaneInfo {
   program: Program;
   focused: boolean;
   zoomed: boolean;
+  /** How much the frame's `veil` fades this pane now, 0 to 1: 0 for the selected
+   *  pane, in a zoomed tab and in a tab that isn't shown. A header that fades
+   *  with its pane uses `opacity(1 - (p.veil ?? 0))`. */
+  veil?: number;
   /** The app's top-center grip can rearrange this pane. False when zoomed or alone. */
   movable: boolean;
   /** History scroll for a terminal pane's attached view; null for mod panes / alt-screen. Live. */

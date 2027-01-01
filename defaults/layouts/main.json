@@ -404,12 +404,7 @@
                             "width": 1,
                             "color": "background"
                           },
-                          "focus": {
-                            "width": 1,
-                            "color": "accent"
-                          },
-                          "focus_lone": false,
-                          "veil": 0.15,
+                          "veil": 0.3,
                           "lone": true,
                           "header": {
                             "content": {

@@ -61,13 +61,15 @@ export default class Pane extends View {
     const name = p.names?.short ?? p.name ?? p.default_name; // One with a mod has no terminal.
     // It shows an agent that another one started and that has no pane of its own.
     const child = Boolean(p.agent_terminal) && p.agent_terminal !== p.terminal && agents().some(a => a.address === p.agent_terminal && Boolean(a.starter));
-    const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
+    // What the header says fades with the pane. What its agent needs doesn't.
+    const rest = 1 - (p.veil ?? 0);
+    const pic = icon(p.program, 14, t.foreground);
     // On another machine: which one, and the space. Red while it is away.
     const machine = p.terminal?.includes("/") ? p.terminal.split("/")[0] : null;
     const away = Boolean(machine) && machines().some(m => m.name === machine && !m.connected);
     const st = away ? null : p.status; // Away, nothing says how it is now.
     const place = machine && spaces().find(s => s.tabs?.some(tab => tab.id === p.tab))?.name;
-    const step = () => div().flex_none().text_color(t.dim).child("›");
+    const step = () => div().flex_none().opacity(rest).text_color(t.dim).child("›");
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -80,20 +82,20 @@ export default class Pane extends View {
       // With the agent that is shown: the first click of a double-click keeps a child of its agent there.
       .on_click(() => run("pane.focus", { pane, ...(p.agent_terminal && { terminal: p.agent_terminal }) }))
       .on_mouse_down("left", e => { if (e.click_count === 2) p.agent_terminal ? run("agent.rename", { terminal: p.agent_terminal }) : run("pane.rename", { pane }); })
-      .when(Boolean(machine), el => el.child(h_flex().id(`ph-machine-${pane}`).flex_none().max_w(180).min_w(0).gap(6).items_center()
+      .when(Boolean(machine), el => el.child(h_flex().id(`ph-machine-${pane}`).flex_none().max_w(180).min_w(0).gap(6).items_center().opacity(away ? 1 : rest)
         .text_color(away ? t.blocked : t.muted).tooltip(away ? `${machineLabel(machine)} is away` : `Runs on ${machineLabel(machine)}`)
         .child(svg("mods/workspace-chrome/server.svg").size(12).flex_none()).child(div().min_w(0).truncate().child(machineLabel(machine)))).child(step())
-        .when(Boolean(place), el => el.child(div().flex_none().max_w(140).truncate().text_color(t.muted).child(place)).child(step())))
-      .when(child, el => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).flex_none().text_color(t.dim)))
-      .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(p.focused || background ? 1 : 0.6).child(pic)))
-      .child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name))
+        .when(Boolean(place), el => el.child(div().flex_none().max_w(140).truncate().opacity(rest).text_color(t.muted).child(place)).child(step())))
+      .when(child, el => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).flex_none().opacity(rest).text_color(t.dim)))
+      .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(rest).child(pic)))
+      .child(div().flex_none().truncate().max_w(260).font_medium().opacity(rest).text_color(t.foreground).child(name))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().h(20).px(7).gap(5).items_center().rounded(6)
         .bg(t.accent + "24").text_size("small").font_medium().text_color(t.accent).cursor_pointer()
         .hover(s => s.bg(t.accent + "38")).tooltip("Show all panes")
         .on_click((_e, cx) => { cx.stop_propagation(); run("pane.zoom", { pane }); })
         .child(svg("mods/pane/unzoom.svg").size(12))
         .child(`Zoomed · ${all.filter(o => o.tab === p.tab).length} panes`)))
-      .child(div().flex_1().truncate().text_color(t.dim).child(p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)))
+      .child(div().flex_1().truncate().opacity(rest).text_color(t.dim).child(p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size("small").font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))

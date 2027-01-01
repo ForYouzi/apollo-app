@@ -659,10 +659,14 @@ The tab block says how each pane of the shown tab is wrapped:
   their text fades and the look follows the theme. With `terminal_opacity`
   below 1 it also covers what shows through the terminal. A dialog or input
   taking the keyboard doesn't veil the selected pane, and a zoomed tab isn't
-  veiled. Clicks go through it.
+  veiled. Clicks go through it. The header isn't under it: a header mod reads
+  the strength from `panes()` (`veil`, 0 when its pane isn't faded) and fades
+  what it likes. The shipped layouts use 0.3 and no `focus` line: the pane
+  that isn't faded is the active one. Their headers fade too, but never
+  "Needs you" or that a machine is away.
 - `header`: a mod drawn on each pane, one copy per pane, with
   `props().pane` and `props().terminal`. It reads its live facts from
-  `panes()` (title, folder, branch, agent status, focused, zoomed, scroll)
+  `panes()` (title, folder, branch, agent status, focused, zoomed, veil, scroll)
   and its buttons run pane commands with that pane (`pane.split`, `pane.zoom`,
   `pane.close`). `scroll` is `{ total, offset, len, from_bottom }` for a
   terminal pane's history viewport (`from_bottom` is 0 at the end; `scroll`

@@ -36,6 +36,7 @@ export default class TerminalsPane extends View {
     if (!p) return div();
     const pane = p.pane;
     const g = p.program;
+    const rest = 1 - (p.veil ?? 0); // What the header says fades with the pane.
     const where = folder(p.cwd);
     // A name often has the folder in it already.
     const title = p.names?.short ?? p.name ?? p.default_name;
@@ -50,10 +51,10 @@ export default class TerminalsPane extends View {
       .text_size("normal")
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(g?.icon), (el) =>
-        el.child(g.tint ? svg(g.icon).size(16).flex_none().text_color("#d6d8db") : image(g.icon).w(15).h(15).flex_none()),
+        el.child(div().flex_none().opacity(rest).child(g.tint ? svg(g.icon).size(16).flex_none().text_color("#d6d8db") : image(g.icon).w(15).h(15).flex_none())),
       )
-      .child(div().flex_none().max_w(320).truncate().font_semibold().text_color(p.focused ? "#e8e9eb" : "#a9adb3").child(title))
-      .child(div().flex_1().truncate().text_color("#8b8f95").child(dir))
+      .child(div().flex_none().max_w(320).truncate().font_semibold().opacity(rest).text_color("#e8e9eb").child(title))
+      .child(div().flex_1().truncate().opacity(rest).text_color("#8b8f95").child(dir))
       .child(this.button(`th-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
       .child(this.button(`th-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
       .child(this.button(`th-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))

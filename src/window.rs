@@ -2423,14 +2423,18 @@ impl AppWindow {
         let child = self.shown_child();
         let mut agents = Vec::new();
         let mut panes = Vec::new();
+        let veil = self.pane_frame().and_then(|frame| frame.style.veil);
         for pr in &m.spaces {
             for (ci, ctx) in pr.tabs.iter().enumerate() {
+                let shown = m.active_tab().is_some_and(|tab| tab.id == ctx.id);
+                // Two digits: 0.3 is no such number here, and a mod would get 0.30000001192092896.
+                let fades = |pane: &str| (f64::from(self.veil(veil.filter(|_| shown), pane).unwrap_or(0.)) * 100.).round() / 100.;
                 for p in ctx.root.panes() {
                     let focused = m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str());
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, props }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "agent_terminal": null, "agent_name": null, "names": null, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "agent_terminal": null, "agent_name": null, "names": null, "focused": focused, "zoomed": zoomed, "veil": fades(&p.id), "movable": self.pane_movable(&p.id) }));
                         continue;
                     }
                     let Some(addr) = p.terminal() else { continue };
@@ -2444,7 +2448,7 @@ impl AppWindow {
                         "names": self.names_of(&self.terminal_in(&p.id).unwrap_or_else(|| addr.to_owned())),
                         "cwd": self.cwds.get(addr), "branch": m.branches.get(addr),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
-                        "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
+                        "focused": focused, "zoomed": zoomed, "veil": fades(&p.id), "movable": self.pane_movable(&p.id),
                     }));
                     let Some(status) = m.status(addr) else { continue };
                     let mut agent = self.agent_json(addr, pr, &home);
@@ -10283,6 +10287,7 @@ export default class extends View {
         let (view, cx) = open_window(cx, "unused", "", json!({
             "id": "main", "type": "block", "content": { "tab": "active", "pane": { "veil": 0.5 } }
         }));
+        let headers = || crate::mods::published("panes").as_array().unwrap().iter().map(|p| (p["pane"].as_str().unwrap().to_owned(), p["veil"].as_f64().unwrap())).collect::<Vec<_>>();
         cx.update(|window, cx| view.update(cx, |this, cx| {
             this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "t1"));
             assert!(this.model.split("pa", crate::layout::Axis::Row, "pb", "t2"));
@@ -10300,8 +10305,23 @@ export default class extends View {
             assert!(this.model.focus_pane("pb"));
             this.sync(window, cx);
             assert_eq!(veils(this), (Some(0.5), None));
+            // A header fades as much as its pane. A tab that isn't shown has nothing to fade.
+            this.model.add_space("s2", "two", "", crate::model::Tab::new("b", "b", "pc", "t3"));
+            assert!(this.model.split("pc", crate::layout::Axis::Row, "pd", "t4"));
+            this.model.select_tab("a");
+            this.publish(cx);
+            assert_eq!(headers(), [("pa", 0.5), ("pb", 0.), ("pc", 0.), ("pd", 0.)].map(|(pane, veil)| (pane.to_owned(), veil)));
+            this.drag = Some(super::Drag { container: "a".into(), index: 0, axis: crate::layout::Axis::Row });
+            this.publish(cx);
+            assert_eq!((veils(this), headers()[0].1), ((Some(0.5), None), 0.5), "a border that is dragged changes nothing");
+            this.drag = None;
         }));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.deactivate_window();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            view.read_with(cx, |this, _| assert_eq!((this.veil(Some(0.5), "pa"), this.veil(Some(0.5), "pb")), (Some(0.5), None), "another window in front changes nothing"));
+            assert_eq!((headers()[0].1, headers()[1].1), (0.5, 0.));
+        });
         let veiled = cx.update(|_, cx| view.read_with(cx, |this, _| this.bounds.borrow().get("pa").copied())).expect("pa was painted");
         cx.simulate_click(veiled.center(), Default::default());
         cx.update(|window, cx| view.update(cx, |this, cx| {
@@ -10311,6 +10331,7 @@ export default class extends View {
             this.run("pane.zoom", json!({ "pane": "pb" }), window, cx);
             assert_eq!(this.model.focused_pane().as_deref(), Some("pb"));
             assert_eq!((this.veil(Some(0.5), "pa"), this.veil(Some(0.5), "pb")), (None, None), "a zoomed tab isn't veiled");
+            assert!(headers().iter().all(|(_, veil)| *veil == 0.), "nor is a header in it");
         }));
     }
 

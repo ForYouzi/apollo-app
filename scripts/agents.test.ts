@@ -223,6 +223,44 @@ for (const width of [268, 44]) test(`the focused agent's row is marked as select
   expect([...fills]).toEqual([["ag-t1", undefined], ["ag-t2", "selected"]]);
 });
 
+test("the header of a pane fades with the pane, but not what its agent needs", async () => {
+  // What is drawn, each with the opacity it gets from itself and all around it.
+  type Drawn = { says: string; at: number; children: Drawn[] };
+  const element = (says = ""): any => {
+    const node: Drawn = { says, at: 1, children: [] };
+    const el: any = new Proxy({}, { get: (_, key: string) => key === "node" ? node : (...args: any[]) => {
+      if (key === "opacity") node.at = args[0];
+      if (key === "when" && args[0]) args[1](el);
+      if (key === "child" && args[0] != null) node.children.push(typeof args[0] === "object" ? args[0].node : { says: String(args[0]), at: 1, children: [] });
+      return el;
+    } });
+    return el;
+  };
+  const seen = (node: Drawn, around = 1): [string, number][] =>
+    [...(node.says ? [[node.says, +(around * node.at).toFixed(2)] as [string, number]] : []), ...node.children.flatMap((child) => seen(child, around * node.at))];
+  const program = { icon: "icons/claude.svg" };
+  for (const [mod, mark] of [["sheet-pane", true], ["terminals-pane", false]] as const) {
+    const source = (await readFile(new URL(`../defaults/mods/${mod}/main.js`, import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace("export default class", "return class");
+    const draw = (pane: object, connected = true) => {
+      const all = { pane: "p", terminal: "devbox/t1", tab: "t", names: { short: "Orders API" }, cwd: "/far/api", program, status: "blocked", ...pane };
+      const Pane = new Function("View", "agents", "div", "svg", "image", "h_flex", "machineLabel", "machines", "panes", "props", "run", "spaces", "theme", "home", source)(
+        class {}, () => [], () => element(), element, element, () => element(), (m: string) => m, () => [{ name: "devbox", connected }], () => [all], () => ({ pane: "p" }), () => {}, () => [{ name: "Shop", tabs: [{ id: "t" }] }], () => ({ blocked: "#ff0000" }), () => "/home/me");
+      const view = new Pane();
+      view.init?.();
+      return new Map(seen(view.render().node));
+    };
+    for (const veil of [0, 0.3]) {
+      const header = draw({ veil });
+      // Without the keyboard the active one is as bright: something over the tab can have that.
+      for (const text of ["icons/claude.svg", "Orders API", "/far/api", ...(mark ? ["devbox", "Shop"] : [])]) expect([mod, veil, text, header.get(text)]).toEqual([mod, veil, text, 1 - veil]);
+      if (mark) expect(header.get("Needs you")).toBe(1);
+    }
+    if (!mark) continue;
+    expect(draw({ veil: 0.3, status: "working" }).get("mods/workspace-chrome/spinner.svg")).toBe(1);
+    expect(draw({ veil: 0.3 }, false).get("devbox")).toBe(1);
+  }
+});
+
 test("a double-click on a pane's header names the agent that is shown there", async () => {
   // Every call answers with the element; what a handler was given is kept by the name of its call.
   const calls: Record<string, any> = {}, icons: string[] = [];

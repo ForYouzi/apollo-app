@@ -1224,6 +1224,16 @@ mod tests {
         assert_eq!(back, n);
     }
 
+    /// The pane that isn't dimmed is the active one: no frame says it once more.
+    #[test]
+    fn shipped_layouts_dim_the_other_panes_and_frame_none() {
+        for (name, json) in [("main", include_str!("../defaults/layouts/main.json")), ("terminals", include_str!("../defaults/layouts/terminals.json"))] {
+            let layout: Node = serde_json::from_str(json).unwrap();
+            let Some(Content::Context { pane: Some(frame), .. }) = layout.find("main").unwrap().content() else { panic!("{name}: no frame") };
+            assert_eq!((&frame.focus, frame.veil), (&None, Some(0.3)), "{name}");
+        }
+    }
+
     #[test]
     fn layout_pane_corners_round_trip() {
         let source = serde_json::json!({
