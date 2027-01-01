@@ -4697,6 +4697,15 @@ impl AppWindow {
                     }).detach();
                 }
             }
+            "sidebar.group" => {
+                let by = match Self::arg(a, "by") {
+                    Some(by @ ("space" | "machine")) => by,
+                    Some(other) => return self.fail(format!("sidebar.group by is \"space\" or \"machine\", not {other:?}")),
+                    None => if mods::shared("sidebar.group").is_some_and(|by| by == "space") { "machine" } else { "space" },
+                };
+                mods::set_shared("sidebar.group".into(), json!(by));
+                return;
+            }
             "agent.sort" => {
                 let by = match Self::arg(a, "by") {
                     Some("space") => "grouped",

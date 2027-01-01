@@ -5,7 +5,8 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { age, awayOf, badge, bar, foldedBar, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
+import { spaceBoxes } from "./groups.js";
+import { age, awayOf, badge, bar, foldedBar, here, joined, mark, openMenu, tint, CARD, GAP } from "./agents.js";
 import { spaces, machines, machineLabel, machineRecords, panes, run, openOverlay, exec, apc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -151,6 +152,18 @@ export class SpaceList {
   // The machines whose rows are folded away. Another copy of this list may have written it last.
   savedFolds() {
     try { return new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { return new Set(); }
+  }
+
+  // The same for the boxes of spaces, by the id that keyOf gives.
+  foldedSpaces() {
+    try { return new Set(JSON.parse(localStorage.getItem("spaces.folded") ?? "[]")); } catch { return new Set(); }
+  }
+
+  foldSpace(key, folded, known) {
+    const all = this.foldedSpaces();
+    folded ? all.add(key) : all.delete(key);
+    // Without those of spaces that are gone.
+    if (this.persist) localStorage.setItem("spaces.folded", JSON.stringify([...all].filter(one => known.has(one))));
   }
 
   // One machine's fold, on what is saved now: this list may have been behind the other page meanwhile.
@@ -449,11 +462,73 @@ export class SpaceList {
 
   // One box around a machine's rows. Each row draws its own piece of the frame, so that the list still
   // scrolls by rows.
-  frame(t, rows, away, collapsed) {
-    const edge = away ? tint(t.blocked, "55") ?? t.blocked : t.border;
+  // `on`: what is in front is in it.
+  frame(t, rows, away, collapsed, on = false) {
+    const edge = away ? tint(t.blocked, on ? "cc" : "55") ?? t.blocked : on ? t.accent : t.border;
     return rows.map((row, i) => v_flex().flex_none().px(collapsed ? 0 : 5).border_l(1).border_r(1).border_color(edge)
       .when(i === 0, el => el.pt(4).border_t(1).rounded_t(11))
       .when(i === rows.length - 1, el => el.pb(3).mb(8).border_b(1).rounded_b(11)).child(row));
+  }
+
+  // How a machine is, and what a person can do about it.
+  stateOf(m, ms) {
+    const repair = this.reconnecting[m];
+    const machine = this.machines.find(k => k.name === m);
+    // The window's own connection has the last word: apc's list is from its last look.
+    const known = ms.find(k => k.name === m), off = Boolean(known?.off), title = m ? machineLabel(m) : "This computer";
+    const on = known?.connected, away = awayOf(m), connected = !m || (on ?? machine?.state === "connected");
+    // The window knows at once that a line is lost; apc's own word for it comes with the next look.
+    const word = connected ? "connected" : off ? "disconnected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
+      ? away.since ? `away ${age(Date.now() - away.since)}` : "away" : (machine?.state ?? "asleep").replace(/_/g, " ");
+    const rebuilt = trying(repair) || (!connected && (this.rebuilt(machine) || Boolean(repair)));
+    const login = !connected && machine?.state === "needs_login";
+    const signIn = () => openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: m } });
+    const connect = () => run("machine.connect", { machine: m });
+    return { m, repair, machine, off, title, away, connected, word, rebuilt, login, signIn, connect };
+  }
+
+  // The line that a machine's box starts with. `box`: there is one.
+  machineHead(t, { m, repair, machine, off, title, away, connected, word, rebuilt, login, signIn, connect }, { collapsed, folded, status, box, fold }) {
+    const dot = away ? t.blocked : connected ? t[status] ?? t.ansi2 : t.dim;
+    const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
+    return h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7).text_size("small").text_color(t.dim)
+      .when(collapsed, el => el.justify_center().tooltip(login ? `${title} needs a login. Click to sign in.` : off ? `${title} · ${word}. Click to connect.` : m ? `${title} · ${word}` : title))
+      .on_mouse_down("right", () => openMenu("machine", { machine: m }))
+      .cursor_pointer().hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => {
+        if (collapsed && login) { signIn(); return; }
+        if (collapsed && off) { connect(); return; }
+        fold(cx);
+      })
+      .when(!collapsed && machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
+        .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
+        .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { tab: "ssh" } }); }).child("⚠")))
+      .when(collapsed, el => el.child(div().relative().flex_none().child(icon)
+        .when(Boolean(m) || Boolean(status), el => el.child(div().absolute().right(-3).bottom(-2).size(6).rounded(3).bg(dot)))))
+      .when(!collapsed, el => el.child(icon).child(div().flex_1().min_w(0).truncate().when(Boolean(box) && !away, el => el.text_color(t.foreground)).child(title))
+        .when(Boolean(status) && !away, el => el.child(mark(t, status, true)))
+        .when(Boolean(machine?.shadows_network), el => el.child(div().px(4).rounded(3).bg(t.raised).child("SSH")))
+        .when(!connected && !rebuilt && !login && !off, el => el.child(div().flex_none().when(Boolean(away), el => el.text_color(t.blocked)).child(word)))
+        .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
+          .child(div().max_w(140).truncate().child(repair?.error ? box ? "failed ·" : repair.error : "rebuilt ·"))
+          .child(div().id(`machine-connect-${m}`).text_color(repair?.error ? t.blocked : t.muted)
+            .hover(s => s.text_color(t.foreground))
+            .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
+            .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
+            .child(trying(repair) ? "Connecting…" : "Connect"))))
+        .when(connected && !box, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
+        .child(div().size(6).rounded(3).flex_none().bg(away ? t.blocked : connected ? t.ansi2 : t.dim))
+        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
+  }
+
+  // What to do where a machine needs the person.
+  guidance(t, { m, off, login, signIn, connect }, collapsed) {
+    return !collapsed && (login || off) ? [h_flex().h(34).pl(8).pr(5).pb(4).gap(8).items_center().flex_none()
+      .child(div().flex_1().min_w(0).truncate().text_size("small").text_color(off ? t.dim : t.blocked).child(off ? "Disconnected" : "Needs a login"))
+      .child(div().id(`machine-${off ? "connect" : "login"}-${m}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
+        .bg(t.raised).text_size("small").font_medium().text_color(t.foreground).cursor_pointer().role("button").hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => { cx.stop_propagation(); off ? connect() : signIn(); }).child(off ? "Connect" : "Sign in"))] : [];
   }
 
   // The rows, under a header per machine once one isn't this computer. With `box`, a machine's rows are
@@ -486,53 +561,13 @@ export class SpaceList {
       return rows.map(r => draw(r));
     }
     const machineNames = [null, ...remote];
+    // A space with parts on several machines stands once, in the box of its first one.
+    const guests = new Set([...joined(sp).values()].flatMap(parts => parts.slice(1).map(part => part.id)));
     return machineNames.flatMap((m) => {
-      const mine = rows.filter((r) => (r.w.machine ?? null) === m);
-      const repair = this.reconnecting[m];
-      const machine = this.machines.find(k => k.name === m);
-      // The window's own connection has the last word: apc's list is from its last look.
-      const known = ms.find(k => k.name === m), off = Boolean(known?.off), title = m ? machineLabel(m) : "This computer";
-      const on = known?.connected, away = awayOf(m), connected = !m || (on ?? machine?.state === "connected");
-      // The window knows at once that a line is lost; apc's own word for it comes with the next look.
-      const word = connected ? "connected" : off ? "disconnected" : away && [undefined, "connected", "unreachable"].includes(machine?.state)
-        ? away.since ? `away ${age(Date.now() - away.since)}` : "away" : (machine?.state ?? "asleep").replace(/_/g, " ");
-      const rebuilt = trying(repair) || (!connected && (this.rebuilt(machine) || Boolean(repair)));
-      const login = !connected && machine?.state === "needs_login";
-      const signIn = () => openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { login: m } });
-      const connect = () => run("machine.connect", { machine: m });
+      const mine = rows.filter((r) => (r.w.machine ?? null) === m && !(box && guests.has(r.w.id)));
+      const now = this.stateOf(m, ms), { repair, off, away, connected, rebuilt } = now;
       const folded = this.folded.has(m), status = box && folded ? box.status(m) : null;
-      const dot = away ? t.blocked : connected ? t[status] ?? t.ansi2 : t.dim;
-      const icon = svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(13).flex_none();
-      const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(8).gap(7).items_center().rounded(7).text_size("small").text_color(t.dim)
-        .when(collapsed, el => el.justify_center().tooltip(login ? `${title} needs a login. Click to sign in.` : off ? `${title} · ${word}. Click to connect.` : m ? `${title} · ${word}` : title))
-        .on_mouse_down("right", () => openMenu("machine", { machine: m }))
-        .cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => {
-          if (collapsed && login) { signIn(); return; }
-          if (collapsed && off) { connect(); return; }
-          this.setFold(m, !folded);
-          cx.notify();
-        })
-        .when(!collapsed && machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
-          .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
-          .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 620, modal: true, props: { tab: "ssh" } }); }).child("⚠")))
-        .when(collapsed, el => el.child(div().relative().flex_none().child(icon)
-          .when(Boolean(m) || Boolean(status), el => el.child(div().absolute().right(-3).bottom(-2).size(6).rounded(3).bg(dot)))))
-        .when(!collapsed, el => el.child(icon).child(div().flex_1().min_w(0).truncate().when(Boolean(box) && !away, el => el.text_color(t.foreground)).child(title))
-          .when(Boolean(status) && !away, el => el.child(mark(t, status, true)))
-          .when(Boolean(machine?.shadows_network), el => el.child(div().px(4).rounded(3).bg(t.raised).child("SSH")))
-          .when(!connected && !rebuilt && !login && !off, el => el.child(div().flex_none().when(Boolean(away), el => el.text_color(t.blocked)).child(word)))
-          .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
-            .child(div().max_w(140).truncate().child(repair?.error ? box ? "failed ·" : repair.error : "rebuilt ·"))
-            .child(div().id(`machine-connect-${m}`).text_color(repair?.error ? t.blocked : t.muted)
-              .hover(s => s.text_color(t.foreground))
-              .tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.")
-              .on_click((_e, cx) => { cx.stop_propagation(); this.reconnect(machine, cx); })
-              .child(trying(repair) ? "Connecting…" : "Connect"))))
-          .when(connected && !box, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
-            .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
-          .child(div().size(6).rounded(3).flex_none().bg(away ? t.blocked : connected ? t.ansi2 : t.dim))
-          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
+      const head = this.machineHead(t, now, { collapsed, folded, status, box: Boolean(box), fold: cx => { this.setFold(m, !folded); cx.notify(); } });
       const empty = h_flex().id(`machine-new-${m ?? "local"}`).h(28).flex_none().px(8).gap(7).items_center().rounded(7)
         .text_size("small").text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => run("space.new", { machine: m ?? "" }))
@@ -545,23 +580,20 @@ export class SpaceList {
         before += why.length;
         return box ? this.frame(t, [head, ...why], away ?? repair) : [head];
       }
-      const guidance = !collapsed && (login || off) ? [h_flex().h(34).pl(8).pr(5).pb(4).gap(8).items_center().flex_none()
-        .child(div().flex_1().min_w(0).truncate().text_size("small").text_color(off ? t.dim : t.blocked).child(off ? "Disconnected" : "Needs a login"))
-        .child(div().id(`machine-${off ? "connect" : "login"}-${m}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
-          .bg(t.raised).text_size("small").font_medium().text_color(t.foreground).cursor_pointer().role("button").hover(s => s.bg(t.hover))
-          .on_click((_e, cx) => { cx.stop_propagation(); off ? connect() : signIn(); }).child(off ? "Connect" : "Sign in"))] : [];
+      const guidance = this.guidance(t, now, collapsed);
       if (box) {
         const cards = mine.map(r => draw(r, Boolean(away))), helpers = folded ? [] : box.agents(m);
         // Opened while it is away: its core has the spaces, so there is nothing to show yet.
         const unknown = Boolean(away) && !mine.length && !guidance.length;
-        const inside = folded ? guidance : [...(collapsed || unknown || off ? [] : [box.spaces(m, connected)]), ...guidance,
+        const bare = !mine.length && helpers.length > 0;
+        const inside = folded ? guidance : [...(collapsed || unknown || off || bare ? [] : [box.spaces(m, connected)]), ...guidance,
           ...(mine.length ? cards : unknown && !collapsed ? [div().px(8).pb(5).flex_none().text_size("small").line_height(1.4).text_color(t.dim).child("Its spaces show here once it is back.")]
-            : loading(m) ? [loadingRow(m)] : collapsed || !connected ? [] : [empty]),
-          ...(helpers.length ? [div().h(1).mx(collapsed ? 6 : 8).mt(collapsed ? 3 : 2).flex_none().bg(t.border), ...helpers] : [])];
+            : loading(m) ? [loadingRow(m)] : collapsed || !connected || bare ? [] : [empty]),
+          ...(helpers.length ? [...(bare ? [] : [div().h(1).mx(collapsed ? 6 : 8).mt(collapsed ? 3 : 2).flex_none().bg(t.border)]), ...helpers] : [])];
         const all = [head, ...inside], at = folded ? -1 : all.indexOf(cards[mine.findIndex(r => r.w.active)]);
         if (at >= 0) this.activeAt = before + at;
         before += all.length;
-        return this.frame(t, all, away, collapsed);
+        return this.frame(t, all, away, collapsed, m === box.front);
       }
       const items = [head, ...guidance, ...(folded ? [] : mine.length ? mine.map(r => draw(r, Boolean(away))) : loading(m) ? [loadingRow(m)] : collapsed || off ? [] : [empty])];
       this.tall += 28 + (folded ? -mine.length * one : mine.length || off ? 0 : 28) + (guidance.length ? 34 : 0);
@@ -602,31 +634,9 @@ export class SpaceList {
       .child(both ? folder.flex_none().max_w("50%") : folder).when(both, el => el.child(part("branch", g.branch).flex_initial()));
   }
 
-  // A card like an agent's, with a bar in the space's color. A worktree's is set in under its checkout.
-  row({ w, i, g, tree, cwd }, t, fill, fromIndex, sp) {
-    const on = w.active;
-    const letters = lettersOn();
-    const emoji = letters && EMOJI.exec(w.name)?.[0];
-    return v_flex()
-      .relative()
-      .id(`space-${w.id}`)
-      .when(Boolean(tree), el => el.ml(this.narrow ? 8 : 16))
-      .pl(17)
-      .pr(10)
-      .h(CARD)
-      .mb(GAP)
-      .flex_none()
-      .justify_center()
-      .rounded(9)
-      .bg(on ? here(t) : t.raised)
-      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-      .child(bar(fill, on))
-      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
-      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
-        div().absolute().left(0).right(0).h(2).bg(t.accent)
-          .when(fromIndex < i, line => line.bottom(0))
-          .when(fromIndex > i, line => line.top(0)),
-      ))
+  // Pressed and let go in place, it goes there. Dragged, it changes the order of the spaces of its machine.
+  dragged(el, w, sp, to = w) {
+    return el
       .on_mouse_down("left", () => {
         this.pressed = w.id;
         this.over = w.id;
@@ -648,9 +658,56 @@ export class SpaceList {
         if (from !== null && over === w.id && from !== w.id) {
           const index = spaces().findIndex(s => s.id === w.id);
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
-        } else if (from === w.id) run("space.select", { id: w.id });
+        } else if (from === w.id) run("space.select", { id: to.id });
         cx.notify();
-      })
+      });
+  }
+
+  // Where a dragged one lands.
+  landing(t, w, i, fromIndex) {
+    return this.pressed !== null && this.over === w.id && this.pressed !== w.id ? div().absolute().left(0).right(0).h(2).bg(t.accent)
+      .when(fromIndex < i, line => line.bottom(0)).when(fromIndex > i, line => line.top(0)) : null;
+  }
+
+  // The first line of a space's box. `front`: the part that a click goes to.
+  spaceHead({ w, i, tree }, t, { fill, fromIndex, sp, on, folded, front, status, fold }) {
+    const button = (id, icon, label, action) => h_flex().id(id).size(22).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
+      .hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(svg(`mods/workspace-chrome/${icon}.svg`).size(icon === "plus" ? 14 : 11));
+    return h_flex().id(`space-${w.id}`).relative().h(28).flex_none().pl(tree ? 14 : 8).pr(2).gap(8).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+      .when(this.pressed === w.id && this.over !== w.id, el => el.opacity(0.5))
+      .children([this.landing(t, w, i, fromIndex)].filter(Boolean))
+      .when(true, el => this.dragged(el, w, sp, front.w))
+      .on_mouse_down("right", () => this.menu(front.w)).tooltip(w.name)
+      .child(div().w(3).h(14).rounded(2).flex_none().bg(fill).opacity(on ? 1 : 0.7))
+      .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(w.name))
+      .when(Boolean(status) && (folded || status === "blocked"), el => el.child(mark(t, status, true)))
+      .child(button(`space-add-${w.id}`, "plus", "New tab", () => run("tab.new", { space: front.w.id })))
+      .child(button(`space-fold-${w.id}`, `chevron-${folded ? "right" : "down"}`, folded ? "Unfold" : "Fold", fold));
+  }
+
+  // A card like an agent's, with a bar in the space's color. A worktree's is set in under its checkout.
+  row({ w, i, g, tree, cwd }, t, fill, fromIndex, sp) {
+    const on = w.active;
+    const letters = lettersOn();
+    const emoji = letters && EMOJI.exec(w.name)?.[0];
+    return v_flex()
+      .relative()
+      .id(`space-${w.id}`)
+      .when(Boolean(tree), el => el.ml(this.narrow ? 8 : 16))
+      .pl(17)
+      .pr(10)
+      .h(CARD)
+      .mb(GAP)
+      .flex_none()
+      .justify_center()
+      .rounded(9)
+      .bg(on ? here(t) : t.raised)
+      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .child(bar(fill, on))
+      .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
+      .children([this.landing(t, w, i, fromIndex)].filter(Boolean))
+      .when(true, el => this.dragged(el, w, sp))
       .on_mouse_down("right", () => this.menu(w))
       .tooltip([w.name, g?.top ?? cwd, [g?.branch, ...this.counts(g)].filter(Boolean).join(" ")].filter(Boolean).join(" \u00b7 "))
       .child(
@@ -693,6 +750,6 @@ export class SpaceList {
       changed = true;
     }
     if (changed) setShared("space.colors", colors);
-    return this.grouped(t, collapsed, sp, ms, colors, box);
+    return box?.by === "space" ? spaceBoxes(this, t, collapsed, sp, ms, colors, box) : this.grouped(t, collapsed, sp, ms, colors, box);
   }
 }

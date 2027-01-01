@@ -16,6 +16,7 @@
     "cmd-[": "agent.prev",
     "cmd-shift-a": "agent.alert",
     "cmd-shift-l": "layout.switch",
+    "cmd-shift-g": "sidebar.group",
     "cmd-n": "space.new",
     "cmd-p": "mod.open:picker",
     "cmd-shift-p": "app.palette",

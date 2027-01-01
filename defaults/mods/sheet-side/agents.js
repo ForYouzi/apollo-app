@@ -18,6 +18,16 @@ const agoOf = away => away?.since ? `${age(Date.now() - away.since)} ago` : null
 // The right-click menu of an agent, one without a pane ("helper") or a machine.
 export const openMenu = (tab, target) => openOverlay({ mod: "menu", kind: "popup", width: 216, height: 320, props: { tab, target } });
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
+// What the sidebar's boxes are: the spaces, or the machines.
+export const bySpace = () => shared("sidebar.group") === "space";
+
+// Spaces with the same mark are one that has a part on each of their machines. It stands where its first part does.
+export const keyOf = space => space.group ?? space.id;
+export function joined(sp) {
+  const all = new Map();
+  for (const space of sp) all.set(keyOf(space), [...(all.get(keyOf(space)) ?? []), space]);
+  return all;
+}
 
 // One that another agent started, without a pane of its own.
 const paneless = a => a.pane === "";
@@ -28,10 +38,24 @@ function families(items) {
   for (const item of items) (item.agent ?? item).starter && found.length ? found.at(-1).push(item) : found.push([item]);
   return found;
 }
-// Whose box each agent is in: that of the machine its family's first runs on.
-export const homes = list => new Map(families(list).flatMap(family => family.map(a => [a.address, machineOf(family[0])])));
+// One that runs on another machine than the agent that started it stands in the box of its own.
+function onOneMachine(family) {
+  const found = new Map();
+  for (const item of family) {
+    const machine = machineOf(item.agent);
+    found.set(machine, [...(found.get(machine) ?? []), item]);
+  }
+  return [...found.values()].map(items => items.map(item => ({ ...item, depth: (item.agent.depth ?? 0) - Math.min(...items.map(({ agent }) => agent.depth ?? 0)) })));
+}
 // How far a card is set in: a step for each agent above it, two at most.
-const indent = (a, narrow) => Math.min(a.depth ?? 0, 2) * (narrow ? 8 : 16);
+const indent = (depth, narrow) => Math.min(depth, 2) * (narrow ? 8 : 16);
+
+// A name that has to be short: what tells `box-1` from `box-2` is at its end.
+export const brief = name => { const signs = [...name]; return signs.length > 12 ? `${signs.slice(0, 5).join("")}…${signs.slice(-6).join("")}` : name; };
+// Where something is, at the right end of a card's second line.
+const chip = ({ glyph, text, color }, off) => h_flex().h(17).px(5).gap(4).flex_none().items_center().rounded(5).border_1()
+  .border_color(tint(color, "99") ?? color).text_color(color).font_medium().when(off, el => el.opacity(0.6))
+  .child(svg(`mods/workspace-chrome/${glyph}.svg`).size(11).flex_none()).child(brief(text));
 // It opens over the tab.
 const goTo = a => paneless(a) ? run("terminal.peek", { terminal: a.address }) : run("pane.focus", { pane: a.pane });
 const menuOf = a => openMenu(paneless(a) ? "helper" : "agent", { terminal: a.address });
@@ -149,20 +173,27 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  // `box`: the machine whose box it is in, and whose heading says so; undefined without boxes. `from`: the agent that started it.
-  row(t, a, now, byPriority, box, from) {
+  // `box`: what its box is, "space" or "machine"; null without boxes. `from`: the agent that started it.
+  // `home`: the machine where its space stands. `depth`: how many of its box are above it.
+  row(t, a, now, { byPriority, box, from, home, depth }) {
     const machine = machineOf(a), gone = awayOf(machine), away = Boolean(gone);
     // Away, its status is what it was then.
     const duration = away ? agoOf(gone) : age(now - this.changed[a.address].at);
     const pic = appIcon(a.program, 18, t);
     const word = away ? was[a.status] : sections[a.status], ink = away || a.status === "idle" ? t.dim : t[a.status];
+    // By space it says its machine, by machine its space when that stands on another one.
+    const color = spaceColor(t, a), guest = box === "machine" && Boolean(a.space_name) && home !== undefined && home !== machine;
+    const sign = box === "space" ? machine && { glyph: "server", text: machineLabel(machine), color: t.ansi6 ?? t.muted } : guest && { glyph: "layers", text: a.space_name, color };
     // Under a space's own heading, its name would only repeat.
-    const where = [byPriority || a.pinned || a.background ? a.space_name : null, machine === (box ?? null) ? null : machine ? machineLabel(machine) : "This computer", duration].filter(Boolean).join(" · ");
-    return h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).ml(indent(a, this.narrow)).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
+    const where = [box && a.starter && !depth && from && `by ${from}`, box !== "space" && !guest && (byPriority || a.pinned || a.background) ? a.space_name : null,
+      !box && machine && machineLabel(machine), duration].filter(Boolean).join(" · ");
+    const says = guest ? `${a.names.short} runs on ${machine ? machineLabel(machine) : "this computer"} and works for ${a.space_name}, which is on ${home ? machineLabel(home) : "this computer"}`
+      : [a.space_name, a.names.short, from && `from ${from}`, machine && machineLabel(machine)].filter(Boolean).join(" · ");
+    const card = h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).ml(indent(depth, this.narrow)).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
       .bg(a.focused ? here(t) : t.raised)
       .when(!a.focused, el => el.hover(s => s.bg(t.hover))).cursor_pointer()
-      .child(bar(spaceColor(t, a), Boolean(a.focused)))
-      .tooltip([a.space_name, a.names.short, from && `from ${from}`, machine && machineLabel(machine)].filter(Boolean).join(" · "))
+      .child(bar(color, Boolean(a.focused)))
+      .tooltip(says)
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
@@ -170,13 +201,14 @@ export class AgentList {
       })
       .on_click(() => goTo(a))
       .on_mouse_down("right", () => menuOf(a))
-      .when(Boolean(a.starter), el => el.child(childMark(t).mr(-5)))
+      .when(Boolean(a.starter) && (!box || depth > 0), el => el.child(childMark(t).mr(-5)))
       .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().when(away, icon => icon.opacity(0.4)).child(pic)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().w_full().truncate().line_height(1.3).text_color(away ? t.dim : a.status === "idle" && !a.focused ? t.muted : t.foreground).child(a.names.short))
         .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size("small").line_height(1.3).text_color(t.dim)
           .when(Boolean(word), el => el.child(div().flex_none().text_color(ink).child(word)).child("·"))
-          .child(div().flex_1().min_w(0).truncate().child(where))))
+          .child(div().flex_1().min_w(0).truncate().child(where))
+          .when(Boolean(sign), el => el.child(chip(sign, away)))))
       .when(this.hovered === a.address && !a.starter, el => el.child(
         div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -186,10 +218,14 @@ export class AgentList {
             this.togglePin(a, cx);
           })
           .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))));
+    if (a.focused) this.front = card;
+    return card;
   }
 
-  // Every agent's rows. With `boxes` (machines), those of each machine's box instead, in that order.
-  rows(t, folded, boxes = null) {
+  // Every agent's rows. With `boxes`, those of each box instead, in that order: machines, or with `by`
+  // "space" the ids of spaces, and null for those without a tab.
+  rows(t, folded, boxes = null, by = "machine") {
+    this.front = null; // The card of the agent in front.
     const list = agents().map(agent => {
       const request = this.pendingPins.get(agent.address);
       if (!request) return agent;
@@ -205,7 +241,7 @@ export class AgentList {
     const top = list.map(a => ({ agent: a, state: known(a) }));
     const byPriority = !groupedBySpace();
     // An agent moves with those it started. One of them that needs the person lifts them all.
-    const all = families(top), lead = family => family.find(item => item.state === "blocked") ?? family[0];
+    const all = families(top).flatMap(family => boxes && by === "machine" ? onOneMachine(family) : [family]), lead = family => family.find(item => item.state === "blocked") ?? family[0];
     // Those of machines that are away come last, in the order they had.
     if (byPriority) all.sort((x, y) => {
       const a = lead(x), b = lead(y);
@@ -216,7 +252,10 @@ export class AgentList {
     });
     // Each with the one that started it, in the box of its machine. Those without a tab are a group at the end.
     const groupOf = agent => agent.pinned ? "pinned" : agent.background ? "background" : "rest";
-    const of = (group, machine) => all.filter(([{ agent }]) => groupOf(agent) === group && (machine === undefined || machineOf(agent) === machine)).flat();
+    const ids = new Set(boxes), sp = boxes ? spaces() : [], first = joined(sp);
+    const homeOf = new Map(sp.map(space => [space.id, first.get(keyOf(space))[0].machine ?? null]));
+    const boxOf = agent => by === "machine" ? machineOf(agent) : !agent.background && ids.has(agent.space) ? agent.space : null;
+    const of = (group, box) => all.filter(([{ agent }]) => groupOf(agent) === group && (box === undefined || boxOf(agent) === box)).flat();
 
     const parts = boxes
       ? boxes.map(machine => ({ machine, pinned: of("pinned", machine), rest: of("rest", machine), background: of("background", machine) }))
@@ -240,13 +279,14 @@ export class AgentList {
     const hidden = foldedGroups();
     const draw = ({ machine, pinned, rest, background }) => {
       if (folded) return [...pinned, ...rest, ...background].map(tile);
-      const groups = pinned.length ? [{ id: machine ? `pinned-${machine}` : "pinned", label: "Pinned", members: pinned }] : [];
+      // In the box of a space, those that are pinned only stand first.
+      const groups = !pinned.length ? [] : by === "space" && machine ? [{ id: "all", label: null, members: [...pinned] }] : [{ id: machine ? `pinned-${machine}` : "pinned", label: "Pinned", members: pinned }];
       for (const item of rest) {
         const { agent } = item;
         // By priority, each card says its status: one list, without headings.
-        const id = byPriority ? "all" : `space-${agent.space}`;
+        const id = byPriority || by === "space" ? "all" : `space-${agent.space}`;
         if (groups.at(-1)?.id === id) groups.at(-1).members.push(item);
-        else groups.push({ id, label: byPriority ? null : agent.space_name, members: [item] });
+        else groups.push({ id, label: id === "all" ? null : agent.space_name, members: [item] });
       }
       if (background.length) groups.push({ id: machine ? `background-${machine}` : "background", label: "Background", members: background, counted: true });
       return groups.flatMap(({ id, label, members, counted }) => {
@@ -267,7 +307,9 @@ export class AgentList {
           .child(div().flex_1())
           .when(!open && top && top !== "idle", el => el.child(mark(t, top, true)))
           .when(!open, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(13).text_color(t.dim)));
-        return [...(header ? [header] : []), ...(open ? members.map(({ agent: a }) => this.row(t, a, now, byPriority, boxes ? machine : undefined, a.starter && named.get(a.starter))) : [])];
+        return [...(header ? [header] : []), ...(open ? members.map(({ agent: a, depth }) => this.row(t, a, now, {
+          byPriority, box: boxes && by, from: a.starter && named.get(a.starter), home: homeOf.get(a.space), depth: depth ?? a.depth ?? 0,
+        })) : [])];
       });
     };
     return boxes ? parts.map(draw) : draw(parts[0]);

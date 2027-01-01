@@ -63,6 +63,7 @@ export class SidebarMenu {
     this.colors = false;
     this.focus = cx.focus_handle();
     this.focus.focus();
+    if (options.menu === "group") return;
     if (options.menu !== "space") {
       this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
@@ -120,6 +121,19 @@ export class SidebarMenu {
     ];
   }
 
+  // How the sidebar is grouped, and the order of the agents in it.
+  groupItems() {
+    const space = shared("sidebar.group") === "space", tabs = shared("agents.sort") === "grouped";
+    const item = (label, icon, checked, name, by, more) => ({ label, icon, checked, ...more, action: () => { closeOverlay(props().overlay); run(name, { by }); } });
+    const hint = formatShortcut(directKey("sidebar.group"), window()?.platform === "macos");
+    return [
+      item("Machine", "server", !space, "sidebar.group", "machine", { caption: "Group by", ...(space && { hint }) }),
+      item("Space", "layers", space, "sidebar.group", "space", !space && { hint }),
+      item("Priority", "clock", !tabs, "agent.sort", "priority", { caption: "Order of the agents" }),
+      item(space ? "Order of the tabs" : "Grouped by space", "layers", tabs, "agent.sort", "space"),
+    ];
+  }
+
   spaceItems() {
     const { space: id } = this.options;
     const all = spaces(), at = all.findIndex(s => s.id === id), space = all[at];
@@ -172,7 +186,7 @@ export class SidebarMenu {
   }
 
   render(t) {
-    const menu = this.options.menu === "space" ? this.spaceItems() : this.machines();
+    const menu = this.options.menu === "space" ? this.spaceItems() : this.options.menu === "group" ? this.groupItems() : this.machines();
     const chosen = this.follow(menu);
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
     return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size("normal")
@@ -211,6 +225,8 @@ export class SidebarMenu {
           .when(Boolean(item.hint), el => el.child(div().flex_none().text_size("small").text_color(t.dim).child(item.hint)))
           .when(item.checked, el => el.child(icon("check", 14)))
           .when(color, el => el.child(icon(`chevron-${this.colors ? "down" : "right"}`, 11).text_color(t.dim)));
+        if (item.caption) return [v_flex().flex_none().when(i > 0, el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+          .child(div().px(8).pt(3).pb(4).text_size("small").text_color(t.dim).child(item.caption)).child(row)];
         if (item.separated) return [v_flex().flex_none().child(div().mx(7).my(4).h(1).bg(t.border)).child(row)];
         if (!color || !this.colors) return [row];
         return [row, h_flex().h(33).px(6).gap(3).items_center().children(PALETTE.map(([token, name], j) =>

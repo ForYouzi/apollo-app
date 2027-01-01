@@ -100,7 +100,7 @@ const PAGES = [["look", "look"], ["keyboard", "Option key"], ["agents", "agents"
 // Every action a person can do is in this list: scripts/actions.test.ts compares it with the commands,
 // the menus and the keys. These get their entries further down, when there is something they can act on.
 const BY_STATE = new Set([
-  "tab.move", "tab.unsettle", "space.move", "space.color", "agent.focus", "agent.background", "agent.sort", "terminal.pin", "terminal.right_click",
+  "tab.move", "tab.unsettle", "space.move", "space.color", "agent.focus", "agent.background", "agent.sort", "sidebar.group", "terminal.pin", "terminal.right_click",
   "terminal.peek", "terminal.keep", "terminal.kill", "terminal.park", "terminal.start_again", "worktree.new", "worktree.open", "worktree.remove", "layout.toggle", "layout.show", "layout.hide", "layout.resize", "layout.select",
   "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove", "app.theme",
 ]);
@@ -308,6 +308,7 @@ function hereEntries(terminal) {
     add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", of, "sub-agent stop", undefined, child);
     add("Agent", `End helper: ${name}`, "terminal.kill", of, "sub-agent kill close", undefined, child);
   }
+  add("Window", `Group by ${shared("sidebar.group") === "space" ? "machine" : "space"}`, "sidebar.group", {}, "sidebar machines spaces view switch");
   const grouped = shared("agents.sort") === "grouped";
   add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
   if (own?.waiting) add("Terminal", "Start in another folder…", "terminal.start_again", { terminal }, "again missing gone conversation");

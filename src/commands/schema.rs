@@ -22,6 +22,7 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         ("pane.split", "direction") => words(&["right", "down"]),
         ("terminal.adjust_selection", "direction") => words(&["left", "right", "up", "down", "page_up", "page_down", "home", "end", "line_start", "line_end"]),
         (_, "direction") => words(&["left", "right", "up", "down"]),
+        ("sidebar.group", "by") => words(&["space", "machine"]),
         ("agent.sort", "by") => words(&["space", "priority"]),
         ("tab.move", "by") => json!({ "type": "integer" }),
         ("terminal.right_click", "to") => words(&["program", "menu"]),

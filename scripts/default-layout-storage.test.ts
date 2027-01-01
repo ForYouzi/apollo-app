@@ -527,7 +527,7 @@ test("those an agent started stand below it, set in, and move with it in every o
   const opened: any[] = [], orders: string[][] = [];
   let grouped = false;
   const h = await harness({
-    agents: () => list, shared: (key: string) => key === "agents.sort" && grouped ? "grouped" : null, setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name,
+    agents: () => list, spaces: () => [], shared: (key: string) => key === "agents.sort" && grouped ? "grouped" : null, setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name,
     openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: (path: string) => { icons.push(path); return el; }, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();
@@ -557,9 +557,10 @@ test("those an agent started stand below it, set in, and move with it in every o
   expect(sets.slice(0, 3)).toEqual([["t1", 0], ["t2", 8], ["devbox/t4", 16]]);
   view.narrow = false;
 
-  // In the box of the machine its starter runs on, with its own machine's name.
-  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([8, 0]);
-  expect(texts).toContain("Shop · devbox · <1m");
+  // In the box of the machine it runs on. There its starter isn't above it, so it says who that is.
+  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([7, 1]);
+  expect(texts).toContain("by tests · Shop · <1m");
+  expect(sets.find(([address]) => address === "devbox/t4")).toEqual(["devbox/t4", 0]);
   // Only one with a pane of its own is pinned; what it started goes with it.
   list = list.map(a => ["t6", "t2"].includes(a.address) ? { ...a, pinned: true } : a);
   expect(rows().length).toBe(9); // With the heading of the pinned ones.
@@ -588,7 +589,7 @@ test("agents in the background are a group of their own at the end", async () =>
   const orders: string[][] = [], told: any[] = [];
   let grouped = false, hidden: string[] = [];
   const h = await harness({
-    agents: () => list, shared: (key: string) => key === "agents.sort" ? grouped ? "grouped" : null : key === "agents.folded" ? hidden : null, setShared: (...args: any[]) => told.push(args),
+    agents: () => list, spaces: () => [], shared: (key: string) => key === "agents.sort" ? grouped ? "grouped" : null : key === "agents.folded" ? hidden : null, setShared: (...args: any[]) => told.push(args),
     setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();

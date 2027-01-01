@@ -104,6 +104,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("hooks.list", &[], "List the commands that mods and plugins run on events (apollo-plugin.toml), and whether each runs."),
     cmd("hooks.runs", &[opt("id"), opt("limit")], "What those commands did in this session, the newest last: how each ended and what it wrote. id: of one mod or plugin. limit: 50 by default, at most 200."),
     cmd("agent.background", &[opt("terminal")], "Take an agent's pane away (default: the one shown). It runs on in the background, also after a restart; terminal.keep brings it back, and terminal.kill ends it."),
+    cmd("sidebar.group", &[opt("by")], "Group the sidebar by \"machine\" or by \"space\" (without by: the other one). Only what the sidebar shows changes."),
     cmd("agent.sort", &[req("by")], "Order the agent lists: by \"space\", or by \"priority\" (those that need you first)."),
     cmd("agent.interrupt", &[opt("terminal")], "Press an agent's stop key (default: the focused one)."),
     // Other machines. `machine` defaults to the shown space's, else to the only one.

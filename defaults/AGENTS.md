@@ -750,7 +750,9 @@ Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
 `sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
 everything: each space and each agent as a two-line card, the space's with its folder and Git
-branch (narrower than 200, the branch is only in the tooltip). Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. Where
+branch (narrower than 200, the branch is only in the tooltip). Its boxes are the machines, or with `sidebar.group`
+`"space"` the spaces, each with a part for every machine it is on. By space an agent on another machine has a chip with
+that machine's name; by machine one whose space stands on another machine has a chip with the name of the space. Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. Where
 spaces and agents are lists of their own, the spaces list sets its share of the height: as tall as its spaces, so that neither list
 scrolls where both fit. Where they don't, it has at most half or four spaces, and at least one. Leave out `"resizable": false` on `sidebar-lists` to drag that line yourself instead. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
@@ -1072,6 +1074,8 @@ The main ones:
   agents on two machines have fails, and the error lists their addresses.
   `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
   `agent.sort {by: "space" | "priority"}` orders the agent lists.
+  `sidebar.group {by?: "space" | "machine"}` changes what the sidebar's boxes are (without `by`: the other one; the
+  key is `ctrl-shift-g`, `cmd-shift-g` on macOS). Only the sidebar changes. Mods read it as `shared("sidebar.group")`.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
   kept on the terminal as `apollo.pinned`, so every Apollo client shows it, and
   gone when the terminal ends; read it as `agents()` `pinned`; the lists show a sub-agent
