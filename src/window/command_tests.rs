@@ -411,6 +411,32 @@ export default class extends View {
 }
 
 #[test]
+fn the_sidebar_is_grouped_by_machine_or_by_space_and_nothing_else_changes() {
+    in_own_process("group_the_sidebar");
+}
+
+#[gpui::test]
+fn group_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("group_the_sidebar") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let group = |cx: &mut gpui::VisualTestContext, args: serde_json::Value| view.update_in(cx, |this, window, cx| this.run_as("sidebar.group", args, false, window, cx));
+    let front = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| (this.model.active_tab().unwrap().id.clone(), this.model.focused_pane(), this.model.spaces.iter().map(|s| (s.id.clone(), s.tabs.len())).collect::<Vec<_>>()));
+    let was = front(cx);
+    let by = || crate::mods::shared("sidebar.group");
+    for (args, now) in [(json!({}), "space"), (json!({}), "machine"), (json!({"by":"space"}), "space"), (json!({"by":"space"}), "space"), (json!({"by":"machine"}), "machine")] {
+        group(cx, args.clone());
+        assert_eq!(by(), Some(json!(now)), "{args}");
+    }
+    let no = group(cx, json!({"by":"color"}));
+    assert!(no.to_string().contains("\"space\\\" or"), "it says what there is: {no}");
+    assert_eq!(by(), Some(json!("machine")), "and changes nothing");
+    cx.run_until_parked();
+    assert_eq!(front(cx), was);
+    assert_eq!(requests.try_iter().filter(|(method, _)| method == "doc.set").count(), 0, "only this computer knows of it");
+}
+
+#[test]
 fn panes_are_gone_through_in_turn_and_back_to_the_one_before() {
     in_own_process("panes_in_turn");
 }

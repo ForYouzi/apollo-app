@@ -6,7 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaceBoxes } from "./groups.js";
-import { age, awayOf, badge, bar, foldedBar, guestsOf, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
+import { age, awayOf, badge, bar, foldedBar, guestsOf, joined, here, mark, openMenu, tint, CARD, GAP } from "./agents.js";
 import { spaces, machines, machineLabel, machineRecords, panes, run, openOverlay, exec, apc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "apollo";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -104,7 +104,7 @@ const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Pr
 
 const REPAIRS = "sidebar.reconnecting";
 // Being connected right now. Only for so long: Apollo can have been closed in the middle of it.
-const trying = repair => repair?.busy > Date.now() - 120000;
+export const trying = repair => repair?.busy > Date.now() - 120000;
 
 // Without those the person disconnected: the window tells them, as `off` in machines().
 const staying = records => records.filter(m => !m.temporary && m.state !== "disconnected");
@@ -498,7 +498,7 @@ export class SpaceList {
       .on_click((_e, cx) => {
         if (collapsed && login) { signIn(); return; }
         if (collapsed && off) { connect(); return; }
-        fold(cx);
+        fold?.(cx);
       })
       .when(!collapsed && machine?.keeps_running_after_logout === false, el => el.child(div().id(`machine-logout-${m}`)
         .flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.")
@@ -519,14 +519,30 @@ export class SpaceList {
         .when(connected && !box, el => el.child(div().id(`machine-add-${m ?? "local"}`).flex_none().px(4).rounded(4).hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: m ?? "" }); }).child("+")))
         .child(div().size(6).rounded(3).flex_none().bg(away ? t.blocked : connected ? t.ansi2 : t.dim))
-        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none()));
+        .when(Boolean(fold), el => el.child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none())));
   }
 
-  // What to do where a machine needs the person.
-  guidance(t, { m, off, login, signIn, connect }, collapsed) {
+  // Its layout is on its way, or a space of it waits for its git.
+  loading(m, sp, ms) {
+    const layout = ms.find(k => k.name === m)?.layout;
+    return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
+      || sp.some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
+  }
+
+  loadingRow(t, m, collapsed) {
+    return h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).items_center().when(collapsed, el => el.justify_center()).text_size("small").text_color(t.dim).child(collapsed ? "…" : "Loading…");
+  }
+
+  // Why it could not be connected again, on a line of its own: beside the name it would push that out.
+  failure(t, { rebuilt, repair }, key) {
+    return rebuilt && repair?.error ? [div().id(`machine-error-${key}`).px(8).pb(5).flex_none().min_w(0).truncate().text_size("small").line_height(1.4).text_color(t.dim).tooltip(repair.error).child(repair.error)] : [];
+  }
+
+  // What to do where a machine needs the person. `key`: what it stands under, as more than one space can be there.
+  guidance(t, { m, off, login, signIn, connect }, collapsed, key = m) {
     return !collapsed && (login || off) ? [h_flex().h(34).pl(8).pr(5).pb(4).gap(8).items_center().flex_none()
       .child(div().flex_1().min_w(0).truncate().text_size("small").text_color(off ? t.dim : t.blocked).child(off ? "Disconnected" : "Needs a login"))
-      .child(div().id(`machine-${off ? "connect" : "login"}-${m}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
+      .child(div().id(`machine-${off ? "connect" : "login"}-${key}`).flex_none().h(24).px(9).flex().items_center().rounded(6).border_1().border_color(t.input)
         .bg(t.raised).text_size("small").font_medium().text_color(t.foreground).cursor_pointer().role("button").hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); off ? connect() : signIn(); }).child(off ? "Connect" : "Sign in"))] : [];
   }
@@ -549,12 +565,7 @@ export class SpaceList {
     this.tall = rows.length * one;
     let before = 0;
     const remote = this.remotes(rows.map(r => r.w), box?.machines);
-    const loading = m => {
-      const layout = ms.find(k => k.name === m)?.layout;
-      return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
-        || sp.some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
-    };
-    const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(8).items_center().when(collapsed, el => el.justify_center()).text_size("small").text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const loading = m => this.loading(m, sp, ms), loadingRow = m => this.loadingRow(t, m, collapsed);
     if (!remote.length && !box) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       this.activeAt = rows.findIndex(r => r.w.active);
@@ -575,8 +586,7 @@ export class SpaceList {
       if (!collapsed && rebuilt) {
         before += 1;
         this.tall += 28 - mine.length * one;
-        // Why it failed, on a line of its own: beside the name it would push that out.
-        const why = box && repair?.error ? [div().id(`machine-error-${m}`).px(8).pb(5).flex_none().min_w(0).truncate().text_size("small").line_height(1.4).text_color(t.dim).tooltip(repair.error).child(repair.error)] : [];
+        const why = box ? this.failure(t, now, m) : [];
         before += why.length;
         return box ? this.frame(t, [head, ...why], away ?? repair) : [head];
       }
@@ -605,14 +615,14 @@ export class SpaceList {
   }
 
   // Folded: the space's letter in its color, with a dot for how its agents are doing.
-  tile({ w, tree }, t, fill, off) {
+  tile({ w, tree }, t, fill, off, to = w) {
     const size = tree ? 24 : 30, emoji = EMOJI.exec(w.name)?.[0];
     return h_flex().relative().h(size + 8).flex_none().items_center().justify_center()
       .when(w.active, el => el.child(foldedBar(fill)))
       .child(h_flex().id(`space-${w.id}`).relative().size(size).rounded(8).items_center().justify_center().cursor_pointer()
         .when(w.active, el => el.bg(emoji ? t.selected : fill))
         .hover(s => s.opacity(0.85))
-        .tooltip(w.name).on_click(() => run("space.select", { id: w.id })).on_mouse_down("right", () => this.menu(w))
+        .tooltip(w.name).on_click(() => run("space.select", { id: to.id })).on_mouse_down("right", () => this.menu(to))
         .when(!w.active, el => el.child(div().absolute().top(0).left(0).size(size).rounded(8).bg(emoji ? t.raised : fill).opacity(emoji ? 1 : 0.22)))
         .child(emoji ? div().text_size(size / 2).child(emoji) : letterMark(w.name, w.active ? fill : null, size, size / 2, fill))
         .children([off ? null : badge(t, w.status)].filter(Boolean)))
@@ -749,6 +759,8 @@ export class SpaceList {
       counts.set(color, counts.get(color) + 1);
       changed = true;
     }
+    // The parts of one space have one color, the first one's.
+    for (const [first, ...others] of joined(sp).values()) for (const part of others) if (colors[part.id] !== colors[first.id]) { colors[part.id] = colors[first.id]; changed = true; }
     if (changed) setShared("space.colors", colors);
     return box?.by === "space" ? spaceBoxes(this, t, collapsed, sp, ms, colors, box) : this.grouped(t, collapsed, sp, ms, colors, box);
   }

@@ -181,8 +181,9 @@ export default class SheetSide extends View {
     const list = agents(), worst = some => urgent.find(status => some.some(a => a.status === status && !awayOf(machineOf(a)))) ?? null;
     const machines = [null, ...this.spaces.remotes(sp, list.map(machineOf))];
     if (bySpace()) {
-      const ids = [...sp.map(s => s.id), null], rows = this.agents.rows(t, folded, ids, "space"), of = id => rows[ids.indexOf(id)] ?? [];
-      return { by: "space", machines, agents: of, loose: () => of(null), front: () => this.agents.front,
+      // Keys go from agent to agent as they stand here, so the list says in which order its parts are.
+      const agentsOf = parts => { const ids = [...parts, null], rows = this.agents.rows(t, folded, ids, "space"); return id => rows[ids.indexOf(id)] ?? []; };
+      return { by: "space", machines, agentsOf, front: () => this.agents.front,
         status: some => worst(list.filter(a => some.includes(a.space) && !a.background)) };
     }
     const guests = guestsOf(sp), of = m => list.filter(a => machineOf(a) === m), rows = this.agents.rows(t, folded, machines);
@@ -235,8 +236,10 @@ export default class SheetSide extends View {
       .when(boxed && folded, el => el.child(h_flex().flex_none().justify_center().child(this.button(t, "sheet-group", by === "space" ? "layers" : "server", `Grouped by ${by}`, () => this.groupMenu()))))
       .child(v_flex().id(by === "space" ? "sheet-groups" : "sheet-spaces").flex_1().min_h(0).px(boxed ? folded ? 5 : 6 : folded ? 0 : 8).when(boxed, el => el.pt(4))
         .overflow_y_scrollbar().mode("hover").track_scroll(scroll)
-        .on_size_change((_size, cx) => {
-          if (this.spaces.activeAt < 0) return;
+        .on_size_change(({ height }, cx) => {
+          // It also says so when the grouping changes: that list stays where it was.
+          if (this.spaces.activeAt < 0 || height === this.tall) return;
+          this.tall = height;
           this.reveal(scroll);
           cx.notify();
         })

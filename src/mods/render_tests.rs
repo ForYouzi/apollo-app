@@ -964,9 +964,35 @@ fn a_space_has_a_box_with_a_part_for_each_machine(cx: &mut TestAppContext) {
     // Folded to icons.
     let strip = draw(cx, "space", 56, true, none);
     order(&strip, &["\"sheet-group\"", "\"space-s1\"", "\"agent-t1\"", "\"agent-devbox/t1\"", "\"space-s2\"", "\"agent-t4\""]);
+    // There the tile is the whole space's: in front or waiting in any of its parts.
+    let other = draw(cx, "space", 56, true, &|v| for space in v.get_mut("spaces").unwrap().as_array_mut().unwrap() { space["active"] = json!(space["id"] == "devbox/s7"); });
+    let tile = |tree: &str| { let at = tree.find("Str(\"space-s1\")").unwrap(); tree[at..at + tree[at..].find("Str(\"agent-").unwrap()].to_owned() };
+    let blocked = fixture(true, json!({}), json!({}))["theme"]["blocked"].as_str().unwrap().to_owned();
+    assert!(tile(&other).contains(&blocked) && other[..other.find("Str(\"space-s1\")").unwrap()].contains(".left[Number(0.0)] .top[Number(8.0)]"), "{other}");
     // One without a tab that is in the background stands outside of every space.
     let loose = draw(cx, "space", 268, true, &|v| v.get_mut("agents").unwrap()[2]["background"] = json!(true));
     order(&loose, &["\"space-s2\"", "text \"Background\"", "\"agent-t4\""]);
+    // Two spaces on a machine that the person disconnected: each has its button, with a name of its own.
+    let off = draw(cx, "space", 268, false, &|v| {
+        v.get_mut("machines").unwrap()[1]["off"] = json!(true);
+        v.get_mut("spaces").unwrap().as_array_mut().unwrap().push(json!({"id":"devbox/s8","index":1,"name":"Tests","folder":"/far","machine":"devbox","active":false,"status":"idle","tabs":[]}));
+    });
+    for id in ["devbox/s7", "devbox/s8"] { assert_eq!(off.matches(&format!("Str(\"machine-connect-{id}\")")).count(), 1, "{off}"); }
+    // A machine without a space is here only while it is not known yet, or needs the person.
+    let bare = |cx: &mut TestAppContext, layout: &str, connected: bool| draw(cx, "space", 268, connected, &|v| {
+        v.get_mut("machines").unwrap()[1]["layout"] = json!(layout);
+        v.get_mut("spaces").unwrap().as_array_mut().unwrap().pop();
+        v.get_mut("agents").unwrap().as_array_mut().unwrap().retain(|agent| !agent["address"].as_str().unwrap().contains('/'));
+    });
+    assert!(!bare(cx, "ready", true).contains("\"machine-devbox\"") && bare(cx, "unavailable", false).contains("\"machine-devbox\""));
+    assert!(bare(cx, "loading", true).contains("text \"Loading…\""));
+    // The end of a long name is what tells it from the next one.
+    let long = draw(cx, "space", 268, true, &|v| {
+        v.get_mut("machines").unwrap()[1]["name"] = json!("build-server-01");
+        let agents = v.get_mut("agents").unwrap(); agents[3]["address"] = json!("build-server-01/t1");
+        let spaces = v.get_mut("spaces").unwrap(); spaces[2]["machine"] = json!("build-server-01");
+    });
+    assert!(card(&long, "agent-build-server-01/t1").contains("text \"build…ver-01\""), "{long}");
 }
 
 /// Another machine: a box for each, with its own spaces and agents. While one is away nothing on it

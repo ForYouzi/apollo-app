@@ -53,7 +53,7 @@ function onOneMachine(family) {
 const indent = (depth, narrow) => Math.min(depth, 2) * (narrow ? 8 : 16);
 
 // A name that has to be short: what tells `box-1` from `box-2` is at its end.
-export const brief = name => { const signs = [...name]; return signs.length > 12 ? `${signs.slice(0, 5).join("")}…${signs.slice(-6).join("")}` : name; };
+const brief = name => { const signs = [...name]; return signs.length > 12 ? `${signs.slice(0, 5).join("")}…${signs.slice(-6).join("")}` : name; };
 // Where something is, at the right end of a card's second line.
 const chip = ({ glyph, text, color }, off) => h_flex().h(17).px(5).gap(4).flex_none().items_center().rounded(5).border_1()
   .border_color(tint(color, "99") ?? color).text_color(color).font_medium().when(off, el => el.opacity(0.6))
@@ -267,7 +267,7 @@ export class AgentList {
     const named = new Map(ordered.map(({ agent }) => [agent.address, agent.names.short]));
     const tile = ({ agent: a, state }) => {
       const name = named.get(a.address), away = awayOf(machineOf(a));
-      return h_flex().relative().h(42).flex_none().items_center().justify_center()
+      const card = h_flex().relative().h(42).flex_none().items_center().justify_center()
         .when(Boolean(a.focused), el => el.child(foldedBar(spaceColor(t, a))))
         .child(h_flex().id(`agent-${a.address}`).relative().size(34).rounded(9).items_center().justify_center().cursor_pointer()
           .bg(a.focused ? here(t) : tint(spaceColor(t, a), "38") ?? t.raised).hover(s => s.bg(t.hover))
@@ -276,6 +276,8 @@ export class AgentList {
           .child(div().when(Boolean(away) || (state === "idle" && !a.focused), el => el.opacity(away ? 0.4 : 0.55))
             .child(appIcon(a.program, 18, t) ?? div().text_color(t.foreground).child([...name][0]?.toUpperCase() ?? "?")))
           .children([away ? null : badge(t, state)].filter(Boolean)));
+      if (a.focused) this.front = card;
+      return card;
     };
 
     const hidden = foldedGroups();

@@ -620,3 +620,56 @@ test("agents in the background are a group of their own at the end", async () =>
   rows(false);
   expect([orders.at(-1)![0], texts[texts.indexOf("Background") + 1]]).toEqual(["t3", "5"]);
 });
+
+// An element that takes every call, and keeps what some of them were given.
+const element = (keep: Record<string, any[]>) => {
+  const el: any = new Proxy({}, { get: (_, key: string) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { keep[key]?.push(args[0]); return el; } });
+  return el;
+};
+
+test("each grouping of the sidebar keeps its place in its list", async () => {
+  const keep = { on_size_change: [] as any[] }, el = element(keep), store: Record<string, any> = {}, went: [string, number][] = [];
+  const handle = (by: string) => ({ scroll_to_item: (at: number) => went.push([by, at]) });
+  const Side = await load("sheet-side", "main.js", "SheetSide", {
+    View: class {}, div: () => el, h_flex: () => el, v_flex: () => el, icon: () => el, image: () => el, settings: () => ({}), updates: () => ({ app: {} }), formatShortcut: () => "", directKey: () => "", checking: () => true, layout: () => null, findNode: () => null, window: () => ({}),
+    spaces: () => [{ id: "s1", active: true }], agents: () => [], shared: (key: string) => store[key], bySpace: () => store["sidebar.group"] === "space",
+  });
+  const side = Object.assign(new Side(), { part: "machines", agents: {}, revealed: new Map(), scrolls: { machine: handle("machine"), space: handle("space") }, boxes: () => null, spaces: { activeAt: 7, pressed: null, rows: () => [] } });
+  const draw = (height: number) => { keep.on_size_change.length = 0; side.spaceList({}, false, true, 268); for (const told of keep.on_size_change) told({ height }, { notify() {} }); return went.splice(0); };
+  expect(draw(600).length).toBeGreaterThan(0); // What is in front is in view at first.
+  expect(draw(600)).toEqual([]);
+  store["sidebar.group"] = "space";
+  expect(draw(600)).toEqual([["space", 7]]);
+  delete store["sidebar.group"];
+  expect(draw(600)).toEqual([]); // Back, a new element says its size again: nobody moved this list.
+  expect(draw(400)).toEqual([["machine", 7]]); // A window that got lower.
+});
+
+test("grouped by space, keys go through the agents as they stand there", async () => {
+  const part = (id: string, machine: string | null, group?: string) => ({ w: { id, machine, group, name: id } });
+  const [shop, docs, far] = [part("s1", null, "g-1"), part("s2", null), part("devbox/s7", "devbox", "g-1")], asked: any[] = [], el = element({});
+  const spaceBoxes = await load("sheet-side", "groups.js", "spaceBoxes", {
+    div: () => el, svg: () => el, h_flex: () => el, markFill: () => "#111111", trying: () => false, run() {}, openMenu() {},
+    joined: await load("sheet-side", "agents.js", "joined"), keyOf: await load("sheet-side", "agents.js", "keyOf"),
+  });
+  const list: any = { pressed: null, ordered: () => [shop, docs, far], foldedSpaces: () => new Set(), frame: (_t: any, rows: any[]) => rows, spaceHead: () => el, where: () => el, stateOf: () => ({ connected: true }), failure: () => [], guidance: () => [], remotes: () => [] };
+  spaceBoxes(list, {}, false, [shop.w, docs.w, far.w], [], {}, { agentsOf: (ids: string[]) => { asked.push(ids); return () => []; }, front() {}, status: () => null, machines: [] });
+  expect(asked).toEqual([["s1", "devbox/s7", "s2"]]);
+});
+
+test("the parts of a space have one color, and the folds of spaces that are gone are forgotten", async () => {
+  const store: Record<string, any> = { "space.colors": { s1: "ansi1", "devbox/s7": "ansi2" } }, local = new Map([["spaces.folded", '["gone"]']]);
+  const spaces = [{ id: "s1", name: "Shop", group: "g-1" }, { id: "devbox/s7", name: "Shop", machine: "devbox", group: "g-1" }];
+  const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+    spaces: () => spaces, panes: () => [], machines: () => [], machineRecords: () => null, checking: () => true, spaceBoxes: () => [], joined: await load("sheet-side", "agents.js", "joined"),
+    localStorage: { getItem: (key: string) => local.get(key) ?? null, setItem: (key: string, value: string) => local.set(key, value) },
+    shared: (key: string) => structuredClone(store[key] ?? null), setShared: (key: string, value: any) => { store[key] = structuredClone(value); },
+  });
+  const list = new SpaceList({}, true);
+  list.rows({}, false, spaces, { by: "space" });
+  expect(store["space.colors"]).toEqual({ s1: "ansi1", "devbox/s7": "ansi1" });
+  list.foldSpace("g-1", true, new Set(["g-1"]));
+  expect(JSON.parse(local.get("spaces.folded")!)).toEqual(["g-1"]);
+  list.foldSpace("g-1", false, new Set(["g-1"]));
+  expect(JSON.parse(local.get("spaces.folded")!)).toEqual([]);
+});

@@ -130,8 +130,16 @@ const menus: Record<string, () => void> = {
 const fromMenu = (tab: string, target: any, git?: string) => { for (const [, name, args] of items({ tab, target }, git)) if (name !== "menu") name === "worktree" ? openOverlay({ mod: "worktree", props: args }) : run(name, args); };
 const fromSidebar = (menu: string) => {
   const it = Object.assign(Object.create(SidebarMenu.prototype), { options: { menu, space: here().space.id }, git: "linked" });
-  for (const item of menu === "space" ? it.spaceItems() : it.machines()) item.action();
+  for (const item of menu === "space" ? it.spaceItems() :  it.machines()) item.action();
 };
+
+test("the grouping menu has what there is, with what is chosen", () => {
+  const items = () => (Object.assign(Object.create(SidebarMenu.prototype), { options: { menu: "group" } }) as any).groupItems() as any[];
+  expect(items().map((i) => [i.label, i.checked])).toEqual([["Machine", true], ["Space", false], ["Priority", true], ["Grouped by space", false]]);
+  asked = [];
+  for (const item of items()) item.action();
+  expect(asked.map((a) => [a.name, a.args.by])).toEqual([["sidebar.group", "machine"], ["sidebar.group", "space"], ["agent.sort", "priority"], ["agent.sort", "space"]]);
+});
 
 test("what the menus do is in the palette", () => {
   const all = (where: string) => { for (const [of, open] of Object.entries(menus)) { asked = []; open(); expect(asked.length).toBeGreaterThan(1); expect([where, of, missing(asked)]).toEqual([where, of, []]); } };
