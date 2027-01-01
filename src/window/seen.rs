@@ -4,6 +4,9 @@ use super::*;
 use crate::mirror::{local, qualify};
 use serde::{Deserialize, Serialize};
 
+/// `seen.json` is another one: the mods that the person has seen.
+const FILE: &str = "machines-seen.json";
+
 /// Ids and addresses in it are those of that machine, as it can get another name meanwhile.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -19,7 +22,7 @@ struct SeenAgent { app: Option<String>, word: Option<String> }
 
 pub(super) type AllSeen = std::collections::BTreeMap<String, Seen>;
 
-pub(super) fn load() -> AllSeen { std::fs::read_to_string(file("seen.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default() }
+pub(super) fn load() -> AllSeen { std::fs::read_to_string(file(FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default() }
 
 impl AppWindow {
     /// As it is now, by the id of each machine. One that is away stays as it was.
@@ -39,7 +42,7 @@ impl AppWindow {
             };
             self.seen_last.insert(self.sure(machine), seen);
         }
-        if self.seen_last != before { let _ = write_atomic(&file("seen.json"), &(serde_json::to_string(&self.seen_last).unwrap_or_default() + "\n")); }
+        if self.seen_last != before { let _ = write_atomic(&file(FILE), &(serde_json::to_string(&self.seen_last).unwrap_or_default() + "\n")); }
     }
 
     /// A machine that was not read since the start shows what was there last.

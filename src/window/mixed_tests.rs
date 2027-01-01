@@ -243,6 +243,21 @@ fn close_around_unseen(cx: &mut gpui::TestAppContext) {
     run(cx, "tab.close", json!({"id":"w1:t1","keep_agents":true}));
     assert!(ended(&requests).is_empty() && seen(cx).contains(&"zeta/w1:t1: zeta/t1 t2".to_owned()), "{:?}", seen(cx));
     view.update_in(cx, |this, _, _| assert!(this.detached("t1").is_some()));
+    // A shell of zeta beside an agent of here: it ends there, and the agent runs on.
+    let pane = view.update_in(cx, |this, _, _| this.model.pane_of("t20").unwrap());
+    view.update_in(cx, |this, _, _| {
+        this.model.agents.remove("zeta/t1");
+        let agent = this.model.address_of(&pane).unwrap();
+        this.live.insert("zeta/t1".into(), json!({"address":"zeta/t1","state":"live","labels":{}}));
+        this.live.insert(agent.clone(), json!({"address":agent,"state":"live","labels":{}}));
+        this.model.agents.insert(agent, crate::model::Agent { word: Some("working".into()), running: true, ..Default::default() });
+    });
+    run(cx, "pane.move", json!({"pane":"zeta/w1:p1","to":pane}));
+    requests.try_iter().for_each(drop);
+    let (tab, agent) = view.update_in(cx, |this, _, _| (this.model.tab_of(&pane).unwrap().id.clone(), this.model.address_of(&pane).unwrap()));
+    run(cx, "tab.close", json!({"id":tab,"keep_agents":true,"confirmed":true}));
+    assert_eq!(ended(&requests), ["zeta/t1"]);
+    view.update_in(cx, |this, _, _| assert!(this.detached(&agent).is_some() && !this.closing_terminals.contains_key(&agent)));
     // What the tab shows of another machine is no agent either: it ends there. The agent beside it, of here, runs on.
     run(cx, "tab.close", json!({"id":"box/w1:t1","keep_agents":true,"confirmed":true}));
     assert_eq!(ended(&requests), ["box/t1"]);
@@ -250,6 +265,50 @@ fn close_around_unseen(cx: &mut gpui::TestAppContext) {
         assert!(this.detached("t3").is_some() && !this.closing_terminals.contains_key("t3"));
         assert_eq!(panes_of(this, "box"), Vec::<String>::new());
     });
+}
+
+#[test]
+fn a_tab_that_keeps_its_agents_keeps_the_shell_that_started_one() {
+    in_own_process("keep_starters");
+}
+
+#[gpui::test]
+fn keep_starters(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("keep_starters") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    view.update_in(cx, |this, window, cx| {
+        this.model.agents.remove("t2");
+        this.live.insert("box/t8".into(), json!({"address":"box/t8","state":"live","parent":"t2","die_with_parent":true,"labels":{}}));
+        this.model.agents.insert("box/t8".into(), crate::model::Agent { word: Some("working".into()), running: true, ..Default::default() });
+        assert_eq!(this.run_as("tab.close", json!({"id":"w1:t1","keep_agents":true}), true, window, cx), json!({"ok":true}));
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |this, _, _| assert!(this.detached("t1").is_some() && this.detached("t2").is_some()));
+    assert!(ended(&requests).is_empty());
+}
+
+#[test]
+fn a_split_beside_a_program_of_here_in_a_tab_of_another_machine_starts_here() {
+    in_own_process("split_here_shown_there");
+}
+
+#[gpui::test]
+fn split_here_shown_there(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("split_here_shown_there") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args: serde_json::Value| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    let pane = run(cx, "pane.move", json!({"pane":"w1:p3","to":"box/w1:p1"}))["pane"].clone();
+    requests.try_iter().for_each(drop);
+    run(cx, "pane.split", json!({"pane":pane,"direction":"right"}));
+    let started: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.run").map(|(_, p)| p["on"].clone()).collect();
+    assert_eq!(started, [serde_json::Value::Null]);
+    assert!(view.update_in(cx, |this, _, _| tabs_seen(this)).contains(&"box/w1:t1: box/t1 t3 t20".to_owned()), "{:?}", view.update_in(cx, |this, _, _| tabs_seen(this)));
 }
 
 #[test]
@@ -272,6 +331,9 @@ fn alone_elsewhere(cx: &mut gpui::TestAppContext) {
     run(cx, "pane.close", json!({"pane":"w2:p1"}));
     requests.try_iter().for_each(drop);
     assert_eq!(seen(cx), ["w1:t1: t1 t2", "w1:t2: t3", "w2:t1: box/t1", "zeta/w1:t1: zeta/t1"]);
+    // In the space where it is seen it is already.
+    assert_eq!(run(cx, "pane.move", json!({"pane":pane,"to":"w2"}))["pane"], pane);
+    assert_eq!(seen(cx)[2], "w2:t1: box/t1");
     run(cx, "pane.move", json!({"pane":pane,"to":"tab"}));
     assert_eq!(seen(cx), ["w1:t1: t1 t2", "w1:t2: t3", "zeta/w1:t1: zeta/t1", "box/w1:t1: box/t1"]);
 
@@ -311,6 +373,9 @@ fn mixed_names(cx: &mut gpui::TestAppContext) {
         this.documents_updated(Some(json!({"machines":[{"id":"id-zeta","name":"box","state":"connected"},{"id":"id-box","name":"zeta","state":"connected"}]})), vec![], window, cx);
         assert_eq!(tabs_seen(this), ["w1:t1: t2", "w1:t2: t3 zeta/t1", "w2:t1: t4", "box/w1:t1: box/t1 t1"]);
         assert_eq!(this.at_home(&pane), "zeta/w1:p1", "what is done to it goes there");
+        // Another machine has the name of one that is gone, and can't be reached yet.
+        this.documents_updated(Some(json!({"machines":[{"id":"id-new","name":"box","state":"unreachable"},{"id":"id-box","name":"zeta","state":"connected"}]})), vec![], window, cx);
+        assert_eq!(tabs_seen(this)[..3], ["w1:t1: t1 t2", "w1:t2: t3 zeta/t1", "w2:t1: t4"]);
         // One goes: what it showed of here is seen here again, and what ran there is gone.
         this.documents_updated(Some(json!({"machines":[{"id":"id-box","name":"zeta","state":"connected"}]})), vec![], window, cx);
         assert_eq!(tabs_seen(this), ["w1:t1: t1 t2", "w1:t2: t3 zeta/t1", "w2:t1: t4"]);

@@ -119,7 +119,7 @@ for (const sort of ["priority", "grouped"]) test(`${sort}: a row is called as co
   }));
   const { agents } = harness({
     agents: () => list, layout: () => ({ id: "sidebar", size: { px: 268 } }), shared: () => sort,
-    theme: () => ({}), setAgentOrder() {},
+    settings: () => ({}), theme: () => ({}), setAgentOrder() {},
     div: element, v_flex: element, h_flex: element, svg: element, image: element,
   });
   const rows = () => {
@@ -148,7 +148,7 @@ function childRender(sort: string, { width = 268, children = [] as Record<string
   const { agents, writes } = harness({
     agents: () => list,
     layout: () => ({ id: "sidebar", size: { px: width } }), shared: () => sort, machineLabel: (name: string) => name,
-    theme: () => ({}), setAgentOrder: (order: string[]) => orders.push(order),
+    settings: () => ({}), theme: () => ({}), setAgentOrder: (order: string[]) => orders.push(order),
     div: element, v_flex: element, h_flex: element, svg: element, image: element,
   });
   const clicks = new Map<string, () => void>();
@@ -211,7 +211,7 @@ for (const width of [268, 44]) test(`the focused agent's row is marked as select
   const { agents } = harness({
     agents: () => list, focused: () => ({ agent: "t2" }),
     layout: () => ({ id: "sidebar", size: { px: width } }), shared: () => "grouped",
-    theme: () => ({ selected: "selected", hover: "hover" }), setAgentOrder() {},
+    settings: () => ({}), theme: () => ({ selected: "selected", hover: "hover" }), setAgentOrder() {},
     div: element, v_flex: element, h_flex: element, svg: element, image: element,
   });
   const fills = new Map<string, unknown>();

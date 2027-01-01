@@ -414,7 +414,7 @@ test("every agent has its space's color, as the space's card does, and only your
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "bg" || key === "opacity") seen.push([key, args[0]]); return el; } });
   const agent = (n: number, focused: boolean) => ({ address: `t${n}`, pane: `p${n}`, tab: `b${n}`, space: `s${n}`, space_name: `S${n}`, status: "working", focused, program: { name: "Claude", icon: "x.svg", agent: true }, seq: n, names: { short: "Fix it" } });
   const h = await harness({
-    agents: () => [agent(1, true), agent(2, false)], shared: (key: string) => key === "space.colors" ? { s1: "#111111", s2: "#222222" } : null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null,
+    agents: () => [agent(1, true), agent(2, false)], shared: (key: string) => key === "space.colors" ? { s1: "#111111", s2: "#222222" } : null, setAgentOrder() {}, settings: () => ({}), layoutOptions: () => ({}), focused: () => null,
     markFill: (_t: any, color: string) => color, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f", hover: "#444444" };
@@ -528,7 +528,7 @@ test("those an agent started stand below it, set in, and move with it in every o
   const opened: any[] = [], orders: string[][] = [];
   let grouped = false;
   const h = await harness({
-    agents: () => list, spaces: () => [], shared: (key: string) => key === "agents.sort" && grouped ? "grouped" : null, setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name,
+    agents: () => list, spaces: () => [], shared: (key: string) => key === "agents.sort" && grouped ? "grouped" : null, setAgentOrder: (order: string[]) => orders.push(order), settings: () => ({}), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name,
     openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: (path: string) => { icons.push(path); return el; }, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();
@@ -560,7 +560,7 @@ test("those an agent started stand below it, set in, and move with it in every o
 
   // In the box of the machine it runs on. There its starter isn't above it, so it says who that is.
   expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([7, 1]);
-  expect(texts).toContain("by tests · Shop · <1m");
+  expect(texts.join(" ")).toContain("review Working · by tests · Shop · <1m");
   expect(sets.find(([address]) => address === "devbox/t4")).toEqual(["devbox/t4", 0]);
   // Only one with a pane of its own is pinned; what it started goes with it.
   list = list.map(a => ["t6", "t2"].includes(a.address) ? { ...a, pinned: true } : a);
@@ -591,7 +591,7 @@ test("agents in the background are a group of their own at the end", async () =>
   let grouped = false, hidden: string[] = [];
   const h = await harness({
     agents: () => list, spaces: () => [], shared: (key: string) => key === "agents.sort" ? grouped ? "grouped" : null : key === "agents.folded" ? hidden : null, setShared: (...args: any[]) => told.push(args),
-    setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+    setAgentOrder: (order: string[]) => orders.push(order), settings: () => ({}), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();
   const rows = (folded: boolean, boxes: any = null) => { handlers = []; texts = []; ids = []; return view.rows(theme, folded, boxes); };
@@ -602,7 +602,7 @@ test("agents in the background are a group of their own at the end", async () =>
     expect(orders.at(-1)!.slice(1, 3)).toEqual(["t2", "t6"]); // With the one that it started.
     expect(texts.slice(texts.indexOf("Background"), texts.indexOf("Background") + 2)).toEqual(["Background", "6"]);
     for (const name of ["Fix the flaky test", "Release", "server", "Claude", "tests", "Reviewer"]) expect(texts).toContain(name);
-    expect(texts.filter(text => text.startsWith("Shop ·")).length).toBe(grouped ? 5 : 6); // Each says its space.
+    expect(texts.filter(text => text === "· Shop").length).toBe(grouped ? 5 : 6); // Each says its space.
     expect(rows(true).length).toBe(7);
   }
   // A click shows it over the tab, as an agent that another one started.

@@ -68,14 +68,14 @@ impl AppWindow {
         };
         // One that runs on another machine goes back to that, also when nothing else is in its tab here.
         let (home, seen_elsewhere) = (self.at_home(&pane), self.is_shown_from_elsewhere(&pane));
-        let alone = tab.root.panes().len() == 1 && !seen_elsewhere;
+        let alone = tab.root.panes().len() == 1;
         let new_tab = |of: &str| self.new_tab_spot(of, "", false, focus);
         let there = self.model.space(to).or_else(|| self.model.space_of(to));
         let spot = match to {
-            "tab" => (!alone).then(|| new_tab(&space.id)),
+            "tab" => (!alone || seen_elsewhere).then(|| new_tab(&space.id)),
             "space" => {
                 let folder = self.model.address_of(&pane).and_then(|a| self.cwds.get(&a).cloned()).or_else(|| self.folder_at(&home)).unwrap_or_else(|| space.folder.clone());
-                (!alone || space.tabs.len() > 1).then_some(Spot::NewWorkspace { cwd: folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None })
+                (!alone || space.tabs.len() > 1 || seen_elsewhere).then_some(Spot::NewWorkspace { cwd: folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None })
             }
             _ => match there {
                 None => return Err(format!("no tab, space or pane {to:?}")),

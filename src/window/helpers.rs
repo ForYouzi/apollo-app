@@ -9,6 +9,8 @@ const GROUP: &str = "apollo.group";
 /// that runs on: core here forgot about it in a restart.
 const ENDS: Duration = Duration::from_secs(10);
 
+const AGAIN: Duration = Duration::from_secs(60);
+
 impl AppWindow {
     /// The space of the agent that started this one, or that one's starter. Else the one that its label says.
     fn home_of(&self, address: &str) -> Option<&model::Space> {
@@ -61,9 +63,13 @@ impl AppWindow {
             if has.as_deref() == Some(&mark.id) || self.marked.get(&address) == Some(&mark.id) { continue; }
             self.marked.insert(address.clone(), mark.id.clone());
             let (core, sure) = (self.core.clone(), self.sure_address(&address));
-            cx.background_executor().spawn(async move {
-                let Err(e) = core.call("terminal.label", json!({ "terminal": sure, "labels": { GROUP: mark.id } })) else { return };
+            cx.spawn(async move |this, cx| {
+                let told = cx.background_executor().spawn(async move { core.call("terminal.label", json!({ "terminal": sure, "labels": { GROUP: mark.id } })) }).await;
+                let Err(e) = told else { return };
                 logs::error!("cannot note the space of {}: {}", logs::terminal(&address), logs::why(e.as_ref()));
+                // Once more with a later listing.
+                cx.background_executor().timer(AGAIN).await;
+                let _ = this.update(cx, |this, _| this.marked.remove(&address));
             }).detach();
         }
         self.marked.retain(|address, _| self.live.contains_key(address));

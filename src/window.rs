@@ -2770,7 +2770,7 @@ impl AppWindow {
             // Only the last listing counts: a name can go to another machine in between.
             let before = std::mem::replace(&mut self.machine_names, names.clone());
             // Names can be passed on, even swapped: first every old one is given up, then the new ones are taken.
-            let mut moved = Vec::new();
+            let (mut moved, mut dropped) = (Vec::new(), false);
             for (id, old) in before.iter().filter(|(id, old)| names.get(*id) != Some(*old)) {
                 let taken = names.values().any(|name| name == old);
                 if !names.contains_key(id) && !taken { continue; } // Gone: below.
@@ -2788,6 +2788,7 @@ impl AppWindow {
                 match names.get(id) {
                     Some(new) => moved.push((between, new, slot)),
                     None => {
+                        dropped = true;
                         self.model.spaces.retain(|s| s.machine.as_ref() != Some(&between));
                         self.model.agents.retain(|address, _| !on(address, &between));
                     }
@@ -2824,7 +2825,7 @@ impl AppWindow {
             }
             let before = self.documents.len();
             self.documents.retain(|m, _| m.is_empty() || states.contains_key(m.as_str()));
-            if self.documents.len() != before { self.show_layouts(None); }
+            if dropped || self.documents.len() != before { self.show_layouts(None); }
             if self.popup_is_gone() { self.close_overlay(shell_run::POPUP, window, cx); }
             changed |= !off.keys().eq(self.machines_off.keys());
             self.machines_off = off;
@@ -3793,7 +3794,8 @@ impl AppWindow {
     }
 
     fn split_machine(&self, address: Option<&str>, space: &str) -> Option<String> {
-        address.and_then(|a| a.split_once('/').map(|(m, _)| m.to_owned())).or_else(|| self.machine_of(space))
+        // One of here can be in a tab of another machine.
+        address.map_or_else(|| self.machine_of(space), |address| shared::on(address).map(str::to_owned))
     }
 
     fn prepare_split(&mut self, pane: Option<String>, axis: Axis, ratio: f32, argv: Option<Vec<String>>, folder: Option<String>, focus: bool, window: &Window) -> Result<TerminalLaunch, String> {
@@ -4855,7 +4857,7 @@ impl AppWindow {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
                 if crate::apc::of_apollo_tui(t, &self.live) { return self.fail(OF_APOLLO_TUI); }
-                let ends = self.closing_programs(vec![t.to_owned()], None);
+                let ends = self.what_ends(vec![t.to_owned()], Vec::new(), Vec::new());
                 match self.asks_first("End agent?", "terminal.kill", json!({ "terminal": t }), a, &ends, person, window, cx) { Ok(false) => {} Ok(true) => return, Err(why) => return self.fail(why) }
                 self.kill_tree(t, person, cx);
             }

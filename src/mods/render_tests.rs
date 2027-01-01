@@ -952,6 +952,11 @@ fn a_space_has_a_box_with_a_part_for_each_machine(cx: &mut TestAppContext) {
     assert!(card(&machine, "agent-devbox/t2").contains("by Fix the login") && !card(&machine, "agent-t1").contains("text \"Shop\""), "{machine}");
     assert!(machine.contains("Orders API runs on devbox and works for Shop, which is on this computer"), "{machine}");
 
+    // In the order by space, too: its name is no heading again in the box of another machine.
+    let sorted = draw(cx, "machine", 268, true, &|v| { v.get_mut("shared").unwrap()["agents.sort"] = json!("grouped"); });
+    for (id, n) in [("agent-section-space-s1", 1), ("agent-section-space-devbox/s7", 0), ("agent-section-guests", 0)] { assert_eq!(sorted.matches(&format!("Str(\"{id}\")")).count(), n, "{id}: {sorted}"); }
+    assert!(card(&sorted, "agent-devbox/t1").contains("text \"Shop\""), "{sorted}");
+
     // What is in front has the frame, in both.
     let framed = |tree: &str, id: &str, color: &str| { let at = tree.find(&format!("Str(\"{id}\")")).unwrap(); tree[..at].rfind(".border_color").map(|from| tree[from..at].contains(color)) == Some(true) };
     let accent = fixture(true, json!({}), json!({}))["theme"]["accent"].as_str().unwrap().to_owned();
@@ -1727,7 +1732,7 @@ fn the_question_before_a_close_names_what_ends_and_what_runs_on(cx: &mut TestApp
     let staged = Staged::new();
     let many: Vec<_> = (10..20).map(|n| format!("t{n}")).collect();
     let mut p = props();
-    for (key, value) in [("title", json!("Close Shop?")), ("command", json!({"name": "space.close", "args": {"id": "s1"}})), ("changed", json!(true)), ("most", json!(8)), ("starts", json!(1)),
+    for (key, value) in [("title", json!("Close Shop?")), ("command", json!({"name": "space.close", "args": {"id": "s1"}})), ("changed", json!(true)), ("starts", json!(1)),
         ("groups", json!([{"title":"These end now","tone":"blocked","programs":["t1"]}, {"title":"These run on","tone":"foreground","programs":["devbox/t1"]}, {"title":"More","tone":"foreground","programs":many}]))] { p[key] = value; }
     let mut values = fixture(true, p, updates("current", "current"));
     let program = json!({"key":"pi","name":"Pi","icon":null,"tint":true,"agent":true});
@@ -1736,7 +1741,7 @@ fn the_question_before_a_close_names_what_ends_and_what_runs_on(cx: &mut TestApp
     values.insert("terminals".into(), json!([]));
     values.insert("machines".into(), json!([{"name":null,"connected":true},{"name":"devbox","connected":false}]));
     let tree = describe_with_values(cx, &staged, "mods/confirm", values, None).unwrap();
-    for text in ["Close Shop?", "Something changed meanwhile. Please look again.", "Close Shop", "These end now", "Fix the login", "Needs you", "This computer", "and 1 that is only just starting", "These run on", "Orders API", "Needed you", "devbox", "and 2 more"] {
+    for text in ["Close Shop?", "Something changed meanwhile. Please look again.", "Close Shop", "These end now", "Fix the login", "Needs you", "This computer", "and 1 that is only just starting", "These run on", "Orders API", "Needed you", "devbox", "t10", "t19"] {
         assert!(tree.contains(&format!("text \"{text}\"")), "{text}: {tree}");
     }
 }

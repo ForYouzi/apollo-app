@@ -123,11 +123,12 @@ impl AppWindow {
     }
 
     /// The panes of a tab whose agents a person keeps, also one that is stopped behind its shell. One
-    /// that isn't known yet can be an agent.
+    /// that isn't known yet can be an agent. And a shell with an agent that it started, which would end with it.
     pub(super) fn agent_panes(&self, tab: &str) -> Vec<String> {
         let panes = self.model.tab(tab).map(|t| t.root.terminals()).unwrap_or_default();
         let is_agent = |t: &str| self.live.get(t).is_none_or(|r| r["suspended"] == true) || self.model.status(t).is_some();
-        panes.into_iter().filter(|p| p.terminal().is_some_and(is_agent) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
+        let starts_one = |t: &str| self.kill_targets(vec![t.to_owned()]).iter().skip(1).any(|t| self.model.status(t).is_some());
+        panes.into_iter().filter(|p| p.terminal().is_some_and(|t| is_agent(t) || starts_one(t)) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
             .map(|p| p.id.clone()).collect()
     }
 

@@ -224,7 +224,7 @@ fn close_parts(cx: &mut gpui::TestAppContext) {
     // A person who closes it with a key means all of it, and is told what ends.
     run(cx, "space.close", json!({}), true);
     let props = asked(cx).unwrap();
-    assert_eq!((props["title"].as_str(), props["detail"].as_str(), &props["groups"], &props["command"]["args"]["named"]), (Some("Close storefront?"), Some("storefront \u{2014} 3 tabs, 4 terminals"), &Value::Null, &json!(["t1", "t2", "t3", "box/t1"])));
+    assert_eq!((props["title"].as_str(), props["detail"].as_str(), groups(&props)), (Some("Close storefront?"), Some("storefront \u{2014} 3 tabs, 4 terminals"), vec![("These end now".to_owned(), ["t1", "t2", "t3", "box/t1"].map(str::to_owned).to_vec())]));
     assert!(ended(&requests).is_empty(), "nothing ends before the answer");
 
     // Something else is there by the time of the answer: nothing ends, and it asks again.
@@ -332,6 +332,17 @@ fn close_names_helpers(cx: &mut gpui::TestAppContext) {
         this.live.insert(address.into(), json!({"address":address,"state":"live","parent":"t1","die_with_parent":true,"labels":{}}));
         this.model.agents.insert(address.into(), crate::model::Agent { word: Some(state.into()), running: true, ..Default::default() });
     });
+    // While the layout of its machine isn't read, one there can end all the same, and its helpers with it.
+    view.update_in(cx, |this, _, _| {
+        this.documents.get_mut("box").unwrap().available = false;
+        this.live.insert("t7".into(), json!({"address":"t7","state":"live","parent":"box/t1","die_with_parent":true,"labels":{}}));
+        this.model.agents.insert("t7".into(), crate::model::Agent { word: Some("working".into()), running: true, ..Default::default() });
+    });
+    run(cx, "terminal.kill", json!({"terminal":"box/t1"}), true);
+    assert_eq!(asked(cx).unwrap()["command"]["args"]["named"], json!(["box/t1", "t7"]));
+    assert!(run(cx, "terminal.kill", json!({"terminal":"box/t1","named":["box/t1"]}), false)["error"].is_string());
+    assert!(requests.try_iter().all(|(method, _)| method != "terminal.kill"));
+    view.update_in(cx, |this, _, _| { this.live.remove("t7"); this.documents.get_mut("box").unwrap().available = true; });
     helper(cx, "t8", "idle");
     helper(cx, "box/t5", "working");
     view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
@@ -441,7 +452,7 @@ fn close_waits(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
-fn only_a_layout_that_was_read_names_the_others_and_a_device_of_a_network_has_no_parts() {
+fn the_newest_name_counts_also_from_a_machine_that_is_away_and_a_device_of_a_network_has_no_parts() {
     in_own_process("fresh_names");
 }
 
@@ -452,13 +463,18 @@ fn fresh_names(cx: &mut gpui::TestAppContext) {
     let (view, cx, _requests) = with_machines(cx);
     view.update_in(cx, |this, window, cx| {
         this.run("space.join", json!({"id":"w1","with":"box/w1"}), window, cx);
-        // Away, with a newer name in what was kept of it.
-        let group = apollo_layout::Group { name: Some("Old store".into()), named_ms: 1 << 52, ..group_in(this, "box", "w1").unwrap() };
-        let kept = this.documents["box"].shared.layout().apply(&apollo_layout::Intent::Group { workspace: "w1".into(), group: Some(group) }).unwrap().layout;
-        let slot = this.documents.get_mut("box").unwrap();
-        (slot.available, slot.connected, slot.known, slot.seen) = (false, false, false, Some(kept));
-        this.agree_on_names();
-        assert_eq!(group_in(this, "", "w1").unwrap().name.as_deref(), Some("storefront"));
+        // Away. What was kept of it has a newer name that a person gave, and one that an older client gave, without a time.
+        let was = group_in(this, "box", "w1").unwrap();
+        let kept = |this: &super::AppWindow, name: &str, named_ms: u64| this.documents["box"].shared.layout().apply(&apollo_layout::Intent::Group { workspace: "w1".into(), group: Some(apollo_layout::Group { name: Some(name.into()), named_ms, ..was.clone() }) }).unwrap().layout;
+        let mut by_old = kept(this, "storefront", was.named_ms);
+        by_old.workspaces[0].name = Some("Market".into());
+        let newer = kept(this, "Store", was.named_ms + 5);
+        for (layout, counts) in [(by_old, "storefront"), (newer, "Store")] {
+            let slot = this.documents.get_mut("box").unwrap();
+            (slot.available, slot.connected, slot.known, slot.seen) = (false, false, false, Some(layout));
+            this.agree_on_names();
+            assert_eq!(group_in(this, "", "w1").unwrap().name.as_deref(), Some(counts));
+        }
 
         // zeta is a device of an Apollo Network: from there no part starts either, and it gets no mark.
         this.model.apart = ["zeta".to_owned()].into();
@@ -486,6 +502,8 @@ fn seen_own(cx: &mut gpui::TestAppContext) {
         for (address, word) in [("t1", "blocked"), ("box/t1", "working"), ("zeta/t1", "done")] { this.model.agents.insert(address.into(), crate::model::Agent { word: Some(word.into()), running: true, ..Default::default() }); }
         this.save_view();
     });
+    // The list of the mods that the person has seen is another file.
+    assert!(!std::fs::read_to_string(super::file("seen.json")).unwrap_or_default().starts_with('{'));
     let seen = json!(super::seen::load());
     for (machine, word) in [("id-box", "working"), ("id-zeta", "done")] { assert_eq!(seen[machine]["agents"]["t1"]["word"], word, "{seen}"); }
 }

@@ -1,6 +1,6 @@
 // Asks before something destructive, e.g. "Close space?". Opened as a
 // dialog with props { title, detail, command: { name, args } }. With `groups` ([{ title, tone, programs }], by
-// address) it names what happens to each program instead of `detail`, `most` of each group; `starts`: so many more
+// address) it names what happens to each program instead of `detail`; `starts`: so many more
 // are only just starting, and end with the first ones. `changed`: it was asked before, and something else is there by now.
 // The button says what the title asks. Enter confirms (runs the command), Esc cancels.
 
@@ -21,7 +21,7 @@ export default class Confirm extends View {
   }
 
   // What a close does to each program: its name, how it is going and where it runs.
-  programs(t, { groups, most, starts }) {
+  programs(t, { groups, starts }) {
     const known = new Map([...terminals().map((one) => [one.address, one]), ...agents().map((one) => [one.address, one])]);
     const words = { blocked: "Needs you", working: "Working", done: "Done", idle: "Idle" };
     // What was known of it when its machine went away.
@@ -38,8 +38,7 @@ export default class Confirm extends View {
     };
     const rest = (text) => line().pl(25).text_size("small").text_color(t.dim).child(text);
     return groups.map((group, i) => v_flex().flex_none().pb(12).child(div().h(24).text_color(t[group.tone] ?? t.foreground).font_medium().child(group.title))
-      .children(group.programs.slice(0, most).map(row))
-      .when(group.programs.length > most, (el) => el.child(rest(`and ${group.programs.length - most} more`)))
+      .children(group.programs.map(row))
       .when(i === 0 && starts > 0, (el) => el.child(rest(`${group.programs.length ? "and " : ""}${starts} that ${starts === 1 ? "is" : "are"} only just starting`))));
   }
 

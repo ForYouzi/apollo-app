@@ -27,11 +27,9 @@ impl AppWindow {
     /// A part that was away, or that an older client renamed, gets the name that counts.
     pub(super) fn agree_on_names(&mut self) {
         let now_ms = self.time(None);
-        // By what was just read alone: of one that is away nobody knows whether that is still its name.
-        let writes = self.with_sources(|names, from| {
-            let (names, from): (Vec<_>, Vec<_>) = names.iter().cloned().zip(from.iter().copied()).filter(|(_, source)| source.fresh).unzip();
-            named(&names, apollo_layout::late_names(&from, now_ms))
-        });
+        // Also by the time of a name that was seen on one that is away: the last one that a person gave counts. Only what was
+        // just read is written, and only there does a name without a time count, which an older client gives.
+        let writes = self.with_sources(|names, from| named(names, apollo_layout::late_names(from, now_ms)));
         self.share_all(writes);
     }
 
@@ -168,8 +166,12 @@ impl Closing {
 
     fn is_more_than(&self, named: Option<&HashSet<String>>) -> bool { named.is_some_and(|named| self.all().any(|one| !named.contains(one))) }
 
-    /// Where not everything ends now, and where something is there that the person didn't hear of, each program is named.
-    fn each(&self, changed: bool) -> bool { changed || !self.later.is_empty() || !self.stays.is_empty() }
+    /// Each program is named, but for the plain case: all of it ends now, on one machine, with no helper that is not done,
+    /// and the person was not asked before.
+    fn each(&self, changed: bool) -> bool {
+        let machines: HashSet<_> = self.now.iter().map(|t| shared::on(t)).collect();
+        changed || self.undone > 0 || machines.len() > 1 || !self.later.is_empty() || !self.stays.is_empty()
+    }
 
     /// Says that helpers that are not done end with these. None: there are none.
     fn also(&self) -> Option<String> {
@@ -184,14 +186,15 @@ impl Closing {
 impl AppWindow {
     pub(super) fn is_there(&self, machine: Option<&str>) -> bool { self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.available) }
 
-    /// What ends with these, each with its helpers. On a machine that is away none of them does now.
+    /// What ends with these, each with its helpers. A helper on a machine that is away doesn't end now.
     pub(super) fn what_ends(&self, ends: Vec<String>, stays: Vec<String>, starts: Vec<String>) -> Closing {
         let own = ends.len();
         let mut ends = self.kill_targets(ends);
         ends[own..].sort();
         let undone = ends[own..].iter().filter(|t| matches!(self.model.status(t), Some("working" | "blocked"))).count();
-        let (now, later) = ends.into_iter().partition(|t| self.is_there(shared::on(t)));
-        Closing { now, later, stays: self.kill_targets(stays), starts, undone }
+        let (helpers, later): (Vec<_>, _) = ends.split_off(own).into_iter().partition(|t| self.is_there(shared::on(t)));
+        ends.extend(helpers);
+        Closing { now: ends, later, stays: self.kill_targets(stays), starts, undone }
     }
 
     /// What closing a tab, a pane or one program does now: these are the programs in it.
@@ -227,7 +230,7 @@ impl AppWindow {
         if !person { return if changed { Err(format!("{command}: something would end that is not in named")) } else { Ok(false) }; }
         if !changed && (given["confirmed"] == true || ends.undone == 0) { return Ok(false); }
         args["confirmed"] = true.into();
-        self.ask_what_ends(title.to_owned(), ends.also().unwrap_or_default(), command, args, ends, changed, window, cx);
+        self.ask_what_ends(title.to_owned(), ends.also().unwrap_or_default(), command, args, ends, ends.each(changed), changed, window, cx);
         Ok(true)
     }
 
@@ -284,25 +287,25 @@ impl AppWindow {
         let many = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         let mut detail = format!("{name} \u{2014} {}, {}", many(tabs.len(), "tab"), many(panes, "terminal"));
         if let Some(also) = ends.also() { detail += &format!(". {also}"); }
+        let each = joined || ends.each(changed);
         let title = match space.machine.as_deref() {
-            _ if !joined && !ends.each(changed) => "Close space?".to_owned(),
+            _ if !each => "Close space?".to_owned(),
             _ if all => format!("Close {name}?"),
             machine => format!("Close {name} on {}?", machine.map_or_else(|| "this computer".to_owned(), machines::label)),
         };
-        self.ask_what_ends(title, detail, "space.close", json!({ "id": id, "all": all, "confirmed": true }), ends, changed, window, cx);
+        self.ask_what_ends(title, detail, "space.close", json!({ "id": id, "all": all, "confirmed": true }), ends, each, changed, window, cx);
     }
 
-    /// The question before something ends. The answer says what it is for.
+    /// The question before something ends. The answer says what it is for. `each`: with the name of each program.
     #[allow(clippy::too_many_arguments)]
-    fn ask_what_ends(&mut self, title: String, detail: String, command: &str, mut args: Value, ends: &Closing, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_what_ends(&mut self, title: String, detail: String, command: &str, mut args: Value, ends: &Closing, each: bool, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
         args["named"] = json!(ends.all().collect::<Vec<_>>());
         let mut props = json!({ "title": title, "detail": detail, "command": { "name": command, "args": args }, "changed": changed });
         let mut high = 0;
-        if ends.each(changed) {
+        if each {
             let groups = groups_of(ends);
-            let rows = |n: usize| if n > MOST { MOST + 1 } else { n };
-            high = 124 + groups.iter().map(|group| 36 + 26 * rows(group["programs"].as_array().map_or(0, Vec::len))).sum::<usize>() + if ends.starts.is_empty() { 0 } else { 26 } + if changed { 32 } else { 0 };
-            (props["groups"], props["starts"], props["most"]) = (json!(groups), ends.starts.len().into(), MOST.into());
+            high = 124 + groups.iter().map(|group| 36 + 26 * group["programs"].as_array().map_or(0, Vec::len)).sum::<usize>() + if ends.starts.is_empty() { 0 } else { 26 } + if changed { 32 } else { 0 };
+            (props["groups"], props["starts"]) = (json!(groups), ends.starts.len().into());
         }
         let mut spec = json!({ "mod": "confirm", "kind": "dialog", "width": if high > 0 { 520 } else { 380 }, "props": props });
         if high > 0 { spec["height"] = high.min(640).into(); }
@@ -327,9 +330,6 @@ pub(super) fn groups_of(ends: &Closing) -> Vec<Value> {
 pub(super) fn agreed(args: &Value) -> Option<HashSet<String>> {
     args["named"].as_array().map(|all| all.iter().filter_map(|one| one.as_str().map(str::to_owned)).collect())
 }
-
-/// So many of each kind does the question name.
-const MOST: usize = 8;
 
 /// By the names of the machines.
 fn named(names: &[String], writes: Vec<(usize, Intent)>) -> Vec<(String, Intent)> {

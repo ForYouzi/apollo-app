@@ -298,9 +298,11 @@ export class AgentList {
       for (const item of rest) {
         const { agent } = item;
         // By priority, each card says its status: one list, without headings.
-        const id = byPriority || by === "space" ? "all" : `space-${agent.space}`;
+        // Nor has a space one that stands in the box of another machine.
+        const guest = boxes && by === "machine" && homeOf.has(agent.space) && homeOf.get(agent.space) !== machine;
+        const id = byPriority || by === "space" ? "all" : guest ? "guests" : `space-${agent.space}`;
         if (groups.at(-1)?.id === id) groups.at(-1).members.push(item);
-        else groups.push({ id, label: id === "all" ? null : agent.space_name, members: [item] });
+        else groups.push({ id, label: id === "all" || guest ? null : agent.space_name, members: [item] });
       }
       if (background.length) groups.push({ id: machine ? `background-${machine}` : "background", label: "Background", members: background, counted: true });
       return groups.flatMap(({ id, label, members, counted }) => {
