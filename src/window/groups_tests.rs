@@ -303,6 +303,79 @@ fn close_meets_others(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn the_question_before_a_close_names_helpers_here_and_on_a_machine_that_is_away() {
+    in_own_process("close_names_helpers");
+}
+
+#[gpui::test]
+fn close_names_helpers(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("close_names_helpers") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args: Value, person: bool| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, person, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    let asked = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| {
+        let found = this.overlays.iter().find(|o| o.instance.as_ref().is_some_and(|i| i.name == "confirm")).map(|o| (o.id.clone(), o.instance.as_ref().unwrap().props.clone()));
+        found.map(|(id, props)| { this.close_overlay(&id, window, cx); props })
+    });
+    let groups = |props: &Value| props["groups"].as_array().unwrap().iter().map(|g| (g["title"].as_str().unwrap().to_owned(), g["programs"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_owned()).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let both = |now: &[&str], later: &[&str]| vec![("These end now".to_owned(), now.iter().map(|t| t.to_string()).collect::<Vec<_>>()), ("These end when box is back: their starter closes".to_owned(), later.iter().map(|t| t.to_string()).collect())];
+    let helper = |cx: &mut gpui::VisualTestContext, address: &str, state: &str| view.update_in(cx, |this, _, _| {
+        this.live.insert(address.into(), json!({"address":address,"state":"live","parent":"t1","die_with_parent":true,"labels":{}}));
+        this.model.agents.insert(address.into(), crate::model::Agent { word: Some(state.into()), running: true, ..Default::default() });
+    });
+    helper(cx, "t8", "idle");
+    helper(cx, "box/t5", "working");
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
+
+    // A tab, a space and a pane say the same.
+    run(cx, "tab.close", json!({"id":"w1:t1"}), true);
+    assert_eq!(groups(&asked(cx).unwrap()), both(&["t1", "t2", "t8"], &["box/t5"]));
+    run(cx, "space.close", json!({"id":"w1"}), true);
+    assert_eq!(groups(&asked(cx).unwrap()), both(&["t1", "t2", "t3", "t8"], &["box/t5"]));
+    run(cx, "pane.close", json!({"pane":"w1:p1"}), true);
+    let first = asked(cx).unwrap();
+    assert_eq!((first["title"].as_str(), groups(&first), first["changed"] == true), (Some("Close pane?"), both(&["t1", "t8"], &["box/t5"]), false));
+    assert_eq!(first["command"], json!({"name":"pane.close","args":{"pane":"w1:p1","confirmed":true,"named":["t1","t8","box/t5"]}}));
+
+    // It started one more before the answer: nothing ends, and it asks again. A script is told.
+    helper(cx, "t9", "working");
+    let answer = run(cx, "pane.close", first["command"]["args"].clone(), false);
+    assert!(answer["error"].as_str().unwrap().contains("named"), "{answer}");
+    run(cx, "pane.close", first["command"]["args"].clone(), true);
+    let again = asked(cx).unwrap();
+    assert!(again["changed"] == true && groups(&again)[0].1.contains(&"t9".to_owned()), "{again}");
+    assert!(requests.try_iter().all(|(method, _)| method != "terminal.kill"));
+    run(cx, "pane.close", again["command"]["args"].clone(), true);
+    assert_eq!((asked(cx), view.update_in(cx, |this, _, _| this.model.pane_of("t1"))), (None, None));
+    assert_eq!(requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].clone()).collect::<Vec<_>>(), ["t1"], "core ends its helpers, there too when it is back");
+
+    // Between the yes and the write another window put something into the tab.
+    helper(cx, "t9", "done");
+    view.update_in(cx, |this, _, _| for one in ["t8", "t9", "box/t5"] { this.live.get_mut(one).unwrap()["parent"] = json!("t4"); });
+    view.update_in(cx, |this, _, _| this.model.agents.get_mut("box/t5").unwrap().word = Some("blocked".into()));
+    run(cx, "tab.new", json!({"space":"w2","focus":false}), false);
+    run(cx, "tab.close", json!({"id":"w2:t1"}), true);
+    let command = asked(cx).unwrap()["command"].clone();
+    let key = (String::new(), apollo_layout::DOCUMENT.to_owned());
+    let (version, value) = crate::apc::TEST_DOCUMENTS.lock().unwrap()[&key].clone();
+    let layout = apollo_layout::Layout::read(value).unwrap();
+    let at = layout.panes().find(|(_, tab, ..)| tab.id == "w2:t1").unwrap().2.to_owned();
+    let to = apollo_layout::Spot::Beside { pane: at, split: apollo_layout::Split::Right, ratio: 0.5, before: false };
+    let theirs = layout.apply(&apollo_layout::Intent::Adopt { terminal: "theirs".into(), content: Box::new(apollo_layout::Pane::new("theirs".into())), to }).unwrap().layout;
+    crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(key, (version + 1, json!(theirs)));
+    requests.try_iter().for_each(drop);
+    ANSWERS.lock().unwrap().push("conflict");
+    run(cx, "tab.close", command["args"].clone(), true);
+    assert!(requests.try_iter().all(|(method, _)| method != "terminal.kill"), "nothing ends");
+    let again = asked(cx).expect("it asks again");
+    assert!(again["changed"] == true && groups(&again)[0].1.contains(&"theirs".to_owned()), "{again}");
+}
+
+#[test]
 fn a_machine_that_is_away_after_a_start_shows_what_was_there_last() {
     in_own_process("seen_last");
 }

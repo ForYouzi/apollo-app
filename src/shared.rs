@@ -32,8 +32,8 @@ pub struct Shared {
     /// The last change when the line was lost with a close in it.
     lost: Option<u64>,
     unclosed: bool,
-    /// A space that a person agreed to close, and where something else is by now.
-    changed: Option<String>,
+    /// What a person agreed to close, and where something else is by now.
+    changed: Option<What>,
 }
 
 /// A layout with all up to this act, made from this version.
@@ -120,12 +120,12 @@ impl Shared {
     /// Whether a close came to nothing since this was asked.
     pub fn take_unclosed(&mut self) -> bool { std::mem::take(&mut self.unclosed) }
 
-    /// A space that did not close, as more would have ended than the person was told.
-    pub fn take_changed(&mut self) -> Option<String> { self.changed.take().filter(|id| self.now.workspaces.iter().any(|space| space.id == *id)) }
+    /// What did not close, as more would have ended than the person was told.
+    pub fn take_changed(&mut self) -> Option<What> { self.changed.take().filter(|what| has(&self.now, what).is_some()) }
 
-    /// What is being started in a space, and would end with it: by the key in `pending`.
-    pub fn starts_in(&self, space: &str) -> Vec<String> {
-        let has = things(&self.now, Thing::Space).into_iter().find(|(id, _)| *id == space).map(|(_, has)| has).unwrap_or_default();
+    /// What is being started in something, and would end with it: by the key in `pending`.
+    pub fn starts_in(&self, what: &What) -> Vec<String> {
+        let has = has(&self.now, what).unwrap_or_default();
         self.now.pending.keys().filter(|op| has.contains(&format!("{NO_TERMINAL}{op}"))).cloned().collect()
     }
 
@@ -251,7 +251,7 @@ impl Shared {
                 true
             }
             Err(why) => {
-                if let Intent::Close { what: What::Workspace(id), named: Some(_), .. } = &act.intent { self.changed = Some(id.clone()); }
+                if let Intent::Close { what, named: Some(_), .. } = &act.intent { self.changed = Some(what.clone()); }
                 if let Some(told) = &act.told { let _ = told.try_send(Err(NotWritten::Never(why.to_string()))); }
                 false
             }
@@ -439,6 +439,13 @@ fn things(layout: &Layout, kind: Thing) -> Vec<(&str, HashSet<String>)> {
             (id, std::iter::once(shown(pane)).chain(coming(&|to| matches!(to, Spot::Again { pane } if pane == id))).collect())
         }).collect(),
     }
+}
+
+/// What is in this, if it is there.
+fn has(layout: &Layout, what: &What) -> Option<HashSet<String>> {
+    let (kind, id) = match what { What::Workspace(id) => (Thing::Space, id), What::Tab(id) => (Thing::Tab, id), What::Pane(id) => (Thing::Pane, id), What::Detached(_) => return None };
+    let id = layout.resolve(id);
+    things(layout, kind).into_iter().find(|(known, _)| *known == id).map(|(_, has)| has)
 }
 
 /// What is in what an intent names. None where the id is enough: it only names that, and the

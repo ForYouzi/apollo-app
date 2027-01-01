@@ -949,7 +949,7 @@ The main ones:
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
-  in beside it like any tab), `tab.close {id?, confirmed?, keep_agents?}` (closing the last tab
+  in beside it like any tab), `tab.close {id?, confirmed?, named?, keep_agents?}` (closing the last tab
   closes its space, or only its part of a space on several machines, and asks first unless confirmed; `keep_agents: true`: its agents run on in the
   background, and only the rest ends, so it asks only when there is some),
   `tab.rename {id?, name}` ("": called after its first agent again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
@@ -973,7 +973,7 @@ The main ones:
   `{"PORT": "3000"}`. The values are texts. The core keeps them for when it starts the program again.
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?}` (a new
   terminal, or a mod pane; `ratio` is the part that the split pane keeps, between 0 and 1: 0.7 gives the
-  new one 30%), `pane.close {pane?, confirmed?}`,
+  new one 30%), `pane.close {pane?, confirmed?, named?}`,
   `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
   tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
   pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Into a tab of another machine the program doesn't
@@ -1023,7 +1023,7 @@ The main ones:
   failure shows, as one toast with the code and last lines; an hour at most, and it ends with the
   window, with all it started). `APOLLO_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID`, `_TERMINAL_ID` and
   `_PANE_CWD` tell the line what was in front, with the ids that machine has),
-  `terminal.kill {terminal, confirmed?}` (ends the sub-agent tree, stopping at children with a
+  `terminal.kill {terminal, confirmed?, named?}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}` (one in the background goes back to the space it came from), `terminal.park {terminal}`
   (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,

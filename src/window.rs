@@ -2747,10 +2747,7 @@ impl AppWindow {
                 let there = on.map_or_else(|| "This computer".to_owned(), machines::label);
                 self.layout_notice("Not closed", &format!("{there} was away before it was told. Nothing ended there: close it again if you still want to."), window, cx);
             }
-            if let Some(space) = self.documents.get_mut(&machine).and_then(|slot| slot.shared.take_changed()) {
-                // With nothing agreed on: it asks again, and closes if nothing is in it any more.
-                if let Err(why) = self.close_space(&json!({ "id": crate::mirror::qualify(&space, on), "confirmed": true, "named": [] }), true, window, cx) { logs::debug!("a space stays: {}", logs::why(&std::io::Error::other(why))); }
-            }
+            if let Some(what) = self.documents.get_mut(&machine).and_then(|slot| slot.shared.take_changed()) { self.ask_again(what, on, window, cx); }
             if let Some(follows) = follows { self.follow_write(&machine, follows, cx); }
             changed = true;
         }
@@ -4094,14 +4091,14 @@ impl AppWindow {
         // One that the layout has ends as those in a pane do: when that is written.
         if self.detached(address).is_some() && self.require_document(shared::on(address)).is_ok() {
             doomed.retain(|a| a != address);
-            self.closing(vec![address.to_owned()], person);
+            self.end_when_written(vec![address.to_owned()], person);
             self.share_close(address, apollo_layout::What::Detached);
         }
         self.kill(doomed, cx);
     }
 
     /// These end when it is written that their panes are gone. The core ends the helpers that go with them.
-    fn closing(&mut self, addresses: Vec<String>, person: bool) {
+    fn end_when_written(&mut self, addresses: Vec<String>, person: bool) {
         if person { self.person_ended = self.kill_targets(addresses.clone()).into_iter().collect(); }
         self.closing_terminals.extend(addresses.into_iter().map(|a| (a, false)));
     }
@@ -4582,19 +4579,17 @@ impl AppWindow {
                 }
                 // The last tab takes its space with it: ask like closing the space. Of a space with other parts only that part goes.
                 if p.tabs.len() == 1 && self.model.parts(&p.id).len() == 1 {
-                    let mut args = json!({ "id": p.id });
-                    args["confirmed"] = a.get("confirmed").cloned().unwrap_or(Value::Null);
+                    let args = json!({ "id": p.id, "confirmed": a["confirmed"], "named": a["named"] });
                     return self.dispatch("space.close", &args, person, window, cx);
                 }
-                if person && a["confirmed"] != true && let Some(also) = p.tab(&id).and_then(|t| self.not_done(model::addresses(&t.root))) {
-                    return self.confirm("Close tab?", &also, "tab.close", json!({ "id": id, "confirmed": true }), window, cx);
-                }
+                let ends = self.closing_programs(p.tab(&id).map(|t| model::addresses(&t.root)).unwrap_or_default(), Some(&id));
+                match self.asks_first("Close tab?", "tab.close", json!({ "id": id }), a, &ends, person, window, cx) { Ok(false) => {} Ok(true) => return, Err(why) => return self.fail(why) }
                 let tab = self.model.tab(&id).cloned();
                 let (mut addrs, _) = self.model.remove_tab(&id);
                 // What can't be reached runs on, and only its place here goes.
                 let away: Vec<_> = addrs.extract_if(.., |address| !self.is_there(shared::on(address))).collect();
-                self.closing(addrs, person);
-                if let Some(tab) = tab { self.close_tab(&tab); }
+                self.end_when_written(addrs, person);
+                if let Some(tab) = tab { self.close_tab(&tab, groups::agreed(a).as_ref()); }
                 if person { self.tell_runs_on(&away, window, cx); }
             }
             "tab.rename" => {
@@ -4675,15 +4670,14 @@ impl AppWindow {
                 }
                 if c.root.panes().len() == 1 {
                     let id = c.id.clone();
-                    return self.dispatch("tab.close", &json!({ "id": id, "confirmed": a["confirmed"] }), person, window, cx);
+                    return self.dispatch("tab.close", &json!({ "id": id, "confirmed": a["confirmed"], "named": a["named"] }), person, window, cx);
                 }
                 let addr = self.model.address_of(&pane);
-                if person && a["confirmed"] != true && let Some(also) = addr.clone().and_then(|t| self.not_done(vec![t])) {
-                    return self.confirm("Close pane?", &also, "pane.close", json!({ "pane": pane, "confirmed": true }), window, cx);
-                }
+                let ends = self.closing_programs(addr.iter().cloned().collect(), None);
+                match self.asks_first("Close pane?", "pane.close", json!({ "pane": pane }), a, &ends, person, window, cx) { Ok(false) => {} Ok(true) => return, Err(why) => return self.fail(why) }
                 self.model.remove_pane(&pane);
-                self.closing(addr.iter().filter(|address| self.is_there(shared::on(address))).cloned().collect(), person);
-                self.close_pane(&pane, None);
+                self.end_when_written(addr.iter().filter(|address| self.is_there(shared::on(address))).cloned().collect(), person);
+                self.close_pane(&pane, groups::agreed(a).as_ref());
                 if person && let Some(address) = addr.filter(|address| !self.is_there(shared::on(address))) { self.tell_runs_on(&[address], window, cx); }
             }
             "pane.zoom" => {
@@ -4856,9 +4850,8 @@ impl AppWindow {
                     return self.fail(format!("no running terminal {t:?}"));
                 }
                 if crate::apc::of_apollo_tui(t, &self.live) { return self.fail(OF_APOLLO_TUI); }
-                if person && a["confirmed"] != true && let Some(also) = self.not_done(vec![t.to_owned()]) {
-                    return self.confirm("End agent?", &also, "terminal.kill", json!({ "terminal": t, "confirmed": true }), window, cx);
-                }
+                let ends = self.closing_programs(vec![t.to_owned()], None);
+                match self.asks_first("End agent?", "terminal.kill", json!({ "terminal": t }), a, &ends, person, window, cx) { Ok(false) => {} Ok(true) => return, Err(why) => return self.fail(why) }
                 self.kill_tree(t, person, cx);
             }
             "terminal.peek" => {
@@ -5400,16 +5393,6 @@ impl AppWindow {
     }
 
     // ---- overlays ----------------------------------------------------------
-
-    /// Says that agents end with these that were started by them and are not done. None: there are none.
-    fn not_done(&self, doomed: Vec<String>) -> Option<String> {
-        let own = doomed.len();
-        match self.kill_targets(doomed).iter().skip(own).filter(|t| matches!(self.model.status(t), Some("working" | "blocked"))).count() {
-            0 => None,
-            1 => Some("1 agent started here is not done and ends too.".into()),
-            n => Some(format!("{n} agents started here are not done and end too.")),
-        }
-    }
 
     fn confirm(&mut self, title: &str, detail: &str, command: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
         let spec = json!({ "mod": "confirm", "kind": "dialog", "width": 380,

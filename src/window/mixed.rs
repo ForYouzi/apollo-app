@@ -100,7 +100,8 @@ impl AppWindow {
     }
 
     /// Closes one pane. A program of another machine ends there first. When that is away, it runs on and only its place here goes.
-    pub(super) fn close_pane(&mut self, pane: &str, named: Option<apollo_layout::Named>) {
+    /// `named`: what the question to the person said that ends, on all machines.
+    pub(super) fn close_pane(&mut self, pane: &str, named: Option<&HashSet<String>>) {
         let Some(real) = self.mixed.real.get(pane).cloned() else { return self.share_close_of(pane, What::Pane, named) };
         if self.is_there(on(&real.pane)) { self.share_close_of(&real.pane, What::Pane, named); }
         self.hide_view_of(pane, real);
@@ -112,32 +113,26 @@ impl AppWindow {
 
     /// Closes a tab with all that a person sees in it, and nothing else: a program that has its real pane there and is seen in
     /// another tab runs on. `tab`: as it was before the window took it away.
-    pub(super) fn close_tab(&mut self, tab: &model::Tab) {
+    pub(super) fn close_tab(&mut self, tab: &model::Tab, named: Option<&HashSet<String>>) {
         let unseen = self.unseen_in(&tab.id);
         let alone: Vec<String> = tab.root.panes().iter().map(|pane| pane.id.clone()).filter(|pane| !unseen.is_empty() || self.is_shown_from_elsewhere(pane)).collect();
-        for pane in alone { self.close_pane(&pane, None); }
-        if unseen.is_empty() { self.share_close(&tab.id, What::Tab); }
+        for pane in alone { self.close_pane(&pane, named); }
+        if unseen.is_empty() { self.share_close_of(&tab.id, What::Tab, named); }
     }
 
     /// Closes what runs in a part of a space, wherever it is seen. With `all`, also what its tabs show of other machines.
     /// Without it a tab that shows such a program stays, with that.
-    pub(super) fn close_part(&mut self, part: &str, all: bool, named: Option<&HashSet<String>>, starts: Vec<String>) {
+    pub(super) fn close_part(&mut self, part: &str, all: bool, named: Option<&HashSet<String>>) {
         let machine = on(part).map(str::to_owned);
-        let of = |address: &str| apollo_layout::Named { programs: vec![local(address, on(address)).to_owned()], starts: Vec::new() };
         let tabs = self.model.space(part).map(|space| space.tabs.clone()).unwrap_or_default();
         let others = self.from_elsewhere_in(&tabs);
-        if all { for (pane, address) in &others { self.close_pane(pane, named.map(|_| of(address))); } }
-        let programs = self.programs_in(part);
+        if all { for (pane, _) in &others { self.close_pane(pane, named); } }
         let seen: Vec<String> = self.documents.get(machine.as_deref().unwrap_or("")).map(|slot| slot.shared.layout().panes().filter(|(space, ..)| space.id == local(part, machine.as_deref())).map(|(_, _, id, _)| qualify(id, machine.as_deref())).collect()).unwrap_or_default();
         let views: Vec<String> = seen.iter().filter_map(|home| self.seen_at(home)).collect();
         if all || others.is_empty() {
-            let named = named.map(|_| apollo_layout::Named { programs: programs.iter().map(|t| local(t, machine.as_deref()).to_owned()).collect(), starts });
             self.share_close_of(part, What::Workspace, named);
         } else {
-            for home in &seen {
-                let Some(address) = self.terminal_at(home) else { continue };
-                self.share_close_of(home, What::Pane, named.map(|_| of(&address)));
-            }
+            for home in &seen { if self.terminal_at(home).is_some() { self.share_close_of(home, What::Pane, named); } }
         }
         for view in views { self.hide_view(&view); }
     }

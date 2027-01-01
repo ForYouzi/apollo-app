@@ -32,7 +32,7 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         ("terminal.select", "mode") => words(&["cell", "word", "line"]),
         ("pane.resize", "share") => json!({ "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }),
         ("shell.run", "width" | "height") => json!({ "type": "number", "exclusiveMinimum": 0 }),
-        ("space.close", "named") => json!({ "type": "array", "items": { "type": "string" } }),
+        (_, "named") => json!({ "type": "array", "items": { "type": "string" } }),
         ("space.join", "with") => json!({ "type": "string", "description": "The id of a space on another machine." }),
         (_, "argv") => json!({ "type": "array", "items": { "type": "string" } }),
         ("worktree.remove", "force") => json!({ "anyOf": [yes(), { "type": "object", "description": "What may be lost, as `loses` of an earlier answer says it." }] }),
@@ -219,7 +219,7 @@ mod tests {
         let document = document();
         let args = &document["commands"]["shell.run"]["args"];
         assert_eq!(args["properties"]["place"], json!({ "type": ["string", "null"], "enum": ["popup", "tab", "right", "down", "background", null] }));
-        assert_eq!(document["commands"]["pane.close"]["args"]["properties"], json!({ "pane": { "type": ["string", "null"] }, "confirmed": { "type": ["boolean", "null"] } }));
+        assert_eq!(document["commands"]["pane.close"]["args"]["properties"], json!({ "pane": { "type": ["string", "null"] }, "confirmed": { "type": ["boolean", "null"] }, "named": { "type": ["array", "null"], "items": { "type": "string" } } }));
         assert_eq!(misfit(args, &json!({ "line": "lazygit", "place": "popup", "width": null })), None);
         for wrong in [json!({}), json!({ "line": 3 }), json!({ "line": "x", "place": "left" }), json!({ "line": "x", "typo": 1 })] {
             assert!(misfit(args, &wrong).is_some(), "{wrong}");

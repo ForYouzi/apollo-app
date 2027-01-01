@@ -3,7 +3,7 @@
 use super::*;
 use crate::brand::NAME;
 use crate::mirror::local;
-use apollo_layout::{Group, Intent, Source};
+use apollo_layout::{Group, Intent, Source, What};
 
 impl AppWindow {
     /// The layouts in the order that every client has: this computer, then the machines as core lists them.
@@ -147,10 +147,49 @@ pub(super) struct Closing {
     pub(super) stays: Vec<String>,
     /// Programs that are only just being started, by what the layout calls that.
     starts: Vec<String>,
+    /// How many of the helpers that end are not done.
+    undone: usize,
+}
+
+impl Closing {
+    fn all(&self) -> impl Iterator<Item = &String> { [&self.now, &self.later, &self.starts].into_iter().flatten() }
+
+    fn is_more_than(&self, named: Option<&HashSet<String>>) -> bool { named.is_some_and(|named| self.all().any(|one| !named.contains(one))) }
+
+    /// Says that helpers that are not done end with these. None: there are none.
+    fn also(&self) -> Option<String> {
+        match self.undone {
+            0 => None,
+            1 => Some("1 agent started here is not done and ends too.".into()),
+            n => Some(format!("{n} agents started here are not done and end too.")),
+        }
+    }
 }
 
 impl AppWindow {
     pub(super) fn is_there(&self, machine: Option<&str>) -> bool { self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.available) }
+
+    /// What ends with these, each with its helpers. On a machine that is away none of them does now.
+    pub(super) fn closing(&self, ends: Vec<String>, stays: Vec<String>, starts: Vec<String>) -> Closing {
+        let own = ends.len();
+        let mut ends = self.kill_targets(ends);
+        ends[own..].sort();
+        let undone = ends[own..].iter().filter(|t| matches!(self.model.status(t), Some("working" | "blocked"))).count();
+        let (now, later) = ends.into_iter().partition(|t| self.is_there(shared::on(t)));
+        Closing { now, later, stays: self.kill_targets(stays), starts, undone }
+    }
+
+    /// What closing a tab, a pane or one program does now: these are the programs in it.
+    pub(super) fn closing_programs(&self, programs: Vec<String>, tab: Option<&str>) -> Closing {
+        let (ends, stays) = programs.into_iter().partition(|t| self.is_there(shared::on(t)));
+        self.closing(ends, stays, tab.map(|tab| self.starts_in(tab, What::Tab)).unwrap_or_default())
+    }
+
+    fn starts_in(&self, id: &str, what: fn(String) -> What) -> Vec<String> {
+        let machine = shared::on(id);
+        let ops = self.documents.get(machine.unwrap_or("")).map(|slot| slot.shared.starts_in(&what(local(id, machine).to_owned()))).unwrap_or_default();
+        ops.into_iter().map(|op| crate::mirror::qualify(&op, machine)).collect()
+    }
 
     /// What closing these parts does now.
     pub(super) fn closing_of(&self, parts: &[String], all: bool) -> Closing {
@@ -162,15 +201,31 @@ impl AppWindow {
             let list = if self.is_there(shared::on(&address)) { &mut ends } else { &mut stays };
             if !list.contains(&address) { list.push(address); }
         }
-        // With the helpers that end with each: on a machine that is away none of them does.
-        let stays = self.kill_targets(stays);
-        let (now, later): (Vec<_>, Vec<_>) = self.kill_targets(ends).into_iter().partition(|t| self.is_there(shared::on(t)));
-        let starts = here.iter().flat_map(|space| {
-            let machine = space.machine.as_deref();
-            let ops = self.documents.get(machine.unwrap_or("")).map(|slot| slot.shared.starts_in(local(&space.id, machine))).unwrap_or_default();
-            ops.into_iter().map(move |op| crate::mirror::qualify(&op, machine))
-        }).collect();
-        Closing { now, later, stays, starts }
+        self.closing(ends, stays, here.iter().flat_map(|space| self.starts_in(&space.id, What::Workspace)).collect())
+    }
+
+    /// Asks a person before a tab, a pane or a program ends with helpers that are not done, or with something that
+    /// the question before (`named`) didn't name. Whether it asks: then nothing ends now.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn asks_first(&mut self, title: &str, command: &str, mut args: Value, given: &Value, ends: &Closing, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<bool, String> {
+        let changed = ends.is_more_than(agreed(given).as_ref());
+        if !person { return if changed { Err(format!("{command}: something would end that is not in named")) } else { Ok(false) }; }
+        if !changed && (given["confirmed"] == true || ends.undone == 0) { return Ok(false); }
+        args["confirmed"] = true.into();
+        self.ask_what_ends(title.to_owned(), ends.also().unwrap_or_default(), command, args, ends, true, changed, window, cx);
+        Ok(true)
+    }
+
+    /// Somebody put something else there before it was written: it asks again, and closes if nothing is in it any more.
+    pub(super) fn ask_again(&mut self, what: What, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = |id: &str| crate::mirror::qualify(id, machine);
+        let (command, target, id) = match &what {
+            What::Workspace(space) => ("space.close", "id", id(space)),
+            What::Tab(tab) => ("tab.close", "id", id(tab)),
+            What::Pane(pane) => ("pane.close", "pane", self.seen_at(&id(pane)).unwrap_or_else(|| id(pane))),
+            What::Detached(_) => return,
+        };
+        self.dispatch(command, &json!({ target: id, "confirmed": true, "named": [] }), true, window, cx);
     }
 
     /// `space.close`: with an id only that part, with `all` every part of it. What a person was asked about
@@ -186,22 +241,18 @@ impl AppWindow {
         let reached: Vec<String> = parts.iter().filter(|id| self.is_there(shared::on(id))).cloned().collect();
         // It says why it can't.
         if reached.is_empty() { self.require_document(space.machine.as_deref())?; }
-        let ends = self.closing_of(&parts, all);
-        let named: Option<HashSet<String>> = args["named"].as_array().map(|all| all.iter().filter_map(|one| one.as_str().map(str::to_owned)).collect());
-        let changed = named.as_ref().is_some_and(|named| [&ends.now, &ends.later, &ends.starts].into_iter().flatten().any(|one| !named.contains(one)));
+        let (ends, named) = (self.closing_of(&parts, all), agreed(args));
+        let changed = ends.is_more_than(named.as_ref());
         if args["confirmed"] != true || changed {
             if !person { return Err("space.close ends its terminals: pass confirmed: true".into()); }
             self.ask_to_close(&id, all, &parts, whole.len() > 1, &ends, changed, window, cx);
             return Ok(());
         }
         for part in reached {
-            let machine = shared::on(&part).map(str::to_owned);
-            // The same once more when it is written: somebody can start something in between.
-            let starts = ends.starts.iter().filter(|one| shared::on(one) == machine.as_deref()).map(|one| local(one, machine.as_deref()).to_owned()).collect();
             let mut addresses = self.programs_in(&part);
             if all { addresses.extend(self.model.space(&part).map(|space| self.from_elsewhere_in(&space.tabs)).unwrap_or_default().into_iter().map(|(_, address)| address).filter(|address| self.is_there(shared::on(address)))); }
-            self.closing(addresses, person);
-            self.close_part(&part, all, named.as_ref(), starts);
+            self.end_when_written(addresses, person);
+            self.close_part(&part, all, named.as_ref());
         }
         Ok(())
     }
@@ -210,18 +261,31 @@ impl AppWindow {
     fn ask_to_close(&mut self, id: &str, all: bool, parts: &[String], joined: bool, ends: &Closing, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(space) = self.model.space(id) else { return };
         let name = self.model.space_name(space, &home());
-        let place = |machine: Option<&str>| machine.map_or_else(|| "this computer".to_owned(), machines::label);
         let tabs: Vec<_> = parts.iter().filter_map(|id| self.model.space(id)).flat_map(|space| &space.tabs).collect();
-        let panes: usize = tabs.iter().map(|tab| tab.root.panes().len()).sum();
-        let mut detail = format!("{name} \u{2014} {} tabs, {panes} terminals", tabs.len());
-        if let Some(also) = self.not_done(tabs.iter().flat_map(|tab| model::addresses(&tab.root)).collect()) { detail += &format!(". {also}"); }
-        let named: Vec<_> = [&ends.now, &ends.later, &ends.starts].into_iter().flatten().collect();
-        let command = json!({ "name": "space.close", "args": { "id": id, "all": all, "confirmed": true, "named": named } });
-        let mut props = json!({ "title": "Close space?", "detail": detail, "command": command });
+        // What runs here and is seen in a tab elsewhere counts, and not the other way round when only this part closes.
+        let seen: Vec<_> = tabs.iter().flat_map(|tab| model::addresses(&tab.root)).collect();
+        let panes = tabs.iter().flat_map(|tab| tab.root.panes()).filter(|pane| all || !self.is_shown_from_elsewhere(&pane.id)).count()
+            + parts.iter().flat_map(|part| self.programs_in(part)).filter(|address| !seen.contains(address)).count();
+        let many = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+        let mut detail = format!("{name} \u{2014} {}, {}", many(tabs.len(), "tab"), many(panes, "terminal"));
+        if let Some(also) = ends.also() { detail += &format!(". {also}"); }
+        // Where not everything ends now, on more than one machine, and with helpers that are not done, each is named.
+        let each = joined || ends.undone > 0 || !ends.later.is_empty() || !ends.stays.is_empty();
+        let title = match space.machine.as_deref() {
+            _ if !each => "Close space?".to_owned(),
+            _ if all => format!("Close {name}?"),
+            machine => format!("Close {name} on {}?", machine.map_or_else(|| "this computer".to_owned(), machines::label)),
+        };
+        self.ask_what_ends(title, detail, "space.close", json!({ "id": id, "all": all, "confirmed": true }), ends, each, changed, window, cx);
+    }
+
+    /// The question before something ends. The answer says what it is for. `each`: with the name of each program.
+    #[allow(clippy::too_many_arguments)]
+    fn ask_what_ends(&mut self, title: String, detail: String, command: &str, mut args: Value, ends: &Closing, each: bool, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        args["named"] = json!(ends.all().collect::<Vec<_>>());
+        let mut props = json!({ "title": title, "detail": detail, "command": { "name": command, "args": args }, "changed": changed });
         let mut high = 0;
-        // Where not everything ends now, or on more than one machine, each is named.
-        if joined || !ends.later.is_empty() || !ends.stays.is_empty() {
-            props["title"] = if all { format!("Close {name}?") } else { format!("Close {name} on {}?", place(space.machine.as_deref())) }.into();
+        if each {
             let away: Vec<String> = { let mut names: Vec<_> = ends.later.iter().filter_map(|t| shared::on(t)).map(machines::label).collect(); names.sort(); names.dedup(); names };
             let group = |title: String, tone: &str, all: &[String]| (!all.is_empty()).then(|| json!({ "title": title, "tone": tone, "programs": all }));
             let groups: Vec<_> = [
@@ -233,11 +297,15 @@ impl AppWindow {
             high = 124 + groups.iter().map(|group| 36 + 26 * rows(group["programs"].as_array().map_or(0, Vec::len))).sum::<usize>() + if ends.starts.is_empty() { 0 } else { 26 } + if changed { 32 } else { 0 };
             (props["groups"], props["starts"], props["most"]) = (json!(groups), ends.starts.len().into(), MOST.into());
         }
-        props["changed"] = changed.into();
         let mut spec = json!({ "mod": "confirm", "kind": "dialog", "width": if high > 0 { 520 } else { 380 }, "props": props });
         if high > 0 { spec["height"] = high.min(640).into(); }
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
+}
+
+/// What the question to the person named, if it was one.
+pub(super) fn agreed(args: &Value) -> Option<HashSet<String>> {
+    args["named"].as_array().map(|all| all.iter().filter_map(|one| one.as_str().map(str::to_owned)).collect())
 }
 
 /// So many of each kind does the question name.

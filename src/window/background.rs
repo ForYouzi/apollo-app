@@ -138,7 +138,7 @@ impl AppWindow {
         let agents: Vec<_> = kept.iter().filter_map(|p| self.model.address_of(p)).collect();
         let (mut ends, _) = self.model.remove_tab(tab);
         ends.retain(|t| !agents.contains(t));
-        self.closing(ends, person);
+        self.end_when_written(ends, person);
         for pane in &kept { self.detach(pane); }
         // The last pane that went took it along, unless something else is in it.
         let machine = on(tab);
