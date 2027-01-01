@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, machineLabel, machineRecords, panes, spaces, terminals, run, apc, theme, settings, props, closeOverlay, shared, setShared } from "apollo";
+import { agents, machineLabel, machineRecords, machines, panes, spaces, terminals, run, apc, theme, settings, props, closeOverlay, shared, setShared } from "apollo";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
@@ -147,9 +147,10 @@ export default class Picker extends View {
       }
       return result;
     }
-    // A pane goes to another tab, on its own machine.
+    // A pane goes to any other tab, but not to one on a machine that is away, or on a device of an Apollo Network.
+    const closed = (m) => Boolean(m) && (machineRecords()?.find((k) => k.name === m)?.network || machines().some((k) => k.name === m && !k.connected));
     const moving = this.move || this.merge, from = this.merge ?? (this.move && allPanes.find((p) => p.pane === this.move)?.tab), home = from && spaces().find((s) => s.tabs.some((c) => c.id === from));
-    const groups = spaces().filter((w) => !moving || (w.machine ?? null) === (home?.machine ?? null)).map((w) => {
+    const groups = spaces().filter((w) => !moving || (w.machine ?? null) === (home?.machine ?? null) || !closed(w.machine) && !closed(home?.machine)).map((w) => {
       const ctxs = [];
       for (const ctx of w.tabs) {
         if (moving && ctx.id === from) continue;
@@ -330,7 +331,7 @@ export default class Picker extends View {
           .font_semibold()
           .text_color(t.dim)
           .when(Boolean(r.w), (el) => el.child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size("small").font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name))))
-          .child(r.label ?? r.w.name);
+          .child(r.label ?? (r.w.machine ? `${r.w.name} · ${machineLabel(r.w.machine)}` : r.w.name));
       }
       if (r.kind === "earlier") {
         return h_flex()

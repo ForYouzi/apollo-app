@@ -56,7 +56,7 @@ fn a_moved_pane_has_the_same_program_on_a_real_core() {
         let (here, there) = (of(""), of("box"));
         this.run_as("pane.move", json!({ "pane": here, "to": there }), false, window, cx)
     });
-    assert!(answer["error"].as_str().is_some_and(|e| e.contains("stays on its machine")), "{answer}");
+    assert!(answer["pane"].as_str().is_some_and(|pane| pane.starts_with("box/")), "it is seen there, and runs on here: {answer}");
 }
 
 /// Also one that is only about to start, which is asked for right before the tab goes.
@@ -108,7 +108,7 @@ fn a_merged_tab_and_a_stepped_pane_have_the_same_programs_on_a_real_core() {
         let (here, there) = (of(""), of("box"));
         this.run_as("tab.merge", json!({ "id": here, "to": there }), false, window, cx)
     });
-    assert!(answer["error"].as_str().is_some_and(|e| e.contains("Tabs of two machines cannot share a tab yet.")), "{answer}");
+    assert!(answer["tab"].as_str().is_some_and(|tab| tab.starts_with("box/")), "{answer}");
 }
 
 #[::std::prelude::v1::test]

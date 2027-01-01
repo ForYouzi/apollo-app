@@ -11,7 +11,9 @@ import { agents, machines, machineRecords, run, props, closeOverlay, openOverlay
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+  // Not that of a program of another machine, which one of its tabs shows.
+  const here = (p) => ((p.terminal ?? "").includes("/") ? p.terminal.split("/")[0] : null) === (s.machine ?? null);
+  return panes().find((p) => tabs.has(p.tab) && p.cwd && here(p))?.cwd || s.folder;
 }
 
 // A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
@@ -72,7 +74,7 @@ function items(p, git) {
       return [
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
-        ...(spaces().some((s) => (s.machine ?? null) === (spaces().find((k) => k.id === tg.space)?.machine ?? null) && s.tabs.some((c) => c.id !== tg.id)) ? [["Move tab into…", "tab.merge", { id: tg.id }]] : []),
+        ...(spaces().some((s) => s.tabs.some((c) => c.id !== tg.id)) ? [["Move tab into…", "tab.merge", { id: tg.id }]] : []),
         ["Close", "tab.close", { id: tg.id }],
         ...(agents().some((a) => a.tab === tg.id) ? [["Close, keep agents", "tab.close", { id: tg.id, keep_agents: true }]] : []),
       ];

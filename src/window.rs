@@ -3492,7 +3492,9 @@ impl AppWindow {
     /// pane is now (Apollo's "follow"), else the folder the space was made in.
     fn folder_for(&self, space: &str) -> String {
         let p = self.model.space(space);
-        let here = p.and_then(|p| p.active_tab()).and_then(|c| c.focused_pane()).and_then(|f| self.model.address_of(&f)).and_then(|a| self.cwds.get(&a).cloned());
+        let front = p.and_then(|p| p.active_tab()).and_then(|c| c.focused_pane()).and_then(|f| self.model.address_of(&f));
+        // A folder only means something on its own machine: a tab can show programs of others, too.
+        let here = front.filter(|a| shared::on(a) == shared::on(space)).and_then(|a| self.cwds.get(&a).cloned());
         here.or_else(|| p.map(|p| p.folder.clone())).unwrap_or_else(home)
     }
 

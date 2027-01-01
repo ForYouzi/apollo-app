@@ -148,6 +148,23 @@ test("a tab has one sign when something in it runs on another machine, and a lin
   expect(all(view.render(cx), (el) => el.calls.path?.[0].endsWith("spinner.svg")).length).toBe(1);
 });
 
+test("a tab that shows a program of a machine that is away is as the others in it are", async () => {
+  const file = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
+  const spaces = [{ id: "s1", name: "Shop", active: true, tabs: [{ id: "t1", title: "Fix the login", active: true, status: "blocked" }] }];
+  let connected = true;
+  const more: Record<string, unknown> = { ...values, svg: (path: string) => { const el: any = element(); el.calls.path = [path]; return el; }, v_flex: element, spaces: () => spaces,
+    panes: () => [{ tab: "t1", pane: "p1", terminal: "t1", status: "working" }, { tab: "t1", pane: "p2", terminal: "devbox/t1", status: "blocked" }],
+    machines: () => [{ name: null, connected: true }, { name: "devbox", connected }], SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "",
+    PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null };
+  const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(...Object.values(more));
+  const view = new Bar(), cx = { notify() {}, timer: { after: () => ({ cancel() {} }) } };
+  view.init(null, cx);
+  const works = () => all(view.render(cx), (el) => el.calls.path?.[0].endsWith("spinner.svg")).length;
+  expect(works()).toBe(0); // The one there needs the person.
+  connected = false;
+  expect(works()).toBe(1); // Nobody knows what that one does now. The one here works.
+});
+
 test("the + menu starts a tab of this space on another machine", async () => {
   const menuSource = await readFile(new URL("../defaults/mods/new-menu/main.js", import.meta.url), "utf8");
   const ran: unknown[][] = [], asked: unknown[] = [];

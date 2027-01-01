@@ -125,6 +125,10 @@ the highlighted line shows where it will land.
   `space.leave {id?}` takes a part out. Never join by a name or a repository: only when a person asks. One space has one part on
   a machine, and devices of an Apollo Network keep their spaces apart. A tab bar of your own shows
   `spaces().filter((s) => s.group && s.group === space.group)`, or only `space` without a `group`.
+- **A tab can show programs of several machines.** `panes()` has each where it is seen: its `tab` is in the space of one
+  machine, and its `terminal` (`box/t7`) says where the program runs. So never take the machine of a space for that of a pane. A split
+  beside one starts on that one's machine. Closing it ends the program there; while its machine is away only the pane
+  goes, and the program runs on. A space with nothing of its own to see is not in `spaces()` meanwhile.
 - A **space**, or a part of one, is a place to work, on one machine: this one, or another
   from `apc machine ls` (`spaces()[i].machine`). Apollo leaves out machines
   added with `--hidden` (an agent's short-lived sandbox): no spaces, not in
@@ -951,7 +955,7 @@ The main ones:
   `tab.rename {id?, name}` ("": called after its first agent again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.merge {id?, to, place?, focus?}` (the whole tab goes into another one, with its splits, and its programs run on.
   `to` is the id of a pane, to go beside that one, or of a tab, beside all of it; `place` is `"right"` (default),
-  `"left"`, `"up"` or `"down"`. Its name goes, but a tab with one pane gives that pane the name. Only on one machine. In another
+  `"left"`, `"up"` or `"down"`. Its name goes, but a tab with one pane gives that pane the name. In another
   space its panes get new ids, and a space closes with its last tab. The answer is `{space, tab, pane}`, and without `to` a person is asked.
   The way back is `pane.move {to: "tab"}`, once for each pane), `tab.drag {id, to?}` (for a tab bar, on mouse down:
   let go over a pane, the tab goes there. With `to`, when the pointer rests on that other tab: it comes to the front if `id` is still dragged),
@@ -972,7 +976,8 @@ The main ones:
   new one 30%), `pane.close {pane?, confirmed?}`,
   `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
   tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
-  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Only on its own machine.
+  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Into a tab of another machine the program doesn't
+  move: it runs on where it is, and is only seen there. `"tab"` gives it back a tab of its own on its machine.
   `"left"`, `"right"`, `"up"` or `"down"` is one step in its tab: past the pane on that side, into the row or
   column there, or out of its own; several steps reach every arrangement, and at the edge, in a zoomed tab or
   for a hidden pane nothing happens. In another space the pane gets a new id: take it from the answer, `{space, tab, pane}`. Without `to` a person is asked),

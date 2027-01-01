@@ -44,6 +44,10 @@ function tabsOf(space) {
   return partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id, status: part.machine && isAway(part.machine) ? null : tab.status })));
 }
 
+// How a tab is that shows a program of a machine which is away: by the others in it.
+const WORST = ["blocked", "done", "working", "idle"];
+const statusOf = (tab, all) => WORST.find(status => all.some(p => p.tab === tab.id && p.status === status && !((p.terminal ?? "").includes("/") && isAway(p.terminal.split("/")[0])))) ?? null;
+
 // The other machines that something in a tab runs on. The header of each pane names its own.
 const machinesIn = (tab, all) => [...new Set(all.filter(p => p.tab === tab.id).map(p => p.terminal || p.pane || "").filter(id => id.includes("/")).map(id => id.split("/")[0]))];
 
@@ -313,6 +317,7 @@ export default class Tabs extends View {
       const squeeze = c.active && narrowTab;
       // One sign, whichever machine it is.
       const far = machinesIn(c, allPanes), lost = far.some(isAway);
+      if (lost) c = { ...c, status: statusOf(c, allPanes) };
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(7).items_center().flex_none().text_size("normal")
         .relative().text_color(ink)
         // The line under it is all that marks the tab you are in.

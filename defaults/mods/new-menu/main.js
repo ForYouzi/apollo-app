@@ -56,6 +56,13 @@ function shortcut(name) {
   return formatShortcut(directKey(name), window()?.platform === "macos");
 }
 
+// Where the focused program is: it can run on another machine than the space that its tab is in.
+function inFront() {
+  const front = panes().find(p => p.focused), machine = front?.terminal?.includes("/") ? front.terminal.split("/")[0] : "";
+  const away = front?.terminal && machine !== (spaces().find(s => s.active)?.machine ?? "");
+  return { folder: front?.cwd, ...(away && { machine }) };
+}
+
 export default class NewMenu extends View {
   init(_props, cx) {
     this.choose(spaces().find(s => s.active)?.machine ?? null, cx);
@@ -140,7 +147,7 @@ export default class NewMenu extends View {
         .when(said, el => el.child(h_flex().h(31).flex_none().items_center().px(9).text_size("small").text_color(t.dim).child(this.failed ? "Could not check installed agents" : this.agents.length ? "Every agent is turned off" : "Checking installed agents…"))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", svg("mods/workspace-chrome/plus.svg").size(14), "New space", () => run("space.new"), shortcut("space.new")))
-      .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } }), "", Boolean(space)))
-      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)));
+      .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, ...inFront(), action: "new" } }), "", Boolean(space)))
+      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, ...inFront(), action: "open" } }), "", Boolean(space)));
   }
 }

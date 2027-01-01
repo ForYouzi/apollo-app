@@ -30,6 +30,8 @@ use std::sync::Mutex;
 use crate::on_core::{apc, copy_core, install_there, kill, script, script_file, script_program, screens, sh, sleeper, there, typed};
 
 mod machines;
+#[cfg(unix)]
+mod mixed;
 
 /// Where a stand-in's terminals, layouts and machines are. The pictures change it as they go.
 #[derive(Default)]

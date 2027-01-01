@@ -115,9 +115,11 @@ impl AppWindow {
             return json!({ "ok": true });
         }
         let space = self.model.active_space().map(|s| s.id.clone());
-        let machine = space.as_deref().and_then(|s| self.machine_of(s));
+        // Over a program of another machine, it runs there.
+        let front = self.model.focused_pane().and_then(|pane| self.model.address_of(&pane));
+        let machine = front.as_deref().map_or_else(|| space.as_deref().and_then(|s| self.machine_of(s)), |address| super::shared::on(address).map(str::to_owned));
         let follow = given.is_none();
-        let folder = given.unwrap_or_else(|| space.as_deref().map_or_else(home, |s| self.folder_for(s)));
+        let folder = given.or_else(|| front.and_then(|address| self.cwds.get(&address).cloned())).unwrap_or_else(|| space.as_deref().map_or_else(home, |s| self.folder_for(s)));
         let env = self.told(&folder, machine.as_deref());
         if place == "background" {
             self.run_in_background(name.unwrap_or_else(|| line.clone()), Line { text: line, env }, folder, follow, machine, window, cx);

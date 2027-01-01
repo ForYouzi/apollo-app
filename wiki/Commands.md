@@ -191,7 +191,7 @@ Move a tab (the active one if no id) to a position in its space (1 = first), or 
 
 ## `tab.merge`
 
-Move a whole tab (the active one if no id) into another tab, with its splits as they are; its programs run on. to is the id of a pane (the tab goes beside that one) or of a tab (beside all of it); a person is asked without it. place is the side: "right" (default), "left", "up" or "down". The tab and its name go; a tab with one pane gives that pane the name. Both are on one machine. In another space the panes get new ids, and a space closes with its last tab. It is shown there unless focus is false.
+Move a whole tab (the active one if no id) into another tab, with its splits as they are; its programs run on. to is the id of a pane (the tab goes beside that one) or of a tab (beside all of it); a person is asked without it. place is the side: "right" (default), "left", "up" or "down". The tab and its name go; a tab with one pane gives that pane the name. Into a tab of another machine the programs are only seen there, and run on where they are. In another space the panes get new ids, and a space closes with its last tab. It is shown there unless focus is false.
 
 | Argument | Required |
 |---|---|
@@ -226,7 +226,7 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 
 ## `pane.move`
 
-Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. "left", "right", "up" or "down" is one step to that side in its tab: past or into what is beside it, or out of its row or column; at the edge it stays. place: "right" (default) or "down" of the pane it goes beside. It stays on its machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
+Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. "left", "right", "up" or "down" is one step to that side in its tab: past or into what is beside it, or out of its row or column; at the edge it stays. place: "right" (default) or "down" of the pane it goes beside. In a tab of another machine the program is only seen there, and runs on where it is; "tab" gives it back a tab on its own machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
 
 | Argument | Required |
 |---|---|

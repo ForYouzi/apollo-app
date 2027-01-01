@@ -21,13 +21,13 @@ Programs go on while apollo-core restarts, or while the line to another machine 
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on. A pane stays on its machine.
+Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on, and always on the machine where it was started.
 
 Arrange the panes of a tab with the mouse or the keyboard:
 
 - **One step.** **Move pane left**, **right**, **up** and **down** move the pane you are in past or into what is beside it, or out of its row or column. Two panes side by side can so stand one above the other. The keys are Cmd+Alt+Shift and an arrow on macOS, and Alt+Shift+H, J, K or L elsewhere. A `keys.json` that you changed keeps what it has. **Swap pane with…** lets two panes trade places.
 - **Drag a pane** by its header. Near a side of another pane it goes beside that one, and in the middle the two trade places. At the edge of the tab it goes beside all others. Esc stops it.
-- **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for half a second first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab. Tabs of two machines cannot share a tab.
+- **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for half a second first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab.
 - **Take a pane out again** with **Move pane to a new tab**.
 
 ### A space on several machines
@@ -38,6 +38,7 @@ A space can have agents and terminals on this computer and on other machines. Ea
 - **Join two spaces** with **Join with…** in the menu of a space, or **Join space with…** in the command palette. The first one keeps its name. A space has one part on each machine, so two spaces with a part on the same machine cannot be joined.
 - **Take a machine out** in the same menu. What ran there is then a space of its own.
 - **A machine sign** at the left of a tab says that something in it runs on another machine. The header of a pane names the machine. While a machine is away, its sign is red and crossed out.
+- **One tab can show programs of several machines.** Drag a tab or a pane of another machine into it, or use **Move tab into…** and **Move pane to…**. Each program runs on where it is. A split beside one starts on that one's machine. **Move pane to a new tab** gives it back a tab of its own. Close it there and it ends; while its machine is away, only its pane goes and the program runs on.
 - **Close the space**, or only what runs on one machine. Apollo first says what ends now, what ends when a machine is back, and what runs on. If something else is there by the time you answer, it asks again. What runs on a machine that is away is not closed, also not later.
 
 Devices of your Apollo Network keep their spaces for themselves. Programs never move to another machine: only where you see them changes.
