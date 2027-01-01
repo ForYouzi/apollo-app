@@ -91,7 +91,7 @@ impl AppWindow {
     }
 
     /// The panes of a tab that are seen in tabs of other machines.
-    fn unseen_in(&self, tab: &str) -> Vec<String> {
+    pub(super) fn unseen_in(&self, tab: &str) -> Vec<String> {
         let machine = on(tab);
         let Some(unseen) = self.mixed.elsewhere.get(machine.unwrap_or("")).map(|one| &one.unseen) else { return Vec::new() };
         let layout = self.documents[machine.unwrap_or("")].shared.layout();
@@ -119,22 +119,41 @@ impl AppWindow {
         if unseen.is_empty() { self.share_close_of(&tab.id, What::Tab, named); }
     }
 
-    /// Closes what runs in a part of a space, wherever it is seen. With `all`, also what its tabs show of other machines.
-    /// Without it a tab that shows such a program stays, with that.
-    pub(super) fn close_part(&mut self, part: &str, all: bool, named: Option<&HashSet<String>>) {
+    /// Closes what runs in a part of a space, wherever it is seen. `all`: the parts that close, when that is all of it, and
+    /// with it what its tabs show of other machines. Without it a tab that shows such a program stays, with that.
+    pub(super) fn close_part(&mut self, part: &str, all: Option<&Vec<String>>, named: Option<&HashSet<String>>) {
         let machine = on(part).map(str::to_owned);
         let tabs = self.model.space(part).map(|space| space.tabs.clone()).unwrap_or_default();
         let others = self.from_elsewhere_in(&tabs);
-        if all { for (pane, _) in &others { self.close_pane(pane, named); } }
+        // What is in one of the parts ends with that: then all of it, or nothing when something else is there by now.
+        if let Some(parts) = all { for (pane, _) in &others { if !self.is_home_in(pane, parts) { self.close_pane(pane, named); } } }
         let seen: Vec<String> = self.documents.get(machine.as_deref().unwrap_or("")).map(|slot| slot.shared.layout().panes().filter(|(space, ..)| space.id == local(part, machine.as_deref())).map(|(_, _, id, _)| qualify(id, machine.as_deref())).collect()).unwrap_or_default();
         // Once its real pane is gone, nothing here says any more where it was seen.
         let views: Vec<(String, Real)> = self.mixed.real.iter().filter(|(_, real)| seen.contains(&real.pane)).map(|(pane, real)| (pane.clone(), real.clone())).collect();
-        if all || others.is_empty() {
+        if all.is_some() || others.is_empty() {
             self.share_close_of(part, What::Workspace, named);
         } else {
             for home in &seen { if self.terminal_at(home).is_some() { self.share_close_of(home, What::Pane, named); } }
         }
         for (pane, real) in views { self.hide_view_of(&pane, real); }
+    }
+
+    fn is_home_in(&self, pane: &str, spaces: &[String]) -> bool {
+        let home = self.at_home(pane);
+        let machine = on(&home);
+        self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.shared.layout().panes().any(|(space, _, id, _)| id == local(&home, machine) && spaces.contains(&qualify(&space.id, machine))))
+    }
+
+    /// Whether something of this space is only seen in a tab of another machine. It doesn't close with the last tab here.
+    pub(super) fn is_seen_elsewhere(&self, space: &model::Space) -> bool {
+        let seen: HashSet<_> = space.tabs.iter().flat_map(|tab| model::addresses(&tab.root)).collect();
+        self.programs_in(&space.id).iter().any(|address| !seen.contains(address) && self.model.pane_of(address).is_some())
+    }
+
+    /// The folder of the space where a pane has its real place.
+    pub(super) fn folder_at(&self, home: &str) -> Option<String> {
+        let machine = on(home);
+        self.documents.get(machine.unwrap_or(""))?.shared.layout().panes().find(|(_, _, id, _)| *id == local(home, machine)).map(|(space, ..)| space.cwd.clone())
     }
 
     fn terminal_at(&self, home: &str) -> Option<String> {

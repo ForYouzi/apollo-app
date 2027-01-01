@@ -134,12 +134,17 @@ impl AppWindow {
     /// The tab goes, and what runs in it ends, but for the agents. That is one write: nothing in
     /// between can end one of them.
     pub(super) fn close_tab_and_keep_agents(&mut self, tab: &str, person: bool) {
-        let kept = self.agent_panes(tab);
+        let (kept, unseen) = (self.agent_panes(tab), self.unseen_in(tab));
         let agents: Vec<_> = kept.iter().filter_map(|p| self.model.address_of(p)).collect();
+        // By itself closes what a layout of another machine has, and all of them when something else has its place in this tab.
+        let alone: Vec<_> = self.model.tab(tab).into_iter().flat_map(|tab| tab.root.panes()).map(|pane| pane.id.clone())
+            .filter(|pane| !kept.contains(pane) && (!unseen.is_empty() || self.is_shown_from_elsewhere(pane))).collect();
         let (mut ends, _) = self.model.remove_tab(tab);
-        ends.retain(|t| !agents.contains(t));
+        ends.retain(|t| !agents.contains(t) && self.is_there(on(t)));
         self.end_when_written(ends, person);
         for pane in &kept { self.detach(pane); }
+        for pane in &alone { self.close_pane(pane, None); }
+        if !unseen.is_empty() { return; }
         // The last pane that went took it along, unless something else is in it.
         let machine = on(tab);
         let left = self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.shared.layout().workspaces.iter().flat_map(|s| &s.tabs).any(|t| t.id == local(tab, machine)));

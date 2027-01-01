@@ -29,7 +29,8 @@ impl AppWindow {
         self.seen_last.retain(|id, _| self.machine_names.contains_key(id));
         for (machine, slot) in self.documents.iter().filter(|(machine, slot)| !machine.is_empty() && slot.known && slot.available) {
             let on = Some(machine.as_str());
-            let there: Vec<_> = self.model.spaces.iter().filter(|space| space.machine.as_deref() == on).flat_map(|space| &space.tabs).flat_map(|tab| model::addresses(&tab.root)).collect();
+            // Its own programs, wherever they are seen. A tab there can show some of other machines.
+            let there: Vec<_> = slot.shared.layout().terminals().into_iter().map(|t| qualify(t, on)).collect();
             let id = |address: &String| local(address, on).to_owned();
             let seen = Seen {
                 layout: json!(slot.shared.layout()),

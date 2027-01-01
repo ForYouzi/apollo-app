@@ -381,6 +381,116 @@ fn close_names_helpers(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn a_close_of_all_asks_again_when_one_part_changed_also_for_what_a_tab_here_shows_of_it() {
+    in_own_process("close_all_changed");
+}
+
+#[gpui::test]
+fn close_all_changed(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_all_changed") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args: serde_json::Value| { view.update_in(cx, |this, window, cx| { this.run_as(name, args, true, window, cx); }); cx.run_until_parked(); };
+    let asked = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, window, cx| {
+        let found = this.overlays.iter().find(|o| o.instance.as_ref().is_some_and(|i| i.name == "confirm")).map(|o| (o.id.clone(), o.instance.as_ref().unwrap().props.clone()));
+        found.map(|(id, props)| { this.close_overlay(&id, window, cx); props })
+    });
+    run(cx, "space.join", json!({"id":"w1","with":"box/w1"}));
+    run(cx, "pane.move", json!({"pane":"box/w1:p1","to":"w1:p3"}));
+    run(cx, "space.close", json!({"id":"w1","all":true}));
+    let command = asked(cx).unwrap()["command"].clone();
+    let key = ("id-box".to_owned(), apollo_layout::DOCUMENT.to_owned());
+    let (version, value) = crate::apc::TEST_DOCUMENTS.lock().unwrap()[&key].clone();
+    let to = apollo_layout::Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None };
+    let theirs = apollo_layout::Layout::read(value).unwrap().apply(&apollo_layout::Intent::Adopt { terminal: "theirs".into(), content: Box::new(apollo_layout::Pane::new("theirs".into())), to }).unwrap().layout;
+    crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(key, (version + 1, json!(theirs)));
+    requests.try_iter().for_each(drop);
+    ANSWERS.lock().unwrap().extend(["conflict"; 2]);
+    run(cx, "space.close", command["args"].clone());
+    let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
+    assert!(!ended.iter().any(|t| t.starts_with("id-box/")), "nothing there ends: {ended:?}");
+    let again = asked(cx).expect("it asks again");
+    assert!(again["changed"] == true && again["command"]["args"]["named"] == json!(["box/t1", "box/theirs"]), "{again}");
+}
+
+#[test]
+fn a_close_that_waits_is_dropped_when_the_listing_says_that_the_line_was_lost() {
+    in_own_process("close_waits");
+}
+
+#[gpui::test]
+fn close_waits(cx: &mut gpui::TestAppContext) {
+    if !running_alone("close_waits") { return; }
+    for lost in [true, false] {
+        let (view, cx, _requests) = with_machines(cx);
+        view.update_in(cx, |this, window, cx| {
+            let layout = this.documents["box"].shared.layout().clone();
+            this.documents.get_mut("box").unwrap().connection(true, Some(1), None);
+            this.documents.get_mut("box").unwrap().available = true;
+            this.share_close("box/w1", apollo_layout::What::Workspace);
+            assert!(this.model.space("box/w1").is_none());
+            // Away and back, or another line between two looks.
+            let slot = this.documents.get_mut("box").unwrap();
+            if lost { slot.connection(false, None, Some("no route".into())); }
+            slot.connection(true, Some(2), None);
+            let version = slot.shared.version;
+            this.documents_updated(None, vec![("box".into(), crate::mirror_sync::Outcome::Read(layout, version))], window, cx);
+            assert!(this.model.space("box/w1").is_some() && this.documents["box"].shared.is_saved(), "lost: {lost}");
+        });
+    }
+}
+
+#[test]
+fn only_a_layout_that_was_read_names_the_others_and_a_device_of_a_network_has_no_parts() {
+    in_own_process("fresh_names");
+}
+
+#[gpui::test]
+fn fresh_names(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("fresh_names") { return; }
+    let (view, cx, _requests) = with_machines(cx);
+    view.update_in(cx, |this, window, cx| {
+        this.run("space.join", json!({"id":"w1","with":"box/w1"}), window, cx);
+        // Away, with a newer name in what was kept of it.
+        let group = apollo_layout::Group { name: Some("Old store".into()), named_ms: 1 << 52, ..group_in(this, "box", "w1").unwrap() };
+        let kept = this.documents["box"].shared.layout().apply(&apollo_layout::Intent::Group { workspace: "w1".into(), group: Some(group) }).unwrap().layout;
+        let slot = this.documents.get_mut("box").unwrap();
+        (slot.available, slot.connected, slot.known, slot.seen) = (false, false, false, Some(kept));
+        this.agree_on_names();
+        assert_eq!(group_in(this, "", "w1").unwrap().name.as_deref(), Some("storefront"));
+
+        // zeta is a device of an Apollo Network: from there no part starts either, and it gets no mark.
+        this.model.apart = ["zeta".to_owned()].into();
+        for args in [json!({"space":"zeta/w1","machine":"","folder":"/srv"}), json!({"space":"zeta/w1","machine":""}), json!({"space":"w2","machine":"zeta"})] {
+            let answer = this.run_as("tab.new", args.clone(), true, window, cx);
+            assert!(answer["error"].as_str().is_some_and(|why| why.contains("its spaces stay apart")), "{args}: {answer}");
+        }
+        assert!(this.mark("zeta/w1", false).is_err() && group_in(this, "zeta", "w1").is_none());
+        assert!(this.run_as("tab.new", json!({"space":"zeta/w1","machine":"zeta","focus":false}), false, window, cx)["error"].is_null(), "a tab of its own it gets");
+    });
+}
+
+#[test]
+fn what_is_kept_of_a_machine_is_about_its_own_programs() {
+    in_own_process("seen_own");
+}
+
+#[gpui::test]
+fn seen_own(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("seen_own") { return; }
+    let (view, cx, _requests) = with_machines(cx);
+    view.update_in(cx, |this, window, cx| {
+        for (from, to) in [("w1:p1", "box/w1:p1"), ("zeta/w1:p1", "w1:p3")] { this.run("pane.move", json!({"pane":from,"to":to}), window, cx); }
+        for (address, word) in [("t1", "blocked"), ("box/t1", "working"), ("zeta/t1", "done")] { this.model.agents.insert(address.into(), crate::model::Agent { word: Some(word.into()), running: true, ..Default::default() }); }
+        this.save_view();
+    });
+    let seen = json!(super::seen::load());
+    for (machine, word) in [("id-box", "working"), ("id-zeta", "done")] { assert_eq!(seen[machine]["agents"]["t1"]["word"], word, "{seen}"); }
+}
+
+#[test]
 fn a_machine_that_is_away_after_a_start_shows_what_was_there_last() {
     in_own_process("seen_last");
 }

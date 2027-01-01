@@ -118,6 +118,8 @@ impl Slot {
     }
 
     pub fn connection(&mut self, connected: bool, since: Option<u64>, reason: Option<String>) {
+        // Also when no write was on its way: what a person closed there is not closed later.
+        if !connected || !self.connected || self.connected_since != since { self.shared.line_lost(); }
         if connected && (!self.connected || self.connected_since != since) {
             self.blocked = false;
             self.dirty = true;

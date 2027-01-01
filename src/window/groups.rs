@@ -27,7 +27,11 @@ impl AppWindow {
     /// A part that was away, or that an older client renamed, gets the name that counts.
     pub(super) fn agree_on_names(&mut self) {
         let now_ms = self.time(None);
-        let writes = self.with_sources(|names, from| named(names, apollo_layout::late_names(from, now_ms)));
+        // By what was just read alone: of one that is away nobody knows whether that is still its name.
+        let writes = self.with_sources(|names, from| {
+            let (names, from): (Vec<_>, Vec<_>) = names.iter().cloned().zip(from.iter().copied()).filter(|(_, source)| source.fresh).unzip();
+            named(&names, apollo_layout::late_names(&from, now_ms))
+        });
         self.share_all(writes);
     }
 
@@ -57,9 +61,7 @@ impl AppWindow {
         let other = Self::arg(args, "with").ok_or("space.join needs with: the id of a space on another machine")?.to_owned();
         for id in [&one, &other] {
             let space = self.model.space(id).ok_or_else(|| format!("no space {id:?}"))?;
-            if let Some(machine) = space.machine.as_ref().filter(|machine| self.model.apart.contains(*machine)) {
-                return Err(format!("{} is a device of your {NAME} Network: its spaces stay apart.", machines::label(machine)));
-            }
+            self.can_be_a_part(space.machine.as_deref())?;
             self.require_document(space.machine.as_deref())?;
         }
         // Nobody named it: it keeps the name that it shows.
@@ -78,6 +80,14 @@ impl AppWindow {
         Ok(json!({ "ok": true }))
     }
 
+    /// Not on a device of an Apollo Network.
+    fn can_be_a_part(&self, machine: Option<&str>) -> Result<(), String> {
+        match machine.filter(|machine| self.model.apart.contains(*machine)) {
+            Some(machine) => Err(format!("{} is a device of your {NAME} Network: its spaces stay apart.", machines::label(machine))),
+            None => Ok(()),
+        }
+    }
+
     /// `space.leave`: this part is a space of its own again.
     pub(super) fn leave_space(&mut self, args: &Value) -> Result<Value, String> {
         let id = Self::owned(args, "id").or_else(|| self.model.active_space().map(|space| space.id.clone())).ok_or("no space")?;
@@ -88,9 +98,10 @@ impl AppWindow {
         Ok(json!({ "ok": true }))
     }
 
-    /// The name of a space that has nothing on this machine yet.
+    /// The name of a space that has nothing on this machine yet, and can have.
     pub(super) fn first_time_on(&self, machine: &str, space: Option<&str>) -> Option<String> {
         let space = space.map_or_else(|| self.model.active_space(), |id| self.model.space(id))?;
+        if self.can_be_a_part(Some(machine)).and(self.can_be_a_part(space.machine.as_deref())).is_err() { return None; }
         self.part_on(&space.id, machine).is_none().then(|| self.model.space_name(space, &home()))
     }
 
@@ -106,9 +117,9 @@ impl AppWindow {
         let Some(space) = space.or_else(|| self.model.active_space().map(|space| space.id.clone())) else {
             return Ok(self.prepare_space("", folder, Some(name), argv, task, on, focus, window));
         };
-        if self.model.space(&space).is_none() { return Err(format!("no space {space:?}")); }
+        let from = self.model.space(&space).ok_or_else(|| format!("no space {space:?}"))?.machine.clone();
         if let Some(part) = self.part_on(&space, machine) { return self.prepare_tab(Some(part), name, folder, argv, task, focus, window); }
-        if self.model.apart.contains(machine) { return Err(format!("{} is a device of your {NAME} Network: its spaces stay apart.", machines::label(machine))); }
+        for machine in [on.as_deref(), from.as_deref()] { self.can_be_a_part(machine)?; }
         self.require_document(on.as_deref())?;
         let group = self.mark(&space, true)?;
         let folder = folder.map(|folder| Self::from_home(folder.trim(), on.as_deref()));
@@ -121,6 +132,7 @@ impl AppWindow {
     /// gets a part, so one that nobody named keeps the name that it shows.
     pub(super) fn mark(&mut self, id: &str, named: bool) -> Result<Group, String> {
         let space = self.model.space(id).ok_or_else(|| format!("no space {id:?}"))?;
+        self.can_be_a_part(space.machine.as_deref())?;
         let workspace = local(id, space.machine.as_deref()).to_owned();
         let there = self.documents.get(space.machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.layout().workspaces.iter().find(|one| one.id == workspace));
         let has = there.ok_or_else(|| format!("the layout has no space {id:?}"))?.group();
@@ -248,11 +260,11 @@ impl AppWindow {
             self.ask_to_close(&id, all, &parts, whole.len() > 1, &ends, changed, window, cx);
             return Ok(());
         }
-        for part in reached {
-            let mut addresses = self.programs_in(&part);
-            if all { addresses.extend(self.model.space(&part).map(|space| self.from_elsewhere_in(&space.tabs)).unwrap_or_default().into_iter().map(|(_, address)| address).filter(|address| self.is_there(shared::on(address)))); }
+        for part in &reached {
+            let mut addresses = self.programs_in(part);
+            if all { addresses.extend(self.model.space(part).map(|space| self.from_elsewhere_in(&space.tabs)).unwrap_or_default().into_iter().map(|(_, address)| address).filter(|address| self.is_there(shared::on(address)))); }
             self.end_when_written(addresses, person);
-            self.close_part(&part, all, named.as_ref());
+            self.close_part(part, all.then_some(&reached), named.as_ref());
         }
         Ok(())
     }

@@ -213,6 +213,114 @@ fn mixed_ends(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn what_closes_around_a_program_that_is_seen_elsewhere_does_not_end_it() {
+    in_own_process("close_around_unseen");
+}
+
+#[gpui::test]
+fn close_around_unseen(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_around_unseen") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args: serde_json::Value| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    let seen = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| tabs_seen(this));
+    // docs has two programs, and one of them is seen in a tab of box. Its only tab that a person sees closes.
+    let pane = run(cx, "pane.move", json!({"pane":"w1:p3","to":"w2"}))["pane"].clone();
+    run(cx, "pane.move", json!({"pane":pane,"to":"box/w1:p1"}));
+    assert_eq!(seen(cx), ["w1:t1: t1 t2", "w2:t1: t4", "zeta/w1:t1: zeta/t1", "box/w1:t1: box/t1 t3"]);
+    run(cx, "tab.close", json!({"id":"w2:t1","confirmed":true}));
+    assert_eq!((ended(&requests), seen(cx)), (vec!["t4".to_owned()], ["w1:t1: t1 t2", "zeta/w1:t1: zeta/t1", "box/w1:t1: box/t1 t3"].map(str::to_owned).to_vec()));
+
+    // The same when the agents of a tab are kept: t2 is no agent, and is seen in the tab of zeta.
+    view.update_in(cx, |this, _, _| for shell in ["t2", "box/t1"] { this.model.agents.remove(shell); });
+    run(cx, "pane.move", json!({"pane":"w1:p2","to":"zeta/w1:p1"}));
+    run(cx, "tab.new", json!({"space":"w1","focus":false}));
+    requests.try_iter().for_each(drop);
+    run(cx, "tab.close", json!({"id":"w1:t1","keep_agents":true}));
+    assert!(ended(&requests).is_empty() && seen(cx).contains(&"zeta/w1:t1: zeta/t1 t2".to_owned()), "{:?}", seen(cx));
+    view.update_in(cx, |this, _, _| assert!(this.detached("t1").is_some()));
+    // What the tab shows of another machine is no agent either: it ends there. The agent beside it, of here, runs on.
+    run(cx, "tab.close", json!({"id":"box/w1:t1","keep_agents":true,"confirmed":true}));
+    assert_eq!(ended(&requests), ["box/t1"]);
+    view.update_in(cx, |this, _, _| {
+        assert!(this.detached("t3").is_some() && !this.closing_terminals.contains_key("t3"));
+        assert_eq!(panes_of(this, "box"), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn a_program_alone_in_a_tab_of_another_machine_goes_home_and_to_a_new_space() {
+    in_own_process("alone_elsewhere");
+}
+
+#[gpui::test]
+fn alone_elsewhere(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("alone_elsewhere") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args: serde_json::Value| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    let seen = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| tabs_seen(this));
+    let pane = run(cx, "pane.move", json!({"pane":"box/w1:p1","to":"w2:p1"}))["pane"].clone();
+    run(cx, "pane.close", json!({"pane":"w2:p1"}));
+    requests.try_iter().for_each(drop);
+    assert_eq!(seen(cx), ["w1:t1: t1 t2", "w1:t2: t3", "w2:t1: box/t1", "zeta/w1:t1: zeta/t1"]);
+    run(cx, "pane.move", json!({"pane":pane,"to":"tab"}));
+    assert_eq!(seen(cx), ["w1:t1: t1 t2", "w1:t2: t3", "zeta/w1:t1: zeta/t1", "box/w1:t1: box/t1"]);
+
+    // Beside another tab of its space there.
+    run(cx, "tab.new", json!({"space":"box/w1","machine":"box","focus":false}));
+    let pane = run(cx, "pane.move", json!({"pane":"box/w1:p1","to":"w1:p3"}))["pane"].clone();
+    run(cx, "pane.close", json!({"pane":"w1:p3"}));
+    view.update_in(cx, |this, _, _| { this.cwds.remove("box/t1"); });
+    run(cx, "pane.move", json!({"pane":pane,"to":"space"}));
+    view.update_in(cx, |this, _, _| {
+        let space = this.model.space_of(&this.model.pane_of("box/t1").unwrap()).unwrap();
+        assert!(space.id != "box/w1" && space.machine.as_deref() == Some("box") && space.folder == "/srv", "{} {}", space.id, space.folder);
+    });
+    assert_eq!(ended(&requests), ["t3"]);
+}
+
+#[test]
+fn a_tab_with_programs_of_several_machines_follows_their_names_and_a_machine_that_goes() {
+    in_own_process("mixed_names");
+}
+
+#[gpui::test]
+fn mixed_names(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("mixed_names") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let run = |cx: &mut gpui::VisualTestContext, name: &str, args: serde_json::Value| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    let pane = run(cx, "pane.move", json!({"pane":"box/w1:p1","to":"w1:p3"}))["pane"].as_str().unwrap().to_owned();
+    run(cx, "pane.move", json!({"pane":"w1:p1","to":"zeta/w1:p1"}));
+    requests.try_iter().for_each(drop);
+    // The two machines swap their names.
+    view.update_in(cx, |this, window, cx| {
+        this.documents_updated(Some(json!({"machines":[{"id":"id-zeta","name":"box","state":"connected"},{"id":"id-box","name":"zeta","state":"connected"}]})), vec![], window, cx);
+        assert_eq!(tabs_seen(this), ["w1:t1: t2", "w1:t2: t3 zeta/t1", "w2:t1: t4", "box/w1:t1: box/t1 t1"]);
+        assert_eq!(this.at_home(&pane), "zeta/w1:p1", "what is done to it goes there");
+        // One goes: what it showed of here is seen here again, and what ran there is gone.
+        this.documents_updated(Some(json!({"machines":[{"id":"id-box","name":"zeta","state":"connected"}]})), vec![], window, cx);
+        assert_eq!(tabs_seen(this), ["w1:t1: t1 t2", "w1:t2: t3 zeta/t1", "w2:t1: t4"]);
+        this.documents_updated(Some(json!({"machines":[]})), vec![], window, cx);
+        assert!(!tabs_seen(this).iter().any(|tab| tab.contains('/')), "{:?}", tabs_seen(this));
+    });
+    assert!(ended(&requests).is_empty());
+}
+
+#[test]
 fn what_a_client_left_between_two_writes_is_tidied_after_two_looks() {
     in_own_process("tidy_mixed");
 }

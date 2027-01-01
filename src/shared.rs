@@ -113,6 +113,9 @@ impl Shared {
     /// The line was lost with a write on it. A close in it is not written once more.
     pub fn lost(&mut self) { if let Some(number) = self.sent.last().map(|sent| sent.number) { self.lose(number); } }
 
+    /// The line was lost, with or without a write on it.
+    pub fn line_lost(&mut self) { self.lose(self.last); }
+
     fn lose(&mut self, last: u64) {
         if self.waiting.iter().any(|act| act.number <= last && matches!(act.intent, Intent::Close { .. })) { self.lost = self.lost.max(Some(last)); }
     }
@@ -262,7 +265,7 @@ impl Shared {
     /// The line is lost: nobody waits any longer for what can't be written now. A close is not written
     /// later either, or it would end what a person sees again meanwhile.
     pub fn give_up(&mut self, why: &str) {
-        self.lose(self.last);
+        self.line_lost();
         for told in self.waiting.iter_mut().filter_map(|act| act.told.take()) { let _ = told.try_send(Err(NotWritten::Yet(why.to_owned()))); }
     }
 

@@ -66,13 +66,15 @@ impl AppWindow {
             (Some(space), Some(tab)) if tab.root.find(&pane).is_some_and(Node::is_pane) => (space, tab),
             _ => return Err(format!("no pane {pane:?}")),
         };
-        let alone = tab.root.panes().len() == 1;
+        // One that runs on another machine goes back to that, also when nothing else is in its tab here.
+        let (home, seen_elsewhere) = (self.at_home(&pane), self.is_shown_from_elsewhere(&pane));
+        let alone = tab.root.panes().len() == 1 && !seen_elsewhere;
         let new_tab = |of: &str| self.new_tab_spot(of, "", false, focus);
         let there = self.model.space(to).or_else(|| self.model.space_of(to));
         let spot = match to {
             "tab" => (!alone).then(|| new_tab(&space.id)),
             "space" => {
-                let folder = self.model.address_of(&pane).and_then(|a| self.cwds.get(&a).cloned()).unwrap_or_else(|| space.folder.clone());
+                let folder = self.model.address_of(&pane).and_then(|a| self.cwds.get(&a).cloned()).or_else(|| self.folder_at(&home)).unwrap_or_else(|| space.folder.clone());
                 (!alone || space.tabs.len() > 1).then_some(Spot::NewWorkspace { cwd: folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None })
             }
             _ => match there {
@@ -86,11 +88,11 @@ impl AppWindow {
         };
         // It is there already.
         let Some(spot) = spot else { return Ok(self.pane_json(&pane)) };
-        let (machine, seen_elsewhere) = (shared::on(&pane).map(str::to_owned), self.is_shown_from_elsewhere(&pane));
+        let machine = shared::on(&pane).map(str::to_owned);
         let into = there.filter(|_| !matches!(to, "tab" | "space")).map_or_else(|| machine.clone(), |there| there.machine.clone());
         // A program of another machine: it is seen elsewhere from now on, and runs on where it is.
         if into != machine || seen_elsewhere && matches!(to, "tab" | "space") {
-            let home = shared::on(&self.at_home(&pane)).map(str::to_owned);
+            let home = shared::on(&home).map(str::to_owned);
             let shown = self.swapped.get(&pane).cloned();
             let seen = match to {
                 "tab" => self.bring_home(&pane)?,

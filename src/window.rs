@@ -2794,10 +2794,13 @@ impl AppWindow {
                 }
             }
             machines::recolor(|old| before.iter().find(|(_, name)| *name == old).and_then(|(id, _)| names.get(id)).map(String::as_str));
+            let renamed: Vec<_> = moved.iter().map(|(_, new, _)| (*new).clone()).collect();
             for (between, new, slot) in moved {
                 self.rename_machine(&between, new, slot.as_ref());
                 if let Some(slot) = slot { self.documents.insert(new.clone(), slot); }
             }
+            // What is seen in tabs of other machines goes by the names, too.
+            for machine in &renamed { self.show_layouts(Some(machine)); }
             for machine in kept() {
                 let Some(name) = machine["name"].as_str().filter(|name| states.contains_key(name)) else { continue };
                 let state = machine["state"].as_str().unwrap_or("unavailable");
@@ -2819,7 +2822,9 @@ impl AppWindow {
                 }
                 self.initial_view = Some(view);
             }
+            let before = self.documents.len();
             self.documents.retain(|m, _| m.is_empty() || states.contains_key(m.as_str()));
+            if self.documents.len() != before { self.show_layouts(None); }
             if self.popup_is_gone() { self.close_overlay(shell_run::POPUP, window, cx); }
             changed |= !off.keys().eq(self.machines_off.keys());
             self.machines_off = off;
@@ -4578,7 +4583,7 @@ impl AppWindow {
                     return self.sync(window, cx);
                 }
                 // The last tab takes its space with it: ask like closing the space. Of a space with other parts only that part goes.
-                if p.tabs.len() == 1 && self.model.parts(&p.id).len() == 1 {
+                if p.tabs.len() == 1 && self.model.parts(&p.id).len() == 1 && !self.is_seen_elsewhere(p) {
                     let args = json!({ "id": p.id, "confirmed": a["confirmed"], "named": a["named"] });
                     return self.dispatch("space.close", &args, person, window, cx);
                 }
