@@ -287,6 +287,13 @@ impl AppWindow {
         if let Some(tab) = self.model.tab_mut(&tab) { tab.zoomed = None; tab.focus(pane); }
     }
 
+    /// A space whose programs are all seen in tabs of other machines: one of those comes to the front.
+    pub(super) fn show_elsewhere(&mut self, space: &str) -> bool {
+        let Some(pane) = self.programs_in(space).iter().find_map(|address| self.model.pane_of(address)) else { return false };
+        self.show_pane_in_front(&pane);
+        true
+    }
+
     /// A close that could not reach these took only their place away.
     pub(super) fn tell_runs_on(&mut self, addresses: &[String], window: &mut Window, cx: &mut Context<Self>) {
         let Some(first) = addresses.first() else { return };

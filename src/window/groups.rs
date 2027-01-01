@@ -162,7 +162,9 @@ impl AppWindow {
             let list = if self.is_there(shared::on(&address)) { &mut ends } else { &mut stays };
             if !list.contains(&address) { list.push(address); }
         }
-        let (now, later) = self.kill_targets(ends).into_iter().partition(|t| self.is_there(shared::on(t)));
+        // With the helpers that end with each: on a machine that is away none of them does.
+        let stays = self.kill_targets(stays);
+        let (now, later): (Vec<_>, Vec<_>) = self.kill_targets(ends).into_iter().partition(|t| self.is_there(shared::on(t)));
         let starts = here.iter().flat_map(|space| {
             let machine = space.machine.as_deref();
             let ops = self.documents.get(machine.unwrap_or("")).map(|slot| slot.shared.starts_in(local(&space.id, machine))).unwrap_or_default();
@@ -216,7 +218,7 @@ impl AppWindow {
         let named: Vec<_> = [&ends.now, &ends.later, &ends.starts].into_iter().flatten().collect();
         let command = json!({ "name": "space.close", "args": { "id": id, "all": all, "confirmed": true, "named": named } });
         let mut props = json!({ "title": "Close space?", "detail": detail, "command": command });
-        let mut rows = 0;
+        let mut high = 0;
         // Where not everything ends now, or on more than one machine, each is named.
         if joined || !ends.later.is_empty() || !ends.stays.is_empty() {
             props["title"] = if all { format!("Close {name}?") } else { format!("Close {name} on {}?", place(space.machine.as_deref())) }.into();
@@ -227,12 +229,13 @@ impl AppWindow {
                 group(format!("These end when {} is back: their starter closes", away.join(" and ")), "working", &ends.later),
                 group("These run on".into(), "foreground", &ends.stays),
             ].into_iter().flatten().collect();
-            rows = groups.iter().map(|group| 2 + group["programs"].as_array().map_or(0, Vec::len).min(MOST)).sum::<usize>();
+            let rows = |n: usize| if n > MOST { MOST + 1 } else { n };
+            high = 124 + groups.iter().map(|group| 36 + 26 * rows(group["programs"].as_array().map_or(0, Vec::len))).sum::<usize>() + if ends.starts.is_empty() { 0 } else { 26 } + if changed { 32 } else { 0 };
             (props["groups"], props["starts"], props["most"]) = (json!(groups), ends.starts.len().into(), MOST.into());
         }
         props["changed"] = changed.into();
-        let mut spec = json!({ "mod": "confirm", "kind": "dialog", "width": if rows > 0 { 520 } else { 380 }, "props": props });
-        if rows > 0 { spec["height"] = (150 + rows * 26).min(620).into(); }
+        let mut spec = json!({ "mod": "confirm", "kind": "dialog", "width": if high > 0 { 520 } else { 380 }, "props": props });
+        if high > 0 { spec["height"] = high.min(640).into(); }
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
 }

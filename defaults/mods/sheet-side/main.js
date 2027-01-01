@@ -1,6 +1,6 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, apc, directKey, layout, machineLabel, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
+import { agents, checking, apc, directKey, layout, machineLabel, openOverlay, panes, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
 import { AgentList, agentsTall, awayOf, bySpace, groupedBySpace, guestsOf, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
@@ -188,7 +188,7 @@ export default class SheetSide extends View {
     }
     const guests = guestsOf(sp), of = m => list.filter(a => machineOf(a) === m), rows = this.agents.rows(t, folded, machines);
     return {
-      by: "machine", machines, front: sp.find(s => s.active) ? sp.find(s => s.active).machine ?? null : undefined,
+      by: "machine", machines, front: this.machineInFront(sp),
       status: m => worst(of(m)),
       spaces: (m, connected) => this.heading(t, "Spaces")
         .when(connected, el => el.child(this.button(t, `sheet-new-space-${m ?? "local"}`, "plus", "New space", () => run("space.new", { machine: m ?? "" })))),
@@ -200,6 +200,12 @@ export default class SheetSide extends View {
           .when(bare, el => el.child(this.button(t, `sheet-new-space-${m ?? "local"}`, "plus", "New space there", () => run("space.new", { machine: m ?? "" })))), ...cards];
       },
     };
+  }
+
+  // Where the active pane runs: a tab can show programs of other machines. undefined: nothing is in front.
+  machineInFront(sp) {
+    const pane = panes().find(p => p.focused), space = sp.find(s => s.active);
+    return pane?.terminal ? machineOf({ address: pane.terminal }) : space ? space.machine ?? null : undefined;
   }
 
   stripButtons(t) {

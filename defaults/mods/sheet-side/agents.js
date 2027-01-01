@@ -256,7 +256,9 @@ export class AgentList {
     const groupOf = agent => agent.pinned ? "pinned" : agent.background ? "background" : "rest";
     const ids = new Set(boxes), sp = boxes ? spaces() : [], first = joined(sp);
     const homeOf = new Map(sp.map(space => [space.id, first.get(keyOf(space))[0].machine ?? null]));
-    const boxOf = agent => by === "machine" ? machineOf(agent) : !agent.background && ids.has(agent.space) ? agent.space : null;
+    // By space it stands below the machine where it runs, also when a tab of another one shows it. Those it started stand with it.
+    const partOf = agent => first.get(keyOf(sp.find(space => space.id === agent.space) ?? { id: agent.space }))?.find(part => (part.machine ?? null) === machineOf(agent))?.id ?? agent.space;
+    const boxOf = agent => by === "machine" ? machineOf(agent) : agent.background ? null : ids.has(partOf(agent)) ? partOf(agent) : null;
     const of = (group, box) => all.filter(([{ agent }]) => groupOf(agent) === group && (box === undefined || boxOf(agent) === box)).flat();
 
     const parts = boxes

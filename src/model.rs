@@ -216,8 +216,10 @@ impl Model {
     /// Shows a space: the part that was in front last.
     pub fn show_space(&mut self, id: &str) -> bool {
         let Some(one) = self.space(id) else { return false };
-        let last = one.group.as_ref().and_then(|group| self.last_part.get(group)).filter(|last| self.parts(id).iter().any(|s| s.id == **last));
-        self.active = Some(last.cloned().unwrap_or_else(|| one.id.clone()));
+        let parts: Vec<_> = self.parts(id).into_iter().filter(|part| !part.elsewhere).map(|part| part.id.clone()).collect();
+        let last = one.group.as_ref().and_then(|group| self.last_part.get(group)).filter(|last| parts.contains(last));
+        let Some(part) = last.or(parts.first()).cloned() else { return false };
+        self.active = Some(part);
         true
     }
 

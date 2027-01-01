@@ -969,6 +969,15 @@ fn a_space_has_a_box_with_a_part_for_each_machine(cx: &mut TestAppContext) {
     let tile = |tree: &str| { let at = tree.find("Str(\"space-s1\")").unwrap(); tree[at..at + tree[at..].find("Str(\"agent-").unwrap()].to_owned() };
     let blocked = fixture(true, json!({}), json!({}))["theme"]["blocked"].as_str().unwrap().to_owned();
     assert!(tile(&other).contains(&blocked) && other[..other.find("Str(\"space-s1\")").unwrap()].contains(".left[Number(0.0)] .top[Number(8.0)]"), "{other}");
+    // One of devbox that a tab here shows: it stands below its machine all the same, and by machine that one has the frame.
+    let mixed: &dyn Fn(&mut BTreeMap<String, Value>) = &|v| {
+        let agents = v.get_mut("agents").unwrap();
+        (agents[3]["space"], agents[3]["focused"], agents[0]["focused"]) = (json!("s1"), json!(true), json!(false));
+        v.insert("panes".into(), json!([{"pane":"p1","tab":"c1","terminal":"t1","focused":false}, {"pane":"p2","tab":"c1","terminal":"devbox/t1","focused":true}]));
+    };
+    order(&draw(cx, "space", 268, true, mixed), &["\"part-s1\"", "\"agent-t1\"", "\"part-devbox/s7\"", "\"agent-devbox/t1\"", "\"space-s2\""]);
+    let front = draw(cx, "machine", 268, true, mixed);
+    assert!(framed(&front, "machine-devbox", &accent) && !framed(&front, "machine-local", &accent), "{front}");
     // One without a tab that is in the background stands outside of every space.
     let loose = draw(cx, "space", 268, true, &|v| v.get_mut("agents").unwrap()[2]["background"] = json!(true));
     order(&loose, &["\"space-s2\"", "text \"Background\"", "\"agent-t4\""]);
@@ -1697,6 +1706,27 @@ fn confirm_dialog_background_follows_the_frame_corners(cx: &mut TestAppContext) 
     let tree = describe(cx, &staged, "mods/confirm", true, p, updates("current", "current"), None).unwrap();
     let root = tree.lines().find(|l| l.contains(":id[Str(\"confirm\")]")).unwrap();
     assert!(root.contains(".rounded[Number(8.0)]"), "the dialog background must follow the frame's corners: {root}");
+}
+
+/// What closing a space does to each program, on each machine.
+#[gpui::test]
+fn the_question_before_a_close_names_what_ends_and_what_runs_on(cx: &mut TestAppContext) {
+    cx.update(apollo_shell::init);
+    let staged = Staged::new();
+    let many: Vec<_> = (10..20).map(|n| format!("t{n}")).collect();
+    let mut p = props();
+    for (key, value) in [("title", json!("Close Shop?")), ("command", json!({"name": "space.close", "args": {"id": "s1"}})), ("changed", json!(true)), ("most", json!(8)), ("starts", json!(1)),
+        ("groups", json!([{"title":"These end now","tone":"blocked","programs":["t1"]}, {"title":"These run on","tone":"foreground","programs":["devbox/t1"]}, {"title":"More","tone":"foreground","programs":many}]))] { p[key] = value; }
+    let mut values = fixture(true, p, updates("current", "current"));
+    let program = json!({"key":"pi","name":"Pi","icon":null,"tint":true,"agent":true});
+    let agent = |address: &str, name: &str| json!({"address":address,"status":"blocked","program":program,"names":{"short":name}});
+    values.insert("agents".into(), json!([agent("t1", "Fix the login"), agent("devbox/t1", "Orders API")]));
+    values.insert("terminals".into(), json!([]));
+    values.insert("machines".into(), json!([{"name":null,"connected":true},{"name":"devbox","connected":false}]));
+    let tree = describe_with_values(cx, &staged, "mods/confirm", values, None).unwrap();
+    for text in ["Close Shop?", "Something changed meanwhile. Please look again.", "These end now", "Fix the login", "needs you", "This computer", "and 1 that is only just starting", "These run on", "Orders API", "needed you", "devbox", "and 2 more"] {
+        assert!(tree.contains(&format!("text \"{text}\"")), "{text}: {tree}");
+    }
 }
 
 #[gpui::test]

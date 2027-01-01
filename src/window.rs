@@ -2422,7 +2422,8 @@ impl AppWindow {
         let spaces: Vec<Value> = m
             .spaces
             .iter()
-            .filter(|p| !p.elsewhere)
+            // One whose programs are all seen in other tabs is no entry, unless another part of it is there.
+            .filter(|p| !p.elsewhere || m.parts(&p.id).iter().any(|part| !part.elsewhere))
             .enumerate()
             .map(|(i, p)| {
                 // The branch of the terminal the space shows first.
@@ -4539,7 +4540,13 @@ impl AppWindow {
                     self.model.whole_spaces().get(i.checked_sub(1)?).map(|p| p.id.clone())
                 });
                 // By its id, exactly that part.
-                let shown = match &id { Some(id) if Self::arg(a, "id").is_some() => self.model.space(id).is_some() && { self.model.active = Some(id.clone()); true }, Some(id) => self.model.show_space(id), None => false };
+                let shown = match &id {
+                    // What it has is seen in a tab of another machine: that one.
+                    Some(id) if self.model.space(id).is_some_and(|space| space.elsewhere) => self.show_elsewhere(id),
+                    Some(id) if Self::arg(a, "id").is_some() => self.model.space(id).is_some() && { self.model.active = Some(id.clone()); true },
+                    Some(id) => self.model.show_space(id),
+                    None => false,
+                };
                 if !shown { return self.fail("no such space"); }
             }
             "space.next" | "space.prev" => {

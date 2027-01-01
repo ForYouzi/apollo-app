@@ -6,7 +6,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, run, props, closeOverlay, machineLabel, terminals, theme } from "apollo";
+import { agents, run, props, closeOverlay, machineLabel, machines, terminals, theme } from "apollo";
 
 export default class Confirm extends View {
   init(_props, cx) {
@@ -24,12 +24,15 @@ export default class Confirm extends View {
   programs(t, { groups, most, starts }) {
     const known = new Map([...terminals().map((one) => [one.address, one]), ...agents().map((one) => [one.address, one])]);
     const words = { blocked: "needs you", working: "working", done: "done", idle: "idle" };
+    // What was known of it when its machine went away.
+    const was = { blocked: "needed you", working: "was working", done: "was done", idle: "was idle" };
+    const away = (m) => Boolean(m) && machines().some((k) => k.name === m && !k.connected);
     const line = () => h_flex().h(26).gap(10).items_center().flex_none();
     const row = (address) => {
       const one = known.get(address), machine = address.includes("/") ? address.split("/")[0] : null, icon = one?.program?.icon;
       return line().child(div().size(15).flex_none().when(Boolean(icon), (el) => el.child(one.program.tint ? svg(icon).size(15).text_color(t.foreground) : image(icon).size(15))))
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(one?.names?.short ?? address))
-        .when(Boolean(words[one?.status]), (el) => el.child(div().flex_none().text_size("small").text_color(one.status === "idle" ? t.dim : t[one.status]).child(words[one.status])))
+        .when(Boolean(words[one?.status]), (el) => el.child(div().flex_none().text_size("small").text_color(one.status === "idle" || away(machine) ? t.dim : t[one.status]).child((away(machine) ? was : words)[one.status])))
         .child(h_flex().w(130).flex_none().gap(5).items_center().text_size("small").text_color(t.muted)
           .child(svg(`mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`).size(12).flex_none()).child(div().min_w(0).truncate().child(machine ? machineLabel(machine) : "This computer")));
     };
