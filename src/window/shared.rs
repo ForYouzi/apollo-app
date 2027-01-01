@@ -57,7 +57,7 @@ impl AppWindow {
     }
 
     /// `told` hears when it is written. The ids are those of the layout, without the machine.
-    pub(super) fn share_and_tell(&mut self, machine: Option<&str>, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, String> {
+    pub(super) fn share_and_tell(&mut self, machine: Option<&str>, intent: Intent, told: Option<crate::shared::Tell>) -> Result<Made, String> {
         self.require_document(machine)?;
         let Some(slot) = self.documents.get_mut(machine.unwrap_or("")) else { return Err("This machine has no layout.".into()) };
         let made = slot.shared.act_and_tell(intent, told);
@@ -175,7 +175,7 @@ impl AppWindow {
     }
 
     /// A program that runs already gets a pane. `told` hears when that is written.
-    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, String> {
+    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot, told: Option<crate::shared::Tell>) -> Result<Made, String> {
         let machine = on(address).map(str::to_owned);
         let terminal = local(address, machine.as_deref()).to_owned();
         let mut content = Pane::new(terminal.clone());

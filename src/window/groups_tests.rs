@@ -342,3 +342,105 @@ fn seen_last(cx: &mut gpui::TestAppContext) {
         assert_eq!(super::seen::load().into_keys().collect::<Vec<_>>(), ["id-zeta"]);
     });
 }
+
+#[test]
+fn a_helper_on_another_machine_belongs_to_the_space_of_its_starter() {
+    in_own_process("far_helpers");
+}
+
+#[gpui::test]
+fn far_helpers(cx: &mut gpui::TestAppContext) {
+    use serde_json::{Value, json};
+    if !running_alone("far_helpers") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    let record = |address: &str, parent: Value, labels: Value| json!({"address":address,"state":"live","title":address,"labels":labels,"cwd":"/srv/x","parent":parent,"die_with_parent":parent.is_string(),"status":{"state":"working","app":"claude-code"}});
+    let list = move |starter: bool, mark: Value| {
+        let mut all: Vec<_> = ["t1", "t2", "t4", "box/t1", "zeta/t1"].map(|t| record(t, Value::Null, json!({}))).into();
+        if starter { all.push(record("t3", Value::Null, json!({}))); }
+        all.push(record("box/t5", json!("t3"), if mark.is_string() { json!({"apollo.group":mark}) } else { json!({}) }));
+        all.push(record("box/t6", json!("box/t1"), json!({}))); // One that its starter's own core ends.
+        json!({"terminals":all})
+    };
+    let listed = |cx: &mut gpui::VisualTestContext, v: Value| { view.update_in(cx, |this, window, cx| this.terminals_listed(v, window, cx)); cx.run_until_parked(); };
+    let labels = |requests: &std::sync::mpsc::Receiver<(String, Value)>| requests.try_iter().filter(|(method, params)| method == "terminal.label" && params["labels"]["apollo.group"].is_string() && params["terminal"].as_str().unwrap().ends_with("t5")).map(|(_, params)| (params["terminal"].as_str().unwrap().to_owned(), params["labels"]["apollo.group"].clone())).collect::<Vec<_>>();
+    view.update_in(cx, |this, _, _| for slot in this.documents.values_mut() { slot.connected = true; });
+    cx.run_until_parked();
+    requests.try_iter().for_each(drop);
+
+    // While its starter is there, core is told once which space it belongs to. That changes no name.
+    listed(cx, list(true, Value::Null));
+    let mark = view.update_in(cx, |this, _, _| group_in(this, "", "w1").unwrap().id);
+    assert_eq!(labels(&requests), [("id-box/t5".to_owned(), json!(mark))]);
+    listed(cx, list(true, Value::Null));
+    listed(cx, list(true, json!(mark)));
+    assert_eq!(labels(&requests), []);
+
+    // Its starter is gone. Core may be about to end it: for a while nothing is said of it.
+    let agents = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, cx| {
+        this.publish(cx);
+        crate::mods::published("agents").as_array().unwrap().iter().filter(|a| a["pane"] == "").map(|a| (a["address"].as_str().unwrap().to_owned(), a["space"].as_str().unwrap().to_owned(), a["background"] == true, a["starter_closed"] == true)).collect::<Vec<_>>()
+    });
+    view.update_in(cx, |this, window, cx| { this.run_as("tab.close", json!({"id":"w1:t2","confirmed":true}), false, window, cx); });
+    cx.run_until_parked();
+    listed(cx, list(false, json!(mark)));
+    assert!(!agents(cx).iter().any(|a| a.0 == "box/t5"), "{:?}", agents(cx));
+    // The line goes meanwhile: then nobody knows.
+    view.update_in(cx, |this, _, _| this.documents.get_mut("box").unwrap().connected = false);
+    listed(cx, list(false, json!(mark)));
+    cx.executor().advance_clock(std::time::Duration::from_secs(11));
+    cx.run_until_parked();
+    view.update_in(cx, |this, _, _| assert!(!this.starter_is_gone("box/t5")));
+    view.update_in(cx, |this, _, _| this.documents.get_mut("box").unwrap().connected = true);
+    listed(cx, list(false, json!(mark)));
+    cx.executor().advance_clock(std::time::Duration::from_secs(11));
+    cx.run_until_parked();
+    assert!(agents(cx).contains(&("box/t5".into(), "w1".into(), false, true)), "{:?}", agents(cx));
+    assert!(!agents(cx).iter().any(|a| a.0 == "box/t6" && a.3));
+    requests.try_iter().for_each(drop);
+
+    // Kept: first it no longer ends with its starter, then it has its place, and only then the label that says so.
+    let answer = view.update_in(cx, |this, window, cx| this.run_as("terminal.keep", json!({"terminal":"box/t5"}), true, window, cx));
+    assert_eq!(answer["pending"], true, "{answer}");
+    cx.run_until_parked();
+    let order: Vec<_> = requests.try_iter().filter_map(|(method, params)| match method.as_str() {
+        "terminal.keep" => Some(format!("keep {} {}", params["outlive_parent"], params["terminal"])),
+        "doc.set" if params["on"] == "id-box" && params["value"].to_string().contains("t5") => Some("place".into()),
+        "terminal.label" if params["labels"]["apollo.untied"].is_string() => Some("label".into()),
+        _ => None,
+    }).collect();
+    assert_eq!(order[..2], ["keep true \"id-box/t5\"".to_owned(), "place".to_owned()], "{order:?}");
+    assert_eq!(order.iter().rposition(|what| what == "label"), Some(order.len() - 1), "{order:?}");
+    view.update_in(cx, |this, _, _| {
+        let space = this.model.space_of(&this.model.pane_of("box/t5").unwrap()).unwrap().id.clone();
+        assert_eq!((this.part_on("w1", "box"), group_in(this, "box", crate::mirror::local(&space, Some("box"))).unwrap().id), (Some(space), mark), "a new part of the same space");
+        assert_eq!(whole(this)[0].split(':').next(), Some("storefront"));
+    });
+}
+
+#[test]
+fn a_helper_that_gets_no_place_ends_with_its_starter_again_but_not_for_a_lost_answer() {
+    in_own_process("helper_without_a_place");
+}
+
+#[gpui::test]
+fn helper_without_a_place(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("helper_without_a_place") { return; }
+    for (answer, back) in [("invalid_params", true), ("conflict", false), ("lost", false)] {
+        let (view, cx, requests) = with_machines(cx);
+        view.update_in(cx, |this, window, cx| {
+            this.live.insert("box/t5".into(), json!({"address":"box/t5","state":"live","parent":"t1","die_with_parent":true,"labels":{}}));
+            // Nothing else is written there meanwhile.
+            this.mark("w1", true).unwrap();
+            this.flush_documents(false, window, cx);
+        });
+        cx.run_until_parked();
+        requests.try_iter().for_each(drop);
+        ANSWERS.lock().unwrap().push(answer);
+        view.update_in(cx, |this, window, cx| this.run_as("terminal.keep", json!({"terminal":"box/t5"}), true, window, cx));
+        cx.run_until_parked();
+        let kept: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.keep").map(|(_, params)| params["outlive_parent"].clone()).collect();
+        assert_eq!(kept.contains(&json!(false)), back, "{answer}: {kept:?}");
+        view.update_in(cx, |this, _, _| assert_eq!(this.model.pane_of("box/t5").is_some(), !back, "{answer}"));
+    }
+}

@@ -53,7 +53,7 @@ struct Act {
     /// The terminals that end when it is written.
     ends: Vec<String>,
     /// Who waits until it is written.
-    told: Option<async_channel::Sender<Result<(), String>>>,
+    told: Option<Tell>,
 }
 
 /// What follows a write.
@@ -62,6 +62,22 @@ pub struct Follows {
     pub ends: Vec<String>,
     pub labels: Vec<(String, Labels)>,
 }
+
+/// Why what was done here is not in the core.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NotWritten {
+    /// It was taken back.
+    Never(String),
+    /// Its machine is away. It is written when that is back.
+    Yet(String),
+}
+
+impl std::fmt::Display for NotWritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { let (Self::Never(why) | Self::Yet(why)) = self; f.write_str(why) }
+}
+
+pub type Written = Result<(), NotWritten>;
+pub type Tell = async_channel::Sender<Written>;
 
 impl Shared {
     pub fn layout(&self) -> &Layout { &self.now }
@@ -97,7 +113,7 @@ impl Shared {
     }
 
     /// Does it here at once. It is written with the next `write`; `told` hears then, or that it can't be.
-    pub fn act_and_tell(&mut self, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, Refused> {
+    pub fn act_and_tell(&mut self, intent: Intent, told: Option<Tell>) -> Result<Made, Refused> {
         let done = self.now.apply(&intent)?;
         let about = about(&intent, &self.saved, &self.now);
         let changed = done.layout != self.now || !done.kill.is_empty();
@@ -184,7 +200,7 @@ impl Shared {
         self.alone = false;
         let told = self.waiting.remove(0).told;
         self.read(self.saved.clone(), self.version);
-        Some(told.is_none_or(|told| told.try_send(Err(why.to_owned())).is_err()))
+        Some(told.is_none_or(|told| told.try_send(Err(NotWritten::Never(why.to_owned()))).is_err()))
     }
 
     /// Another layout is in the core. What was done here is done again on it, to the same programs
@@ -199,12 +215,12 @@ impl Shared {
         // could undo what they did.
         let unknown = self.sent.iter().filter(|sent| version.saturating_sub(sent.version) > apollo_layout::WRITES_MAX as u64).map(|sent| sent.number).max();
         for act in self.waiting.extract_if(.., |act| unknown.is_some_and(|last| act.number <= last) && !arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
-            if let Some(told) = act.told { let _ = told.try_send(Err("the layout has changed too much since".into())); }
+            if let Some(told) = act.told { let _ = told.try_send(Err(NotWritten::Never("the layout has changed too much since".into()))); }
         }
         let lost = self.lost.take();
         for act in self.waiting.extract_if(.., |act| lost.is_some_and(|last| act.number <= last) && matches!(act.intent, Intent::Close { .. })) {
             self.unclosed = true;
-            if let Some(told) = act.told { let _ = told.try_send(Err("the line was lost before it was written".into())); }
+            if let Some(told) = act.told { let _ = told.try_send(Err(NotWritten::Never("the line was lost before it was written".into()))); }
         }
         // One that was made from this version can still arrive.
         self.sent.retain(|sent| sent.version >= version);
@@ -219,7 +235,7 @@ impl Shared {
             }
             Err(why) => {
                 if let Intent::Close { what: What::Workspace(id), named: Some(_), .. } = &act.intent { self.changed = Some(id.clone()); }
-                if let Some(told) = &act.told { let _ = told.try_send(Err(why.to_string())); }
+                if let Some(told) = &act.told { let _ = told.try_send(Err(NotWritten::Never(why.to_string()))); }
                 false
             }
         });
@@ -230,7 +246,7 @@ impl Shared {
     /// later either, or it would end what a person sees again meanwhile.
     pub fn give_up(&mut self, why: &str) {
         self.lose(self.last);
-        for told in self.waiting.iter_mut().filter_map(|act| act.told.take()) { let _ = told.try_send(Err(why.to_owned())); }
+        for told in self.waiting.iter_mut().filter_map(|act| act.told.take()) { let _ = told.try_send(Err(NotWritten::Yet(why.to_owned()))); }
     }
 
     /// The window's spaces of this machine become those of the layout. What only this window knows
@@ -876,7 +892,7 @@ mod tests {
             None
         };
         assert_eq!([(); 4].map(|()| write(&mut day.shared)), [None, None, Some(false), None]);
-        assert_eq!(hears.try_recv(), Ok(Err("too large".into())));
+        assert_eq!(hears.try_recv(), Ok(Err(NotWritten::Never("too large".into()))));
         let space = &day.shared.layout().workspaces[0];
         assert_eq!((space.name.as_deref(), space.tabs[0].name.as_deref(), space.tabs[0].panes[&a].label.as_deref()), (Some("shop"), Some("tests"), None));
         assert!(day.shared.is_saved() && !day.shared.alone);

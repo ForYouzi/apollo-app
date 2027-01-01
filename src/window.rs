@@ -14,6 +14,7 @@ mod early_keys;
 #[cfg(test)]
 mod look;
 mod floats;
+mod helpers;
 mod hooks;
 mod movable;
 mod pane_commands;
@@ -712,6 +713,10 @@ pub struct AppWindow {
     initial_view: Option<crate::mirror::View>,
     /// What was seen last of each other machine, by its id.
     seen_last: seen::AllSeen,
+    /// Helpers whose starter is gone, and whether that is for good.
+    orphans: HashMap<String, bool>,
+    /// The space that each helper on another machine was told to belong to.
+    marked: HashMap<String, String>,
     /// What was in front before programs ended a moment ago: a shutdown ends them, and then all is back.
     before_end: Option<Box<crate::mirror::Before>>,
     pointer: Point<Pixels>,
@@ -876,6 +881,8 @@ impl AppWindow {
             machine_names: HashMap::new(),
             machines_off: Default::default(),
             seen_last: seen::load(),
+            orphans: HashMap::new(),
+            marked: HashMap::new(),
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
             before_end: None,
             pointer: Point::default(),
@@ -2952,6 +2959,7 @@ impl AppWindow {
         self.closing_terminals.retain(|addr, completed| !*completed || self.live.contains_key(addr));
         // A new sub-agent changes only this list; mods that show teams need to redraw.
         let terminals_changed = mods::publish_terminals(list);
+        self.tend_helpers(cx);
         self.tend_terminals(true, window, cx);
         self.tend_hooks(cx);
         self.note_left(was, cx);
@@ -3547,7 +3555,7 @@ impl AppWindow {
             let result = async {
                 begun?;
                 let closed = || "the window closed during launch".to_owned();
-                written.recv().await.unwrap_or_else(|_| Err(closed())).map_err(|e| format!("cannot start a terminal: {e}"))?;
+                written.recv().await.unwrap_or_else(|_| Err(crate::shared::NotWritten::Never(closed()))).map_err(|e| format!("cannot start a terminal: {e}"))?;
                 // What it is called now: somebody else may have taken the first name of its pane.
                 let (core, labels) = this.update(cx, |this, _| Ok::<_, String>((this.core.clone(), this.launch_labels(this.launch_machine(&launch, sure.as_deref())?.as_deref(), &op)?))).map_err(|_| closed())??;
                 let launch = TerminalLaunch { machine: sure.clone(), ..launch.clone() };
@@ -3603,7 +3611,7 @@ impl AppWindow {
     }
 
     /// Notes in the layout what is about to start, and where it goes.
-    fn begin_launch(&mut self, launch: &TerminalLaunch, op: &str, told: async_channel::Sender<Result<(), String>>) -> Result<(), String> {
+    fn begin_launch(&mut self, launch: &TerminalLaunch, op: &str, told: crate::shared::Tell) -> Result<(), String> {
         let machine = launch.machine.as_deref();
         let mut content = apollo_layout::Pane::new(String::new());
         content.terminal = None;
@@ -3865,9 +3873,13 @@ impl AppWindow {
         // A name someone gave the agent stays the agent's: the tab shows it, and follows it.
         let name = self.live.get(addr).filter(|r| r["agent_name"].is_null()).and_then(|r| r["name"].as_str()).filter(|s| !s.is_empty()).map(str::to_owned)
             .or_else(|| self.model.agents.get(addr).and_then(|a| a.app.as_deref()).map(crate::programs::name)).unwrap_or_else(|| addr.to_owned());
-        if place == "tab" && let Some(to) = self.way_back(addr, &name) { return self.give_pane(addr, to, window, cx); }
+        let its = shared::on(addr).map(str::to_owned);
+        // One that was started from another machine goes to the space of its starter.
+        let parent = self.live.get(addr).and_then(|r| r["parent"].as_str()).filter(|up| shared::on(up) != its.as_deref());
+        if place == "tab" && parent.is_some() && let Some(to) = self.home_spot(addr, &name) { return self.untie_and_give_pane(addr, to, window, cx); }
+        if place == "tab" && let Some(to) = self.way_back(addr, &name) { return self.give_pane(addr, to, false, window, cx); }
         let mut space = self.model.active_space().map(|p| p.id.clone()).ok_or("no space to keep it in")?;
-        let its = addr.split_once('/').map(|(m, _)| m);
+        let its = its.as_deref();
         // A tab goes to the space of the nearest one that started it, on the terminal's own machine; else
         // it stays in the shown space, or goes to the first one there.
         if place == "tab" {
@@ -3889,10 +3901,35 @@ impl AppWindow {
             Some(target) => Self::beside(target, if place == "right" { Axis::Row } else { Axis::Column }, 0.5),
             None => self.new_tab_spot(&space, &name, true, true),
         };
-        self.give_pane(addr, to, window, cx)
+        self.give_pane(addr, to, false, window, cx)
     }
 
-    fn give_pane(&mut self, addr: &str, to: apollo_layout::Spot, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
+    /// Its starter can close at any moment, also from another window: first it no longer ends with that, then it gets its pane,
+    /// and only then the label that says so, which a repair would go by.
+    fn untie_and_give_pane(&mut self, addr: &str, to: apollo_layout::Spot, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
+        if self.live.get(addr).is_none_or(|record| record["die_with_parent"] != true) { return self.give_pane(addr, to, false, window, cx); }
+        self.require_document(shared::on(addr))?;
+        self.changing_terminals.insert(addr.to_owned());
+        let (core, sure) = (self.core.clone(), self.sure_address(addr));
+        cx.spawn_in(window, async move |this, cx| {
+            let asked = json!({ "terminal": sure, "keep": true, "outlive_parent": true });
+            let untied = cx.background_executor().spawn(async move { core.call("terminal.keep", asked) }).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(address) = this.named_address(&sure) else { return };
+                this.changing_terminals.remove(&address);
+                let given = match untied {
+                    Err(e) if !crate::apc::is_unsure(&e) => Err(format!("{e:#}")),
+                    _ => this.give_pane(&address, to, true, window, cx).map(drop),
+                };
+                if let Err(error) = given { this.layout_notice("Could not change terminal pane", &error, window, cx); }
+                this.sync(window, cx);
+                this.flush_documents(false, window, cx);
+            });
+        }).detach();
+        Ok(json!({ "pending": true, "terminal": addr }))
+    }
+
+    fn give_pane(&mut self, addr: &str, to: apollo_layout::Spot, tied: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<Value, String> {
         // It was in a pane before, and is kept since then.
         let kept = self.detached(addr).is_some();
         let (told, written) = async_channel::bounded(1);
@@ -3900,7 +3937,7 @@ impl AppWindow {
         let (_, tab, pane) = self.go_to_made(&made, shared::on(addr), true);
         if kept { return Ok(json!({"terminal":addr,"pane":pane,"tab":tab})); }
         // In a pane of its own it doesn't end with the agent that started it.
-        self.start_terminal_change(addr.to_owned(), TerminalChange::Keep, Some(written), window, cx);
+        self.start_terminal_change(addr.to_owned(), TerminalChange::Keep, tied, Some(written), window, cx);
         Ok(json!({"pending":true,"terminal":addr,"pane":pane,"tab":tab}))
     }
 
@@ -3918,13 +3955,13 @@ impl AppWindow {
             self.share_and_tell(machine, apollo_layout::Intent::Release { pane: crate::mirror::local(&pane, machine).to_owned() }, Some(told))?;
             Some(written)
         } else if self.live.contains_key(&addr) { None } else { return Err(format!("no running terminal {addr:?}")) };
-        self.start_terminal_change(addr.clone(), TerminalChange::Park, written, window, cx);
+        self.start_terminal_change(addr.clone(), TerminalChange::Park, false, written, window, cx);
         Ok(json!({"pending":true,"terminal":addr}))
     }
 
     /// Core hears of it when the layout is `written`: whoever dies in between leaves what a repair
     /// finishes, a pane that is not kept yet or a helper that is still untied.
-    fn start_terminal_change(&mut self, address: String, change: TerminalChange, written: Option<async_channel::Receiver<Result<(), String>>>, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_terminal_change(&mut self, address: String, change: TerminalChange, tied: bool, written: Option<async_channel::Receiver<crate::shared::Written>>, window: &mut Window, cx: &mut Context<Self>) {
         let (keep, mut labels) = (change == TerminalChange::Keep, json!({}));
         let mut live = self.live.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -3935,8 +3972,13 @@ impl AppWindow {
         let (known, which) = (address.clone(), logs::terminal(&address));
         // The drain must not need the foreground continuation to start this work.
         let job = cx.background_executor().spawn(async move {
-            let placed = match written { Some(written) => written.recv().await.unwrap_or_else(|_| Err("the layout was not written".into())), None => Ok(()) };
-            let result = placed.and_then(|()| (|| {
+            let placed = match written { Some(written) => written.recv().await.unwrap_or_else(|_| Err(crate::shared::NotWritten::Never("the layout was not written".into()))), None => Ok(()) };
+            // It no longer ends with its starter, and only has no place: then it does again. Where the place is only late, it
+            // stays so, as one that runs on is better than one that ends by mistake.
+            if tied && matches!(placed, Err(crate::shared::NotWritten::Never(_))) && let Err(e) = core.call("terminal.keep", json!({"terminal":addr,"keep":false,"outlive_parent":false})) {
+                logs::error!("{} may run on without a place: {}", logs::terminal(&known), logs::why(e.as_ref()));
+            }
+            let result = placed.map_err(|e| e.to_string()).and_then(|()| (|| {
                 // A pane only shows one of Apollo TUI's: nothing about it changes in the core.
                 if crate::apc::of_apollo_tui(&known, &live) { return anyhow::Ok(Value::Null); }
                 // Without a clear no core may have done it all the same. The place is written, so a repair does
@@ -3954,7 +3996,7 @@ impl AppWindow {
                 let mut before = json!({"terminal":addr,"keep":record["keep"]});
                 // In a pane of its own it doesn't end with the agent that started it. The label
                 // remembers that, so sending it back ties only one that was tied before.
-                if keep && record["die_with_parent"] == true {
+                if keep && (tied || record["die_with_parent"] == true) {
                     (params["outlive_parent"], labels["apollo.untied"]) = (true.into(), "1".into());
                 } else if !keep && record.pointer("/labels/apollo.untied").is_some() {
                     (params["outlive_parent"], labels["apollo.untied"]) = (false.into(), "".into());

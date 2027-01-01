@@ -193,7 +193,8 @@ the highlighted line shows where it will land.
   `terminal.park` ties it to that agent again, unless it was started to outlive it.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
   with `pending: true`: the pane comes or goes at once, and core hears of the rest
-  when that is written; failures show a toast.
+  when that is written; failures show a toast. A helper of an agent on another machine gets its pane a moment later, so
+  that answer has no `pane`.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
   A name that is no id becomes a new space or tab, with an automatic name; the next
   terminal that asks for the same name joins it.
@@ -216,7 +217,9 @@ the highlighted line shows where it will land.
   the keyboard in its program, Esc too. The ✕ in its bar, the key of `tab.close` and a click beside
   the card close it. Closing a peek leaves the terminal running, and `terminal.keep` gives one a pane:
   a tab in the space of the nearest ancestor with a pane on the terminal's machine, else in the
-  shown space or the first one there. The peek's Keep button is hidden if that machine has no space, but not for an agent in the background.
+  shown space or the first one there. One that an agent on another machine started goes to that one's space: into the part
+  on its own machine, or into a new one. When such a starter is gone for good and nothing ends the helper any more, it stays in
+  that space with `starter_closed: true` and `starter` null, until a person keeps it as a tab or ends it. The peek's Keep button is hidden if that machine has no space, but not for an agent in the background.
   One that is blocked rings once, as an agent in a pane does; that it is done is news only for its starter.
   A person who closes an agent, or its pane or tab, is asked first (unless `confirmed`) while agents that end with it are
   working or blocked. A script is never asked.

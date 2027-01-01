@@ -10,7 +10,7 @@
 窗口负责排列终端；[apollo-core](https://github.com/apollo-dev-tools/apollo-core) 负责运行终端。
 关闭窗口后终端继续运行；关闭窗格或标签页会结束其中的终端。
 同一个 core 上的 [Apollo TUI](https://github.com/apollo-dev-tools/apollo-tui) 有相同的空间、标签页和窗格：关闭一个，打开另一个，然后继续工作。[布局文档](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout-zh-CN)说明两者共享什么。
-智能体启动的助手会随该智能体一起结束。给助手一个自己的标签页或窗格，它就会继续运行；**Send back** 会让它重新跟随该智能体。
+智能体启动的助手会随该智能体一起结束。给助手一个自己的标签页或窗格，它就会继续运行；**Send back** 会让它重新跟随该智能体。如果智能体在助手所在的机器离线时被关闭，助手可能会单独继续运行。它在侧边栏中显示 **starter closed**，由你把它保留为标签页或结束它。
 重启电脑或 core 崩溃后，保留的窗格会回到各自最后所在的文件夹。通过 [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) 报告了如何恢复的程序会在那里重新启动；其他窗格得到一个新的 shell。
 
 智能体会回到同一个对话：见[回到对话中](#回到对话中)。

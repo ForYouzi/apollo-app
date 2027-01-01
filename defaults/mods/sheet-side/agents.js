@@ -187,7 +187,7 @@ export class AgentList {
     const color = spaceColor(t, a), guest = box === "machine" && Boolean(a.space_name) && home !== undefined && home !== machine;
     const sign = box === "space" ? machine && { glyph: "server", text: machineLabel(machine), color: t.ansi6 ?? t.muted } : guest && { glyph: "layers", text: a.space_name, color };
     // Under a space's own heading, its name would only repeat.
-    const where = [box && a.starter && !depth && from && `by ${from}`, box !== "space" && !guest && (byPriority || a.pinned || a.background) ? a.space_name : null,
+    const where = [a.starter_closed && "starter closed", box && a.starter && !depth && from && `by ${from}`, box !== "space" && !guest && (byPriority || a.pinned || a.background) ? a.space_name : null,
       !box && machine && machineLabel(machine), duration].filter(Boolean).join(" · ");
     const says = guest ? `${a.names.short} runs on ${machine ? machineLabel(machine) : "this computer"} and works for ${a.space_name}, which is on ${home ? machineLabel(home) : "this computer"}`
       : [a.space_name, a.names.short, from && `from ${from}`, machine && machineLabel(machine)].filter(Boolean).join(" · ");

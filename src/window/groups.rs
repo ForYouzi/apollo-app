@@ -110,19 +110,28 @@ impl AppWindow {
         if let Some(part) = self.part_on(&space, machine) { return self.prepare_tab(Some(part), name, folder, argv, task, focus, window); }
         if self.model.apart.contains(machine) { return Err(format!("{} is a device of your {NAME} Network: its spaces stay apart.", machines::label(machine))); }
         self.require_document(on.as_deref())?;
-        let group = self.mark(&space)?;
+        let group = self.mark(&space, true)?;
         let folder = folder.map(|folder| Self::from_home(folder.trim(), on.as_deref()));
         let mut launch = self.prepare_space(group.name.as_deref().unwrap_or_default(), folder, Some(name), argv, task, on, focus, window);
         if let LaunchTarget::Space { group: of, .. } = &mut launch.target { *of = Some(Box::new(group)); }
         Ok(launch)
     }
 
-    /// The mark of a space, which it gets now if it has none. Alone it changes nothing for anybody.
-    fn mark(&mut self, id: &str) -> Result<Group, String> {
+    /// The mark of a space, which it gets now if it has none. Alone it changes nothing for anybody. `named`: another machine
+    /// gets a part, so one that nobody named keeps the name that it shows.
+    pub(super) fn mark(&mut self, id: &str, named: bool) -> Result<Group, String> {
         let space = self.model.space(id).ok_or_else(|| format!("no space {id:?}"))?;
+        let workspace = local(id, space.machine.as_deref()).to_owned();
+        let has = self.documents.get(space.machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.layout().workspaces.iter().find(|one| one.id == workspace)?.group());
+        if let Some(group) = has.clone().filter(|group| !named || group.name.is_some()) { return Ok(group); }
         let (machine, name) = (space.machine.clone(), self.model.space_name(space, &home()));
-        let group = Group { id: format!("g-{:016x}", crate::shared::random()), name: Some(name), named_ms: self.time(None), extra: Default::default() };
-        self.share(machine.as_deref(), Intent::Mark { workspace: local(id, machine.as_deref()).to_owned(), group })?
+        let group = Group { id: format!("g-{:016x}", crate::shared::random()), name: named.then_some(name), named_ms: self.time(machine.as_deref()), extra: Default::default() };
+        if let Some(has) = has {
+            let group = Group { id: has.id, ..group };
+            self.share(machine.as_deref(), Intent::Group { workspace, group: Some(group.clone()) })?;
+            return Ok(group);
+        }
+        self.share(machine.as_deref(), Intent::Mark { workspace, group })?
             .group.ok_or_else(|| format!("a newer {NAME} wrote this space: update this one"))
     }
 }

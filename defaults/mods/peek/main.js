@@ -66,7 +66,9 @@ export default class Peek extends View {
     // A pane stays on its terminal's machine: without a space there, nothing can keep it. One in the
     // background gets a new space.
     const listed = agents().find((a) => a.address === terminal), background = Boolean(listed?.background);
-    const machine = terminal?.includes("/") ? terminal.split("/")[0] : null, room = home || background || spaces().some((s) => (s.machine ?? null) === machine);
+    const machine = terminal?.includes("/") ? terminal.split("/")[0] : null, on = (address) => address?.includes("/") ? address.split("/")[0] : null;
+    // One that an agent on another machine started gets a part of that one's space there, when there is none yet.
+    const room = home || background || listed?.starter_closed || (k?.parent && on(k.parent) !== machine) || spaces().some((s) => (s.machine ?? null) === machine);
     // One that another agent started: "↳ tests · working · from claude".
     const child = !home && Boolean(listed?.starter), dot = () => div().flex_none().text_color(t.dim).child("·");
     const glyph = st === "working" ? SPIN[0] : st === "idle" ? "○" : st ? "●" : "·";
@@ -85,6 +87,7 @@ export default class Peek extends View {
       .when(child, (el) => el.child(svg("mods/workspace-chrome/corner-down-right.svg").size(12).flex_none().text_color(t.dim)))
       .when(Boolean(pic), (el) => el.child(pic))
       .child(div().truncate().font_semibold().text_color(t.foreground).child(k?.names.short ?? terminal ?? ""))
+      .when(Boolean(listed?.starter_closed), (el) => el.child(dot()).child(div().flex_none().text_color(t.dim).child("its starter is closed")).child(dot()))
       .when(child, (el) => el.child(dot()))
       .when(Boolean(st), (el) => el.child(div().flex_none().text_color(t[st] ?? t.dim).child(WORDS[st] ?? st)))
       .when(Boolean(st && listed?.since), (el) => el.child(div().flex_none().text_color(t.dim).child(age(listed?.since))))

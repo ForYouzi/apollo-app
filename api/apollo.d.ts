@@ -284,6 +284,9 @@ export interface AgentInfo {
   focused: boolean;
   /** The agent it stands below in a list: that one started it, and it has no pane of its own. Null for one with a pane. */
   starter: string | null;
+  /** Another agent started it, from another machine, and is gone for good, so nothing ends it any more. It is in the
+   *  space of that one, until a person keeps it as a tab (terminal.keep) or ends it. */
+  starter_closed?: boolean;
   /** How many agents are above it there: 0 without a starter. */
   depth: number;
 }

@@ -25,7 +25,7 @@ impl AppWindow {
         // One that is about to get a pane has a label that says so.
         let coming = ["apollo.pane", "apollo.space"].iter().any(|name| record["labels"][name].as_str().is_some_and(|v| !v.is_empty()));
         // One whose starter just ended may be about to end with it.
-        let ending = record["parent"].is_string() && record["die_with_parent"] == true;
+        let ending = record["parent"].is_string() && record["die_with_parent"] == true && !self.starter_is_gone(address);
         self.model.status(address).is_some() && !self.has_starter(address) && !ending && !coming && !crate::apc::of_apollo_tui(address, &self.live)
     }
 
@@ -69,8 +69,12 @@ impl AppWindow {
     /// As `agents()` lists them, at its end.
     pub(super) fn background_json(&self, home: &str, shown: Option<&str>) -> Vec<Value> {
         self.background_agents().into_iter().flat_map(|(address, children)| {
-            let (space, was) = (self.came_from(&address), self.detached(&address));
+            let (orphan, was) = (self.starter_is_gone(&address), self.detached(&address));
+            // It stays with the space that it worked for.
+            let home_space = self.home_of_orphan(&address).cloned();
+            let (stays, space) = (home_space.is_some(), home_space.unwrap_or_else(|| self.came_from(&address)));
             let mut first = self.agent_json(&address, &space, home);
+            if orphan { first["starter_closed"] = true.into(); }
             // Nobody else hears that it is done.
             if !self.has_starter(&address) { first["status"] = self.model.status(&address).into(); }
             if first["status"].is_null() { first["status"] = "idle".into(); }
@@ -81,9 +85,9 @@ impl AppWindow {
                 (child["starter"], child["depth"]) = (json!(starter), json!(depth));
                 child
             }).collect();
-            std::iter::once(first).chain(children)
+            std::iter::once(first).chain(children).map(move |mut agent| { agent["background"] = (!stays).into(); agent })
         }).map(|mut agent| {
-            (agent["background"], agent["focused"]) = (true.into(), (agent["address"].as_str() == shown).into());
+            agent["focused"] = (agent["address"].as_str() == shown).into();
             agent
         }).collect()
     }

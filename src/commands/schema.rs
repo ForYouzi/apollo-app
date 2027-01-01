@@ -106,7 +106,7 @@ fn answer(command: &str) -> Value {
             ("id", text()), ("event~", text()), ("command", list(text())), ("state", json!({ "type": "string", "enum": ["running", "done", "failed", "lost", "refused"] })), ("exit_code~", number()),
             ("started_ms", number()), ("ended_ms~", number()), ("stdout", text()), ("stderr", text()), ("cut", yes()),
         ])))]),
-        "terminal.keep" => object(&[("pane", text()), ("tab?", text()), ("terminal?", text()), ("pending?", yes())]),
+        "terminal.keep" => object(&[("pane?", text()), ("tab?", text()), ("terminal?", text()), ("pending?", yes())]),
         "terminal.park" => object(&[("terminal", text()), ("pending", yes())]),
         "pane.info" => object(&[
             ("pane", text()), ("tab", text()), ("space", text()), ("terminal~", text()), ("zoomed", yes()),
