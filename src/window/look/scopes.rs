@@ -21,6 +21,23 @@ fn whose(look: &mut Look, panel: &str) -> String {
     ["core", "app", "tui"].into_iter().filter(|name| text.contains(&format!("{name}-work.txt")) && text.contains(&format!("text \"{name}\""))).collect::<Vec<_>>().join(" and ")
 }
 
+/// Where the button of this name is in the bar on top, which each system has at another place. No press on the way is a click.
+fn button(look: &mut Look, id: &str) -> (f32, f32) {
+    let (button, y) = (gpui::MouseButton::Left, 21.);
+    let found = (400..1200).rev().step_by(6).find(|x| {
+        let position = point(px(*x as f32), px(y));
+        look.point(*x as f32, y);
+        let under = look.cx.update_window(look.window, |_, window, cx| {
+            apollo_shell::watch_press(cx);
+            window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent { button, position, click_count: 1, ..Default::default() }), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { button, position: point(px(700.), px(600.)), click_count: 1, ..Default::default() }), cx);
+            apollo_shell::under_press(position)
+        }).unwrap();
+        under.iter().any(|name| name.as_ref() == id)
+    });
+    (found.unwrap_or_else(|| panic!("no {id}")) as f32 - 6., y)
+}
+
 #[::std::prelude::v1::test]
 fn changes_and_files_follow_the_current_agent_on_a_real_core() {
     let Some((mut look, core)) = start() else { return };
@@ -55,9 +72,9 @@ fn changes_and_files_follow_the_current_agent_on_a_real_core() {
     let agents = of(&mut look);
     until(&mut look, "each is in its repository", |look| look.edit(|this, _, _| repos.iter().zip(&agents).all(|(name, (_, t))| this.cwds.get(t).is_some_and(|c| c.ends_with(name)))));
     look.edit(|this, _, _| assert_eq!(this.model.active_tab().unwrap().root.panes().len(), 3));
-    // By where they are: the tab has them side by side, and the buttons are at its right end.
+    // By where they are: the tab has them side by side.
     let panes = [(380., "core"), (615., "tui"), (900., "app")];
-    let (files, changes) = ((1065., 21.), (1143., 21.));
+    let (files, changes) = (button(&mut look, "panel-files"), button(&mut look, "panel-changes"));
     let mut wrong = Vec::new();
     let mut check = |what: String, is: String, want: &str| if is != want { wrong.push(format!("{what}: {is}, not {want}")); };
     for (x, name) in panes {
