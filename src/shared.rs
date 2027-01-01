@@ -205,11 +205,12 @@ impl Shared {
         let at = model.spaces.iter().position(|s| s.machine.as_deref() == machine).unwrap_or(model.spaces.len());
         model.spaces.retain(|s| s.machine.as_deref() != machine);
         let id = |s: &str| qualify(s, machine);
-        let spaces = self.now.workspaces.iter().map(|space| Space {
+        let spaces: Vec<_> = self.now.workspaces.iter().map(|space| Space {
             id: id(&space.id),
             name: space.name.clone().unwrap_or_default(),
             folder: space.cwd.clone(),
             machine: machine.map(str::to_owned),
+            group: space.group().filter(|_| machine.is_none_or(|machine| !model.apart.contains(machine))).map(|group| group.id),
             active: None,
             tabs: space.tabs.iter().map(|tab| Tab {
                 id: id(&tab.id),
@@ -218,7 +219,7 @@ impl Shared {
                 root: root(tab, &id),
                 focused: None, before: vec![], zoomed: None, settled: None,
             }).collect(),
-        });
+        }).collect();
         model.spaces.splice(at..at, spaces);
         model.order_spaces();
         view.apply(model);
@@ -299,7 +300,7 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
 }
 
 /// Another number each time.
-fn random() -> u64 { std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) }
+pub fn random() -> u64 { std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) }
 
 /// Before what is no terminal in `things`.
 const NO_TERMINAL: &str = "no terminal: ";

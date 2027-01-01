@@ -61,7 +61,7 @@ impl AppWindow {
         let folder = was.and_then(|d| d.cwd.clone()).or_else(|| self.cwds.get(address).cloned())
             .or_else(|| self.live.get(address)?["cwd"].as_str().map(str::to_owned));
         let name = self.model.names.get(address).map(|names| names.folder.clone()).unwrap_or_default();
-        model::Space { id: String::new(), name, folder: folder.unwrap_or_default(), machine: on(address).map(str::to_owned), tabs: vec![], active: None }
+        model::Space { id: String::new(), name, folder: folder.unwrap_or_default(), machine: on(address).map(str::to_owned), group: None, tabs: vec![], active: None }
     }
 
     pub(super) fn came_from_name(&self, address: &str) -> String { self.model.space_name(&self.came_from(address), &home()) }

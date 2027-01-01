@@ -6,7 +6,7 @@
 use crate::layout::{Axis, Content, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A named piece of work in a space: its terminals and how they're split.
 #[derive(Clone, Debug)]
@@ -36,6 +36,8 @@ pub struct Space {
     pub folder: String,
     /// The machine its terminals run on (`apc machine ls`); None: this one.
     pub machine: Option<String>,
+    /// The mark that it shares with its parts on other machines: together they are one space.
+    pub group: Option<String>,
     pub tabs: Vec<Tab>,
     /// The selected tab.
     pub active: Option<String>,
@@ -92,6 +94,12 @@ pub struct Model {
     seq: u64,
     /// The git branch in the folder of each terminal.
     pub branches: HashMap<String, Option<String>>,
+    /// The other machines as core lists them.
+    pub machines: Vec<String>,
+    /// Those whose spaces are never parts of one here: devices of an Apollo Network.
+    pub apart: HashSet<String>,
+    /// The part of each space that was in front last, by its mark.
+    last_part: HashMap<String, String>,
 }
 
 /// Apollo's attention priority: blocked > done > working > idle > nothing.
@@ -180,9 +188,39 @@ impl Model {
         crate::mirror::qualify(&self.fresh_id(prefix), machine)
     }
 
-    /// Machine blocks have one order on every screen; order inside each stays shared.
+    /// This computer first, then the machines as core lists them, so that every client of it has the same
+    /// order of tabs. The order inside each machine is that of its layout.
     pub fn order_spaces(&mut self) {
-        self.spaces.sort_by(|a, b| a.machine.cmp(&b.machine));
+        let Self { spaces, machines, .. } = self;
+        let place = |machine: &Option<String>| machine.as_ref().map(|name| machines.iter().position(|one| one == name).unwrap_or(usize::MAX));
+        spaces.sort_by(|a, b| place(&a.machine).cmp(&place(&b.machine)).then_with(|| a.machine.cmp(&b.machine)));
+    }
+
+    /// The parts of the space that this one is a part of, in their order; itself without others.
+    pub fn parts(&self, space: &str) -> Vec<&Space> {
+        let Some(one) = self.space(space) else { return Vec::new() };
+        self.spaces.iter().filter(|s| s.id == one.id || one.group.is_some() && s.group == one.group).collect()
+    }
+
+    /// Each space as a person sees it, by its first part.
+    pub fn whole_spaces(&self) -> Vec<&Space> {
+        self.spaces.iter().enumerate().filter(|(i, s)| s.group.is_none() || self.spaces[..*i].iter().all(|before| before.group != s.group)).map(|(_, s)| s).collect()
+    }
+
+    /// The tabs of a space with all its parts: what a tab bar shows, and what the numbers count.
+    pub fn tabs_of(&self, space: &str) -> Vec<&Tab> { self.parts(space).into_iter().flat_map(|s| &s.tabs).collect() }
+
+    /// Shows a space: the part that was in front last.
+    pub fn show_space(&mut self, id: &str) -> bool {
+        let Some(one) = self.space(id) else { return false };
+        let last = one.group.as_ref().and_then(|group| self.last_part.get(group)).filter(|last| self.parts(id).iter().any(|s| s.id == **last));
+        self.active = Some(last.cloned().unwrap_or_else(|| one.id.clone()));
+        true
+    }
+
+    /// The part in front is noted, to come back to it.
+    pub fn note_part(&mut self) {
+        if let Some((group, id)) = self.active_space().and_then(|s| Some((s.group.clone()?, s.id.clone()))) { self.last_part.insert(group, id); }
     }
 
     pub fn move_space(&mut self, id: &str, index: usize) -> bool {
@@ -709,6 +747,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
         "named": !p.name.is_empty(),
         "folder": p.folder,
         "machine": p.machine,
+        "group": p.group,
         "branch": branch,
         "active": m.active.as_deref() == Some(&p.id),
         "status": m.rollup(&all),
@@ -731,7 +770,7 @@ impl Model {
     fn insert_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab, show: bool) {
         let show = show || self.active_index().is_none();
         let active = Some(ctx.id.clone());
-        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, tabs: vec![ctx], active });
+        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, group: None, tabs: vec![ctx], active });
         self.recent.retain(|r| r.name != name);
         if show {
             self.active = Some(id.to_owned());

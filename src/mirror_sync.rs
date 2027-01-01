@@ -236,7 +236,7 @@ pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) -> anyho
 }
 
 /// The id of the core of this computer: by it a process there is known.
-fn computer(core: &Core) -> &str { core.hello["core"]["id"].as_str().unwrap_or_default() }
+pub fn computer(core: &Core) -> &str { core.hello["core"]["id"].as_str().unwrap_or_default() }
 
 /// This process, in what it starts and ends: when it is gone, another one finishes that.
 pub fn writer(core: &Core) -> Writer { Writer::here(computer(core)) }

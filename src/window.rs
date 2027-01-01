@@ -8,6 +8,7 @@ use crate::apc::Core;
 mod agent_files;
 mod agent_names;
 mod background;
+mod groups;
 mod corners;
 mod early_keys;
 #[cfg(test)]
@@ -529,7 +530,8 @@ pub fn follow_notification_clicks(cx: &mut App) {
 
 #[derive(Clone)]
 enum LaunchTarget {
-    Space { name: String, tab_name: String },
+    /// `group`: it is a part of the space with this mark.
+    Space { name: String, tab_name: String, group: Option<Box<apollo_layout::Group>> },
     /// `automatic`: the app gives it its name, after what is started.
     Tab { name: String, automatic: bool },
     /// `ratio`: the part that the split pane keeps.
@@ -1978,6 +1980,8 @@ impl AppWindow {
         }
         self.refresh_link_handlers();
         self.model.order_spaces();
+        self.model.note_part();
+        self.one_name_for_all_parts();
         let (model, live) = (&self.model, &self.live);
         self.swapped.retain(|p, a| model.address_of(p).is_some() && live.contains_key(a));
         let (mut terms, mods_visible) = self.visible();
@@ -2719,6 +2723,15 @@ impl AppWindow {
             // Temporary machines are agents' short-lived sandboxes: the app leaves them out.
             let kept = || machines["machines"].as_array().into_iter().flatten().filter(|m| m["temporary"] != true);
             let off = machines::disconnected(kept());
+            let listed: Vec<_> = kept().filter_map(|m| m["name"].as_str().map(str::to_owned)).collect();
+            let apart: HashSet<_> = kept().filter(|m| m["network"] == true).filter_map(|m| m["name"].as_str().map(str::to_owned)).collect();
+            if (&listed, &apart) != (&self.model.machines, &self.model.apart) {
+                let again: Vec<_> = apart.symmetric_difference(&self.model.apart).cloned().collect();
+                (self.model.machines, self.model.apart) = (listed, apart);
+                for machine in again { if let Some(slot) = self.documents.get(&machine) { slot.shared.show(&mut self.model, Some(&machine)); } }
+                self.model.order_spaces();
+                changed = true;
+            }
             machines::tell(kept());
             let states = kept().filter(|m| m["state"] != "disconnected").filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
             let names = kept().filter_map(|m| Some((m["id"].as_str()?.to_owned(), m["name"].as_str()?.to_owned()))).collect::<HashMap<_, _>>();
@@ -2786,6 +2799,7 @@ impl AppWindow {
                 changed = true;
             }
         }
+        if changed { self.agree_on_names(); }
         if !listing || changed || shown(&self.documents) != was {
             self.publish(cx);
             cx.notify();
@@ -3571,7 +3585,7 @@ impl AppWindow {
         content.cwd = Some(launch.cwd.clone()).filter(|cwd| !cwd.is_empty());
         let named = |name: &str| (!name.is_empty()).then(|| name.to_owned());
         let to = match &launch.target {
-            LaunchTarget::Space { name, tab_name } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None },
+            LaunchTarget::Space { name, tab_name, group } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, group: group.clone(), at: None },
             LaunchTarget::Tab { name, automatic } => self.new_tab_spot(&launch.space, name, *automatic, launch.focus),
             LaunchTarget::Split { target, axis, ratio } => Self::beside(target, *axis, *ratio),
         };
@@ -3675,6 +3689,7 @@ impl AppWindow {
             target: LaunchTarget::Space {
                 name: name.trim().to_owned(),
                 tab_name: ctx_name.unwrap_or_default().trim().to_owned(),
+                group: None,
             },
             argv: Self::agent_argv(argv, task, on),
             machine, space: String::new(), focus, cwd: folder, follow, size, env: Default::default(), line: None,
@@ -4217,7 +4232,7 @@ impl AppWindow {
             if !args.is_object() { args = json!({}); }
             args["machine"] = json!(machine);
         }
-        if matches!(name, "space.new" | "space.close" | "space.rename" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.move" | "tab.merge" | "pane.split" | "pane.move" | "pane.close" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.keep" | "terminal.park") {
+        if matches!(name, "space.new" | "space.close" | "space.rename" | "space.leave" | "space.move" | "tab.new" | "tab.close" | "tab.rename" | "tab.move" | "tab.merge" | "pane.split" | "pane.move" | "pane.close" | "pane.swap" | "pane.rename" | "pane.resize" | "terminal.keep" | "terminal.park") {
             let kept = name == "terminal.keep" && Self::arg(&args, "terminal").is_some_and(|t| self.is_unplaced(t));
             let node = ["id", "space", "pane"].into_iter().find_map(|k| Self::arg(&args, k));
             let target = node.and_then(|id| self.model.space(id).or_else(|| self.model.space_of(id))).or_else(|| self.model.active_space());
@@ -4287,8 +4302,10 @@ impl AppWindow {
             "tab.new" if Self::arg(args, "mod").is_none() => {
                 let (title, folder, argv, task) = tab_args();
                 let focus = Self::focus(args);
+                if let Some(machine) = Self::arg(args, "machine") {
+                    self.prepare_on(machine, Self::owned(args, "space"), title, folder, argv, task, focus, window)?
                 // A person's new tab with no space open starts one.
-                if person && args.get("space").is_none() && self.model.active_space().is_none() {
+                } else if person && args.get("space").is_none() && self.model.active_space().is_none() {
                     self.prepare_space("", folder, Some(title), argv, task, None, focus, window)
                 } else {
                     self.prepare_tab(Self::owned(args, "space"), title, folder, argv, task, focus, window)?
@@ -4388,9 +4405,8 @@ impl AppWindow {
             "space.rename" => {
                 let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to rename") };
                 let Some(name) = Self::arg(a, "name") else { return self.fail("space.rename needs name (empty: automatic)") };
-                let Some(p) = self.model.space_mut(&id) else { return self.fail(format!("no space {id:?}")) };
-                p.name = name.trim().to_owned();
-                self.share_name(&id, apollo_layout::What::Workspace, name.trim());
+                if self.model.space(&id).is_none() { return self.fail(format!("no space {id:?}")); }
+                self.rename_space(&id, name.trim());
             }
             "space.color" => {
                 let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to color") };
@@ -4398,8 +4414,17 @@ impl AppWindow {
                 let color = Self::arg(a, "color").unwrap_or_default();
                 let Some(color) = space_color(color) else { return self.fail(format!("{color:?} is not a color: use cyan, yellow, blue, magenta, green, red or #rrggbb")) };
                 let mut colors = mods::shared("space.colors").filter(Value::is_object).unwrap_or_else(|| json!({}));
-                colors[&id] = json!(color);
+                // All its parts are one space.
+                for part in self.model.parts(&id) { colors[&part.id] = json!(color); }
                 mods::set_shared("space.colors".into(), colors);
+            }
+            "space.join" => {
+                let r = self.join_spaces(a);
+                self.answer(r);
+            }
+            "space.leave" => {
+                let r = self.leave_space(a);
+                self.answer(r);
             }
             "space.move" => {
                 let (Some(id), Some(i)) = (Self::arg(a, "id"), a.get("index").and_then(Value::as_u64)) else { return self.fail("space.move needs id and index") };
@@ -4411,18 +4436,18 @@ impl AppWindow {
             "space.select" => {
                 let id = Self::owned(a, "id").or_else(|| {
                     let i = a.get("index").and_then(Value::as_u64)? as usize;
-                    self.model.spaces.get(i.checked_sub(1)?).map(|p| p.id.clone())
+                    self.model.whole_spaces().get(i.checked_sub(1)?).map(|p| p.id.clone())
                 });
-                match id.filter(|id| self.model.space(id).is_some()) {
-                    Some(id) => self.model.active = Some(id),
-                    None => return self.fail("no such space"),
-                }
+                // By its id, exactly that part.
+                let shown = match &id { Some(id) if Self::arg(a, "id").is_some() => self.model.space(id).is_some() && { self.model.active = Some(id.clone()); true }, Some(id) => self.model.show_space(id), None => false };
+                if !shown { return self.fail("no such space"); }
             }
             "space.next" | "space.prev" => {
-                let n = self.model.spaces.len();
-                if let Some(i) = self.model.active_index().filter(|_| n > 0) {
-                    let j = if name == "space.next" { (i + 1) % n } else { (i + n - 1) % n };
-                    self.model.active = Some(self.model.spaces[j].id.clone());
+                let all: Vec<_> = self.model.whole_spaces().into_iter().map(|s| s.id.clone()).collect();
+                let here = self.model.active_space().and_then(|s| self.model.parts(&s.id).first().map(|first| first.id.clone()));
+                if let Some(i) = here.and_then(|here| all.iter().position(|id| *id == here)) {
+                    let n = all.len();
+                    self.model.show_space(&all[if name == "space.next" { (i + 1) % n } else { (i + n - 1) % n }]);
                 }
             }
             // ---- tabs
@@ -4448,8 +4473,8 @@ impl AppWindow {
                     self.close_tab_and_keep_agents(&id, person);
                     return self.sync(window, cx);
                 }
-                // The last tab takes its space with it: ask like closing the space.
-                if p.tabs.len() == 1 {
+                // The last tab takes its space with it: ask like closing the space. Of a space with other parts only that part goes.
+                if p.tabs.len() == 1 && self.model.parts(&p.id).len() == 1 {
                     let mut args = json!({ "id": p.id });
                     args["confirmed"] = a.get("confirmed").cloned().unwrap_or(Value::Null);
                     return self.dispatch("space.close", &args, person, window, cx);
@@ -4503,19 +4528,18 @@ impl AppWindow {
                 // By position among the tabs the lists show (settled ones are put away).
                 let id = Self::owned(a, "id").or_else(|| {
                     let i = a.get("index").and_then(Value::as_u64)? as usize;
-                    self.model.active_space()?.tabs.iter().filter(|c| c.settled.is_none()).nth(i.checked_sub(1)?).map(|c| c.id.clone())
+                    self.model.tabs_of(&self.model.active_space()?.id).into_iter().filter(|c| c.settled.is_none()).nth(i.checked_sub(1)?).map(|c| c.id.clone())
                 });
                 if !id.is_some_and(|id| self.model.select_tab(&id)) {
                     return self.fail("no such tab");
                 }
             }
             "tab.next" | "tab.prev" => {
-                if let Some(p) = self.model.active_space()
-                    && let Some(i) = active_ctx.as_ref().and_then(|c| p.tabs.iter().position(|x| x.id == *c))
-                {
-                    let n = p.tabs.len();
+                let tabs = self.model.active_space().map(|p| self.model.tabs_of(&p.id)).unwrap_or_default();
+                if let Some(i) = active_ctx.as_ref().and_then(|c| tabs.iter().position(|x| x.id == *c)) {
+                    let n = tabs.len();
                     let step = |k: usize| if name == "tab.next" { (i + k) % n } else { (i + n * k - k) % n };
-                    if let Some(id) = (1..n).map(|k| &p.tabs[step(k)]).find(|c| c.settled.is_none()).map(|c| c.id.clone()) {
+                    if let Some(id) = (1..n).map(|k| tabs[step(k)]).find(|c| c.settled.is_none()).map(|c| c.id.clone()) {
                         self.model.select_tab(&id);
                     }
                 }
@@ -12914,6 +12938,7 @@ export default class Probe extends View {
 
     include!("window/drag_tests.rs");
     include!("window/command_tests.rs");
+    include!("window/groups_tests.rs");
 
     /// The whole path, in a real window: a layout names the toast mod, a
     /// notification opens it with its props, and it can close itself (as one
