@@ -90,6 +90,8 @@ apollo-app integration uninstall claude
 - Hooks are there for `pi`, `omp`, `claude`, `codex`, `copilot`, `devin`, `droid`, `kimi`, `opencode`, `kilo`, `hermes`, `qodercli`, `qwen`, `cursor`, `mastracode`, `antigravity-cli`, `grok` and `letta`.
 - `status` says which hooks are installed and current. `update` replaces those that are out of date, and repairs those that are only partly there.
 - `install` adds the hook to the settings of the agent, and `uninstall` takes it out. Everything else in these files stays. When you save a file in the meantime, Apollo reads it again and changes what is there now. Your change is never lost.
+- On this computer, Apollo writes a hook of an older version again when it starts. It does so only when nothing but Apollo's own files has to change. Everywhere else, `update` does it.
+- The hooks of Claude Code, Codex and GitHub Copilot CLI also tell the agent that it runs in Apollo, its id and its name, and to use `apc` first: for other agents, messages, helpers and programs that keep running. Claude Code gets the name you gave it in Apollo as the title of its session.
 - Apollo TUI uses the same hooks.
 
 Without a hook, Claude Code on this computer still comes back while Apollo is open. Copilot and Pi also tell apollo-core by themselves.
