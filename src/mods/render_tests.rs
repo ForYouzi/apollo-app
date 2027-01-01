@@ -1056,7 +1056,9 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     // Two and a half minutes ago the line went: only what it was then is known. Here it still says it.
     let away = tree(cx, 268, "unreachable", "blocked", "");
     assert_eq!((away.matches("text \"Needs you\"").count(), away.matches("text \"Was waiting\"").count()), (1, 1), "{away}");
-    for text in ["away 2m", "Far \u{b7} 2m ago"] { assert!(away.contains(text), "{text}: {away}"); }
+    // What doesn't fit in the second line goes as a whole, the time first: it wraps, and one row of it is seen.
+    let to = away.find("text \"Was waiting\"").unwrap(); let line = &away[to - 300..to]; assert!(line.contains(".flex_wrap .overflow_hidden") && !line.contains(".truncate"), "{line}");
+    for text in ["away 2m", "\u{b7} Far", "\u{b7} 2m ago"] { assert!(away.contains(text), "{text}: {away}"); }
     assert!(!away.contains("\"sheet-new-space-devbox\""), "no new space while it is away: {away}");
     // They keep their order: what needed you stays first.
     let two = tree_of(cx, "unreachable", &|v| {
@@ -1734,7 +1736,7 @@ fn the_question_before_a_close_names_what_ends_and_what_runs_on(cx: &mut TestApp
     values.insert("terminals".into(), json!([]));
     values.insert("machines".into(), json!([{"name":null,"connected":true},{"name":"devbox","connected":false}]));
     let tree = describe_with_values(cx, &staged, "mods/confirm", values, None).unwrap();
-    for text in ["Close Shop?", "Something changed meanwhile. Please look again.", "These end now", "Fix the login", "needs you", "This computer", "and 1 that is only just starting", "These run on", "Orders API", "needed you", "devbox", "and 2 more"] {
+    for text in ["Close Shop?", "Something changed meanwhile. Please look again.", "Close Shop", "These end now", "Fix the login", "Needs you", "This computer", "and 1 that is only just starting", "These run on", "Orders API", "Needed you", "devbox", "and 2 more"] {
         assert!(tree.contains(&format!("text \"{text}\"")), "{text}: {tree}");
     }
 }

@@ -2,7 +2,7 @@
 // dialog with props { title, detail, command: { name, args } }. With `groups` ([{ title, tone, programs }], by
 // address) it names what happens to each program instead of `detail`, `most` of each group; `starts`: so many more
 // are only just starting, and end with the first ones. `changed`: it was asked before, and something else is there by now.
-// Enter confirms (runs the command), Esc cancels.
+// The button says what the title asks. Enter confirms (runs the command), Esc cancels.
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -23,9 +23,9 @@ export default class Confirm extends View {
   // What a close does to each program: its name, how it is going and where it runs.
   programs(t, { groups, most, starts }) {
     const known = new Map([...terminals().map((one) => [one.address, one]), ...agents().map((one) => [one.address, one])]);
-    const words = { blocked: "needs you", working: "working", done: "done", idle: "idle" };
+    const words = { blocked: "Needs you", working: "Working", done: "Done", idle: "Idle" };
     // What was known of it when its machine went away.
-    const was = { blocked: "needed you", working: "was working", done: "was done", idle: "was idle" };
+    const was = { blocked: "Needed you", working: "Was working", done: "Was done", idle: "Was idle" };
     const away = (m) => Boolean(m) && machines().some((k) => k.name === m && !k.connected);
     const line = () => h_flex().h(26).gap(10).items_center().flex_none();
     const row = (address) => {
@@ -47,7 +47,7 @@ export default class Confirm extends View {
     const t = theme();
     const p = props() ?? {};
     const button = (id, label, bg, fg, onClick) =>
-      h_flex().id(id).h(32).px(14).items_center().rounded(8).border_1().border_color(id === "no" ? t.input : bg).bg(bg).text_color(fg).cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick).child(label);
+      h_flex().id(id).h(32).px(14).min_w(0).items_center().rounded(8).border_1().border_color(id === "no" ? t.input : bg).bg(bg).text_color(fg).cursor_pointer().hover((s) => s.opacity(0.88)).on_click(onClick).child(div().min_w(0).truncate().child(label));
     return v_flex()
       .id("confirm")
       .track_focus(this.handle)
@@ -73,7 +73,7 @@ export default class Confirm extends View {
           .gap(8)
           .text_size("small")
           .child(button("no", "Cancel", t.raised, t.foreground, () => closeOverlay(props().overlay)))
-          .child(button("yes", "Confirm", t.solid, t.solid_foreground, () => this.yes())),
+          .child(button("yes", p.title?.endsWith("?") ? p.title.slice(0, -1) : "Confirm", t.solid, t.solid_foreground, () => this.yes())),
       );
   }
 }

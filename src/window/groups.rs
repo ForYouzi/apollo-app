@@ -168,6 +168,9 @@ impl Closing {
 
     fn is_more_than(&self, named: Option<&HashSet<String>>) -> bool { named.is_some_and(|named| self.all().any(|one| !named.contains(one))) }
 
+    /// Where not everything ends now, and where something is there that the person didn't hear of, each program is named.
+    fn each(&self, changed: bool) -> bool { changed || !self.later.is_empty() || !self.stays.is_empty() }
+
     /// Says that helpers that are not done end with these. None: there are none.
     fn also(&self) -> Option<String> {
         match self.undone {
@@ -224,7 +227,7 @@ impl AppWindow {
         if !person { return if changed { Err(format!("{command}: something would end that is not in named")) } else { Ok(false) }; }
         if !changed && (given["confirmed"] == true || ends.undone == 0) { return Ok(false); }
         args["confirmed"] = true.into();
-        self.ask_what_ends(title.to_owned(), ends.also().unwrap_or_default(), command, args, ends, true, changed, window, cx);
+        self.ask_what_ends(title.to_owned(), ends.also().unwrap_or_default(), command, args, ends, changed, window, cx);
         Ok(true)
     }
 
@@ -281,23 +284,21 @@ impl AppWindow {
         let many = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
         let mut detail = format!("{name} \u{2014} {}, {}", many(tabs.len(), "tab"), many(panes, "terminal"));
         if let Some(also) = ends.also() { detail += &format!(". {also}"); }
-        // Where not everything ends now, on more than one machine, and with helpers that are not done, each is named.
-        let each = joined || ends.undone > 0 || !ends.later.is_empty() || !ends.stays.is_empty();
         let title = match space.machine.as_deref() {
-            _ if !each => "Close space?".to_owned(),
+            _ if !joined && !ends.each(changed) => "Close space?".to_owned(),
             _ if all => format!("Close {name}?"),
             machine => format!("Close {name} on {}?", machine.map_or_else(|| "this computer".to_owned(), machines::label)),
         };
-        self.ask_what_ends(title, detail, "space.close", json!({ "id": id, "all": all, "confirmed": true }), ends, each, changed, window, cx);
+        self.ask_what_ends(title, detail, "space.close", json!({ "id": id, "all": all, "confirmed": true }), ends, changed, window, cx);
     }
 
-    /// The question before something ends. The answer says what it is for. `each`: with the name of each program.
+    /// The question before something ends. The answer says what it is for.
     #[allow(clippy::too_many_arguments)]
-    fn ask_what_ends(&mut self, title: String, detail: String, command: &str, mut args: Value, ends: &Closing, each: bool, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_what_ends(&mut self, title: String, detail: String, command: &str, mut args: Value, ends: &Closing, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
         args["named"] = json!(ends.all().collect::<Vec<_>>());
         let mut props = json!({ "title": title, "detail": detail, "command": { "name": command, "args": args }, "changed": changed });
         let mut high = 0;
-        if each {
+        if ends.each(changed) {
             let groups = groups_of(ends);
             let rows = |n: usize| if n > MOST { MOST + 1 } else { n };
             high = 124 + groups.iter().map(|group| 36 + 26 * rows(group["programs"].as_array().map_or(0, Vec::len))).sum::<usize>() + if ends.starts.is_empty() { 0 } else { 26 } + if changed { 32 } else { 0 };

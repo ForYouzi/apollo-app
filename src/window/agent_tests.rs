@@ -917,9 +917,9 @@ fn closing_asks(cx: &mut gpui::TestAppContext) {
                 let ends = if *name == "terminal.kill" { "t3" } else { "t1" };
                 assert_eq!(this.closing_terminals.contains_key(ends), said.is_none(), "nothing ends before the answer");
                 let Some(props) = props else { return };
-                // It names each, and the answer says for which it is.
+                // All of it ends now, so the short form is enough. The answer says for which programs it is.
                 let all = if *name == "terminal.kill" { vec!["t3", "t4"] } else if *name == "tab.close" { vec!["t1", "t2", "t3", "t4"] } else { vec!["t1", "t3", "t4"] };
-                assert_eq!((&props["groups"][0]["title"], &props["groups"][0]["programs"], &props["command"]["args"]["named"], &props["groups"][1]), (&json!("These end now"), &json!(all), &json!(all), &Value::Null), "{name}");
+                assert_eq!((&props["command"]["args"]["named"], &props["groups"]), (&json!(all), &Value::Null), "{name}");
                 this.run_as(props["command"]["name"].as_str().unwrap(), props["command"]["args"].clone(), true, window, cx);
                 assert!(asked(this, window, cx).is_none() && this.closing_terminals.contains_key(ends), "asked once");
             });
@@ -928,7 +928,7 @@ fn closing_asks(cx: &mut gpui::TestAppContext) {
     }
     // A space asks anyway, and says it too.
     view.update_in(cx, |this, window, cx| {
-        for (t3, title, end) in [("working", "Close local?", format!("3 terminals. {one}")), ("idle", "Close space?", "3 terminals".to_owned())] {
+        for (t3, title, end) in [("working", "Close space?", format!("3 terminals. {one}")), ("idle", "Close space?", "3 terminals".to_owned())] {
             listed(this, t3, "idle", false, window, cx);
             this.run("space.close", json!({"id":"s"}), window, cx);
             let props = asked(this, window, cx).unwrap();

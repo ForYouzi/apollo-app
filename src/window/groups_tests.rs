@@ -224,7 +224,7 @@ fn close_parts(cx: &mut gpui::TestAppContext) {
     // A person who closes it with a key means all of it, and is told what ends.
     run(cx, "space.close", json!({}), true);
     let props = asked(cx).unwrap();
-    assert_eq!((props["title"].as_str(), groups(&props)), (Some("Close storefront?"), vec![("These end now".to_owned(), ["t1", "t2", "t3", "box/t1"].map(str::to_owned).to_vec())]));
+    assert_eq!((props["title"].as_str(), props["detail"].as_str(), &props["groups"], &props["command"]["args"]["named"]), (Some("Close storefront?"), Some("storefront \u{2014} 3 tabs, 4 terminals"), &Value::Null, &json!(["t1", "t2", "t3", "box/t1"])));
     assert!(ended(&requests).is_empty(), "nothing ends before the answer");
 
     // Something else is there by the time of the answer: nothing ends, and it asks again.

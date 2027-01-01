@@ -39,6 +39,10 @@ function savedPanels() {
 const partsOf = space => space?.group ? spaces().filter(s => s.group === space.group) : space ? [space] : [];
 const isAway = machine => machines().some(m => m.name === machine && !m.connected);
 
+// The sign for another machine has a color of its own: no space has it. The sidebar has the same.
+const quiet = t => { const [a, b] = [t.ansi4, t.muted].map(color => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color)?.slice(1).map(part => parseInt(part, 16)));
+  return a && b ? `#${a.map((part, i) => Math.round(part + (b[i] - part) / 3).toString(16).padStart(2, "0")).join("")}` : t.muted; };
+
 // How a tab is when something in it is on a machine which is away: by the others in it.
 const WORST = ["blocked", "done", "working", "idle"];
 const statusOf = (tab, all) => WORST.find(status => all.some(p => p.tab === tab.id && p.status === status && !((p.terminal ?? "").includes("/") && isAway(p.terminal.split("/")[0])))) ?? null;
@@ -333,7 +337,7 @@ export default class Tabs extends View {
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }); })
         .when(far.length > 0, el => el.child(div().id(`tab-far-${c.id}`).flex_none().tooltip(far.map(m => `${machineLabel(m)}${isAway(m) ? " (away)" : ""}`).join(", "))
-          .child(svg(`mods/workspace-chrome/${lost ? "server-off" : "server"}.svg`).size(13).text_color(lost ? t.blocked : t.ansi6 ?? t.muted))))
+          .child(svg(`mods/workspace-chrome/${lost ? "server-off" : "server"}.svg`).size(13).text_color(lost ? t.blocked : quiet(t)))))
         .when(Boolean(this.admin) && !c.part.machine, el => el.child(div().flex_none().tooltip("Runs as administrator").child(svg("mods/sheet-tabs/admin.svg").size(14).text_color(t.muted))))
         .when(Boolean(program?.icon), el => el.child(div().flex_none()
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))

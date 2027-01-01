@@ -1,6 +1,6 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, spaces, machines, machineLabel, openOverlay, run, setShared, shared, setAgentOrder, window } from "apollo";
+import { agents, spaces, machines, machineLabel, openOverlay, run, setShared, settings, shared, setAgentOrder, window } from "apollo";
 import { markFill } from "./spaces.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
@@ -54,6 +54,13 @@ const indent = (depth, narrow) => Math.min(depth, 2) * (narrow ? 8 : 16);
 
 // A name that has to be short: what tells `box-1` from `box-2` is at its end.
 const brief = name => { const signs = [...name]; return signs.length > 12 ? `${signs.slice(0, 5).join("")}…${signs.slice(-6).join("")}` : name; };
+// The sign for another machine has a color of its own: no space has it. The tab bar has the same.
+const quiet = t => { const [a, b] = [t.ansi4, t.muted].map(color => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color)?.slice(1).map(part => parseInt(part, 16)));
+  return a && b ? `#${a.map((part, i) => Math.round(part + (b[i] - part) / 3).toString(16).padStart(2, "0")).join("")}` : t.muted; };
+// The second line of a card: what doesn't fit goes as a whole, the last one first. It wraps, and only its first row is seen.
+const fits = (first, parts) => { const high = Math.ceil(17 * (settings()?.ui_text_small ?? 1));
+  return h_flex().flex_1().min_w(0).h(high).gap(4).flex_wrap().overflow_hidden()
+    .children([first && first.h(high), ...parts.map((part, i) => div().h(high).flex_none().child(first || i ? `\u00b7 ${part}` : part))].filter(Boolean)); };
 // Where something is, at the right end of a card's second line.
 const chip = ({ glyph, text, color }, off) => h_flex().h(17).px(5).gap(4).flex_none().items_center().rounded(5).border_1()
   .border_color(tint(color, "99") ?? color).text_color(color).font_medium().when(off, el => el.opacity(0.6))
@@ -185,10 +192,12 @@ export class AgentList {
     const word = away ? was[a.status] : sections[a.status], ink = away || a.status === "idle" ? t.dim : t[a.status];
     // By space it says its machine, by machine its space when that stands on another one.
     const color = spaceColor(t, a), guest = box === "machine" && Boolean(a.space_name) && home !== undefined && home !== machine;
-    const sign = box === "space" ? machine && { glyph: "server", text: machineLabel(machine), color: t.ansi6 ?? t.muted } : guest && { glyph: "layers", text: a.space_name, color };
+    const sign = box === "space" ? machine && { glyph: "server", text: machineLabel(machine), color: quiet(t) } : guest && { glyph: "layers", text: a.space_name, color };
     // Under a space's own heading, its name would only repeat.
-    const where = [a.starter_closed && "starter closed", box && a.starter && !depth && from && `by ${from}`, box !== "space" && !guest && (byPriority || a.pinned || a.background) ? a.space_name : null,
-      !box && machine && machineLabel(machine), duration].filter(Boolean).join(" · ");
+    const where = [box && a.starter && !depth && from && `by ${from}`, box !== "space" && !guest && (byPriority || a.pinned || a.background) ? a.space_name : null,
+      !box && machine && machineLabel(machine), duration].filter(Boolean);
+    // That its starter closed comes before how it is, unless it needs the person.
+    const closed = a.starter_closed && "Starter closed", leads = closed && (away || a.status !== "blocked");
     const says = guest ? `${a.names.short} runs on ${machine ? machineLabel(machine) : "this computer"} and works for ${a.space_name}, which is on ${home ? machineLabel(home) : "this computer"}`
       : [a.space_name, a.names.short, from && `from ${from}`, machine && machineLabel(machine)].filter(Boolean).join(" · ");
     const card = h_flex().id(`agent-${a.address}`).relative().h(CARD).mb(GAP).ml(indent(depth, this.narrow)).pl(17).pr(10).gap(10).rounded(9).flex_none().items_center()
@@ -208,8 +217,7 @@ export class AgentList {
       .child(v_flex().flex_1().min_w(0)
         .child(div().w_full().truncate().line_height(1.3).text_color(away ? t.dim : a.status === "idle" && !a.focused ? t.muted : t.foreground).child(a.names.short))
         .child(h_flex().w_full().min_w(0).gap(4).items_center().text_size("small").line_height(1.3).text_color(t.dim)
-          .when(Boolean(word), el => el.child(div().flex_none().text_color(ink).child(word)).child("·"))
-          .child(div().flex_1().min_w(0).truncate().child(where))
+          .child(fits(leads ? div().flex_none().child(closed) : word ? div().flex_none().text_color(ink).child(word) : null, [leads ? word : closed, ...where].filter(Boolean)))
           .when(Boolean(sign), el => el.child(chip(sign, away)))))
       .when(this.hovered === a.address && !a.starter, el => el.child(
         div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
