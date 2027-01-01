@@ -182,11 +182,12 @@ Move a whole tab (the active one if no id) into another tab, with its splits as 
 
 ## `tab.drag`
 
-For a tab bar, when the left button goes down on a tab: let go over a pane, the tab goes beside that one (as tab.merge). Nothing happens when it is let go elsewhere.
+For a tab bar, when the left button goes down on a tab: let go over a pane, the tab goes beside that one (as tab.merge). Nothing happens when it is let go elsewhere. to is another tab that the pointer rests on meanwhile: it comes to the front, if the first one is still dragged.
 
 | Argument | Required |
 |---|---|
 | `id` | yes |
+| `to` | no |
 
 ## `pane.split`
 

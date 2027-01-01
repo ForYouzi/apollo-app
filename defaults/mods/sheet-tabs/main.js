@@ -86,7 +86,7 @@ export default class Tabs extends View {
     this.resting?.cancel();
     this.resting = null;
     if (on && this.pressed !== null && this.pressed !== id)
-      this.resting = cx.timer.after(500, () => { this.resting = null; if (this.pressed !== null) run("tab.select", { id }); });
+      this.resting = cx.timer.after(500, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
   }
 
   // The scroll position only settles after layout: look once things have moved.

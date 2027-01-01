@@ -80,7 +80,7 @@ export function playSound(sound: string): null;
  *   new and open without a branch or path, and remove without confirmed, open their dialog; ask() gives what the others found or made.
  * Tabs: tab.new {name?, space?, folder?, argv?, task?, focus?, env?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
- *   tab.close {id?, confirmed?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.merge {id?, to, place?, focus?} (the whole tab beside a pane or a tab), tab.drag {id} (a tab bar, on mouse down), tab.select {index | id},
+ *   tab.close {id?, confirmed?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.merge {id?, to, place?, focus?} (the whole tab beside a pane or a tab), tab.drag {id, to?} (a tab bar, on mouse down; to: the tab the pointer rests on), tab.select {index | id},
  *   tab.next, tab.prev.
  * New spaces and tabs take focus by default. Boolean focus: false keeps the shown
  * space, selected tab and keyboard focus; background tabs are appended in creation order.

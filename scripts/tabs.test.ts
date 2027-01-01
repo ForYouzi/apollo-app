@@ -77,7 +77,7 @@ test("a press on a tab can become a drag, and resting on another tab brings that
   // Only the one it stays on.
   hover("t3", true); hover("t3", false); hover("t2", true);
   for (const then of waits) then();
-  expect(ran.splice(0)).toEqual([["tab.select", { id: "t2" }]]);
+  expect(ran.splice(0)).toEqual([["tab.drag", { id: "t1", to: "t2" }]]);
   // Let go before it waited long enough: what comes next is not about that tab.
   waits.length = 0;
   hover("t3", true);
@@ -111,7 +111,7 @@ test("the tab bar of the terminal desk drags tabs, too", async () => {
   on("t1", "on_mouse_down").forEach(press => press({ click_count: 1 }, cx));
   on("t2", "on_hover").forEach(hover => hover(true, cx));
   wait!();
-  expect(ran).toEqual([["tab.drag", { id: "t1" }], ["tab.select", { id: "t2" }]]);
+  expect(ran).toEqual([["tab.drag", { id: "t1" }], ["tab.drag", { id: "t1", to: "t2" }]]);
 });
 
 test("a short touchpad swipe switches one tab", () => {
@@ -259,7 +259,7 @@ test("resting on a tab of the default bar with another one in the hand brings it
   expect(rest("b")).toEqual([]);
   press("a");
   expect(sheet.picked.splice(0)).toEqual(["a"]); // tab.drag
-  expect([rest("a"), rest("b")]).toEqual([[], ["b"]]);
+  expect([rest("a"), rest("b")]).toEqual([[], ["a"]]); // tab.drag of it, to the other one
 });
 
 test("closing and moving tabs keeps overflow counts and popup targets tied to each tab", () => {

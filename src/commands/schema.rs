@@ -12,6 +12,7 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         ("pane.move", "place") => words(&["right", "down"]),
         ("pane.move", "to") => json!({ "type": "string", "description": "tab, space, left, right, up, down, or the id of a space, tab or pane." }),
         ("tab.merge", "place") => words(&["left", "right", "up", "down"]),
+        ("tab.drag", "to") => json!({ "type": "string", "description": "The id of a tab." }),
         ("tab.merge", "to") => json!({ "type": "string", "description": "The id of a tab or pane." }),
         ("app.notify", "level") => words(&["info", "success", "warning", "error"]),
         (_, "ratio") => json!({ "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }),

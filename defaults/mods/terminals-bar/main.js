@@ -106,7 +106,7 @@ export default class TerminalsBar extends View {
 
   rest(id, on, cx) {
     this.resting?.cancel();
-    this.resting = on && this.pressed && this.pressed !== id ? cx.timer.after(500, () => { this.resting = null; if (this.pressed) run("tab.select", { id }); }) : null;
+    this.resting = on && this.pressed && this.pressed !== id ? cx.timer.after(500, () => { this.resting = null; if (this.pressed) run("tab.drag", { id: this.pressed, to: id }); }) : null;
   }
 
   render() {

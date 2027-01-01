@@ -4596,7 +4596,9 @@ impl AppWindow {
                 self.answer(r);
             }
             "tab.drag" => {
-                let r = self.tab_press(Self::arg(a, "id").unwrap_or_default(), cx);
+                let id = Self::arg(a, "id").unwrap_or_default();
+                if let Some(to) = Self::arg(a, "to") { return self.tab_rest(id, to, window, cx); }
+                let r = self.tab_press(id, cx);
                 return if let Err(why) = r { self.fail(why) };
             }
             "pane.next" | "pane.prev" | "pane.last" => {
@@ -5724,6 +5726,7 @@ impl AppWindow {
                 self.sync(window, cx);
             } else {
                 self.looked.clear();
+                self.forget_pane_drag(cx);
             }
             // Tell mods now: render publishes window() too, but a mod it refreshes
             // waits for another frame, which an idle window that just lost focus
@@ -7507,7 +7510,7 @@ impl Render for AppWindow {
             }))
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
-                    if this.pane_drag.is_some() {
+                    if this.pane_dragged() {
                         this.stop_pane_drag(cx);
                         cx.stop_propagation();
                     } else if cx.stop_active_drag(window) {
@@ -7515,7 +7518,10 @@ impl Render for AppWindow {
                     }
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| (this.pointer, this.bar_view) = (ev.position, None)))
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                this.forget_pane_drag(cx);
+                (this.pointer, this.bar_view) = (ev.position, None);
+            }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
                 this.bar_view = None;
                 this.drag_window(ev, window);

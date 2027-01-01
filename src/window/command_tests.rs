@@ -339,6 +339,14 @@ export default class extends View {
     view.update_in(cx, |this, _, _| assert!(!this.pane_drag.as_ref().unwrap().has_place(), "over, also when it goes on"));
     up(cx, below);
     assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    // Let go outside the window, which hears nothing of it: Escape is for the program again, and the next press counts.
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    to(cx, left);
+    cx.simulate_keystrokes("escape");
+    view.update_in(cx, |this, _, _| assert!(!this.pane_dragged()));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    view.update_in(cx, |this, _, _| assert!(this.pane_dragged()));
+    up(cx, start);
     // Nothing moves while the layout can't be written, and the window says why.
     view.update_in(cx, |this, _, _| this.documents.get_mut("").unwrap().available = false);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
@@ -355,6 +363,14 @@ export default class extends View {
         this.pointer = point(px(-50.), px(-50.));
         this.run("tab.drag", json!({"id":tab}), window, cx);
     });
+    // Resting on another tab brings that to the front, but only while the first one is dragged.
+    let rest = |cx: &mut gpui::VisualTestContext, tab: &str, on: &str| view.update_in(cx, |this, window, cx| { this.run("tab.drag", json!({"id":tab,"to":on}), window, cx); this.model.active_tab().unwrap().id.clone() });
+    assert_eq!(rest(cx, "w1:t1", "w1:t2"), "w1:t1");
+    press(cx, "w1:t1");
+    assert_eq!([rest(cx, "w1:t2", "w2:t1"), rest(cx, "w1:t1", "w1:t2"), rest(cx, "w1:t1", "w1:t1")], ["w1:t1", "w1:t2", "w1:t1"]);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(rest(cx, "w1:t1", "w1:t2"), "w1:t1", "Escape ended it");
+    up(cx, point(px(5.), px(5.)));
     // Over its own panes, and back over the bar, nothing happens.
     press(cx, "w1:t1");
     let on_two = in_pane(cx, "w1:p2", 0.5, 0.5);

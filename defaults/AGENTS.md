@@ -936,8 +936,8 @@ The main ones:
   `to` is the id of a pane, to go beside that one, or of a tab, beside all of it; `place` is `"right"` (default),
   `"left"`, `"up"` or `"down"`. Its name goes, but a tab with one pane gives that pane the name. Only on one machine. In another
   space its panes get new ids, and a space closes with its last tab. The answer is `{space, tab, pane}`, and without `to` a person is asked.
-  The way back is `pane.move {to: "tab"}`, once for each pane), `tab.drag {id}` (for a tab bar, on mouse down:
-  let go over a pane, the tab goes there),
+  The way back is `pane.move {to: "tab"}`, once for each pane), `tab.drag {id, to?}` (for a tab bar, on mouse down:
+  let go over a pane, the tab goes there. With `to`, when the pointer rests on that other tab: it comes to the front if `id` is still dragged),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
   skip settled tabs).

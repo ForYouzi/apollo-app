@@ -162,6 +162,18 @@ impl AppWindow {
         Ok(())
     }
 
+    /// The pointer rests on another tab of the bar: that comes to the front, if this one is still dragged.
+    pub(super) fn tab_rest(&mut self, tab: &str, on: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane_drag.as_ref().is_some_and(|d| !d.over && d.what == Dragged::Tab(tab.to_owned())) { self.run("tab.select", json!({ "id": on }), window, cx); }
+    }
+
+    /// Escape ended a drag, and the button went up where this window didn't hear it.
+    pub(super) fn forget_pane_drag(&mut self, cx: &mut Context<Self>) {
+        if self.pane_drag.as_ref().is_some_and(|d| d.over) { self.cancel_pane_drag(cx); }
+    }
+
+    pub(super) fn pane_dragged(&self) -> bool { self.pane_drag.as_ref().is_some_and(|d| !d.over) }
+
     /// The panes of the shown tab, as far as they are on the screen.
     fn panes_area(&self) -> Option<Bounds<Pixels>> {
         let tab = self.model.active_tab().filter(|_| self.shows_tab())?;
@@ -268,7 +280,7 @@ impl AppWindow {
     }
 
     pub(super) fn pane_drag_layer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let moving = self.pane_drag.as_ref().is_some_and(|d| d.moving || d.over || matches!(d.what, Dragged::Grip(_)));
+        let moving = self.pane_drag.as_ref().is_some_and(|d| d.moving || !d.over && matches!(d.what, Dragged::Grip(_)));
         let preview = self.pane_drag.as_ref().and_then(|d| d.target.as_ref()).and_then(|place| {
             let b = match place {
                 Place::Pane(id, edge) => half(*self.bounds.borrow().get(id)?, *edge),
