@@ -10,7 +10,7 @@ New tabs start in the focused terminal's folder.
 The window arranges terminals; [apollo-core](https://github.com/apollo-dev-tools/apollo-core) runs them.
 Closing the window leaves them running; closing a pane or tab ends its terminals.
 [Apollo TUI](https://github.com/apollo-dev-tools/apollo-tui) on the same core has the same spaces, tabs and panes: close one, open the other, and go on. The page [Layout](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout) says what they share.
-A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again. If the agent was closed while the helper's machine was away, the helper can go on alone. It then says **starter closed** in the sidebar, and you keep it as a tab or end it.
+A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again. If the agent was closed while the helper's machine was away, the helper can go on alone. It then says **Starter closed** in the sidebar, and you keep it as a tab or end it.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 
 Agents come back in the same conversation: see [Back in the conversation](#back-in-the-conversation).
@@ -38,7 +38,7 @@ A space can have agents and terminals on this computer and on other machines. Ea
 - **Join two spaces** with **Join with…** in the menu of a space, or **Join space with…** in the command palette. The first one keeps its name. A space has one part on each machine, so two spaces with a part on the same machine cannot be joined.
 - **Take a machine out** in the same menu. What ran there is then a space of its own.
 - **A machine sign** at the left of a tab says that something in it runs on another machine. The header of a pane names the machine. While a machine is away, its sign is red and crossed out.
-- **One tab can show programs of several machines.** Drag a tab or a pane of another machine into it, or use **Move tab into…** and **Move pane to…**. Each program runs on where it is. A split beside one starts on that one's machine. **Move pane to a new tab** gives it back a tab of its own. Close it there and it ends; while its machine is away, only its pane goes and the program runs on.
+- **One tab can show programs of several machines.** Drag a tab of another machine into it, or use **Move tab into…** and **Move pane to…**. Each program runs on where it is. A split beside one starts on that one's machine. **Move pane to a new tab** gives it back a tab of its own. Close it there and it ends; while its machine is away, only its pane goes and the program runs on.
 - **Close the space**, or only what runs on one machine. Apollo first says what ends now, what ends when a machine is back, and what runs on. If something else is there by the time you answer, it asks again. What runs on a machine that is away is not closed, also not later.
 
 Devices of your Apollo Network keep their spaces for themselves. Programs never move to another machine: only where you see them changes.
@@ -338,7 +338,7 @@ It has no names, folders, texts or settings of yours. It sends nothing and does 
 Apollo writes `app.log` in its home, `~/.config/apollo-app`. Each entry is one line: the time in UTC, the level, the app with its process ID, and what happened.
 
 ```text
-2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.3
+2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.1.0
 2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.4
 2026-12-29T17:31:40.007Z info  app[4242]: machine "devbox": unreachable
 2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "server", space "storefront"): core says unavailable
