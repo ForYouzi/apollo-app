@@ -14,6 +14,8 @@ fn with_machines<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::A
         this.run("pane.focus", json!({"pane":"w1:p1"}), window, cx);
     });
     cx.run_until_parked();
+    // From here on the layouts count, and not what the model has: a pane that is not drawn here is in them, too.
+    view.update_in(cx, |this, _, _| for slot in this.documents.values_mut() { (slot.seeded, slot.known, slot.connected) = (false, true, true); });
     requests.try_iter().for_each(drop);
     (view, cx, requests)
 }
@@ -326,7 +328,7 @@ fn seen_last(cx: &mut gpui::TestAppContext) {
         assert_eq!(whole(this)[0], "storefront: w1:t1 w1:t2 box/w1:t1");
         assert_eq!(this.model.status("box/t1"), Some("working"));
         assert!(this.require_document(Some("box")).is_err(), "only to look at");
-        let ends = this.closing_of(&["w1".into(), "box/w1".into()]);
+        let ends = this.closing_of(&["w1".into(), "box/w1".into()], true);
         assert_eq!(ends.stays, ["box/t1"]);
     });
     cx.run_until_parked();

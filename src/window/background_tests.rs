@@ -164,7 +164,7 @@ fn whose_background(cx: &mut gpui::TestAppContext) {
         let named = layout.apply(&apollo_layout::Intent::Rename { what: apollo_layout::What::Pane("p9".into()), name: Some("server".into()) }).unwrap().layout;
         let version = slot.shared.version;
         slot.shared.read(named.apply(&apollo_layout::Intent::Detach { pane: "p9".into(), now_ms: 1 }).unwrap().layout, version + 1);
-        slot.shared.show(&mut this.model, None);
+        slot.shared.show(&mut this.model, None, &Default::default());
         let mut live: Vec<_> = this.live.values().map(|r| { let mut r = r.clone(); r["status"] = r["report"].clone(); r }).collect();
         live.extend([
             agent("t10", json!({"cwd":"/src/docs"})), // A script started it.

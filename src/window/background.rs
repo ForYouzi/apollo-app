@@ -61,7 +61,7 @@ impl AppWindow {
         let folder = was.and_then(|d| d.cwd.clone()).or_else(|| self.cwds.get(address).cloned())
             .or_else(|| self.live.get(address)?["cwd"].as_str().map(str::to_owned));
         let name = self.model.names.get(address).map(|names| names.folder.clone()).unwrap_or_default();
-        model::Space { id: String::new(), name, folder: folder.unwrap_or_default(), machine: on(address).map(str::to_owned), group: None, tabs: vec![], active: None }
+        model::Space { id: String::new(), name, folder: folder.unwrap_or_default(), machine: on(address).map(str::to_owned), group: None, elsewhere: false, tabs: vec![], active: None }
     }
 
     pub(super) fn came_from_name(&self, address: &str) -> String { self.model.space_name(&self.came_from(address), &home()) }
@@ -100,6 +100,12 @@ impl AppWindow {
         if crate::apc::of_apollo_tui(terminal, &self.live) { return Err(OF_APOLLO_TUI.into()); }
         let machine = on(&pane).map(str::to_owned);
         self.require_document(machine.as_deref())?;
+        if self.is_shown_from_elsewhere(&pane) {
+            self.require_document(on(terminal))?;
+            self.model.remove_pane(&pane);
+            self.detach(&pane);
+            return Ok(());
+        }
         let tab = self.model.tab_of(&pane).map(|t| local(&t.id, machine.as_deref()).to_owned()).unwrap_or_default();
         let layout = self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(local(&pane, machine.as_deref())));
         self.model.remove_pane(&pane);
@@ -109,9 +115,11 @@ impl AppWindow {
     }
 
     fn detach(&mut self, pane: &str) {
-        let machine = on(pane).map(str::to_owned);
+        let home = self.at_home(pane);
+        self.hide_view(pane);
+        let machine = on(&home).map(str::to_owned);
         let now_ms = self.time(machine.as_deref());
-        self.shared_too(machine.as_deref(), Intent::Detach { pane: local(pane, machine.as_deref()).to_owned(), now_ms });
+        self.shared_too(machine.as_deref(), Intent::Detach { pane: local(&home, machine.as_deref()).to_owned(), now_ms });
     }
 
     /// The panes of a tab whose agents a person keeps, also one that is stopped behind its shell. One

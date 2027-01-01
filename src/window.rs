@@ -22,6 +22,7 @@ mod pane_drag;
 mod pane_size;
 mod presence;
 pub(crate) mod machines;
+mod mixed;
 mod projects;
 mod seen;
 mod shared;
@@ -713,6 +714,7 @@ pub struct AppWindow {
     initial_view: Option<crate::mirror::View>,
     /// What was seen last of each other machine, by its id.
     seen_last: seen::AllSeen,
+    mixed: mixed::Mixed,
     /// Helpers whose starter is gone, and whether that is for good.
     orphans: HashMap<String, bool>,
     /// The space that each helper on another machine was told to belong to.
@@ -881,6 +883,7 @@ impl AppWindow {
             machine_names: HashMap::new(),
             machines_off: Default::default(),
             seen_last: seen::load(),
+            mixed: Default::default(),
             orphans: HashMap::new(),
             marked: HashMap::new(),
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
@@ -2419,6 +2422,7 @@ impl AppWindow {
         let spaces: Vec<Value> = m
             .spaces
             .iter()
+            .filter(|p| !p.elsewhere)
             .enumerate()
             .map(|(i, p)| {
                 // The branch of the terminal the space shows first.
@@ -2643,7 +2647,7 @@ impl AppWindow {
             Some((machine, rest)) if machine == old => (format!("{new}/{rest}"), agent),
             _ => (address, agent),
         }).collect();
-        if let Some(slot) = slot { slot.shared.show(&mut self.model, Some(new)); }
+        if let Some(slot) = slot { slot.shared.show(&mut self.model, Some(new), &Default::default()); }
         view.apply(&mut self.model);
         for layout in self.overlays.iter_mut().filter_map(|o| o.layout.as_mut()) { rename_shown(layout, old, new); }
         self.initial_view = self.initial_view.as_ref().map(|view| view.renamed(old, new));
@@ -2663,6 +2667,7 @@ impl AppWindow {
         // A core that is gone says nothing of its machines any more.
         let told = if self.core.gone() { mods::publish_machine_records(Value::Null) }
             else { machines.as_ref().is_some_and(|m| mods::publish_machine_records(m["machines"].clone())) };
+        let mut read = Vec::new();
         for (machine, result) in results {
             let Some(slot) = self.documents.get_mut(&machine) else { continue };
             slot.read_attempted = true;
@@ -2681,7 +2686,7 @@ impl AppWindow {
                 }
                 Outcome::Refused(why) => {
                     if let Some(tell) = slot.shared.refused(&why) {
-                        slot.shared.show(&mut self.model, on);
+                        self.show_layouts(on);
                         self.still_open(on);
                         logs::error!("a change of the layout of {} cannot be saved", logs::machine(&machine));
                         if tell { self.layout_notice("Layout not saved", &format!("{}: {why}", on.unwrap_or("This machine")), window, cx); }
@@ -2717,6 +2722,7 @@ impl AppWindow {
             };
             let Some(slot) = self.documents.get_mut(&machine) else { continue };
             slot.available = slot.connected;
+            read.push(machine.clone());
             slot.blocked = false;
             if slot.connected { slot.error = None; slot.notified_error = None; }
             if machine.is_empty() { self.type_early(window, cx); }
@@ -2728,7 +2734,7 @@ impl AppWindow {
             slot.seen = None;
             let front = self.model.active.clone();
             let gone = self.before_end.as_ref().map_or(0, |b| b.missing(&self.model));
-            slot.shared.show(&mut self.model, on);
+            self.show_layouts(on);
             if first && let Some(view) = &self.initial_view { view.apply_machine(&mut self.model, on); }
             // Panes that went with a shutdown are back.
             if let Some(before) = &self.before_end && before.missing(&self.model) < gone {
@@ -2756,7 +2762,7 @@ impl AppWindow {
             if (&listed, &apart) != (&self.model.machines, &self.model.apart) {
                 let again: Vec<_> = apart.symmetric_difference(&self.model.apart).cloned().collect();
                 (self.model.machines, self.model.apart) = (listed, apart);
-                for machine in again { if let Some(slot) = self.documents.get(&machine) { slot.shared.show(&mut self.model, Some(&machine)); } }
+                for machine in again { if self.documents.contains_key(&machine) { self.show_layouts(Some(&machine)); } }
                 self.model.order_spaces();
                 changed = true;
             }
@@ -2824,10 +2830,11 @@ impl AppWindow {
             changed |= before != self.model.spaces.len();
             // Its machine is gone, so another space is in front: the tab bar and the sidebar go by it.
             if self.model.active.as_deref().is_some_and(|id| self.model.space(id).is_none()) {
-                self.model.active = self.model.spaces.first().map(|s| s.id.clone());
+                self.model.active = self.model.spaces.iter().find(|s| !s.elsewhere).map(|s| s.id.clone());
                 changed = true;
             }
         }
+        for machine in read { self.look_to_tidy(&machine); }
         if changed { self.agree_on_names(); }
         if !listing || changed || shown(&self.documents) != was {
             self.publish(cx);
@@ -2960,6 +2967,7 @@ impl AppWindow {
         // A new sub-agent changes only this list; mods that show teams need to redraw.
         let terminals_changed = mods::publish_terminals(list);
         self.tend_helpers(cx);
+        self.tend_mixed(window, cx);
         self.tend_terminals(true, window, cx);
         self.tend_hooks(cx);
         self.note_left(was, cx);
@@ -3419,17 +3427,22 @@ impl AppWindow {
         if itself { self.note_before_end(); }
         let machine = shared::on(&address).map(str::to_owned);
         let terminal = crate::mirror::local(&address, machine.as_deref()).to_owned();
+        let (home, kept) = (self.at_home(pane), itself && code != Some(0));
         let slot = self.documents.get(machine.as_deref().unwrap_or(""));
-        let layout = slot.and_then(|slot| slot.shared.without(crate::mirror::local(pane, machine.as_deref())));
+        let layout = slot.and_then(|slot| slot.shared.without(crate::mirror::local(&home, machine.as_deref())));
+        // One that core may give back keeps its place in a tab of another machine.
+        if !kept { self.hide_view(pane); }
         self.model.remove_pane(pane);
         let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
-        self.shared_too(machine.as_deref(), apollo_layout::Intent::Ended { terminal, kept: itself && code != Some(0), layout, by, now_ms });
+        self.shared_too(machine.as_deref(), apollo_layout::Intent::Ended { terminal, kept, layout, by, now_ms });
         if let Some(before) = self.before_end.as_mut().filter(|_| itself) { before.went(&self.model, pane, model::now_ms()); }
     }
 
     /// The pane of a program that core doesn't know: there is nothing to end. Its place goes to the pane
     /// before it, as when it closes.
     fn pane_lost(&mut self, pane: &str) {
+        // Of one that is seen in a tab of another machine, its own goes with it.
+        if self.is_shown_from_elsewhere(pane) { return self.release_pane(pane); }
         let machine = shared::on(pane).map(str::to_owned);
         let id = |id: &str| crate::mirror::local(id, machine.as_deref()).to_owned();
         let layout = self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(&id(pane)));
@@ -3571,7 +3584,11 @@ impl AppWindow {
                     result.map(|(address, cwd)| (crate::mirror::qualify(address.rsplit('/').next().unwrap_or_default(), launch.machine.as_deref()), cwd))
                 });
                 // One that may run all the same keeps its place: a repair gives it that, or finds nothing.
-                if result.as_ref().is_err_and(|e| !e.may_run) { this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() }); }
+                if result.as_ref().is_err_and(|e| !e.may_run) {
+                    this.shared_too(launch.machine.as_deref(), apollo_layout::Intent::Abort { op: op.clone() });
+                    this.start_failed(&op);
+                }
+                this.start_is_over(&op);
                 let mut focused = false;
                 let result = result.map_err(|e| e.why).and_then(|(address, cwd)| {
                     let size = launch.size;
@@ -3621,7 +3638,14 @@ impl AppWindow {
         let to = match &launch.target {
             LaunchTarget::Space { name, tab_name, group } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, group: group.clone(), at: None },
             LaunchTarget::Tab { name, automatic } => self.new_tab_spot(&launch.space, name, *automatic, launch.focus),
-            LaunchTarget::Split { target, axis, ratio } => Self::beside(target, *axis, *ratio),
+            LaunchTarget::Split { target, axis, ratio } => {
+                let spot = Self::beside(target, *axis, *ratio);
+                // Beside a program of another machine it runs there, too, and is seen here.
+                match self.place_beside_shown(target, machine, spot.clone(), &mut content)? {
+                    Some((view, home)) => { self.starts_seen_elsewhere(op, target, view); home }
+                    None => spot,
+                }
+            }
         };
         let (by, now_ms) = (self.writer(), self.time(machine));
         self.share_and_tell(machine, apollo_layout::Intent::Begin { op: op.to_owned(), content: Box::new(content), to, by, now_ms }, Some(told)).map(drop)
@@ -3657,7 +3681,7 @@ impl AppWindow {
             self.shared_too(machine, apollo_layout::Intent::SetWorkspace { workspace: workspace.clone(), fields: [("cwd".to_owned(), json!(cwd))].into_iter().collect() });
         }
         let shown = self.model.active_tab().map(|t| t.id.clone());
-        let (space, tab, pane) = self.go_to_made(&made, machine, focus && !matches!(target, LaunchTarget::Split { .. }));
+        let (space, tab, pane) = self.go_to_start(&made, machine, address, focus && !matches!(target, LaunchTarget::Split { .. }));
         let result = match target {
             LaunchTarget::Space { name, .. } => {
                 self.model.recent.retain(|r| r.name != name);
@@ -3667,7 +3691,7 @@ impl AppWindow {
             LaunchTarget::Split { .. } => {
                 // Its tab may be in the back by now, and stays there.
                 if focus {
-                    self.go_to_made(&made, machine, true);
+                    self.go_to_start(&made, machine, address, true);
                     if let Some(shown) = shown.filter(|shown| *shown != tab) { self.model.select_tab(&shown); }
                 }
                 json!({ "pane": pane, "terminal": address })
@@ -3951,8 +3975,10 @@ impl AppWindow {
         if self.changing_terminals.contains(&addr) { return Err("This terminal already has a pane change in progress.".into()); }
         let written = if let Some(pane) = self.model.pane_of(&addr) {
             let (told, written) = async_channel::bounded(1);
+            let home = self.at_home(&pane);
+            self.hide_view(&pane);
             self.model.remove_pane(&pane);
-            self.share_and_tell(machine, apollo_layout::Intent::Release { pane: crate::mirror::local(&pane, machine).to_owned() }, Some(told))?;
+            self.share_and_tell(machine, apollo_layout::Intent::Release { pane: crate::mirror::local(&home, machine).to_owned() }, Some(told))?;
             Some(written)
         } else if self.live.contains_key(&addr) { None } else { return Err(format!("no running terminal {addr:?}")) };
         self.start_terminal_change(addr.clone(), TerminalChange::Park, false, written, window, cx);
@@ -4052,8 +4078,10 @@ impl AppWindow {
     /// The pane goes, and its program goes on.
     fn release_pane(&mut self, pane: &str) {
         self.model.remove_pane(pane);
-        let machine = shared::on(pane).map(str::to_owned);
-        self.shared_too(machine.as_deref(), apollo_layout::Intent::Release { pane: crate::mirror::local(pane, machine.as_deref()).to_owned() });
+        let home = self.at_home(pane);
+        self.hide_view(pane);
+        let machine = shared::on(&home).map(str::to_owned);
+        self.shared_too(machine.as_deref(), apollo_layout::Intent::Release { pane: crate::mirror::local(&home, machine.as_deref()).to_owned() });
     }
 
     /// An explicit terminal.kill follows sub-agents until it reaches one placed in the window.
@@ -4552,9 +4580,13 @@ impl AppWindow {
                 if person && a["confirmed"] != true && let Some(also) = p.tab(&id).and_then(|t| self.not_done(model::addresses(&t.root))) {
                     return self.confirm("Close tab?", &also, "tab.close", json!({ "id": id, "confirmed": true }), window, cx);
                 }
-                let (addrs, _) = self.model.remove_tab(&id);
+                let tab = self.model.tab(&id).cloned();
+                let (mut addrs, _) = self.model.remove_tab(&id);
+                // What can't be reached runs on, and only its place here goes.
+                let away: Vec<_> = addrs.extract_if(.., |address| !self.is_there(shared::on(address))).collect();
                 self.closing(addrs, person);
-                self.share_close(&id, apollo_layout::What::Tab);
+                if let Some(tab) = tab { self.close_tab(&tab); }
+                if person { self.tell_runs_on(&away, window, cx); }
             }
             "tab.rename" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to rename") };
@@ -4585,7 +4617,7 @@ impl AppWindow {
                 };
                 let name = name.trim();
                 node.title = (!name.is_empty()).then(|| name.to_owned());
-                self.share_name(&pane, apollo_layout::What::Pane, name);
+                self.share_name(&self.at_home(&pane), apollo_layout::What::Pane, name);
             }
             "tab.settle" | "tab.unsettle" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab") };
@@ -4641,8 +4673,9 @@ impl AppWindow {
                     return self.confirm("Close pane?", &also, "pane.close", json!({ "pane": pane, "confirmed": true }), window, cx);
                 }
                 self.model.remove_pane(&pane);
-                self.closing(addr.into_iter().collect(), person);
-                self.share_close(&pane, apollo_layout::What::Pane);
+                self.closing(addr.iter().filter(|address| self.is_there(shared::on(address))).cloned().collect(), person);
+                self.close_pane(&pane, None);
+                if person && let Some(address) = addr.filter(|address| !self.is_there(shared::on(address))) { self.tell_runs_on(&[address], window, cx); }
             }
             "pane.zoom" => {
                 if let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) {
@@ -6441,6 +6474,10 @@ impl AppWindow {
         // A mod that is a pane in a tab: a click makes it the focused pane, and the
         // keyboard is its own (an editor, a board), like a terminal's.
         let in_pane = self.model.tab_of(slot).is_some();
+        if matches!(self.model.tab_of(slot).and_then(|tab| tab.root.find(slot)).and_then(Node::content), Some(Content::Mod { name, .. }) if name == crate::shared::UNKNOWN_MACHINE) {
+            return div().size_full().p(settings::z(14.0)).text_size(settings::Text::Small.size()).text_color(c("muted"))
+                .child("This computer does not know that machine. Its program runs on there.").into_any_element();
+        }
         match self.copies.get(slot) {
             Some(Copy { root: Some(root), inst, project_pane, .. }) => div()
                 .size_full()
@@ -13009,6 +13046,7 @@ export default class Probe extends View {
     include!("window/drag_tests.rs");
     include!("window/command_tests.rs");
     include!("window/groups_tests.rs");
+    include!("window/mixed_tests.rs");
 
     /// The whole path, in a real window: a layout names the toast mod, a
     /// notification opens it with its props, and it can close itself (as one

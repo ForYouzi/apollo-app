@@ -38,6 +38,8 @@ pub struct Space {
     pub machine: Option<String>,
     /// The mark that it shares with its parts on other machines: together they are one space.
     pub group: Option<String>,
+    /// All its programs are seen in tabs of other machines: it is no entry of its own.
+    pub elsewhere: bool,
     pub tabs: Vec<Tab>,
     /// The selected tab.
     pub active: Option<String>,
@@ -204,7 +206,8 @@ impl Model {
 
     /// Each space as a person sees it, by its first part.
     pub fn whole_spaces(&self) -> Vec<&Space> {
-        self.spaces.iter().enumerate().filter(|(i, s)| s.group.is_none() || self.spaces[..*i].iter().all(|before| before.group != s.group)).map(|(_, s)| s).collect()
+        let shown = |s: &&Space| !self.parts(&s.id).iter().all(|part| part.elsewhere);
+        self.spaces.iter().enumerate().filter(|(i, s)| s.group.is_none() || self.spaces[..*i].iter().all(|before| before.group != s.group)).map(|(_, s)| s).filter(shown).collect()
     }
 
     /// The tabs of a space with all its parts: what a tab bar shows, and what the numbers count.
@@ -315,7 +318,9 @@ impl Model {
         if !p.name.is_empty() {
             return p.name.clone();
         }
-        self.said(&p.tabs, |names| names.workspace.as_ref()).unwrap_or_else(|| folder_name(&p.folder, home))
+        // Not by a program of another machine, which one of its tabs shows: that one has a space there.
+        let here = p.tabs.iter().flat_map(|c| c.root.terminals()).filter_map(|n| n.terminal()).filter(|address| address.split_once('/').map(|(machine, _)| machine) == p.machine.as_deref());
+        here.filter_map(|address| self.names.get(address)?.workspace.clone()).find(|name| !name.is_empty()).unwrap_or_else(|| folder_name(&p.folder, home))
     }
 
     /// What the tab bar calls a tab: the name someone gave it, else what core calls it. None: it has no
@@ -770,7 +775,7 @@ impl Model {
     fn insert_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab, show: bool) {
         let show = show || self.active_index().is_none();
         let active = Some(ctx.id.clone());
-        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, group: None, tabs: vec![ctx], active });
+        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, group: None, elsewhere: false, tabs: vec![ctx], active });
         self.recent.retain(|r| r.name != name);
         if show {
             self.active = Some(id.to_owned());

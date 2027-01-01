@@ -49,15 +49,13 @@ impl AppWindow {
         let Some(seen) = self.seen_last.get(&self.sure(machine)).cloned() else { return false };
         let Ok(layout) = apollo_layout::Layout::read(seen.layout) else { return false };
         let on = Some(machine);
-        let mut shown = crate::shared::Shared::default();
-        shown.read(layout.clone(), 0);
-        shown.show(&mut self.model, on);
+        self.documents.get_mut(machine).unwrap().seen = Some(layout);
+        self.show_layouts(on);
         if let Some(view) = &self.initial_view { view.apply_machine(&mut self.model, on); }
         for (terminal, names) in seen.names { self.model.names.entry(qualify(&terminal, on)).or_insert(names); }
         for (terminal, agent) in seen.agents {
             self.model.agents.entry(qualify(&terminal, on)).or_insert(model::Agent { app: agent.app, word: agent.word, running: true, seen: true, ..Default::default() });
         }
-        self.documents.get_mut(machine).unwrap().seen = Some(layout);
         true
     }
 }

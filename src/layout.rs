@@ -759,6 +759,8 @@ impl Node {
         }
     }
 
+    pub fn set_content(&mut self, to: Content) { if let Kind::Block { content } = &mut self.kind { *content = to; } }
+
     pub fn terminal(&self) -> Option<&str> {
         match self.content() {
             Some(Content::Terminal { terminal }) => Some(terminal),

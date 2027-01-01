@@ -84,9 +84,10 @@ fn move_a_pane(cx: &mut gpui::TestAppContext) {
     assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")), "its program runs on");
 
     let before = seen(cx);
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
     for (args, why) in [
-        (json!({"to":"box/w1"}), "stays on its machine"),
-        (json!({"pane":"box/w1:p1","to":"w1:t1"}), "stays on its machine"),
+        (json!({"to":"box/w1"}), "box is away"),
+        (json!({"pane":"box/w1:p1","to":"w1:t1"}), "layout is unavailable"),
         (json!({"pane":"w9:p1","to":"tab"}), "no pane"),
         (json!({"to":"w9:t1"}), "no tab, space or pane"),
         (json!({"to":7}), "pane.move to"),
@@ -226,10 +227,10 @@ fn merge_tabs(cx: &mut gpui::TestAppContext) {
     });
     cx.run_until_parked();
     let before = seen(cx);
-    // Nothing is done to what is asked wrongly.
+    // Nothing is done to what is asked wrongly, and nothing goes to or from a machine that is away.
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
     for (args, why) in [
-        (json!({"id":"w1:t1","to":"box/w1:t1"}), "runs on this computer. Tabs of two machines cannot share a tab yet."),
-        (json!({"id":"box/w1:t1","to":"w1:p1"}), "runs on box. Tabs of two machines"),
+        (json!({"id":"w1:t1","to":"box/w1:t1"}), "box is away"), (json!({"id":"box/w1:t1","to":"w1:p1"}), "layout is unavailable"),
         (json!({"id":"w1:t1","to":"w1:t1"}), "into itself"), (json!({"id":"w1:t1","to":"w1:p2"}), "into itself"),
         (json!({"id":"w9:t1","to":"w1:t1"}), "no tab"), (json!({"to":"w2"}), "no tab or pane"), (json!({"to":"w9:p1"}), "no tab or pane"),
         (json!({"to":"w2:t1","place":"over"}), "place"), (json!({"to":"w2:t1","focus":"no"}), "true or false"), (json!({}), "tab.merge needs to"),
@@ -378,11 +379,12 @@ export default class extends View {
     view.update_in(cx, |this, _, _| assert_eq!(this.drag_label().unwrap().1, None));
     up(cx, on_two);
     assert_eq!(is(cx), ("down(t1, t2)".into(), false));
-    // One of another machine isn't taken, and the label says why.
+    // One of a machine that is away isn't taken, and the label says why.
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
     press(cx, "box/w1:t1");
     to(cx, on_two);
     view.update_in(cx, |this, _, _| {
-        assert!(this.drag_label().unwrap().1.unwrap().contains("Tabs of two machines cannot share a tab yet."));
+        assert!(this.drag_label().unwrap().1.unwrap().contains("box is away"));
         assert!(!this.pane_drag.as_ref().unwrap().has_place(), "no place is marked for it");
     });
     up(cx, on_two);

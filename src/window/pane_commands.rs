@@ -77,10 +77,6 @@ impl AppWindow {
             }
             _ => match there {
                 None => return Err(format!("no tab, space or pane {to:?}")),
-                Some(there) if there.machine != space.machine => {
-                    let called = |s: &model::Space| s.machine.as_deref().map_or_else(|| "this computer".into(), machines::label);
-                    return Err(format!("a pane stays on its machine: {pane} is on {}, and {to} on {}", called(space), called(there)));
-                }
                 Some(there) if there.id == to => (to != space.id || !alone).then(|| new_tab(to)),
                 Some(_) => {
                     let beside = self.model.tab(to).map_or_else(|| Some(to.to_owned()).filter(|to| *to != pane), |t| t.focused_pane().filter(|_| t.id != tab.id));
@@ -90,7 +86,21 @@ impl AppWindow {
         };
         // It is there already.
         let Some(spot) = spot else { return Ok(self.pane_json(&pane)) };
-        let machine = shared::on(&pane).map(str::to_owned);
+        let (machine, seen_elsewhere) = (shared::on(&pane).map(str::to_owned), self.is_shown_from_elsewhere(&pane));
+        let into = there.filter(|_| !matches!(to, "tab" | "space")).map_or_else(|| machine.clone(), |there| there.machine.clone());
+        // A program of another machine: it is seen elsewhere from now on, and runs on where it is.
+        if into != machine || seen_elsewhere && matches!(to, "tab" | "space") {
+            let home = shared::on(&self.at_home(&pane)).map(str::to_owned);
+            let shown = self.swapped.get(&pane).cloned();
+            let seen = match to {
+                "tab" => self.bring_home(&pane)?,
+                "space" => self.show_pane(&pane, home.as_deref(), spot)?,
+                _ => self.show_pane(&pane, into.as_deref(), spot)?,
+            };
+            if let Some(shown) = shown { self.swapped.remove(&pane); self.swapped.insert(seen.clone(), shown); }
+            if focus { self.show_pane_in_front(&seen); self.focused_pane = None; }
+            return Ok(self.pane_json(&seen));
+        }
         let shown = self.swapped.remove(&pane);
         // The window knows what is in front without it.
         self.model.remove_pane(&pane);
@@ -130,8 +140,8 @@ impl AppWindow {
     pub(super) fn why_not_merge(&self, tab: &str, into: &str) -> Option<String> {
         let (from, to) = (self.model.space_of(tab)?, self.model.space_of(into)?);
         if from.machine == to.machine { return None; }
-        let at = from.machine.as_deref().map_or_else(|| "this computer".into(), machines::label);
-        Some(format!("{} runs on {at}. Tabs of two machines cannot share a tab yet.", self.tab_title(self.model.tab(tab)?)))
+        if self.model.tab(tab).is_some_and(|tab| model::addresses(&tab.root).is_empty()) { return Some("A tab without a program stays on its machine.".into()); }
+        self.why_not_together([from.machine.as_deref(), to.machine.as_deref()])
     }
 
     /// What a person should know before the last tab of a space goes into that one.
@@ -161,10 +171,26 @@ impl AppWindow {
         };
         if into == tab { return Err("a tab can't go into itself".into()); }
         if let Some(why) = self.why_not_merge(&tab, &into) { return Err(why); }
-        let of = local(to, machine.as_deref()).to_owned();
+        let there = shared::on(&into).map(str::to_owned);
+        let of = local(to, there.as_deref()).to_owned();
         let what = if into == to { What::Tab(of) } else { What::Pane(of) };
         let panes: Vec<_> = self.model.tab(&tab).into_iter().flat_map(|tab| tab.root.panes()).map(|pane| pane.id.clone()).collect();
+        if there != machine {
+            let programs: Vec<_> = panes.iter().filter_map(|pane| Some((pane.clone(), self.model.address_of(pane)?))).collect();
+            let front = front.and_then(|pane| self.model.address_of(&pane));
+            self.show_tab_in(&tab, &into, what, (axis, before))?;
+            for (pane, address) in &programs {
+                if let Some(shown) = self.swapped.remove(pane) && let Some(new) = self.model.pane_of(address) { self.swapped.insert(new, shown); }
+            }
+            let front = front.or_else(|| programs.first().map(|(_, address)| address.clone())).and_then(|address| self.model.pane_of(&address));
+            if let Some(tab) = self.model.tab_mut(&into) { tab.zoomed = None; }
+            if focus && let Some(pane) = &front { self.show_pane_in_front(pane); self.focused_pane = None; }
+            let space = self.model.space_of(&into).map(|space| &space.id);
+            return Ok(json!({ "space": space, "tab": into, "pane": front }));
+        }
+        let moved = self.seen_from(&tab);
         self.share(machine.as_deref(), Intent::MergeTab { tab: local(&tab, machine.as_deref()).to_owned(), into: what, split: crate::shared::split(axis), ratio: 0.5, before })?;
+        self.still_seen(moved);
         // In another space its panes have new ids.
         let now = |this: &Self, pane: &str| this.documents.get(machine.as_deref().unwrap_or("")).map(|slot| qualify(slot.shared.layout().resolve(local(pane, machine.as_deref())), machine.as_deref()));
         for pane in panes {

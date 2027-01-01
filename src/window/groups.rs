@@ -8,7 +8,7 @@ use apollo_layout::{Group, Intent, Source};
 impl AppWindow {
     /// The layouts in the order that every client has: this computer, then the machines as core lists them.
     /// With the name of each (empty: this computer).
-    fn with_sources<T>(&self, then: impl FnOnce(&[String], &[Source]) -> T) -> T {
+    pub(super) fn with_sources<T>(&self, then: impl FnOnce(&[String], &[Source]) -> T) -> T {
         let names: Vec<String> = std::iter::once(String::new()).chain(self.model.machines.iter().filter(|name| !self.model.apart.contains(*name)).cloned())
             .filter(|name| self.documents.contains_key(name)).collect();
         let cores: Vec<String> = names.iter().map(|name| if name.is_empty() { crate::mirror_sync::computer(&self.core).to_owned() } else { self.sure(name) }).collect();
@@ -150,35 +150,41 @@ pub(super) struct Closing {
 }
 
 impl AppWindow {
-    fn is_there(&self, machine: Option<&str>) -> bool { self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.available) }
+    pub(super) fn is_there(&self, machine: Option<&str>) -> bool { self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.available) }
 
     /// What closing these parts does now.
-    pub(super) fn closing_of(&self, parts: &[String]) -> Closing {
+    pub(super) fn closing_of(&self, parts: &[String], all: bool) -> Closing {
         let (here, away): (Vec<_>, Vec<_>) = parts.iter().filter_map(|id| self.model.space(id)).partition(|space| self.is_there(space.machine.as_deref()));
-        let inside = |spaces: &[&model::Space]| spaces.iter().flat_map(|space| &space.tabs).flat_map(|tab| model::addresses(&tab.root)).filter(|t| !crate::apc::of_apollo_tui(t, &self.live)).collect::<Vec<_>>();
-        let (now, later) = self.kill_targets(inside(&here)).into_iter().partition(|t| self.is_there(shared::on(t)));
+        // By where they run, not by where they are seen. All of a space is also what its tabs show of other machines.
+        let inside = |spaces: &[&model::Space]| spaces.iter().flat_map(|space| self.programs_in(&space.id)).collect::<Vec<_>>();
+        let (mut ends, mut stays) = (inside(&here), inside(&away));
+        for (_, address) in here.iter().filter(|_| all).flat_map(|space| self.from_elsewhere_in(&space.tabs)) {
+            let list = if self.is_there(shared::on(&address)) { &mut ends } else { &mut stays };
+            if !list.contains(&address) { list.push(address); }
+        }
+        let (now, later) = self.kill_targets(ends).into_iter().partition(|t| self.is_there(shared::on(t)));
         let starts = here.iter().flat_map(|space| {
             let machine = space.machine.as_deref();
             let ops = self.documents.get(machine.unwrap_or("")).map(|slot| slot.shared.starts_in(local(&space.id, machine))).unwrap_or_default();
             ops.into_iter().map(move |op| crate::mirror::qualify(&op, machine))
         }).collect();
-        Closing { now, later, stays: inside(&away), starts }
+        Closing { now, later, stays, starts }
     }
 
     /// `space.close`: with an id only that part, with `all` every part of it. What a person was asked about
     /// is in `named`: when something else would end by now, it asks again.
     pub(super) fn close_space(&mut self, args: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let given = Self::owned(args, "id");
-        // A key or the palette means the space as it stands there.
-        let all = args["all"].as_bool().unwrap_or(person && given.is_none());
-        let id = given.or_else(|| self.model.active_space().map(|space| space.id.clone())).ok_or("no space to close")?;
+        let (id, given) = (Self::owned(args, "id"), args["id"].is_null());
+        let id = id.or_else(|| self.model.active_space().map(|space| space.id.clone())).ok_or("no space to close")?;
         let space = self.model.space(&id).ok_or_else(|| format!("no space {id:?}"))?.clone();
         let whole: Vec<String> = self.model.parts(&id).iter().map(|part| part.id.clone()).collect();
+        // A key or the palette means the space as it stands there. One on a single machine is all of it.
+        let all = args["all"].as_bool().unwrap_or(person && given) || whole.len() == 1;
         let parts = if all { whole.clone() } else { vec![id.clone()] };
         let reached: Vec<String> = parts.iter().filter(|id| self.is_there(shared::on(id))).cloned().collect();
         // It says why it can't.
         if reached.is_empty() { self.require_document(space.machine.as_deref())?; }
-        let ends = self.closing_of(&parts);
+        let ends = self.closing_of(&parts, all);
         let named: Option<HashSet<String>> = args["named"].as_array().map(|all| all.iter().filter_map(|one| one.as_str().map(str::to_owned)).collect());
         let changed = named.as_ref().is_some_and(|named| [&ends.now, &ends.later, &ends.starts].into_iter().flatten().any(|one| !named.contains(one)));
         if args["confirmed"] != true || changed {
@@ -189,11 +195,11 @@ impl AppWindow {
         for part in reached {
             let machine = shared::on(&part).map(str::to_owned);
             // The same once more when it is written: somebody can start something in between.
-            let of = |all: &[String]| all.iter().filter(|one| shared::on(one) == machine.as_deref()).map(|one| local(one, machine.as_deref()).to_owned()).collect();
-            let named = named.as_ref().map(|_| apollo_layout::Named { programs: of(&ends.now), starts: of(&ends.starts) });
-            let addresses = self.model.remove_space(&part);
+            let starts = ends.starts.iter().filter(|one| shared::on(one) == machine.as_deref()).map(|one| local(one, machine.as_deref()).to_owned()).collect();
+            let mut addresses = self.programs_in(&part);
+            if all { addresses.extend(self.model.space(&part).map(|space| self.from_elsewhere_in(&space.tabs)).unwrap_or_default().into_iter().map(|(_, address)| address).filter(|address| self.is_there(shared::on(address)))); }
             self.closing(addresses, person);
-            self.share_close_of(&part, apollo_layout::What::Workspace, named);
+            self.close_part(&part, all, named.as_ref(), starts);
         }
         Ok(())
     }

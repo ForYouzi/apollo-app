@@ -187,7 +187,7 @@ impl View {
                 }
             }
         }
-        model.active = self.active.clone().filter(|id| model.space(id).is_some()).or_else(|| model.spaces.first().map(|s| s.id.clone()));
+        model.active = self.active.clone().filter(|id| model.space(id).is_some_and(|space| !space.elsewhere)).or_else(|| model.spaces.iter().find(|s| !s.elsewhere).map(|s| s.id.clone()));
         model.recent = self.recent.clone();
         for (a, s) in &self.attention {
             model.agents.entry(a.clone()).or_insert_with(|| Agent { word: s.word.clone(), seen: s.seen, ..Default::default() });

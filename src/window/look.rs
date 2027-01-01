@@ -116,7 +116,7 @@ fn layout(described: &Value) -> Value {
             made
         }).collect();
         let text = |key: &str| space[key].as_str().unwrap_or_default().to_owned();
-        model.spaces.push(model::Space { id: text("id"), name: text("name"), folder: text("folder"), machine: None, group: None, tabs, active: None });
+        model.spaces.push(model::Space { id: text("id"), name: text("name"), folder: text("folder"), machine: None, group: None, elsewhere: false, tabs, active: None });
     }
     json!(crate::shared::Shared::of(&model, None, 1).layout())
 }

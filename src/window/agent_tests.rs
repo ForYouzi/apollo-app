@@ -327,7 +327,7 @@ fn automatic_tab_names(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, window, cx| {
         let of = |this: &super::AppWindow| this.model.tabs().map(|t| t.automatic).collect::<Vec<_>>();
         let before = of(this);
-        this.documents[""].shared.show(&mut this.model, None);
+        this.documents[""].shared.show(&mut this.model, None, &Default::default());
         assert_eq!((of(this), before.iter().filter(|a| **a).count()), (before, 2));
         let tab = this.model.tabs().find(|t| t.automatic).unwrap().id.clone();
         this.run_as("tab.rename", json!({"id":tab,"name":"Claude Code"}), true, window, cx);

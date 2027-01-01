@@ -9,7 +9,7 @@ use crate::{
 };
 use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Spot, Tree, What, label_changes, leaving_labels};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The field of the app on a pane, a tab or a part of its tree: what only the app knows of it.
 const APP: &str = "app";
@@ -63,6 +63,20 @@ pub struct Follows {
     pub labels: Vec<(String, Labels)>,
 }
 
+/// What of a layout a person sees in another tab, and what this layout shows of other machines.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Elsewhere {
+    /// Its panes that are not drawn here: their programs are seen in a tab of another machine, or they show a program
+    /// that nobody has yet or any more.
+    pub unseen: HashSet<String>,
+    /// Its panes that show a program of another machine.
+    pub shows: HashMap<String, Showing>,
+}
+
+/// A program of another machine, as its own layout has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Showing { pub address: String, pub title: Option<String>, pub number: usize }
+
 /// Why what was done here is not in the core.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotWritten {
@@ -81,6 +95,9 @@ pub type Tell = async_channel::Sender<Written>;
 
 impl Shared {
     pub fn layout(&self) -> &Layout { &self.now }
+
+    /// One that nothing is written to.
+    pub fn only_to_show(layout: Layout) -> Self { Self { now: layout, ..Self::default() } }
 
     /// What the next write changes, for the hooks of mods.
     pub fn changes(&self) -> crate::hooks::Before {
@@ -251,7 +268,7 @@ impl Shared {
 
     /// The window's spaces of this machine become those of the layout. What only this window knows
     /// of them stays: the tab in front, the focus, the zoom.
-    pub fn show(&self, model: &mut Model, machine: Option<&str>) {
+    pub fn show(&self, model: &mut Model, machine: Option<&str>, elsewhere: &Elsewhere) {
         let view = View::capture(model);
         let at = model.spaces.iter().position(|s| s.machine.as_deref() == machine).unwrap_or(model.spaces.len());
         model.spaces.retain(|s| s.machine.as_deref() != machine);
@@ -263,12 +280,22 @@ impl Shared {
             machine: machine.map(str::to_owned),
             group: space.group().filter(|_| machine.is_none_or(|machine| !model.apart.contains(machine))).map(|group| group.id),
             active: None,
-            tabs: space.tabs.iter().map(|tab| Tab {
-                id: id(&tab.id),
-                name: tab.name.clone().unwrap_or_default(),
-                automatic: tab.automatic,
-                root: root(tab, &id),
-                focused: None, before: vec![], zoomed: None, settled: None,
+            elsewhere: !space.tabs.is_empty() && space.tabs.iter().all(|tab| tab.panes.keys().all(|pane| elsewhere.unseen.contains(pane))),
+            tabs: space.tabs.iter().filter_map(|tab| {
+                let seen = tab.layout.clone().retain(&mut |pane| !elsewhere.unseen.contains(pane))?;
+                let mut root = root(tab, &seen, &id);
+                for (pane, showing) in &elsewhere.shows {
+                    let Some(node) = tab.panes.contains_key(pane).then(|| root.find_mut(&id(pane))).flatten() else { continue };
+                    node.set_content(Content::Terminal { terminal: showing.address.clone() });
+                    (node.title, node.number) = (showing.title.clone(), u32::try_from(showing.number).ok());
+                }
+                Some(Tab {
+                    id: id(&tab.id),
+                    name: tab.name.clone().unwrap_or_default(),
+                    automatic: tab.automatic,
+                    root,
+                    focused: None, before: vec![], zoomed: None, settled: None,
+                })
             }).collect(),
         }).collect();
         model.spaces.splice(at..at, spaces);
@@ -279,7 +306,7 @@ impl Shared {
     /// A tab has this tree in the window now. `None`: as the layout has it, but for what no screen shows.
     pub fn arranged(&self, tab: &str, root: &Node, machine: Option<&str>) -> Option<Intent> {
         let tab = self.now.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == local(tab, machine))?;
-        let layout = tree(root, &tab.layout, machine)?;
+        let layout = with_unseen(root, &tab.layout, machine)?;
         (layout != tab.layout).then(|| Intent::Arrange { tab: tab.id.clone(), layout })
     }
 
@@ -293,14 +320,14 @@ impl Shared {
         let of = |layout: &Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == id(tab)).map(|t| t.layout.clone());
         let Ok(done) = self.now.apply(&go) else { return Vec::new() };
         let Some(there) = of(&done.layout) else { return Vec::new() };
-        let layout = tree(root, &there, machine).filter(|layout| *layout != there);
+        let layout = with_unseen(root, &there, machine).filter(|layout| *layout != there);
         std::iter::once(go).chain(layout.map(|layout| Intent::Arrange { tab: id(tab), layout })).collect()
     }
 
     /// The tree of a tab when this pane is gone: its place goes to the one before it.
     pub fn without(&self, pane: &str) -> Option<Tree> {
         let tab = self.now.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.panes.contains_key(pane))?;
-        let mut root = root(tab, &str::to_owned);
+        let mut root = root(tab, &tab.layout, &str::to_owned);
         root.remove(pane)?;
         let mut left = tab.clone();
         left.retain(|id| id != pane).then(|| tree(&root, &left.layout, None))?
@@ -483,7 +510,7 @@ impl Shared {
         }
         let spaces = |model: &Model| model.spaces.iter().filter(|s| s.machine.as_deref() == machine).map(|s| json!([s.id, s.name, s.folder, s.tabs.iter().map(|t| json!([t.id, t.name, t.automatic, part(&t.root)])).collect::<Vec<_>>()])).collect::<Vec<_>>();
         let mut shown = Model::default();
-        self.show(&mut shown, machine);
+        self.show(&mut shown, machine, &Elsewhere::default());
         spaces(&shown) == spaces(model)
     }
 }
@@ -494,10 +521,15 @@ fn content(pane: &Pane, id: &impl Fn(&str) -> String) -> Content {
         (Some(terminal), _) => Content::Terminal { terminal: id(terminal) },
         (None, app) => {
             let app = app.as_ref().unwrap_or(&Value::Null);
+            // A program of a machine that this computer doesn't know.
+            if pane.shows().is_some() { return Content::Mod { name: UNKNOWN_MACHINE.into(), props: Value::Null }; }
             Content::Mod { name: app["mod"].as_str().unwrap_or_default().to_owned(), props: app["props"].clone() }
         }
     }
 }
+
+/// What a pane is that shows a program of a machine which is not in the list here. No mod has such a name.
+pub const UNKNOWN_MACHINE: &str = "?machine";
 
 /// A new pane for a mod.
 pub fn mod_pane(name: &str, props: Value) -> Pane {
@@ -517,11 +549,11 @@ pub fn split(axis: Axis) -> Split {
 }
 
 /// The tree of a tab as the window has it: a row of what is side by side, however it was split.
-fn root(tab: &apollo_layout::Tab, id: &impl Fn(&str) -> String) -> Node {
+fn root(tab: &apollo_layout::Tab, layout: &Tree, id: &impl Fn(&str) -> String) -> Node {
     let (mut children, mut look) = (Vec::new(), None);
-    match &tab.layout {
+    match layout {
         Tree::Split { split: Split::Right, extra, .. } => {
-            side_by_side(&tab.layout, Split::Right, 1.0, true, tab, id, &mut children);
+            side_by_side(layout, Split::Right, 1.0, true, tab, id, &mut children);
             look = extra.get(APP);
         }
         other => children.push(node(other, tab, id)),
@@ -582,6 +614,37 @@ fn with_look(node: Node, look: Option<&Value>, id: &impl Fn(&str) -> String) -> 
     fields.extend(look.iter().filter(|(name, _)| *name == "type" || !KNOWN.contains(&name.as_str())).map(|(name, value)| (name.clone(), value.clone())));
     if let Some(active) = fields.get_mut("active") && let Some(child) = active.as_str() { *active = id(child).into(); }
     serde_json::from_value(Value::Object(fields)).unwrap_or(node)
+}
+
+/// The window's tree, and in it the panes of `old` that it doesn't draw, each still beside what it was beside.
+fn with_unseen(root: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
+    let seen: HashSet<String> = root.panes().iter().map(|pane| local(&pane.id, machine).to_owned()).collect();
+    let is_seen = |pane: &str| seen.contains(pane);
+    if old.panes().iter().all(|pane| is_seen(pane)) { return tree(root, old, machine); }
+    let mut new = tree(root, &old.clone().retain(&mut |pane| is_seen(pane))?, machine)?;
+    put_back(old, &is_seen, &mut new);
+    Some(new)
+}
+
+/// The smallest part of a tree with all of these panes.
+fn smallest<'a>(tree: &'a mut Tree, panes: &HashSet<&str>) -> &'a mut Tree {
+    let holds = |part: &Tree| panes.iter().all(|pane| part.panes().contains(pane));
+    let side = match &*tree { Tree::Split { first, .. } if holds(first) => 1, Tree::Split { second, .. } if holds(second) => 2, _ => 0 };
+    if side == 0 { return tree; }
+    let Tree::Split { first, second, .. } = tree else { unreachable!() };
+    smallest(if side == 1 { first } else { second }, panes)
+}
+
+fn put_back(old: &Tree, is_seen: &impl Fn(&str) -> bool, new: &mut Tree) {
+    let Tree::Split { split, ratio, first, second, extra } = old else { return };
+    for side in [first, second] { put_back(side, is_seen, new); }
+    let has = |side: &Tree| side.panes().into_iter().any(is_seen);
+    let (unseen, beside, before) = match (has(first), has(second)) { (false, true) => (first, second, true), (true, false) => (second, first, false), _ => return };
+    let panes: HashSet<&str> = beside.panes().into_iter().filter(|pane| is_seen(pane)).collect();
+    let at = smallest(new, &panes);
+    let rest = Box::new(std::mem::replace(at, Tree::Pane { pane: String::new(), extra: Extra::new() }));
+    let (first, second) = if before { (unseen.clone(), rest) } else { (rest, unseen.clone()) };
+    *at = Tree::Split { split: *split, ratio: *ratio, first, second, extra: extra.clone() };
 }
 
 /// The window's tree as the layout has it. What `old` has of the same panes stays as it is there, with
@@ -714,7 +777,7 @@ mod tests {
 
         fn model(&self, machine: Option<&str>) -> Model {
             let mut model = Model::default();
-            self.shared.show(&mut model, machine);
+            self.shared.show(&mut model, machine, &Elsewhere::default());
             model
         }
     }
@@ -949,7 +1012,7 @@ mod tests {
         day.beside(&a, Axis::Row);
         let to = |shared: &mut Shared, share: f32| {
             let mut model = Model::default();
-            shared.show(&mut model, None);
+            shared.show(&mut model, None, &Elsewhere::default());
             let root = &mut model.spaces[0].tabs[0].root;
             root.children_mut().unwrap()[0].size = Some(Size::Weight { weight: share });
             root.children_mut().unwrap()[1].size = Some(Size::Weight { weight: 1.0 - share });
@@ -1000,7 +1063,7 @@ mod tests {
                 let mut shared = Shared::default();
                 shared.read(Layout::read(document.clone()).unwrap(), 1);
                 let mut model = Model::default();
-                shared.show(&mut model, machine);
+                shared.show(&mut model, machine, &Elsewhere::default());
                 assert!(model.move_pane(&id(from), &id(to), Some(edge)));
                 let tab = qualify("w1:t1", machine);
                 let root = &model.tab(&tab).unwrap().root;
@@ -1008,7 +1071,7 @@ mod tests {
                 let tree = json!(shared.layout().workspaces[0].tabs[0].layout);
                 assert_eq!((kept(&tree).join(" ").as_str(), &tree["first"]["app"]), (now, &json!({ "gap": 4.0 })));
                 let mut shown = Model::default();
-                shared.show(&mut shown, machine);
+                shared.show(&mut shown, machine, &Elsewhere::default());
                 let drawn = |root: &Node| (root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>(), [root, &root.children()[0]].map(|part| sizes(part).into_iter().map(|(_, size)| size).collect::<Vec<_>>()));
                 assert_eq!(drawn(&shown.tab(&tab).unwrap().root), drawn(root), "as the window had it");
             }
@@ -1035,7 +1098,7 @@ mod tests {
             shared.read(Layout::read(document).unwrap(), 1);
             for machine in [None, Some("devbox")] {
                 let mut model = Model::default();
-                shared.show(&mut model, machine);
+                shared.show(&mut model, machine, &Elsewhere::default());
                 assert_eq!(model.tabs().map(|tab| shared.arranged(&tab.id, &tab.root, machine)).collect::<Vec<_>>(), [None], "{layout}");
             }
             assert!(shared.is_saved());
@@ -1043,6 +1106,22 @@ mod tests {
     }
 
     /// Somebody else wrote first: a close ends what was there when a person did it, and nothing new.
+    /// A border that is dragged in a tab where not every pane is seen: those keep their place beside the same panes.
+    #[test]
+    fn a_tab_keeps_the_panes_that_are_not_seen() {
+        let leaf = |pane: &str| Box::new(Tree::leaf(pane.to_owned()));
+        let both = |split: Split, ratio: f32, first: Box<Tree>, second: Box<Tree>| Box::new(Tree::Split { split, ratio, first, second, extra: Extra::new() });
+        let all = |ratio: f32| *both(Split::Right, ratio, both(Split::Down, 0.3, leaf("w1:p1"), leaf("w1:p2")), both(Split::Down, 0.5, leaf("w1:p3"), both(Split::Right, 0.25, leaf("w1:p4"), leaf("w1:p5"))));
+        for unseen in [vec!["w1:p2"], vec!["w1:p4"], vec!["w1:p1", "w1:p5"], vec!["w1:p4", "w1:p5"]] {
+            let (old, moved) = (all(0.5), all(0.7));
+            let mut tab = apollo_layout::Tab { id: "w1:t1".into(), layout: moved.clone(), name: None, automatic: false, asked_for: None, root: "w1:p1".into(), panes: Default::default(), extra: Extra::new() };
+            for pane in old.panes() { tab.panes.insert(pane.to_owned(), Pane::new(pane.to_owned())); }
+            let seen = |tree: &Tree| tree.clone().retain(&mut |pane| !unseen.contains(&pane)).unwrap();
+            let node = root(&tab, &seen(&moved), &str::to_owned);
+            assert_eq!(with_unseen(&node, &old, None), Some(moved.clone()), "{unseen:?}");
+        }
+    }
+
     /// Before the core had it, after it, and when it never went out: nothing ends that nobody asked for now.
     #[test]
     fn a_close_is_not_written_again_after_the_line_was_lost() {

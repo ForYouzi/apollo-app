@@ -62,7 +62,7 @@ impl AppWindow {
         let Some(slot) = self.documents.get_mut(machine.unwrap_or("")) else { return Err("This machine has no layout.".into()) };
         let made = slot.shared.act_and_tell(intent, told);
         // Also when it was refused: the window showed it done already.
-        slot.shared.show(&mut self.model, machine);
+        self.show_layouts(machine);
         made.map_err(|e| e.to_string())
     }
 
