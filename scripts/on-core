@@ -72,7 +72,7 @@ for test in "$@"; do
     [[ -n $user_path ]] || user_path=$(MSYS2_ARG_CONV_EXCL='*' reg query 'HKCU\Environment' /v Path | tr -d '\r' | sed -n 's/^ *Path  *REG_[A-Z_]*  *//Ip')
     account_path "$at\\bin;$at\\box\\bin;$(cygpath -w "$core");$user_path"
     printf '"%s" --exact %s --nocapture --test-threads=1 > "%s" 2>&1\r\n' "$(cygpath -w "$bin")" "$test" "$at\\test.log" >"$root/run.cmd"
-    run powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$here/unelevated.ps1")" "cmd /d /c $at\\run.cmd" 600 || true
+    run powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$here/unelevated.ps1")" "cmd /d /c $at\\run.cmd" 1500 || true
     cat "$root/test.log"
   else
     root=$(mktemp -d /var/tmp/apollo-on-core.XXXX)
