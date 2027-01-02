@@ -2749,7 +2749,9 @@ impl AppWindow {
             let follows = slot.shared.found(&layout, version);
             if follows.is_none() { slot.shared.read(layout, version); }
             let first = !std::mem::replace(&mut slot.known, true);
-            slot.seen = None;
+            if slot.seen.take().is_some() {
+                for term in self.terms.values().filter(|term| shared::on(&term.address) == on) { self.tell_term(&term.view, &term.address, cx); }
+            }
             let front = self.model.active.clone();
             let gone = self.before_end.as_ref().map_or(0, |b| b.missing(&self.model));
             self.show_layouts(on);
@@ -2938,11 +2940,15 @@ impl AppWindow {
     fn tell_term(&self, view: &Entity<TerminalView>, addr: &str, cx: &mut Context<Self>) {
         let cwd = self.cwds.get(addr).map(std::path::PathBuf::from);
         let record = self.live.get(addr);
+        let program = record.and_then(|r| r["pid"].as_u64());
+        // Only remembered from the last start: nobody knows yet what runs there.
+        let unread = self.documents.get(shared::on(addr).unwrap_or("")).is_some_and(|slot| slot.seen.is_some());
         let to_program = record.and_then(|r| r.pointer("/labels/apollo.right-click")).and_then(Value::as_str) == Some("program");
         view.update(cx, |v, _| {
             v.cwd = cwd;
             v.link_handlers = self.link_handlers.clone();
             v.right_click_to_program = to_program;
+            v.listed(program, unread);
         });
     }
 

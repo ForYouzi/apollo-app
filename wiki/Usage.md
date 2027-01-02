@@ -297,7 +297,7 @@ Spaces on that machine run their terminals there, not on your computer.
 
 Each machine you add gets its own box in the sidebar, with its spaces and agents. Click a box's name to close or open it; a closed one still marks an agent that needs you. The header of a remote pane starts with the machine and the space.
 
-When a machine cannot be reached, its box says **away** and for how long. What runs there is dimmed and says what it was doing, such as **Was working**. A note over its terminals says that Apollo keeps trying, or what you have to do.
+When a machine cannot be reached, its box says **away** and for how long. What runs there is dimmed and says what it was doing, such as **Was working**. A note over its terminals says that Apollo keeps trying, or what you have to do. When Apollo has not reached the machine since it started, its terminals take nothing you type until then.
 
 Each machine keeps its spaces, tabs and splits in its core. Connected screens share that structure and the live terminals, but keep their own focus and zoom.
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.

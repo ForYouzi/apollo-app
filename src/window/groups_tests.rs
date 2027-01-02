@@ -634,6 +634,7 @@ fn seen_last(cx: &mut gpui::TestAppContext) {
         // Started again, while "box" can't be reached.
         this.seen_last = super::seen::load();
         this.documents.remove("box");
+        this.close_view("box/w1:p1", window, cx);
         this.model.spaces.retain(|s| s.machine.as_deref() != Some("box"));
         this.model.agents.remove("box/t1");
         this.documents_updated(states("unreachable"), vec![], window, cx);
@@ -643,12 +644,28 @@ fn seen_last(cx: &mut gpui::TestAppContext) {
         let ends = this.closing_of(&["w1".into(), "box/w1".into()], true);
         assert_eq!(ends.stays, ["box/t1"]);
     });
+    // What is typed there is for nobody, and that is said.
+    let type_there = |cx: &mut gpui::VisualTestContext| {
+        view.update_in(cx, |this, window, cx| {
+            let view = this.terms["box/w1:p1"].view.clone();
+            let key = gpui::KeyDownEvent { keystroke: gpui::Keystroke::parse("x").unwrap(), is_held: false, prefer_character_input: false };
+            view.update(cx, |view, cx| view.key_down(&key, window, cx));
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |this, _, cx| (this.terms["box/w1:p1"].view.read(cx).test_was_typed(), this.overlays.iter().filter(|o| o.instance.as_ref().is_some_and(|i| i.props["title"].as_str().is_some_and(|t| t.starts_with("Not sent")))).count()))
+    };
+    view.update_in(cx, |this, window, cx| this.sync(window, cx));
+    assert_eq!(type_there(cx), (false, 1));
+    assert_eq!(type_there(cx), (false, 1));
     cx.run_until_parked();
     assert!(requests.try_iter().all(|(_, params)| params["on"] != "id-box"), "nothing goes there");
     // It is back, and somebody closed that meanwhile: what the machine says counts.
     view.update_in(cx, |this, window, cx| {
         this.documents_updated(states("connected"), vec![], window, cx);
+        let there = this.terms["box/w1:p1"].view.clone();
         this.documents_updated(None, vec![("box".into(), crate::mirror_sync::Outcome::Read(apollo_layout::Layout::default(), 9))], window, cx);
+        there.update(cx, |view, cx| view.key_down(&gpui::KeyDownEvent { keystroke: gpui::Keystroke::parse("ctrl-c").unwrap(), is_held: false, prefer_character_input: false }, window, cx));
+        assert!(there.read(cx).test_was_typed(), "its machine was read: it takes typing at once");
         assert_eq!(whole(this)[0], "storefront: w1:t1 w1:t2");
         // Taken out of the list: nothing of it is kept.
         this.documents_updated(Some(json!({"machines":[{"id":"id-zeta","name":"zeta","state":"connected"}]})), vec![], window, cx);
