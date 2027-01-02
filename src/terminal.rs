@@ -123,6 +123,8 @@ pub enum TerminalEvent {
     ContextMenu(Point<Pixels>),
     /// Something the person asked for failed: an error toast.
     Notice { title: String, body: String },
+    /// What was typed while the line was away is dropped.
+    NotSent,
 }
 
 /// Rows of scrollback history as Ghostty's scrollbar reports them. `from_bottom`
@@ -910,7 +912,7 @@ impl TerminalView {
             Ok(kept) => self.type_in(&kept),
             Err(why) => {
                 crate::logs::error!("what was typed into {} while apollo-core was away is dropped: {why}", crate::logs::terminal(&self.address));
-                cx.emit(TerminalEvent::Notice { title: "Not sent".into(), body: "What you typed while the line was away did not reach the program. Type it again.".into() });
+                cx.emit(TerminalEvent::NotSent);
             }
         }
     }
@@ -4581,8 +4583,8 @@ mod tests {
         use gpui::*;
         let view = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "box/t1".into(), (40, 5), cx));
         let told = cx.new(|cx| {
-            cx.subscribe(&view, |told: &mut Vec<String>, _, event: &super::TerminalEvent, _| if let super::TerminalEvent::Notice { title, .. } = event { told.push(title.clone()); }).detach();
-            Vec::new()
+            cx.subscribe(&view, |told: &mut usize, _, event: &super::TerminalEvent, _| if matches!(event, super::TerminalEvent::NotSent) { *told += 1; }).detach();
+            0
         });
         for (typed, notices) in [("", 0), ("make release", 1)] {
             view.update(cx, |view, cx| {
@@ -4592,7 +4594,7 @@ mod tests {
                 view.send_kept(&json!({"pid":8}), Some(0), cx); // Another program.
             });
             cx.run_until_parked();
-            assert_eq!(told.read_with(cx, |told, _| told.len()), notices, "{typed:?}");
+            assert_eq!(told.read_with(cx, |told, _| *told), notices, "{typed:?}");
         }
     }
 

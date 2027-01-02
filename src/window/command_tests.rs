@@ -1372,3 +1372,40 @@ fn place_before_lifetime(cx: &mut gpui::TestAppContext) {
     assert_eq!(shown(cx), ["t1", "t3", "t4", "box/t1"]);
     view.update_in(cx, |this, _, _| assert!(this.changing_terminals.is_empty()));
 }
+
+#[test]
+fn a_notice_about_lost_typing_names_its_pane_and_goes_there() {
+    in_own_process("not_sent");
+}
+
+#[gpui::test]
+fn not_sent(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("not_sent") { return; }
+    let (view, cx, _requests) = with_machines(cx);
+    view.update_in(cx, |this, window, cx| {
+        for (address, name) in [("t2", "Cart tests"), ("box/t1", "Orders API")] { this.model.names.insert(address.into(), crate::model::Names { short: name.into(), agent: name.into(), ..Default::default() }); }
+        this.run("pane.focus", json!({"pane":"w2:p1"}), window, cx);
+    });
+    cx.run_until_parked();
+    for (address, pane, name) in [("t2", "w1:p2", "Cart tests"), ("box/t1", "box/w1:p1", "Orders API")] {
+        // From the terminal itself, which is in another tab than the one in front.
+        view.update_in(cx, |this, _, cx| { let term = this.terms[pane].view.clone(); assert_eq!(this.terms[pane].address, address); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent)); });
+        cx.run_until_parked();
+        view.update_in(cx, |this, window, cx| {
+            let note = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();
+            assert_eq!(note["title"], format!("Not sent to {name}"), "{note}");
+            assert!(this.model.focused_pane().as_deref() != Some(pane));
+            let action = note["action"].clone();
+            this.run(action["name"].as_str().unwrap(), action["args"].clone(), window, cx);
+            assert_eq!(this.model.focused_pane().as_deref(), Some(pane));
+        });
+    }
+    // One that only is looked at, without a pane, opens over the tab.
+    view.update_in(cx, |this, window, cx| {
+        this.live.insert("t8".into(), json!({"address":"t8","state":"live","parent":"t1","labels":{}}));
+        this.not_sent("t8", window, cx);
+        let note = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();
+        assert_eq!(note["action"], json!({"name":"terminal.peek","args":{"terminal":"t8"}}));
+    });
+}

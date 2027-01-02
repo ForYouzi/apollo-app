@@ -2064,6 +2064,7 @@ impl AppWindow {
                     this.open_menu("pane", json!({ "pane": block.trim_end_matches(SWAP), "terminal": addr }), Some(*at), window, cx)
                 }
                 TerminalEvent::Notice { title, body } => this.error_notice(title, body, window, cx),
+                TerminalEvent::NotSent => this.not_sent(&addr, window, cx),
             });
             let focus = view.read(cx).focus_handle().clone();
             if let Some(previous) = self.terms.insert(id, Term { view, address, focus, _sub: sub }) {
@@ -5448,6 +5449,18 @@ impl AppWindow {
         // A click on it updates the machine whose core is too old for what was asked.
         let action = crate::apc::outdated(body).map(|machine| json!({ "name": "machine.update", "args": { "machine": machine } }));
         let spec = json!({"kind":"toast", "notification":{"title":title, "body":body, "level":"error", "action":action}});
+        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
+    }
+
+    /// Says which pane didn't get what was typed, and a click goes there. What it was stays out of it.
+    fn not_sent(&mut self, addr: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.model.pane_of(addr).is_some() { "pane.focus" } else { "terminal.peek" };
+        let place = self.place_of(addr).map_or(String::new(), |place| format!("{place}: "));
+        let spec = json!({ "kind": "toast", "notification": {
+            "title": format!("Not sent to {}", self.names_of(addr).short),
+            "body": format!("{place}What you typed while the line was away did not get there. Type it again."),
+            "level": "error", "action": { "name": to, "args": { "terminal": addr } },
+        } });
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
 
