@@ -182,6 +182,9 @@ test("a tab that shows a program of a machine that is away is as the others in i
   expect(works()).toBe(0); // The one there needs the person.
   connected = false;
   expect(works()).toBe(1); // Nobody knows what that one does now. The one here works.
+  // Also while something of here is shown in the place of that one.
+  Object.assign(open[1], { shown: "t9" });
+  expect(works()).toBe(1);
   // The same in the list of tabs that are scrolled out of view, and for a tab there that only shows one of here.
   view.menu = { ids: ["t1"], at: 0, focus: null, scroll: {} };
   expect(works()).toBe(1);
@@ -198,12 +201,10 @@ test("the + menu starts a tab of this space on another machine", async () => {
     knownAgents: async ({ on }: any) => { asked.push(on); return [{ key: "claude", name: "Claude Code", installed: true, run: [on ? "there" : "here"] }]; }, machineRecords: () => [{ name: "phone", network: true }],
     machines: () => [{ name: null, connected: true }, { name: "trainer", connected: true }, { name: "devbox", connected: true }, { name: "asleep", connected: false }, { name: "phone", connected: true }] };
   const Menu = new Function(...Object.keys(more), menuSource.replace(/^import .*;\n/gm, "").replace("export default class NewMenu", "return class NewMenu"))(...Object.values(more));
-  const menu = new Menu(), tasks: Promise<void>[] = [], cx: any = { notify() {}, focus_handle: () => ({ focus() {} }), spawn: (run: any) => tasks.push(run(cx)) };
+  let menu = new Menu();
+  const tasks: Promise<void>[] = [], cx: any = { notify() {}, focus_handle: () => ({ focus() {} }), spawn: (run: any) => tasks.push(run(cx)) };
   menu.init({}, cx);
   await Promise.all(tasks);
-  // Also while something of here is shown in the place of that one.
-  Object.assign(open[1], { shown: "t9" });
-  expect(works()).toBe(1);
   const places = () => all(menu.render(), (el) => String(el.calls.id?.[0]).startsWith("on-")).map((el) => el.calls.id[0]);
   // In the order of core's list, without one that is away and without the devices of a network.
   expect(places()).toEqual(["on-local", "on-trainer", "on-devbox"]);
@@ -215,6 +216,18 @@ test("the + menu starts a tab of this space on another machine", async () => {
   click("claude");
   expect(ran).toEqual([["tab.new", { space: "s1" }], ["tab.new", { space: "s1", machine: "trainer" }], ["tab.new", { space: "s1", machine: "trainer", argv: ["there"] }]]);
   expect(asked).toEqual([undefined, "trainer"]);
+  // In front is the part on a machine that is away now, and there is no other machine: this computer is one.
+  const names = Object.keys(more), Away = (spaces: object[], others: object[]) => new Function(...names, menuSource.replace(/^import .*;\n/gm, "").replace("export default class NewMenu", "return class NewMenu"))(...Object.values({ ...more, spaces: () => spaces, machines: () => [{ name: null, connected: true }, ...others] }));
+  const there = joined.map((space) => ({ ...space, active: space.id === "devbox/s7" })), devbox = { name: "devbox", connected: false };
+  const open = (spaces: object[]) => { menu = new (Away(spaces, [devbox]))(); menu.init({}, cx); return places(); };
+  expect(open(joined)).toEqual([]); // Here is where it starts.
+  expect(open(there)).toEqual(["on-local"]);
+  ran.length = 0;
+  click("on-local");
+  click("terminal");
+  expect(ran).toEqual([["tab.new", { space: "devbox/s7", machine: "" }]]);
+  // One of a network keeps its tabs on that device.
+  expect(open([{ id: "phone/s1", name: "Notes", machine: "phone", active: true, tabs: [] }])).toEqual([]);
 });
 
 test("while a pane is dragged, each bar says which tab the pointer is over, and where a new one goes", async () => {

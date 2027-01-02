@@ -99,7 +99,8 @@ export default class NewMenu extends View {
     const network = name => machineRecords()?.find(m => m.name === name)?.network;
     if (space.machine && network(space.machine)) return [];
     const far = machines().filter(m => m.name && m.connected && !network(m.name)).map(m => m.name);
-    return far.length ? [null, ...far] : [];
+    // With a part on another machine in front, this computer is a choice, too, also while that one is away.
+    return far.length || space.machine ? [null, ...far] : [];
   }
 
   row(id, icon, name, action, hint = "", enabled = true) {
