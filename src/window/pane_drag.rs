@@ -48,7 +48,7 @@ pub(super) struct PaneDrag {
     /// Where the pointer is in a tab bar: a tab, or `NEW`.
     bar: Option<String>,
     peek: Option<Peek>,
-    /// What had the keyboard before the first tab came up.
+    /// What had the keyboard before the first tab came up. It keeps it until the drop.
     focus: Option<FocusHandle>,
     down: Point<Pixels>,
     at: Point<Pixels>,
@@ -219,7 +219,9 @@ impl AppWindow {
 
     /// Shows a tab with all its panes while something is dragged. Nothing else knows of it, and `end_peek` takes it back.
     fn peek_tab(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(d) = self.pane_drag.as_mut().filter(|d| d.focus.is_none()) { d.focus = window.focused(cx); }
+        // The press on a header or a tab bar took the keyboard from the pane that had it.
+        let pane = self.focused_pane.as_deref().filter(|_| self.focus.is_focused(window) && self.focused_block.is_none()).and_then(|pane| self.pane_focus(pane, cx));
+        if let Some(d) = self.pane_drag.as_mut().filter(|d| d.focus.is_none()) { d.focus = pane.or_else(|| window.focused(cx)); }
         self.take_peek();
         let front = self.model.active_tab().map(|tab| tab.id.clone());
         if front.as_deref() != Some(tab) && let Some((space, one)) = self.model.spaces.iter().find_map(|space| Some((space, space.tab(tab)?))) {
@@ -266,6 +268,24 @@ impl AppWindow {
         if !self.drag_machines().iter().all(same) { self.stop_pane_drag(window, cx); }
     }
 
+    /// A key while a tab is only looked at. What is typed goes to the terminal that had the keyboard before, which isn't
+    /// drawn now. A shortcut ends the drag, and only one of the app itself is carried out, as `run_key` does it.
+    pub(super) fn key_at_peek(&mut self, event: &gpui::KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A field that is still drawn kept the keyboard.
+        if !self.is_peeking() || !self.focus.is_focused(window) || event.keystroke.key == "escape" || event.keystroke.is_modifier_key() { return false; }
+        let (commands, more) = early_keys::commands_of(event, Some("Terminal"), cx);
+        let command = commands.into_iter().flatten().next();
+        if command.is_some() || more {
+            self.stop_pane_drag(window, cx);
+            return !command.is_some_and(|name| early_keys::is_of_the_app(&name));
+        }
+        let holder = self.pane_drag.as_ref().and_then(|d| d.focus.as_ref());
+        let Some(view) = self.terms.values().find(|t| Some(&t.focus) == holder).map(|t| t.view.clone()) else { return false };
+        let key = KeyDownEvent { keystroke: event.keystroke.clone(), is_held: false, prefer_character_input: false };
+        view.update(cx, |view, cx| view.key_down(&key, window, cx));
+        true
+    }
+
     /// The model as it was before a tab was only looked at. What is gone meanwhile stays gone.
     pub(super) fn take_peek(&mut self) {
         let Some(peek) = self.pane_drag.as_mut().and_then(|d| d.peek.take()) else { return };
@@ -285,6 +305,9 @@ impl AppWindow {
         self.sync(window, cx);
         focus.focus(window, cx);
     }
+
+    /// A drag is over and nothing was dropped: the pane that lost the keyboard to the press has it again.
+    fn give_keyboard_back(&mut self, window: &mut Window, cx: &mut Context<Self>) { if self.focus.is_focused(window) { self.restore_focus(window, cx); } }
 
     /// Escape ended a drag, and the button went up where this window didn't hear it.
     pub(super) fn forget_pane_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -383,6 +406,7 @@ impl AppWindow {
     /// Escape: all stays as it was.
     pub(super) fn stop_pane_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_peek(window, cx);
+        self.give_keyboard_back(window, cx);
         if let Some(drag) = &mut self.pane_drag { (drag.over, drag.moving, drag.target) = (true, false, None); }
         self.publish(cx);
         cx.notify();
@@ -391,6 +415,7 @@ impl AppWindow {
     fn cancel_pane_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_peek(window, cx);
         if self.pane_drag.take().is_some() {
+            self.give_keyboard_back(window, cx);
             self.publish(cx);
             cx.notify();
         }

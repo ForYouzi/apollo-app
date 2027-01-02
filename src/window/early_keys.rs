@@ -24,7 +24,7 @@ impl AppWindow {
     }
 
     /// Takes a key that is for a pane on its way.
-    pub(super) fn key_waits(&mut self, event: &KeystrokeEvent, window: &Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn key_waits(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let coming = self.pane_is_coming();
         if !coming { self.early.given_up = false; }
         let early = &self.early;
@@ -32,19 +32,25 @@ impl AppWindow {
         // A dialog, a page or a field has the keyboard.
         let elsewhere = window.focused(cx).is_some_and(|focus| focus != self.focus && !self.terms.values().any(|t| t.focus == focus));
         let key = &event.keystroke;
-        if elsewhere || matches!(key.key.as_str(), "shift" | "control" | "alt" | "platform" | "function") || is_of_the_app(event, cx) { return false; }
+        if elsewhere || key.is_modifier_key() { return false; }
+        // Escape ends a drag, and that is for no pane.
+        if key.key == "escape" && self.pane_dragged() { return false; }
+        // What it does is not for a pane: quit, the window, a dialog.
+        if commands_of(event, None, cx).0.first().is_some_and(|name| name.as_deref().is_none_or(is_of_the_app)) { return false; }
         self.early.keys.push_back(key.clone());
         if self.early.keys.len() == 1 {
-            cx.spawn(async move |this, cx| {
+            cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(LONGEST).await;
-                let _ = this.update(cx, |this, _| if this.pane_is_coming() { this.early.given_up = true; this.drop_early("that took too long"); });
+                let _ = this.update_in(cx, |this, window, cx| if this.pane_is_coming() { this.early.given_up = true; this.drop_early("that took too long", window, cx); });
             }).detach();
         }
         true
     }
 
-    fn drop_early(&mut self, why: &str) {
-        if !std::mem::take(&mut self.early.keys).is_empty() { logs::error!("what was typed before its pane was there is dropped: {why}"); }
+    fn drop_early(&mut self, why: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.early.keys).is_empty() { return; }
+        logs::error!("what was typed before its pane was there is dropped: {why}");
+        self.error_notice("What you typed was not sent", "It was for a pane that was not there yet. Type it again.", window, cx);
     }
 
     pub(super) fn start_begins(&mut self) { self.early.starts += 1; }
@@ -53,7 +59,7 @@ impl AppWindow {
     pub(super) fn start_ended(&mut self, focused: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.early.starts -= 1;
         if self.early.starts > 0 { return; }
-        if focused { self.type_early(window, cx); } else { self.drop_early("it did not start, or the person went elsewhere"); }
+        if focused { self.type_early(window, cx); } else { self.drop_early("it did not start, or the person went elsewhere", window, cx); }
     }
 
     /// Each as if it came now: it can be a shortcut that starts the next pane.
@@ -72,12 +78,19 @@ impl AppWindow {
     }
 }
 
-/// What it does is not for a pane: quit, the window, a dialog.
-fn is_of_the_app(event: &KeystrokeEvent, cx: &App) -> bool {
-    let (bindings, _) = cx.key_bindings().borrow().bindings_for_input(std::slice::from_ref(&event.keystroke), &event.context_stack);
-    bindings.first().is_some_and(|binding| {
+/// The commands that this key has, and whether it can begin a longer one. `inside`: as if that had the keyboard.
+/// None: something that isn't ours, in a field or a dialog.
+pub(super) fn commands_of(event: &KeystrokeEvent, inside: Option<&str>, cx: &App) -> (Vec<Option<String>>, bool) {
+    let mut context = event.context_stack.clone();
+    context.extend(inside.and_then(|name| gpui::KeyContext::parse(name).ok()));
+    let (bindings, more) = cx.key_bindings().borrow().bindings_for_input(std::slice::from_ref(&event.keystroke), &context);
+    (bindings.iter().map(|binding| {
         let action = binding.action().as_any();
-        let name = action.downcast_ref::<ShellAction>().map(|a| a.id().to_owned()).or_else(|| Some(action.downcast_ref::<crate::keys::CommandBinding>()?.command().ok()?.0));
-        name.is_none_or(|name| ["app.", "window.", "overlay."].iter().any(|of| name.starts_with(of)))
-    })
+        action.downcast_ref::<ShellAction>().map(|a| a.id().to_owned())
+            .or_else(|| Some(action.downcast_ref::<crate::keys::CommandBinding>()?.command().ok()?.0))
+            // macOS has actions of its own for some, such as quit.
+            .or_else(|| Some(format!("app.{}", binding.action().name().strip_prefix("apollo::")?)))
+    }).collect(), more)
 }
+
+pub(super) fn is_of_the_app(command: &str) -> bool { ["app.", "window.", "overlay."].iter().any(|of| command.starts_with(of)) }

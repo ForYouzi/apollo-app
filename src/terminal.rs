@@ -755,6 +755,10 @@ impl TerminalView {
         }
     }
 
+    /// Whether the person typed into it, also when that still waits.
+    #[cfg(test)]
+    pub(crate) fn test_was_typed(&self) -> bool { self.typed_at.get().is_some() || self.early.as_ref().is_some_and(|early| !early.is_empty()) }
+
     #[cfg(test)]
     pub(crate) fn test_vt<R>(&self, look: impl FnOnce(&mut Vt) -> R) -> R { look(&mut self.grid.borrow_mut().vt) }
 
@@ -1568,7 +1572,7 @@ impl TerminalView {
         Ok(())
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.find_field_focused(window, cx) && ev.keystroke.key == "escape" {
             self.close_search(window, cx);
             cx.stop_propagation();

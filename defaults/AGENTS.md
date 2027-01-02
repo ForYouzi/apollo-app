@@ -421,6 +421,7 @@ Properties any node can have:
   A tab bar's tab is dragged over the panes with `tab.drag`. Its middle counts as the right side, and so does that of a pane from another tab.
   A bar takes part in the drag of a pane, too: while one of `panes()` has `dragged`, it says with `pane.drag {over, leave?}` when the
   pointer comes to a tab (its id) or to the free part beside the tabs (`"new"`), and when it leaves that, and marks it. The app does the rest.
+  A tab that shows only for a drag gets no keys: what is typed goes to the pane that had the keyboard, and a shortcut ends the drag, as Esc does.
 - `floating`: blocks over this node (below).
 - `window_drag: true`: dragging the node moves the window, a double-click
   maximizes it. A mod's own control inside opts out by stopping the press:

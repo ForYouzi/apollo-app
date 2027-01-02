@@ -927,7 +927,7 @@ impl AppWindow {
             move |event, window, cx| {
                 let waits = this_window.update(cx, |this, cx| {
                     this.bar_view = None;
-                    this.key_waits(event, window, cx)
+                    this.key_waits(event, window, cx) || this.key_at_peek(event, window, cx)
                 });
                 if waits.unwrap_or(false) { cx.stop_propagation(); }
             }
@@ -2098,7 +2098,25 @@ impl AppWindow {
         }
         self.publish_shown_copies();
 
-        // Keyboard to the focused pane when it changes (never steal it from an open dialog).
+        // A tab that a drag only looks at gets no keyboard.
+        if !self.is_peeking() { self.follow_focus(window, cx); }
+        self.look_again();
+        // A tab that a drag only passes is not seen by that.
+        if self.window_active && !self.is_peeking() {
+            let visible = self.visible_addresses();
+            self.model.mark_seen(&visible);
+        }
+        self.share_seen(cx);
+        self.publish_model(cx);
+        self.save();
+        // Other windows show it as soon as this one does.
+        self.flush_documents(false, window, cx);
+        self.tell_presence(window, cx);
+        cx.notify();
+    }
+
+    /// Keyboard to the focused pane when it changes (never steal it from an open dialog).
+    fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let model_pane = self.model.focused_pane();
         let block = terminal_block(self.shown_chrome(), self.focused_pane.as_deref());
         let focused = if block.is_some() && model_pane == self.synced_model_pane {
@@ -2153,19 +2171,6 @@ impl AppWindow {
         } else if revealed {
             self.refocus_pane(window, cx);
         }
-        self.look_again();
-        // A tab that a drag only passes is not seen by that.
-        if self.window_active && !self.is_peeking() {
-            let visible = self.visible_addresses();
-            self.model.mark_seen(&visible);
-        }
-        self.share_seen(cx);
-        self.publish_model(cx);
-        self.save();
-        // Other windows show it as soon as this one does.
-        self.flush_documents(false, window, cx);
-        self.tell_presence(window, cx);
-        cx.notify();
     }
 
     /// Shares what the person looks at as `apollo.seen` (wiki/Labels.md): an
@@ -2220,6 +2225,8 @@ impl AppWindow {
         if dialog.as_ref().is_some_and(|d| d.contains_focused(window, cx)) {
             return;
         }
+        // What had the keyboard is not drawn while a drag looks at another tab, and gets it back after that.
+        if dialog.is_none() && self.is_peeking() { return self.focus.focus(window, cx); }
         // An explicit handoff ends the mod block's turn with the keyboard.
         if dialog.is_none() && window.focus_was_yielded() {
             self.focused_block = None;
@@ -3547,6 +3554,8 @@ impl AppWindow {
     }
 
     fn track_launch_view(&mut self) {
+        // Looking at a tab is no going there.
+        if self.is_peeking() { return; }
         let view = LaunchView {
             space: self.model.active.clone(),
             tab: self.model.active_tab().map(|tab| tab.id.clone()),
@@ -3611,6 +3620,8 @@ impl AppWindow {
                     let size = launch.size;
                     this.track_launch_view();
                     focused = revision == this.navigation_revision;
+                    // It comes to the front as the person asked: no tab is looked at any more.
+                    if focused && launch.focus && this.is_peeking() { this.stop_pane_drag(window, cx); }
                     match this.commit_launch(launch, op, &address, cwd, focused) {
                         Ok(value) => {
                             logs::debug!("{name} started {address}");
@@ -4164,6 +4175,11 @@ impl AppWindow {
     }
 
     fn run_key(&mut self, name: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
+        // What is in front is only looked at, and nobody means that one.
+        if self.is_peeking() {
+            self.stop_pane_drag(window, cx);
+            if !early_keys::is_of_the_app(name) { return; }
+        }
         // Close the dialog holding the keyboard, not the terminal behind it.
         let front = if closes_shown(name, &args) { self.shown_overlays().rev().find(|o| o.kind.modal_keys()).map(|o| o.id.clone()) } else { None };
         if let Some(front) = front {
