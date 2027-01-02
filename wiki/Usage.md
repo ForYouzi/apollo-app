@@ -21,7 +21,7 @@ Programs go on while apollo-core restarts, or while the line to another machine 
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on, and always on the machine where it was started.
+Drag a pane by its header onto a tab: the tab opens, and you choose the place as in the same tab. Let go over the tab itself and the pane goes to the right of the active one there; over **+** or the free part of the bar it gets a tab of its own. Esc puts everything back. **Move pane to…** in the command palette does the same, and also moves a pane to another space. Its program runs on, and always on the machine where it was started.
 
 Arrange the panes of a tab with the mouse or the keyboard:
 

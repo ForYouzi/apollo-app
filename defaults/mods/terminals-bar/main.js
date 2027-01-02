@@ -106,14 +106,26 @@ export default class TerminalsBar extends View {
 
   rest(id, on, cx) {
     this.resting?.cancel();
-    this.resting = on && this.pressed && this.pressed !== id ? cx.timer.after(500, () => { this.resting = null; if (this.pressed) run("tab.drag", { id: this.pressed, to: id }); }) : null;
+    this.resting = on && this.pressed && this.pressed !== id ? cx.timer.after(300, () => { this.resting = null; if (this.pressed) run("tab.drag", { id: this.pressed, to: id }); }) : null;
+  }
+
+  // The app drags a pane. It only has to hear which tab the pointer is over, or that it is beside them.
+  over(id, on) {
+    if (panes().some(p => p.dragged)) run("pane.drag", on ? { over: id } : { over: id, leave: true });
+  }
+
+  // From the + to the free part, and back, it stays beside the tabs.
+  free(on) {
+    const was = this.beside ?? 0;
+    this.beside = Math.max(0, was + (on ? 1 : -1));
+    if (Boolean(was) !== Boolean(this.beside)) this.over("new", on);
   }
 
   render() {
     const t = theme();
     const space = spaces().find((p) => p.active);
     if (!space) return div();
-    const all = panes();
+    const all = panes(), dragged = all.some((p) => p.dragged), mark = (s) => s.bg(`${t.accent}2e`);
     const w = win() ?? {};
 
     const tab = (c) => {
@@ -134,10 +146,11 @@ export default class TerminalsBar extends View {
         .cursor_pointer()
         .text_size("normal")
         .when(c.active, (el) => el.bg(C.tab).border_color(C.tabEdge))
-        .when(!c.active, (el) => el.border_color("#00000000").hover((s) => s.bg(C.hover)))
+        .when(!c.active, (el) => el.border_color("#00000000"))
+        .when(!c.active || dragged, (el) => el.hover((s) => dragged ? mark(s) : s.bg(C.hover)))
         .on_click(() => run("tab.select", { id: c.id }))
         .on_mouse_down("left", () => this.press(c.id))
-        .on_hover((on, cx) => this.rest(c.id, on, cx))
+        .on_hover((on, cx) => { this.rest(c.id, on, cx); this.over(c.id, on); })
         .on_mouse_down("right", () =>
           openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }),
         )
@@ -191,9 +204,9 @@ export default class TerminalsBar extends View {
           // A space on several machines has a part on each, with the same mark.
           .children((space.group ? spaces().filter((s) => s.group === space.group) : [space]).flatMap((part) => part.tabs.map((c) => tab({ ...c, part, active: c.active && part.id === space.id })))),
       )
-      .child(div().flex_1())
+      .child(div().id("tm-free").flex_1().h_full().on_hover((on) => this.free(on)).when(dragged, (el) => el.hover(mark)))
       .child(iconButton("tm-keys", "command", () => run("app.palette")))
-      .child(iconButton("tm-new", "plus", () => run("tab.new", { space: space.id })))
+      .child(iconButton("tm-new", "plus", () => run("tab.new", { space: space.id })).on_hover((on) => this.free(on)))
       .when(Boolean(w.buttons), (el) =>
         el.child(
           h_flex()

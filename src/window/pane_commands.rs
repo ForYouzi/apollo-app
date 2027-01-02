@@ -58,9 +58,12 @@ impl AppWindow {
             return self.step_pane(&pane, side);
         }
         let focus = Self::focus(args);
-        let axis = match args.get("place").filter(|p| !p.is_null()) {
-            None => Axis::Row,
-            Some(place) => match place.as_str() { Some("right") => Axis::Row, Some("down") => Axis::Column, _ => return Err(format!("pane.move place is \"right\" or \"down\", not {place}")) },
+        let (axis, before) = match args.get("place").filter(|p| !p.is_null()).map_or(Some("right"), Value::as_str) {
+            Some("left") => (Axis::Row, true),
+            Some("right") => (Axis::Row, false),
+            Some("up") => (Axis::Column, true),
+            Some("down") => (Axis::Column, false),
+            _ => return Err(format!("pane.move place is \"left\", \"right\", \"up\" or \"down\", not {}", args["place"])),
         };
         let (space, tab) = match (self.model.space_of(&pane), self.model.tab_of(&pane)) {
             (Some(space), Some(tab)) if tab.root.find(&pane).is_some_and(Node::is_pane) => (space, tab),
@@ -82,7 +85,11 @@ impl AppWindow {
                 Some(there) if there.id == to => (to != space.id || !alone).then(|| new_tab(to)),
                 Some(_) => {
                     let beside = self.model.tab(to).map_or_else(|| Some(to.to_owned()).filter(|to| *to != pane), |t| t.focused_pane().filter(|_| t.id != tab.id));
-                    beside.map(|beside| Self::beside(&beside, axis, 0.5))
+                    beside.map(|beside| {
+                        let mut spot = Self::beside(&beside, axis, 0.5);
+                        if let Spot::Beside { before: first, .. } = &mut spot { *first = before; }
+                        spot
+                    })
                 }
             },
         };

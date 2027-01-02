@@ -47,7 +47,19 @@ export default class Tabs extends View {
     this.resting?.cancel();
     this.resting = null;
     if (on && this.pressed !== null && this.pressed !== id)
-      this.resting = cx.timer.after(500, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
+      this.resting = cx.timer.after(300, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
+  }
+
+  // The app drags a pane. It only has to hear which tab the pointer is over, or that it is beside them.
+  over(id, on) {
+    if (panes().some(p => p.dragged)) run("pane.drag", on ? { over: id } : { over: id, leave: true });
+  }
+
+  // From the + to the free part, and back, it stays beside the tabs.
+  free(on) {
+    const was = this.beside ?? 0;
+    this.beside = Math.max(0, was + (on ? 1 : -1));
+    if (Boolean(was) !== Boolean(this.beside)) this.over("new", on);
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -112,6 +124,7 @@ export default class Tabs extends View {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
+    const dragged = panes().some(p => p.dragged);
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
@@ -123,9 +136,9 @@ export default class Tabs extends View {
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover))
+        .hover(s => s.bg(dragged ? `${t.accent}2e` : t.hover))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) { this.let_go(); run("tab.rename", { id: c.id }); return; } this.pressed = c.id; run("tab.drag", { id: c.id }); })
-        .on_hover((on, cx) => this.rest(c.id, on, cx))
+        .on_hover((on, cx) => { this.rest(c.id, on, cx); this.over(c.id, on); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.let_go();
           if (from !== null && from !== c.id && shown.some(tab => tab.id === from)) { if (c.part.tabs.some(x => x.id === from)) run("tab.move", { id: from, index: c.part.tabs.findIndex(x => x.id === c.id) + 1 }); }
@@ -167,8 +180,9 @@ export default class Tabs extends View {
       .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
-        .children(shown.map(item)))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+        .children(shown.map(item))
+        .child(div().id("tab-free").flex_1().h_full().on_hover(on => this.free(on)).when(dragged, el => el.hover(s => s.bg(`${t.accent}2e`)))))
+      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })).on_hover(on => this.free(on)))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))

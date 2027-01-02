@@ -106,6 +106,7 @@ const BY_STATE = new Set([
 ]);
 // These are left out, and why.
 const LEFT_OUT = {
+  "pane.drag": "what a tab bar says while a pane is dragged",
   "tab.drag": "what a tab bar says while the pointer has a tab",
   "space.select": "Go to space or tab… lists them by name",
   "tab.select": "Go to space or tab… lists them by name",

@@ -195,6 +195,27 @@ test("the + menu starts a tab of this space on another machine", async () => {
   expect(asked).toEqual([undefined, "trainer"]);
 });
 
+test("while a pane is dragged, each bar says which tab the pointer is over, and where a new one goes", async () => {
+  for (const [mod, id, free] of [["tabs", "tab-", ["tab-new", "tab-free"]], ["sheet-tabs", "tab-", ["tab-free"]], ["terminals-bar", "tm-", ["tm-new", "tm-free"]]] as const) {
+    const ran: unknown[] = [], file = await readFile(new URL(`../defaults/mods/${mod}/main.js`, import.meta.url), "utf8");
+    let dragged = false;
+    const more: Record<string, unknown> = { ...values, v_flex: element, panes: () => [{ pane: "p1", tab: "t1", terminal: "t1", dragged }], run: (...command: unknown[]) => { ran.push(command); }, home: () => "/home/me", win: () => ({}), appHome: () => "",
+      SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "", PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null };
+    const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace(/export default class \w+/, "return class Bar"))(...Object.values(more));
+    const view = new Bar(), cx = { notify() {}, stop_propagation() {}, timer: { after: () => ({ cancel() {} }) } };
+    view.init?.(null, cx);
+    const hover = (what: string, on: boolean) => { for (const [key, args] of (view.render(cx) as Element).findById(what)!.all) if (key === "on_hover") (args[0] as any)(on, cx); return ran.splice(0); };
+    hover(`${id}t2`, true); hover(`${id}t2`, false);
+    expect([mod, hover(`${id}t2`, true)]).toEqual([mod, []]);
+    hover(`${id}t2`, false);
+    dragged = true;
+    expect([mod, hover(`${id}t2`, true), hover(`${id}t2`, false)]).toEqual([mod, [["pane.drag", { over: "t2" }]], [["pane.drag", { over: "t2", leave: true }]]]);
+    // From the + to the free part beside it the pointer stays where a new tab goes.
+    const first = hover(free[0], true), rest = free[1] ? [...hover(free[1], true), ...hover(free[0], false)] : [];
+    expect([mod, first, rest, hover(free.at(-1)!, false)]).toEqual([mod, [["pane.drag", { over: "new" }]], [], [["pane.drag", { over: "new", leave: true }]]]);
+  }
+});
+
 test("the tab bar of the terminal desk drags tabs, too", async () => {
   const ran: unknown[] = [], file = await readFile(new URL("../defaults/mods/terminals-bar/main.js", import.meta.url), "utf8");
   const Bar = new Function(...Object.keys(values), "home", "win", "appHome", file.replace(/^import .*;\n/gm, "").replace("export default class", "return class"))(

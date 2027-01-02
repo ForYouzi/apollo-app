@@ -599,6 +599,8 @@ pub struct AppWindow {
     float_drag: Option<floats::FloatDrag>,
     float_select: Option<floats::FloatSelection>,
     pane_drag: Option<pane_drag::PaneDrag>,
+    /// The pointer rests on a tab with a pane in the hand.
+    resting: Option<gpui::Task<()>>,
     pane_grip_hover: Option<String>,
     /// Each pane's top row the grip sits centered in: its top header, else a strip.
     pane_grip_rows: RefCell<HashMap<String, f32>>,
@@ -793,6 +795,7 @@ impl AppWindow {
             float_drag: None,
             float_select: None,
             pane_drag: None,
+            resting: None,
             pane_grip_hover: None,
             pane_grip_rows: RefCell::default(),
             win_drag: None,
@@ -1509,6 +1512,7 @@ impl AppWindow {
                 }
             }
         };
+        self.take_peek();
         self.save();
         self.float_drag = None;
         self.float_select = None;
@@ -2146,13 +2150,16 @@ impl AppWindow {
         } else if revealed {
             self.refocus_pane(window, cx);
         }
-        if self.window_active {
+        self.look_again();
+        // A tab that a drag only passes is not seen by that, and no next start shows it.
+        let peeks = self.is_peeking();
+        if self.window_active && !peeks {
             let visible = self.visible_addresses();
             self.model.mark_seen(&visible);
         }
         self.share_seen(cx);
         self.publish_model(cx);
-        self.save();
+        if !peeks { self.save(); }
         // Other windows show it as soon as this one does.
         self.flush_documents(false, window, cx);
         self.tell_presence(window, cx);
@@ -2164,7 +2171,7 @@ impl AppWindow {
     /// there, so a phone marking it unread isn't undone by a screen nobody
     /// watches. Only ever raises it. True when a status changed.
     fn share_seen(&mut self, cx: &mut Context<Self>) -> bool {
-        let looking: HashSet<String> = if self.window_active { self.visible_addresses().into_iter().collect() } else { HashSet::new() };
+        let looking: HashSet<String> = if self.window_active && !self.is_peeking() { self.visible_addresses().into_iter().collect() } else { HashSet::new() };
         self.looked.retain(|a, _| looking.contains(a));
         let mut changed = false;
         for addr in looking {
@@ -2455,7 +2462,7 @@ impl AppWindow {
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, props }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "agent_terminal": null, "agent_name": null, "names": null, "focused": focused, "zoomed": zoomed, "veil": fades(&p.id), "movable": self.pane_movable(&p.id) }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "agent_terminal": null, "agent_name": null, "names": null, "focused": focused, "zoomed": zoomed, "veil": fades(&p.id), "movable": self.pane_movable(&p.id), "dragged": self.pane_in_hand() == Some(&p.id) }));
                         continue;
                     }
                     let Some(addr) = p.terminal() else { continue };
@@ -2469,7 +2476,7 @@ impl AppWindow {
                         "names": self.names_of(&self.terminal_in(&p.id).unwrap_or_else(|| addr.to_owned())),
                         "cwd": self.cwds.get(addr), "branch": m.branches.get(addr),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
-                        "focused": focused, "zoomed": zoomed, "veil": fades(&p.id), "movable": self.pane_movable(&p.id),
+                        "focused": focused, "zoomed": zoomed, "veil": fades(&p.id), "movable": self.pane_movable(&p.id), "dragged": self.pane_in_hand() == Some(&p.id),
                     }));
                     let Some(status) = m.status(addr) else { continue };
                     let mut agent = self.agent_json(addr, pr, &home);
@@ -4738,6 +4745,7 @@ impl AppWindow {
                 let r = self.tab_press(id, cx);
                 return if let Err(why) = r { self.fail(why) };
             }
+            "pane.drag" => return self.pane_over(Self::arg(a, "over").unwrap_or_default(), a["leave"] == true, window, cx),
             "pane.next" | "pane.prev" | "pane.last" => {
                 let to = if name == "pane.last" { self.pane_before() } else { self.pane_beside(name == "pane.next") };
                 if let Some(to) = to { self.go_to_pane(&to, person, window, cx); }
@@ -5861,7 +5869,7 @@ impl AppWindow {
                 self.sync(window, cx);
             } else {
                 self.looked.clear();
-                self.forget_pane_drag(cx);
+                self.forget_pane_drag(window, cx);
             }
             // Tell mods now: render publishes window() too, but a mod it refreshes
             // waits for another frame, which an idle window that just lost focus
@@ -7650,15 +7658,15 @@ impl Render for AppWindow {
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
                     if this.pane_dragged() {
-                        this.stop_pane_drag(cx);
+                        this.stop_pane_drag(window, cx);
                         cx.stop_propagation();
                     } else if cx.stop_active_drag(window) {
                         cx.stop_propagation();
                     }
                 }
             }))
-            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                this.forget_pane_drag(cx);
+            .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                this.forget_pane_drag(window, cx);
                 (this.pointer, this.bar_view) = (ev.position, None);
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {

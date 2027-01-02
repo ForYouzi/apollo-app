@@ -227,7 +227,7 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 
 ## `pane.move`
 
-Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. "left", "right", "up" or "down" is one step to that side in its tab: past or into what is beside it, or out of its row or column; at the edge it stays. place: "right" (default) or "down" of the pane it goes beside. In a tab of another machine the program is only seen there, and runs on where it is; "tab" gives it back a tab on its own machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
+Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. "left", "right", "up" or "down" is one step to that side in its tab: past or into what is beside it, or out of its row or column; at the edge it stays. place is its side of the pane it goes beside: "right" (default), "left", "up" or "down". In a tab of another machine the program is only seen there, and runs on where it is; "tab" gives it back a tab on its own machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
 
 | Argument | Required |
 |---|---|
@@ -235,6 +235,15 @@ Move a pane (default: the focused one); its program runs on. to is "tab" (a new 
 | `pane` | no |
 | `place` | no |
 | `focus` | no |
+
+## `pane.drag`
+
+For a tab bar, while one of panes() is dragged: the pointer is over this tab (its id), or over the free part beside the tabs ("new"). leave true: it left that again. A tab comes to the front after 300 ms, with all its panes, and the drag goes on there. Let go on a tab, the pane goes right of the active one there; on "new" it gets a tab of its own. Without a drag nothing happens.
+
+| Argument | Required |
+|---|---|
+| `over` | yes |
+| `leave` | no |
 
 ## `pane.close`
 

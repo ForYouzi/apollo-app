@@ -168,9 +168,23 @@ impl AppWindow {
         let machines = machines.into_iter().map(|machine| machine.unwrap_or(""));
         for machine in machines {
             if self.model.apart.contains(machine) { return Some(format!("{} is a device of your {} Network: its panes stay there.", machines::label(machine), crate::brand::NAME)); }
-            if !self.is_there(on_machine(machine)) { return Some(format!("{} is away: nothing can be moved there or from there now.", on_machine(machine).map_or_else(|| "This computer".into(), machines::label))); }
+            if let Some(why) = self.is_away(on_machine(machine)) { return Some(why); }
         }
         None
+    }
+
+    fn is_away(&self, machine: Option<&str>) -> Option<String> {
+        (!self.is_there(machine)).then(|| format!("{} is away: nothing can be moved there or from there now.", machine.map_or_else(|| "This computer".into(), machines::label)))
+    }
+
+    /// Why a pane can't go to the layout of this machine now, for a person.
+    pub(super) fn why_not_move(&self, pane: &str, to: Option<&str>) -> Option<String> {
+        let home = self.at_home(pane);
+        let (here, runs) = (on(pane), on(&home));
+        // Within one layout only that is written, wherever its program runs.
+        if to == here { return self.is_away(here); }
+        if self.terminal_at(&home).is_none() { return Some("A pane without a program stays on its machine.".into()); }
+        self.why_not_together([runs, to]).or_else(|| self.why_not_together([runs, here]))
     }
 
     /// A pane goes to a place in the layout of `to`, and its program is seen there from then on.

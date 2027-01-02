@@ -9,9 +9,10 @@ fn arg(command: &str, name: &str) -> Option<Value> {
     let words = |list: &[&str]| json!({ "type": "string", "enum": list });
     let cell = || json!({ "type": "object", "properties": { "row": { "type": "integer", "minimum": 0 }, "col": { "type": "integer", "minimum": 0 } }, "required": ["row", "col"] });
     Some(match (command, name) {
-        ("pane.move", "place") => words(&["right", "down"]),
         ("pane.move", "to") => json!({ "type": "string", "description": "tab, space, left, right, up, down, or the id of a space, tab or pane." }),
-        ("tab.merge", "place") => words(&["left", "right", "up", "down"]),
+        ("tab.merge" | "pane.move", "place") => words(&["left", "right", "up", "down"]),
+        ("pane.drag", "over") => json!({ "type": "string", "description": "The id of a tab, or new." }),
+        ("pane.drag", "leave") => json!({ "type": "boolean" }),
         ("tab.drag", "to") => json!({ "type": "string", "description": "The id of a tab." }),
         ("tab.merge", "to") => json!({ "type": "string", "description": "The id of a tab or pane." }),
         ("app.notify", "level") => words(&["info", "success", "warning", "error"]),

@@ -121,6 +121,301 @@ fn drawn(node: &crate::layout::Node) -> String {
     }
 }
 
+/// A pane is dragged by its header, as a person does it. `over` is what a tab bar says.
+struct PaneDragger<'a, 'b> { view: &'a gpui::Entity<super::AppWindow>, cx: &'a mut gpui::VisualTestContext, _of: std::marker::PhantomData<&'b ()> }
+
+impl PaneDragger<'_, '_> {
+    fn paint(&mut self) { self.cx.run_until_parked(); self.cx.update(|window, cx| window.draw(cx).clear(cx)); }
+    fn bounds(&mut self, id: &str) -> gpui::Bounds<gpui::Pixels> { self.view.update_in(self.cx, |this, _, _| this.bounds.borrow()[id]) }
+    /// Where in a pane or tab: parts of its width and height.
+    fn at(&mut self, id: &str, x: f32, y: f32) -> gpui::Point<gpui::Pixels> { let b = self.bounds(id); gpui::point(b.origin.x + b.size.width * x, b.origin.y + b.size.height * y) }
+    fn to(&mut self, at: gpui::Point<gpui::Pixels>) { self.cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), Default::default()); self.paint(); }
+    fn up(&mut self, at: gpui::Point<gpui::Pixels>) { self.cx.simulate_mouse_up(at, gpui::MouseButton::Left, Default::default()); self.paint(); }
+    /// Takes a pane of the shown tab, and is over the bar with it.
+    fn take(&mut self, pane: &str) {
+        self.paint();
+        let b = self.bounds(pane);
+        self.cx.simulate_mouse_down(gpui::point(b.origin.x + gpui::px(20.), b.origin.y + gpui::px(12.)), gpui::MouseButton::Left, Default::default());
+        self.to(BAR);
+    }
+    fn over(&mut self, what: &str, leave: bool) { self.view.update_in(self.cx, |this, window, cx| this.run("pane.drag", serde_json::json!({"over":what,"leave":leave}), window, cx)); self.paint(); }
+    fn wait(&mut self, ms: u64) { self.cx.executor().advance_clock(std::time::Duration::from_millis(ms)); self.paint(); }
+    /// Rests on a tab until that is in front.
+    fn rest(&mut self, tab: &str) { self.over(tab, false); self.wait(301); }
+    fn front(&mut self) -> String { self.view.update_in(self.cx, |this, _, _| this.model.active_tab().unwrap().id.clone()) }
+    fn label(&mut self) -> Option<String> { self.view.update_in(self.cx, |this, _, _| this.drag_label().and_then(|(_, more)| more)) }
+    fn has_place(&mut self) -> bool { self.view.update_in(self.cx, |this, _, _| this.pane_drag.as_ref().unwrap().has_place()) }
+    fn tabs(&mut self) -> Vec<String> { self.view.update_in(self.cx, |this, _, _| this.model.tabs().map(|t| format!("{}: {}", t.id, drawn(&t.root))).collect()) }
+    fn run(&mut self, name: &str, args: serde_json::Value) { self.view.update_in(self.cx, |this, window, cx| { this.run_as(name, args, false, window, cx); }); self.paint(); }
+}
+
+/// Above the panes, where a tab bar is.
+const BAR: gpui::Point<gpui::Pixels> = gpui::Point { x: gpui::px(300.), y: gpui::px(6.) };
+
+/// The window of `with_machines` with a bar above the tab, and panes with a header.
+fn with_bar(view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext) {
+    view.update_in(cx, |this, window, cx| {
+        // Core's names, as it gives them.
+        for address in ["t1", "t2", "t3", "t4", "box/t1", "zeta/t1"] { this.model.names.insert(address.into(), crate::model::Names { short: address.into(), agent: address.into(), ..Default::default() }); }
+        *this.chrome_mut() = serde_json::from_value(serde_json::json!({"id":"test","type":"column","children":[
+            {"id":"bar","type":"block","size":{"px":30},"content":{"mod":"unused"}},
+            {"id":"main","type":"block","content":{"tab":"active","pane":{"lone":true,"header":{"content":{"mod":"unused"},"height":30}}}}]})).unwrap();
+        this.sync(window, cx);
+    });
+}
+
+#[test]
+fn a_pane_is_dragged_to_a_place_in_another_tab() {
+    in_own_process("drag_to_tab");
+}
+
+#[gpui::test]
+fn drag_to_tab(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("drag_to_tab") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    with_bar(&view, cx);
+    let mut it = PaneDragger { view: &view, cx, _of: Default::default() };
+    let pane = |it: &mut PaneDragger, terminal: &str| view.update_in(it.cx, |this, _, _| this.model.pane_of(terminal).unwrap());
+    for (x, y, label, drawn_there) in [
+        (0.5, 0.5, "right of t4", "right(t4, t2)"), (0.8, 0.5, "right of t4", "right(t4, t2)"), (0.2, 0.5, "left of t4", "right(t2, t4)"),
+        (0.5, 0.2, "above t4", "down(t2, t4)"), (0.5, 0.8, "below t4", "down(t4, t2)"),
+    ] {
+        let t2 = pane(&mut it, "t2");
+        it.take(&t2);
+        it.rest("w2:t1");
+        assert_eq!(it.front(), "w2:t1");
+        let at = it.at("w2:p1", x, y);
+        it.to(at);
+        assert_eq!((it.label().as_deref(), it.has_place()), (Some(label), true));
+        it.up(at);
+        assert_eq!((it.front().as_str(), it.tabs()[0].as_str(), it.tabs()[2].clone()), ("w2:t1", "w1:t1: t1", format!("w2:t1: {drawn_there}")), "{label}");
+        view.update_in(it.cx, |this, _, _| assert_eq!(this.model.address_of(&this.model.focused_pane().unwrap()).as_deref(), Some("t2")));
+        let t2 = pane(&mut it, "t2");
+        it.run("pane.move", json!({"pane":t2,"to":"w1:p1"}));
+    }
+    // The outer edge: beside all of that tab, in one write.
+    it.run("pane.focus", json!({"pane":"w1:p3"}));
+    it.take("w1:p3");
+    it.rest("w1:t1");
+    let bottom = { let b = it.bounds("w1:t1"); gpui::point(b.center().x, b.bottom() - gpui::px(8.)) };
+    it.to(bottom);
+    assert_eq!(it.label().as_deref(), Some("below all of this tab"));
+    assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")), "its program runs on");
+    it.up(bottom);
+    assert_eq!(it.tabs()[..2], ["w1:t1: down(right(t1, t2), t3)", "w2:t1: t4"], "alone in its tab, that goes");
+    let asked: Vec<_> = requests.try_iter().map(|(method, _)| method).collect();
+    assert_eq!(asked.iter().filter(|method| *method == "doc.set").count(), 1, "{asked:?}");
+}
+
+#[test]
+fn looking_at_other_tabs_with_a_pane_in_the_hand_leaves_no_trace() {
+    in_own_process("drag_looks");
+}
+
+#[gpui::test]
+fn drag_looks(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("drag_looks") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    with_bar(&view, cx);
+    let mut it = PaneDragger { view: &view, cx, _of: Default::default() };
+    // w1:t2 has two panes and is zoomed, and an agent in it is done since.
+    it.run("pane.move", json!({"pane":"zeta/w1:p1","to":"w1:p3","focus":false}));
+    view.update_in(it.cx, |this, window, cx| {
+        let list: Vec<_> = ["t1", "t2", "t3", "t4", "box/t1", "zeta/t1"].map(|t| json!({"address":t,"state":"live","title":t,"labels":{},"turn":if t == "t3" { 7 } else { 1 },"cwd":"/x","status":{"state":if t == "t3" { "done" } else { "working" },"app":"claude-code"},"foreground":{"argv":["claude"],"cwd":"/x"}})).into();
+        this.terminals_listed(json!({"terminals":list}), window, cx);
+    });
+    let zoomed = view.update_in(it.cx, |this, _, _| {
+        this.model.tab_mut("w1:t2").unwrap().zoomed = Some("w1:p3".into());
+        assert!(!this.model.agents["t3"].seen);
+        this.window_active = true;
+        (this.model.active_tab().unwrap().id.clone(), this.model.focused_pane(), this.pane_history.clone())
+    });
+    it.paint();
+    requests.try_iter().for_each(drop);
+    let same = |it: &mut PaneDragger| view.update_in(it.cx, |this, _, _| {
+        assert_eq!((this.model.active_tab().unwrap().id.clone(), this.model.focused_pane(), this.pane_history.clone()), zoomed);
+        assert_eq!(this.model.tab("w1:t2").unwrap().zoomed.as_deref(), Some("w1:p3"));
+        assert_eq!((this.focused_pane.clone(), this.model.agents["t3"].seen), (zoomed.1.clone(), false), "nobody looked at it");
+    });
+    it.take("w1:p2");
+    // Passing over a tab is no wish to see it.
+    it.over("w1:t2", false);
+    it.wait(200);
+    it.over("w2:t1", false);
+    it.over("w1:t2", true);
+    it.wait(200);
+    assert_eq!(it.front(), "w1:t1");
+    it.wait(101);
+    assert_eq!(it.front(), "w2:t1");
+    // On to a third one, with all its panes, and back.
+    it.rest("w1:t2");
+    assert_eq!(it.front(), "w1:t2");
+    view.update_in(it.cx, |this, _, _| assert_eq!(this.model.active_tab().unwrap().zoomed, None));
+    it.rest("w2:t1");
+    view.update_in(it.cx, |this, _, _| assert_eq!(this.model.tab("w1:t2").unwrap().zoomed.as_deref(), Some("w1:p3")));
+    it.rest("w1:t1");
+    same(&mut it);
+    // Escape, a drop on nothing, and a button that went up where nobody heard it.
+    for end in ["escape", "nothing", "outside"] {
+        it.rest("w1:t2");
+        assert_eq!(it.front(), "w1:t2", "{end}");
+        it.over("w1:t2", true);
+        match end {
+            "escape" => { it.cx.simulate_keystrokes("escape"); it.paint(); same(&mut it); it.up(BAR); }
+            "nothing" => it.up(BAR),
+            _ => { it.cx.simulate_mouse_move(BAR, None, Default::default()); it.paint(); }
+        }
+        same(&mut it);
+        assert!(view.update_in(it.cx, |this, _, _| this.pane_drag.is_none()), "{end}");
+        it.take("w1:p2");
+    }
+    assert!(requests.try_iter().all(|(method, params)| method != "doc.set" && !params["labels"]["apollo.seen"].is_string()));
+    // Dropped there, its zoom is over.
+    it.rest("w1:t2");
+    let at = it.at("w1:p3", 0.5, 0.9);
+    it.to(at);
+    it.up(at);
+    view.update_in(it.cx, |this, _, _| { let tab = this.model.active_tab().unwrap(); assert_eq!((tab.id.as_str(), tab.zoomed.clone(), tab.root.panes().len()), ("w1:t2", None, 3)); });
+}
+
+#[test]
+fn a_pane_is_dropped_on_a_tab_or_beside_the_tabs() {
+    in_own_process("drop_on_bar");
+}
+
+#[gpui::test]
+fn drop_on_bar(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("drop_on_bar") { return; }
+    let (view, cx, _requests) = with_machines(cx);
+    with_bar(&view, cx);
+    let mut it = PaneDragger { view: &view, cx, _of: Default::default() };
+    // On a tab, before it came up: right of its active pane.
+    it.run("tab.new", json!({"space":"w1","focus":false}));
+    it.take("w1:p2");
+    it.over("w1:t2", false);
+    assert_eq!((it.label().as_deref(), it.front().as_str()), (Some("right of t3"), "w1:t1"));
+    it.up(BAR);
+    assert_eq!((it.front().as_str(), it.tabs()[1].as_str()), ("w1:t2", "w1:t2: right(t3, t2)"));
+    // Its own tab is no place for it, and the panes that stay have all of theirs.
+    let pane = view.update_in(it.cx, |this, _, _| this.model.pane_of("t2").unwrap());
+    it.take(&pane);
+    it.over("w1:t2", false);
+    assert_eq!((it.label(), it.has_place()), (None, false));
+    it.over("w1:t2", true);
+    // Beside the tabs: one of its own.
+    it.over("new", false);
+    assert_eq!(it.label().as_deref(), Some("a tab of its own"));
+    it.up(BAR);
+    assert!(it.tabs().iter().any(|t| t.ends_with(": t2")) && it.tabs()[1] == "w1:t2: t3", "{:?}", it.tabs());
+    let own = it.front();
+    // Alone in its tab it has that already, and nothing in its tab is marked.
+    let pane = view.update_in(it.cx, |this, _, _| this.model.focused_pane().unwrap());
+    it.take(&pane);
+    it.over("new", false);
+    assert!(!it.has_place());
+    it.over("new", true);
+    for (x, y) in [(0.5, 0.5), (0.01, 0.5), (0.5, 0.99)] { let at = it.at(&own, x, y); it.to(at); assert_eq!((it.label(), it.has_place()), (None, false), "{x} {y}"); }
+    // After it came up, a drop on it says the same. The emptied tab goes.
+    it.to(BAR);
+    it.rest("w2:t1");
+    assert_eq!(it.label().as_deref(), Some("right of t4"));
+    it.up(BAR);
+    assert!(it.tabs().contains(&"w2:t1: right(t4, t2)".to_owned()) && !it.tabs().iter().any(|t| t.starts_with(&own)), "{:?}", it.tabs());
+}
+
+#[test]
+fn a_pane_of_another_machine_is_dragged_as_any_other() {
+    in_own_process("drag_far");
+}
+
+#[gpui::test]
+fn drag_far(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("drag_far") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    with_bar(&view, cx);
+    let mut it = PaneDragger { view: &view, cx, _of: Default::default() };
+    it.run("pane.focus", json!({"pane":"box/w1:p1"}));
+    it.take("box/w1:p1");
+    it.rest("w1:t1");
+    let b = it.bounds("w1:t1");
+    let right = gpui::point(b.right() - gpui::px(6.), b.center().y);
+    it.to(right);
+    it.up(right);
+    assert_eq!((it.front().as_str(), it.tabs()[0].as_str()), ("w1:t1", "w1:t1: right(t1, t2, box/t1)"));
+    // Its line is lost: it can't go on, nor home, and the label says why. In its tab here it still moves.
+    view.update_in(it.cx, |this, _, _| set_line(this, "box", false));
+    let pane = view.update_in(it.cx, |this, _, _| this.model.pane_of("box/t1").unwrap());
+    it.take(&pane);
+    for what in ["zeta/w1:t1", "new"] {
+        it.over(what, false);
+        assert!(it.label().is_some_and(|why| why.contains("box is away")) && !it.has_place(), "{what}: {:?}", it.label());
+        it.over(what, true);
+    }
+    it.over("w2:t1", false);
+    assert!(it.has_place(), "another tab here needs only this layout");
+    it.over("w2:t1", true);
+    let left = gpui::point(b.left() + gpui::px(6.), b.center().y);
+    it.to(left);
+    it.up(left);
+    assert_eq!(it.tabs()[0], "w1:t1: right(box/t1, t1, t2)");
+    // Back, and home.
+    view.update_in(it.cx, |this, _, _| set_line(this, "box", true));
+    let pane = view.update_in(it.cx, |this, _, _| this.model.pane_of("box/t1").unwrap());
+    it.take(&pane);
+    it.over("new", false);
+    it.up(BAR);
+    assert!(it.tabs().contains(&"box/w1:t1: box/t1".to_owned()), "{:?}", it.tabs());
+    assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")), "its program runs on");
+}
+
+#[test]
+fn a_drag_survives_what_others_do_meanwhile() {
+    in_own_process("drag_meets_others");
+}
+
+#[gpui::test]
+fn drag_meets_others(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("drag_meets_others") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    with_bar(&view, cx);
+    let mut it = PaneDragger { view: &view, cx, _of: Default::default() };
+    // The tab where it would go closes: the one where the drag began is in front, and nothing is marked.
+    it.run("pane.move", json!({"pane":"w1:p3","to":"w2","focus":false}));
+    let other = view.update_in(it.cx, |this, _, _| { let pane = this.model.pane_of("t3").unwrap(); this.model.tab_of(&pane).unwrap().id.clone() });
+    it.take("w1:p2");
+    it.rest(&other);
+    let at = it.at(&other, 0.5, 0.5);
+    it.to(at);
+    assert!(it.has_place());
+    it.run("tab.close", json!({"id":other,"confirmed":true}));
+    it.up(at);
+    assert_eq!((it.front().as_str(), it.tabs()[0].as_str()), ("w1:t1", "w1:t1: right(t1, t2)"));
+    // Another pane came into it meanwhile: the place is beside the one that is under the pointer now.
+    requests.try_iter().for_each(drop);
+    it.take("w1:p2");
+    it.rest("w2:t1");
+    it.run("pane.move", json!({"pane":"zeta/w1:p1","to":"w2:p1","place":"down","focus":false}));
+    let at = it.at("w2:p1", 0.5, 0.5);
+    it.to(at);
+    it.up(at);
+    assert!(it.tabs().contains(&"w2:t1: down(right(t4, t2), zeta/t1)".to_owned()), "{:?}", it.tabs());
+    // Its program ends while it is in the hand: letting it go does nothing.
+    let pane = view.update_in(it.cx, |this, _, _| this.model.pane_of("t2").unwrap());
+    it.take(&pane);
+    it.over("w1:t1", false);
+    view.update_in(it.cx, |this, window, cx| { this.pane_closed(&pane, true, Some(0)); this.sync(window, cx); });
+    it.paint();
+    assert!(!it.has_place() && it.label().is_none());
+    it.up(BAR);
+    assert!(!it.tabs().iter().any(|t| t.contains("t2)") || t.ends_with(": t2")), "{:?}", it.tabs());
+    view.update_in(it.cx, |this, _, _| assert!(this.pane_drag.is_none()));
+}
+
 #[test]
 fn a_pane_goes_one_step_to_each_side_and_its_program_runs_on() {
     in_own_process("step_a_pane");
@@ -348,16 +643,16 @@ export default class extends View {
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     view.update_in(cx, |this, _, _| assert!(this.pane_dragged()));
     up(cx, start);
-    // Nothing moves while the layout can't be written, and the window says why.
+    // Nothing moves while the layout can't be written, and the label says why.
     view.update_in(cx, |this, _, _| this.documents.get_mut("").unwrap().available = false);
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
     to(cx, left);
+    view.update_in(cx, |this, _, _| {
+        assert!(this.drag_label().unwrap().1.unwrap().contains("is away") && !this.pane_drag.as_ref().unwrap().has_place());
+    });
     up(cx, left);
     assert_eq!(is(cx), ("down(t1, t2)".into(), false));
-    view.update_in(cx, |this, _, _| {
-        assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Toast));
-        this.documents.get_mut("").unwrap().available = true;
-    });
+    view.update_in(cx, |this, _, _| this.documents.get_mut("").unwrap().available = true);
 
     // A tab out of the bar, which only says where the button went down.
     let press = |cx: &mut gpui::VisualTestContext, tab: &str| view.update_in(cx, |this, window, cx| {

@@ -1,5 +1,6 @@
 //! App-owned drag gestures of panes and tabs, independent of header mods: a pane by its grip or its
-//! header, and a tab out of the tab bar over the panes.
+//! header, also to another tab, and a tab out of the tab bar over the panes. A tab bar is a mod: it says
+//! which tab the pointer is over (`pane.drag`), and the rest is here.
 use super::*;
 use crate::layout::Edge;
 
@@ -18,12 +19,38 @@ enum Place {
     Pane(String, Option<Edge>),
     /// Beside all panes of the tab.
     All(Edge),
+    /// On a tab of the bar: right of its active pane.
+    Tab(String),
+    /// Beside the tabs of the bar: a tab of its own.
+    New,
+}
+
+/// What a tab bar says for the free part beside its tabs.
+const NEW: &str = "new";
+/// A tab comes to the front when the pointer rests on it this long with something in the hand.
+pub(super) const REST: Duration = Duration::from_millis(300);
+
+/// A tab that is only looked at during a drag, and how all was before.
+struct Peek {
+    space: Option<String>,
+    /// Of the space of that tab: its id, and its tab in front.
+    of: (String, Option<String>),
+    tab: String,
+    zoomed: Option<String>,
+    settled: Option<u64>,
+    history: Vec<String>,
+    agent: Option<String>,
 }
 
 pub(super) struct PaneDrag {
     what: Dragged,
-    /// The shown tab where a pane is dragged.
+    /// The tab where the drag began.
     tab: Option<String>,
+    /// Where the pointer is in a tab bar: a tab, or `NEW`.
+    bar: Option<String>,
+    peek: Option<Peek>,
+    /// What had the keyboard before the first tab came up.
+    focus: Option<FocusHandle>,
     down: Point<Pixels>,
     at: Point<Pixels>,
     moving: bool,
@@ -92,9 +119,13 @@ fn inherited_movable(root: &Node, id: &str) -> Option<bool> {
 impl AppWindow {
     pub(super) fn pane_movable(&self, pane: &str) -> bool {
         let Some(tab) = self.model.active_tab() else { return false };
-        if tab.zoomed.is_some() || tab.root.panes().len() < 2 || !tab.root.find(pane).is_some_and(Node::is_pane) {
-            return false;
-        }
+        tab.root.panes().len() > 1 && self.pane_draggable(pane)
+    }
+
+    /// One that is alone in its tab can go to another one.
+    fn pane_draggable(&self, pane: &str) -> bool {
+        let Some(tab) = self.model.active_tab() else { return false };
+        if tab.zoomed.is_some() || !tab.root.find(pane).is_some_and(Node::is_pane) { return false; }
         let owner = self.shown_chrome().visible_blocks().into_iter().find(|n| matches!(n.content(), Some(Content::Context { .. })));
         inherited_movable(&tab.root, pane)
             .or_else(|| owner.and_then(|n| inherited_movable(self.shown_chrome(), &n.id)))
@@ -148,8 +179,8 @@ impl AppWindow {
     }
 
     fn pane_press(&mut self, what: Dragged, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let mut drag = PaneDrag { what, tab: None, down: at, at, moving: false, over: false, target: None };
-        if drag.pane().is_some_and(|pane| !self.pane_movable(pane)) { return; }
+        let mut drag = PaneDrag { what, tab: None, bar: None, peek: None, focus: None, down: at, at, moving: false, over: false, target: None };
+        if drag.pane().is_some_and(|pane| !self.pane_draggable(pane)) { return; }
         drag.tab = self.model.active_tab().map(|tab| tab.id.clone());
         self.pane_drag = Some(drag);
         cx.notify();
@@ -164,15 +195,86 @@ impl AppWindow {
 
     /// The pointer rests on another tab of the bar: that comes to the front, if this one is still dragged.
     pub(super) fn tab_rest(&mut self, tab: &str, on: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pane_drag.as_ref().is_some_and(|d| !d.over && d.what == Dragged::Tab(tab.to_owned())) { self.run("tab.select", json!({ "id": on }), window, cx); }
+        if self.pane_drag.as_ref().is_some_and(|d| !d.over && d.what == Dragged::Tab(tab.to_owned())) { self.peek_tab(on, window, cx); }
+    }
+
+    /// `pane.drag`: where the pointer is in a tab bar while a pane is dragged. `leave`: it left that.
+    pub(super) fn pane_over(&mut self, over: &str, leave: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.pane_drag.as_mut().filter(|d| !d.over && d.pane().is_some()) else { return };
+        // The next tab can say that it has the pointer before the last one says that it lost it.
+        if leave && d.bar.as_deref() != Some(over) { return; }
+        d.bar = (!leave).then(|| over.to_owned());
+        let at = d.at;
+        let target = d.moving.then(|| self.pane_target(at)).flatten();
+        self.pane_drag.as_mut().unwrap().target = target;
+        cx.notify();
+        if leave || over == NEW { return; }
+        let tab = over.to_owned();
+        self.resting = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.pane_drag.as_ref().is_some_and(|d| !d.over && d.bar.as_deref() == Some(&tab)) { this.peek_tab(&tab, window, cx); }
+            });
+        }));
+    }
+
+    /// Shows a tab with all its panes while something is dragged. Nothing else knows of it, and `end_peek` takes it back.
+    fn peek_tab(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(d) = self.pane_drag.as_mut().filter(|d| d.focus.is_none()) { d.focus = window.focused(cx); }
+        self.take_peek();
+        let front = self.model.active_tab().map(|tab| tab.id.clone());
+        if front.as_deref() != Some(tab) && let Some((space, one)) = self.model.spaces.iter().find_map(|space| Some((space, space.tab(tab)?))) {
+            let peek = Peek { space: self.model.active.clone(), of: (space.id.clone(), space.active.clone()), tab: tab.to_owned(), zoomed: one.zoomed.clone(), settled: one.settled, history: self.pane_history.clone(), agent: self.agent.clone() };
+            let Some(d) = self.pane_drag.as_mut() else { return };
+            d.peek = Some(peek);
+            self.model.select_tab(tab);
+            if let Some(tab) = self.model.tab_mut(tab) { tab.zoomed = None; }
+        }
+        self.sync(window, cx);
+        // Its panes are at their places once they are drawn.
+        cx.notify();
+    }
+
+    /// Something else changed during a drag: the place is where the pointer is, if it still is one.
+    pub(super) fn look_again(&mut self) {
+        let Some(at) = self.pane_drag.as_ref().filter(|d| d.moving).map(|d| d.at) else { return };
+        let target = self.pane_target(at);
+        if let Some(d) = &mut self.pane_drag { d.target = target; }
+    }
+
+    /// Whether the tab in front is only looked at.
+    pub(super) fn is_peeking(&self) -> bool { self.pane_drag.as_ref().is_some_and(|d| d.peek.is_some()) }
+
+    /// The model as it was before a tab was only looked at. What is gone meanwhile stays gone.
+    pub(super) fn take_peek(&mut self) {
+        let Some(peek) = self.pane_drag.as_mut().and_then(|d| d.peek.take()) else { return };
+        if let Some(space) = self.model.space_mut(&peek.of.0) && peek.of.1.as_ref().is_none_or(|tab| space.tab(tab).is_some()) { space.active.clone_from(&peek.of.1); }
+        if let Some(tab) = self.model.tab_mut(&peek.tab) {
+            tab.zoomed = peek.zoomed.clone().filter(|pane| tab.root.find(pane).is_some());
+            tab.settled = peek.settled;
+        }
+        if peek.space.as_ref().is_none_or(|space| self.model.space(space).is_some()) { self.model.active.clone_from(&peek.space); }
+        (self.pane_history, self.agent) = (peek.history, peek.agent);
+    }
+
+    /// The tab where the drag began is in front again, and the keyboard is where it was.
+    fn end_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.resting = None;
+        self.take_peek();
+        let Some(focus) = self.pane_drag.as_mut().and_then(|d| d.focus.take()) else { return };
+        self.sync(window, cx);
+        focus.focus(window, cx);
     }
 
     /// Escape ended a drag, and the button went up where this window didn't hear it.
-    pub(super) fn forget_pane_drag(&mut self, cx: &mut Context<Self>) {
-        if self.pane_drag.as_ref().is_some_and(|d| d.over) { self.cancel_pane_drag(cx); }
+    pub(super) fn forget_pane_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane_drag.as_ref().is_some_and(|d| d.over) { self.cancel_pane_drag(window, cx); }
     }
 
     pub(super) fn pane_dragged(&self) -> bool { self.pane_drag.as_ref().is_some_and(|d| !d.over) }
+
+    /// The pane that is dragged now, for tab bars.
+    pub(super) fn pane_in_hand(&self) -> Option<&str> { self.pane_drag.as_ref().filter(|d| d.moving && !d.over)?.pane() }
 
     /// The panes of the shown tab, as far as they are on the screen.
     fn panes_area(&self) -> Option<Bounds<Pixels>> {
@@ -180,14 +282,43 @@ impl AppWindow {
         self.bounds.borrow().get(&tab.shown().id).copied()
     }
 
+    /// The tab that the pointer is about: the shown one, or one of the bar.
+    fn about_tab(&self, d: &PaneDrag) -> Option<&Tab> {
+        if self.panes_area().is_some_and(|area| area.contains(&d.at)) { return self.model.active_tab(); }
+        self.model.tab(d.bar.as_deref()?)
+    }
+
+    /// Why the pane in the hand can't go where the pointer is, for a person.
+    fn why_not_there(&self, d: &PaneDrag) -> Option<String> {
+        let pane = d.pane()?;
+        self.model.tab_of(pane)?;
+        if let Some(tab) = self.about_tab(d) { return self.why_not_move(pane, shared::on(&tab.id)); }
+        // A tab of its own is on the machine where it runs.
+        (d.bar.as_deref() == Some(NEW)).then(|| self.why_not_move(pane, shared::on(&self.at_home(pane)))).flatten()
+    }
+
     fn pane_target(&self, at: Point<Pixels>) -> Option<Place> {
         let d = self.pane_drag.as_ref()?;
-        let (tab, area) = (self.model.active_tab()?, self.panes_area()?);
+        // It closed: what shows now was not chosen.
+        if d.peek.as_ref().is_some_and(|peek| self.model.tab(&peek.tab).is_none()) { return None; }
         let pane = d.pane();
-        match &d.what {
-            Dragged::Tab(id) => if self.model.tab(id).is_none() || *id == tab.id || self.why_not_merge(id, &tab.id).is_some() { return None; },
-            _ => if d.tab.as_ref() != Some(&tab.id) || tab.zoomed.is_some() { return None; },
+        let area = self.panes_area().filter(|area| area.contains(&at));
+        if let Some(pane) = pane {
+            let own = self.model.tab_of(pane)?;
+            let alone = own.root.panes().len() == 1;
+            if self.why_not_there(d).is_some() { return None; }
+            if area.is_none() {
+                return match d.bar.as_deref()? {
+                    NEW => (!alone || self.is_shown_from_elsewhere(pane)).then_some(Place::New),
+                    tab => (*tab != own.id && self.model.tab(tab).is_some()).then(|| Place::Tab(tab.to_owned())),
+                };
+            }
+            if alone && self.model.active_tab()?.id == own.id { return None; }
         }
+        let (tab, area) = (self.model.active_tab()?, area?);
+        if let Dragged::Tab(id) = &d.what && (self.model.tab(id).is_none() || *id == tab.id || self.why_not_merge(id, &tab.id).is_some()) { return None; }
+        // In another tab it has no place yet.
+        let pane = pane.filter(|pane| tab.root.find(pane).is_some());
         let bounds = self.bounds.borrow();
         // A small move on its own header is no wish to go to the edge above it.
         let row = pane.and_then(|pane| Some(top_strip(*bounds.get(pane)?, self.pane_grip_rows.borrow().get(pane).copied().unwrap_or(STRIP).max(OUTER), at)));
@@ -196,19 +327,20 @@ impl AppWindow {
         }
         tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && Some(n.id.as_str()) != pane)
             .find_map(|n| Some(Place::Pane(n.id.clone(), drop_zone(*bounds.get(&n.id)?, at)?)))
-            // A tab trades places with nobody.
+            // Nobody in another tab trades places with it, nor with a tab.
             .map(|place| match place { Place::Pane(id, None) if pane.is_none() => Place::Pane(id, Some(Edge::Right)), place => place })
     }
 
-    fn pane_move(&mut self, at: Point<Pixels>, pressed: bool, cx: &mut Context<Self>) {
+    fn pane_move(&mut self, at: Point<Pixels>, pressed: bool, window: &mut Window, cx: &mut Context<Self>) {
         let area = self.panes_area();
         let Some(d) = self.pane_drag.as_mut() else { return };
         if !pressed {
-            self.cancel_pane_drag(cx);
+            self.cancel_pane_drag(window, cx);
             return;
         }
         if d.over { return; }
         d.at = at;
+        if area.is_some_and(|area| area.contains(&at)) { d.bar = None; }
         let far = (at.x - d.down.x).abs().max((at.y - d.down.y).abs()) >= settings::z(4.);
         let was = d.moving;
         d.moving = match &d.what {
@@ -217,27 +349,49 @@ impl AppWindow {
             // Back over the bar, that one has it again.
             Dragged::Tab(_) => far && area.is_some_and(|area| area.contains(&at)),
         };
-        if !d.moving && !was { return; }
+        let (moving, pane) = (d.moving, d.pane().is_some());
+        if d.peek.as_ref().is_some_and(|peek| self.model.tab(&peek.tab).is_none()) { self.end_peek(window, cx); }
+        if !moving && !was { return; }
+        // The bar marks the tab under the pointer from now on.
+        if moving != was && pane { self.publish(cx); }
+        let d = self.pane_drag.as_ref().unwrap();
         let target = d.moving.then(|| self.pane_target(at)).flatten();
         self.pane_drag.as_mut().unwrap().target = target;
         cx.notify();
     }
 
     /// Escape: all stays as it was.
-    pub(super) fn stop_pane_drag(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_pane_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_peek(window, cx);
         if let Some(drag) = &mut self.pane_drag { (drag.over, drag.moving, drag.target) = (true, false, None); }
+        self.publish(cx);
         cx.notify();
     }
 
-    pub(super) fn cancel_pane_drag(&mut self, cx: &mut Context<Self>) {
+    fn cancel_pane_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_peek(window, cx);
         if self.pane_drag.take().is_some() {
+            self.publish(cx);
             cx.notify();
         }
     }
 
+    /// The same as `pane.move`, and with an edge of all of the tab the second half of it, in one write.
+    fn drop_in(&mut self, pane: &str, to: &str, place: &str, all: Option<Edge>, window: &mut Window, cx: &mut Context<Self>) {
+        match self.move_pane(&json!({ "pane": pane, "to": to, "place": if to == "tab" { Value::Null } else { place.into() } })) {
+            Ok(moved) => if let Some(edge) = all && let Some(pane) = moved["pane"].as_str() && let Some(tab) = self.model.move_to_edge(pane, edge) { self.share_tab(&tab); },
+            Err(why) => self.command_error("pane.move", &why, window, cx),
+        }
+        self.sync(window, cx);
+    }
+
     fn pane_release(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let target = self.pane_target(at);
+        let front = self.model.active_tab().map(|tab| tab.id.clone());
+        // All is as it was first. What is dropped brings its tab to the front.
+        if target.is_some() { self.take_peek(); self.resting = None; } else { self.end_peek(window, cx); }
         let Some(d) = self.pane_drag.take() else { return false };
+        self.publish(cx);
         cx.notify();
         if d.over { return true; }
         if !d.moving {
@@ -249,42 +403,77 @@ impl AppWindow {
             (Dragged::Tab(tab), Some(place)) => {
                 let (to, edge) = match place {
                     Place::Pane(pane, edge) => (Some(pane), edge.unwrap_or(Edge::Right)),
-                    Place::All(edge) => (self.model.active_tab().map(|tab| tab.id.clone()), edge),
+                    Place::All(edge) => (front, edge),
+                    Place::Tab(_) | Place::New => return true,
                 };
-                let place = match edge { Edge::Left => "left", Edge::Right => "right", Edge::Top => "up", Edge::Bottom => "down" };
-                self.run("tab.merge", json!({ "id": tab, "to": to, "place": place }), window, cx);
+                self.run("tab.merge", json!({ "id": tab, "to": to, "place": side_of(edge) }), window, cx);
             }
-            (Dragged::Grip(pane) | Dragged::Header(pane, _), Some(place)) => if let Err(why) = self.require_document(shared::on(pane)) {
-                self.command_error("pane.move", &why, window, cx);
-            } else if self.pane_movable(pane) {
+            (Dragged::Grip(pane) | Dragged::Header(pane, _), Some(place)) => {
+                let here = self.model.tab_of(pane).map(|tab| tab.id.clone()) == front;
                 match place {
+                    Place::Tab(tab) => self.drop_in(pane, &tab, "right", None, window, cx),
+                    Place::New => self.drop_in(pane, "tab", "right", None, window, cx),
+                    Place::Pane(target, edge) if !here => self.drop_in(pane, &target, side_of(edge.unwrap_or(Edge::Right)), None, window, cx),
+                    Place::All(edge) if !here => if let Some(tab) = front { self.drop_in(pane, &tab, "right", Some(edge), window, cx); },
                     Place::Pane(target, edge) => if self.model.move_pane(pane, &target, edge) {
                         match edge { Some(edge) => self.share_move(pane, &target, edge), None => self.share_swap(pane, &target) }
+                        self.sync(window, cx);
                     },
-                    Place::All(edge) => if let Some(tab) = self.model.move_to_edge(pane, edge) { self.share_tab(&tab); },
+                    Place::All(edge) => if let Some(tab) = self.model.move_to_edge(pane, edge) { self.share_tab(&tab); self.sync(window, cx); },
                 }
-                self.sync(window, cx);
-            },
+            }
         }
         cx.defer_in(window, |this, window, cx| this.restore_focus(window, cx));
         true
     }
 
-    /// What the pointer says while a tab is over the panes.
+    /// What a pane is called, as its header says it.
+    fn pane_called(&self, pane: &str) -> Option<String> {
+        let node = self.model.tab_of(pane)?.root.find(pane)?;
+        Some(match node.terminal() {
+            Some(terminal) => self.names_of(terminal).short,
+            None => node.title.clone().or_else(|| match node.content() { Some(Content::Mod { name, .. }) => Some(name.clone()), _ => None })?,
+        })
+    }
+
+    /// Where the pane in the hand goes, for a person.
+    fn place_called(&self, d: &PaneDrag) -> Option<String> {
+        let beside = |pane: &str, edge: Edge| Some(format!("{} {}", word_of(edge), self.pane_called(pane)?));
+        match d.target.as_ref()? {
+            Place::Pane(pane, Some(edge)) => beside(pane, *edge),
+            Place::Pane(pane, None) => Some(format!("trades places with {}", self.pane_called(pane)?)),
+            Place::All(edge) => Some(format!("{} all of this tab", word_of(*edge))),
+            Place::Tab(tab) => beside(&self.model.tab(tab)?.focused_pane()?, Edge::Right),
+            Place::New => Some("a tab of its own".into()),
+        }
+    }
+
+    /// What the pointer says while a tab or a pane is dragged: its name, and where it goes or why it can't.
     pub(super) fn drag_label(&self) -> Option<(String, Option<String>)> {
         let d = self.pane_drag.as_ref().filter(|d| d.moving)?;
-        let Dragged::Tab(id) = &d.what else { return None };
+        let Dragged::Tab(id) = &d.what else {
+            let pane = d.pane()?;
+            let own = self.model.tab_of(pane)?;
+            // With the last pane of its last tab a space goes, too.
+            let goes = d.target.as_ref().filter(|_| own.root.panes().len() == 1).and_then(|_| self.goes_with(&own.id, &self.about_tab(d)?.id));
+            let place = self.place_called(d).map(|place| goes.map_or(place.clone(), |goes| format!("{place}. {goes}")));
+            return Some((self.pane_called(pane)?, self.why_not_there(d).or(place)));
+        };
         let to = self.model.active_tab()?;
         let more = self.why_not_merge(id, &to.id).or_else(|| d.target.as_ref().and_then(|_| self.goes_with(id, &to.id)));
         Some((self.tab_title(self.model.tab(id)?), more))
     }
 
     pub(super) fn pane_drag_layer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let moving = self.pane_drag.as_ref().is_some_and(|d| d.moving || !d.over && matches!(d.what, Dragged::Grip(_)));
+        // A tab bar has to hear where the pointer is, so only the panes are covered.
+        let over_panes = |at: Point<Pixels>| self.panes_area().is_some_and(|area| area.contains(&at));
+        let moving = self.pane_drag.as_ref().is_some_and(|d| if d.moving { over_panes(d.at) } else { !d.over && matches!(d.what, Dragged::Grip(_)) });
         let preview = self.pane_drag.as_ref().and_then(|d| d.target.as_ref()).and_then(|place| {
             let b = match place {
                 Place::Pane(id, edge) => half(*self.bounds.borrow().get(id)?, *edge),
                 Place::All(edge) => half(self.panes_area()?, Some(*edge)),
+                // The bar marks these.
+                Place::Tab(_) | Place::New => return None,
             };
             Some(div().absolute().left(b.origin.x).top(b.origin.y).w(b.size.width).h(b.size.height)
                 .bg(c("accent").opacity(0.18)).border_2().border_color(c("accent")).into_any_element())
@@ -309,11 +498,11 @@ impl AppWindow {
             |_, _, _| {},
             move |_, _, window, _| {
                 let t = this.clone();
-                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
                         let _ = t.update(cx, |this, cx| {
                             this.pane_hover(ev.position, cx);
-                            this.pane_move(ev.position, ev.pressed_button == Some(MouseButton::Left), cx);
+                            this.pane_move(ev.position, ev.pressed_button == Some(MouseButton::Left), window, cx);
                         });
                     }
                 });
@@ -326,6 +515,14 @@ impl AppWindow {
             },
         ).absolute().size_full()).into_any_element()
     }
+}
+
+fn side_of(edge: Edge) -> &'static str {
+    match edge { Edge::Left => "left", Edge::Right => "right", Edge::Top => "up", Edge::Bottom => "down" }
+}
+
+fn word_of(edge: Edge) -> &'static str {
+    match edge { Edge::Left => "left of", Edge::Right => "right of", Edge::Top => "above", Edge::Bottom => "below" }
 }
 
 /// Whether the pane has all of this edge of the tab already.

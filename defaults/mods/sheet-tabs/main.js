@@ -100,7 +100,12 @@ export default class Tabs extends View {
     this.resting?.cancel();
     this.resting = null;
     if (on && this.pressed !== null && this.pressed !== id)
-      this.resting = cx.timer.after(500, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
+      this.resting = cx.timer.after(300, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
+  }
+
+  // The app drags a pane. It only has to hear which tab the pointer is over, or that it is beside them.
+  over(id, on) {
+    if (panes().some(p => p.dragged)) run("pane.drag", on ? { over: id } : { over: id, leave: true });
   }
 
   // The scroll position only settles after layout: look once things have moved.
@@ -309,10 +314,12 @@ export default class Tabs extends View {
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
     const narrowTab = tabWidth < 145;
 
+    // The label at the pointer says it all then: no tooltip covers that.
+    const dragged = allPanes.some(p => p.dragged);
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, icon, label, action, round = false, size = round ? 22 : 24) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
       .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
+      .accessibility_label(label).when(!dragged, el => el.tooltip(label)).on_mouse_down("left", stop).on_click(action).child(icon);
     const item = (c, i) => {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
       const program = lead?.program;
@@ -325,10 +332,10 @@ export default class Tabs extends View {
         .relative().text_color(ink)
         // The line under it is all that marks the tab you are in.
         .when(c.active, el => el.font_medium().child(div().id("tab-indicator").absolute().left(squeeze ? 4 : 9).right(squeeze ? 4 : 9).bottom(0).h(2).rounded(1).bg(t.accent))
-          .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 4))).tooltip(name)))
-        .when(!c.active, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
+          .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 4))).when(!dragged, el => el.tooltip(name))))
+        .when(!c.active || dragged, el => el.hover(s => s.bg(dragged ? `${t.accent}2e` : t.hover).text_color(t.foreground)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) { this.let_go(); run("tab.rename", { id: c.id }); return; } this.pressed = c.id; run("tab.drag", { id: c.id }); })
-        .on_hover((on, cx) => this.rest(c.id, on, cx))
+        .on_hover((on, cx) => { this.rest(c.id, on, cx); this.over(c.id, on); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.let_go();
           // A tab keeps its place among those of its machine.
@@ -336,7 +343,7 @@ export default class Tabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }); })
-        .when(far.length > 0, el => el.child(div().id(`tab-far-${c.id}`).flex_none().tooltip(far.map(m => `${machineLabel(m)}${isAway(m) ? " (away)" : ""}`).join(", "))
+        .when(far.length > 0, el => el.child(div().id(`tab-far-${c.id}`).flex_none().when(!dragged, el => el.tooltip(far.map(m => `${machineLabel(m)}${isAway(m) ? " (away)" : ""}`).join(", ")))
           .child(svg(`mods/workspace-chrome/${lost ? "server-off" : "server"}.svg`).size(13).text_color(lost ? t.blocked : quiet(t)))))
         .when(Boolean(this.admin) && !c.part.machine, el => el.child(div().flex_none().tooltip("Runs as administrator").child(svg("mods/sheet-tabs/admin.svg").size(14).text_color(t.muted))))
         .when(Boolean(program?.icon), el => el.child(div().flex_none()
@@ -427,9 +434,10 @@ export default class Tabs extends View {
         .when(hiddenLeft.length > 0, el => el.child(fade("left")))
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
-      .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
+      // The + and what is free beside it: a pane that is let go there gets a tab of its own.
+      .child(h_flex().id("tab-free").h(TAB_HEIGHT).self_end().flex_1().min_w(24).items_center().rounded_t(7).on_hover(on => this.over("new", on))
+        .when(dragged, el => el.hover(s => s.bg(`${t.accent}2e`)))
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
-      .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))

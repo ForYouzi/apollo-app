@@ -407,7 +407,7 @@ Properties any node can have:
   On a resizable boundary, the divider's optional `hover` color shows while the pointer
   is over it and `active` while dragging (default: `hover`), e.g.
   `{ "width": 1, "color": "#00000000", "hover": "accent" }` shows a line only then.
-- `movable` (default true): panes can be dragged by their header or the app's top-center grip within a split tab.
+- `movable` (default true): panes can be dragged by their header or the app's top-center grip within their tab and to other tabs.
   Unlike `resizable`, it inherits: the nearest explicit ancestor wins, through the
   tab tree and then the layout's tab block and its ancestors. Root `"movable": false`
   opts the layout out. Composition terminal blocks aren't tab panes and never drag.
@@ -416,7 +416,9 @@ Properties any node can have:
   tabs don't drag. The grip appears on top-edge hover, regardless of the header's position or
   presence. A header on top drags once the pointer leaves its row, unless the mod stops the mouse
   down; header mods don't need drag handlers. `panes()` exposes `movable`.
-  A tab bar's tab is dragged over the panes with `tab.drag`. Its middle counts as the right side.
+  A tab bar's tab is dragged over the panes with `tab.drag`. Its middle counts as the right side, and so does that of a pane from another tab.
+  A bar takes part in the drag of a pane, too: while one of `panes()` has `dragged`, it says with `pane.drag {over, leave?}` when the
+  pointer comes to a tab (its id) or to the free part beside the tabs (`"new"`), and when it leaves that, and marks it. The app does the rest.
 - `floating`: blocks over this node (below).
 - `window_drag: true`: dragging the node moves the window, a double-click
   maximizes it. A mod's own control inside opts out by stopping the press:
@@ -957,7 +959,7 @@ The main ones:
   `to` is the id of a pane, to go beside that one, or of a tab, beside all of it; `place` is `"right"` (default),
   `"left"`, `"up"` or `"down"`. Its name goes, but a tab with one pane gives that pane the name. In another
   space its panes get new ids, and a space closes with its last tab. The answer is `{space, tab, pane}`, and without `to` a person is asked.
-  The way back is `pane.move {to: "tab"}`, once for each pane), `tab.drag {id, to?}` (for a tab bar, on mouse down:
+  The way back is `pane.move {to: "tab"}`, once for each pane), `pane.drag {over, leave?}` (for a tab bar, while a pane is dragged), `tab.drag {id, to?}` (for a tab bar, on mouse down:
   let go over a pane, the tab goes there. With `to`, when the pointer rests on that other tab: it comes to the front if `id` is still dragged),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
@@ -976,7 +978,7 @@ The main ones:
   new one 30%), `pane.close {pane?, confirmed?, named?}`,
   `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
   tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
-  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Into a tab of another machine the program doesn't
+  pane; or the id of a pane, beside that one, `place` `"right"` (default), `"left"`, `"up"` or `"down"`. Into a tab of another machine the program doesn't
   move: it runs on where it is, and is only seen there. `"tab"` gives it back a tab of its own on its machine.
   `"left"`, `"right"`, `"up"` or `"down"` is one step in its tab: past the pane on that side, into the row or
   column there, or out of its own; several steps reach every arrangement, and at the edge, in a zoomed tab or
