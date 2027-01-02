@@ -215,9 +215,10 @@ export default class Picker extends View {
     const quiet = groups.filter((p) => !p.w.status && p.ctxs.length);
     busy.sort((a, b) => (b.w.status === "blocked") - (a.w.status === "blocked"));
     const out = [];
-    // Those in the background have no tab to go to: a row for each.
-    const names = new Map();
-    const back = agents().filter((a) => a.background && !moving).map((a) => {
+    // Those in the background have no tab to go to: a row for each. Nor has one whose starter closed, with those it started.
+    const names = new Map(), alone = new Set();
+    for (const a of agents()) if (a.background || !a.pane && (a.starter_closed || alone.has(a.starter))) alone.add(a.address);
+    const back = agents().filter((a) => alone.has(a.address) && !moving).map((a) => {
       const k = terms.get(a.address) ?? a, name = a.names.short;
       names.set(name, (names.get(name) ?? 0) + 1);
       return { kind: "agent", id: `agent-${a.address}`, agent: a.address, status: a.status, name, who: a.program?.name ?? "agent", hint: a.space_name, says: [k.name, k.title] };
