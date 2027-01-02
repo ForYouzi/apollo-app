@@ -240,7 +240,9 @@ export default class Picker extends View {
     if (this.merge) return out;
     if (this.move) {
       const named = groups.map(({ w }) => w).filter((w) => words.every((word) => w.name.toLowerCase().includes(word)));
-      for (const w of named) out.push({ kind: "new", w });
+      // A space on several machines is one name: each of its parts says which machine it is on.
+      const where = (w) => groups.some((o) => o.w.name === w.name && (o.w.machine ?? null) !== (w.machine ?? null)) ? ` on ${w.machine ? machineLabel(w.machine) : "this computer"}` : "";
+      for (const w of named) out.push({ kind: "new", w, where: where(w) });
       // A new space is on the machine where it runs.
       if (!gone.some((m) => m !== (home?.machine ?? null) && this.closed(m))) out.push({ kind: "space", machine: null });
       return out;
@@ -356,7 +358,7 @@ export default class Picker extends View {
       }
       const on = r === sel;
       if (r.kind === "new" || r.kind === "space") {
-        const label = r.kind === "new" ? (r.w ? `new tab in ${r.w.name}` : "new tab") : r.machine ? `new space on ${machineLabel(r.machine)}` : "new space";
+        const label = r.kind === "new" ? (r.w ? `new tab in ${r.w.name}${r.where}` : "new tab") : r.machine ? `new space on ${machineLabel(r.machine)}` : "new space";
         return h_flex()
           .id(r.kind === "new" ? `pk-new${r.w ? `-${r.w.id}` : ""}` : `pk-space-${r.machine ?? "here"}`)
           .mx(4)

@@ -695,6 +695,17 @@ test("asked where a pane goes, it lists the other tabs, a new tab in each space 
   expect(said()).toEqual([["ctx", "w2:t1"], ["new", "w2"], ["space", null]]);
   expect(view.render()).toBeDefined();
   // One of a machine that is away stays where it is, among its own.
+  // Two that would read the same say their machine, and only those.
+  boxIsThere = true;
+  const labels = () => testSpaces.map(({ id }) => find(view.render(), `pk-new-${id}`).nodes.at(-1) as any);
+  expect(labels()).toEqual(["new tab in storefront", "new tab in docs", "new tab in there"]);
+  Object.assign(testSpaces[0], { group: "g-1" }); Object.assign(testSpaces[2], { group: "g-1", name: "storefront" });
+  expect(labels()).toEqual(["new tab in storefront on this computer", "new tab in docs", "new tab in storefront on box"]);
+  Object.assign(testSpaces[0], { group: null }); Object.assign(testSpaces[2], { group: null, name: "there" });
+  testSpaces[1].name = "storefront";
+  expect(labels()).toEqual(["new tab in storefront", "new tab in storefront", "new tab in there"]);
+  testSpaces[1].name = "docs";
+  boxIsThere = false;
   testPanes.push({ pane: "box/w1:p1", tab: "box/w1:t1", terminal: "box/t1" });
   view.filter = ""; view.move = "box/w1:p1";
   expect(said()).toEqual([["new", "box/w1"], ["space", null]]);
