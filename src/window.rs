@@ -2465,7 +2465,7 @@ impl AppWindow {
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, props }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "agent_terminal": null, "agent_name": null, "names": null, "focused": focused, "zoomed": zoomed, "veil": fades(&p.id), "movable": self.pane_movable(&p.id), "dragged": self.pane_in_hand() == Some(&p.id) }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "props": props, "tab": ctx.id, "title": name, "name": p.title, "default_name": m.default_pane_name(pr, p, &home), "shown": null, "agent_terminal": null, "agent_name": null, "names": null, "focused": focused, "zoomed": zoomed, "veil": fades(&p.id), "movable": self.pane_movable(&p.id), "dragged": self.pane_in_hand() == Some(&p.id) }));
                         continue;
                     }
                     let Some(addr) = p.terminal() else { continue };
@@ -2475,7 +2475,7 @@ impl AppWindow {
                     });
                     panes.push(json!({
                         "pane": p.id, "terminal": addr, "tab": ctx.id, "title": title.clone().unwrap_or_default(), "name": p.title, "default_name": m.default_pane_name(pr, p, &home),
-                        "agent_terminal": self.agent_in(&p.id), "agent_name": self.terminal_in(&p.id).and_then(|t| self.agent_name(&t).map(str::to_owned)),
+                        "shown": self.swapped.get(&p.id), "agent_terminal": self.agent_in(&p.id), "agent_name": self.terminal_in(&p.id).and_then(|t| self.agent_name(&t).map(str::to_owned)),
                         "names": self.names_of(&self.terminal_in(&p.id).unwrap_or_else(|| addr.to_owned())),
                         "cwd": self.cwds.get(addr), "branch": m.branches.get(addr),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),

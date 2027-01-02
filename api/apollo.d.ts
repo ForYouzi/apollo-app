@@ -331,6 +331,9 @@ export interface PaneInfo {
   /** Its folder and its number in the space, "storefront #1"; for a mod pane, the space and that number.
    *  The number stays until the pane closes. */
   default_name: string;
+  /** What terminal.show put in the place of its own terminal, or null. `shown ?? terminal` is what a person sees
+   *  there, and where that runs. */
+  shown?: string | null;
   /** The agent this pane shows now (its own terminal's, or a swapped-in one's), or null. */
   agent_terminal?: string | null;
   /** The name someone gave that agent (`agent.rename`), or null. */

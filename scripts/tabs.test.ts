@@ -182,6 +182,9 @@ test("the + menu starts a tab of this space on another machine", async () => {
   const menu = new Menu(), tasks: Promise<void>[] = [], cx: any = { notify() {}, focus_handle: () => ({ focus() {} }), spawn: (run: any) => tasks.push(run(cx)) };
   menu.init({}, cx);
   await Promise.all(tasks);
+  // Also while something of here is shown in the place of that one.
+  Object.assign(open[1], { shown: "t9" });
+  expect(works()).toBe(1);
   const places = () => all(menu.render(), (el) => String(el.calls.id?.[0]).startsWith("on-")).map((el) => el.calls.id[0]);
   // In the order of core's list, without one that is away and without the devices of a network.
   expect(places()).toEqual(["on-local", "on-trainer", "on-devbox"]);

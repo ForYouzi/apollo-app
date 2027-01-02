@@ -260,6 +260,11 @@ test("the header of a pane fades with the pane, but not what its agent needs", a
     expect(draw({ veil: 0.3, status: "working" }).get("mods/workspace-chrome/spinner.svg")).toBe(1);
     expect(draw({ veil: 0.3, status: "done" }).get("filled #00ff00")).toBe(1);
     expect(draw({ veil: 0.3 }, false).get("devbox")).toBe(1);
+    // It says where what it shows now runs: a helper of devbox in the pane of an agent here, and the other way round.
+    for (const [pane, connected, says] of [[{ terminal: "t1", shown: "devbox/t9" }, true, [true, true]], [{ terminal: "t1", shown: "devbox/t9" }, false, [true, false]], [{ shown: "t9" }, true, [false, true]], [{ shown: "t9" }, false, [false, false]]] as const) {
+      const header = draw(pane, connected);
+      expect([pane, connected, ["devbox", "Needs you"].map((text) => header.has(text))]).toEqual([pane, connected, says as any]);
+    }
   }
 });
 

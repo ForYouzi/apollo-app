@@ -37,7 +37,7 @@ function savedPanels() {
 
 // A space on several machines has a part on each, with the same mark. Its tabs are those of all of them.
 const partsOf = space => space?.group ? spaces().filter(s => s.group === space.group) : space ? [space] : [];
-const isAway = machine => machines().some(m => m.name === machine && !m.connected);
+const isAway = machine => Boolean(machine) && machines().some(m => m.name === machine && !m.connected);
 
 // The sign for another machine has a color of its own: no space has it. The sidebar has the same.
 const quiet = t => { const [a, b] = [t.ansi4, t.muted].map(color => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color)?.slice(1).map(part => parseInt(part, 16)));
@@ -45,14 +45,16 @@ const quiet = t => { const [a, b] = [t.ansi4, t.muted].map(color => /^#([0-9a-f]
 
 // How a tab is when something in it is on a machine which is away: by the others in it.
 const WORST = ["blocked", "done", "working", "idle"];
-const statusOf = (tab, all) => WORST.find(status => all.some(p => p.tab === tab.id && p.status === status && !((p.terminal ?? "").includes("/") && isAway(p.terminal.split("/")[0])))) ?? null;
+const hostOf = id => id?.includes("/") ? id.split("/")[0] : null;
+const isLost = p => isAway(hostOf(p.terminal)); // Its status is that of its own terminal, whatever it shows now.
+const statusOf = (tab, all) => WORST.find(status => all.some(p => p.tab === tab.id && p.status === status && !isLost(p))) ?? null;
 
-// The other machines that something in a tab runs on. The header of each pane names its own.
-const machinesIn = (tab, all) => [...new Set(all.filter(p => p.tab === tab.id).map(p => p.terminal || p.pane || "").filter(id => id.includes("/")).map(id => id.split("/")[0]))];
+// The other machines that something in a tab runs on, as its panes show it now. The header of each pane names its own.
+const machinesIn = (tab, all) => [...new Set(all.filter(p => p.tab === tab.id).map(p => hostOf(p.shown || p.terminal || p.pane)).filter(Boolean))];
 
 function tabsOf(space, all) {
   return partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id,
-    status: [part.machine, ...machinesIn(tab, all)].some(machine => machine && isAway(machine)) ? statusOf(tab, all) : tab.status })));
+    status: isAway(part.machine) || all.some(p => p.tab === tab.id && isLost(p)) ? statusOf(tab, all) : tab.status })));
 }
 
 export default class Tabs extends View {

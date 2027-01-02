@@ -104,3 +104,8 @@ test("a folded machine keeps nothing from being looked up while the boxes are sp
   };
   expect([due("space"), due("machine"), due("space", "spaces")]).toEqual([true, false, false]);
 });
+
+test("the machine in front is that of what a pane shows now", () => {
+  const front = (pane: object) => { const { view, state } = sidebar("machine", { panes: [{ pane: "p1", tab: "t2", terminal: "t1", focused: true, ...pane }] }); return view.machineInFront(state.spaces); };
+  expect([front({}), front({ shown: null }), front({ shown: "devbox/t9" }), front({ terminal: "devbox/t1", shown: "t9" })]).toEqual([null, null, "devbox", null]);
+});

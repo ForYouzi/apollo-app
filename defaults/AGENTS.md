@@ -127,7 +127,8 @@ the highlighted line shows where it will land.
   a machine, and devices of an Apollo Network keep their spaces apart. A tab bar of your own shows
   `spaces().filter((s) => s.group && s.group === space.group)`, or only `space` without a `group`.
 - **A tab can show programs of several machines.** `panes()` has each where it is seen: its `tab` is in the space of one
-  machine, and its `terminal` (`box/t7`) says where the program runs. So never take the machine of a space for that of a pane. A split
+  machine, and its `terminal` (`box/t7`) says where the program runs; while `terminal.show` has another one in its place, `shown`
+  is that one. So never take the machine of a space for that of a pane. A split
   beside one starts on that one's machine. Closing it ends the program there; while its machine is away only the pane
   goes, and the program runs on. A space with nothing of its own to see is not in `spaces()` meanwhile.
 - A **space**, or a part of one, is a place to work, on one machine: this one, or another
