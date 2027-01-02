@@ -255,7 +255,7 @@ test("an editor in a terminal opens on the machine of the files", async () => {
   let open: { id: string; active?: boolean; machine: string | null; group?: string }[] = [];
   const ran: unknown[][] = [];
   const { openIn } = new Function("exec", "run", "spaces", editorsSource.replace(/^import .*;\n/gm, "").replace(/^export /gm, "") + "\nreturn { openIn };")(
-    null, (...call: unknown[]) => ran.push(call), () => open);
+    null, (...call: unknown[]) => ran.push(call), () => structuredClone(open)); // As the app does it, each call has objects of its own.
   const vim = { path: "/usr/bin/vim", term: true, at: (file: string, line: number) => [`+${line}`, file] };
   const opened = async (on: string | null, space?: string) => {
     ran.length = 0;
@@ -269,6 +269,9 @@ test("an editor in a terminal opens on the machine of the files", async () => {
   expect(await opened(null)).toEqual(["tab.new", expect.objectContaining({ space: "a", name: "a.rs" })]);
   expect(await opened(null, "b")).toEqual(["tab.new", expect.objectContaining({ space: "b" })]);
   expect(await opened("far")).toEqual(["tab.new", expect.objectContaining({ space: "far/c" })]);
+  open = [other, local, far];
+  expect(await opened(null)).toEqual(["tab.new", expect.objectContaining({ space: "a" })]);
+  open = [local, other, far];
   expect(await opened("far", "a")).toEqual(["tab.new", expect.objectContaining({ space: "far/c" })]);
   expect(await opened(null, "far/c")).toEqual(["tab.new", expect.objectContaining({ space: "a" })]);
   // The part that the same space has there comes before another space.
