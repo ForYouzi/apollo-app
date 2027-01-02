@@ -32,6 +32,7 @@ const NAMED = [
   ["tab.close", {}, "Tab", "Close tab", "tab kill"],
   ["tab.next", {}, "Tab", "Next tab", "tab"],
   ["tab.prev", {}, "Tab", "Previous tab", "tab"],
+  ["tab.merge", {}, "Tab", "Move tab into…", "merge join another split panes"],
   ["tab.settle", {}, "Tab", "Put tab away", "settle hide later"],
   ["pane.split", { direction: "right" }, "Pane", "Split right", "vertical"],
   ["pane.split", { direction: "down" }, "Pane", "Split down", "horizontal"],
@@ -41,7 +42,8 @@ const NAMED = [
   ["pane.next", {}, "Pane", "Next pane", "focus cycle"],
   ["pane.prev", {}, "Pane", "Previous pane", "focus cycle"],
   ["pane.last", {}, "Pane", "Go back to the last pane", "focus before return toggle"],
-  ...["left", "right", "up", "down"].map((d) => ["pane.swap", { direction: d }, "Pane", `Swap pane ${d}`, "move"]),
+  ...["left", "right", "up", "down"].map((d) => ["pane.move", { to: d }, "Pane", `Move pane ${d}`, "arrange split beside above below"]),
+  ...["left", "right", "up", "down"].map((d) => ["pane.swap", { direction: d }, "Pane", `Swap pane with the one ${{ left: "on the left", right: "on the right", up: "above", down: "below" }[d]}`, "trade exchange"]),
   ...["left", "right", "up", "down"].map((d) => ["pane.resize", { direction: d }, "Pane", `Move pane border ${d}`, "resize size bigger smaller wider"]),
   ["pane.move", {}, "Pane", "Move pane to…", "another tab space send"],
   ["pane.move", { to: "tab" }, "Pane", "Move pane to a new tab", "break out"],
@@ -98,12 +100,13 @@ const PAGES = [["look", "look"], ["keyboard", "Option key"], ["agents", "agents"
 // Every action a person can do is in this list: scripts/actions.test.ts compares it with the commands,
 // the menus and the keys. These get their entries further down, when there is something they can act on.
 const BY_STATE = new Set([
-  "tab.move", "tab.unsettle", "space.move", "space.color", "agent.focus", "agent.background", "agent.sort", "terminal.pin", "terminal.right_click",
+  "tab.move", "tab.unsettle", "space.move", "space.color", "space.join", "space.leave", "agent.focus", "agent.background", "agent.sort", "sidebar.group", "terminal.pin", "terminal.right_click",
   "terminal.peek", "terminal.keep", "terminal.kill", "terminal.park", "terminal.start_again", "worktree.new", "worktree.open", "worktree.remove", "layout.toggle", "layout.show", "layout.hide", "layout.resize", "layout.select",
   "machine.connect", "machine.disconnect", "machine.rename", "machine.update", "machine.remove", "app.theme",
 ]);
 // These are left out, and why.
 const LEFT_OUT = {
+  "tab.drag": "what a tab bar says while the pointer has a tab",
   "space.select": "Go to space or tab… lists them by name",
   "tab.select": "Go to space or tab… lists them by name",
   "pane.focus": "Focus pane left, Next pane and the like go to one",
@@ -305,12 +308,26 @@ function hereEntries(terminal) {
     add("Agent", `Interrupt helper: ${name}`, "agent.interrupt", of, "sub-agent stop", undefined, child);
     add("Agent", `End helper: ${name}`, "terminal.kill", of, "sub-agent kill close", undefined, child);
   }
+  add("Window", `Group by ${shared("sidebar.group") === "space" ? "machine" : "space"}`, "sidebar.group", {}, "sidebar machines spaces view switch");
   const grouped = shared("agents.sort") === "grouped";
   add("Agent", grouped ? "Sort agents by priority" : "Group agents by space", "agent.sort", { by: grouped ? "priority" : "space" }, "order list");
   if (own?.waiting) add("Terminal", "Start in another folder…", "terminal.start_again", { terminal }, "again missing gone conversation");
   if (own) {
     const program = own.labels?.["apollo.right-click"] === "program";
     add("Pane", program ? "Use Apollo right-click menu" : "Send right-clicks to pane", "terminal.right_click", { terminal, to: program ? "menu" : "program" }, "mouse");
+  }
+  // A space on several machines has a part on each, with the same mark.
+  const key = (s) => s.group ?? s.id, parts = space ? spaces().filter((s) => key(s) === key(space)) : [], taken = new Set(parts.map((s) => s.machine ?? null));
+  const network = (name) => machineRecords()?.find((m) => m.name === name)?.network, closed = (name) => Boolean(name) && (network(name) || machines().some((m) => m.name === name && !m.connected));
+  if (space && ![...taken].some(closed) && spaces().some((s) => key(s) !== key(space) && !spaces().some((o) => key(o) === key(s) && (taken.has(o.machine ?? null) || closed(o.machine))))) add("Space", "Join space with…", "space.join", {}, "workspace machines together one");
+  if (space && !network(space.machine)) for (const { name, connected } of machines()) {
+    if ((name ?? null) === (space.machine ?? null) || !connected || network(name)) continue;
+    add("Tab", `New tab on ${name ? machineLabel(name) : "this computer"}`, "tab.new", { machine: name ?? "" }, "space part start there");
+  }
+  if (parts.length > 1) for (const part of parts) {
+    const where = part.machine ? machineLabel(part.machine) : "this computer";
+    add("Space", `Take ${where} out of ${space.name}`, "space.leave", { id: part.id }, "workspace leave split apart");
+    add("Space", `Close what runs of ${space.name} on ${where}`, "space.close", { id: part.id }, "workspace end part");
   }
   if (space?.machine) add("Space", "New space on this computer", "space.new", { machine: "" }, "workspace local");
   for (const { name: machine, connected, off } of machines()) {

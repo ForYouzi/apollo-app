@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, layout, settings } from "apollo";
+import { machineLabel, machines, spaces, panes, checking, apc, nextCommand, run, openOverlay, closeOverlay, props, theme, window, shared, layout, settings } from "apollo";
 import { SIDEBAR, buttonFits, buttonLabel, findNode, isFolded, unfold, rememberWidth, snapped, resizeSidebar, sidebarMode, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -35,10 +35,24 @@ function savedPanels() {
   return {};
 }
 
-// While a space's machine is away, nothing says how its tabs are now.
-function tabsOf(space) {
-  const tabs = space?.tabs ?? [];
-  return space?.machine && machines().some(m => m.name === space.machine && !m.connected) ? tabs.map(tab => ({ ...tab, status: null })) : tabs;
+// A space on several machines has a part on each, with the same mark. Its tabs are those of all of them.
+const partsOf = space => space?.group ? spaces().filter(s => s.group === space.group) : space ? [space] : [];
+const isAway = machine => machines().some(m => m.name === machine && !m.connected);
+
+// The sign for another machine has a color of its own: no space has it. The sidebar has the same.
+const quiet = t => { const [a, b] = [t.ansi4, t.muted].map(color => /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(color)?.slice(1).map(part => parseInt(part, 16)));
+  return a && b ? `#${a.map((part, i) => Math.round(part + (b[i] - part) / 3).toString(16).padStart(2, "0")).join("")}` : t.muted; };
+
+// How a tab is when something in it is on a machine which is away: by the others in it.
+const WORST = ["blocked", "done", "working", "idle"];
+const statusOf = (tab, all) => WORST.find(status => all.some(p => p.tab === tab.id && p.status === status && !((p.terminal ?? "").includes("/") && isAway(p.terminal.split("/")[0])))) ?? null;
+
+// The other machines that something in a tab runs on. The header of each pane names its own.
+const machinesIn = (tab, all) => [...new Set(all.filter(p => p.tab === tab.id).map(p => p.terminal || p.pane || "").filter(id => id.includes("/")).map(id => id.split("/")[0]))];
+
+function tabsOf(space, all) {
+  return partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id,
+    status: [part.machine, ...machinesIn(tab, all)].some(machine => machine && isAway(machine)) ? statusOf(tab, all) : tab.status })));
 }
 
 export default class Tabs extends View {
@@ -68,10 +82,25 @@ export default class Tabs extends View {
     cx.spawn(async () => {
       for (;;) {
         // "sheet-tabs.last": the space's last tab, for a key.
-        const last = await nextCommand() === "last" && spaces().find(s => s.active)?.tabs.at(-1);
+        const last = await nextCommand() === "last" && tabsOf(spaces().find(s => s.active), panes()).at(-1);
         if (last) run("tab.select", { id: last.id });
       }
     });
+  }
+
+  // The button is up, or Escape ended it.
+  let_go() {
+    this.pressed = null;
+    this.resting?.cancel();
+    this.resting = null;
+  }
+
+  // Resting on a tab while another one is dragged brings it to the front, so that the other can go into it.
+  rest(id, on, cx) {
+    this.resting?.cancel();
+    this.resting = null;
+    if (on && this.pressed !== null && this.pressed !== id)
+      this.resting = cx.timer.after(500, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
   }
 
   // The scroll position only settles after layout: look once things have moved.
@@ -209,7 +238,7 @@ export default class Tabs extends View {
   renderMenu(t) {
     const close = () => closeOverlay(props().overlay);
     const allPanes = panes();
-    const tabs = tabsOf(spaces().find(s => s.active)).filter(tab => this.menu.ids.includes(tab.id));
+    const tabs = tabsOf(spaces().find(s => s.active), allPanes).filter(tab => this.menu.ids.includes(tab.id));
     const pick = tab => { close(); run("tab.select", { id: tab.id }); };
     return v_flex().id("hidden-tabs").track_focus(this.menu.focus).w_full().min_h(0).p(5).bg(t.popover).text_size("normal")
       .when(tabs.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.menu.scroll))
@@ -241,10 +270,10 @@ export default class Tabs extends View {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
     const space = spaces().find(p => p.active);
-    const shown = tabsOf(space);
+    const allPanes = panes();
+    const shown = tabsOf(space, allPanes);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
-    const allPanes = panes();
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     this.settleSidebar(sidebar?.size?.px, cx);
     this.syncSidebar(sidebar);
@@ -290,20 +319,26 @@ export default class Tabs extends View {
       const name = c.title;
       const ink = c.active ? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
+      // One sign, whichever machine it is.
+      const far = machinesIn(c, allPanes), lost = far.some(isAway);
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(7).items_center().flex_none().text_size("normal")
         .relative().text_color(ink)
         // The line under it is all that marks the tab you are in.
         .when(c.active, el => el.font_medium().child(div().id("tab-indicator").absolute().left(squeeze ? 4 : 9).right(squeeze ? 4 : 9).bottom(0).h(2).rounded(1).bg(t.accent))
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 4))).tooltip(name)))
         .when(!c.active, el => el.hover(s => s.bg(t.hover).text_color(t.foreground)))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) { this.let_go(); run("tab.rename", { id: c.id }); return; } this.pressed = c.id; run("tab.drag", { id: c.id }); })
+        .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null;
-          if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
+          const from = this.pressed; this.let_go();
+          // A tab keeps its place among those of its machine.
+          if (from && from !== c.id && shown.some(tab => tab.id === from)) { if (c.part.tabs.some(tab => tab.id === from)) run("tab.move", { id: from, index: c.part.tabs.findIndex(tab => tab.id === c.id) + 1 }); }
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(this.admin) && !space.machine, el => el.child(div().flex_none().tooltip("Runs as administrator").child(svg("mods/sheet-tabs/admin.svg").size(14).text_color(t.muted))))
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }); })
+        .when(far.length > 0, el => el.child(div().id(`tab-far-${c.id}`).flex_none().tooltip(far.map(m => `${machineLabel(m)}${isAway(m) ? " (away)" : ""}`).join(", "))
+          .child(svg(`mods/workspace-chrome/${lost ? "server-off" : "server"}.svg`).size(13).text_color(lost ? t.blocked : quiet(t)))))
+        .when(Boolean(this.admin) && !c.part.machine, el => el.child(div().flex_none().tooltip("Runs as administrator").child(svg("mods/sheet-tabs/admin.svg").size(14).text_color(t.muted))))
         .when(Boolean(program?.icon), el => el.child(div().flex_none()
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))
@@ -317,6 +352,7 @@ export default class Tabs extends View {
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
         .when(!compact, el => el.px(2))
+        .when(i > 0, el => el.child(div().id(`tab-line-${c.id}`).absolute().left(-0.5).top(8).w(1).h(12).bg(t.dim).opacity(0.45)))
         // A rename or status dot on this or an earlier tab can push the active one out.
         .on_size_change((size, cx) => {
           this.widths.set(c.id, size.width / settings().zoom);
@@ -375,8 +411,8 @@ export default class Tabs extends View {
         this.rowWidth = width;
         cx.notify();
       })
-      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
-      .on_mouse_up("left", () => { this.pressed = null; })
+      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.let_go(); })
+      .on_mouse_up("left", () => this.let_go())
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
       .when(toggle, el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .child(Button.new("restore-sidebar").size(24).flex_none().flex().items_center().justify_center().rounded(6)

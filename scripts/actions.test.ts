@@ -80,8 +80,9 @@ const noPlace = (all: Command[]) => {
   // Some have a place only now and then: a panel that is there can be hidden, and a terminal whose folder is gone waits for a start.
   // An agent that no other one started goes to the background, not back to that one.
   const terminal = world.terminals[0] as any;
-  const everything = [true, false].flatMap((usual) => { panel.hidden = usual; terminal.waiting = !usual; terminal.parent = usual ? "t3" : null; return list(); });
-  panel.hidden = true; delete terminal.waiting; terminal.parent = "t3";
+  const two = (world.spaces as any[]).slice(0, 2); // A space on several machines has parts that can be taken out.
+  const everything = [true, false].flatMap((usual) => { for (const part of two) part.group = usual ? null : "g-1"; panel.hidden = usual; terminal.waiting = !usual; terminal.parent = usual ? "t3" : null; return list(); });
+  for (const part of two) delete part.group; panel.hidden = true; delete terminal.waiting; terminal.parent = "t3";
   const names = new Set(everything.flatMap((e) => [e.name, ...(e.steps ?? []).map(([name]: any) => name)]));
   return all.map((c) => c.name).filter((name) => !names.has(name) && !(name in LEFT_OUT));
 };
@@ -111,6 +112,8 @@ test("a reason is given only for what is not there", () => {
 
 const menus: Record<string, () => void> = {
   "a pane": () => fromMenu("pane", { pane: "p1", terminal: "t1" }),
+  // With another one beside it, which a step needs.
+  "moving a pane": () => { const all = world.panes as any[]; all.push({ ...all.find((p) => p.pane === "p1"), pane: "beside" }); fromMenu("move", { pane: "p1" }); all.pop(); },
   "a tab": () => fromMenu("tab", { id: here().tab, space: here().space.id }),
   "a space": () => { fromMenu("space", { id: here().space.id }, "linked"); fromSidebar("space"); },
   "an agent": () => fromMenu("agent", { terminal: "t1" }),
@@ -120,16 +123,24 @@ const menus: Record<string, () => void> = {
   "nothing": () => fromMenu("global", {}),
   "the + button": () => {
     clicks.length = 0;
-    const menu = Object.assign(new NewMenu(), { agents: world.known, handle: {} });
+    const menu = Object.assign(new NewMenu(), { agents: world.known, handle: {}, machine: here().space.machine ?? null });
     menu.render();
-    for (const click of clicks) click();
+    for (const click of clicks) (click as any)({}, { spawn() {}, notify() {} });
   },
 };
-const fromMenu = (tab: string, target: any, git?: string) => { for (const [, name, args] of items({ tab, target }, git)) name === "worktree" ? openOverlay({ mod: "worktree", props: args }) : run(name, args); };
+const fromMenu = (tab: string, target: any, git?: string) => { for (const [, name, args] of items({ tab, target }, git)) if (name !== "menu") name === "worktree" ? openOverlay({ mod: "worktree", props: args }) : run(name, args); };
 const fromSidebar = (menu: string) => {
   const it = Object.assign(Object.create(SidebarMenu.prototype), { options: { menu, space: here().space.id }, git: "linked" });
   for (const item of menu === "space" ? it.spaceItems() : it.machines()) item.action();
 };
+
+test("the grouping menu has what there is, with what is chosen", () => {
+  const items = () => (Object.assign(Object.create(SidebarMenu.prototype), { options: { menu: "group" } }) as any).groupItems() as any[];
+  expect(items().map((i) => [i.label, i.checked])).toEqual([["Machine", true], ["Space", false], ["Priority", true], ["Grouped by space", false]]);
+  asked = [];
+  for (const item of items()) item.action();
+  expect(asked.map((a) => [a.name, a.args.by])).toEqual([["sidebar.group", "machine"], ["sidebar.group", "space"], ["agent.sort", "priority"], ["agent.sort", "space"]]);
+});
 
 test("what the menus do is in the palette", () => {
   const all = (where: string) => { for (const [of, open] of Object.entries(menus)) { asked = []; open(); expect(asked.length).toBeGreaterThan(1); expect([where, of, missing(asked)]).toEqual([where, of, []]); } };

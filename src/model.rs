@@ -6,7 +6,7 @@
 use crate::layout::{Axis, Content, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A named piece of work in a space: its terminals and how they're split.
 #[derive(Clone, Debug)]
@@ -36,6 +36,10 @@ pub struct Space {
     pub folder: String,
     /// The machine its terminals run on (`apc machine ls`); None: this one.
     pub machine: Option<String>,
+    /// The mark that it shares with its parts on other machines: together they are one space.
+    pub group: Option<String>,
+    /// All its programs are seen in tabs of other machines: it is no entry of its own.
+    pub elsewhere: bool,
     pub tabs: Vec<Tab>,
     /// The selected tab.
     pub active: Option<String>,
@@ -92,6 +96,12 @@ pub struct Model {
     seq: u64,
     /// The git branch in the folder of each terminal.
     pub branches: HashMap<String, Option<String>>,
+    /// The other machines as core lists them.
+    pub machines: Vec<String>,
+    /// Those whose spaces are never parts of one here: devices of an Apollo Network.
+    pub apart: HashSet<String>,
+    /// The part of each space that was in front last, by its mark.
+    last_part: HashMap<String, String>,
 }
 
 /// Apollo's attention priority: blocked > done > working > idle > nothing.
@@ -180,9 +190,42 @@ impl Model {
         crate::mirror::qualify(&self.fresh_id(prefix), machine)
     }
 
-    /// Machine blocks have one order on every screen; order inside each stays shared.
+    /// This computer first, then the machines as core lists them, so that every client of it has the same
+    /// order of tabs. The order inside each machine is that of its layout.
     pub fn order_spaces(&mut self) {
-        self.spaces.sort_by(|a, b| a.machine.cmp(&b.machine));
+        let Self { spaces, machines, .. } = self;
+        let place = |machine: &Option<String>| machine.as_ref().map(|name| machines.iter().position(|one| one == name).unwrap_or(usize::MAX));
+        spaces.sort_by(|a, b| place(&a.machine).cmp(&place(&b.machine)).then_with(|| a.machine.cmp(&b.machine)));
+    }
+
+    /// The parts of the space that this one is a part of, in their order; itself without others.
+    pub fn parts(&self, space: &str) -> Vec<&Space> {
+        let Some(one) = self.space(space) else { return Vec::new() };
+        self.spaces.iter().filter(|s| s.id == one.id || one.group.is_some() && s.group == one.group).collect()
+    }
+
+    /// Each space as a person sees it, by its first part.
+    pub fn whole_spaces(&self) -> Vec<&Space> {
+        let shown = |s: &&Space| !self.parts(&s.id).iter().all(|part| part.elsewhere);
+        self.spaces.iter().enumerate().filter(|(i, s)| s.group.is_none() || self.spaces[..*i].iter().all(|before| before.group != s.group)).map(|(_, s)| s).filter(shown).collect()
+    }
+
+    /// The tabs of a space with all its parts: what a tab bar shows, and what the numbers count.
+    pub fn tabs_of(&self, space: &str) -> Vec<&Tab> { self.parts(space).into_iter().flat_map(|s| &s.tabs).collect() }
+
+    /// Shows a space: the part that was in front last.
+    pub fn show_space(&mut self, id: &str) -> bool {
+        let Some(one) = self.space(id) else { return false };
+        let parts: Vec<_> = self.parts(id).into_iter().filter(|part| !part.elsewhere).map(|part| part.id.clone()).collect();
+        let last = one.group.as_ref().and_then(|group| self.last_part.get(group)).filter(|last| parts.contains(last));
+        let Some(part) = last.or(parts.first()).cloned() else { return false };
+        self.active = Some(part);
+        true
+    }
+
+    /// The part in front is noted, to come back to it.
+    pub fn note_part(&mut self) {
+        if let Some((group, id)) = self.active_space().and_then(|s| Some((s.group.clone()?, s.id.clone()))) { self.last_part.insert(group, id); }
     }
 
     pub fn move_space(&mut self, id: &str, index: usize) -> bool {
@@ -277,7 +320,9 @@ impl Model {
         if !p.name.is_empty() {
             return p.name.clone();
         }
-        self.said(&p.tabs, |names| names.workspace.as_ref()).unwrap_or_else(|| folder_name(&p.folder, home))
+        // Not by a program of another machine, which one of its tabs shows: that one has a space there.
+        let here = p.tabs.iter().flat_map(|c| c.root.terminals()).filter_map(|n| n.terminal()).filter(|address| address.split_once('/').map(|(machine, _)| machine) == p.machine.as_deref());
+        here.filter_map(|address| self.names.get(address)?.workspace.clone()).find(|name| !name.is_empty()).unwrap_or_else(|| folder_name(&p.folder, home))
     }
 
     /// What the tab bar calls a tab: the name someone gave it, else what core calls it. None: it has no
@@ -335,6 +380,38 @@ impl Model {
         tab.root = root;
         tab.focus(source);
         true
+    }
+
+    /// Puts a pane beside all others of its tab. Returns the tab.
+    pub fn move_to_edge(&mut self, source: &str, edge: crate::layout::Edge) -> Option<String> {
+        use crate::layout::{Edge, Size};
+        let tab = self.tab_of(source).filter(|tab| tab.root.panes().len() > 1 && tab.root.find(source).is_some_and(Node::is_pane))?;
+        let (id, mut root) = (tab.id.clone(), tab.root.clone());
+        let axis = if matches!(edge, Edge::Left | Edge::Right) { Axis::Row } else { Axis::Column };
+        let mut pane = root.remove(source)?;
+        let machine = self.space_of(source).and_then(|s| s.machine.clone());
+        // What is left is one row or column beside the pane. The outermost node keeps its id and its look.
+        let of = root.axis()?;
+        if of != axis {
+            let children = root.children_mut()?;
+            let rest = match children.len() {
+                1 => children.remove(0),
+                _ => Node::container(self.fresh_id_on("s", machine.as_deref()), of, std::mem::take(children)),
+            };
+            let children = if rest.axis() == Some(axis) { vec![rest] } else { vec![Node::container(self.fresh_id_on("s", machine.as_deref()), axis, vec![rest])] };
+            *root.children_mut()? = children;
+        }
+        let group = if of == axis { &mut root } else { &mut root.children_mut()?[0] };
+        let all = group.children_mut()?;
+        // An even share.
+        let weight = |node: &Node| match node.size { Some(Size::Weight { weight }) => weight, _ => 1.0 };
+        pane.size = Some(Size::Weight { weight: all.iter().map(weight).sum::<f32>() / all.len() as f32 });
+        let at = if matches!(edge, Edge::Left | Edge::Top) { 0 } else { all.len() };
+        all.insert(at, pane);
+        let tab = self.tab_mut(&id)?;
+        tab.root = root;
+        tab.focus(source);
+        Some(id)
     }
 
     pub fn swap_panes(&mut self, pane: &str, target: &str) -> Result<(), String> {
@@ -677,6 +754,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
         "named": !p.name.is_empty(),
         "folder": p.folder,
         "machine": p.machine,
+        "group": p.group,
         "branch": branch,
         "active": m.active.as_deref() == Some(&p.id),
         "status": m.rollup(&all),
@@ -699,7 +777,7 @@ impl Model {
     fn insert_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab, show: bool) {
         let show = show || self.active_index().is_none();
         let active = Some(ctx.id.clone());
-        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, tabs: vec![ctx], active });
+        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine: None, group: None, elsewhere: false, tabs: vec![ctx], active });
         self.recent.retain(|r| r.name != name);
         if show {
             self.active = Some(id.to_owned());

@@ -2,7 +2,7 @@
 // props { tab: "pane" | "tab" | "space" | "agent" | "helper" | "machine" | "global", target }.
 // Whatever is here is in the command palette too.
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
-// a command "worktree" opens the worktree dialog instead.
+// a command "worktree" opens the worktree dialog instead, and "menu" shows other entries here.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -11,7 +11,9 @@ import { agents, machines, machineRecords, run, props, closeOverlay, openOverlay
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+  // Not that of a program of another machine, which one of its tabs shows.
+  const here = (p) => ((p.terminal ?? "").includes("/") ? p.terminal.split("/")[0] : null) === (s.machine ?? null);
+  return panes().find((p) => tabs.has(p.tab) && p.cwd && here(p))?.cwd || s.folder;
 }
 
 // A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
@@ -45,6 +47,7 @@ function items(p, git) {
               ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
               ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
               ["Zoom", "pane.zoom", { pane: tg.pane }],
+              ["Move pane…", "menu", { tab: "move", target: { pane: tg.pane } }],
             ]
           : []),
         ...(term
@@ -58,10 +61,20 @@ function items(p, git) {
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
       ];
     }
+    case "move": {
+      const { pane } = tg, of = panes().find((p) => p.pane === pane), alone = panes().filter((p) => p.tab === of?.tab).length < 2;
+      if (!of) return [];
+      return [
+        ...(alone ? [] : ["Left", "Right", "Up", "Down"].map((side) => [side, "pane.move", { to: side.toLowerCase(), pane }])),
+        ...(alone ? [] : [["To a new tab", "pane.move", { to: "tab", pane }]]),
+        ["To another tab…", "pane.move", { pane }],
+      ];
+    }
     case "tab":
       return [
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
+        ...(spaces().some((s) => s.tabs.some((c) => c.id !== tg.id)) ? [["Move tab into…", "tab.merge", { id: tg.id }]] : []),
         ["Close", "tab.close", { id: tg.id }],
         ...(agents().some((a) => a.tab === tg.id) ? [["Close, keep agents", "tab.close", { id: tg.id, keep_agents: true }]] : []),
       ];
@@ -109,13 +122,17 @@ function items(p, git) {
     case "machine": {
       const machine = tg.machine ?? null, m = machines().find((k) => k.name === machine);
       const member = m?.off && machineRecords()?.find((k) => k.name === machine)?.network; // Its name comes from the network.
-      if (!machine) return [["New space", "space.new", { machine: "" }], ["Add a machine", "machine.add", {}]];
+      // What a space on several machines has here.
+      const parts = spaces().filter((s) => s.group && (s.machine ?? null) === machine && spaces().some((o) => o.group === s.group && o.id !== s.id))
+        .flatMap((s) => [[`Close what runs of ${s.name} here`, "space.close", { id: s.id }], [`Take it out of ${s.name}`, "space.leave", { id: s.id }]]);
+      if (!machine) return [["New space", "space.new", { machine: "" }], ["Add a machine", "machine.add", {}], ...parts];
       return [
         ...(m?.connected ? [["New space there", "space.new", { machine }]] : [["Connect", "machine.connect", { machine }]]),
         ...(member ? [] : [["Rename", "machine.rename", { machine }]]),
         ...(m && !m.off ? [["Update apollo-core", "machine.update", { machine }]] : []),
         ...(m?.off ? [] : [["Disconnect", "machine.disconnect", { machine }]]),
         ["Remove", "machine.remove", { machine }],
+        ...parts,
       ];
     }
     default:
@@ -133,8 +150,8 @@ function items(p, git) {
 
 function menuIcon(command, args) {
   const own = { "terminal.pin": args?.pinned === false ? "pin-off" : "pin", "agent.interrupt": "square", "agent.background": "minus", "terminal.keep": "plus", "terminal.kill": "x", "terminal.peek": "search",
-    "machine.add": "plus", "machine.connect": "server", "machine.update": "archive", "machine.disconnect": "minus", "machine.remove": "x" }[command];
-  const name = own ? own : command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
+    "space.leave": "minus", "machine.add": "plus", "machine.connect": "server", "machine.update": "archive", "machine.disconnect": "minus", "machine.remove": "x" }[command];
+  const name = own ? own : command === "menu" || command === "pane.move" || command === "tab.merge" ? (["up", "down"].includes(args?.to) ? "panel-bottom" : "panel-right") : command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
 
@@ -201,6 +218,7 @@ const keyOf = ([, command, args]) => JSON.stringify([command, args]);
 export default class Menu extends View {
   init(_props, cx) {
     this.at = 0;
+    this.sub = null; // The entries of one that opens more, in the same place.
     this.git = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
@@ -227,9 +245,10 @@ export default class Menu extends View {
     return Boolean(this.on);
   }
 
-  choose(key) {
-    const it = items(props(), this.git).find(it => keyOf(it) === key);
+  choose(key, cx) {
+    const it = items(this.sub ?? props(), this.git).find(it => keyOf(it) === key);
     if (!it) return;
+    if (it[1] === "menu") { this.sub = it[2]; this.at = 0; this.on = null; cx.notify(); return; }
     closeOverlay(props()?.overlay);
     if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
     else run(it[1], it[2]);
@@ -237,7 +256,7 @@ export default class Menu extends View {
 
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git), chosen = this.follow(list);
+    const list = items(this.sub ?? props(), this.git), chosen = this.follow(list);
     const move = by => { this.at = (this.at + by + list.length) % list.length; this.on = null; };
     return v_flex()
       .id("menu")
@@ -250,7 +269,7 @@ export default class Menu extends View {
       .on_key_down((e, cx) => {
         if (e.key === "down") move(1);
         else if (e.key === "up") move(-1);
-        else if (e.key === "enter") this.choose(this.on?.key);
+        else if (e.key === "enter") this.choose(this.on?.key, cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.notify();
@@ -270,7 +289,7 @@ export default class Menu extends View {
             .text_color(t.foreground)
             .when(chosen && i === this.at, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
-            .on_click(() => this.choose(keyOf(it)))
+            .on_click((_e, cx) => this.choose(keyOf(it), cx))
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))
             .child(div().text_size("small").text_color(t.dim).child(shortcut(it[1], it[2])))),

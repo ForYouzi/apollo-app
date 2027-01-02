@@ -10,7 +10,7 @@ publish = false
 
 [package]
 name = "apollo-app"
-version = "1.0.3"
+version = "1.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -20,7 +20,7 @@ ghostty-sys = { path = "crates/ghostty-sys" }
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["render-to-image"] }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 apollo-shell = { path = "crates/apollo-shell" }
-apollo-layout = "0.0.4"
+apollo-layout = "0.0.5"
 apollo-agents = { version = "0.0.2", default-features = false }
 apollo-hooks = "0.0.2"
 gpui-base = { path = "vendor/gpui-kit/crates/base" }

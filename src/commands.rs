@@ -33,9 +33,11 @@ pub const COMMANDS: &[Command] = &[
     // What exists.
     cmd("space.new", &[opt("name"), opt("folder"), opt("tab"), opt("argv"), opt("task"), opt("machine"), opt("focus"), opt("env")],
         "Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called after its first agent), optionally an agent (argv) and its first message (task), and the machine it lives on (`apc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown). env: variables its program starts with, {\"NAME\": \"value\"}."),
-    cmd("space.close", &[opt("id"), opt("confirmed")], "Close a space and end its terminals (asks first unless confirmed)."),
+    cmd("space.close", &[opt("id"), opt("all"), opt("confirmed"), opt("named")], "Close a space and end its terminals (asks first unless confirmed). Of a space on several machines only the part with this id closes, or all of it with all true; a part whose machine is away runs on. named: the terminals that may end; with any other one there, nothing does and it asks again."),
     cmd("space.rename", &[opt("id"), opt("name")], "Rename a space (asks the person when no name; an empty name: called after where its first terminal is again)."),
     cmd("space.color", &[opt("id"), req("color")], "Give a space a color (default: the shown one): cyan, yellow, blue, magenta, green, red, or #rrggbb."),
+    cmd("space.join", &[opt("id"), opt("with")], "Make two spaces on different machines one (id, default: the active one, and with; a person is asked without it). It keeps the name and place of the first one. Its tabs are then together in one tab bar, and its programs stay where they are. Refused when both are on the same machine."),
+    cmd("space.leave", &[opt("id")], "Take one part of a space that is on several machines out of it: from then on it is a space of its own, with the name it had."),
     cmd("space.move", &[req("id"), req("index")], "Move a space to a position (1 = first)."),
     cmd("worktree.list", &[opt("space"), opt("folder"), opt("machine")],
         "List the git worktrees of a repository: the one that a space (default: the shown one) or a folder is in; `apollo-app do` in a shell takes the folder it runs in. Answers repo (null outside git), main and folder (the main checkout and this one), linked (this one is a worktree), directory (where new ones go) and worktrees: each with path, branch, main, committed (seconds), locked (why) and the space that shows it."),
@@ -45,16 +47,19 @@ pub const COMMANDS: &[Command] = &[
         "Show the space of a git worktree, by its branch or path, or make a space in it when no space shows it (a key without both asks). focus false keeps the shown space."),
     cmd("worktree.remove", &[opt("space"), opt("path"), opt("branch"), opt("folder"), opt("machine"), opt("confirmed"), opt("force"), opt("check")],
         "Remove a git worktree, by its space, path or branch, and close its space. Its branch stays; files that git ignores go with it. A key asks first. For a script it refuses, and says why, when the worktree is locked, when a space would close and its terminals end without confirmed true, and when uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost without force true. check true removes nothing and says what would be lost."),
-    cmd("tab.new", &[opt("name"), opt("space"), opt("folder"), opt("argv"), opt("task"), opt("mod"), opt("props"), opt("focus"), opt("env")],
-        "Make a tab in a space (default: the selected one; name default: none, so it's called after its first agent) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). env as in space.new."),
-    cmd("tab.close", &[opt("id"), opt("confirmed"), opt("keep_agents")], "Close a tab and end its terminals. A person is asked first while agents that it started are working or blocked, unless confirmed. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends."),
+    cmd("tab.new", &[opt("name"), opt("space"), opt("machine"), opt("folder"), opt("argv"), opt("task"), opt("mod"), opt("props"), opt("focus"), opt("env")],
+        "Make a tab in a space (default: the selected one; name default: none, so it's called after its first agent) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). machine starts it on that machine, \"\" on this computer: in the part that the space has there, or in a new one in folder (a person is asked for it; default: the home there). env as in space.new."),
+    cmd("tab.close", &[opt("id"), opt("confirmed"), opt("keep_agents"), opt("named")], "Close a tab and end its terminals. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends."),
     cmd("tab.rename", &[opt("id"), opt("name")], "Rename a tab (asks the person when no name; an empty name: called after its first agent again)."),
     cmd("tab.move", &[opt("id"), opt("index"), opt("by")], "Move a tab (the active one if no id) to a position in its space (1 = first), or `by` places left (-) or right (+), wrapping."),
+    cmd("tab.merge", &[opt("id"), opt("to"), opt("place"), opt("focus")],
+        "Move a whole tab (the active one if no id) into another tab, with its splits as they are; its programs run on. to is the id of a pane (the tab goes beside that one) or of a tab (beside all of it); a person is asked without it. place is the side: \"right\" (default), \"left\", \"up\" or \"down\". The tab and its name go; a tab with one pane gives that pane the name. Into a tab of another machine the programs are only seen there, and run on where they are. In another space the panes get new ids, and a space closes with its last tab. It is shown there unless focus is false."),
+    cmd("tab.drag", &[req("id"), opt("to")], "For a tab bar, when the left button goes down on a tab: let go over a pane, the tab goes beside that one (as tab.merge). Nothing happens when it is let go elsewhere. to is another tab that the pointer rests on meanwhile: it comes to the front, if the first one is still dragged."),
     cmd("pane.split", &[req("direction"), opt("pane"), opt("argv"), opt("mod"), opt("props"), opt("ratio"), opt("focus"), opt("env")],
         "Split a pane (default: the focused one) \"right\" or \"down\" with a new terminal, or with a mod (`mod`, its `props`) beside it. ratio: the part that the split pane keeps, between 0 and 1 (default 0.5; 0.7 gives the new one 30%). focus false leaves the keyboard where it is. env as in space.new."),
     cmd("pane.move", &[opt("to"), opt("pane"), opt("place"), opt("focus")],
-        "Move a pane (default: the focused one); its program runs on. to is \"tab\" (a new tab in its space), \"space\" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. place: \"right\" (default) or \"down\" of the pane it goes beside. It stays on its machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false."),
-    cmd("pane.close", &[opt("pane"), opt("confirmed")], "Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, unless confirmed. Without a pane, the view of a sub-agent that is in front closes, and nothing ends."),
+        "Move a pane (default: the focused one); its program runs on. to is \"tab\" (a new tab in its space), \"space\" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. \"left\", \"right\", \"up\" or \"down\" is one step to that side in its tab: past or into what is beside it, or out of its row or column; at the edge it stays. place: \"right\" (default) or \"down\" of the pane it goes beside. In a tab of another machine the program is only seen there, and runs on where it is; \"tab\" gives it back a tab on its own machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false."),
+    cmd("pane.close", &[opt("pane"), opt("confirmed"), opt("named")], "Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. Without a pane, the view of a sub-agent that is in front closes, and nothing ends."),
     cmd("terminal.open", &[opt("argv"), opt("folder"), opt("place"), opt("name"), opt("ratio"), opt("focus"), opt("env")], "Start a terminal: as a new tab (place \"tab\", default), or \"right\"/\"down\" of the focused pane. ratio and focus as in pane.split, env as in space.new."),
     cmd("shell.run", &[req("line"), opt("place"), opt("folder"), opt("name"), opt("width"), opt("height")], "Run a line in the person's shell, on the shown space's machine and in its folder: over the tab (place \"popup\", default; width and height up to 1 are shares of the window, more are px), as a \"tab\", \"right\" or \"down\" of the focused pane, or in the \"background\", where only a failure shows. APOLLO_ACTIVE_WORKSPACE_ID, _TAB_ID, _PANE_ID, _TERMINAL_ID and _PANE_CWD tell it what was in front."),
     cmd("terminal.keep", &[req("terminal"), opt("place")], "Give a running terminal without a pane (a sub-agent, an agent in the background) a pane: a new tab in the space of the agent that started it, or \"right\"/\"down\". One in the background goes back to the space it came from, while that is there."),
@@ -62,7 +67,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("terminal.start_again", &[opt("terminal"), opt("folder")], "Start a terminal that waits because its folder is gone, with its conversation: in this folder (asks the person when no folder). Default: the focused one. It starts by itself when its folder is back."),
     cmd("terminal.right_click", &[req("to"), opt("terminal")], concat!("Where right-clicks in a terminal (default: the focused one) go when its program takes the mouse: \"program\" or \"menu\" (", crate::brand::name!(), "'s, the default). Shift+right-click is always the menu.")),
     cmd("terminal.pin", &[req("terminal"), req("pinned")], "Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pins are kept with the terminal, so every client shows them, and end with it."),
-    cmd("terminal.kill", &[req("terminal"), opt("confirmed")], "End a terminal and its sub-agents. A person is asked first while agents that it started are working or blocked, unless confirmed. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules."),
+    cmd("terminal.kill", &[req("terminal"), opt("confirmed"), opt("named")], "End a terminal and its sub-agents. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules."),
     // What you see.
     cmd("space.select", &[opt("index"), opt("id")], "Show a space (by position or id)."),
     cmd("space.next", &[], "Show the next space."),
@@ -101,6 +106,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("hooks.list", &[], "List the commands that mods and plugins run on events (apollo-plugin.toml), and whether each runs."),
     cmd("hooks.runs", &[opt("id"), opt("limit")], "What those commands did in this session, the newest last: how each ended and what it wrote. id: of one mod or plugin. limit: 50 by default, at most 200."),
     cmd("agent.background", &[opt("terminal")], "Take an agent's pane away (default: the one shown). It runs on in the background, also after a restart; terminal.keep brings it back, and terminal.kill ends it."),
+    cmd("sidebar.group", &[opt("by")], "Group the sidebar by \"machine\" or by \"space\" (without by: the other one). Only what the sidebar shows changes."),
     cmd("agent.sort", &[req("by")], "Order the agent lists: by \"space\", or by \"priority\" (those that need you first)."),
     cmd("agent.interrupt", &[opt("terminal")], "Press an agent's stop key (default: the focused one)."),
     // Other machines. `machine` defaults to the shown space's, else to the only one.
@@ -255,7 +261,7 @@ mod tests {
         }
         let close = find("space.close").unwrap();
         assert_eq!(validate_args(close, &json!({"space": "X", "confirmed": true})),
-            Err("space.close: unknown argument(s): space; valid arguments: id, confirmed".into()));
+            Err("space.close: unknown argument(s): space; valid arguments: id, all, confirmed, named".into()));
         assert!(validate_args(close, &json!({"id": "X", "confirmed": true})).is_ok());
     }
 
@@ -287,7 +293,7 @@ mod tests {
                 for right in [json!(true), json!(false), Value::Null] { assert_eq!(validate_args(c, &json!({ a.name: right })), Ok(())); }
             }
         }
-        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["check", "confirmed", "focus", "keep_agents", "pinned"]);
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["all", "check", "confirmed", "focus", "keep_agents", "pinned"]);
     }
 
     #[test]

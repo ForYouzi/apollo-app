@@ -9,7 +9,7 @@ use crate::{
 };
 use apollo_layout::{Extra, Intent, Labels, Layout, Made, Pane, Refused, Split, Spot, Tree, What, label_changes, leaving_labels};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The field of the app on a pane, a tab or a part of its tree: what only the app knows of it.
 const APP: &str = "app";
@@ -29,6 +29,11 @@ pub struct Shared {
     sent: Vec<Sent>,
     /// The core refused several together: each goes alone, until the one that it doesn't take is found.
     alone: bool,
+    /// The last change when the line was lost with a close in it.
+    lost: Option<u64>,
+    unclosed: bool,
+    /// What a person agreed to close, and where something else is by now.
+    changed: Option<What>,
 }
 
 /// A layout with all up to this act, made from this version.
@@ -48,7 +53,7 @@ struct Act {
     /// The terminals that end when it is written.
     ends: Vec<String>,
     /// Who waits until it is written.
-    told: Option<async_channel::Sender<Result<(), String>>>,
+    told: Option<Tell>,
 }
 
 /// What follows a write.
@@ -58,8 +63,41 @@ pub struct Follows {
     pub labels: Vec<(String, Labels)>,
 }
 
+/// What of a layout a person sees in another tab, and what this layout shows of other machines.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Elsewhere {
+    /// Its panes that are not drawn here: their programs are seen in a tab of another machine, or they show a program
+    /// that nobody has yet or any more.
+    pub unseen: HashSet<String>,
+    /// Its panes that show a program of another machine.
+    pub shows: HashMap<String, Showing>,
+}
+
+/// A program of another machine, as its own layout has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Showing { pub address: String, pub title: Option<String>, pub number: usize }
+
+/// Why what was done here is not in the core.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NotWritten {
+    /// It was taken back.
+    Never(String),
+    /// Its machine is away. It is written when that is back.
+    Yet(String),
+}
+
+impl std::fmt::Display for NotWritten {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { let (Self::Never(why) | Self::Yet(why)) = self; f.write_str(why) }
+}
+
+pub type Written = Result<(), NotWritten>;
+pub type Tell = async_channel::Sender<Written>;
+
 impl Shared {
     pub fn layout(&self) -> &Layout { &self.now }
+
+    /// One that nothing is written to.
+    pub fn only_to_show(layout: Layout) -> Self { Self { now: layout, ..Self::default() } }
 
     /// What the next write changes, for the hooks of mods.
     pub fn changes(&self) -> crate::hooks::Before {
@@ -69,8 +107,33 @@ impl Shared {
 
     pub fn is_saved(&self) -> bool { self.waiting.is_empty() }
 
+    /// A close waits to hear what became of it: the next layout says so, also one of the same version.
+    pub fn has_lost(&self) -> bool { self.lost.is_some() }
+
+    /// The line was lost with a write on it. A close in it is not written once more.
+    pub fn lost(&mut self) { if let Some(number) = self.sent.last().map(|sent| sent.number) { self.lose(number); } }
+
+    /// The line was lost, with or without a write on it.
+    pub fn line_lost(&mut self) { self.lose(self.last); }
+
+    fn lose(&mut self, last: u64) {
+        if self.waiting.iter().any(|act| act.number <= last && matches!(act.intent, Intent::Close { .. })) { self.lost = self.lost.max(Some(last)); }
+    }
+
+    /// Whether a close came to nothing since this was asked.
+    pub fn take_unclosed(&mut self) -> bool { std::mem::take(&mut self.unclosed) }
+
+    /// What did not close, as more would have ended than the person was told.
+    pub fn take_changed(&mut self) -> Option<What> { self.changed.take().filter(|what| has(&self.now, what).is_some()) }
+
+    /// What is being started in something, and would end with it: by the key in `pending`.
+    pub fn starts_in(&self, what: &What) -> Vec<String> {
+        let has = has(&self.now, what).unwrap_or_default();
+        self.now.pending.keys().filter(|op| has.contains(&format!("{NO_TERMINAL}{op}"))).cloned().collect()
+    }
+
     /// Does it here at once. It is written with the next `write`; `told` hears then, or that it can't be.
-    pub fn act_and_tell(&mut self, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, Refused> {
+    pub fn act_and_tell(&mut self, intent: Intent, told: Option<Tell>) -> Result<Made, Refused> {
         let done = self.now.apply(&intent)?;
         let about = about(&intent, &self.saved, &self.now);
         let changed = done.layout != self.now || !done.kill.is_empty();
@@ -134,7 +197,7 @@ impl Shared {
         self.sent.truncate(at + 1);
         let alone = self.sent[at].layout == *layout;
         let mut follows = self.written(layout.clone(), version);
-        if !alone {
+        if !alone || self.lost.is_some() {
             // Somebody can have given a program that was to end another place.
             follows.ends.retain(|terminal| !layout.terminals().contains(terminal.as_str()));
             self.read(layout.clone(), version);
@@ -157,7 +220,7 @@ impl Shared {
         self.alone = false;
         let told = self.waiting.remove(0).told;
         self.read(self.saved.clone(), self.version);
-        Some(told.is_none_or(|told| told.try_send(Err(why.to_owned())).is_err()))
+        Some(told.is_none_or(|told| told.try_send(Err(NotWritten::Never(why.to_owned()))).is_err()))
     }
 
     /// Another layout is in the core. What was done here is done again on it, to the same programs
@@ -172,7 +235,12 @@ impl Shared {
         // could undo what they did.
         let unknown = self.sent.iter().filter(|sent| version.saturating_sub(sent.version) > apollo_layout::WRITES_MAX as u64).map(|sent| sent.number).max();
         for act in self.waiting.extract_if(.., |act| unknown.is_some_and(|last| act.number <= last) && !arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
-            if let Some(told) = act.told { let _ = told.try_send(Err("the layout has changed too much since".into())); }
+            if let Some(told) = act.told { let _ = told.try_send(Err(NotWritten::Never("the layout has changed too much since".into()))); }
+        }
+        let lost = self.lost.take();
+        for act in self.waiting.extract_if(.., |act| lost.is_some_and(|last| act.number <= last) && matches!(act.intent, Intent::Close { .. })) {
+            self.unclosed = true;
+            if let Some(told) = act.told { let _ = told.try_send(Err(NotWritten::Never("the line was lost before it was written".into()))); }
         }
         // One that was made from this version can still arrive.
         self.sent.retain(|sent| sent.version >= version);
@@ -186,39 +254,53 @@ impl Shared {
                 true
             }
             Err(why) => {
-                if let Some(told) = &act.told { let _ = told.try_send(Err(why.to_string())); }
+                if let Intent::Close { what, named: Some(_), .. } = &act.intent { self.changed = Some(what.clone()); }
+                if let Some(told) = &act.told { let _ = told.try_send(Err(NotWritten::Never(why.to_string()))); }
                 false
             }
         });
         (&self.now.workspaces, &self.now.detached) != (&before.workspaces, &before.detached)
     }
 
-    /// Nobody waits any longer for what can't be written.
+    /// The line is lost: nobody waits any longer for what can't be written now. A close is not written
+    /// later either, or it would end what a person sees again meanwhile.
     pub fn give_up(&mut self, why: &str) {
-        for told in self.waiting.iter_mut().filter_map(|act| act.told.take()) { let _ = told.try_send(Err(why.to_owned())); }
+        self.line_lost();
+        for told in self.waiting.iter_mut().filter_map(|act| act.told.take()) { let _ = told.try_send(Err(NotWritten::Yet(why.to_owned()))); }
     }
 
     /// The window's spaces of this machine become those of the layout. What only this window knows
     /// of them stays: the tab in front, the focus, the zoom.
-    pub fn show(&self, model: &mut Model, machine: Option<&str>) {
+    pub fn show(&self, model: &mut Model, machine: Option<&str>, elsewhere: &Elsewhere) {
         let view = View::capture(model);
         let at = model.spaces.iter().position(|s| s.machine.as_deref() == machine).unwrap_or(model.spaces.len());
         model.spaces.retain(|s| s.machine.as_deref() != machine);
         let id = |s: &str| qualify(s, machine);
-        let spaces = self.now.workspaces.iter().map(|space| Space {
+        let spaces: Vec<_> = self.now.workspaces.iter().map(|space| Space {
             id: id(&space.id),
             name: space.name.clone().unwrap_or_default(),
             folder: space.cwd.clone(),
             machine: machine.map(str::to_owned),
+            group: space.group().filter(|_| machine.is_none_or(|machine| !model.apart.contains(machine))).map(|group| group.id),
             active: None,
-            tabs: space.tabs.iter().map(|tab| Tab {
-                id: id(&tab.id),
-                name: tab.name.clone().unwrap_or_default(),
-                automatic: tab.automatic,
-                root: root(tab, &id),
-                focused: None, before: vec![], zoomed: None, settled: None,
+            elsewhere: !space.tabs.is_empty() && space.tabs.iter().all(|tab| tab.panes.keys().all(|pane| elsewhere.unseen.contains(pane))),
+            tabs: space.tabs.iter().filter_map(|tab| {
+                let seen = tab.layout.clone().retain(&mut |pane| !elsewhere.unseen.contains(pane))?;
+                let mut root = root(tab, &seen, &id);
+                for (pane, showing) in &elsewhere.shows {
+                    let Some(node) = tab.panes.contains_key(pane).then(|| root.find_mut(&id(pane))).flatten() else { continue };
+                    node.set_content(Content::Terminal { terminal: showing.address.clone() });
+                    (node.title, node.number) = (showing.title.clone(), u32::try_from(showing.number).ok());
+                }
+                Some(Tab {
+                    id: id(&tab.id),
+                    name: tab.name.clone().unwrap_or_default(),
+                    automatic: tab.automatic,
+                    root,
+                    focused: None, before: vec![], zoomed: None, settled: None,
+                })
             }).collect(),
-        });
+        }).collect();
         model.spaces.splice(at..at, spaces);
         model.order_spaces();
         view.apply(model);
@@ -227,7 +309,7 @@ impl Shared {
     /// A tab has this tree in the window now. `None`: as the layout has it, but for what no screen shows.
     pub fn arranged(&self, tab: &str, root: &Node, machine: Option<&str>) -> Option<Intent> {
         let tab = self.now.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == local(tab, machine))?;
-        let layout = tree(root, &tab.layout, machine)?;
+        let layout = with_unseen(root, &tab.layout, machine)?;
         (layout != tab.layout).then(|| Intent::Arrange { tab: tab.id.clone(), layout })
     }
 
@@ -241,14 +323,14 @@ impl Shared {
         let of = |layout: &Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.id == id(tab)).map(|t| t.layout.clone());
         let Ok(done) = self.now.apply(&go) else { return Vec::new() };
         let Some(there) = of(&done.layout) else { return Vec::new() };
-        let layout = tree(root, &there, machine).filter(|layout| *layout != there);
+        let layout = with_unseen(root, &there, machine).filter(|layout| *layout != there);
         std::iter::once(go).chain(layout.map(|layout| Intent::Arrange { tab: id(tab), layout })).collect()
     }
 
     /// The tree of a tab when this pane is gone: its place goes to the one before it.
     pub fn without(&self, pane: &str) -> Option<Tree> {
         let tab = self.now.workspaces.iter().flat_map(|s| &s.tabs).find(|t| t.panes.contains_key(pane))?;
-        let mut root = root(tab, &str::to_owned);
+        let mut root = root(tab, &tab.layout, &str::to_owned);
         root.remove(pane)?;
         let mut left = tab.clone();
         left.retain(|id| id != pane).then(|| tree(&root, &left.layout, None))?
@@ -281,26 +363,32 @@ fn named(intent: &mut Intent) -> Vec<(bool, Thing, &mut String)> {
         Intent::Detach { pane, .. } | Intent::Release { pane } => vec![(true, Thing::Pane, pane)],
         Intent::MovePane { pane, to } => std::iter::once((true, Thing::Pane, pane)).chain(place(to)).collect(),
         Intent::MoveTab { tab, .. } => vec![(true, Thing::Tab, tab)],
+        Intent::MergeTab { tab, into, .. } => std::iter::once((true, Thing::Tab, tab)).chain(thing(false, into)).collect(),
+        Intent::StepPane { pane, unseen, .. } => std::iter::once((true, Thing::Pane, pane)).chain(unseen.iter_mut().map(|one| (false, Thing::Pane, one))).collect(),
         Intent::MoveWorkspace { workspace, .. } => vec![(true, Thing::Space, workspace)],
         Intent::Swap { one, other } => vec![(true, Thing::Pane, one), (true, Thing::Pane, other)],
         Intent::Resize { first, second, .. } => vec![(false, Thing::Pane, first), (false, Thing::Pane, second)],
         Intent::SetPane { pane, .. } => vec![(false, Thing::Pane, pane)],
         Intent::SetTab { tab, .. } | Intent::Arrange { tab, .. } => vec![(false, Thing::Tab, tab)],
-        Intent::SetWorkspace { workspace, .. } => vec![(false, Thing::Space, workspace)],
+        Intent::SetWorkspace { workspace, .. } | Intent::Mark { workspace, .. } | Intent::Group { workspace, .. } => vec![(false, Thing::Space, workspace)],
+        Intent::ShowTab { into, .. } => thing(false, into),
+        Intent::SeenHome { pane, .. } => vec![(false, Thing::Pane, pane)],
         Intent::Begin { to, .. } | Intent::Show { to, .. } | Intent::Attach { to, .. } | Intent::Adopt { to, .. } => place(to).into_iter().collect(),
+        // These name a program or a view, which nothing else ever has.
+        Intent::SeenIn { .. } | Intent::Hide { .. } => Vec::new(),
         Intent::Started { .. } | Intent::Abort { .. } | Intent::Ended { .. } | Intent::Gone { .. } => Vec::new(),
     }
 }
 
 /// Another number each time.
-fn random() -> u64 { std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) }
+pub fn random() -> u64 { std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0) }
 
 /// Before what is no terminal in `things`.
 const NO_TERMINAL: &str = "no terminal: ";
 
 /// Done twice, a swap is undone, a pane of a mod is there twice, and a moved pane goes once more, away from
 /// what came to it. Anything else changes nothing then.
-fn harms_twice(intent: &Intent) -> bool { matches!(intent, Intent::Swap { .. } | Intent::Show { .. } | Intent::MovePane { .. }) }
+fn harms_twice(intent: &Intent) -> bool { matches!(intent, Intent::Swap { .. } | Intent::Show { .. } | Intent::MovePane { .. } | Intent::MergeTab { .. } | Intent::StepPane { .. }) }
 
 /// Whether what such an intent changed between `old` and `sent` is in the layout that the core has `now`.
 fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool {
@@ -316,6 +404,17 @@ fn is_there(intent: &Intent, old: &Layout, sent: &Layout, now: &Layout) -> bool 
         Intent::MovePane { pane, .. } => {
             let tab = |layout: &Layout| layout.panes().find(|(_, _, id, _)| *id == layout.resolve(pane)).map(|(_, tab, ..)| tab.id.clone());
             tab(sent).is_some_and(|there| tab(old).is_some_and(|before| before != there) && tab(now) == Some(there))
+        }
+        Intent::StepPane { pane, .. } => {
+            let tree = |layout: &Layout| layout.panes().find(|(_, _, id, _)| *id == layout.resolve(pane)).map(|(_, tab, ..)| tab.layout.clone());
+            tree(sent).is_some_and(|there| tree(old).is_some_and(|before| before != there) && tree(now) == Some(there))
+        }
+        Intent::MergeTab { tab, .. } => {
+            let tabs = |layout: &'_ Layout| layout.workspaces.iter().flat_map(|s| &s.tabs).map(|t| (t.id.clone(), t.panes.keys().cloned().collect::<Vec<_>>())).collect::<Vec<_>>();
+            let of = |layout: &Layout, pane: &str| tabs(layout).into_iter().find(|(_, panes)| panes.iter().any(|id| id == layout.resolve(pane))).map(|(tab, _)| tab);
+            // Not only that the tab is gone, as somebody else can have closed it: its panes are where they went.
+            let panes = tabs(old).into_iter().find(|(id, _)| id == tab).map(|(_, panes)| panes).unwrap_or_default();
+            panes.iter().any(|pane| of(sent, pane).is_some_and(|there| there != *tab && of(now, pane) == Some(there)))
         }
         Intent::Show { content, .. } => {
             let shows = |layout: &Layout, id: &str| layout.panes().any(|(_, _, pane, has)| pane == id && has.terminal.is_none() && has.app == content.app);
@@ -343,6 +442,13 @@ fn things(layout: &Layout, kind: Thing) -> Vec<(&str, HashSet<String>)> {
             (id, std::iter::once(shown(pane)).chain(coming(&|to| matches!(to, Spot::Again { pane } if pane == id))).collect())
         }).collect(),
     }
+}
+
+/// What is in this, if it is there.
+fn has(layout: &Layout, what: &What) -> Option<HashSet<String>> {
+    let (kind, id) = match what { What::Workspace(id) => (Thing::Space, id), What::Tab(id) => (Thing::Tab, id), What::Pane(id) => (Thing::Pane, id), What::Detached(_) => return None };
+    let id = layout.resolve(id);
+    things(layout, kind).into_iter().find(|(known, _)| *known == id).map(|(_, has)| has)
 }
 
 /// What is in what an intent names. None where the id is enough: it only names that, and the
@@ -414,7 +520,7 @@ impl Shared {
         }
         let spaces = |model: &Model| model.spaces.iter().filter(|s| s.machine.as_deref() == machine).map(|s| json!([s.id, s.name, s.folder, s.tabs.iter().map(|t| json!([t.id, t.name, t.automatic, part(&t.root)])).collect::<Vec<_>>()])).collect::<Vec<_>>();
         let mut shown = Model::default();
-        self.show(&mut shown, machine);
+        self.show(&mut shown, machine, &Elsewhere::default());
         spaces(&shown) == spaces(model)
     }
 }
@@ -425,10 +531,15 @@ fn content(pane: &Pane, id: &impl Fn(&str) -> String) -> Content {
         (Some(terminal), _) => Content::Terminal { terminal: id(terminal) },
         (None, app) => {
             let app = app.as_ref().unwrap_or(&Value::Null);
+            // A program of a machine that this computer doesn't know.
+            if pane.shows().is_some() { return Content::Mod { name: UNKNOWN_MACHINE.into(), props: Value::Null }; }
             Content::Mod { name: app["mod"].as_str().unwrap_or_default().to_owned(), props: app["props"].clone() }
         }
     }
 }
+
+/// What a pane is that shows a program of a machine which is not in the list here. No mod has such a name.
+pub const UNKNOWN_MACHINE: &str = "?machine";
 
 /// A new pane for a mod.
 pub fn mod_pane(name: &str, props: Value) -> Pane {
@@ -448,11 +559,11 @@ pub fn split(axis: Axis) -> Split {
 }
 
 /// The tree of a tab as the window has it: a row of what is side by side, however it was split.
-fn root(tab: &apollo_layout::Tab, id: &impl Fn(&str) -> String) -> Node {
+fn root(tab: &apollo_layout::Tab, layout: &Tree, id: &impl Fn(&str) -> String) -> Node {
     let (mut children, mut look) = (Vec::new(), None);
-    match &tab.layout {
+    match layout {
         Tree::Split { split: Split::Right, extra, .. } => {
-            side_by_side(&tab.layout, Split::Right, 1.0, true, tab, id, &mut children);
+            side_by_side(layout, Split::Right, 1.0, true, tab, id, &mut children);
             look = extra.get(APP);
         }
         other => children.push(node(other, tab, id)),
@@ -513,6 +624,37 @@ fn with_look(node: Node, look: Option<&Value>, id: &impl Fn(&str) -> String) -> 
     fields.extend(look.iter().filter(|(name, _)| *name == "type" || !KNOWN.contains(&name.as_str())).map(|(name, value)| (name.clone(), value.clone())));
     if let Some(active) = fields.get_mut("active") && let Some(child) = active.as_str() { *active = id(child).into(); }
     serde_json::from_value(Value::Object(fields)).unwrap_or(node)
+}
+
+/// The window's tree, and in it the panes of `old` that it doesn't draw, each still beside what it was beside.
+fn with_unseen(root: &Node, old: &Tree, machine: Option<&str>) -> Option<Tree> {
+    let seen: HashSet<String> = root.panes().iter().map(|pane| local(&pane.id, machine).to_owned()).collect();
+    let is_seen = |pane: &str| seen.contains(pane);
+    if old.panes().iter().all(|pane| is_seen(pane)) { return tree(root, old, machine); }
+    let mut new = tree(root, &old.clone().retain(&mut |pane| is_seen(pane))?, machine)?;
+    put_back(old, &is_seen, &mut new);
+    Some(new)
+}
+
+/// The smallest part of a tree with all of these panes.
+fn smallest<'a>(tree: &'a mut Tree, panes: &HashSet<&str>) -> &'a mut Tree {
+    let holds = |part: &Tree| panes.iter().all(|pane| part.panes().contains(pane));
+    let side = match &*tree { Tree::Split { first, .. } if holds(first) => 1, Tree::Split { second, .. } if holds(second) => 2, _ => 0 };
+    if side == 0 { return tree; }
+    let Tree::Split { first, second, .. } = tree else { unreachable!() };
+    smallest(if side == 1 { first } else { second }, panes)
+}
+
+fn put_back(old: &Tree, is_seen: &impl Fn(&str) -> bool, new: &mut Tree) {
+    let Tree::Split { split, ratio, first, second, extra } = old else { return };
+    for side in [first, second] { put_back(side, is_seen, new); }
+    let has = |side: &Tree| side.panes().into_iter().any(is_seen);
+    let (unseen, beside, before) = match (has(first), has(second)) { (false, true) => (first, second, true), (true, false) => (second, first, false), _ => return };
+    let panes: HashSet<&str> = beside.panes().into_iter().filter(|pane| is_seen(pane)).collect();
+    let at = smallest(new, &panes);
+    let rest = Box::new(std::mem::replace(at, Tree::Pane { pane: String::new(), extra: Extra::new() }));
+    let (first, second) = if before { (unseen.clone(), rest) } else { (rest, unseen.clone()) };
+    *at = Tree::Split { split: *split, ratio: *ratio, first, second, extra: extra.clone() };
 }
 
 /// The window's tree as the layout has it. What `old` has of the same panes stays as it is there, with
@@ -645,12 +787,12 @@ mod tests {
 
         fn model(&self, machine: Option<&str>) -> Model {
             let mut model = Model::default();
-            self.shared.show(&mut model, machine);
+            self.shared.show(&mut model, machine, &Elsewhere::default());
             model
         }
     }
 
-    fn space(name: &str) -> Spot { Spot::NewWorkspace { cwd: format!("/code/{name}"), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None } }
+    fn space(name: &str) -> Spot { Spot::NewWorkspace { cwd: format!("/code/{name}"), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None } }
 
     fn sizes(node: &Node) -> Vec<(String, f32)> { node.children().iter().map(|c| (c.id.clone(), (weight(c) * 1000.0).round() / 1000.0)).collect() }
 
@@ -710,7 +852,7 @@ mod tests {
         let c = day.beside(&b, Axis::Row);
         let layout = day.shared.without(&b);
         assert!(layout.is_some());
-        day.shared.act(Intent::Close { what: What::Pane(b), layout, by: me(), now_ms: 2 }).unwrap();
+        day.shared.act(Intent::Close { what: What::Pane(b), layout, named: None, by: me(), now_ms: 2 }).unwrap();
         assert_eq!(sizes(&day.model(None).spaces[0].tabs[0].root), [(a, 0.75), (c, 0.25)]);
     }
 
@@ -722,7 +864,7 @@ mod tests {
         assert_eq!(day.shared.write(), None, "one at a time");
         let (told, hears) = async_channel::bounded(1);
         // Done while that is under way.
-        day.shared.act_and_tell(Intent::Close { what: What::Pane(a.clone()), layout: None, by: me(), now_ms: 2 }, Some(told)).unwrap();
+        day.shared.act_and_tell(Intent::Close { what: What::Pane(a.clone()), layout: None, named: None, by: me(), now_ms: 2 }, Some(told)).unwrap();
         assert!(day.shared.layout().workspaces.is_empty());
         let follows = day.shared.written(layout.clone(), version + 1);
         assert_eq!(follows.ends, [""; 0], "that one is not written yet");
@@ -778,7 +920,7 @@ mod tests {
         let order = |shared: &Shared| shared.layout().workspaces.iter().flat_map(|s| &s.tabs).map(|t| t.layout.panes().join(" ")).collect::<Vec<_>>();
         let swap = Intent::Swap { one: a.clone(), other: b.clone() };
         let tab = Intent::Show { content: Box::new(mod_pane("files", Value::Null)), to: Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None } };
-        for act in [swap.clone(), tab, Intent::Close { what: What::Pane(b.clone()), layout: None, by: me(), now_ms: 2 }] { day.shared.act(act).unwrap(); }
+        for act in [swap.clone(), tab, Intent::Close { what: What::Pane(b.clone()), layout: None, named: None, by: me(), now_ms: 2 }] { day.shared.act(act).unwrap(); }
         let (sent, version) = day.shared.write().unwrap();
         day.shared.not_written();
         let done = [a.clone(), "w1:p3".to_owned()];
@@ -823,7 +965,7 @@ mod tests {
             None
         };
         assert_eq!([(); 4].map(|()| write(&mut day.shared)), [None, None, Some(false), None]);
-        assert_eq!(hears.try_recv(), Ok(Err("too large".into())));
+        assert_eq!(hears.try_recv(), Ok(Err(NotWritten::Never("too large".into()))));
         let space = &day.shared.layout().workspaces[0];
         assert_eq!((space.name.as_deref(), space.tabs[0].name.as_deref(), space.tabs[0].panes[&a].label.as_deref()), (Some("shop"), Some("tests"), None));
         assert!(day.shared.is_saved() && !day.shared.alone);
@@ -832,7 +974,7 @@ mod tests {
     /// Between two writes this window gives ids that another one gives, too: it may have written first.
     #[test]
     fn what_was_done_is_done_again_to_the_same_programs() {
-        let close = |what: What| Intent::Close { what, layout: None, by: me(), now_ms: 2 };
+        let close = |what: What| Intent::Close { what, layout: None, named: None, by: me(), now_ms: 2 };
         let tab = |space: &str| Spot::NewTab { workspace: space.into(), name: None, automatic: false, asked_for: None, at: None };
         let detach = |pane: &str| Intent::Detach { pane: pane.into(), now_ms: 2 };
         let ids = |shared: &Shared| shared.layout().workspaces[0].tabs.iter().map(|t| t.panes.values().map(|p| p.terminal.clone().unwrap()).collect::<Vec<_>>().join("+")).collect::<Vec<_>>();
@@ -869,7 +1011,7 @@ mod tests {
             assert_eq!((ids(&shared), shared.layout().closing.len()), (vec!["t1+theirs".to_owned(), "t2".into()], 0));
         }
         // One of two is gone: the other is still closed.
-        let shared = start(&[adopt("t3", Spot::Beside { pane: "w1:p1".into(), split: Split::Right, ratio: 0.5, before: false }), close(What::Tab("w1:t1".into()))], &[close(What::Pane("w1:p1".into())), adopt("theirs", Spot::NewWorkspace { cwd: "/".into(), name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None })]);
+        let shared = start(&[adopt("t3", Spot::Beside { pane: "w1:p1".into(), split: Split::Right, ratio: 0.5, before: false }), close(What::Tab("w1:t1".into()))], &[close(What::Pane("w1:p1".into())), adopt("theirs", Spot::NewWorkspace { cwd: "/".into(), name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None })]);
         assert!(!shared.layout().closing.contains_key("theirs") && shared.layout().terminals().contains("theirs"), "{:?}", shared.layout());
     }
 
@@ -880,7 +1022,7 @@ mod tests {
         day.beside(&a, Axis::Row);
         let to = |shared: &mut Shared, share: f32| {
             let mut model = Model::default();
-            shared.show(&mut model, None);
+            shared.show(&mut model, None, &Elsewhere::default());
             let root = &mut model.spaces[0].tabs[0].root;
             root.children_mut().unwrap()[0].size = Some(Size::Weight { weight: share });
             root.children_mut().unwrap()[1].size = Some(Size::Weight { weight: 1.0 - share });
@@ -931,7 +1073,7 @@ mod tests {
                 let mut shared = Shared::default();
                 shared.read(Layout::read(document.clone()).unwrap(), 1);
                 let mut model = Model::default();
-                shared.show(&mut model, machine);
+                shared.show(&mut model, machine, &Elsewhere::default());
                 assert!(model.move_pane(&id(from), &id(to), Some(edge)));
                 let tab = qualify("w1:t1", machine);
                 let root = &model.tab(&tab).unwrap().root;
@@ -939,7 +1081,7 @@ mod tests {
                 let tree = json!(shared.layout().workspaces[0].tabs[0].layout);
                 assert_eq!((kept(&tree).join(" ").as_str(), &tree["first"]["app"]), (now, &json!({ "gap": 4.0 })));
                 let mut shown = Model::default();
-                shared.show(&mut shown, machine);
+                shared.show(&mut shown, machine, &Elsewhere::default());
                 let drawn = |root: &Node| (root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>(), [root, &root.children()[0]].map(|part| sizes(part).into_iter().map(|(_, size)| size).collect::<Vec<_>>()));
                 assert_eq!(drawn(&shown.tab(&tab).unwrap().root), drawn(root), "as the window had it");
             }
@@ -966,7 +1108,7 @@ mod tests {
             shared.read(Layout::read(document).unwrap(), 1);
             for machine in [None, Some("devbox")] {
                 let mut model = Model::default();
-                shared.show(&mut model, machine);
+                shared.show(&mut model, machine, &Elsewhere::default());
                 assert_eq!(model.tabs().map(|tab| shared.arranged(&tab.id, &tab.root, machine)).collect::<Vec<_>>(), [None], "{layout}");
             }
             assert!(shared.is_saved());
@@ -974,6 +1116,50 @@ mod tests {
     }
 
     /// Somebody else wrote first: a close ends what was there when a person did it, and nothing new.
+    /// A border that is dragged in a tab where not every pane is seen: those keep their place beside the same panes.
+    #[test]
+    fn a_tab_keeps_the_panes_that_are_not_seen() {
+        let leaf = |pane: &str| Box::new(Tree::leaf(pane.to_owned()));
+        let both = |split: Split, ratio: f32, first: Box<Tree>, second: Box<Tree>| Box::new(Tree::Split { split, ratio, first, second, extra: Extra::new() });
+        let all = |ratio: f32| *both(Split::Right, ratio, both(Split::Down, 0.3, leaf("w1:p1"), leaf("w1:p2")), both(Split::Down, 0.5, leaf("w1:p3"), both(Split::Right, 0.25, leaf("w1:p4"), leaf("w1:p5"))));
+        for unseen in [vec!["w1:p2"], vec!["w1:p4"], vec!["w1:p1", "w1:p5"], vec!["w1:p4", "w1:p5"]] {
+            let (old, moved) = (all(0.5), all(0.7));
+            let mut tab = apollo_layout::Tab { id: "w1:t1".into(), layout: moved.clone(), name: None, automatic: false, asked_for: None, root: "w1:p1".into(), panes: Default::default(), extra: Extra::new() };
+            for pane in old.panes() { tab.panes.insert(pane.to_owned(), Pane::new(pane.to_owned())); }
+            let seen = |tree: &Tree| tree.clone().retain(&mut |pane| !unseen.contains(&pane)).unwrap();
+            let node = root(&tab, &seen(&moved), &str::to_owned);
+            assert_eq!(with_unseen(&node, &old, None), Some(moved.clone()), "{unseen:?}");
+        }
+    }
+
+    /// Before the core had it, after it, and when it never went out: nothing ends that nobody asked for now.
+    #[test]
+    fn a_close_is_not_written_again_after_the_line_was_lost() {
+        let close = || Intent::Close { what: What::Tab("w1:t2".into()), layout: None, named: None, by: me(), now_ms: 2 };
+        for (case, arrives, waits) in [("before the core had it", false, false), ("after the core had it", true, false), ("never sent", false, true)] {
+            let mut day = Day::new();
+            day.start(space("storefront"));
+            day.start(Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None });
+            let (saved, version) = day.shared.write().unwrap();
+            day.shared.written(saved.clone(), version + 1);
+            if waits { day.shared.act(Intent::Rename { what: What::Workspace("w1".into()), name: Some("Shop".into()) }).unwrap(); day.shared.write().unwrap(); }
+            day.shared.act(close()).unwrap();
+            let sent = if waits { None } else { day.shared.write() };
+            // Either the core says that it can't be reached, or the next answer does.
+            if waits { day.shared.not_written(); day.shared.give_up("away"); } else { day.shared.lost(); }
+            assert!(day.shared.has_lost(), "{case}");
+            let (now, at) = if arrives { (sent.unwrap().0, version + 2) } else { (saved, version + 1) };
+            let found = day.shared.found(&now, at);
+            if found.is_none() { day.shared.read(now, at); }
+            assert_eq!(found.map(|follows| follows.ends), arrives.then(|| vec!["t2".to_owned()]), "{case}");
+            assert_eq!((day.shared.take_unclosed(), day.shared.has_lost()), (!arrives, false), "{case}");
+            assert_eq!(day.shared.layout().terminals().contains("t2"), !arrives, "{case}");
+            // What ends nothing is still written.
+            let next = day.shared.write().map(|(layout, _)| (layout.closing.is_empty(), layout.workspaces[0].name.clone()));
+            assert_eq!(next, waits.then(|| (true, Some("Shop".into()))), "{case}");
+        }
+    }
+
     #[test]
     fn a_close_done_again_is_refused_when_anything_new_is_in_it() {
         let empty = || Box::new(Pane { terminal: None, ..Pane::default() });
@@ -981,7 +1167,7 @@ mod tests {
         let tab = || Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None };
         let begin = |to: Spot| Intent::Begin { op: "theirs".into(), content: empty(), to, by: me(), now_ms: 1 };
         let files = |root: &str, to: Spot| Intent::Show { content: Box::new(mod_pane("files", json!({ "root": root }))), to };
-        let close = |what: What| Intent::Close { what, layout: None, by: me(), now_ms: 2 };
+        let close = |what: What| Intent::Close { what, layout: None, named: None, by: me(), now_ms: 2 };
         let ended = |terminal: &str| Intent::Ended { terminal: terminal.into(), kept: true, layout: None, by: me(), now_ms: 2 };
         // t1 and t2 beside each other, t3 in a tab of its own.
         let closed = |before: &[Intent], what: What, theirs: &[Intent]| {
@@ -1048,6 +1234,72 @@ mod tests {
         }
     }
 
+    /// Somebody else closed the tab that this window puts into another one: nothing of that write arrived, so
+    /// what was done in the same one is done again.
+    #[test]
+    fn a_tab_that_was_closed_meanwhile_did_not_go_into_the_other_one() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        day.start(Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None });
+        let (before, version) = day.shared.write().unwrap();
+        day.shared.written(before.clone(), version + 1);
+        day.shared.act(Intent::MergeTab { tab: "w1:t2".into(), into: What::Tab("w1:t1".into()), split: Split::Down, ratio: 0.5, before: false }).unwrap();
+        day.shared.act(Intent::Swap { one: a.clone(), other: b.clone() }).unwrap();
+        day.shared.write().unwrap();
+        let theirs = before.apply(&Intent::Close { what: What::Tab("w1:t2".into()), layout: None, named: None, by: me(), now_ms: 2 }).unwrap().layout;
+        day.shared.read(theirs, version + 2);
+        assert_eq!(day.shared.layout().workspaces[0].tabs[0].layout.panes(), [b.as_str(), a.as_str()], "the swap is not lost");
+    }
+
+    /// What only the app knows of a row or column is still there after a step in it.
+    #[test]
+    fn a_step_keeps_the_gap_of_what_it_goes_through() {
+        let mut day = Day::new();
+        let a = day.start(space("storefront"));
+        let b = day.beside(&a, Axis::Row);
+        let c = day.beside(&b, Axis::Column);
+        let gaps = |day: &Day| { let root = &day.model(None).spaces[0].tabs[0].root; (root.gap, root.children()[1].gap) };
+        let mut root = day.model(None).spaces[0].tabs[0].root.clone();
+        root.gap = Some(4.0);
+        root.children_mut().unwrap()[1].gap = Some(9.0);
+        let look = day.shared.arranged("w1:t1", &root, None).unwrap();
+        day.shared.act(look).unwrap();
+        assert_eq!(gaps(&day), (Some(4.0), Some(9.0)));
+        day.shared.act(Intent::StepPane { pane: c.clone(), to: apollo_layout::Side::Up, unseen: Vec::new() }).unwrap();
+        assert_eq!(day.shared.layout().workspaces[0].tabs[0].layout.panes(), [a.as_str(), c.as_str(), b.as_str()]);
+        assert_eq!(gaps(&day), (Some(4.0), Some(9.0)));
+    }
+
+    /// A tab that went into another one, or a pane that went a step, and no answer: it is done once.
+    #[test]
+    fn a_tab_that_went_into_a_tab_and_a_step_are_not_done_twice() {
+        for arrived in [true, false] {
+            let mut day = Day::new();
+            let a = day.start(space("storefront"));
+            let b = day.start(Spot::NewTab { workspace: "w1".into(), name: Some("Cart tests".into()), automatic: false, asked_for: None, at: None });
+            let c = day.beside(&b, Axis::Column);
+            let d = day.beside(&c, Axis::Row);
+            let (before, version) = day.shared.write().unwrap();
+            day.shared.written(before.clone(), version + 1);
+            let (told, hears) = async_channel::bounded(2);
+            day.shared.act_and_tell(Intent::MergeTab { tab: "w1:t2".into(), into: What::Pane(a.clone()), split: Split::Right, ratio: 0.5, before: false }, Some(told.clone())).unwrap();
+            day.shared.act_and_tell(Intent::StepPane { pane: a.clone(), to: apollo_layout::Side::Right, unseen: Vec::new() }, Some(told)).unwrap();
+            let wanted = day.shared.layout().workspaces[0].clone();
+            assert_eq!((wanted.tabs.len(), wanted.tabs[0].layout.panes()), (1, vec![a.as_str(), b.as_str(), c.as_str(), d.as_str()]));
+            let (sent, _) = day.shared.write().unwrap();
+            day.shared.not_written();
+            let now = if arrived { sent } else { before };
+            if day.shared.found(&now, version + 2).is_none() {
+                day.shared.read(now, version + 2);
+                let (layout, version) = day.shared.write().unwrap();
+                day.shared.written(layout, version + 1);
+            }
+            assert_eq!(day.shared.layout().workspaces[0], wanted, "{arrived}");
+            assert_eq!((hears.try_recv(), hears.try_recv(), day.shared.is_saved()), (Ok(Ok(())), Ok(Ok(())), true), "{arrived}");
+        }
+    }
+
     /// The answer to a write is lost, and somebody else writes before this window looks. Its mark says
     /// that it is there, also for what no other sign tells; after many writes that is gone.
     #[test]
@@ -1090,7 +1342,7 @@ mod tests {
         day.shared.written(layout, version + 1);
         let beside = |pane: &str, to: &str| Intent::MovePane { pane: pane.into(), to: Spot::Beside { pane: to.into(), split: split(Axis::Row), ratio: 0.5, before: true } };
         day.shared.act(beside(&c, &a)).unwrap();
-        day.shared.act(Intent::Close { what: What::Pane(b.clone()), layout: None, by: me(), now_ms: 2 }).unwrap();
+        day.shared.act(Intent::Close { what: What::Pane(b.clone()), layout: None, named: None, by: me(), now_ms: 2 }).unwrap();
         let (sent, _) = day.shared.write().unwrap();
         day.shared.not_written();
         let mut theirs = sent.apply(&beside(&a, &c)).unwrap().layout;

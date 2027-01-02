@@ -1,8 +1,8 @@
 //! Commands about one pane or its terminal, and what a start can say besides its program.
 use super::*;
 use super::machines::{Failure, call};
-use crate::{history::{self, Opened}, mirror::local};
-use apollo_layout::{Intent, Spot};
+use crate::{history::{self, Opened}, mirror::{local, qualify}};
+use apollo_layout::{Intent, Spot, What};
 
 /// How long an alert waits: an agent that goes on by itself in that time needs nobody.
 const ALERT_WAIT: Duration = Duration::from_secs(1);
@@ -39,6 +39,11 @@ pub(super) fn share_out(root: &mut Node, first: &str, second: &str, ratio: f32) 
     }
 }
 
+fn side(name: &str) -> Option<apollo_layout::Side> {
+    use apollo_layout::Side;
+    [("left", Side::Left), ("right", Side::Right), ("up", Side::Up), ("down", Side::Down)].into_iter().find(|(side, _)| *side == name).map(|(_, side)| side)
+}
+
 impl AppWindow {
     fn pane_json(&self, pane: &str) -> Value {
         json!({ "space": self.model.space_of(pane).map(|s| &s.id), "tab": self.model.tab_of(pane).map(|t| &t.id), "pane": pane })
@@ -47,7 +52,11 @@ impl AppWindow {
     /// `pane.move`: the pane gets another place, and its program doesn't notice.
     pub(super) fn move_pane(&mut self, args: &Value) -> Result<Value, String> {
         let pane = Self::owned(args, "pane").or_else(|| self.model.focused_pane()).ok_or("no pane to move")?;
-        let to = Self::arg(args, "to").ok_or("pane.move to is \"tab\", \"space\", or the id of a space, tab or pane")?;
+        let to = Self::arg(args, "to").ok_or("pane.move to is \"tab\", \"space\", a side, or the id of a space, tab or pane")?;
+        if let Some(side) = side(to) {
+            if args.get("place").is_some_and(|place| !place.is_null()) { return Err("pane.move takes place only for a tab or pane that it goes beside".into()); }
+            return self.step_pane(&pane, side);
+        }
         let focus = Self::focus(args);
         let axis = match args.get("place").filter(|p| !p.is_null()) {
             None => Axis::Row,
@@ -57,21 +66,19 @@ impl AppWindow {
             (Some(space), Some(tab)) if tab.root.find(&pane).is_some_and(Node::is_pane) => (space, tab),
             _ => return Err(format!("no pane {pane:?}")),
         };
+        // One that runs on another machine goes back to that, also when nothing else is in its tab here.
+        let (home, seen_elsewhere) = (self.at_home(&pane), self.is_shown_from_elsewhere(&pane));
         let alone = tab.root.panes().len() == 1;
         let new_tab = |of: &str| self.new_tab_spot(of, "", false, focus);
         let there = self.model.space(to).or_else(|| self.model.space_of(to));
         let spot = match to {
-            "tab" => (!alone).then(|| new_tab(&space.id)),
+            "tab" => (!alone || seen_elsewhere).then(|| new_tab(&space.id)),
             "space" => {
-                let folder = self.model.address_of(&pane).and_then(|a| self.cwds.get(&a).cloned()).unwrap_or_else(|| space.folder.clone());
-                (!alone || space.tabs.len() > 1).then_some(Spot::NewWorkspace { cwd: folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None })
+                let folder = self.model.address_of(&pane).and_then(|a| self.cwds.get(&a).cloned()).or_else(|| self.folder_at(&home)).unwrap_or_else(|| space.folder.clone());
+                (!alone || space.tabs.len() > 1 || seen_elsewhere).then_some(Spot::NewWorkspace { cwd: folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None })
             }
             _ => match there {
                 None => return Err(format!("no tab, space or pane {to:?}")),
-                Some(there) if there.machine != space.machine => {
-                    let called = |s: &model::Space| s.machine.as_deref().map_or_else(|| "this computer".into(), machines::label);
-                    return Err(format!("a pane stays on its machine: {pane} is on {}, and {to} on {}", called(space), called(there)));
-                }
                 Some(there) if there.id == to => (to != space.id || !alone).then(|| new_tab(to)),
                 Some(_) => {
                     let beside = self.model.tab(to).map_or_else(|| Some(to.to_owned()).filter(|to| *to != pane), |t| t.focused_pane().filter(|_| t.id != tab.id));
@@ -82,6 +89,20 @@ impl AppWindow {
         // It is there already.
         let Some(spot) = spot else { return Ok(self.pane_json(&pane)) };
         let machine = shared::on(&pane).map(str::to_owned);
+        let into = there.filter(|_| !matches!(to, "tab" | "space")).map_or_else(|| machine.clone(), |there| there.machine.clone());
+        // A program of another machine: it is seen elsewhere from now on, and runs on where it is.
+        if into != machine || seen_elsewhere && matches!(to, "tab" | "space") {
+            let home = shared::on(&home).map(str::to_owned);
+            let shown = self.swapped.get(&pane).cloned();
+            let seen = match to {
+                "tab" => self.bring_home(&pane)?,
+                "space" => self.show_pane(&pane, home.as_deref(), spot)?,
+                _ => self.show_pane(&pane, into.as_deref(), spot)?,
+            };
+            if let Some(shown) = shown { self.swapped.remove(&pane); self.swapped.insert(seen.clone(), shown); }
+            if focus { self.show_pane_in_front(&seen); self.focused_pane = None; }
+            return Ok(self.pane_json(&seen));
+        }
         let shown = self.swapped.remove(&pane);
         // The window knows what is in front without it.
         self.model.remove_pane(&pane);
@@ -92,14 +113,120 @@ impl AppWindow {
         Ok(self.pane_json(&pane))
     }
 
-    /// Asks a person where a pane goes: the picker, which lists the tabs and spaces.
-    pub(super) fn ask_where_to_move(&mut self, args: &Value, window: &mut Window, cx: &mut Context<Self>) -> Value {
+    /// One step to a side, by the rule that Apollo TUI has, too. At the edge, and where nobody sees what
+    /// it does (a hidden pane, a zoomed tab), nothing happens.
+    fn step_pane(&mut self, pane: &str, to: apollo_layout::Side) -> Result<Value, String> {
+        let tab = self.model.tab_of(pane).filter(|tab| tab.root.find(pane).is_some_and(Node::is_pane)).ok_or_else(|| format!("no pane {pane:?}"))?;
+        let stays = Ok(self.pane_json(pane));
+        let (id, machine) = (tab.id.clone(), shared::on(pane).map(str::to_owned));
+        let seen: HashSet<_> = tab.root.visible_blocks().into_iter().map(|node| local(&node.id, machine.as_deref())).collect();
+        let of = local(pane, machine.as_deref());
+        let Some(slot) = self.documents.get(machine.as_deref().unwrap_or("")).filter(|_| tab.zoomed.is_none() && seen.contains(of)) else { return stays };
+        let layout = slot.shared.layout();
+        let there = layout.workspaces.iter().flat_map(|space| &space.tabs).find(|tab| tab.id == local(&id, machine.as_deref()));
+        let unseen = there.into_iter().flat_map(|tab| tab.panes.keys()).filter(|pane| !seen.contains(pane.as_str())).cloned().collect();
+        let step = Intent::StepPane { pane: of.to_owned(), to, unseen };
+        if matches!(layout.apply(&step), Err(apollo_layout::Refused::Edge)) { return stays; }
+        let axis = |this: &Self| this.model.tab_of(pane).and_then(|tab| tab.root.parent_of(pane)).and_then(Node::axis);
+        let before = axis(self);
+        self.share(machine.as_deref(), step)?;
+        // A width is no height.
+        if axis(self) != before && let Some(node) = self.model.tab_mut(&id).and_then(|tab| tab.root.find_mut(pane)).filter(|node| matches!(node.size, Some(crate::layout::Size::Px { .. }))) {
+            node.size = None;
+            self.share_tab(&id);
+        }
+        stays
+    }
+
+    /// Why this tab can't go into that one, for a person.
+    pub(super) fn why_not_merge(&self, tab: &str, into: &str) -> Option<String> {
+        let (from, to) = (self.model.space_of(tab)?, self.model.space_of(into)?);
+        if from.machine == to.machine { return None; }
+        if self.model.tab(tab).is_some_and(|tab| model::addresses(&tab.root).is_empty()) { return Some("A tab without a program stays on its machine.".into()); }
+        self.why_not_together([from.machine.as_deref(), to.machine.as_deref()])
+    }
+
+    /// What a person should know before the last tab of a space goes into that one.
+    pub(super) fn goes_with(&self, tab: &str, into: &str) -> Option<String> {
+        let space = self.model.space_of(tab).filter(|space| space.tabs.len() == 1 && space.tab(into).is_none() && self.model.parts(&space.id).len() == 1)?;
+        Some(format!("{} closes, its programs run on", space.name))
+    }
+
+    /// `tab.merge`: the whole tab goes beside a pane, or beside all of another tab, and its programs run on.
+    pub(super) fn merge_tab(&mut self, args: &Value) -> Result<Value, String> {
+        let tab = Self::owned(args, "id").or_else(|| self.model.active_tab().map(|tab| tab.id.clone())).ok_or("no tab to move")?;
+        let to = Self::arg(args, "to").ok_or("tab.merge to is the id of a tab or pane")?;
+        let (axis, before) = match args.get("place").filter(|p| !p.is_null()).map_or(Some("right"), Value::as_str) {
+            Some("left") => (Axis::Row, true),
+            Some("right") => (Axis::Row, false),
+            Some("up") => (Axis::Column, true),
+            Some("down") => (Axis::Column, false),
+            _ => return Err(format!("tab.merge place is \"left\", \"right\", \"up\" or \"down\", not {}", args["place"])),
+        };
+        let (focus, machine) = (Self::focus(args), shared::on(&tab).map(str::to_owned));
+        let front = self.model.tab(&tab).ok_or_else(|| format!("no tab {tab:?}"))?.focused_pane();
+        // The outermost row of a tab has the id of the tab.
+        let into = match self.model.tab_of(to) {
+            _ if self.model.tab(to).is_some() => to.to_owned(),
+            Some(tab) if tab.root.find(to).is_some_and(Node::is_pane) => tab.id.clone(),
+            _ => return Err(format!("no tab or pane {to:?}")),
+        };
+        if into == tab { return Err("a tab can't go into itself".into()); }
+        if let Some(why) = self.why_not_merge(&tab, &into) { return Err(why); }
+        let there = shared::on(&into).map(str::to_owned);
+        let of = local(to, there.as_deref()).to_owned();
+        let what = if into == to { What::Tab(of) } else { What::Pane(of) };
+        let panes: Vec<_> = self.model.tab(&tab).into_iter().flat_map(|tab| tab.root.panes()).map(|pane| pane.id.clone()).collect();
+        if there != machine {
+            let programs: Vec<_> = panes.iter().filter_map(|pane| Some((pane.clone(), self.model.address_of(pane)?))).collect();
+            let front = front.and_then(|pane| self.model.address_of(&pane));
+            self.show_tab_in(&tab, &into, what, (axis, before))?;
+            for (pane, address) in &programs {
+                if let Some(shown) = self.swapped.remove(pane) && let Some(new) = self.model.pane_of(address) { self.swapped.insert(new, shown); }
+            }
+            let front = front.or_else(|| programs.first().map(|(_, address)| address.clone())).and_then(|address| self.model.pane_of(&address));
+            if let Some(tab) = self.model.tab_mut(&into) { tab.zoomed = None; }
+            if focus && let Some(pane) = &front { self.show_pane_in_front(pane); self.focused_pane = None; }
+            let space = self.model.space_of(&into).map(|space| &space.id);
+            return Ok(json!({ "space": space, "tab": into, "pane": front }));
+        }
+        let moved = self.seen_from(&tab);
+        self.share(machine.as_deref(), Intent::MergeTab { tab: local(&tab, machine.as_deref()).to_owned(), into: what, split: crate::shared::split(axis), ratio: 0.5, before })?;
+        self.still_seen(moved);
+        // In another space its panes have new ids.
+        let now = |this: &Self, pane: &str| this.documents.get(machine.as_deref().unwrap_or("")).map(|slot| qualify(slot.shared.layout().resolve(local(pane, machine.as_deref())), machine.as_deref()));
+        for pane in panes {
+            if let Some(new) = now(self, &pane).filter(|new| *new != pane) && let Some(shown) = self.swapped.remove(&pane) { self.swapped.insert(new, shown); }
+        }
+        let front = front.and_then(|pane| now(self, &pane));
+        if let Some(tab) = self.model.tab_mut(&into) { tab.zoomed = None; }
+        if focus {
+            self.model.select_tab(&into);
+            if let (Some(tab), Some(pane)) = (self.model.tab_mut(&into), &front) { tab.focus(pane); }
+            self.focused_pane = None;
+        }
+        let space = self.model.space_of(&into).map(|space| &space.id);
+        Ok(json!({ "space": space, "tab": into, "pane": front }))
+    }
+
+    /// Asks a person where a pane or a whole tab goes: the picker, which lists the tabs and spaces.
+    pub(super) fn ask_where_to_move(&mut self, tab: bool, args: &Value, window: &mut Window, cx: &mut Context<Self>) -> Value {
         let error = |why: String| json!({ "error": why });
+        if tab {
+            let Some(tab) = Self::owned(args, "id").or_else(|| self.model.active_tab().map(|tab| tab.id.clone())) else { return error("no tab to move".into()) };
+            if self.model.tab(&tab).is_none() { return error(format!("no tab {tab:?}")); }
+            return self.ask_in_picker(json!({ "merge": tab }), window, cx);
+        }
         let Some(pane) = Self::owned(args, "pane").or_else(|| self.model.focused_pane()) else { return error("no pane to move".into()) };
         if self.model.tab_of(&pane).is_none() { return error(format!("no pane {pane:?}")); }
+        self.ask_in_picker(json!({ "move": pane }), window, cx)
+    }
+
+    pub(super) fn ask_in_picker(&mut self, props: Value, window: &mut Window, cx: &mut Context<Self>) -> Value {
+        let error = |why: String| json!({ "error": why });
         let Some(picker) = self.view_mod("picker") else { return error("the picker is not there: say where with to".into()) };
         let mut spec = self.overlay_defaults("picker", picker);
-        (spec["mod"], spec["props"]) = ("picker".into(), json!({ "move": pane }));
+        (spec["mod"], spec["props"]) = ("picker".into(), props);
         self.close_overlay("mod-picker", window, cx);
         self.open_overlay("mod-picker".into(), spec, window, cx);
         json!({ "asked": "to" })

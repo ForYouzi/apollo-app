@@ -22,6 +22,10 @@ function findPage(node) {
   return null;
 }
 
+// A space on several machines has a part on each, with the same mark. Its tabs are those of all of them.
+const partsOf = space => space?.group ? spaces().filter(s => s.group === space.group) : space ? [space] : [];
+const tabsOf = space => partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id })));
+
 export default class Tabs extends View {
   init() {
     this.pressed = null;
@@ -29,6 +33,21 @@ export default class Tabs extends View {
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+  }
+
+  // The button is up, or Escape ended it.
+  let_go() {
+    this.pressed = null;
+    this.resting?.cancel();
+    this.resting = null;
+  }
+
+  // Resting on a tab while another one is dragged brings it to the front, so that the other can go into it.
+  rest(id, on, cx) {
+    this.resting?.cancel();
+    this.resting = null;
+    if (on && this.pressed !== null && this.pressed !== id)
+      this.resting = cx.timer.after(500, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -85,7 +104,7 @@ export default class Tabs extends View {
   render() {
     const t = theme();
     const space = spaces().find(p => p.active);
-    const shown = space?.tabs ?? [];
+    const shown = tabsOf(space);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     if (selected !== this.selected || active !== this.selectedIndex) {
@@ -105,13 +124,15 @@ export default class Tabs extends View {
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) { this.let_go(); run("tab.rename", { id: c.id }); return; } this.pressed = c.id; run("tab.drag", { id: c.id }); })
+        .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_up("left", () => {
-          const from = this.pressed; this.pressed = null;
-          if (from !== null && from !== i) run("tab.move", { id: shown[from].id, index: space.tabs.findIndex(x => x.id === c.id) + 1 });
+          const from = this.pressed; this.let_go();
+          if (from !== null && from !== c.id && shown.some(tab => tab.id === from)) { if (c.part.tabs.some(x => x.id === from)) run("tab.move", { id: from, index: c.part.tabs.findIndex(x => x.id === c.id) + 1 }); }
           else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }); })
+        .when(panes().some(p => p.tab === c.id && (p.terminal || p.pane || "").includes("/")), el => el.child(svg("mods/workspace-chrome/server.svg").size(13).flex_none().text_color(t.dim)))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
@@ -141,7 +162,8 @@ export default class Tabs extends View {
         }).child(svg(icon).size(14)).child(label);
     };
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .on_mouse_up("left", () => { this.pressed = null; })
+      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.let_go(); })
+      .on_mouse_up("left", () => this.let_go())
       .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })

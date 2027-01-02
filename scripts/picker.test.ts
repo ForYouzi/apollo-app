@@ -28,8 +28,9 @@ let testPanes: any[] = [];
 let testAgents: any[] = [];
 let testTerms: any[] = [];
 let closed = 0;
+let boxIsThere = true;
 const values: Record<string, any> = {
-  machineLabel: (name: string) => name, View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
+  machineLabel: (name: string) => name, machineRecords: () => null, machines: () => [{ name: null, connected: true }, { name: "box", connected: boxIsThere }], View: class {}, div: element, svg: element, v_flex: element, h_flex: element,
   Input: { new: element }, InputState: { new: () => ({ handlers: {} as Record<string, any>, on(name: string, handler: any) { this.handlers[name] = handler; }, focus() {} }) },
   agents: () => called(testAgents), panes: () => called(testPanes), terminals: () => called(testTerms),
   // What the tab bar calls a tab: here its name, unless a test says more.
@@ -608,7 +609,72 @@ test("a row of the picker is one agent or one tab, and never becomes another", (
   expect(enter(view)).toEqual([["tab.select", { id: "a" }], ["agent.focus", { terminal: "t5" }]]);
 });
 
-test("asked where a pane goes, it lists the other tabs of its machine, a new tab in each space and a new space", () => {
+test("asked where a tab goes, it lists the other tabs, but not of a machine that is away, and says when its space closes", () => {
+  const view = picker(1);
+  testSpaces = [
+    { id: "w1", name: "storefront", active: true, status: "idle", tabs: [{ id: "w1:t1", name: "1", active: true }, { id: "w1:t2", name: "logs", named: true }] },
+    { id: "w2", name: "docs", status: "idle", tabs: [{ id: "w2:t1", name: "guide", named: true }] },
+    { id: "box/w1", name: "there", machine: "box", status: "idle", tabs: [{ id: "box/w1:t1", name: "1" }] },
+  ];
+  testPanes = [{ pane: "w1:p1", tab: "w1:t1", terminal: "t1" }, { pane: "w1:p3", tab: "w1:t2", terminal: "t3" }, { pane: "w2:p1", tab: "w2:t1", terminal: "t4" }, { pane: "box/w1:p1", tab: "box/w1:t1", terminal: "box/t1" }];
+  view.merge = "w1:t2";
+  const said = () => view.rows().filter((r: any) => r.kind !== "head").map((r: any) => [r.kind, r.ctx?.id]);
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w2:t1"], ["ctx", "box/w1:t1"]]);
+  boxIsThere = false;
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w2:t1"]]);
+  commands.length = 0;
+  view.go(view.rows().filter((r: any) => r.kind !== "head")[1], cx);
+  expect(commands).toEqual([["tab.merge", { id: "w1:t2", to: "w2:t1" }]]);
+  const warns = (node: any): boolean => node === "docs closes, its programs run on" || Boolean(node?.nodes?.some(warns) ?? node?.children?.some?.(warns));
+  expect(warns(view.render())).toBe(false);
+  view.merge = "w2:t1";
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w1:t2"]]);
+  expect(warns(view.render())).toBe(true);
+  boxIsThere = true;
+  // By where its programs run: with one of a machine that is away in it, it stays on its machine.
+  testPanes.push({ pane: "w1:p4", tab: "w1:t2", terminal: "gpu/t1" }, { pane: "w1:p5", tab: "w1:t1", terminal: "box/t2" });
+  view.merge = "w1:t1";
+  expect(said()).toEqual([["ctx", "w1:t2"], ["ctx", "w2:t1"], ["ctx", "box/w1:t1"]]);
+  testSpaces.push({ id: "gpu/w1", name: "models", machine: "gpu", status: "idle", tabs: [{ id: "gpu/w1:t1", name: "1" }] });
+  boxIsThere = false;
+  expect(said()).toEqual([["ctx", "w1:t2"], ["ctx", "w2:t1"]]);
+  view.merge = "w1:t2";
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w2:t1"], ["ctx", "gpu/w1:t1"]]);
+  boxIsThere = true;
+});
+
+test("asked what a space joins, it lists those on machines where it has no part, each once", () => {
+  const view = picker(1);
+  testSpaces = [
+    { id: "w1", name: "Shop", group: "g-1", active: true, status: "working", tabs: [] },
+    { id: "w2", name: "docs", tabs: [] },
+    { id: "box/w1", name: "Shop", group: "g-1", machine: "box", tabs: [] },
+    { id: "box/w2", name: "there", machine: "box", tabs: [] },
+    { id: "gpu/w1", name: "models", group: "g-2", machine: "gpu", tabs: [] },
+    { id: "lab/w1", name: "models", group: "g-2", machine: "lab", tabs: [] },
+    { id: "gpu/w2", name: "shop-api", machine: "gpu", tabs: [] },
+  ];
+  view.join = "w1";
+  const said = () => view.rows().map((r: any) => [r.id, r.who]);
+  expect(said()).toEqual([["gpu/w1", "gpu · lab"], ["gpu/w2", "gpu"]]);
+  view.filter = "api";
+  expect(said()).toEqual([["gpu/w2", "gpu"]]);
+  commands.length = 0;
+  view.go(view.rows()[0], cx);
+  expect(commands).toEqual([["space.join", { id: "w1", with: "gpu/w2" }]]);
+  view.filter = "nothing like it";
+  expect(view.render()).toBeDefined();
+  // Only what can be joined now: not with a part on a machine that is away, nor one of those itself.
+  view.filter = ""; view.join = "w2";
+  expect(said()).toEqual([["box/w2", "box"], ["gpu/w1", "gpu · lab"], ["gpu/w2", "gpu"]]);
+  boxIsThere = false;
+  expect(said()).toEqual([["gpu/w1", "gpu · lab"], ["gpu/w2", "gpu"]]);
+  view.join = "box/w2";
+  expect(said()).toEqual([]);
+  boxIsThere = true;
+});
+
+test("asked where a pane goes, it lists the other tabs, a new tab in each space and a new space", () => {
   const view = picker(1);
   testSpaces = [
     { id: "w1", name: "storefront", active: true, status: "idle", tabs: [{ id: "w1:t1", name: "1", active: true }, { id: "w1:t2", name: "logs", named: true }] },
@@ -618,6 +684,8 @@ test("asked where a pane goes, it lists the other tabs of its machine, a new tab
   testPanes = [{ pane: "w1:p1", tab: "w1:t1", terminal: "t1" }, { pane: "w1:p2", tab: "w1:t1", terminal: "t2" }, { pane: "w1:p3", tab: "w1:t2", terminal: "t3" }, { pane: "w2:p1", tab: "w2:t1", terminal: "t4" }];
   view.move = "w1:p2";
   const said = () => view.rows().filter((r: any) => r.kind !== "head").map((r: any) => [r.kind, r.kind === "ctx" ? r.ctx.id : r.w?.id ?? null]);
+  expect(said()).toEqual([["ctx", "w1:t2"], ["ctx", "w2:t1"], ["ctx", "box/w1:t1"], ["new", "w1"], ["new", "w2"], ["new", "box/w1"], ["space", null]]);
+  boxIsThere = false;
   expect(said()).toEqual([["ctx", "w1:t2"], ["ctx", "w2:t1"], ["new", "w1"], ["new", "w2"], ["space", null]]);
   const to = (at: number) => { commands.length = 0; view.go(view.rows().filter((r: any) => r.kind !== "head")[at], cx); return commands; };
   expect(to(0)).toEqual([["pane.move", { pane: "w1:p2", to: "w1:t2" }]]);
@@ -626,8 +694,15 @@ test("asked where a pane goes, it lists the other tabs of its machine, a new tab
   view.filter = "docs";
   expect(said()).toEqual([["ctx", "w2:t1"], ["new", "w2"], ["space", null]]);
   expect(view.render()).toBeDefined();
-  // The one on another machine stays there.
+  // One of a machine that is away stays where it is, among its own.
   testPanes.push({ pane: "box/w1:p1", tab: "box/w1:t1", terminal: "box/t1" });
   view.filter = ""; view.move = "box/w1:p1";
   expect(said()).toEqual([["new", "box/w1"], ["space", null]]);
+  // Seen in a tab here, it goes to the other tabs here, and not on to a third machine.
+  testPanes.push({ pane: "w1:p9", tab: "w1:t2", terminal: "box/t9" });
+  testSpaces.push({ id: "gpu/w1", name: "models", machine: "gpu", status: "idle", tabs: [{ id: "gpu/w1:t1", name: "1" }] });
+  view.move = "w1:p9";
+  expect(said()).toEqual([["ctx", "w1:t1"], ["ctx", "w2:t1"], ["new", "w1"], ["new", "w2"]]);
+  boxIsThere = true;
+  expect(said().filter(([kind]: any) => kind === "ctx").map(([, id]: any) => id)).toEqual(["w1:t1", "w2:t1", "box/w1:t1", "gpu/w1:t1"]);
 });

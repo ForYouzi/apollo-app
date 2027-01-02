@@ -92,6 +92,7 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `programs.json` | how programs show (name, icon, tile), on top of the built-in table | live |
 | `icons/` | the shipped program icons | written by Apollo (put your own elsewhere) |
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Apollo on every start: don't edit, it won't stick |
+| `machines-seen.json` | what each other machine showed last, so that one that is away is still there after a start | written by Apollo |
 | `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Apollo |
 | `app.log`, `app.log.1` | what the app did and what failed, 1 MB each | written by Apollo |
 | `shared.json`, `data/`, `seen.json`, `installed.json`, `github-mods.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Apollo |
@@ -112,11 +113,23 @@ document yourself; there is no `spaces.json`. The last change wins; structural
 commands fail while that machine's layout is unavailable. An id is `w1` for a space,
 `w1:t2` for a tab and `w1:p3` for a pane, and none is used twice.
 Mod pane props are stored as given, never machine-qualified. Space order is local
-machine first, then machines by name; `space.move` stays inside its machine's block.
+machine first, then the machines as `apc machine ls` has them; `space.move` stays inside its machine's block.
 In the expanded Spaces sidebar, drag a space to reorder it within its machine;
 the highlighted line shows where it will land.
 
-- A **space** is a place to work, on one machine: this one, or another
+- **A space can be on several machines.** Each machine has a part of it, which is a space in that machine's own layout,
+  and a common mark (`spaces()[i].group`) says that they are one: one name, one color, one entry in the lists and one tab
+  bar, with the tabs of this computer first and then those of the other machines in the order above. `spaces()` has each part.
+  `tab.select {index}`, `tab.next`, `space.select {index}` and `space.next` count over all parts. Programs stay where they run.
+  `space.join {id?, with}` makes two one, `tab.new {machine}` starts on a machine and makes the part that is missing, and
+  `space.leave {id?}` takes a part out. Never join by a name or a repository: only when a person asks. One space has one part on
+  a machine, and devices of an Apollo Network keep their spaces apart. A tab bar of your own shows
+  `spaces().filter((s) => s.group && s.group === space.group)`, or only `space` without a `group`.
+- **A tab can show programs of several machines.** `panes()` has each where it is seen: its `tab` is in the space of one
+  machine, and its `terminal` (`box/t7`) says where the program runs. So never take the machine of a space for that of a pane. A split
+  beside one starts on that one's machine. Closing it ends the program there; while its machine is away only the pane
+  goes, and the program runs on. A space with nothing of its own to see is not in `spaces()` meanwhile.
+- A **space**, or a part of one, is a place to work, on one machine: this one, or another
   from `apc machine ls` (`spaces()[i].machine`). Apollo leaves out machines
   added with `--hidden` (an agent's short-lived sandbox): no spaces, not in
   `machines()`, and mods listing machines skip `temporary`.
@@ -184,7 +197,8 @@ the highlighted line shows where it will land.
   `terminal.park` ties it to that agent again, unless it was started to outlive it.
   When a core change is needed, `terminal.keep` / `terminal.park` acknowledge
   with `pending: true`: the pane comes or goes at once, and core hears of the rest
-  when that is written; failures show a toast.
+  when that is written; failures show a toast. A helper of an agent on another machine gets its pane a moment later, so
+  that answer has no `pane`.
   Normal quit waits for pending terminal changes and layout writes; remote waits are bounded.
   A name that is no id becomes a new space or tab, with an automatic name; the next
   terminal that asks for the same name joins it.
@@ -207,7 +221,9 @@ the highlighted line shows where it will land.
   the keyboard in its program, Esc too. The ✕ in its bar, the key of `tab.close` and a click beside
   the card close it. Closing a peek leaves the terminal running, and `terminal.keep` gives one a pane:
   a tab in the space of the nearest ancestor with a pane on the terminal's machine, else in the
-  shown space or the first one there. The peek's Keep button is hidden if that machine has no space, but not for an agent in the background.
+  shown space or the first one there. One that an agent on another machine started goes to that one's space: into the part
+  on its own machine, or into a new one. When such a starter is gone for good and nothing ends the helper any more, it stays in
+  that space with `starter_closed: true` and `starter` null, until a person keeps it as a tab or ends it. The peek's Keep button is hidden if that machine has no space, but not for an agent in the background.
   One that is blocked rings once, as an agent in a pane does; that it is done is news only for its starter.
   A person who closes an agent, or its pane or tab, is asked first (unless `confirmed`) while agents that end with it are
   working or blocked. A script is never asked.
@@ -391,14 +407,16 @@ Properties any node can have:
   On a resizable boundary, the divider's optional `hover` color shows while the pointer
   is over it and `active` while dragging (default: `hover`), e.g.
   `{ "width": 1, "color": "#00000000", "hover": "accent" }` shows a line only then.
-- `movable` (default true): panes can be dragged by the app's top-center grip within a split tab.
+- `movable` (default true): panes can be dragged by their header or the app's top-center grip within a split tab.
   Unlike `resizable`, it inherits: the nearest explicit ancestor wins, through the
   tab tree and then the layout's tab block and its ancestors. Root `"movable": false`
   opts the layout out. Composition terminal blocks aren't tab panes and never drag.
-  Center drop swaps panes; an edge drop places beside it. Escape or dropping outside
-  another pane cancels. Zoomed tabs and one-pane tabs don't drag. The grip appears
-  on top-edge hover, regardless of the header's position or presence. Only the grip
-  starts dragging; header mods don't need drag handlers. `panes()` exposes `movable`.
+  Center drop swaps panes; an edge drop places beside it, and the outermost 24 px of the tab
+  beside all others. Escape or dropping outside another pane cancels. Zoomed tabs and one-pane
+  tabs don't drag. The grip appears on top-edge hover, regardless of the header's position or
+  presence. A header on top drags once the pointer leaves its row, unless the mod stops the mouse
+  down; header mods don't need drag handlers. `panes()` exposes `movable`.
+  A tab bar's tab is dragged over the panes with `tab.drag`. Its middle counts as the right side.
 - `floating`: blocks over this node (below).
 - `window_drag: true`: dragging the node moves the window, a double-click
   maximizes it. A mod's own control inside opts out by stopping the press:
@@ -659,10 +677,14 @@ The tab block says how each pane of the shown tab is wrapped:
   their text fades and the look follows the theme. With `terminal_opacity`
   below 1 it also covers what shows through the terminal. A dialog or input
   taking the keyboard doesn't veil the selected pane, and a zoomed tab isn't
-  veiled. Clicks go through it.
+  veiled. Clicks go through it. The header isn't under it: a header mod reads
+  the strength from `panes()` (`veil`, 0 when its pane isn't faded) and fades
+  what it likes. The shipped layouts use 0.3 and no `focus` line: the pane
+  that isn't faded is the active one. Their headers fade too, but never
+  "Needs you" or that a machine is away.
 - `header`: a mod drawn on each pane, one copy per pane, with
   `props().pane` and `props().terminal`. It reads its live facts from
-  `panes()` (title, folder, branch, agent status, focused, zoomed, scroll)
+  `panes()` (title, folder, branch, agent status, focused, zoomed, veil, scroll)
   and its buttons run pane commands with that pane (`pane.split`, `pane.zoom`,
   `pane.close`). `scroll` is `{ total, offset, len, from_bottom }` for a
   terminal pane's history viewport (`from_bottom` is 0 at the end; `scroll`
@@ -744,7 +766,9 @@ Narrower than 160px, `spaces` and `agents` draw a compact rail of icons; folding
 `sidebar` to 44 (76 on macOS, room for the traffic lights). `sheet-side` draws icons only when
 `sidebar` is 56 or less, the width its button folds it to; wider, however narrow, it shows
 everything: each space and each agent as a two-line card, the space's with its folder and Git
-branch (narrower than 200, the branch is only in the tooltip). Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. Where
+branch (narrower than 200, the branch is only in the tooltip). Its boxes are the machines, or with `sidebar.group`
+`"space"` the spaces, each with a part for every machine it is on. By space an agent on another machine has a chip with
+that machine's name; by machine one whose space stands on another machine has a chip with the name of the space. Its `min` is 120 and its `fold` 56, so only the button folds it, and dragging the folded one wider opens it. Where
 spaces and agents are lists of their own, the spaces list sets its share of the height: as tall as its spaces, so that neither list
 scrolls where both fit. Where they don't, it has at most half or four spaces, and at least one. Leave out `"resizable": false` on `sidebar-lists` to drag that line yourself instead. On macOS,
 the tabs also leave room for the window buttons when the sidebar is narrower.
@@ -879,7 +903,10 @@ The main ones:
   each space's `machine`, null here. Without folder, its terminals start in
   the focused terminal's folder when that terminal is on the same machine,
   else in that machine's home),
-  `space.close {id?, confirmed?}`, `space.rename {id?, name}` ("": its automatic name again),
+  `space.close {id?, all?, confirmed?, named?}` (of a space on several machines only the part with this `id`, or with
+  `all: true` every part that can be reached; what runs on a machine that is away runs on, also later),
+  `space.rename {id?, name}` ("": its automatic name again; all parts get it, one that is away when it is back),
+  `space.join {id?, with}`, `space.leave {id?}`,
   `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
@@ -916,16 +943,22 @@ The main ones:
   Names have up to 32 letters, digits, spaces, - _ or . and may have upper case ("Dev Box"): that is what Apollo shows and
   `machineLabel(name)` gives. Commands, addresses and `--on` take the name apollo-core has,
   in small letters with - for a space (`dev-box`).
-- Tabs: `tab.new {name?, space?, folder?, argv?, task?, focus?, env?}` (argv: an
+- Tabs: `tab.new {name?, space?, machine?, folder?, argv?, task?, focus?, env?}` (argv: an
   agent to run, task: its first message). Agents run in your interactive
   shell (including fish), which stays open after the agent exits. A terminal
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
-  in beside it like any tab), `tab.close {id?, confirmed?, keep_agents?}` (closing the last tab
-  closes its space and asks first unless confirmed; `keep_agents: true`: its agents run on in the
+  in beside it like any tab), `tab.close {id?, confirmed?, named?, keep_agents?}` (closing the last tab
+  closes its space, or only its part of a space on several machines, and asks first unless confirmed; `keep_agents: true`: its agents run on in the
   background, and only the rest ends, so it asks only when there is some),
   `tab.rename {id?, name}` ("": called after its first agent again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
+  `tab.merge {id?, to, place?, focus?}` (the whole tab goes into another one, with its splits, and its programs run on.
+  `to` is the id of a pane, to go beside that one, or of a tab, beside all of it; `place` is `"right"` (default),
+  `"left"`, `"up"` or `"down"`. Its name goes, but a tab with one pane gives that pane the name. In another
+  space its panes get new ids, and a space closes with its last tab. The answer is `{space, tab, pane}`, and without `to` a person is asked.
+  The way back is `pane.move {to: "tab"}`, once for each pane), `tab.drag {id, to?}` (for a tab bar, on mouse down:
+  let go over a pane, the tab goes there. With `to`, when the pointer rests on that other tab: it comes to the front if `id` is still dragged),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
   skip settled tabs).
@@ -940,11 +973,14 @@ The main ones:
   `{"PORT": "3000"}`. The values are texts. The core keeps them for when it starts the program again.
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?}` (a new
   terminal, or a mod pane; `ratio` is the part that the split pane keeps, between 0 and 1: 0.7 gives the
-  new one 30%), `pane.close {pane?, confirmed?}`,
+  new one 30%), `pane.close {pane?, confirmed?, named?}`,
   `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
   tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
-  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Only on its own machine. In another
-  space the pane gets a new id: take it from the answer, `{space, tab, pane}`. Without `to` a person is asked),
+  pane; or the id of a pane, beside that one, `place` `"right"` or `"down"`. Into a tab of another machine the program doesn't
+  move: it runs on where it is, and is only seen there. `"tab"` gives it back a tab of its own on its machine.
+  `"left"`, `"right"`, `"up"` or `"down"` is one step in its tab: past the pane on that side, into the row or
+  column there, or out of its own; several steps reach every arrangement, and at the edge, in a zoomed tab or
+  for a hidden pane nothing happens. In another space the pane gets a new id: take it from the answer, `{space, tab, pane}`. Without `to` a person is asked),
   `pane.next`, `pane.prev` (in turn, in the shown tab), `pane.last` (the pane focused before, also in another
   tab or space),
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}` (both: a sub-agent `terminal.show` put there stays), `pane.go {direction}`,
@@ -964,7 +1000,8 @@ The main ones:
   direction; unvisited panes fall back to overlap, then top/left layout order.
   `pane.go` also reaches visible mods whose `mod.json` says `"focusable": true`, and
   starts from that mod while it holds the keyboard.
-  `pane.swap {direction}` uses geometry only. Focus history lasts until the window closes.
+  The shipped keys with Shift and Alt move a pane by steps (`pane.move:left`); in a keys.json of before they
+  swap it. `pane.swap {direction}` uses geometry only. Focus history lasts until the window closes.
   `pane.swap {target}` trades the places of `pane` (default: the focused one) and
   `target`, another pane of the same tab; give `direction` or `target`, not both.
   A swap moves panes, not focus: the focused pane stays focused in its new place.
@@ -986,7 +1023,7 @@ The main ones:
   failure shows, as one toast with the code and last lines; an hour at most, and it ends with the
   window, with all it started). `APOLLO_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID`, `_TERMINAL_ID` and
   `_PANE_CWD` tell the line what was in front, with the ids that machine has),
-  `terminal.kill {terminal, confirmed?}` (ends the sub-agent tree, stopping at children with a
+  `terminal.kill {terminal, confirmed?, named?}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}` (one in the background goes back to the space it came from), `terminal.park {terminal}`
   (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,
@@ -1057,6 +1094,8 @@ The main ones:
   agents on two machines have fails, and the error lists their addresses.
   `agent.interrupt {terminal?}` presses its stop key. Both default to the agent that is shown.
   `agent.sort {by: "space" | "priority"}` orders the agent lists.
+  `sidebar.group {by?: "space" | "machine"}` changes what the sidebar's boxes are (without `by`: the other one; the
+  key is `ctrl-shift-g`, `cmd-shift-g` on macOS). Only the sidebar changes. Mods read it as `shared("sidebar.group")`.
   `terminal.pin {terminal, pinned}` (pins an agent to the top of the agent lists;
   kept on the terminal as `apollo.pinned`, so every Apollo client shows it, and
   gone when the terminal ends; read it as `agents()` `pinned`; the lists show a sub-agent

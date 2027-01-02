@@ -13,6 +13,7 @@ test("the last-tab command goes to the last tab of the space in front", async ()
     View: class {}, checking: () => false, props: () => null, ScrollHandle: { new: () => ({}) }, window: () => ({ platform: "macos" }),
     localStorage: { getItem: () => null, setItem() {} },
     spaces: () => [{ tabs: [{ id: "x" }] }, { active: true, tabs: [{ id: "a" }, { id: "b" }] }],
+    panes: () => [],
     nextCommand: () => names.length ? Promise.resolve(names.shift()) : new Promise(() => {}),
     run: (...args: unknown[]) => ran.push(args),
   });
@@ -413,7 +414,7 @@ test("every agent has its space's color, as the space's card does, and only your
   const el: any = new Proxy({}, { get: (_, key) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { if (key === "bg" || key === "opacity") seen.push([key, args[0]]); return el; } });
   const agent = (n: number, focused: boolean) => ({ address: `t${n}`, pane: `p${n}`, tab: `b${n}`, space: `s${n}`, space_name: `S${n}`, status: "working", focused, program: { name: "Claude", icon: "x.svg", agent: true }, seq: n, names: { short: "Fix it" } });
   const h = await harness({
-    agents: () => [agent(1, true), agent(2, false)], shared: (key: string) => key === "space.colors" ? { s1: "#111111", s2: "#222222" } : null, setAgentOrder() {}, layoutOptions: () => ({}), focused: () => null,
+    agents: () => [agent(1, true), agent(2, false)], shared: (key: string) => key === "space.colors" ? { s1: "#111111", s2: "#222222" } : null, setAgentOrder() {}, settings: () => ({}), layoutOptions: () => ({}), focused: () => null,
     markFill: (_t: any, color: string) => color, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f", hover: "#444444" };
@@ -462,7 +463,7 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("agent", { terminal: "t1" })).not.toContain("Keep in the background: agent.background");
   terminals = [{ address: "t1", names: { short: "Fix it" } }, { address: "t2", parent: "t1" }];
   // A tab keeps its agents only when it has one.
-  const close = (id: string) => items({ tab: "tab", target: { id, space: "s1" } }).slice(2);
+  const close = (id: string) => items({ tab: "tab", target: { id, space: "s1" } }).slice(2).filter(([, command]: string[]) => command === "tab.close");
   expect(close("b1")).toEqual([["Close", "tab.close", { id: "b1" }], ["Close, keep agents", "tab.close", { id: "b1", keep_agents: true }]]);
   expect(close("b2")).toEqual([["Close", "tab.close", { id: "b2" }]]);
   // What an agent started and is no agent has no name to give; an agent without a pane has.
@@ -476,6 +477,19 @@ test("the right-click menus of agents, helpers and machines offer what applies",
   expect(menu("pane", { pane: "p1", terminal: "t2" })).toContain("Send back to Lead: terminal.park");
   panes = [{ pane: "p1", terminal: "t1", agent_terminal: null }];
   expect(menu("pane", { pane: "p1", terminal: "t1" })[0]).toBe("Rename: pane.rename");
+  // A pane alone in its tab can only go to another one. With others beside it, it moves among them.
+  const moves = (pane: string) => items({ tab: "move", target: { pane } }).map(([label, command, args]: any[]) => [label, command, args.to]);
+  panes = [{ pane: "p1", tab: "b1" }];
+  expect(moves("p1")).toEqual([["To another tab…", "pane.move", undefined]]);
+  panes.push({ pane: "p2", tab: "b1" });
+  expect(moves("p1")).toEqual([...["Left", "Right", "Up", "Down"].map((side) => [side, "pane.move", side.toLowerCase()]), ["To a new tab", "pane.move", "tab"], ["To another tab…", "pane.move", undefined]]);
+  expect(moves("gone")).toEqual([]);
+  // A tab goes into another one when there is one.
+  const merges = () => menu("tab", { id: "b1", space: "s1" }).includes("Move tab into…: tab.merge");
+  tabs = [{ id: "b1" }];
+  expect(merges()).toBe(false);
+  tabs = [{ id: "b1" }, { id: "b2" }];
+  expect(merges()).toBe(true);
   machines = [{ name: null, connected: true }, { name: "devbox", connected: true, off: false }];
   expect(menu("machine", { machine: "devbox" })).toEqual(["New space there: space.new", "Rename: machine.rename", "Update apollo-core: machine.update", "Disconnect: machine.disconnect", "Remove: machine.remove"]);
   machines[1] = { name: "devbox", connected: false, off: false };
@@ -514,7 +528,7 @@ test("those an agent started stand below it, set in, and move with it in every o
   const opened: any[] = [], orders: string[][] = [];
   let grouped = false;
   const h = await harness({
-    agents: () => list, shared: (key: string) => key === "agents.sort" && grouped ? "grouped" : null, setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name,
+    agents: () => list, spaces: () => [], shared: (key: string) => key === "agents.sort" && grouped ? "grouped" : null, setAgentOrder: (order: string[]) => orders.push(order), settings: () => ({}), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name,
     openOverlay: (spec: any) => opened.push(spec), div: () => el, h_flex: () => el, v_flex: () => el, svg: (path: string) => { icons.push(path); return el; }, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();
@@ -544,9 +558,10 @@ test("those an agent started stand below it, set in, and move with it in every o
   expect(sets.slice(0, 3)).toEqual([["t1", 0], ["t2", 8], ["devbox/t4", 16]]);
   view.narrow = false;
 
-  // In the box of the machine its starter runs on, with its own machine's name.
-  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([8, 0]);
-  expect(texts).toContain("Shop · devbox · <1m");
+  // In the box of the machine it runs on. There its starter isn't above it, so it says who that is.
+  expect(rows(false, [null, "devbox"]).map((box: any[]) => box.length)).toEqual([7, 1]);
+  expect(texts.join(" ")).toContain("review Working · by tests · Shop · <1m");
+  expect(sets.find(([address]) => address === "devbox/t4")).toEqual(["devbox/t4", 0]);
   // Only one with a pane of its own is pinned; what it started goes with it.
   list = list.map(a => ["t6", "t2"].includes(a.address) ? { ...a, pinned: true } : a);
   expect(rows().length).toBe(9); // With the heading of the pinned ones.
@@ -575,8 +590,8 @@ test("agents in the background are a group of their own at the end", async () =>
   const orders: string[][] = [], told: any[] = [];
   let grouped = false, hidden: string[] = [];
   const h = await harness({
-    agents: () => list, shared: (key: string) => key === "agents.sort" ? grouped ? "grouped" : null : key === "agents.folded" ? hidden : null, setShared: (...args: any[]) => told.push(args),
-    setAgentOrder: (order: string[]) => orders.push(order), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
+    agents: () => list, spaces: () => [], shared: (key: string) => key === "agents.sort" ? grouped ? "grouped" : null : key === "agents.folded" ? hidden : null, setShared: (...args: any[]) => told.push(args),
+    setAgentOrder: (order: string[]) => orders.push(order), settings: () => ({}), markFill: () => "#fff", machines: () => [], machineLabel: (name: string) => name, div: () => el, h_flex: () => el, v_flex: () => el, svg: () => el, image: () => el,
   });
   const theme = { blocked: "#f00", chrome: "#000", raised: "#333333", accent: "#fabd2f" }, view = h.agents();
   const rows = (folded: boolean, boxes: any = null) => { handlers = []; texts = []; ids = []; return view.rows(theme, folded, boxes); };
@@ -587,7 +602,7 @@ test("agents in the background are a group of their own at the end", async () =>
     expect(orders.at(-1)!.slice(1, 3)).toEqual(["t2", "t6"]); // With the one that it started.
     expect(texts.slice(texts.indexOf("Background"), texts.indexOf("Background") + 2)).toEqual(["Background", "6"]);
     for (const name of ["Fix the flaky test", "Release", "server", "Claude", "tests", "Reviewer"]) expect(texts).toContain(name);
-    expect(texts.filter(text => text.startsWith("Shop ·")).length).toBe(grouped ? 5 : 6); // Each says its space.
+    expect(texts.filter(text => text === "· Shop").length).toBe(grouped ? 5 : 6); // Each says its space.
     expect(rows(true).length).toBe(7);
   }
   // A click shows it over the tab, as an agent that another one started.
@@ -605,4 +620,57 @@ test("agents in the background are a group of their own at the end", async () =>
   list = list.map(a => a.address === "t3" ? { ...a, pinned: true } : a);
   rows(false);
   expect([orders.at(-1)![0], texts[texts.indexOf("Background") + 1]]).toEqual(["t3", "5"]);
+});
+
+// An element that takes every call, and keeps what some of them were given.
+const element = (keep: Record<string, any[]>) => {
+  const el: any = new Proxy({}, { get: (_, key: string) => key === "when" ? (yes: boolean, build: any) => { if (yes) build(el); return el; } : (...args: any[]) => { keep[key]?.push(args[0]); return el; } });
+  return el;
+};
+
+test("each grouping of the sidebar keeps its place in its list", async () => {
+  const keep = { on_size_change: [] as any[] }, el = element(keep), store: Record<string, any> = {}, went: [string, number][] = [];
+  const handle = (by: string) => ({ scroll_to_item: (at: number) => went.push([by, at]) });
+  const Side = await load("sheet-side", "main.js", "SheetSide", {
+    View: class {}, div: () => el, h_flex: () => el, v_flex: () => el, icon: () => el, image: () => el, settings: () => ({}), updates: () => ({ app: {} }), formatShortcut: () => "", directKey: () => "", checking: () => true, layout: () => null, findNode: () => null, window: () => ({}),
+    spaces: () => [{ id: "s1", active: true }], agents: () => [], shared: (key: string) => store[key], bySpace: () => store["sidebar.group"] === "space",
+  });
+  const side = Object.assign(new Side(), { part: "machines", agents: {}, revealed: new Map(), scrolls: { machine: handle("machine"), space: handle("space") }, boxes: () => null, spaces: { activeAt: 7, pressed: null, rows: () => [] } });
+  const draw = (height: number) => { keep.on_size_change.length = 0; side.spaceList({}, false, true, 268); for (const told of keep.on_size_change) told({ height }, { notify() {} }); return went.splice(0); };
+  expect(draw(600).length).toBeGreaterThan(0); // What is in front is in view at first.
+  expect(draw(600)).toEqual([]);
+  store["sidebar.group"] = "space";
+  expect(draw(600)).toEqual([["space", 7]]);
+  delete store["sidebar.group"];
+  expect(draw(600)).toEqual([]); // Back, a new element says its size again: nobody moved this list.
+  expect(draw(400)).toEqual([["machine", 7]]); // A window that got lower.
+});
+
+test("grouped by space, keys go through the agents as they stand there", async () => {
+  const part = (id: string, machine: string | null, group?: string) => ({ w: { id, machine, group, name: id } });
+  const [shop, docs, far] = [part("s1", null, "g-1"), part("s2", null), part("devbox/s7", "devbox", "g-1")], asked: any[] = [], el = element({});
+  const spaceBoxes = await load("sheet-side", "groups.js", "spaceBoxes", {
+    div: () => el, svg: () => el, h_flex: () => el, markFill: () => "#111111", trying: () => false, run() {}, openMenu() {},
+    joined: await load("sheet-side", "agents.js", "joined"), keyOf: await load("sheet-side", "agents.js", "keyOf"),
+  });
+  const list: any = { pressed: null, ordered: () => [shop, docs, far], foldedSpaces: () => new Set(), frame: (_t: any, rows: any[]) => rows, spaceHead: () => el, where: () => el, stateOf: () => ({ connected: true }), failure: () => [], guidance: () => [], remotes: () => [] };
+  spaceBoxes(list, {}, false, [shop.w, docs.w, far.w], [], {}, { agentsOf: (ids: string[]) => { asked.push(ids); return () => []; }, front() {}, status: () => null, machines: [] });
+  expect(asked).toEqual([["s1", "devbox/s7", "s2"]]);
+});
+
+test("the parts of a space have one color, and the folds of spaces that are gone are forgotten", async () => {
+  const store: Record<string, any> = { "space.colors": { s1: "ansi1", "devbox/s7": "ansi2" } }, local = new Map([["spaces.folded", '["gone"]']]);
+  const spaces = [{ id: "s1", name: "Shop", group: "g-1" }, { id: "devbox/s7", name: "Shop", machine: "devbox", group: "g-1" }];
+  const SpaceList = await load("sheet-side", "spaces.js", "SpaceList", {
+    spaces: () => spaces, panes: () => [], machines: () => [], machineRecords: () => null, checking: () => true, spaceBoxes: () => [], joined: await load("sheet-side", "agents.js", "joined"),
+    localStorage: { getItem: (key: string) => local.get(key) ?? null, setItem: (key: string, value: string) => local.set(key, value) },
+    shared: (key: string) => structuredClone(store[key] ?? null), setShared: (key: string, value: any) => { store[key] = structuredClone(value); },
+  });
+  const list = new SpaceList({}, true);
+  list.rows({}, false, spaces, { by: "space" });
+  expect(store["space.colors"]).toEqual({ s1: "ansi1", "devbox/s7": "ansi1" });
+  list.foldSpace("g-1", true, new Set(["g-1"]));
+  expect(JSON.parse(local.get("spaces.folded")!)).toEqual(["g-1"]);
+  list.foldSpace("g-1", false, new Set(["g-1"]));
+  expect(JSON.parse(local.get("spaces.folded")!)).toEqual([]);
 });

@@ -17,7 +17,7 @@ pub const RENAMED: &str = "this module is called \"apollo\" now, and its hc() is
 
 /// Of the values all mods share: the ones that mean the same in a new home. Not the machines, or
 /// colors and folded lists of spaces that aren't there.
-const SHARED: &[&str] = &["agents.sort", "frame.welcomed", "layout", "sidebar.collapsed", "sidebar.width", "workspace.panels"];
+const SHARED: &[&str] = &["agents.sort", "frame.welcomed", "layout", "sidebar.collapsed", "sidebar.group", "sidebar.width", "workspace.panels"];
 
 pub fn run(args: &[String]) -> i32 {
     let [from] = args else {

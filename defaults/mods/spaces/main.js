@@ -23,7 +23,9 @@ const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < 160;
 // `ps`: panes(), read once by the caller (each read copies every pane).
 function place(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+  // Not that of a program of another machine, which one of its tabs shows.
+  const here = (p) => ((p.terminal ?? "").includes("/") ? p.terminal.split("/")[0] : null) === (s.machine ?? null);
+  return ps.find((p) => tabs.has(p.tab) && p.cwd && here(p))?.cwd || s.folder;
 }
 const rowHeight = ({ tree }) => (tree ? 28 : 30);
 const RAIL_CELL = 32;

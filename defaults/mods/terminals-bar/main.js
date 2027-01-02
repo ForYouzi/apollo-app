@@ -92,6 +92,23 @@ function iconButton(id, icon, onClick) {
 }
 
 export default class TerminalsBar extends View {
+  // A tab can be dragged over the panes. Resting on another one meanwhile brings that to the front.
+  press(id) {
+    this.pressed = id;
+    run("tab.drag", { id });
+  }
+
+  let_go() {
+    this.pressed = null;
+    this.resting?.cancel();
+    this.resting = null;
+  }
+
+  rest(id, on, cx) {
+    this.resting?.cancel();
+    this.resting = on && this.pressed && this.pressed !== id ? cx.timer.after(500, () => { this.resting = null; if (this.pressed) run("tab.drag", { id: this.pressed, to: id }); }) : null;
+  }
+
   render() {
     const t = theme();
     const space = spaces().find((p) => p.active);
@@ -119,8 +136,10 @@ export default class TerminalsBar extends View {
         .when(c.active, (el) => el.bg(C.tab).border_color(C.tabEdge))
         .when(!c.active, (el) => el.border_color("#00000000").hover((s) => s.bg(C.hover)))
         .on_click(() => run("tab.select", { id: c.id }))
+        .on_mouse_down("left", () => this.press(c.id))
+        .on_hover((on, cx) => this.rest(c.id, on, cx))
         .on_mouse_down("right", () =>
-          openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }),
+          openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }),
         )
         .child(tile(t, p))
         .child(
@@ -137,6 +156,8 @@ export default class TerminalsBar extends View {
       .size_full()
       .gap(8)
       .items_center()
+      .on_window_mouse_move((e) => { if (e.pressed_button !== "left") this.let_go(); })
+      .on_mouse_up("left", () => this.let_go())
       // macOS: the window buttons sit here (the layout's traffic_lights), as wide at every zoom.
       .when(w.platform === "macos" && w.titlebar === "none" && !w.fullscreen, (el) => el.pl(Math.max(72, ((layout()?.traffic_lights?.[0] ?? 16) + 64) / settings().zoom - 6)))
       .child(
@@ -167,7 +188,8 @@ export default class TerminalsBar extends View {
           .gap(3)
           .rounded(16)
           .bg(C.tray)
-          .children(space.tabs.map(tab)),
+          // A space on several machines has a part on each, with the same mark.
+          .children((space.group ? spaces().filter((s) => s.group === space.group) : [space]).flatMap((part) => part.tabs.map((c) => tab({ ...c, part, active: c.active && part.id === space.id })))),
       )
       .child(div().flex_1())
       .child(iconButton("tm-keys", "command", () => run("app.palette")))

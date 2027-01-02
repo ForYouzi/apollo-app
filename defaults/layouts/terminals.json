@@ -38,7 +38,7 @@
           "header": { "content": { "mod": "terminals-pane" }, "height": 38 },
           "background": "#17191c",
           "border": { "width": 1, "color": "#24272b" },
-          "focus": { "width": 1, "color": "#33363b" },
+          "veil": 0.3,
           "radius": 12,
           "gap": 8,
           "lone": true

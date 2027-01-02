@@ -56,7 +56,9 @@ export async function openIn(editor, { root, path, line = 1, on, space }) {
   if (editor.term) {
     // A tab runs on its space's machine: the page's own or the shown space if that is the files', else the first one there.
     const name = path.split("/").pop(), tab = { folder: root, argv: [editor.path, ...editor.at(file, line)] };
-    const there = spaces().filter((s) => (s.machine ?? null) === (on ?? null)), to = there.find((s) => space ? s.id === space : s.active) ?? there[0];
+    const there = spaces().filter((s) => (s.machine ?? null) === (on ?? null)), front = spaces().find((s) => space ? s.id === space : s.active);
+    // The same space on that machine comes before any other one there.
+    const to = there.find((s) => s === front) ?? there.find((s) => s.group && s.group === front?.group) ?? there[0];
     if (to) run("tab.new", { ...tab, name, space: to.id });
     else run("space.new", { ...tab, tab: name, machine: on ?? "" });
     return null;

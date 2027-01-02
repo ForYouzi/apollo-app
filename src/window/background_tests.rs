@@ -115,7 +115,7 @@ fn one_in_the_background(cx: &mut gpui::TestAppContext) {
 
     // Back where it was, also when another space is shown. Its old tab is still there with that name.
     view.update_in(cx, |this, _, _| {
-        let to = apollo_layout::Spot::NewWorkspace { cwd: "/src/api".into(), name: Some("api".into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None };
+        let to = apollo_layout::Spot::NewWorkspace { cwd: "/src/api".into(), name: Some("api".into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None };
         let made = this.share(None, apollo_layout::Intent::Adopt { terminal: "t5".into(), content: Box::new(apollo_layout::Pane::new("t5".into())), to }).unwrap();
         this.go_to_made(&made, None, true);
         assert_eq!(this.model.active_space().unwrap().name, "api");
@@ -164,7 +164,7 @@ fn whose_background(cx: &mut gpui::TestAppContext) {
         let named = layout.apply(&apollo_layout::Intent::Rename { what: apollo_layout::What::Pane("p9".into()), name: Some("server".into()) }).unwrap().layout;
         let version = slot.shared.version;
         slot.shared.read(named.apply(&apollo_layout::Intent::Detach { pane: "p9".into(), now_ms: 1 }).unwrap().layout, version + 1);
-        slot.shared.show(&mut this.model, None);
+        slot.shared.show(&mut this.model, None, &Default::default());
         let mut live: Vec<_> = this.live.values().map(|r| { let mut r = r.clone(); r["status"] = r["report"].clone(); r }).collect();
         live.extend([
             agent("t10", json!({"cwd":"/src/docs"})), // A script started it.

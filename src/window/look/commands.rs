@@ -56,7 +56,59 @@ fn a_moved_pane_has_the_same_program_on_a_real_core() {
         let (here, there) = (of(""), of("box"));
         this.run_as("pane.move", json!({ "pane": here, "to": there }), false, window, cx)
     });
-    assert!(answer["error"].as_str().is_some_and(|e| e.contains("stays on its machine")), "{answer}");
+    assert!(answer["pane"].as_str().is_some_and(|pane| pane.starts_with("box/")), "it is seen there, and runs on here: {answer}");
+}
+
+/// Also one that is only about to start, which is asked for right before the tab goes.
+#[::std::prelude::v1::test]
+fn a_merged_tab_and_a_stepped_pane_have_the_same_programs_on_a_real_core() {
+    let Some((mut look, core)) = start() else { return };
+    let machine = Machine::new();
+    core.call_timeout("machine.add", json!({ "via": machine.via(), "name": "box" }), Duration::from_secs(30)).unwrap();
+    look.wait();
+    for on in ["", "box"] {
+        let (first, second) = (format!("one{on}"), format!("two{on}"));
+        let address = look.started(&first, on, "while read x; do echo got $x; done");
+        let other = look.started(&second, on, "sleep 600");
+        let pids = |core: &Core| [&address, &other].map(|t| core.call("terminal.get", json!({ "terminal": t })).unwrap()["pid"].clone());
+        let before = pids(&core);
+        let (tab, pane, to) = look.edit(|this, _, _| (this.model.tab_of(&this.model.pane_of(&address).unwrap()).unwrap().id.clone(), this.model.pane_of(&address).unwrap(), this.model.tab_of(&this.model.pane_of(&other).unwrap()).unwrap().id.clone()));
+        look.edit(|this, window, cx| {
+            this.run("pane.split", json!({ "pane": pane, "direction": "down", "argv": script("echo late; sleep 600") }), window, cx);
+            let made = this.run_as("tab.merge", json!({ "id": tab, "to": to, "place": "left" }), false, window, cx);
+            assert_eq!(made["tab"], json!(to), "{made}");
+        });
+        until(&mut look, "all three in one tab", |look| look.edit(|this, _, _| this.model.tab(&to).is_some_and(|tab| model::addresses(&tab.root).len() == 3)));
+        look.wait();
+        let (moved, late) = look.edit(|this, _, _| {
+            assert!(!this.model.spaces.iter().any(|s| s.name == first), "its space had only this tab");
+            let late = model::addresses(&this.model.tab(&to).unwrap().root).into_iter().find(|t| *t != address && *t != other).unwrap();
+            (this.model.pane_of(&address).unwrap(), late)
+        });
+        until(&mut look, "the one that came late", |_| read(&core, &late).contains("late"));
+        look.run("pane.move", json!({ "pane": moved, "to": "down" }));
+        look.run("pane.move", json!({ "pane": moved, "to": "right" }));
+        look.wait();
+        assert_eq!(pids(&core), before, "they run on");
+        core.call("terminal.send", json!({ "terminal": address, "text": "typed" })).unwrap();
+        look.wait();
+        assert!(look.shown(&address).contains("got typed"));
+        // As every other client finds it: each in the pane that its label names.
+        let of = (!on.is_empty()).then_some(on);
+        let layout = core.call("doc.get", json!({ "name": apollo_layout::DOCUMENT, "on": of })).unwrap()["value"].clone();
+        let local = |id: &str| crate::mirror::local(id, of).to_owned();
+        assert_eq!(layout["moved"][local(&pane)], local(&moved));
+        for terminal in [&address, &other, &late] {
+            let pane = look.edit(|this, _, _| this.model.pane_of(terminal)).unwrap();
+            assert_eq!(core.call("terminal.get", json!({ "terminal": terminal })).unwrap()["labels"]["apollo.pane"], local(&pane));
+        }
+    }
+    let answer = look.edit(|this, window, cx| {
+        let of = |on: &str| this.model.spaces.iter().find(|s| s.name == format!("two{on}")).unwrap().tabs[0].id.clone();
+        let (here, there) = (of(""), of("box"));
+        this.run_as("tab.merge", json!({ "id": here, "to": there }), false, window, cx)
+    });
+    assert!(answer["tab"].as_str().is_some_and(|tab| tab.starts_with("box/")), "{answer}");
 }
 
 #[::std::prelude::v1::test]

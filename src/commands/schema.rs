@@ -10,7 +10,10 @@ fn arg(command: &str, name: &str) -> Option<Value> {
     let cell = || json!({ "type": "object", "properties": { "row": { "type": "integer", "minimum": 0 }, "col": { "type": "integer", "minimum": 0 } }, "required": ["row", "col"] });
     Some(match (command, name) {
         ("pane.move", "place") => words(&["right", "down"]),
-        ("pane.move", "to") => json!({ "type": "string", "description": "tab, space, or the id of a space, tab or pane." }),
+        ("pane.move", "to") => json!({ "type": "string", "description": "tab, space, left, right, up, down, or the id of a space, tab or pane." }),
+        ("tab.merge", "place") => words(&["left", "right", "up", "down"]),
+        ("tab.drag", "to") => json!({ "type": "string", "description": "The id of a tab." }),
+        ("tab.merge", "to") => json!({ "type": "string", "description": "The id of a tab or pane." }),
         ("app.notify", "level") => words(&["info", "success", "warning", "error"]),
         (_, "ratio") => json!({ "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }),
         (_, "env") => json!({ "type": "object", "additionalProperties": { "type": "string" } }),
@@ -19,6 +22,7 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         ("pane.split", "direction") => words(&["right", "down"]),
         ("terminal.adjust_selection", "direction") => words(&["left", "right", "up", "down", "page_up", "page_down", "home", "end", "line_start", "line_end"]),
         (_, "direction") => words(&["left", "right", "up", "down"]),
+        ("sidebar.group", "by") => words(&["space", "machine"]),
         ("agent.sort", "by") => words(&["space", "priority"]),
         ("tab.move", "by") => json!({ "type": "integer" }),
         ("terminal.right_click", "to") => words(&["program", "menu"]),
@@ -28,9 +32,11 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         ("terminal.select", "mode") => words(&["cell", "word", "line"]),
         ("pane.resize", "share") => json!({ "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 }),
         ("shell.run", "width" | "height") => json!({ "type": "number", "exclusiveMinimum": 0 }),
+        (_, "named") => json!({ "type": "array", "items": { "type": "string" } }),
+        ("space.join", "with") => json!({ "type": "string", "description": "The id of a space on another machine." }),
         (_, "argv") => json!({ "type": "array", "items": { "type": "string" } }),
         ("worktree.remove", "force") => json!({ "anyOf": [yes(), { "type": "object", "description": "What may be lost, as `loses` of an earlier answer says it." }] }),
-        (_, "focus" | "confirmed" | "pinned" | "check" | "keep_agents") => json!({ "type": "boolean" }),
+        (_, "focus" | "confirmed" | "pinned" | "check" | "keep_agents" | "all") => json!({ "type": "boolean" }),
         (_, "index") => json!({ "type": "integer", "minimum": 1 }),
         ("hooks.runs", "limit") => json!({ "type": "integer", "minimum": 1, "maximum": 200 }),
         (_, "lines") => json!({ "type": "integer" }),
@@ -90,7 +96,7 @@ fn answer(command: &str) -> Value {
         "pane.split" => object(&[("pane", text()), ("terminal?", text())]),
         "terminal.open" => object(&[("terminal", text()), ("space?", text()), ("tab?", text()), ("pane?", text())]),
         "shell.run" => json!({ "anyOf": [done(), object(&[("terminal", text()), ("space?", text()), ("tab?", text()), ("pane?", text())])] }),
-        "pane.move" => object(&[("space", text()), ("tab", text()), ("pane", text())]),
+        "pane.move" | "tab.merge" => object(&[("space", text()), ("tab", text()), ("pane", text())]),
         // An editor with a window of its own is just opened; one in a terminal gets a tab.
         "terminal.history" => json!({ "anyOf": [done(), object(&[("space", text()), ("tab", text()), ("terminal", text())])] }),
         "terminal.clear" => object(&[("cleared", yes())]),
@@ -100,7 +106,7 @@ fn answer(command: &str) -> Value {
             ("id", text()), ("event~", text()), ("command", list(text())), ("state", json!({ "type": "string", "enum": ["running", "done", "failed", "lost", "refused"] })), ("exit_code~", number()),
             ("started_ms", number()), ("ended_ms~", number()), ("stdout", text()), ("stderr", text()), ("cut", yes()),
         ])))]),
-        "terminal.keep" => object(&[("pane", text()), ("tab?", text()), ("terminal?", text()), ("pending?", yes())]),
+        "terminal.keep" => object(&[("pane?", text()), ("tab?", text()), ("terminal?", text()), ("pending?", yes())]),
         "terminal.park" => object(&[("terminal", text()), ("pending", yes())]),
         "pane.info" => object(&[
             ("pane", text()), ("tab", text()), ("space", text()), ("terminal~", text()), ("zoomed", yes()),
@@ -213,7 +219,7 @@ mod tests {
         let document = document();
         let args = &document["commands"]["shell.run"]["args"];
         assert_eq!(args["properties"]["place"], json!({ "type": ["string", "null"], "enum": ["popup", "tab", "right", "down", "background", null] }));
-        assert_eq!(document["commands"]["pane.close"]["args"]["properties"], json!({ "pane": { "type": ["string", "null"] }, "confirmed": { "type": ["boolean", "null"] } }));
+        assert_eq!(document["commands"]["pane.close"]["args"]["properties"], json!({ "pane": { "type": ["string", "null"] }, "confirmed": { "type": ["boolean", "null"] }, "named": { "type": ["array", "null"], "items": { "type": "string" } } }));
         assert_eq!(misfit(args, &json!({ "line": "lazygit", "place": "popup", "width": null })), None);
         for wrong in [json!({}), json!({ "line": 3 }), json!({ "line": "x", "place": "left" }), json!({ "line": "x", "typo": 1 })] {
             assert!(misfit(args, &wrong).is_some(), "{wrong}");

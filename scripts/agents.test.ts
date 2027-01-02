@@ -53,7 +53,7 @@ test("a failed agent check keeps cached launchable agents and shows an error ins
     const globals = {
       View: class {}, spaces: () => [], shared: () => ({ "": agents }), setShared: (...args: unknown[]) => writes.push(args),
       knownAgents: async () => { throw Error("shell failed"); },
-      theme: () => ({}), props: () => ({}), keys: () => [], directKey: () => null, window: () => ({ platform: "macos" }), panes: () => [], settings: () => ({}),
+      theme: () => ({}), props: () => ({}), keys: () => [], directKey: () => null, window: () => ({ platform: "macos" }), panes: () => [], machines: () => [], machineRecords: () => null, settings: () => ({}),
       div: element, svg: element, image: element, h_flex: element, v_flex: element,
     };
     const NewMenu = new Function(...Object.keys(globals), `${menuSource}; return NewMenu;`)(...Object.values(globals));
@@ -79,7 +79,7 @@ test("the + menu leaves out the agents turned off in Settings", async () => {
     View: class {}, spaces: () => [{ id: "s1", active: true, machine }], shared: (key: string) => key === "agents.installing" ? installing : null,
     setShared: (key: string, value: string[]) => { if (key === "agents.installing") installing = value; },
     knownAgents: async (options: unknown) => { asked = options; return found; }, settings: () => ({ hidden_agents: hidden }), run: (...args: unknown[]) => ran.push(args), closeOverlay: () => {},
-    theme: () => ({}), props: () => ({}), keys: () => [], directKey: () => null, window: () => ({ platform: "macos" }), panes: () => [],
+    theme: () => ({}), props: () => ({}), keys: () => [], directKey: () => null, window: () => ({ platform: "macos" }), panes: () => [], machines: () => [], machineRecords: () => null,
     div: element, svg: element, image: element, h_flex: element, v_flex: element,
   };
   const NewMenu = new Function(...Object.keys(globals), `${menuSource}; return NewMenu;`)(...Object.values(globals));
@@ -119,7 +119,7 @@ for (const sort of ["priority", "grouped"]) test(`${sort}: a row is called as co
   }));
   const { agents } = harness({
     agents: () => list, layout: () => ({ id: "sidebar", size: { px: 268 } }), shared: () => sort,
-    theme: () => ({}), setAgentOrder() {},
+    settings: () => ({}), theme: () => ({}), setAgentOrder() {},
     div: element, v_flex: element, h_flex: element, svg: element, image: element,
   });
   const rows = () => {
@@ -148,7 +148,7 @@ function childRender(sort: string, { width = 268, children = [] as Record<string
   const { agents, writes } = harness({
     agents: () => list,
     layout: () => ({ id: "sidebar", size: { px: width } }), shared: () => sort, machineLabel: (name: string) => name,
-    theme: () => ({}), setAgentOrder: (order: string[]) => orders.push(order),
+    settings: () => ({}), theme: () => ({}), setAgentOrder: (order: string[]) => orders.push(order),
     div: element, v_flex: element, h_flex: element, svg: element, image: element,
   });
   const clicks = new Map<string, () => void>();
@@ -211,7 +211,7 @@ for (const width of [268, 44]) test(`the focused agent's row is marked as select
   const { agents } = harness({
     agents: () => list, focused: () => ({ agent: "t2" }),
     layout: () => ({ id: "sidebar", size: { px: width } }), shared: () => "grouped",
-    theme: () => ({ selected: "selected", hover: "hover" }), setAgentOrder() {},
+    settings: () => ({}), theme: () => ({ selected: "selected", hover: "hover" }), setAgentOrder() {},
     div: element, v_flex: element, h_flex: element, svg: element, image: element,
   });
   const fills = new Map<string, unknown>();
@@ -223,6 +223,46 @@ for (const width of [268, 44]) test(`the focused agent's row is marked as select
   expect([...fills]).toEqual([["ag-t1", undefined], ["ag-t2", "selected"]]);
 });
 
+test("the header of a pane fades with the pane, but not what its agent needs", async () => {
+  // What is drawn, each with the opacity it gets from itself and all around it.
+  type Drawn = { says: string; at: number; children: Drawn[] };
+  const element = (says = ""): any => {
+    const node: Drawn = { says, at: 1, children: [] };
+    const el: any = new Proxy({}, { get: (_, key: string) => key === "node" ? node : (...args: any[]) => {
+      if (key === "opacity") node.at = args[0];
+      if (key === "bg") node.says ||= `filled ${args[0]}`;
+      if (key === "when" && args[0]) args[1](el);
+      if (key === "child" && args[0] != null) node.children.push(typeof args[0] === "object" ? args[0].node : { says: String(args[0]), at: 1, children: [] });
+      return el;
+    } });
+    return el;
+  };
+  const seen = (node: Drawn, around = 1): [string, number][] =>
+    [...(node.says ? [[node.says, +(around * node.at).toFixed(2)] as [string, number]] : []), ...node.children.flatMap((child) => seen(child, around * node.at))];
+  const program = { icon: "icons/claude.svg" };
+  for (const [mod, mark] of [["sheet-pane", true], ["terminals-pane", false]] as const) {
+    const source = (await readFile(new URL(`../defaults/mods/${mod}/main.js`, import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace("export default class", "return class");
+    const draw = (pane: object, connected = true) => {
+      const all = { pane: "p", terminal: "devbox/t1", tab: "t", names: { short: "Orders API" }, cwd: "/far/api", program, status: "blocked", ...pane };
+      const Pane = new Function("View", "agents", "div", "svg", "image", "h_flex", "machineLabel", "machines", "panes", "props", "run", "spaces", "theme", "home", source)(
+        class {}, () => [], () => element(), element, element, () => element(), (m: string) => m, () => [{ name: "devbox", connected }], () => [all], () => ({ pane: "p" }), () => {}, () => [{ name: "Shop", tabs: [{ id: "t" }] }], () => ({ blocked: "#ff0000", done: "#00ff00" }), () => "/home/me");
+      const view = new Pane();
+      view.init?.();
+      return new Map(seen(view.render().node));
+    };
+    for (const veil of [0, 0.3]) {
+      const header = draw({ veil });
+      // Without the keyboard the active one is as bright: something over the tab can have that.
+      for (const text of ["icons/claude.svg", "Orders API", "/far/api", ...(mark ? ["devbox", "Shop"] : [])]) expect([mod, veil, text, header.get(text)]).toEqual([mod, veil, text, 1 - veil]);
+      if (mark) expect(header.get("Needs you")).toBe(1);
+    }
+    if (!mark) continue;
+    expect(draw({ veil: 0.3, status: "working" }).get("mods/workspace-chrome/spinner.svg")).toBe(1);
+    expect(draw({ veil: 0.3, status: "done" }).get("filled #00ff00")).toBe(1);
+    expect(draw({ veil: 0.3 }, false).get("devbox")).toBe(1);
+  }
+});
+
 test("a double-click on a pane's header names the agent that is shown there", async () => {
   // Every call answers with the element; what a handler was given is kept by the name of its call.
   const calls: Record<string, any> = {}, icons: string[] = [];
@@ -232,7 +272,7 @@ test("a double-click on a pane's header names the agent that is shown there", as
   const ran: unknown[] = [];
   const Pane = new Function("View", "agents", "div", "svg", "image", "h_flex", "machineLabel", "machines", "panes", "props", "run", "spaces", "theme", "home", header)(
     class {}, () => [{ address: "t1", starter: null }, { address: "t3", starter: "t1" }], element, (path: string) => { icons.push(path); return element(); }, element, element, (m: string) => m, () => [], () => [pane], () => ({ pane: "p" }), (...args: unknown[]) => ran.push(args), () => [], () => ({}), () => "/home/me");
-  const click = (count: number) => { calls.on_mouse_down({ click_count: count }); calls.on_click({}); };
+  const click = (count: number) => { calls.on_mouse_down({ click_count: count }, { stop_propagation() {} }); calls.on_click({}); };
   new Pane().render();
   // With the sign of one that another agent started.
   expect(icons.some((path) => path.includes("corner-down-right"))).toBe(true);

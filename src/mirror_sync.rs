@@ -35,6 +35,8 @@ pub struct Slot {
     pub clock: Clock,
     /// It was read once, so what the window shows of the machine is its own.
     pub known: bool,
+    /// What the window shows of it until then: what was there before the app started.
+    pub seen: Option<Layout>,
     /// A test put it together (`seed_layouts`).
     #[cfg(test)]
     pub seeded: bool,
@@ -116,6 +118,8 @@ impl Slot {
     }
 
     pub fn connection(&mut self, connected: bool, since: Option<u64>, reason: Option<String>) {
+        // Also when no write was on its way: what a person closed there is not closed later.
+        if !connected || !self.connected || self.connected_since != since { self.shared.line_lost(); }
         if connected && (!self.connected || self.connected_since != since) {
             self.blocked = false;
             self.dirty = true;
@@ -152,6 +156,8 @@ pub enum Outcome {
     Written(Layout, u64),
     /// Somebody wrote since, or the answer was lost: this is there now.
     Conflict(Layout, u64),
+    /// The line was lost with the write on it. This is what the core has now, with it or without.
+    Lost(Layout, u64),
     /// The core never takes this layout.
     Refused(String),
     Undecodable(String),
@@ -199,7 +205,10 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
                 Ok(version) => { became(true); Outcome::Written(layout, version) }
                 Err(e) if apc::error_kind(&e) == Some("invalid_params") => { became(false); Outcome::Refused(format!("{e:#}")) }
                 Err(e) if apc::error_kind(&e) == Some("conflict") || apc::is_unsure(&e) => match read(core, &work.machine, &work.clock, deadline.saturating_duration_since(Instant::now())) {
-                    Ok((d, v)) => { became(d == layout); Outcome::Conflict(d, v) }
+                    Ok((d, v)) => {
+                        became(d == layout);
+                        if apc::is_unsure(&e) { Outcome::Lost(d, v) } else { Outcome::Conflict(d, v) }
+                    }
                     // The version that the core has says it to the script.
                     Err(e) => e,
                 },
@@ -236,7 +245,7 @@ pub fn label(core: &Core, machine: &str, labels: Vec<(String, Labels)>) -> anyho
 }
 
 /// The id of the core of this computer: by it a process there is known.
-fn computer(core: &Core) -> &str { core.hello["core"]["id"].as_str().unwrap_or_default() }
+pub fn computer(core: &Core) -> &str { core.hello["core"]["id"].as_str().unwrap_or_default() }
 
 /// This process, in what it starts and ends: when it is gone, another one finishes that.
 pub fn writer(core: &Core) -> Writer { Writer::here(computer(core)) }
@@ -604,13 +613,14 @@ mod tests {
 
     #[test]
     fn after_a_write_without_a_clear_answer_the_layout_is_read() {
-        for (kind, what) in [("unavailable", "there"), ("conflict", "there"), ("invalid_params", "never"), ("denied", "later")] {
+        for (kind, what) in [("unavailable", "there, and the line was lost"), ("conflict", "there"), ("invalid_params", "never"), ("denied", "later")] {
             let core = apc::with_test_rpc(move |request| Some(match request["method"].as_str().unwrap() {
                 "doc.set" => Err(json!({ "message": "no", "data": { "kind": kind } })),
                 _ => Ok(json!({ "version": 4, "value": layout() })),
             }));
             let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), leaving: Vec::new(), before: None, clock: Clock::default() }).1 {
                 Outcome::Conflict(there, 4) if there == layout() => "there",
+                Outcome::Lost(there, 4) if there == layout() => "there, and the line was lost",
                 Outcome::Refused(_) => "never",
                 Outcome::Unavailable(_) => "later",
                 _ => "else",
@@ -741,7 +751,7 @@ mod tests {
     fn layout() -> Layout {
         let mut layout = Layout::default();
         for (terminal, name) in [("t1", "storefront"), ("t2", "docs")] {
-            let to = Spot::NewWorkspace { cwd: "/code".into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None };
+            let to = Spot::NewWorkspace { cwd: "/code".into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None };
             layout = layout.apply(&Intent::Adopt { terminal: terminal.into(), content: Box::new(Pane::new(terminal.into())), to }).unwrap().layout;
         }
         layout
@@ -842,7 +852,7 @@ mod tests {
         for machine in ["", "box"] {
             let at = |id: &str| crate::mirror::qualify(id, on(machine));
             let mut layout = layout();
-            layout = layout.apply(&Intent::Close { what: What::Workspace("w2".into()), layout: None, by: Writer { computer: "here".into(), pid: 1, started_ms: 1 }, now_ms: 1 }).unwrap().layout;
+            layout = layout.apply(&Intent::Close { what: What::Workspace("w2".into()), layout: None, named: None, by: Writer { computer: "here".into(), pid: 1, started_ms: 1 }, now_ms: 1 }).unwrap().layout;
             let records = json!([
                 { "address": at("t1"), "created_ms": 1, "cwd": "/code", "waiting": true, "reason": "signaled", "labels": { "apollo.pane": "w1:p1", "apollo.by": "tui" } },
                 { "address": at("t2"), "created_ms": 1, "cwd": "/code", "labels": { "apollo.pane": "w2:p1" } },

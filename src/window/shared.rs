@@ -57,12 +57,12 @@ impl AppWindow {
     }
 
     /// `told` hears when it is written. The ids are those of the layout, without the machine.
-    pub(super) fn share_and_tell(&mut self, machine: Option<&str>, intent: Intent, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, String> {
+    pub(super) fn share_and_tell(&mut self, machine: Option<&str>, intent: Intent, told: Option<crate::shared::Tell>) -> Result<Made, String> {
         self.require_document(machine)?;
         let Some(slot) = self.documents.get_mut(machine.unwrap_or("")) else { return Err("This machine has no layout.".into()) };
         let made = slot.shared.act_and_tell(intent, told);
         // Also when it was refused: the window showed it done already.
-        slot.shared.show(&mut self.model, machine);
+        self.show_layouts(machine);
         made.map_err(|e| e.to_string())
     }
 
@@ -122,8 +122,16 @@ impl AppWindow {
     }
 
     /// Its programs end when that is written.
-    pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) {
+    pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) { self.share_close_of(id, what, None); }
+
+    /// `named`: what the question to the person said that ends. With anything else there, nothing does.
+    pub(super) fn share_close_of(&mut self, id: &str, what: fn(String) -> What, named: Option<&HashSet<String>>) {
         let machine = on(id).map(str::to_owned);
+        // It doesn't say which of them are only starting, and the layout knows each by one name only.
+        let named = named.map(|all| {
+            let here: Vec<_> = all.iter().filter(|one| on(one) == machine.as_deref()).map(|one| local(one, machine.as_deref()).to_owned()).collect();
+            apollo_layout::Named { programs: here.clone(), starts: here }
+        });
         let what = what(local(id, machine.as_deref()).to_owned());
         // A popup or helper of one window of Apollo TUI only loses its pane.
         for pane in self.private_panes(machine.as_deref(), &what) { self.shared_too(machine.as_deref(), Intent::Release { pane }); }
@@ -132,7 +140,7 @@ impl AppWindow {
             _ => None,
         };
         let (by, now_ms) = (self.writer(), self.time(machine.as_deref()));
-        self.shared_too(machine.as_deref(), Intent::Close { what, layout, by, now_ms });
+        self.shared_too(machine.as_deref(), Intent::Close { what, layout, named, by, now_ms });
     }
 
     fn private_panes(&self, machine: Option<&str>, what: &What) -> Vec<String> {
@@ -172,7 +180,7 @@ impl AppWindow {
     }
 
     /// A program that runs already gets a pane. `told` hears when that is written.
-    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot, told: Option<async_channel::Sender<Result<(), String>>>) -> Result<Made, String> {
+    pub(super) fn share_adopted(&mut self, address: &str, cwd: Option<String>, to: Spot, told: Option<crate::shared::Tell>) -> Result<Made, String> {
         let machine = on(address).map(str::to_owned);
         let terminal = local(address, machine.as_deref()).to_owned();
         let mut content = Pane::new(terminal.clone());

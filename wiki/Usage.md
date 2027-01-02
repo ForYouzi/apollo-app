@@ -2,7 +2,7 @@
 
 ## Spaces, tabs and panes
 
-A **space** holds work on one machine, usually in one repo. Each space has **tabs**. Split a tab into **panes** to put terminals or mod panels beside each other.
+A **space** holds your work on one thing, usually in one repo. It can be on [several machines](#a-space-on-several-machines). Each space has **tabs**. Split a tab into **panes** to put terminals or mod panels beside each other.
 
 An unnamed space follows its first terminal's folder. Name a space or tab when you want a label that stays.
 New tabs start in the focused terminal's folder.
@@ -10,7 +10,7 @@ New tabs start in the focused terminal's folder.
 The window arranges terminals; [apollo-core](https://github.com/apollo-dev-tools/apollo-core) runs them.
 Closing the window leaves them running; closing a pane or tab ends its terminals.
 [Apollo TUI](https://github.com/apollo-dev-tools/apollo-tui) on the same core has the same spaces, tabs and panes: close one, open the other, and go on. The page [Layout](https://github.com/apollo-dev-tools/apollo-core/wiki/Layout) says what they share.
-A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again.
+A helper that an agent started ends with that agent. Give it a tab or pane of its own and it goes on; **Send back** ties it to the agent again. If the agent was closed while the helper's machine was away, the helper can go on alone. It then says **Starter closed** in the sidebar, and you keep it as a tab or end it.
 After a reboot or core crash, kept panes return in their last folders. Programs that report how to resume via [OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume) start again there; other panes get a fresh shell.
 
 Agents come back in the same conversation: see [Back in the conversation](#back-in-the-conversation).
@@ -21,17 +21,39 @@ Programs go on while apollo-core restarts, or while the line to another machine 
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on. A pane stays on its machine. **Next pane** and **Previous pane** go through the panes of a tab in turn. **Go back to the last pane** goes to the one you were in before, also in another tab or space (Cmd+; on macOS).
+Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on, and always on the machine where it was started.
+
+Arrange the panes of a tab with the mouse or the keyboard:
+
+- **One step.** **Move pane left**, **right**, **up** and **down** move the pane you are in past or into what is beside it, or out of its row or column. Two panes side by side can so stand one above the other. The keys are Cmd+Alt+Shift and an arrow on macOS, and Alt+Shift+H, J, K or L elsewhere. A `keys.json` that you changed keeps what it has. **Swap pane with…** lets two panes trade places.
+- **Drag a pane** by its header. Near a side of another pane it goes beside that one, and in the middle the two trade places. At the edge of the tab it goes beside all others. Esc stops it.
+- **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for half a second first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab.
+- **Take a pane out again** with **Move pane to a new tab**.
+
+### A space on several machines
+
+A space can have agents and terminals on this computer and on other machines. Each machine has its own part of it, in its own folder. You see one space, with one name and one tab bar.
+
+- **Start something there.** The **+** button says where a new tab starts. Choose a machine, then a terminal or an agent. The first time, Apollo asks for the folder there.
+- **Join two spaces** with **Join with…** in the menu of a space, or **Join space with…** in the command palette. The first one keeps its name. A space has one part on each machine, so two spaces with a part on the same machine cannot be joined.
+- **Take a machine out** in the same menu. What ran there is then a space of its own.
+- **A machine sign** at the left of a tab says that something in it runs on another machine. The header of a pane names the machine. While a machine is away, its sign is red and crossed out.
+- **One tab can show programs of several machines.** Drag a tab of another machine into it, or use **Move tab into…** and **Move pane to…**. Each program runs on where it is. A split beside one starts on that one's machine. **Move pane to a new tab** gives it back a tab of its own. Close it there and it ends; while its machine is away, only its pane goes and the program runs on.
+- **Close the space**, or only what runs on one machine. Apollo first says what ends now, what ends when a machine is back, and what runs on. If something else is there by the time you answer, it asks again. What runs on a machine that is away is not closed, also not later.
+
+Devices of your Apollo Network keep their spaces for themselves. Programs never move to another machine: only where you see them changes.
+
+**Next pane** and **Previous pane** go through the panes of a tab in turn. **Go back to the last pane** goes to the one you were in before, also in another tab or space (Cmd+; on macOS).
 
 The command palette (Cmd+Shift+P on macOS, Ctrl+Shift+P elsewhere) has every action of Apollo by name, with its key when it has one, so you can keep your hands on the keyboard. It has what the right-click menus of spaces, tabs, panes, agents and machines do, goes to an agent and starts one. A key in `keys.json` can need another one before it, such as `ctrl-b x`. The palette and the list of keys show such a key; menus and hints do not. Most of these are [commands](Commands) too: run one with `apollo-app do`, or bind a key to it in `keys.json`.
 
-In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar is one list: a box for this computer, and one for each other machine, with its spaces and agents as cards. It scrolls as a whole, and only when it does not fit. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps and space marks.
+In the default layout, click a hidden-tab count to see the tabs beyond that edge. The sidebar is one list of boxes. By machine, there is a box for this computer and one for each other machine, with its spaces and agents as cards. By space, there is a box for each space with its agents, and in it a part for each machine that it is on. It scrolls as a whole, and only when it does not fit. A space's card has a bar in its color, and its folder and Git branch below its name; a narrow sidebar leaves out the branch. The space and the agent you are in have a tint and a full bar in the space's color. An agent's card has the same bar in its space's color, its task, and below it its status, its space and how long it has been so. The button at the top right of the list says which one it is. Its menu has **Group by** and the order of the agents, and Cmd+Shift+G (Ctrl+Shift+G on Linux and Windows) changes between the two. Only the sidebar changes: the tab in front stays. The box that you are in has a frame. By space, an agent on another machine shows the name of that machine; by machine, an agent shows the name of its space when that space is on another machine. The sidebar button folds it to a strip of icons, where a dot in the status's color marks what works, needs you or is done. Only the button folds it. Click it again to get everything back, at the width you had, or drag the strip's edge wider. **Settings → Look** can make it hide the sidebar instead, and controls pane gaps and space marks.
 
 On Windows, choose a WSL distribution in **Settings → Machines** and restart Apollo to switch. Local terminals, agents and files then use that distribution. Apollo and its settings stay on Windows.
 
 ## Agents
 
-The agents sidebar brings agents from your spaces into one list. An agent that another agent started stands below that one, set in, with a small ↳ before its icon. It moves with it in the list, and one that needs you brings both up. **Keep as a tab** gives it a tab in the same space, and from then on it is a card like every other. A server or a test an agent started is no agent, so it is not in the list. The button beside **Agents** sorts the list: those that need you first, or grouped by space.
+The agents sidebar brings agents from your spaces into one list. An agent that another agent started stands below that one, set in, with a small ↳ before its icon. It moves with it in the list, and one that needs you brings both up. **Keep as a tab** gives it a tab in the same space, and from then on it is a card like every other. A server or a test an agent started is no agent, so it is not in the list. The menu at the top right of the sidebar sorts the list: those that need you first, or in the order of the spaces and tabs.
 Agents that report status show as:
 
 | Status | Means |
@@ -102,7 +124,7 @@ A conversation that is open in two terminals comes back in the newer one; the ot
 
 ### Agents in the background
 
-An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. When agents that it started end too and still work or wait for you, Apollo asks first. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
+An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. When agents that it started end too and still work or wait for you, Apollo asks first and names everything that ends, also an agent on a machine that is away, which ends when that machine is back. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
 
 These agents are in the group **Background** at the end of the list, with those that they started below them. A pinned one stays under **Pinned**. An agent that a script or Apollo TUI left without a pane is there, too. They count and alert like every other agent, and the keys, the picker (**Go to space or tab…**) and the command palette reach them.
 
@@ -316,7 +338,7 @@ It has no names, folders, texts or settings of yours. It sends nothing and does 
 Apollo writes `app.log` in its home, `~/.config/apollo-app`. Each entry is one line: the time in UTC, the level, the app with its process ID, and what happened.
 
 ```text
-2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.0.3
+2026-12-29T17:30:12.123Z info  app[4242]: started, Apollo 1.1.0
 2026-12-29T17:30:12.391Z info  app[4242]: connected to apollo-core 0.1.4
 2026-12-29T17:31:40.007Z info  app[4242]: machine "devbox": unreachable
 2026-12-29T17:32:08.310Z error app[4242]: cannot end t7 (agent "Fix login", pane "server", space "storefront"): core says unavailable

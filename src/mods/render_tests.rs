@@ -765,6 +765,7 @@ fn describe_with_values(
         values.insert("unavailableLayoutOptions".into(), json!({}));
     }
     let calls = Rc::new(RefCell::new(Calls::default()));
+    if let Some(Value::Object(shared)) = values.remove("shared") { calls.borrow_mut().shared.extend(shared); }
     static NEXT_STORE: AtomicU64 = AtomicU64::new(0);
     let policy = Policy::new()
         .with_storage_path(staged.0.join(format!("store-{}.json", NEXT_STORE.fetch_add(1, Ordering::Relaxed))))
@@ -903,6 +904,121 @@ fn a_pane_on_another_machine_says_so(cx: &mut TestAppContext) {
     }
 }
 
+/// Grouped by space: a box for each space, and in it a part for each machine it is on. By machine the same
+/// space stands once, and its agents on other machines say whose they are.
+#[gpui::test]
+fn a_space_has_a_box_with_a_part_for_each_machine(cx: &mut TestAppContext) {
+    cx.update(apollo_shell::init);
+    let staged = Staged::new();
+    let draw = |cx: &mut TestAppContext, by: &str, px: i64, connected: bool, change: &dyn Fn(&mut BTreeMap<String, Value>)| {
+        let mut values = fixture(true, json!({"part":"machines"}), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.insert("shared".into(), json!({"sidebar.group":by}));
+        values.insert("machines".into(), json!([{"name":null,"layout":"ready","connected":true,"since":null},{"name":"devbox","layout":if connected { "ready" } else { "unavailable" },"connected":connected,"since":1}]));
+        values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(px);
+        let space = |id: &str, name: &str, machine: Option<&str>, group: Option<&str>| json!({"id":id,"index":1,"name":name,"folder":"/fixture/project","machine":machine,"group":group,"active":id == "s1","status":"idle","tabs":[]});
+        values.insert("spaces".into(), json!([space("s1", "Shop", None, Some("g-1")), space("s2", "Docs", None, None), space("devbox/s7", "Shop", Some("devbox"), Some("g-1"))]));
+        let program = json!({"key":"pi","name":"Pi","icon":null,"tint":true,"agent":true});
+        let agent = |address: &str, space: &str, name: &str, task: &str, status: &str| json!({"address":address,"space":space,"space_name":name,"title":task,"status":status,"seq":1,"pinned":false,"focused":address == "t1","program":program});
+        let mut helper = agent("devbox/t2", "s1", "Shop", "Load test", "working");
+        for (key, value) in [("pane", json!("")), ("tab", json!("")), ("starter", json!("t1")), ("depth", json!(1))] { helper[key] = value; }
+        values.insert("agents".into(), json!([agent("t1", "s1", "Shop", "Fix the login", "working"), helper, agent("t4", "s2", "Docs", "Write the guide", "idle"), agent("devbox/t1", "devbox/s7", "Shop", "Orders API", "blocked")]));
+        for list in ["terminals", "panes"] { values.insert(list.into(), json!([])); }
+        change(&mut values);
+        describe_with_values(cx, &staged, "mods/sheet-side", values, Some(&format!("if (this.spaces) this.spaces.machines = [{{name:'devbox', state:'{}'}}];", if connected { "connected" } else { "unreachable" }))).unwrap()
+    };
+    let order = |tree: &str, ids: &[&str]| {
+        let at: Vec<_> = ids.iter().map(|id| tree.find(id).unwrap_or_else(|| panic!("{id}: {tree}"))).collect();
+        assert!(at.is_sorted(), "{ids:?} at {at:?}: {tree}");
+    };
+    // What a card says, from its id to the next one's.
+    let card = |tree: &str, id: &str| { let rest = &tree[tree.find(&format!("Str(\"{id}\")")).unwrap_or_else(|| panic!("{id}: {tree}"))..]; rest[..rest[1..].find("Str(\"agent-").unwrap_or(rest.len() - 1)].to_owned() };
+    let none: &dyn Fn(&mut BTreeMap<String, Value>) = &|_| {};
+
+    let space = draw(cx, "space", 268, true, none);
+    order(&space, &["text \"Spaces\"", "text \"by space\"", "\"space-s1\"", "\"part-s1\"", "\"agent-t1\"", "\"agent-devbox/t2\"", "\"part-devbox/s7\"", "\"agent-devbox/t1\"", "\"space-s2\"", "\"agent-t4\""]);
+    assert_eq!(space.matches("Str(\"space-devbox/s7\")").count(), 0, "it is a part of the first one: {space}");
+    assert!(!space.contains("\"part-s2\""), "a space that is only here has no machine in it: {space}");
+    // An agent on another machine says which, also below the heading of its part. No card repeats its space.
+    for (id, names) in [("agent-t1", false), ("agent-devbox/t2", true), ("agent-devbox/t1", true)] {
+        let card = card(&space, id);
+        assert_eq!((card.contains("text \"devbox\""), card.contains("text \"Shop")), (names, false), "{id}: {card}");
+    }
+
+    let machine = draw(cx, "machine", 268, true, none);
+    order(&machine, &["text \"Machines\"", "text \"by machine\"", "\"machine-local\"", "\"space-s1\"", "\"space-s2\"", "\"agent-t1\"", "\"agent-t4\"", "\"machine-devbox\"", "\"sheet-new-space-devbox\"", "\"agent-devbox/t1\""]);
+    assert!(!machine.contains("Str(\"space-devbox/s7\")"), "it stands once: {machine}");
+    for id in ["agent-devbox/t1", "agent-devbox/t2"] { assert!(card(&machine, id).contains("text \"Shop\""), "{machine}"); }
+    assert!(card(&machine, "agent-devbox/t2").contains("by Fix the login") && !card(&machine, "agent-t1").contains("text \"Shop\""), "{machine}");
+    assert!(machine.contains("Orders API runs on devbox and works for Shop, which is on this computer"), "{machine}");
+
+    // In the order by space, too: its name is no heading again in the box of another machine.
+    let sorted = draw(cx, "machine", 268, true, &|v| { v.get_mut("shared").unwrap()["agents.sort"] = json!("grouped"); });
+    for (id, n) in [("agent-section-space-s1", 1), ("agent-section-space-devbox/s7", 0), ("agent-section-guests", 0)] { assert_eq!(sorted.matches(&format!("Str(\"{id}\")")).count(), n, "{id}: {sorted}"); }
+    assert!(card(&sorted, "agent-devbox/t1").contains("text \"Shop\""), "{sorted}");
+
+    // What is in front has the frame, in both.
+    let framed = |tree: &str, id: &str, color: &str| { let at = tree.find(&format!("Str(\"{id}\")")).unwrap(); tree[..at].rfind(".border_color").map(|from| tree[from..at].contains(color)) == Some(true) };
+    let accent = fixture(true, json!({}), json!({}))["theme"]["accent"].as_str().unwrap().to_owned();
+    assert!(framed(&space, "space-s1", &accent) && !framed(&space, "space-s2", &accent), "{space}");
+    assert!(framed(&machine, "machine-local", &accent) && !framed(&machine, "machine-devbox", &accent), "{machine}");
+
+    // The line is lost: that part says so, and nothing in it claims how it is now.
+    let away = draw(cx, "space", 268, false, none);
+    assert!(away.contains("text \"Was waiting\"") && !away.contains("text \"Needs you\"") && away[away.find("\"part-devbox/s7\"").unwrap()..].contains("away"), "{away}");
+    // Folded to icons.
+    let strip = draw(cx, "space", 56, true, none);
+    order(&strip, &["\"sheet-group\"", "\"space-s1\"", "\"agent-t1\"", "\"agent-devbox/t1\"", "\"space-s2\"", "\"agent-t4\""]);
+    // There the tile is the whole space's: in front or waiting in any of its parts.
+    let other = draw(cx, "space", 56, true, &|v| for space in v.get_mut("spaces").unwrap().as_array_mut().unwrap() { space["active"] = json!(space["id"] == "devbox/s7"); });
+    let tile = |tree: &str| { let at = tree.find("Str(\"space-s1\")").unwrap(); tree[at..at + tree[at..].find("Str(\"agent-").unwrap()].to_owned() };
+    let blocked = fixture(true, json!({}), json!({}))["theme"]["blocked"].as_str().unwrap().to_owned();
+    assert!(tile(&other).contains(&blocked) && other[..other.find("Str(\"space-s1\")").unwrap()].contains(".left[Number(0.0)] .top[Number(8.0)]"), "{other}");
+    // By machine, too: what is in front there is in the space that stands here.
+    let there: &dyn Fn(&mut BTreeMap<String, Value>) = &|v| for space in v.get_mut("spaces").unwrap().as_array_mut().unwrap() { space["active"] = json!(space["id"] == "devbox/s7"); };
+    let of = |tree: &str| { let at = tree.find("Str(\"space-s1\")").unwrap(); let card = &tree[at..at + tree[at..].find("Str(\"space-s2\")").unwrap()]; card[..card.rfind(".border_color").unwrap()].to_owned() };
+    for px in [268, 56] { assert_eq!(of(&draw(cx, "machine", px, true, there)), of(&draw(cx, "machine", px, true, none)), "{px}"); }
+    // One of devbox that a tab here shows: it stands below its machine all the same, and by machine that one has the frame.
+    let mixed: &dyn Fn(&mut BTreeMap<String, Value>) = &|v| {
+        let agents = v.get_mut("agents").unwrap();
+        (agents[3]["space"], agents[3]["focused"], agents[0]["focused"]) = (json!("s1"), json!(true), json!(false));
+        v.insert("panes".into(), json!([{"pane":"p1","tab":"c1","terminal":"t1","focused":false}, {"pane":"p2","tab":"c1","terminal":"devbox/t1","focused":true}]));
+    };
+    order(&draw(cx, "space", 268, true, mixed), &["\"part-s1\"", "\"agent-t1\"", "\"part-devbox/s7\"", "\"agent-devbox/t1\"", "\"space-s2\""]);
+    // That one in front of the others in it: the space is still where its own programs are.
+    let front = draw(cx, "machine", 268, true, &|v| {
+        mixed(v);
+        v.get_mut("spaces").unwrap()[0]["tabs"] = json!([{"id":"c1","index":1,"name":"","title":"Orders API","active":true,"status":"blocked"}]);
+        v.insert("panes".into(), json!([{"pane":"p2","tab":"c1","terminal":"devbox/t1","focused":true,"cwd":"/srv/orders"}, {"pane":"p1","tab":"c1","terminal":"t1","focused":false,"cwd":"/src/checkout"}]));
+    });
+    assert!(front.contains("text \"checkout\"") && !front.contains("text \"orders\""), "{front}");
+    assert!(framed(&front, "machine-devbox", &accent) && !framed(&front, "machine-local", &accent), "{front}");
+    // One without a tab that is in the background stands outside of every space.
+    let loose = draw(cx, "space", 268, true, &|v| v.get_mut("agents").unwrap()[2]["background"] = json!(true));
+    order(&loose, &["\"space-s2\"", "text \"Background\"", "\"agent-t4\""]);
+    // Two spaces on a machine that the person disconnected: each has its button, with a name of its own.
+    let off = draw(cx, "space", 268, false, &|v| {
+        v.get_mut("machines").unwrap()[1]["off"] = json!(true);
+        v.get_mut("spaces").unwrap().as_array_mut().unwrap().push(json!({"id":"devbox/s8","index":1,"name":"Tests","folder":"/far","machine":"devbox","active":false,"status":"idle","tabs":[]}));
+    });
+    for id in ["devbox/s7", "devbox/s8"] { assert_eq!(off.matches(&format!("Str(\"machine-connect-{id}\")")).count(), 1, "{off}"); }
+    // A machine without a space is here only while it is not known yet, or needs the person.
+    let bare = |cx: &mut TestAppContext, layout: &str, connected: bool| draw(cx, "space", 268, connected, &|v| {
+        v.get_mut("machines").unwrap()[1]["layout"] = json!(layout);
+        v.get_mut("spaces").unwrap().as_array_mut().unwrap().pop();
+        v.get_mut("agents").unwrap().as_array_mut().unwrap().retain(|agent| !agent["address"].as_str().unwrap().contains('/'));
+    });
+    assert!(!bare(cx, "ready", true).contains("\"machine-devbox\"") && bare(cx, "unavailable", false).contains("\"machine-devbox\""));
+    assert!(bare(cx, "loading", true).contains("text \"Loading…\""));
+    // The end of a long name is what tells it from the next one.
+    let long = draw(cx, "space", 268, true, &|v| {
+        v.get_mut("machines").unwrap()[1]["name"] = json!("build-server-01");
+        let agents = v.get_mut("agents").unwrap(); agents[3]["address"] = json!("build-server-01/t1");
+        let spaces = v.get_mut("spaces").unwrap(); spaces[2]["machine"] = json!("build-server-01");
+    });
+    assert!(card(&long, "agent-build-server-01/t1").contains("text \"build…ver-01\""), "{long}");
+}
+
 /// Another machine: a box for each, with its own spaces and agents. While one is away nothing on it
 /// says how it is now.
 #[gpui::test]
@@ -936,13 +1052,18 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
         assert!(at.is_sorted(), "{ids:?} at {at:?}: {tree}");
     };
     let open = tree(cx, 268, "connected", "blocked", "");
-    order(&open, &["\"machine-local\"", "\"sheet-new-space-local\"", "\"space-s1\"", "\"sheet-agent-sort-local\"", "\"agent-t1\"",
-        "\"machine-devbox\"", "\"sheet-new-space-devbox\"", "\"space-devbox/s1\"", "\"sheet-agent-sort-devbox\"", "\"agent-devbox/t1\""]);
+    order(&open, &["\"machine-local\"", "\"sheet-new-space-local\"", "\"space-s1\"", "\"agent-t1\"",
+        "\"machine-devbox\"", "\"sheet-new-space-devbox\"", "\"space-devbox/s1\"", "\"agent-devbox/t1\""]);
+    // How it is grouped stands above all of it, and the order of the agents is in that menu.
+    order(&open, &["\"sheet-group\"", "text \"by machine\"", "\"machine-local\""]);
+    assert!(!open.contains("sheet-agent-sort"), "{open}");
     assert_eq!(open.matches("text \"Needs you\"").count(), 2, "{open}");
     // Two and a half minutes ago the line went: only what it was then is known. Here it still says it.
     let away = tree(cx, 268, "unreachable", "blocked", "");
     assert_eq!((away.matches("text \"Needs you\"").count(), away.matches("text \"Was waiting\"").count()), (1, 1), "{away}");
-    for text in ["away 2m", "Far \u{b7} 2m ago"] { assert!(away.contains(text), "{text}: {away}"); }
+    // What doesn't fit in the second line goes as a whole, the time first: it wraps, and one row of it is seen.
+    let to = away.find("text \"Was waiting\"").unwrap(); let line = &away[to - 300..to]; assert!(line.contains(".flex_wrap .overflow_hidden") && !line.contains(".truncate"), "{line}");
+    for text in ["away 2m", "\u{b7} Far", "\u{b7} 2m ago"] { assert!(away.contains(text), "{text}: {away}"); }
     assert!(!away.contains("\"sheet-new-space-devbox\""), "no new space while it is away: {away}");
     // They keep their order: what needed you stays first.
     let two = tree_of(cx, "unreachable", &|v| {
@@ -962,7 +1083,7 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     for text in ["devbox \u{b7} away 2m", "Was working \u{b7} 2m ago"] { assert!(gone.contains(text), "{text}: {gone}"); }
     // A theme's color can have an alpha of its own.
     let faint = part(cx, "machines", 268, "unreachable", "blocked", "", &|v| v.get_mut("theme").unwrap()["blocked"] = json!("#ff990080"));
-    assert!(faint.contains("#ff990055") && !faint.contains("#ff99008055"), "{faint}");
+    assert!(faint.contains("#ff9900cc") && !faint.contains("#ff990080cc"), "the one you are in, stronger: {faint}");
     // A layout of the person's own keeps its two lists, and they claim nothing either.
     for px in [268, 56] {
         let list = part(cx, "agents", px, "unreachable", "working", "", &|_| {});
@@ -1602,6 +1723,27 @@ fn confirm_dialog_background_follows_the_frame_corners(cx: &mut TestAppContext) 
     let tree = describe(cx, &staged, "mods/confirm", true, p, updates("current", "current"), None).unwrap();
     let root = tree.lines().find(|l| l.contains(":id[Str(\"confirm\")]")).unwrap();
     assert!(root.contains(".rounded[Number(8.0)]"), "the dialog background must follow the frame's corners: {root}");
+}
+
+/// What closing a space does to each program, on each machine.
+#[gpui::test]
+fn the_question_before_a_close_names_what_ends_and_what_runs_on(cx: &mut TestAppContext) {
+    cx.update(apollo_shell::init);
+    let staged = Staged::new();
+    let many: Vec<_> = (10..20).map(|n| format!("t{n}")).collect();
+    let mut p = props();
+    for (key, value) in [("title", json!("Close Shop?")), ("command", json!({"name": "space.close", "args": {"id": "s1"}})), ("changed", json!(true)), ("starts", json!(1)),
+        ("groups", json!([{"title":"These end now","tone":"blocked","programs":["t1"]}, {"title":"These run on","tone":"foreground","programs":["devbox/t1"]}, {"title":"More","tone":"foreground","programs":many}]))] { p[key] = value; }
+    let mut values = fixture(true, p, updates("current", "current"));
+    let program = json!({"key":"pi","name":"Pi","icon":null,"tint":true,"agent":true});
+    let agent = |address: &str, name: &str| json!({"address":address,"status":"blocked","program":program,"names":{"short":name}});
+    values.insert("agents".into(), json!([agent("t1", "Fix the login"), agent("devbox/t1", "Orders API")]));
+    values.insert("terminals".into(), json!([]));
+    values.insert("machines".into(), json!([{"name":null,"connected":true},{"name":"devbox","connected":false}]));
+    let tree = describe_with_values(cx, &staged, "mods/confirm", values, None).unwrap();
+    for text in ["Close Shop?", "Something changed meanwhile. Please look again.", "Close Shop", "These end now", "Fix the login", "Needs you", "This computer", "and 1 that is only just starting", "These run on", "Orders API", "Needed you", "devbox", "t10", "t19"] {
+        assert!(tree.contains(&format!("text \"{text}\"")), "{text}: {tree}");
+    }
 }
 
 #[gpui::test]

@@ -252,7 +252,7 @@ test("Files and Changes space out watch scans, pause while unfocused and catch u
 });
 
 test("an editor in a terminal opens on the machine of the files", async () => {
-  let open: { id: string; active?: boolean; machine: string | null }[] = [];
+  let open: { id: string; active?: boolean; machine: string | null; group?: string }[] = [];
   const ran: unknown[][] = [];
   const { openIn } = new Function("exec", "run", "spaces", editorsSource.replace(/^import .*;\n/gm, "").replace(/^export /gm, "") + "\nreturn { openIn };")(
     null, (...call: unknown[]) => ran.push(call), () => open);
@@ -271,6 +271,9 @@ test("an editor in a terminal opens on the machine of the files", async () => {
   expect(await opened("far")).toEqual(["tab.new", expect.objectContaining({ space: "far/c" })]);
   expect(await opened("far", "a")).toEqual(["tab.new", expect.objectContaining({ space: "far/c" })]);
   expect(await opened(null, "far/c")).toEqual(["tab.new", expect.objectContaining({ space: "a" })]);
+  // The part that the same space has there comes before another space.
+  open = [{ ...local, group: "g-1" }, far, { id: "far/d", machine: "far", group: "g-1" }];
+  expect(await opened("far")).toEqual(["tab.new", expect.objectContaining({ space: "far/d" })]);
   // No space there yet: it gets one.
   open = [local];
   expect(await opened("far")).toEqual(["space.new", expect.objectContaining({ machine: "far", tab: "a.rs" })]);

@@ -1,7 +1,7 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, apc, directKey, layout, machineLabel, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
-import { AgentList, agentsTall, awayOf, groupedBySpace, homes, machineOf } from "./agents.js";
+import { agents, checking, apc, directKey, layout, machineLabel, openOverlay, panes, props, run, setShared, settings, shared, spaces, theme, updates, window } from "apollo";
+import { AgentList, agentsTall, awayOf, bySpace, groupedBySpace, guestsOf, machineOf } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList, listHeight } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, buttonFits, buttonLabel, isFolded, findNode, toggleSidebar } from "./sidebar.js";
@@ -20,6 +20,8 @@ export default class SheetSide extends View {
     if (this.part === "spaces" || this.part === "machines") {
       this.spaces = new SpaceList(cx, persist, () => { const page = body(layout()); return !page || (page.active === MACHINES) === (this.part === "machines"); });
       this.scroll = ScrollHandle.new();
+      this.scrolls = { machine: this.scroll, space: ScrollHandle.new() };
+      this.revealed = new Map(); // grouping -> what was brought into view there last
     }
     if (this.part === "agents" || this.part === "machines") {
       this.agents = new AgentList(cx, persist);
@@ -113,8 +115,8 @@ export default class SheetSide extends View {
       .child(settings);
   }
 
-  revealSpace() {
-    if (this.spaces.activeAt >= 0) this.scroll.scroll_to_item(this.spaces.activeAt);
+  reveal(scroll) {
+    if (this.spaces.activeAt >= 0) scroll.scroll_to_item(this.spaces.activeAt);
   }
 
   // Gives the list its share of the height, so that the line under it follows the spaces. Only in a
@@ -153,27 +155,57 @@ export default class SheetSide extends View {
     if (page && !checking() && page.active !== MACHINES) run("layout.select", { stack: page.id, child: MACHINES });
   }
 
+  // What the boxes are, and how to change it: in the same place in both.
+  groupRow(t, width) {
+    const by = bySpace() ? "by space" : "by machine";
+    return h_flex().h(30).flex_none().pl(14).pr(8).gap(2).items_center().text_size("small").font_medium().text_color(t.dim)
+      .child(div().flex_1().min_w(0).truncate().child(bySpace() ? "Spaces" : "Machines"))
+      .child(h_flex().id("sheet-group").h(22).pl(8).pr(5).gap(3).flex_none().items_center().rounded(7).bg(t.raised).text_color(t.muted)
+        .hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Group by machine or by space").on_click(() => this.groupMenu())
+        .child(width < 170 ? by.slice(3) : by).child(icon("chevron-down", 11)))
+      .child(this.button(t, "sheet-new", "plus", "New…", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })));
+  }
+
+  groupMenu() {
+    openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 220, props: { menu: "group" } });
+  }
+
   sortButton(t, id) {
     const grouped = groupedBySpace();
     return this.button(t, id, grouped ? "layers" : "clock", `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
       () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
   }
 
-  // What each machine's box holds beside its spaces.
+  // What the boxes hold beside the spaces.
   boxes(t, folded, sp) {
-    const list = agents(), home = homes(list), of = m => list.filter(a => home.get(a.address) === m);
-    const names = [null, ...this.spaces.remotes(sp, list.map(machineOf))];
-    const rows = this.agents.rows(t, folded, names);
+    const list = agents(), worst = some => urgent.find(status => some.some(a => a.status === status && !awayOf(machineOf(a)))) ?? null;
+    const machines = [null, ...this.spaces.remotes(sp, list.map(machineOf))];
+    if (bySpace()) {
+      // Keys go from agent to agent as they stand here, so the list says in which order its parts are.
+      const agentsOf = parts => { const ids = [...parts, null], rows = this.agents.rows(t, folded, ids, "space"); return id => rows[ids.indexOf(id)] ?? []; };
+      return { by: "space", machines, agentsOf, front: () => this.agents.front,
+        status: some => worst(list.filter(a => some.includes(a.space) && !a.background)) };
+    }
+    const guests = guestsOf(sp), of = m => list.filter(a => machineOf(a) === m), rows = this.agents.rows(t, folded, machines);
     return {
-      machines: names,
-      status: m => urgent.find(status => of(m).some(a => a.status === status)) ?? null,
+      by: "machine", machines, front: this.machineInFront(sp),
+      status: m => worst(of(m)),
       spaces: (m, connected) => this.heading(t, "Spaces")
         .when(connected, el => el.child(this.button(t, `sheet-new-space-${m ?? "local"}`, "plus", "New space", () => run("space.new", { machine: m ?? "" })))),
       agents: m => {
-        const cards = rows[names.indexOf(m)] ?? [];
-        return folded || !cards.length ? cards : [this.heading(t, this.agentsTitle(t, of(m))).child(this.sortButton(t, `sheet-agent-sort-${m ?? "local"}`)), ...cards];
+        const cards = rows[machines.indexOf(m)] ?? [];
+        if (folded || !cards.length) return cards;
+        const bare = !sp.some(s => (s.machine ?? null) === m && !guests.has(s.id));
+        return [this.heading(t, this.agentsTitle(t, of(m)))
+          .when(bare, el => el.child(this.button(t, `sheet-new-space-${m ?? "local"}`, "plus", "New space there", () => run("space.new", { machine: m ?? "" })))), ...cards];
       },
     };
+  }
+
+  // Where the active pane runs: a tab can show programs of other machines. undefined: nothing is in front.
+  machineInFront(sp) {
+    const pane = panes().find(p => p.focused), space = sp.find(s => s.active);
+    return pane?.terminal ? machineOf({ address: pane.terminal }) : space ? space.machine ?? null : undefined;
   }
 
   stripButtons(t) {
@@ -184,6 +216,8 @@ export default class SheetSide extends View {
   spaceList(t, folded, mac, width) {
     const boxed = this.part === "machines";
     if (boxed) this.showPage(layout());
+    // Each grouping keeps its own place in its list: there and back is the same picture.
+    const by = boxed && bySpace() ? "space" : "machine", scroll = boxed ? this.scrolls[by] : this.scroll;
     const searchRow = mac && !folded && !window()?.fullscreen;
     const allSpaces = spaces();
     this.spaces.narrow = width < 200;
@@ -191,11 +225,10 @@ export default class SheetSide extends View {
     const spaceRows = this.spaces.rows(t, folded, allSpaces, boxed ? this.boxes(t, folded, allSpaces) : null);
     if (!boxed) this.fit(layout(), folded ? 0 : (searchRow ? 28 : 0) + 34, folded);
     const active = allSpaces.find(s => s.active)?.id;
-    if (active !== this.revealed || this.spaces.activeAt !== this.revealedAt || this.folded !== folded) {
-      this.revealed = active;
-      this.revealedAt = this.spaces.activeAt;
-      this.folded = folded;
-      this.revealSpace();
+    const front = `${active} ${folded} ${by === "space" ? agents().find(a => a.focused)?.address : ""}`, seen = this.revealed.get(by);
+    if (front !== seen?.front || this.spaces.activeAt !== seen.at) {
+      this.revealed.set(by, { front, at: this.spaces.activeAt });
+      this.reveal(scroll);
     }
     return v_flex().size_full().min_h(0).text_size("normal")
       .when(!boxed, el => el.on_size_change(({ height }, cx) => this.measure(height, cx)))
@@ -205,11 +238,15 @@ export default class SheetSide extends View {
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .when(!folded && !boxed, el => el.child(this.heading(t, "Spaces").mt(1).mx(8)
         .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")))))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(boxed ? folded ? 5 : 6 : folded ? 0 : 8).when(boxed, el => el.pt(8))
-        .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
-        .on_size_change((_size, cx) => {
-          if (this.spaces.activeAt < 0) return;
-          this.revealSpace();
+      .when(boxed && !folded, el => el.child(this.groupRow(t, width)))
+      .when(boxed && folded, el => el.child(h_flex().flex_none().justify_center().child(this.button(t, "sheet-group", by === "space" ? "layers" : "server", `Grouped by ${by}`, () => this.groupMenu()))))
+      .child(v_flex().id(by === "space" ? "sheet-groups" : "sheet-spaces").flex_1().min_h(0).px(boxed ? folded ? 5 : 6 : folded ? 0 : 8).when(boxed, el => el.pt(4))
+        .overflow_y_scrollbar().mode("hover").track_scroll(scroll)
+        .on_size_change(({ height }, cx) => {
+          // It also says so when the grouping changes: that list stays where it was.
+          if (this.spaces.activeAt < 0 || height === this.tall) return;
+          this.tall = height;
+          this.reveal(scroll);
           cx.notify();
         })
         .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))

@@ -11,7 +11,10 @@ fn no(why: impl Into<String>) -> Value { json!({ "error": why.into() }) }
 impl AppWindow {
     /// Where a space is now: its first terminal's folder, else where it was made.
     fn space_folder(&self, space: &model::Space) -> Option<String> {
-        space.tabs.iter().flat_map(|tab| tab.root.panes()).filter_map(|pane| self.cwds.get(pane.terminal()?)).find(|cwd| !cwd.is_empty()).cloned()
+        // Not that of a program of another machine, which one of its tabs shows.
+        let here = |address: &&str| shared::on(address) == space.machine.as_deref();
+        let seen = space.tabs.iter().flat_map(|tab| tab.root.panes()).filter_map(|pane| pane.terminal()).filter(here).map(str::to_owned);
+        seen.chain(self.programs_in(&space.id)).filter_map(|address| self.cwds.get(&address)).find(|cwd| !cwd.is_empty()).cloned()
             .or_else(|| Some(space.folder.clone()).filter(|folder| !folder.is_empty()))
     }
 
@@ -225,7 +228,7 @@ async fn remove(this: &This, args: Value, machine: Option<String>, folder: Optio
         if confirmed.is_some_and(|id| spaces[0] != id) { return Err(format!("Nothing was removed: {} is in this worktree now. Ask again for that one.", spaces.join(", "))); }
         this.require_document(machine.as_deref())?;
         if args["confirmed"] != true { return Err(format!("Its space {} would close, and its terminals end: pass confirmed: true.", spaces.join(", "))); }
-        let terminals = spaces.iter().filter_map(|id| this.model.space(id)).flat_map(|s| &s.tabs).flat_map(|tab| tab.root.panes()).filter_map(|pane| pane.terminal().map(str::to_owned)).collect();
+        let terminals = spaces.iter().flat_map(|id| this.programs_in(id)).collect();
         let ending = this.kill_targets(terminals);
         let first = spaces.first().cloned();
         for id in spaces { this.run_as("space.close", json!({ "id": id, "confirmed": true }), person, window, cx); }

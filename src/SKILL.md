@@ -66,7 +66,11 @@ apollo-app do app.notify --title "Build done" --body "42 s" --level success
 
 `pane.move {pane?, to, place?, focus?}` gives a pane another place; its program runs on. `to` is `tab` (a new tab),
 `space` (a new space), or the id of a space (a new tab there), a tab or a pane (beside it, `place` right or down).
-It stays on its machine. In another space the pane gets a new id, which the answer has.
+`left`, `right`, `up` and `down` move it one step in its tab; it stays where it is at the edge.
+In a tab of another machine the program is only seen: it runs on where it is, and `tab` gives it back a tab there. In another space the pane gets a new id, which the answer has.
+
+`tab.merge {id?, to, place?, focus?}` puts a whole tab, with its splits, beside a pane or all of another tab; its
+programs run on. `place` is right, left, up or down. In another space its panes get new ids. `pane.move` to `tab` takes a pane out again.
 
 A split you make for yourself must not take the person's typing: pass `--focus false`. `--ratio 0.7` leaves the split
 pane 70% of the room. `--env '{"PORT":"3000"}'` starts the program with variables; `space.new`, `tab.new` and
@@ -115,6 +119,14 @@ apollo-app do space.new --name "remote api" --machine vps --folder /srv/api
 ```
 
 The folder is on that machine; tabs and splits in the space stay there.
+A space can be on several machines, with a part on each. Start something of it on another one:
+
+```sh
+apollo-app do tab.new --space w1 --machine vps --folder /srv/shop --argv '["claude"]'
+```
+
+`space.join --id w1 --with vps/w3` makes two spaces one, and `space.leave` takes a part out again. Do it only when the
+person asks. `space.close --id` closes only that part, with `--all true` the whole space.
 New-space keys and clicks follow the focused space's machine. Script commands
 without `--machine` still use this computer; `--machine ''` explicitly chooses it.
 The agent menu checks and starts agents in the remote Unix user's

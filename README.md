@@ -34,6 +34,9 @@
 
 <table>
   <tr>
+    <td colspan="2"><a href="assets/screenshots/joined.png"><img src="assets/screenshots/joined.png" alt="A space called storefront with a part on this computer and one on devbox: in the sidebar its agents stand below the machine where they run, and in one tab an agent of this computer works beside one of devbox that asks whether it may push" width="100%"/></a><br/><sub><b>One space, several machines</b> — an agent on this computer and one on devbox work side by side in one tab. The sidebar says who runs where, and who needs you.</sub></td>
+  </tr>
+  <tr>
     <td width="50%"><a href="assets/screenshots/diff.png"><img src="assets/screenshots/diff.png" alt="A tests tab showing a colored git diff and passing bun tests" width="100%"/></a><br/><sub><b>Tabs</b> — a dev server in one, your diff and tests in the next.</sub></td>
     <td width="50%"><a href="assets/screenshots/changes.png"><img src="assets/screenshots/changes.png" alt="The Changes page: a row that says which worktree is shown and that one more has work, a list of files beside a colored diff with changed words marked, a comment under a line, and a button that gives it to an agent" width="100%"/></a><br/><sub><b>Changes</b> — read what your agents changed, comment on lines, and give the comments back, also in worktrees.</sub></td>
   </tr>

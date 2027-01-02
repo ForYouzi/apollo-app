@@ -709,7 +709,7 @@ impl TerminalView {
                     g.core.focus(attached.channel, true);
                 }
                 drop(g);
-                self.send_kept(&attached.terminal, attached.received);
+                self.send_kept(&attached.terminal, attached.received, cx);
                 if !attached.snapshots { self.do_early(cx); }
                 if let Some(t) = attached.terminal.get("title").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
                     self.set_title(t, cx);
@@ -892,23 +892,26 @@ impl TerminalView {
                 }
                 if this.update(cx, |this, _| this.grid.borrow().channel.is_none()).unwrap_or(true) { return; }
             };
-            let _ = this.update(cx, |this, _| {
+            let _ = this.update(cx, |this, cx| {
                 let g = this.grid.borrow();
                 let Some(channel) = g.channel else { return };
                 g.core.send(channel, crate::apc::REATTACHED, &[&number.to_le_bytes()[..], &received.to_le_bytes()].concat());
                 if this.tells_focus.get() { g.core.focus(channel, true); }
                 drop(g);
-                this.send_kept(&record.unwrap_or_default(), Some(received));
+                this.send_kept(&record.unwrap_or_default(), Some(received), cx);
             });
         }));
     }
 
     /// Sends what was typed while the terminal was away, before anything new.
-    fn send_kept(&self, terminal: &Value, received: Option<u64>) {
+    fn send_kept(&self, terminal: &Value, received: Option<u64>, cx: &mut Context<Self>) {
         let kept = self.typing.borrow_mut().back(terminal, received, Instant::now());
         match kept {
             Ok(kept) => self.type_in(&kept),
-            Err(why) => crate::logs::error!("what was typed into {} while apollo-core was away is dropped: {why}", crate::logs::terminal(&self.address)),
+            Err(why) => {
+                crate::logs::error!("what was typed into {} while apollo-core was away is dropped: {why}", crate::logs::terminal(&self.address));
+                cx.emit(TerminalEvent::Notice { title: "Not sent".into(), body: "What you typed while the line was away did not reach the program. Type it again.".into() });
+            }
         }
     }
 
@@ -4571,6 +4574,26 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(ends.read_with(cx, |count, _| *count), 1);
+    }
+
+    #[gpui::test]
+    fn what_was_typed_and_dropped_is_told(cx: &mut gpui::TestAppContext) {
+        use gpui::*;
+        let view = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "box/t1".into(), (40, 5), cx));
+        let told = cx.new(|cx| {
+            cx.subscribe(&view, |told: &mut Vec<String>, _, event: &super::TerminalEvent, _| if let super::TerminalEvent::Notice { title, .. } = event { told.push(title.clone()); }).detach();
+            Vec::new()
+        });
+        for (typed, notices) in [("", 0), ("make release", 1)] {
+            view.update(cx, |view, cx| {
+                view.send_kept(&json!({"pid":7}), Some(0), cx);
+                view.typing.borrow_mut().lost();
+                view.typing.borrow_mut().passes(typed.as_bytes(), !typed.is_empty(), super::Instant::now());
+                view.send_kept(&json!({"pid":8}), Some(0), cx); // Another program.
+            });
+            cx.run_until_parked();
+            assert_eq!(told.read_with(cx, |told, _| told.len()), notices, "{typed:?}");
+        }
     }
 
     #[gpui::test]

@@ -6,6 +6,7 @@ type Handler = (event: unknown) => void;
 class Element {
   nodes: Element[] = [];
   calls: Record<string, unknown[]> = {};
+  all: [string, unknown[]][] = []; // `calls` has only the last of each.
   findById(id: string): Element | undefined {
     if (this.calls.id?.[0] === id) return this;
     for (const child of this.nodes) {
@@ -19,7 +20,7 @@ class Element {
         if (key === "child") target.nodes.push(args[0] as Element);
         else if (key === "children") target.nodes.push(...(args[0] as Element[]));
         else if (key === "when") { if (args[0]) (args[1] as (el: Element) => void)(proxy); }
-        else target.calls[key] = args;
+        else { target.calls[key] = args; target.all.push([key, args]); }
         return proxy;
       },
     });
@@ -34,7 +35,7 @@ const values: Record<string, unknown> = {
   View: class {}, div: element, svg: element, image: element, h_flex: element,
   ScrollHandle: { new: () => ({ scroll_to_item() {} }) },
   spaces: () => [{ id: "s1", active: true, tabs: [{ id: "t1", name: "a" }, { id: "t2", name: "b", active: true }, { id: "t3", name: "c" }] }],
-  panes: () => [], run(command: string) { commands.push(command); }, openOverlay() {}, theme: () => ({}),
+  panes: () => [], machines: () => [], machineRecords: () => null, machineLabel: (name: string) => name, run(command: string) { commands.push(command); }, openOverlay() {}, theme: () => ({}),
   window: () => null, shared: () => null, layout: () => null, settings: () => ({ zoom: 1 }),
   localStorage: { getItem: (key: string) => store[key] ?? null, setItem(key: string, value: string) { store[key] = value; } },
 };
@@ -55,6 +56,161 @@ function wheel() {
 beforeEach(() => { commands.length = 0; });
 // Bun runs every test file in one process: give the later ones the real clock.
 afterAll(() => setSystemTime());
+
+test("a press on a tab can become a drag, and resting on another tab brings that one to the front", () => {
+  const ran: unknown[] = [];
+  const Bar = new Function(...Object.keys(values), source.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(
+    ...Object.values({ ...values, run: (...command: unknown[]) => { ran.push(command); } }));
+  const view = new Bar();
+  view.init();
+  const waits: (() => void)[] = [];
+  const cx = { stop_propagation() {}, timer: { after: (_ms: number, then: () => void) => { const at = waits.push(then) - 1; return { cancel() { waits[at] = () => {}; } }; } } };
+  const tab = (id: string) => (view.render() as Element).findById(`tab-${id}`)!;
+  const hover = (id: string, on: boolean) => (tab(id).calls.on_hover[0] as any)(on, cx);
+  // Without a tab in the hand nothing comes to the front.
+  hover("t1", true);
+  expect(waits).toEqual([]);
+  (tab("t1").all.find(([key, args]) => key === "on_mouse_down" && args[0] === "left")![1][1] as any)({ click_count: 1 }, cx);
+  expect(ran.splice(0)).toEqual([["tab.drag", { id: "t1" }]]);
+  hover("t1", true);
+  expect(waits).toEqual([]);
+  // Only the one it stays on.
+  hover("t3", true); hover("t3", false); hover("t2", true);
+  for (const then of waits) then();
+  expect(ran.splice(0)).toEqual([["tab.drag", { id: "t1", to: "t2" }]]);
+  // Let go before it waited long enough: what comes next is not about that tab.
+  waits.length = 0;
+  hover("t3", true);
+  (view.render().calls.on_window_mouse_move[0] as any)({ pressed_button: null });
+  (tab("t1").all.find(([key, args]) => key === "on_mouse_down" && args[0] === "left")![1][1] as any)({ click_count: 1 }, cx);
+  for (const then of waits) then();
+  expect(ran.splice(0)).toEqual([["tab.drag", { id: "t1" }]]);
+  waits.length = 0;
+  // A double click asks for a name, and has no tab in the hand.
+  (view.render().calls.on_window_mouse_move[0] as any)({ pressed_button: null });
+  (tab("t1").all.find(([key, args]) => key === "on_mouse_down" && args[0] === "left")![1][1] as any)({ click_count: 2 }, cx);
+  expect([view.pressed, ran.splice(0)]).toEqual([null, [["tab.rename", { id: "t1" }]]]);
+  view.pressed = "t1";
+  // Let go over the panes, where the bar hears nothing of it: the next move says so.
+  (view.render().calls.on_window_mouse_move[0] as any)({ pressed_button: null });
+  hover("t3", true);
+  expect(waits).toEqual([]);
+});
+
+// One space on this computer and on devbox, and one that is only here.
+const joined = [
+  { id: "s1", name: "Shop", group: "g-1", active: true, tabs: [{ id: "t1", title: "Fix the login", active: true, status: "working" }] },
+  { id: "s2", name: "Docs", tabs: [{ id: "t9", title: "Guide", active: true }] },
+  { id: "devbox/s7", name: "Shop", group: "g-1", machine: "devbox", tabs: [{ id: "devbox/t1", title: "Orders API", active: true, status: "blocked" }, { id: "devbox/t2", title: "api logs" }] },
+];
+const joinedPanes = [{ tab: "t1", pane: "p1", terminal: "t1" }, { tab: "devbox/t1", pane: "devbox/p1", terminal: "devbox/t1" }, { tab: "devbox/t2", pane: "devbox/p2", terminal: "devbox/t2" }];
+const all = (root: any, test: (el: any) => boolean): any[] => root?.calls ? [...(test(root) ? [root] : []), ...root.nodes.flatMap((node: any) => all(node, test))] : [];
+
+test("a tab bar has the tabs of all parts of a space, each with its machine's place", async () => {
+  for (const mod of ["tabs", "sheet-tabs", "terminals-bar"]) {
+    const ran: unknown[][] = [], opened: any[] = [], file = await readFile(new URL(`../defaults/mods/${mod}/main.js`, import.meta.url), "utf8");
+    const more: Record<string, unknown> = { ...values, v_flex: element, spaces: () => joined, panes: () => joinedPanes, machines: () => [{ name: null, connected: true }, { name: "devbox", connected: false }], run: (...command: unknown[]) => { ran.push(command); },
+      openOverlay: (spec: any) => opened.push(spec), SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "", home: () => "/home/me", win: () => ({}), appHome: () => "",
+      PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null, folder: () => "" };
+    const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace(/export default class( \w+)?/, "return class$1"))(...Object.values(more));
+    const view = new Bar(), id = mod === "terminals-bar" ? "tm-" : "tab-";
+    view.init?.(null, { timer: { after() { return { cancel() {} }; } }, spawn() {} });
+    const cx = { stop_propagation() {}, notify() {}, timer: { after: () => ({ cancel() {} }) } };
+    const root = view.render(cx), tabs = all(root, (el) => /^(tab|tm)-(devbox\/)?t\d$/.test(el.calls.id?.[0] ?? ""));
+    expect([mod, tabs.map((el) => el.calls.id[0].slice(id.length))]).toEqual([mod, ["t1", "devbox/t1", "devbox/t2"]]);
+    const on = (at: number, event: string, button?: string) => tabs[at].all.filter(([key, args]: any) => key === event && (!button || args[0] === button)).at(-1)[1].at(-1)({ click_count: 1 }, cx);
+    // Its menu is about the part that it is in.
+    on(1, "on_mouse_down", "right");
+    expect([mod, opened.at(-1).props.target]).toEqual([mod, { id: "devbox/t1", space: "devbox/s7" }]);
+    if (mod === "terminals-bar") continue;
+    // Its place is one among the tabs of its machine.
+    const drag = (from: number, to: number) => { on(from, "on_mouse_down", "left"); ran.length = 0; on(to, "on_mouse_up", "left"); return ran.splice(0); };
+    expect([mod, drag(2, 1)]).toEqual([mod, [["tab.move", { id: "devbox/t2", index: 1 }]]]);
+    expect([mod, drag(0, 1)]).toEqual([mod, []]);
+  }
+});
+
+test("a tab has one sign when something in it runs on another machine, and a line stands between two", async () => {
+  const file = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
+  let connected = true;
+  const more: Record<string, unknown> = { ...values, svg: (path: string) => { const el: any = element(); el.calls.path = [path]; return el; }, v_flex: element, spaces: () => joined, panes: () => [...joinedPanes, { tab: "devbox/t2", pane: "devbox/p3", terminal: "trainer/t5" }],
+    machines: () => [{ name: null, connected: true }, { name: "devbox", connected }, { name: "trainer", connected: true }], SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "",
+    PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null };
+  const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(...Object.values(more));
+  const view = new Bar(), cx = { notify() {}, timer: { after: () => ({ cancel() {} }) } };
+  view.init(null, cx);
+  const signs = () => { const root = view.render(cx); return ["t1", "devbox/t1", "devbox/t2"].map((id) => { const sign = root.findById(`tab-far-${id}`); return sign && [sign.calls.tooltip[0], sign.nodes[0].calls.path[0].split("/").at(-1)]; }); };
+  expect(signs()).toEqual([undefined, ["devbox", "server.svg"], ["devbox, trainer", "server.svg"]]);
+  expect(all(view.render(cx), (el) => String(el.calls.id?.[0]).startsWith("tab-line-")).length).toBe(2);
+  connected = false;
+  expect(signs()).toEqual([undefined, ["devbox (away)", "server-off.svg"], ["devbox (away), trainer", "server-off.svg"]]);
+  // While it is away nothing says how its tabs are now.
+  expect(all(view.render(cx), (el) => el.calls.path?.[0].endsWith("spinner.svg")).length).toBe(1);
+});
+
+test("a tab that shows a program of a machine that is away is as the others in it are", async () => {
+  const file = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
+  const spaces = [{ id: "s1", name: "Shop", active: true, tabs: [{ id: "t1", title: "Fix the login", active: true, status: "blocked" }] }];
+  let connected = true, open = [{ tab: "t1", pane: "p1", terminal: "t1", status: "working" }, { tab: "t1", pane: "p2", terminal: "devbox/t1", status: "blocked" }];
+  const more: Record<string, unknown> = { ...values, svg: (path: string) => { const el: any = element(); el.calls.path = [path]; return el; }, v_flex: element, spaces: () => spaces,
+    panes: () => open,
+    machines: () => [{ name: null, connected: true }, { name: "devbox", connected }], SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "",
+    PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null };
+  const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(...Object.values(more));
+  const view = new Bar(), cx = { notify() {}, timer: { after: () => ({ cancel() {} }) } };
+  view.init(null, cx);
+  const works = () => all(view.render(cx), (el) => el.calls.path?.[0].endsWith("spinner.svg")).length;
+  expect(works()).toBe(0); // The one there needs the person.
+  connected = false;
+  expect(works()).toBe(1); // Nobody knows what that one does now. The one here works.
+  // The same in the list of tabs that are scrolled out of view, and for a tab there that only shows one of here.
+  view.menu = { ids: ["t1"], at: 0, focus: null, scroll: {} };
+  expect(works()).toBe(1);
+  view.menu = null;
+  Object.assign(spaces[0], { machine: "devbox" });
+  open = open.slice(0, 1);
+  expect(works()).toBe(1);
+});
+
+test("the + menu starts a tab of this space on another machine", async () => {
+  const menuSource = await readFile(new URL("../defaults/mods/new-menu/main.js", import.meta.url), "utf8");
+  const ran: unknown[][] = [], asked: unknown[] = [];
+  const more: Record<string, unknown> = { ...values, v_flex: element, spaces: () => joined, keys: () => [], directKey: () => "cmd-t", props: () => ({}), closeOverlay() {}, setShared() {}, run: (...command: unknown[]) => ran.push(command),
+    knownAgents: async ({ on }: any) => { asked.push(on); return [{ key: "claude", name: "Claude Code", installed: true, run: [on ? "there" : "here"] }]; }, machineRecords: () => [{ name: "phone", network: true }],
+    machines: () => [{ name: null, connected: true }, { name: "trainer", connected: true }, { name: "devbox", connected: true }, { name: "asleep", connected: false }, { name: "phone", connected: true }] };
+  const Menu = new Function(...Object.keys(more), menuSource.replace(/^import .*;\n/gm, "").replace("export default class NewMenu", "return class NewMenu"))(...Object.values(more));
+  const menu = new Menu(), tasks: Promise<void>[] = [], cx: any = { notify() {}, focus_handle: () => ({ focus() {} }), spawn: (run: any) => tasks.push(run(cx)) };
+  menu.init({}, cx);
+  await Promise.all(tasks);
+  const places = () => all(menu.render(), (el) => String(el.calls.id?.[0]).startsWith("on-")).map((el) => el.calls.id[0]);
+  // In the order of core's list, without one that is away and without the devices of a network.
+  expect(places()).toEqual(["on-local", "on-trainer", "on-devbox"]);
+  const click = (id: string) => menu.render().findById(id).calls.on_click[0]({}, cx);
+  click("terminal");
+  click("on-trainer");
+  await Promise.all(tasks);
+  click("terminal");
+  click("claude");
+  expect(ran).toEqual([["tab.new", { space: "s1" }], ["tab.new", { space: "s1", machine: "trainer" }], ["tab.new", { space: "s1", machine: "trainer", argv: ["there"] }]]);
+  expect(asked).toEqual([undefined, "trainer"]);
+});
+
+test("the tab bar of the terminal desk drags tabs, too", async () => {
+  const ran: unknown[] = [], file = await readFile(new URL("../defaults/mods/terminals-bar/main.js", import.meta.url), "utf8");
+  const Bar = new Function(...Object.keys(values), "home", "win", "appHome", file.replace(/^import .*;\n/gm, "").replace("export default class", "return class"))(
+    ...Object.values({ ...values, run: (...command: unknown[]) => { ran.push(command); } }), () => "/home/me", () => ({}), () => "");
+  const view = new Bar();
+  view.init?.();
+  let wait: (() => void) | null = null;
+  const cx = { stop_propagation() {}, timer: { after: (_ms: number, then: () => void) => { wait = then; return { cancel() { wait = null; } }; } } };
+  const on = (id: string, event: string) => (view.render() as Element).findById(`tm-${id}`)!.all.filter(([key, args]) => key === event && (event !== "on_mouse_down" || args[0] === "left")).map(([, args]) => args.at(-1) as any);
+  on("t1", "on_hover").forEach(hover => hover(true, cx));
+  expect(wait).toBeNull();
+  on("t1", "on_mouse_down").forEach(press => press({ click_count: 1 }, cx));
+  on("t2", "on_hover").forEach(hover => hover(true, cx));
+  wait!();
+  expect(ran).toEqual([["tab.drag", { id: "t1" }], ["tab.drag", { id: "t1", to: "t2" }]]);
+});
 
 test("a short touchpad swipe switches one tab", () => {
   const send = wheel();
@@ -193,6 +349,16 @@ function sheetTabs(tabIds: string[], hidden?: string[], facts: Record<string, ob
     pending, cx, viewport, scroll, scrolledTo, picked, overlays,
   };
 }
+
+test("resting on a tab of the default bar with another one in the hand brings it to the front", () => {
+  const sheet = sheetTabs(["a", "b"]);
+  const press = (id: string) => (sheet.render().findById(`tab-${id}`)!.all.find(([key, args]) => key === "on_mouse_down" && args[0] === "left")![1][1] as any)({ click_count: 1 }, sheet.cx);
+  const rest = (id: string) => { (sheet.render().findById(`tab-${id}`)!.calls.on_hover[0] as any)(true, sheet.cx); sheet.measureOnce(); return sheet.picked.splice(0); };
+  expect(rest("b")).toEqual([]);
+  press("a");
+  expect(sheet.picked.splice(0)).toEqual(["a"]); // tab.drag
+  expect([rest("a"), rest("b")]).toEqual([[], ["a"]]); // tab.drag of it, to the other one
+});
 
 test("closing and moving tabs keeps overflow counts and popup targets tied to each tab", () => {
   const sheet = sheetTabs(["a", "b", "c", "d"]);

@@ -25,7 +25,7 @@ impl AppWindow {
         // One that is about to get a pane has a label that says so.
         let coming = ["apollo.pane", "apollo.space"].iter().any(|name| record["labels"][name].as_str().is_some_and(|v| !v.is_empty()));
         // One whose starter just ended may be about to end with it.
-        let ending = record["parent"].is_string() && record["die_with_parent"] == true;
+        let ending = record["parent"].is_string() && record["die_with_parent"] == true && !self.starter_is_gone(address);
         self.model.status(address).is_some() && !self.has_starter(address) && !ending && !coming && !crate::apc::of_apollo_tui(address, &self.live)
     }
 
@@ -61,7 +61,7 @@ impl AppWindow {
         let folder = was.and_then(|d| d.cwd.clone()).or_else(|| self.cwds.get(address).cloned())
             .or_else(|| self.live.get(address)?["cwd"].as_str().map(str::to_owned));
         let name = self.model.names.get(address).map(|names| names.folder.clone()).unwrap_or_default();
-        model::Space { id: String::new(), name, folder: folder.unwrap_or_default(), machine: on(address).map(str::to_owned), tabs: vec![], active: None }
+        model::Space { id: String::new(), name, folder: folder.unwrap_or_default(), machine: on(address).map(str::to_owned), group: None, elsewhere: false, tabs: vec![], active: None }
     }
 
     pub(super) fn came_from_name(&self, address: &str) -> String { self.model.space_name(&self.came_from(address), &home()) }
@@ -69,8 +69,12 @@ impl AppWindow {
     /// As `agents()` lists them, at its end.
     pub(super) fn background_json(&self, home: &str, shown: Option<&str>) -> Vec<Value> {
         self.background_agents().into_iter().flat_map(|(address, children)| {
-            let (space, was) = (self.came_from(&address), self.detached(&address));
+            let (orphan, was) = (self.starter_is_gone(&address), self.detached(&address));
+            // It stays with the space that it worked for.
+            let home_space = self.home_of_orphan(&address).cloned();
+            let (stays, space) = (home_space.is_some(), home_space.unwrap_or_else(|| self.came_from(&address)));
             let mut first = self.agent_json(&address, &space, home);
+            if orphan { first["starter_closed"] = true.into(); }
             // Nobody else hears that it is done.
             if !self.has_starter(&address) { first["status"] = self.model.status(&address).into(); }
             if first["status"].is_null() { first["status"] = "idle".into(); }
@@ -81,9 +85,9 @@ impl AppWindow {
                 (child["starter"], child["depth"]) = (json!(starter), json!(depth));
                 child
             }).collect();
-            std::iter::once(first).chain(children)
+            std::iter::once(first).chain(children).map(move |mut agent| { agent["background"] = (!stays).into(); agent })
         }).map(|mut agent| {
-            (agent["background"], agent["focused"]) = (true.into(), (agent["address"].as_str() == shown).into());
+            agent["focused"] = (agent["address"].as_str() == shown).into();
             agent
         }).collect()
     }
@@ -96,6 +100,12 @@ impl AppWindow {
         if crate::apc::of_apollo_tui(terminal, &self.live) { return Err(OF_APOLLO_TUI.into()); }
         let machine = on(&pane).map(str::to_owned);
         self.require_document(machine.as_deref())?;
+        if self.is_shown_from_elsewhere(&pane) {
+            self.require_document(on(terminal))?;
+            self.model.remove_pane(&pane);
+            self.detach(&pane);
+            return Ok(());
+        }
         let tab = self.model.tab_of(&pane).map(|t| local(&t.id, machine.as_deref()).to_owned()).unwrap_or_default();
         let layout = self.documents.get(machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.without(local(&pane, machine.as_deref())));
         self.model.remove_pane(&pane);
@@ -105,29 +115,37 @@ impl AppWindow {
     }
 
     fn detach(&mut self, pane: &str) {
-        let machine = on(pane).map(str::to_owned);
+        let home = self.at_home(pane);
+        self.hide_view(pane);
+        let machine = on(&home).map(str::to_owned);
         let now_ms = self.time(machine.as_deref());
-        self.shared_too(machine.as_deref(), Intent::Detach { pane: local(pane, machine.as_deref()).to_owned(), now_ms });
+        self.shared_too(machine.as_deref(), Intent::Detach { pane: local(&home, machine.as_deref()).to_owned(), now_ms });
     }
 
     /// The panes of a tab whose agents a person keeps, also one that is stopped behind its shell. One
-    /// that isn't known yet can be an agent.
+    /// that isn't known yet can be an agent. And a shell with an agent that it started, which would end with it.
     pub(super) fn agent_panes(&self, tab: &str) -> Vec<String> {
         let panes = self.model.tab(tab).map(|t| t.root.terminals()).unwrap_or_default();
         let is_agent = |t: &str| self.live.get(t).is_none_or(|r| r["suspended"] == true) || self.model.status(t).is_some();
-        panes.into_iter().filter(|p| p.terminal().is_some_and(is_agent) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
+        let starts_one = |t: &str| self.kill_targets(vec![t.to_owned()]).iter().skip(1).any(|t| self.model.status(t).is_some());
+        panes.into_iter().filter(|p| p.terminal().is_some_and(|t| is_agent(t) || starts_one(t)) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
             .map(|p| p.id.clone()).collect()
     }
 
     /// The tab goes, and what runs in it ends, but for the agents. That is one write: nothing in
     /// between can end one of them.
     pub(super) fn close_tab_and_keep_agents(&mut self, tab: &str, person: bool) {
-        let kept = self.agent_panes(tab);
+        let (kept, unseen) = (self.agent_panes(tab), self.unseen_in(tab));
         let agents: Vec<_> = kept.iter().filter_map(|p| self.model.address_of(p)).collect();
+        // By itself closes what a layout of another machine has, and all of them when something else has its place in this tab.
+        let alone: Vec<_> = self.model.tab(tab).into_iter().flat_map(|tab| tab.root.panes()).map(|pane| pane.id.clone())
+            .filter(|pane| !kept.contains(pane) && (!unseen.is_empty() || self.is_shown_from_elsewhere(pane))).collect();
         let (mut ends, _) = self.model.remove_tab(tab);
-        ends.retain(|t| !agents.contains(t));
-        self.closing(ends, person);
+        ends.retain(|t| !agents.contains(t) && self.is_there(on(t)));
+        self.end_when_written(ends, person);
         for pane in &kept { self.detach(pane); }
+        for pane in &alone { self.close_pane(pane, None); }
+        if !unseen.is_empty() { return; }
         // The last pane that went took it along, unless something else is in it.
         let machine = on(tab);
         let left = self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.shared.layout().workspaces.iter().flat_map(|s| &s.tabs).any(|t| t.id == local(tab, machine)));
@@ -142,7 +160,7 @@ impl AppWindow {
         let there = |space: &&model::Space| space.machine.as_deref() == machine;
         let from = self.came_from(address);
         let Some(space) = self.model.space(&from.id).or_else(|| self.model.active_space().filter(there)).or_else(|| self.model.spaces.iter().find(there)) else {
-            return Some(Spot::NewWorkspace { cwd: from.folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None });
+            return Some(Spot::NewWorkspace { cwd: from.folder, name: None, tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None });
         };
         let was = self.detached(address).map(|d| d.tab_name.clone().unwrap_or_default());
         // A name that the tab got from its program goes on following that. Its old tab may still be there.

@@ -30,6 +30,8 @@ use std::sync::Mutex;
 use crate::on_core::{apc, copy_core, install_there, kill, script, script_file, script_program, screens, sh, sleeper, there, typed};
 
 mod machines;
+#[cfg(unix)]
+mod mixed;
 
 /// Where a stand-in's terminals, layouts and machines are. The pictures change it as they go.
 #[derive(Default)]
@@ -116,7 +118,7 @@ fn layout(described: &Value) -> Value {
             made
         }).collect();
         let text = |key: &str| space[key].as_str().unwrap_or_default().to_owned();
-        model.spaces.push(model::Space { id: text("id"), name: text("name"), folder: text("folder"), machine: None, tabs, active: None });
+        model.spaces.push(model::Space { id: text("id"), name: text("name"), folder: text("folder"), machine: None, group: None, elsewhere: false, tabs, active: None });
     }
     json!(crate::shared::Shared::of(&model, None, 1).layout())
 }

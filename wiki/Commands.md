@@ -34,12 +34,14 @@ Make a space: its name (default: none, so it's called after where its first term
 
 ## `space.close`
 
-Close a space and end its terminals (asks first unless confirmed).
+Close a space and end its terminals (asks first unless confirmed). Of a space on several machines only the part with this id closes, or all of it with all true; a part whose machine is away runs on. named: the terminals that may end; with any other one there, nothing does and it asks again.
 
 | Argument | Required |
 |---|---|
 | `id` | no |
+| `all` | no |
 | `confirmed` | no |
+| `named` | no |
 
 ## `space.rename`
 
@@ -58,6 +60,23 @@ Give a space a color (default: the shown one): cyan, yellow, blue, magenta, gree
 |---|---|
 | `id` | no |
 | `color` | yes |
+
+## `space.join`
+
+Make two spaces on different machines one (id, default: the active one, and with; a person is asked without it). It keeps the name and place of the first one. Its tabs are then together in one tab bar, and its programs stay where they are. Refused when both are on the same machine.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `with` | no |
+
+## `space.leave`
+
+Take one part of a space that is on several machines out of it: from then on it is a space of its own, with the name it had.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
 
 ## `space.move`
 
@@ -126,12 +145,13 @@ Remove a git worktree, by its space, path or branch, and close its space. Its br
 
 ## `tab.new`
 
-Make a tab in a space (default: the selected one; name default: none, so it's called after its first agent) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). env as in space.new.
+Make a tab in a space (default: the selected one; name default: none, so it's called after its first agent) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). machine starts it on that machine, "" on this computer: in the part that the space has there, or in a new one in folder (a person is asked for it; default: the home there). env as in space.new.
 
 | Argument | Required |
 |---|---|
 | `name` | no |
 | `space` | no |
+| `machine` | no |
 | `folder` | no |
 | `argv` | no |
 | `task` | no |
@@ -142,13 +162,14 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end its terminals. A person is asked first while agents that it started are working or blocked, unless confirmed. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
+Close a tab and end its terminals. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
 | `id` | no |
 | `confirmed` | no |
 | `keep_agents` | no |
+| `named` | no |
 
 ## `tab.rename`
 
@@ -169,6 +190,26 @@ Move a tab (the active one if no id) to a position in its space (1 = first), or 
 | `index` | no |
 | `by` | no |
 
+## `tab.merge`
+
+Move a whole tab (the active one if no id) into another tab, with its splits as they are; its programs run on. to is the id of a pane (the tab goes beside that one) or of a tab (beside all of it); a person is asked without it. place is the side: "right" (default), "left", "up" or "down". The tab and its name go; a tab with one pane gives that pane the name. Into a tab of another machine the programs are only seen there, and run on where they are. In another space the panes get new ids, and a space closes with its last tab. It is shown there unless focus is false.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `to` | no |
+| `place` | no |
+| `focus` | no |
+
+## `tab.drag`
+
+For a tab bar, when the left button goes down on a tab: let go over a pane, the tab goes beside that one (as tab.merge). Nothing happens when it is let go elsewhere. to is another tab that the pointer rests on meanwhile: it comes to the front, if the first one is still dragged.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+| `to` | no |
+
 ## `pane.split`
 
 Split a pane (default: the focused one) "right" or "down" with a new terminal, or with a mod (`mod`, its `props`) beside it. ratio: the part that the split pane keeps, between 0 and 1 (default 0.5; 0.7 gives the new one 30%). focus false leaves the keyboard where it is. env as in space.new.
@@ -186,7 +227,7 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 
 ## `pane.move`
 
-Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. place: "right" (default) or "down" of the pane it goes beside. It stays on its machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
+Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. "left", "right", "up" or "down" is one step to that side in its tab: past or into what is beside it, or out of its row or column; at the edge it stays. place: "right" (default) or "down" of the pane it goes beside. In a tab of another machine the program is only seen there, and runs on where it is; "tab" gives it back a tab on its own machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
 
 | Argument | Required |
 |---|---|
@@ -197,12 +238,13 @@ Move a pane (default: the focused one); its program runs on. to is "tab" (a new 
 
 ## `pane.close`
 
-Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, unless confirmed. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
+Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
 | `pane` | no |
 | `confirmed` | no |
+| `named` | no |
 
 ## `terminal.open`
 
@@ -277,12 +319,13 @@ Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pi
 
 ## `terminal.kill`
 
-End a terminal and its sub-agents. A person is asked first while agents that it started are working or blocked, unless confirmed. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.
+End a terminal and its sub-agents. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.
 
 | Argument | Required |
 |---|---|
 | `terminal` | yes |
 | `confirmed` | no |
+| `named` | no |
 
 ## `space.select`
 
@@ -576,6 +619,14 @@ Take an agent's pane away (default: the one shown). It runs on in the background
 | Argument | Required |
 |---|---|
 | `terminal` | no |
+
+## `sidebar.group`
+
+Group the sidebar by "machine" or by "space" (without by: the other one). Only what the sidebar shows changes.
+
+| Argument | Required |
+|---|---|
+| `by` | no |
 
 ## `agent.sort`
 

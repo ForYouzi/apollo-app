@@ -759,6 +759,8 @@ impl Node {
         }
     }
 
+    pub fn set_content(&mut self, to: Content) { if let Kind::Block { content } = &mut self.kind { *content = to; } }
+
     pub fn terminal(&self) -> Option<&str> {
         match self.content() {
             Some(Content::Terminal { terminal }) => Some(terminal),
@@ -1222,6 +1224,16 @@ mod tests {
         assert_eq!(f.veil, Some(0.4));
         let back: Node = serde_json::from_str(&serde_json::to_string(&n).unwrap()).unwrap();
         assert_eq!(back, n);
+    }
+
+    /// The pane that isn't dimmed is the active one: no frame says it once more.
+    #[test]
+    fn shipped_layouts_dim_the_other_panes_and_frame_none() {
+        for (name, json) in [("main", include_str!("../defaults/layouts/main.json")), ("terminals", include_str!("../defaults/layouts/terminals.json"))] {
+            let layout: Node = serde_json::from_str(json).unwrap();
+            let Some(Content::Context { pane: Some(frame), .. }) = layout.find("main").unwrap().content() else { panic!("{name}: no frame") };
+            assert_eq!((&frame.focus, frame.veil), (&None, Some(0.3)), "{name}");
+        }
     }
 
     #[test]

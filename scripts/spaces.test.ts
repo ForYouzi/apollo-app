@@ -667,7 +667,7 @@ test("the sidebar always says a space's folder and branch, main and matching nam
 
 test("the agents list says how tall it is, without what is folded", async () => {
   const source = await readFile(new URL("../defaults/mods/sheet-side/agents.js", import.meta.url), "utf8");
-  const body = source.slice(source.indexOf("function families"), source.indexOf("// Whose box")) + source.slice(source.indexOf("const FOLDED"), source.indexOf("export class AgentList"));
+  const body = source.slice(source.indexOf("function families"), source.indexOf("// One that runs on another machine")) + source.slice(source.indexOf("const FOLDED"), source.indexOf("export class AgentList"));
   let list: any[] = [], hidden: string[] = [], grouped = false;
   const tall = new Function("agents", "shared", "groupedBySpace", "CARD", "GAP", `${body.replace("export ", "")}; return agentsTall;`)(() => list, () => hidden, () => grouped, 42, 4);
   list = Array.from({ length: 8 }, (_, i) => ({ address: `t${i}`, space: "a" }));

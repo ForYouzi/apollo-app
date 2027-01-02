@@ -1,6 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, directKey, exec, machineLabel, machines, openOverlay, panes, props, run, shared, spaces, window } from "apollo";
+import { closeOverlay, directKey, exec, machineLabel, machineRecords, machines, openOverlay, panes, props, run, shared, spaces, window } from "apollo";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
 
 export function formatShortcut(keys, mac) {
@@ -63,6 +63,7 @@ export class SidebarMenu {
     this.colors = false;
     this.focus = cx.focus_handle();
     this.focus.focus();
+    if (options.menu === "group") return;
     if (options.menu !== "space") {
       this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
@@ -120,6 +121,19 @@ export class SidebarMenu {
     ];
   }
 
+  // How the sidebar is grouped, and the order of the agents in it.
+  groupItems() {
+    const space = shared("sidebar.group") === "space", tabs = shared("agents.sort") === "grouped";
+    const item = (label, icon, checked, name, by, more) => ({ label, icon, checked, ...more, action: () => { closeOverlay(props().overlay); run(name, { by }); } });
+    const hint = formatShortcut(directKey("sidebar.group"), window()?.platform === "macos");
+    return [
+      item("Machine", "server", !space, "sidebar.group", "machine", { caption: "Group by", ...(space && { hint }) }),
+      item("Space", "layers", space, "sidebar.group", "space", !space && { hint }),
+      item("Priority", "clock", !tabs, "agent.sort", "priority", { caption: "Order of the agents" }),
+      item(space ? "Order of the tabs" : "Grouped by space", "layers", tabs, "agent.sort", "space"),
+    ];
+  }
+
   spaceItems() {
     const { space: id } = this.options;
     const all = spaces(), at = all.findIndex(s => s.id === id), space = all[at];
@@ -139,6 +153,11 @@ export class SidebarMenu {
         ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
         props: { space: id, action } });
     } });
+    // One on several machines: by space the menu is about all of it, by machine about what runs there.
+    const key = s => s.group ?? s.id, parts = all.filter(s => space && key(s) === key(space)), whole = parts.length > 1 && shared("sidebar.group") === "space";
+    const where = m => m ? machineLabel(m) : "this computer", taken = new Set(parts.map(s => s.machine ?? null));
+    const closed = m => Boolean(m) && Boolean(machineRecords()?.find(k => k.name === m)?.network || machines().some(k => k.name === m && !k.connected));
+    const joins = space && ![...taken].some(closed) && all.some(s => key(s) !== key(space) && !all.some(other => key(other) === key(s) && (taken.has(other.machine ?? null) || closed(other.machine))));
     return [
       command("Rename", "square-pen", "space.rename"),
       ...(space?.named ? [act("Use folder name", "folder", "space.rename", { id, name: "" })] : []),
@@ -148,7 +167,10 @@ export class SidebarMenu {
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
-      { ...command("Close", "x", "space.close"), separated: true },
+      ...(joins ? [act("Join with…", "layers", "space.join", { id })] : []),
+      ...(parts.length < 2 ? [] : whole ? parts.map(s => act(`Take ${where(s.machine)} out`, "minus", "space.leave", { id: s.id })) : [act(`Take it out of ${space.name}`, "minus", "space.leave", { id })]),
+      ...(parts.length < 2 ? [{ ...command("Close", "x", "space.close"), separated: true }]
+        : [{ ...(whole ? act("Close space", "x", "space.close", { id, all: true }) : act(`Close what runs on ${where(space.machine)}`, "x", "space.close", { id })), separated: true }]),
     ];
   }
 
@@ -172,7 +194,7 @@ export class SidebarMenu {
   }
 
   render(t) {
-    const menu = this.options.menu === "space" ? this.spaceItems() : this.machines();
+    const menu = this.options.menu === "space" ? this.spaceItems() : this.options.menu === "group" ? this.groupItems() : this.machines();
     const chosen = this.follow(menu);
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
     return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size("normal")
@@ -211,6 +233,8 @@ export class SidebarMenu {
           .when(Boolean(item.hint), el => el.child(div().flex_none().text_size("small").text_color(t.dim).child(item.hint)))
           .when(item.checked, el => el.child(icon("check", 14)))
           .when(color, el => el.child(icon(`chevron-${this.colors ? "down" : "right"}`, 11).text_color(t.dim)));
+        if (item.caption) return [v_flex().flex_none().when(i > 0, el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+          .child(div().px(8).pt(3).pb(4).text_size("small").text_color(t.dim).child(item.caption)).child(row)];
         if (item.separated) return [v_flex().flex_none().child(div().mx(7).my(4).h(1).bg(t.border)).child(row)];
         if (!color || !this.colors) return [row];
         return [row, h_flex().h(33).px(6).gap(3).items_center().children(PALETTE.map(([token, name], j) =>

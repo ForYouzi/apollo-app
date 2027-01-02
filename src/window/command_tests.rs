@@ -84,9 +84,10 @@ fn move_a_pane(cx: &mut gpui::TestAppContext) {
     assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")), "its program runs on");
 
     let before = seen(cx);
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
     for (args, why) in [
-        (json!({"to":"box/w1"}), "stays on its machine"),
-        (json!({"pane":"box/w1:p1","to":"w1:t1"}), "stays on its machine"),
+        (json!({"to":"box/w1"}), "box is away"),
+        (json!({"pane":"box/w1:p1","to":"w1:t1"}), "layout is unavailable"),
         (json!({"pane":"w9:p1","to":"tab"}), "no pane"),
         (json!({"to":"w9:t1"}), "no tab, space or pane"),
         (json!({"to":7}), "pane.move to"),
@@ -106,6 +107,335 @@ fn move_a_pane(cx: &mut gpui::TestAppContext) {
         let asked = this.overlays.last().unwrap().instance.as_ref().unwrap();
         assert_eq!((asked.name.as_str(), &asked.props["move"]), ("picker", &json!("w3:p1")));
     });
+}
+
+/// A tab as `right(t1, down(t2, t3))`.
+#[cfg(test)]
+fn drawn(node: &crate::layout::Node) -> String {
+    if let Some(terminal) = node.terminal() { return terminal.to_owned(); }
+    let children: Vec<_> = node.children().iter().map(drawn).collect();
+    match (children.as_slice(), node.axis()) {
+        ([one], _) => one.clone(),
+        ([], _) => "mod".into(),
+        (_, axis) => format!("{}({})", if axis == Some(crate::layout::Axis::Column) { "down" } else { "right" }, children.join(", ")),
+    }
+}
+
+#[test]
+fn a_pane_goes_one_step_to_each_side_and_its_program_runs_on() {
+    in_own_process("step_a_pane");
+}
+
+#[gpui::test]
+fn step_a_pane(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("step_a_pane") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let step = |cx: &mut gpui::VisualTestContext, pane: &str, to: &str| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as("pane.move", json!({"pane":pane,"to":to}), false, window, cx));
+        cx.run_until_parked();
+        view.update_in(cx, |this, _, _| {
+            let tab = this.model.tab_of(pane).unwrap();
+            let layout = this.documents[""].shared.layout();
+            assert_eq!(layout.workspaces[0].tabs.iter().find(|t| t.id == tab.id).unwrap().layout.panes(), tab.root.panes().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), "the layout has it, too");
+            assert!(this.documents[""].shared.is_saved());
+            assert_eq!(answer, json!({"space":"w1","tab":tab.id,"pane":pane}));
+            drawn(&tab.root)
+        })
+    };
+    // The three that the plan names, and what is at the edge stays.
+    for (pane, to, is) in [
+        ("w1:p2", "down", "down(t1, t2)"), ("w1:p2", "down", "down(t1, t2)"), ("w1:p2", "right", "right(t1, t2)"),
+        ("w1:p2", "right", "right(t1, t2)"), ("w1:p2", "left", "right(t2, t1)"), ("w1:p1", "left", "right(t1, t2)"),
+    ] { assert_eq!(step(cx, pane, to), is, "{pane} {to}"); }
+    view.update_in(cx, |this, window, cx| {
+        assert_eq!(this.model.focused_pane().as_deref(), Some("w1:p1"), "the focus stays where it is");
+        this.run("pane.split", json!({"pane":"w1:p2","direction":"down","mod":"unused"}), window, cx);
+    });
+    cx.run_until_parked();
+    // A pane of a mod goes as one with a program does.
+    assert_eq!(step(cx, "w1:p4", "left"), "right(t1, mod, t2)");
+    // A pane nobody sees is stepped over, and one that is zoomed away or the zoomed one doesn't move.
+    view.update_in(cx, |this, _, _| {
+        this.model.tab_mut("w1:t1").unwrap().root.find_mut("w1:p4").unwrap().hidden = true;
+        this.share_tab("w1:t1");
+    });
+    assert_eq!(step(cx, "w1:p2", "left"), "right(t2, t1, mod)");
+    view.update_in(cx, |this, window, cx| this.run("pane.zoom", json!({"pane":"w1:p2"}), window, cx));
+    for pane in ["w1:p2", "w1:p1"] { assert_eq!(step(cx, pane, "down"), "right(t2, t1, mod)"); }
+    // In a tab behind, alone in a tab, and on another machine.
+    assert_eq!(step(cx, "w1:p3", "up"), "t3");
+    view.update_in(cx, |this, window, cx| {
+        for (args, why) in [
+            (json!({"pane":"w9:p1","to":"left"}), "no pane"),
+            (json!({"pane":"w1:p1","to":"left","place":"down"}), "place"),
+        ] { assert!(this.run_as("pane.move", args.clone(), false, window, cx)["error"].as_str().is_some_and(|e| e.contains(why)), "{args}"); }
+    });
+    assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")), "its program runs on");
+}
+
+#[test]
+fn a_tab_goes_into_another_tab_and_its_programs_run_on() {
+    in_own_process("merge_tabs");
+}
+
+#[gpui::test]
+fn merge_tabs(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("merge_tabs") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let merge = |cx: &mut gpui::VisualTestContext, args: serde_json::Value| {
+        let answer = view.update_in(cx, |this, window, cx| this.run_as("tab.merge", args, false, window, cx));
+        cx.run_until_parked();
+        answer
+    };
+    let seen = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| {
+        (this.model.tabs().map(|t| format!("{} {}", t.id, drawn(&t.root))).collect::<Vec<_>>().join("; "), this.model.focused_pane().unwrap())
+    });
+    let back = |cx: &mut gpui::VisualTestContext, pane: &str| {
+        let made = view.update_in(cx, |this, window, cx| this.run_as("pane.move", json!({"pane":pane,"to":"tab"}), false, window, cx));
+        cx.run_until_parked();
+        made["tab"].as_str().unwrap().to_owned()
+    };
+    // The name of a tab with one pane goes to that pane.
+    view.update_in(cx, |this, window, cx| this.run("tab.rename", json!({"id":"w1:t2","name":"Cart tests"}), window, cx));
+    assert_eq!(merge(cx, json!({"id":"w1:t2","to":"w1:t1","place":"down"})), json!({"space":"w1","tab":"w1:t1","pane":"w1:p3"}));
+    assert_eq!(seen(cx), ("w1:t1 down(right(t1, t2), t3); w2:t1 t4; box/w1:t1 box/t1".into(), "w1:p3".into()));
+    let title = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| this.model.tab_of("w1:p3").unwrap().root.find("w1:p3").unwrap().title.clone());
+    assert_eq!(title(cx).as_deref(), Some("Cart tests"));
+    // A pane that has a name keeps it. In the back, what is in front stays.
+    let tab = back(cx, "w1:p3");
+    view.update_in(cx, |this, window, cx| {
+        this.run("tab.rename", json!({"id":tab,"name":"Another name"}), window, cx);
+        this.run("pane.focus", json!({"pane":"w2:p1"}), window, cx);
+    });
+    assert_eq!(merge(cx, json!({"id":tab,"to":"w1:t1","focus":false}))["tab"], "w1:t1");
+    assert_eq!((title(cx).as_deref(), seen(cx).1.as_str()), (Some("Cart tests"), "w2:p1"));
+    view.update_in(cx, |this, window, cx| this.run("pane.focus", json!({"pane":"w1:p3"}), window, cx));
+    // Beside one pane, on each side.
+    for (place, is) in [("left", "right(t3, t1, t2)"), ("right", "right(t1, t3, t2)"), ("up", "right(down(t3, t1), t2)"), ("down", "right(down(t1, t3), t2)")] {
+        let tab = back(cx, "w1:p3");
+        merge(cx, json!({"id":tab,"to":"w1:p1","place":place}));
+        assert_eq!(seen(cx).0, format!("w1:t1 {is}; w2:t1 t4; box/w1:t1 box/t1"));
+    }
+    // Into a tab of another space that is zoomed. The splits stay, the space goes with its last tab, and
+    // what was in front of it is in front.
+    view.update_in(cx, |this, window, cx| {
+        this.run("pane.split", json!({"pane":"w2:p1","direction":"down","mod":"unused"}), window, cx);
+        this.run("pane.zoom", json!({"pane":"w2:p1"}), window, cx);
+        this.run("pane.focus", json!({"pane":"w1:p2"}), window, cx);
+    });
+    cx.run_until_parked();
+    let before = seen(cx);
+    // Nothing is done to what is asked wrongly, and nothing goes to or from a machine that is away.
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
+    for (args, why) in [
+        (json!({"id":"w1:t1","to":"box/w1:t1"}), "box is away"), (json!({"id":"box/w1:t1","to":"w1:p1"}), "layout is unavailable"),
+        (json!({"id":"w1:t1","to":"w1:t1"}), "into itself"), (json!({"id":"w1:t1","to":"w1:p2"}), "into itself"),
+        (json!({"id":"w9:t1","to":"w1:t1"}), "no tab"), (json!({"to":"w2"}), "no tab or pane"), (json!({"to":"w9:p1"}), "no tab or pane"),
+        (json!({"to":"w2:t1","place":"over"}), "place"), (json!({"to":"w2:t1","focus":"no"}), "true or false"), (json!({}), "tab.merge needs to"),
+    ] {
+        let answer = merge(cx, args.clone());
+        assert!(answer["error"].as_str().is_some_and(|e| e.contains(why)), "{args}: {answer}");
+        assert_eq!(seen(cx), before, "{args}");
+    }
+    view.update_in(cx, |this, _, _| assert_eq!((this.goes_with("w1:t1", "w2:t1").as_deref(), this.goes_with("w2:t1", "w2:t1")), (Some("storefront closes, its programs run on"), None)));
+    let made = merge(cx, json!({"to":"w2:t1"}));
+    assert_eq!((&made["space"], &made["tab"]), (&json!("w2"), &json!("w2:t1")));
+    assert_eq!(seen(cx).0, "w2:t1 right(down(t4, mod), down(t1, t3), t2); box/w1:t1 box/t1");
+    view.update_in(cx, |this, _, _| {
+        assert_eq!((this.model.pane_of("t2"), this.model.tab("w2:t1").unwrap().zoomed.clone()), (this.model.focused_pane(), None));
+        assert!(this.model.space("w1").is_none() && this.documents[""].shared.is_saved());
+    });
+    assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")), "its programs run on");
+    // A person is asked, in the picker.
+    view.update_in(cx, |this, window, cx| {
+        this.folders.insert("picker".into(), this.folders["unused"].clone());
+        assert_eq!(this.run_as("tab.merge", json!({}), true, window, cx), json!({"asked":"to"}));
+        assert_eq!(this.overlays.last().unwrap().instance.as_ref().unwrap().props["merge"], json!("w2:t1"));
+    });
+}
+
+#[test]
+fn panes_and_tabs_go_where_the_pointer_lets_them_go() {
+    in_own_process("drag_panes");
+}
+
+#[gpui::test]
+fn drag_panes(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    use serde_json::json;
+    if !running_alone("drag_panes") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    // A header that hears clicks, as the shipped ones do, and a button in it that keeps the press to itself.
+    let folder = crate::mods::app_dir().join("mods/head");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("mod.json"), r#"{ "place": "none" }"#).unwrap();
+    std::fs::write(folder.join("main.js"), r#"import { View, div } from "gpui-kit";
+import { props, setShared, shared } from "apollo";
+export default class extends View {
+  render() {
+    const pane = props().pane, heard = what => setShared("heard", [...(shared("heard") ?? []), `${what} ${pane}`]);
+    return div().id(`h-${pane}`).size_full().flex().on_click(() => heard("header"))
+      .child(div().flex_1()).child(div().id(`b-${pane}`).size(20).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); heard("button"); }));
+  }
+}"#).unwrap();
+    view.update_in(cx, |this, window, cx| {
+        let mut head = this.folders["unused"].clone();
+        head.dir = folder;
+        this.folders.insert("head".into(), head);
+        let header = json!({"content":{"mod":"head"},"height":30});
+        *this.chrome_mut() = serde_json::from_value(json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active","pane":{"header":header}}}]})).unwrap();
+        this.sync(window, cx);
+    });
+    let paint = |cx: &mut gpui::VisualTestContext| { cx.run_until_parked(); cx.update(|window, cx| window.draw(cx).clear(cx)); };
+    let of = |cx: &mut gpui::VisualTestContext, id: &str| view.update_in(cx, |this, _, _| this.bounds.borrow()[id]);
+    // Where in a pane: parts of its width and height.
+    let in_pane = |cx: &mut gpui::VisualTestContext, id: &str, x: f32, y: f32| { let b = of(cx, id); point(b.origin.x + b.size.width * x, b.origin.y + b.size.height * y) };
+    let to = |cx: &mut gpui::VisualTestContext, at| { cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default()); paint(cx); };
+    let up = |cx: &mut gpui::VisualTestContext, at| { cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default()); paint(cx); };
+    let is = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| (drawn(&this.model.active_tab().unwrap().root), this.pane_drag.is_some()));
+    let header = |cx: &mut gpui::VisualTestContext, id: &str| { let b = of(cx, id); point(b.origin.x + px(20.), b.origin.y + px(12.)) };
+    paint(cx);
+
+    // By its header. A press that stays in that row is a click, and the edge above it is not meant.
+    let start = header(cx, "w1:p2");
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    to(cx, start + point(px(30.), px(4.)));
+    view.update_in(cx, |this, _, _| assert!(this.pane_drag.as_ref().is_some_and(|d| !d.is_moving())));
+    up(cx, start + point(px(30.), px(4.)));
+    assert_eq!(is(cx), ("right(t1, t2)".into(), false));
+    // The header and its buttons hear their clicks. Slid off a button, nothing is dragged.
+    let button = { let b = of(cx, "w1:p2"); point(b.right() - px(8.), b.origin.y + px(10.)) };
+    cx.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    up(cx, button);
+    assert_eq!(crate::mods::shared("heard").unwrap(), json!(["header w1:p2", "button w1:p2"]));
+    cx.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    to(cx, button + point(px(0.), px(90.)));
+    assert!(!is(cx).1);
+    up(cx, button + point(px(0.), px(90.)));
+    // By its grip, a small move on that row isn't for the edge above it either.
+    cx.simulate_mouse_move(start, None, Modifiers::default());
+    paint(cx);
+    let grip = { let b = of(cx, "w1:p2"); point(b.center().x, b.origin.y + px(15.)) };
+    cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::default());
+    to(cx, grip + point(px(9.), px(3.)));
+    view.update_in(cx, |this, _, _| { let drag = this.pane_drag.as_ref().unwrap(); assert!(drag.is_moving() && !drag.has_place()); });
+    up(cx, grip + point(px(9.), px(3.)));
+    assert_eq!(is(cx), ("right(t1, t2)".into(), false));
+    // To the edge of the tab: beside all.
+    let area = of(cx, "w1:t1");
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    let below = point(area.center().x, area.bottom() - px(8.));
+    to(cx, below);
+    up(cx, below);
+    assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    // Escape leaves all as it is.
+    let start = header(cx, "w1:p2");
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    let left = point(area.left() + px(5.), area.origin.y + area.size.height * 0.3);
+    to(cx, left);
+    cx.simulate_keystrokes("escape");
+    to(cx, below);
+    view.update_in(cx, |this, _, _| assert!(!this.pane_drag.as_ref().unwrap().has_place(), "over, also when it goes on"));
+    up(cx, below);
+    assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    // Let go outside the window, which hears nothing of it: Escape is for the program again, and the next press counts.
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    to(cx, left);
+    cx.simulate_keystrokes("escape");
+    view.update_in(cx, |this, _, _| assert!(!this.pane_dragged()));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    view.update_in(cx, |this, _, _| assert!(this.pane_dragged()));
+    up(cx, start);
+    // Nothing moves while the layout can't be written, and the window says why.
+    view.update_in(cx, |this, _, _| this.documents.get_mut("").unwrap().available = false);
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    to(cx, left);
+    up(cx, left);
+    assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    view.update_in(cx, |this, _, _| {
+        assert!(this.overlays.iter().any(|o| o.kind == super::OverlayKind::Toast));
+        this.documents.get_mut("").unwrap().available = true;
+    });
+
+    // A tab out of the bar, which only says where the button went down.
+    let press = |cx: &mut gpui::VisualTestContext, tab: &str| view.update_in(cx, |this, window, cx| {
+        this.pointer = point(px(-50.), px(-50.));
+        this.run("tab.drag", json!({"id":tab}), window, cx);
+    });
+    // Resting on another tab brings that to the front, but only while the first one is dragged.
+    let rest = |cx: &mut gpui::VisualTestContext, tab: &str, on: &str| view.update_in(cx, |this, window, cx| { this.run("tab.drag", json!({"id":tab,"to":on}), window, cx); this.model.active_tab().unwrap().id.clone() });
+    assert_eq!(rest(cx, "w1:t1", "w1:t2"), "w1:t1");
+    press(cx, "w1:t1");
+    assert_eq!([rest(cx, "w1:t2", "w2:t1"), rest(cx, "w1:t1", "w1:t2"), rest(cx, "w1:t1", "w1:t1")], ["w1:t1", "w1:t2", "w1:t1"]);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(rest(cx, "w1:t1", "w1:t2"), "w1:t1", "Escape ended it");
+    up(cx, point(px(5.), px(5.)));
+    // Over its own panes, and back over the bar, nothing happens.
+    press(cx, "w1:t1");
+    let on_two = in_pane(cx, "w1:p2", 0.5, 0.5);
+    to(cx, on_two);
+    view.update_in(cx, |this, _, _| assert_eq!(this.drag_label().unwrap().1, None));
+    up(cx, on_two);
+    assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    // One of a machine that is away isn't taken, and the label says why.
+    view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
+    press(cx, "box/w1:t1");
+    to(cx, on_two);
+    view.update_in(cx, |this, _, _| {
+        assert!(this.drag_label().unwrap().1.unwrap().contains("box is away"));
+        assert!(!this.pane_drag.as_ref().unwrap().has_place(), "no place is marked for it");
+    });
+    up(cx, on_two);
+    assert_eq!(is(cx), ("down(t1, t2)".into(), false));
+    // One that somebody closed meanwhile isn't dropped anywhere.
+    press(cx, "w9:gone");
+    assert!(!is(cx).1);
+    // The middle of a pane counts as its right side.
+    press(cx, "w1:t2");
+    to(cx, on_two);
+    up(cx, on_two);
+    assert_eq!(is(cx), ("down(t1, right(t2, t3))".into(), false));
+    view.update_in(cx, |this, _, _| assert_eq!(this.model.focused_pane().as_deref(), Some("w1:p3")));
+    // The last tab of a space goes, too: the label says it before.
+    press(cx, "w2:t1");
+    let right = point(area.right() - px(6.), area.center().y);
+    to(cx, right);
+    view.update_in(cx, |this, _, _| assert_eq!(this.drag_label().unwrap().1.as_deref(), Some("docs closes, its programs run on")));
+    up(cx, right);
+    assert_eq!(is(cx), ("right(down(t1, right(t2, t3)), t4)".into(), false));
+    // Without the button the drag is over, wherever that went up.
+    press(cx, "w1:t1");
+    cx.simulate_mouse_move(on_two, None, Modifiers::default());
+    assert!(!is(cx).1);
+    assert!(requests.try_iter().all(|(method, _)| !matches!(method.as_str(), "terminal.kill" | "terminal.run")), "the programs run on");
+}
+
+#[test]
+fn the_sidebar_is_grouped_by_machine_or_by_space_and_nothing_else_changes() {
+    in_own_process("group_the_sidebar");
+}
+
+#[gpui::test]
+fn group_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("group_the_sidebar") { return; }
+    let (view, cx, requests) = with_spaces(cx);
+    let group = |cx: &mut gpui::VisualTestContext, args: serde_json::Value| view.update_in(cx, |this, window, cx| this.run_as("sidebar.group", args, false, window, cx));
+    let front = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| (this.model.active_tab().unwrap().id.clone(), this.model.focused_pane(), this.model.spaces.iter().map(|s| (s.id.clone(), s.tabs.len())).collect::<Vec<_>>()));
+    let was = front(cx);
+    let by = || crate::mods::shared("sidebar.group");
+    for (args, now) in [(json!({}), "space"), (json!({}), "machine"), (json!({"by":"space"}), "space"), (json!({"by":"space"}), "space"), (json!({"by":"machine"}), "machine")] {
+        group(cx, args.clone());
+        assert_eq!(by(), Some(json!(now)), "{args}");
+    }
+    let no = group(cx, json!({"by":"color"}));
+    assert!(no.to_string().contains("\"space\\\" or"), "it says what there is: {no}");
+    assert_eq!(by(), Some(json!("machine")), "and changes nothing");
+    cx.run_until_parked();
+    assert_eq!(front(cx), was);
+    assert_eq!(requests.try_iter().filter(|(method, _)| method == "doc.set").count(), 0, "only this computer knows of it");
 }
 
 #[test]

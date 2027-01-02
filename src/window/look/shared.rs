@@ -72,7 +72,7 @@ impl Other {
     }
 
     fn close(&self, what: What) -> Vec<String> {
-        self.write(&Intent::Close { what, layout: None, by: self.by.clone(), now_ms: model::now_ms() }).0
+        self.write(&Intent::Close { what, layout: None, named: None, by: self.by.clone(), now_ms: model::now_ms() }).0
     }
 
     fn runs(&self, terminal: &str) -> bool {
@@ -82,7 +82,7 @@ impl Other {
 
 fn workspace(name: &str) -> Spot {
     let cwd = if cfg!(windows) { std::env::temp_dir() } else { "/tmp".into() };
-    Spot::NewWorkspace { cwd: cwd.to_str().unwrap().into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, at: None }
+    Spot::NewWorkspace { cwd: cwd.to_str().unwrap().into(), name: Some(name.into()), tab_name: None, worktree: None, asked_for: None, tab_asked_for: None, group: None, at: None }
 }
 
 fn beside(pane: &str, split: Split, ratio: f32) -> Spot { Spot::Beside { pane: pane.into(), split, ratio, before: false } }
