@@ -292,6 +292,8 @@ impl AppWindow {
     /// before the slash it is one there and no other; what two agents fit is refused, as it may end one.
     /// The address of a terminal that is gone is nobody's name.
     pub(super) fn terminal_called(&self, said: &str) -> Result<Option<String>, String> {
+        // A notice keeps the id of its machine: that one can be called something else by the click, and another one so.
+        if shared::on(said).is_some_and(|machine| self.machine_names.contains_key(machine)) { return Ok(self.named_address(said)); }
         if self.live.contains_key(said) || is_address(said) { return Ok(None); }
         let (machine, name) = said.split_once('/').filter(|(machine, _)| self.documents.contains_key(*machine)).map_or((None, said), |(machine, name)| (Some(machine), name));
         let mut found: Vec<_> = self.live.iter().filter(|(address, record)| {

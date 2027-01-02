@@ -1602,8 +1602,51 @@ fn not_sent(cx: &mut gpui::TestAppContext) {
         assert!(this.overlays.iter().any(|o| o.id == super::PEEK));
         this.close_overlay(super::PEEK, window, cx);
     });
+    // Another machine gets the name meanwhile, and has the same ids: a click goes to the one it was about, by then.
+    view.update_in(cx, |this, window, cx| {
+        let list = |this: &mut super::AppWindow, all: &[(&str, &str)], window: &mut gpui::Window, cx: &mut gpui::Context<super::AppWindow>| {
+            this.documents_updated(Some(json!({"machines": all.iter().map(|(id, name)| json!({"id":id,"name":name,"state":"connected"})).collect::<Vec<_>>()})), Vec::new(), window, cx);
+            this.sync(window, cx);
+        };
+        let toast = |this: &super::AppWindow| this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();
+        for address in ["box/t1", "zeta/t1"] { this.live.insert(address.into(), json!({"address":address,"state":"live","labels":{}})); }
+        this.model.agents.insert("box/t1".into(), crate::model::Agent { word: Some("blocked".into()), running: true, ..Default::default() });
+        this.not_sent("box/t1", window, cx);
+        let lost = toast(this)["action"].clone();
+        this.alert("box/t1", crate::model::Alert::Blocked, false, window, cx);
+        let asks = toast(this)["action"].clone();
+        this.live.get_mut("box/t1").unwrap()["missing_folder"] = json!("/srv/gone");
+        this.tell_missing_folders(window, cx);
+        let waits = toast(this)["action"].clone();
+        assert_eq!(waits["name"], "terminal.start_again");
+        list(this, &[("id-zeta", "box"), ("id-box", "zeta")], window, cx);
+        for action in [&lost, &asks] {
+            this.run("pane.focus", json!({"pane":"w2:p1"}), window, cx);
+            this.run(action["name"].as_str().unwrap(), action["args"].clone(), window, cx);
+            assert_eq!(this.model.focused_pane().as_deref(), Some("zeta/w1:p1"), "{action}");
+        }
+        assert_eq!(this.terminal_called(waits["args"]["terminal"].as_str().unwrap()), Ok(Some("zeta/t1".into())));
+        // The key for the last alert goes there, too, and takes its message away.
+        this.run("pane.focus", json!({"pane":"w2:p1"}), window, cx);
+        this.live.insert("zeta/t1".into(), json!({"address":"zeta/t1","state":"live","labels":{}}));
+        this.model.agents.insert("zeta/t1".into(), crate::model::Agent { word: Some("blocked".into()), running: true, ..Default::default() });
+        this.run("agent.alert", json!({}), window, cx);
+        assert_eq!(this.model.focused_pane().as_deref(), Some("zeta/w1:p1"));
+        assert!(!this.overlays.iter().any(|o| o.instance.as_ref().is_some_and(|i| i.props["action"] == asks)));
+        // Its machine is gone: that is said, and nobody else is gone to.
+        list(this, &[("id-zeta", "box")], window, cx);
+        this.live.insert("box/t1".into(), json!({"address":"box/t1","state":"live","labels":{}}));
+        this.run("pane.focus", json!({"pane":"w2:p1"}), window, cx);
+        this.run(lost["name"].as_str().unwrap(), lost["args"].clone(), window, cx);
+        assert_eq!(this.model.focused_pane().as_deref(), Some("w2:p1"));
+        let said = toast(this);
+        assert!(said["body"].as_str().unwrap().contains("not there any more") && !said.to_string().contains("id-box"), "{said}");
+        list(this, &[("id-zeta", "zeta"), ("id-box", "box")], window, cx);
+    });
     // One that only is looked at, without a pane, has no place of its own.
     view.update_in(cx, |this, window, cx| {
+        this.model.add_space("box/w1", "there", "/srv", crate::model::Tab::new("box/w1:t1", "", "box/w1:p1", "box/t1"));
+        this.model.space_mut("box/w1").unwrap().machine = Some("box".into());
         this.live.insert("t8".into(), json!({"address":"t8","state":"live","parent":"t1","labels":{}}));
         this.not_sent("t8", window, cx);
         let note = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();

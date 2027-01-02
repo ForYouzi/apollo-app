@@ -98,6 +98,8 @@ impl AppWindow {
         let known: std::collections::BTreeSet<String> = self.documents.keys().filter(|name| !name.is_empty()).cloned().chain(self.machines_off.keys().cloned()).collect();
         if !args["machine"].is_null() && !args["machine"].is_string() { return Err("machine is a name, in quotes".into()); }
         if let Some(asked) = Self::arg(args, "machine").filter(|m| !m.trim().is_empty()) {
+            // A notice keeps its id.
+            if let Some(name) = self.machine_names.get(asked).filter(|name| known.contains(*name)) { return Ok(name.clone()); }
             return known.get(asked).or_else(|| known.get(&plain(asked))).cloned().ok_or_else(|| format!("no machine {asked:?}; known: {}", known.iter().cloned().collect::<Vec<_>>().join(", ")));
         }
         if let Some(shown) = self.model.active_space().and_then(|s| s.machine.clone()).filter(|m| known.contains(m)) { return Ok(shown); }

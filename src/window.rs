@@ -660,10 +660,10 @@ pub struct AppWindow {
     pinning: HashMap<String, bool>,
     /// Who started the agent that is shown over the tab: back to it when that one ends.
     peek_starter: Option<String>,
-    /// Alerts that wait a second, by terminal, with the number of each.
+    /// Alerts that wait a second, by terminal (`sure_address`), with the number of each.
     alerts_soon: HashMap<String, (u64, model::Alert)>,
     alerts_seen: u64,
-    /// The terminals that rang, the newest last.
+    /// The terminals that rang, the newest last (`sure_address`).
     alerted: Vec<String>,
     popup: shell_run::Popup,
     /// `apollo.seen` turns written but not yet back from the core.
@@ -3115,8 +3115,9 @@ impl AppWindow {
             return;
         }
         // Also when no message says so: the key goes to it all the same.
-        self.alerted.retain(|a| a != addr);
-        self.alerted.push(addr.to_owned());
+        let sure = self.sure_address(addr);
+        self.alerted.retain(|a| *a != sure);
+        self.alerted.push(sure.clone());
         if self.person.notifications == settings::NotificationDelivery::Off {
             return;
         }
@@ -3128,7 +3129,7 @@ impl AppWindow {
         };
         let notification = json!({
             "title": title, "body": place, "level": level,
-            "action": { "name": "agent.focus", "args": { "terminal": addr } },
+            "action": { "name": "agent.focus", "args": { "terminal": sure } },
         });
         let show = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
         // One in the window disturbs nobody.
@@ -3181,7 +3182,7 @@ impl AppWindow {
             let notification = json!({
                 "title": format!("{name} waits for its folder"), "level": "error", "timeout": 12000,
                 "body": format!("{place}{folder} is gone. It goes on when the folder is back. Click to start it in another one."),
-                "action": { "name": "terminal.start_again", "args": { "terminal": addr } },
+                "action": { "name": "terminal.start_again", "args": { "terminal": self.sure_address(&addr) } },
             });
             self.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
         }
@@ -4980,7 +4981,10 @@ impl AppWindow {
             "agent.focus" => {
                 let t = Self::arg(a, "terminal").unwrap_or_default().to_owned();
                 if !self.live.contains_key(&t) {
-                    return self.fail(format!("no running terminal {t:?}"));
+                    if !person { return self.fail(format!("no running terminal {t:?}")); }
+                    // They clicked a notice, and its address says them nothing.
+                    let away = shared::on(&t).filter(|machine| self.documents.get(*machine).is_some_and(|slot| !slot.connected));
+                    return self.fail(away.map_or_else(|| "It is not there any more: it ended, or its machine is gone.".to_owned(), |machine| format!("{} is away.", machines::label(machine))));
                 }
                 self.switch_to_agent(&t, window, cx);
             }
@@ -5471,7 +5475,7 @@ impl AppWindow {
 
     fn error_notice(&mut self, title: &str, body: &str, window: &mut Window, cx: &mut Context<Self>) {
         // A click on it updates the machine whose core is too old for what was asked.
-        let action = crate::apc::outdated(body).map(|machine| json!({ "name": "machine.update", "args": { "machine": machine } }));
+        let action = crate::apc::outdated(body).map(|machine| json!({ "name": "machine.update", "args": { "machine": self.sure(machine) } }));
         let spec = json!({"kind":"toast", "notification":{"title":title, "body":body, "level":"error", "action":action}});
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
@@ -5482,7 +5486,7 @@ impl AppWindow {
         let spec = json!({ "kind": "toast", "notification": {
             "title": format!("Not sent to {}", self.names_of(addr).short),
             "body": format!("{place}What you typed while the line was away did not get there. Type it again."),
-            "level": "error", "action": { "name": "agent.focus", "args": { "terminal": addr } },
+            "level": "error", "action": { "name": "agent.focus", "args": { "terminal": self.sure_address(addr) } },
         } });
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
