@@ -52,7 +52,11 @@ fn close_and_keep(cx: &mut gpui::TestAppContext) {
     let back = |a: &str| (a.to_owned(), true, "local".to_owned());
     assert_eq!(listed(cx, &view), [("t9".into(), false, "local".into()), back("t1"), back("t3")], "with the one that it started");
     // The last tab takes its space along. Only agents were in it: nothing ends, so nobody is asked.
-    assert_eq!(run(cx, "tab.close", json!({"keep_agents":true})), json!({"ok":true,"runs_on":["t9"]}));
+    // It was written behind what the window still had to write, and a script hears then what runs on.
+    let (told, hears) = std::sync::mpsc::channel();
+    let said = view.update_in(cx, |this, window, cx| this.run_command("tab.close", json!({"keep_agents":true}), false, &mut Some(told), window, cx));
+    cx.run_until_parked();
+    assert_eq!((said, hears.try_recv().unwrap()), (json!({"ok":true}), json!({"ok":true,"runs_on":["t9"]})));
     assert_eq!(ended(&requests.try_iter().collect::<Vec<_>>()), [""; 0]);
     view.update_in(cx, |this, _, _| assert!(this.model.spaces.is_empty() && detached(this) == [("t1", "s"), ("t9", "s")]));
     // Its space is gone. No other one is there: it gets a new one.
@@ -71,8 +75,9 @@ fn close_and_keep(cx: &mut gpui::TestAppContext) {
         assert!(asked["detail"].as_str().unwrap().ends_with("1 pane ends, its agents keep running"), "{asked}");
         assert_eq!(asked["command"]["name"], "tab.close");
         this.run("tab.close", asked["command"]["args"].clone(), window, cx);
-        assert!(this.model.spaces.is_empty() && detached(this).len() == 2);
     });
+    cx.run_until_parked();
+    view.update_in(cx, |this, _, _| assert!(this.model.spaces.is_empty() && detached(this).len() == 2));
 }
 
 #[test]

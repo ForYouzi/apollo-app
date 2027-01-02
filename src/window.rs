@@ -535,7 +535,7 @@ pub fn follow_notification_clicks(cx: &mut App) {
 #[derive(Clone)]
 enum LaunchTarget {
     /// `group`: it is a part of the space with this mark.
-    Space { name: String, tab_name: String, group: Option<Box<apollo_layout::Group>> },
+    Space { name: String, tab_name: String, group: Option<Box<groups::Joins>> },
     /// `automatic`: the app gives it its name, after what is started.
     Tab { name: String, automatic: bool },
     /// `ratio`: the part that the split pane keeps.
@@ -699,6 +699,12 @@ pub struct AppWindow {
     launch_view: LaunchView,
     /// Why the layout did not take a close, until the command says so.
     close_refused: Option<String>,
+    /// What questions showed, and what is on its way to the layouts.
+    plans: HashMap<u64, closing::Plan>,
+    plans_made: u64,
+    closes_wait: Vec<closing::WaitingClose>,
+    /// The script that waits for the close that is done now.
+    close_reply: Option<std::sync::mpsc::Sender<Value>>,
     navigation_revision: u64,
     early: early_keys::EarlyKeys,
     hooks: hooks::ModHooks,
@@ -871,7 +877,7 @@ impl AppWindow {
                 Some(agent_files::AgentFiles::new(tx))
             },
             launch_view: LaunchView::default(),
-            close_refused: None,
+            close_refused: None, plans: HashMap::new(), plans_made: 0, closes_wait: Vec::new(), close_reply: None,
             navigation_revision: 0,
             early: Default::default(),
             hooks: hooks::ModHooks::new(),
@@ -2593,16 +2599,17 @@ impl AppWindow {
     /// A question, a menu or a list that is open about a machine whose name is gone, or another one's now: what a person
     /// chooses there would go to the wrong one.
     fn close_about(&mut self, machines: &[String], window: &mut Window, cx: &mut Context<Self>) {
-        fn says(value: &Value, name: &str) -> bool {
-            let is_it = |text: &str| text.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        // Only what names a place or a machine: a text can say anything.
+        const PLACES: [&str; 20] = ["machines", "id", "pane", "space", "tab", "terminal", "target", "machine", "to", "with", "join", "move", "merge", "named", "programs", "from", "beside", "before", "after", "into"];
+        fn says(value: &Value, name: &str, place: bool) -> bool {
             match value {
-                Value::String(text) => is_it(text),
-                Value::Array(all) => all.iter().any(|one| says(one, name)),
-                Value::Object(all) => all.iter().any(|(key, one)| is_it(key) || says(one, name)),
+                Value::String(text) => place && text.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')),
+                Value::Array(all) => all.iter().any(|one| says(one, name, place)),
+                Value::Object(all) => all.iter().any(|(key, one)| says(one, name, PLACES.contains(&key.as_str()))),
                 _ => false,
             }
         }
-        let about = |o: &Overlay| o.instance.as_ref().filter(|_| o.kind != OverlayKind::Toast).and_then(|of| machines.iter().find(|name| says(&of.props, name)));
+        let about = |o: &Overlay| o.instance.as_ref().filter(|_| o.kind != OverlayKind::Toast).and_then(|of| machines.iter().find(|name| says(&of.props, name, false)));
         let open: Vec<_> = self.overlays.iter().filter_map(|o| Some((o.id.clone(), about(o)?.clone()))).collect();
         let Some((_, name)) = open.first().cloned() else { return };
         for (id, _) in open { self.close_overlay(&id, window, cx); }
@@ -2795,7 +2802,9 @@ impl AppWindow {
                 let there = on.map_or_else(|| "This computer".to_owned(), machines::label);
                 self.layout_notice("Not closed", &format!("{there} was away before it was told. Nothing ended there: close it again if you still want to."), window, cx);
             }
-            while let Some(what) = self.documents.get_mut(&machine).and_then(|slot| slot.shared.take_changed()) { self.ask_again(what, on, window, cx); }
+            if self.documents.get_mut(&machine).is_some_and(|slot| slot.shared.take_unnamed()) {
+                self.layout_notice("Not renamed", "The space was joined with another one meanwhile. Rename it again if all of it is meant.", window, cx);
+            }
             if let Some(follows) = follows { self.follow_write(&machine, follows, cx); }
             changed = true;
         }
@@ -2889,6 +2898,9 @@ impl AppWindow {
                 changed = true;
             }
         }
+        let closed: Vec<_> = self.documents.iter_mut().map(|(machine, slot)| (machine.clone(), slot.shared.take_closed())).filter(|(_, all)| !all.is_empty()).collect();
+        for (machine, all) in closed { self.follow_closes((!machine.is_empty()).then_some(machine.as_str()), all, window, cx); changed = true; }
+        if !self.closes_wait.is_empty() { self.close_waiting(window, cx); }
         for machine in read { self.look_to_tidy(&machine); }
         if changed { self.agree_on_names(); }
         if !listing || changed || shown(&self.documents) != was {
@@ -3626,12 +3638,24 @@ impl AppWindow {
         let (told, written) = async_channel::bounded(1);
         // Its machine can be gone, or called something else, whenever an answer comes.
         let sure = launch.machine.as_deref().map(|machine| self.sure(machine));
-        let begun = self.begin_launch(&launch, &op, told);
+        // A new part waits until the space that it joins has the mark in its core.
+        let (joins, marked) = self.part_waits(&launch).unzip();
+        let (told, begun) = if marked.is_some() { (Some(told), Ok(())) } else { (None, self.begin_launch(&launch, &op, told)) };
         self.flush_documents(false, window, cx);
-        let job = cx.spawn(async move |this, cx| {
+        let job = cx.spawn_in(window, async move |this, cx| {
             let result = async {
                 begun?;
                 let closed = || "the window closed during launch".to_owned();
+                if let (Some(joins), Some(marked), Some(told)) = (joins, marked, told) {
+                    marked.recv().await.unwrap_or_else(|_| Err(crate::shared::NotWritten::Never(closed()))).map_err(|e| format!("cannot start a terminal: {e}"))?;
+                    this.update_in(cx, |this, window, cx| {
+                        let launch = TerminalLaunch { machine: this.launch_machine(&launch, sure.as_deref())?, ..launch.clone() };
+                        if !this.has_mark(&joins) { return Err("cannot start a terminal: its space was joined with another one, or taken out, meanwhile".to_owned()); }
+                        this.begin_launch(&launch, &op, told)?;
+                        this.flush_documents(false, window, cx);
+                        Ok(())
+                    }).map_err(|_| closed())??;
+                }
                 written.recv().await.unwrap_or_else(|_| Err(crate::shared::NotWritten::Never(closed()))).map_err(|e| format!("cannot start a terminal: {e}"))?;
                 // What it is called now: somebody else may have taken the first name of its pane.
                 let (core, labels) = this.update(cx, |this, _| Ok::<_, String>((this.core.clone(), this.launch_labels(this.launch_machine(&launch, sure.as_deref())?.as_deref(), &op)?))).map_err(|_| closed())??;
@@ -3703,7 +3727,7 @@ impl AppWindow {
         content.cwd = Some(launch.cwd.clone()).filter(|cwd| !cwd.is_empty());
         let named = |name: &str| (!name.is_empty()).then(|| name.to_owned());
         let to = match &launch.target {
-            LaunchTarget::Space { name, tab_name, group } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, group: group.clone(), at: None },
+            LaunchTarget::Space { name, tab_name, group } => apollo_layout::Spot::NewWorkspace { cwd: launch.cwd.clone(), name: named(name), tab_name: named(tab_name), worktree: None, asked_for: None, tab_asked_for: None, group: group.as_ref().map(|joins| Box::new(joins.group.clone())), at: None },
             LaunchTarget::Tab { name, automatic } => self.new_tab_spot(&launch.space, name, *automatic, launch.focus),
             LaunchTarget::Split { target, axis, ratio } => {
                 let spot = Self::beside(target, *axis, *ratio);
@@ -4318,7 +4342,7 @@ impl AppWindow {
         if let Some(gone) = ["id", "pane", "space", "terminal"].into_iter().filter_map(|key| shared::on(Self::arg(&args, key)?)).find(|machine| agent_names::is_core_id(machine) && !self.machine_names.values().any(|name| name == machine) && !self.machine_names.contains_key(*machine)) {
             return json!({ "error": format!("the machine of it is gone ({gone})") });
         }
-        if args["stays"].is_array() && let Some(gone) = ["id", "pane", "terminal"].into_iter().filter_map(|key| shared::on(Self::arg(&args, key)?)).find(|machine| !self.documents.contains_key(*machine)) {
+        if args["plan"].is_string() && let Some(gone) = ["id", "pane", "space", "terminal"].into_iter().filter_map(|key| shared::on(Self::arg(&args, key)?)).find(|machine| !self.documents.contains_key(*machine)) {
             return json!({ "error": format!("nothing was closed: {} is not in the list of machines any more", machines::label(self.machine_names.get(gone).map_or("that machine", String::as_str))) });
         }
         match Self::arg(&args, "terminal").map(|said| self.terminal_called(said)) {
@@ -4458,7 +4482,9 @@ impl AppWindow {
             Err(error) => return json!({"error": error}),
         }
         self.reply = None;
+        if matches!(name, "space.close" | "tab.close" | "pane.close") { self.close_reply = reply.take(); }
         self.dispatch(name, &args, person, window, cx);
+        if let Some(waits) = self.close_reply.take() { *reply = Some(waits); }
         self.flush_documents(false, window, cx);
         self.reply.take().unwrap_or_else(|| json!({ "ok": true }))
     }
@@ -4733,7 +4759,7 @@ impl AppWindow {
                 }
                 if c.root.panes().len() == 1 {
                     let id = c.id.clone();
-                    return self.dispatch("tab.close", &json!({ "id": id, "confirmed": a["confirmed"], "named": a["named"], "stays": a["stays"] }), person, window, cx);
+                    return self.dispatch("tab.close", &json!({ "id": id, "confirmed": a["confirmed"], "named": a["named"], "plan": a["plan"] }), person, window, cx);
                 }
                 if let Err(why) = self.close_pane_command(&pane, a, person, window, cx) { return self.fail(why); }
             }

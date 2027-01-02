@@ -355,12 +355,12 @@ fn close_names_helpers(cx: &mut gpui::TestAppContext) {
     run(cx, "pane.close", json!({"pane":"w1:p1"}), true);
     let first = asked(cx).unwrap();
     assert_eq!((first["title"].as_str(), groups(&first), first["changed"] == true), (Some("Close pane?"), both(&["t1", "t8"], &["box/t5"]), false));
-    assert_eq!(first["command"], json!({"name":"pane.close","args":{"pane":"w1:p1","confirmed":true,"named":["t1","t8","id-box/t5"],"stays":[]}}));
+    assert_eq!(first["command"], json!({"name":"pane.close","args":{"pane":"w1:p1","confirmed":true,"named":["t1","t8","id-box/t5"],"plan":first["command"]["args"]["plan"]}}));
 
     // It started one more before the answer: nothing ends, and it asks again. A script is told.
     helper(cx, "t9", "working");
     let answer = run(cx, "pane.close", first["command"]["args"].clone(), false);
-    assert!(answer["error"].as_str().unwrap().contains("named"), "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("something else would end"), "{answer}");
     run(cx, "pane.close", first["command"]["args"].clone(), true);
     let again = asked(cx).unwrap();
     assert!(again["changed"] == true && groups(&again)[0].1.contains(&"t9".to_owned()), "{again}");

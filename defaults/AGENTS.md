@@ -421,7 +421,7 @@ Properties any node can have:
   A tab bar's tab is dragged over the panes with `tab.drag`. Its middle counts as the right side, and so does that of a pane from another tab.
   A bar takes part in the drag of a pane, too: while one of `panes()` has `dragged`, it says with `pane.drag {over, leave?}` when the
   pointer comes to a tab (its id) or to the free part beside the tabs (`"new"`), and when it leaves that, and marks it. The app does the rest.
-  A tab that shows only for a drag gets no keys: what is typed goes to the pane that had the keyboard, and a shortcut ends the drag, as Esc does.
+  A tab that shows only for a drag gets no keys: any key ends the drag, as Esc does, and goes nowhere.
 - `floating`: blocks over this node (below).
 - `window_drag: true`: dragging the node moves the window, a double-click
   maximizes it. A mod's own control inside opts out by stopping the press:
@@ -908,21 +908,22 @@ The main ones:
   each space's `machine`, null here. Without folder, its terminals start in
   the focused terminal's folder when that terminal is on the same machine,
   else in that machine's home),
-  `space.close {id?, all?, confirmed?, named?, stays?}` (of a space on several machines only the part with this `id`, or with
+  `space.close {id?, all?, confirmed?, named?, plan?}` (of a space on several machines only the part with this `id`, or with
   `all: true` every part that can be reached; what runs on a machine that is away runs on, also later. It ends what
   belongs to the space, also where that is seen in another tab. What another space has and is only shown in it goes
   back to its own tab. `named`: an array of the terminals that may end, for all commands that close. With any other
-  one there nothing ends. `stays` comes from the question to a person: what runs on. A script's answer has
+  one there nothing ends. `plan` comes from the question to a person and stands for all that it showed: when anything of it
+  changed by the yes, or until it is written, it asks again. A script gets an error then. It hears the answer when the close is written, with
   `ended_elsewhere`, `ends_later` and `runs_on` when there is something that it could not see),
   `space.rename {id?, name}` ("": its automatic name again; all parts get it, one that is away when it is back),
-  `space.join {id?, with}`, `space.leave {id?}`,
+  `space.join {id?, with}` (the answer has `not_joined` when a part on another machine did not come along, with why), `space.leave {id?}`,
   `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
   `space.move {id, index}`, `space.select {index | id}`, `space.next`, `space.prev`.
   With no `argv`, the target core chooses that machine's default shell (PowerShell 7 when available on Windows).
 - Git worktrees, each with a space of its own: `worktree.list {space?, folder?, machine?}`,
   `worktree.new {branch?, from?, path?, name?, space?, folder?, machine?, tab?, argv?, task?, focus?}`,
   `worktree.open {branch | path, space?, folder?, machine?, focus?}` and
-  `worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?, named?, stays?}`.
+  `worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?, named?, plan?}`.
   The repository is the one a space (default: the shown one) or a folder is in; `apollo-app do` in a
   shell takes the folder it runs in. A space on another machine has its worktrees there: pass its
   `space`, or `machine` and `folder`.
@@ -958,9 +959,9 @@ The main ones:
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
-  in beside it like any tab), `tab.close {id?, confirmed?, named?, stays?, keep_agents?}` (ends what is seen in it, also of other machines; closing the last tab
+  in beside it like any tab), `tab.close {id?, confirmed?, named?, plan?, keep_agents?}` (ends what is seen in it, also of other machines; closing the last tab
   closes its space and asks first unless confirmed; `keep_agents: true`: its agents run on in the
-  background, and only the rest ends, so it asks only when there is some),
+  background, and only the rest ends, so it asks only when there is some. While something in it is only just starting that is refused),
   `tab.rename {id?, name}` ("": called after its first agent again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.merge {id?, to, place?, focus?}` (the whole tab goes into another one, with its splits, and its programs run on.
   `to` is the id of a pane, to go beside that one, or of a tab, beside all of it; `place` is `"right"` (default),
@@ -982,7 +983,7 @@ The main ones:
   `{"PORT": "3000"}`. The values are texts. The core keeps them for when it starts the program again.
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?}` (a new
   terminal, or a mod pane; `ratio` is the part that the split pane keeps, between 0 and 1: 0.7 gives the
-  new one 30%), `pane.close {pane?, confirmed?, named?, stays?}`,
+  new one 30%), `pane.close {pane?, confirmed?, named?, plan?}`,
   `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
   tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
   pane; or the id of a pane, beside that one, `place` `"right"` (default), `"left"`, `"up"` or `"down"`. Into a tab of another machine the program doesn't
@@ -1032,7 +1033,7 @@ The main ones:
   failure shows, as one toast with the code and last lines; an hour at most, and it ends with the
   window, with all it started). `APOLLO_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID`, `_TERMINAL_ID` and
   `_PANE_CWD` tell the line what was in front, with the ids that machine has),
-  `terminal.kill {terminal, confirmed?, named?, stays?}` (ends the sub-agent tree, stopping at children with a
+  `terminal.kill {terminal, confirmed?, named?, plan?}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}` (one in the background goes back to the space it came from), `terminal.park {terminal}`
   (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,

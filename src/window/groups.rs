@@ -64,23 +64,49 @@ impl AppWindow {
     /// `space.join`: two spaces on different machines become one. Each of both is written by itself, first the one whose mark
     /// stays: when another window took one out or joined it with something else meanwhile, the rest is not done.
     pub(super) fn join_spaces(&mut self, args: &Value, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
-        let steps = match self.join_steps(args) { Ok(steps) => steps, Err(why) => return json!({ "error": why }) };
+        let (steps, holds) = match self.join_steps(args) { Ok(steps) => steps, Err(why) => return json!({ "error": why }) };
         let reply = reply.take();
         cx.spawn_in(window, async move |this, cx| {
-            let mut done = Ok(());
-            for (i, step) in steps.into_iter().enumerate() {
+            let (mut done, mut out, mut written_at) = (Ok(()), Vec::new(), holds);
+            for step in steps {
+                let named = step.named;
+                let at = Joins { machine: step.machine.clone(), workspace: step.workspace.clone(), group: step.group.clone() };
+                let had = step.had.clone();
                 let (told, written) = async_channel::bounded(1);
                 let begun = this.update_in(cx, |this, window, cx| { let begun = this.join_step(step, told); this.sync(window, cx); begun }).unwrap_or_else(|_| Err("the window closed".into()));
                 let result = match begun { Ok(()) => written.recv().await.unwrap_or_else(|_| Err(crate::shared::NotWritten::Never("the window closed".into()))).map_err(|why| why.to_string()), Err(why) => Err(why) };
-                // The two that were named decide. Another part that is not in it any more stays out.
-                if i < 2 && let Err(why) = result { done = Err(why); break; }
+                // What did not get there is not written later either.
+                let result = result.map_err(|why| {
+                    let sent = this.update(cx, |this, _| this.forget_mark(&at)).unwrap_or_default();
+                    if sent { format!("{why}. It was sent, so it is not known whether {} has it: look there when it is back", if at.machine.is_empty() { "this computer".to_owned() } else { this.update(cx, |this, _| this.named(&at.machine)).ok().flatten().map_or_else(|| "that machine".to_owned(), |name| machines::label(&name)) }) } else { why }
+                });
+                let (is_in, left) = this.update(cx, |this, _| (this.has_mark(&at), this.named(&at.machine).or(at.machine.is_empty().then(String::new)).is_some_and(|name| this.is_there((!name.is_empty()).then_some(name.as_str())) && this.mark_in(&name, &at.workspace) != had))).unwrap_or_default();
+                match result {
+                    Ok(()) if is_in => if named { written_at.push(at); },
+                    // The two that were named decide.
+                    result if named => { done = Err(result.err().unwrap_or_else(|| "another window changed it meanwhile".into())); break; }
+                    // Another part that was taken out meanwhile stays out.
+                    _ if left => {}
+                    Ok(()) => out.push((at, "another window changed it".to_owned())),
+                    Err(why) => out.push((at, why)),
+                }
+                // Each answer can also say that somebody wrote after it.
+                if !this.update(cx, |this, _| written_at.iter().all(|at| this.has_mark(at))).unwrap_or_default() { done = Err("another window changed it meanwhile".into()); break; }
             }
-            let answer = done.map_or_else(|why| json!({ "error": format!("They are not joined: {why}.") }), |()| json!({ "ok": true }));
-            match (reply, answer["error"].as_str()) {
-                (Some(reply), _) => { let _ = reply.send(answer); }
-                (None, Some(why)) => { let _ = this.update_in(cx, |this, window, cx| this.command_error("space.join", why, window, cx)); }
-                _ => {}
-            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                let out: Vec<_> = out.iter().map(|(at, why)| json!({ "space": this.named_address(&crate::mirror::qualify(&at.workspace, (!at.machine.is_empty()).then_some(at.machine.as_str()))), "why": why })).collect();
+                let mut answer = done.map_or_else(|why| json!({ "error": format!("They are not joined: {why}.") }), |()| json!({ "ok": true }));
+                if answer["error"].is_null() && !out.is_empty() { answer["not_joined"] = out.into(); }
+                match (reply, answer["error"].as_str(), answer["not_joined"].as_array()) {
+                    (Some(reply), ..) => { let _ = reply.send(answer); }
+                    (None, Some(why), _) => this.command_error("space.join", why, window, cx),
+                    (None, None, Some(out)) => {
+                        let parts: Vec<_> = out.iter().map(|one| format!("{}: {}", one["space"].as_str().and_then(shared::on).map_or_else(|| "This computer".to_owned(), machines::label), one["why"].as_str().unwrap_or_default())).collect();
+                        this.layout_notice("Joined, but not all of it", &format!("{}.", parts.join(". ")), window, cx);
+                    }
+                    _ => {}
+                }
+            });
         }).detach();
         json!({ "ok": true })
     }
@@ -93,11 +119,48 @@ impl AppWindow {
         self.share_and_tell(on, Intent::Group { workspace: step.workspace, group: Some(step.group) }, Some(told)).map(drop)
     }
 
+    /// Whether that space has this mark now.
+    pub(super) fn has_mark(&self, at: &Joins) -> bool {
+        let machine = if at.machine.is_empty() { Some(String::new()) } else { self.named(&at.machine) };
+        machine.is_some_and(|machine| self.mark_in(&machine, &at.workspace).as_ref() == Some(&at.group.id))
+    }
+
+    /// A mark that did not get there is given up. Whether it was sent, so that nobody knows.
+    fn forget_mark(&mut self, at: &Joins) -> bool {
+        let machine = if at.machine.is_empty() { Some(String::new()) } else { self.named(&at.machine) };
+        let Some(slot) = machine.as_ref().and_then(|machine| self.documents.get_mut(machine)) else { return false };
+        let sent = slot.shared.forget_mark(&at.workspace, &at.group.id).unwrap_or(false);
+        self.show_layouts(machine.as_deref().filter(|machine| !machine.is_empty()));
+        sent
+    }
+
+    /// A new part whose space gets its mark only now: when that is written.
+    pub(super) fn part_waits(&mut self, launch: &TerminalLaunch) -> Option<(Joins, async_channel::Receiver<crate::shared::Written>)> {
+        let LaunchTarget::Space { group: Some(joins), .. } = &launch.target else { return None };
+        let joins = Joins::clone(joins);
+        let machine = self.named(&joins.machine).filter(|_| !joins.machine.is_empty());
+        if self.documents.get(machine.as_deref().unwrap_or(""))?.shared.is_saved() { return None; }
+        let (told, marked) = async_channel::bounded(1);
+        let intent = Intent::Mark { workspace: joins.workspace.clone(), group: joins.group.clone() };
+        // What it says is heard there.
+        let _ = self.share_and_tell(machine.as_deref(), intent, Some(told));
+        Some((joins, marked))
+    }
+
+    /// What was just read says how a space is called, or its folder and programs do. One that is away can have another name by now.
+    pub(super) fn fresh_name(&self, id: &str) -> Option<String> {
+        let mut space = self.model.space(id)?.clone();
+        if let Some(group) = &space.group {
+            space.name = self.with_fresh(|_, from| apollo_layout::joined(from).into_iter().find(|one| one.group.as_ref() == Some(group)).and_then(|one| one.name)).unwrap_or_default();
+        }
+        Some(self.model.space_name(&space, &home()))
+    }
+
     fn mark_in(&self, machine: &str, workspace: &str) -> Option<String> {
         self.documents.get(machine)?.shared.layout().workspaces.iter().find(|space| space.id == workspace)?.group().map(|group| group.id)
     }
 
-    fn join_steps(&self, args: &Value) -> Result<Vec<JoinStep>, String> {
+    fn join_steps(&self, args: &Value) -> Result<(Vec<JoinStep>, Vec<Joins>), String> {
         let one = Self::owned(args, "id").or_else(|| self.model.active_space().map(|space| space.id.clone())).ok_or("no space to join")?;
         let other = Self::arg(args, "with").ok_or("space.join needs with: the id of a space on another machine")?.to_owned();
         for id in [&one, &other] {
@@ -107,7 +170,7 @@ impl AppWindow {
             for part in self.model.parts(id) { self.require_document(part.machine.as_deref())?; }
         }
         // Nobody named it: it keeps the name that it shows.
-        let name = self.model.space(&one).map(|space| self.model.space_name(space, &home()));
+        let name = self.fresh_name(&one);
         let (now_ms, random) = (self.time(None), crate::shared::random());
         let writes = self.with_fresh(|names, from| {
             let at = |id: &str| names.iter().position(|name| *name == shared::on(id).unwrap_or_default());
@@ -123,10 +186,16 @@ impl AppWindow {
             let named = [&one, &other].into_iter().any(|id| (shared::on(id).unwrap_or_default(), local(id, shared::on(id))) == (machine.as_str(), workspace.as_str()));
             let had = self.mark_in(&machine, &workspace);
             let stays = had.as_ref() == Some(&group.id);
-            Some(((!named, !stays), JoinStep { machine: if machine.is_empty() { machine } else { self.sure(&machine) }, workspace, group, had }))
+            Some(((!named, !stays), JoinStep { machine: if machine.is_empty() { machine } else { self.sure(&machine) }, workspace, group, had, named }))
         }).collect();
         steps.sort_by_key(|(order, _)| *order);
-        Ok(steps.into_iter().map(|(_, step)| step).collect())
+        let steps: Vec<_> = steps.into_iter().map(|(_, step)| step).collect();
+        // One that has the mark and the name already is not written, and has to keep them.
+        let group = steps.first().map(|step| step.group.clone());
+        let holds = [&one, &other].into_iter().map(|id| (shared::on(id).map(|machine| self.sure(machine)).unwrap_or_default(), local(id, shared::on(id)).to_owned()))
+            .filter(|(machine, workspace)| !steps.iter().any(|step| (&step.machine, &step.workspace) == (machine, workspace)))
+            .filter_map(|(machine, workspace)| Some(Joins { machine, workspace, group: group.clone()? })).collect();
+        Ok((steps, holds))
     }
 
     /// Not on a device of an Apollo Network.
@@ -173,7 +242,9 @@ impl AppWindow {
         let group = self.mark(&space, true)?;
         let folder = folder.map(|folder| Self::from_home(folder.trim(), on.as_deref()));
         let mut launch = self.prepare_space(group.name.as_deref().unwrap_or_default(), folder, Some(name), argv, task, on, focus, window);
-        if let LaunchTarget::Space { group: of, .. } = &mut launch.target { *of = Some(Box::new(group)); }
+        if let LaunchTarget::Space { group: of, .. } = &mut launch.target {
+            *of = Some(Box::new(Joins { machine: from.as_deref().map(|machine| self.sure(machine)).unwrap_or_default(), workspace: local(&space, from.as_deref()).to_owned(), group }));
+        }
         Ok(launch)
     }
 
@@ -182,11 +253,14 @@ impl AppWindow {
     pub(super) fn mark(&mut self, id: &str, named: bool) -> Result<Group, String> {
         let space = self.model.space(id).ok_or_else(|| format!("no space {id:?}"))?;
         self.can_be_a_part(space.machine.as_deref())?;
+        // Of one that is away nobody knows whether it is still in there.
+        self.require_document(space.machine.as_deref())?;
+        if self.documents.get(space.machine.as_deref().unwrap_or("")).is_some_and(|slot| slot.seen.is_some()) { return Err("its machine was not read yet: try again in a moment".into()); }
         let workspace = local(id, space.machine.as_deref()).to_owned();
         let there = self.documents.get(space.machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.layout().workspaces.iter().find(|one| one.id == workspace));
         let has = there.ok_or_else(|| format!("the layout has no space {id:?}"))?.group();
         if let Some(group) = has.clone().filter(|group| !named || group.name.is_some()) { return Ok(group); }
-        let (machine, name) = (space.machine.clone(), self.model.space_name(space, &home()));
+        let (machine, name) = (space.machine.clone(), self.fresh_name(id).unwrap_or_default());
         let group = Group { id: format!("g-{:016x}", crate::shared::random()), name: named.then_some(name), named_ms: self.time(machine.as_deref()), extra: Default::default() };
         if let Some(has) = has {
             let group = Group { id: has.id, ..group };
@@ -198,8 +272,12 @@ impl AppWindow {
     }
 }
 
+/// A space and the mark that it has to have for a new part of it. The machine by its id.
+#[derive(Clone)]
+pub(super) struct Joins { machine: String, workspace: String, pub(super) group: Group }
+
 /// What a join writes for one part. The machine by its id, and the mark that the part had.
-struct JoinStep { machine: String, workspace: String, group: Group, had: Option<String> }
+struct JoinStep { machine: String, workspace: String, group: Group, had: Option<String>, named: bool }
 
 /// By the names of the machines.
 fn named(names: &[String], writes: Vec<(usize, Intent)>) -> Vec<(String, Intent)> {

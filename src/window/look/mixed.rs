@@ -46,7 +46,7 @@ fn a_space_and_a_tab_have_programs_of_two_machines_on_a_real_core() {
     // One space, with its name on both machines.
     let (one, other) = look.edit(|this, _, _| (this.model.spaces[0].id.clone(), this.model.spaces[1].id.clone()));
     look.run("space.join", json!({ "id": one, "with": other }));
-    look.wait();
+    look.until_seen("one space on both machines", |this| ["", "box"].iter().all(|machine| this.documents[*machine].shared.is_saved()) && this.model.whole_spaces().len() == 1);
     let names = |core: &Core| [None, Some("box")].map(|on| core.call("doc.get", json!({ "name": apollo_layout::DOCUMENT, "on": on })).unwrap()["value"]["workspaces"][0]["group"]["name"].clone());
     assert_eq!(names(&core), [json!("Shop"), json!("Shop")]);
     assert_eq!(look.edit(|this, _, _| (this.model.whole_spaces().len(), this.model.tabs_of(&one).len())), (1, 2));

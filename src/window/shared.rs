@@ -122,16 +122,23 @@ impl AppWindow {
     }
 
     /// Its programs end when that is written.
-    pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) { self.share_close_of(id, what, None); }
+    pub(super) fn share_close(&mut self, id: &str, what: fn(String) -> What) { self.share_close_of(id, what, None, None); }
 
     /// `limit`: what may end, by the ids of the machines. With anything else there, nothing does.
-    pub(super) fn share_close_of(&mut self, id: &str, what: fn(String) -> What, limit: Option<&HashSet<String>>) {
+    /// `plan`: that one hears what becomes of it.
+    pub(super) fn share_close_of(&mut self, id: &str, what: fn(String) -> What, limit: Option<&HashSet<String>>, plan: Option<u64>) {
         let machine = on(id).map(str::to_owned);
         let what = what(local(id, machine.as_deref()).to_owned());
         // A popup or helper of one window of Apollo TUI only loses its pane.
         for pane in self.private_panes(machine.as_deref(), &what) { self.shared_too(machine.as_deref(), Intent::Release { pane }); }
         let close = self.close_intent(machine.as_deref(), what, limit);
-        if let Err(why) = self.share(machine.as_deref(), close) {
+        let close = self.require_document(machine.as_deref()).and_then(|()| {
+            let slot = self.documents.get_mut(machine.as_deref().unwrap_or("")).ok_or("its machine is gone")?;
+            slot.shared.close(close, plan).map_err(|why| why.to_string())
+        });
+        self.show_layouts(machine.as_deref());
+        if close == Ok(true) && let Some(plan) = plan { self.plan_goes(plan); }
+        if let Err(why) = close {
             self.still_open(machine.as_deref());
             self.close_refused.get_or_insert(format!("it did not close: {why}"));
         }

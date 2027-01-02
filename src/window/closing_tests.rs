@@ -48,7 +48,7 @@ impl<'a> Closer<'a> {
     fn shell(&mut self, address: &str) {
         self.look(|this| {
             this.model.agents.remove(address);
-            this.live.insert(address.into(), serde_json::json!({"address":address,"state":"live","labels":{}}));
+            this.live.insert(address.into(), serde_json::json!({"address":address,"state":"live","labels":{},"foreground":{"pid":1,"argv":["zsh"]}}));
         });
     }
 }
@@ -76,8 +76,11 @@ fn close_after_names_moved(cx: &mut gpui::TestAppContext) {
     it.run("space.close", json!({"id":"box/w1"}), true);
     let question = it.asked().unwrap();
     it.ended();
+    let (agent, record) = it.look(|this| (this.model.agents["box/t1"].clone(), this.live["box/t1"].clone()));
     // Both have a space w1 with a program t1. They swap their names before the answer.
     it.listed(json!([{"id":"id-zeta","name":"box","state":"connected"},{"id":"id-box","name":"zeta","state":"connected"}]));
+    // Its core says the same of it as before.
+    it.look(|this| { this.model.agents.insert("zeta/t1".into(), agent); this.live.insert("zeta/t1".into(), record); });
     it.yes(&question);
     assert_eq!(it.ended(), ["id-box/t1"]);
     // What is open and only has the name closes, and it says so.
@@ -108,15 +111,15 @@ fn close_worktree(cx: &mut gpui::TestAppContext) {
     it.run("pane.move", json!({"pane":"box/w1:p1","to":"w2:p1"}), false);
     it.run("pane.move", json!({"pane":"w1:p3","to":"box/w1"}), false);
     it.ended();
-    let told = it.look(|this| this.closing_told(&["w2".into()]).unwrap());
-    assert_eq!((&told["named"], &told["stays"]), (&json!(["t4"]), &json!(["id-box/t1"])));
+    let told = it.look(|this| this.closing_told(&["w2".into()], "/w2").unwrap());
+    assert_eq!(told["named"], json!(["t4"]));
     assert!(told["says"][1].as_str().unwrap().starts_with("These run on: "), "{told}");
     // Another window put one more in: nothing ends, and it says so.
     it.run("tab.new", json!({"space":"w2","focus":false}), false);
-    let refused = it.look(|this| this.close_for_worktree(&["w2".into()], &told, true));
-    assert!(refused.unwrap_err().starts_with("Nothing was removed") && it.ended().is_empty());
-    let told = it.look(|this| this.closing_told(&["w2".into()]).unwrap());
-    let waits = it.view.update_in(it.cx, |this, window, cx| { let ends = this.close_for_worktree(&["w2".into()], &told, true).unwrap(); this.sync(window, cx); this.flush_documents(false, window, cx); ends });
+    let refused = it.look(|this| this.close_for_worktree(&["w2".into()], "/w2", &told, true));
+    assert!(refused.err().unwrap().starts_with("Nothing was removed") && it.ended().is_empty());
+    let told = it.look(|this| this.closing_told(&["w2".into()], "/w2").unwrap());
+    let waits = it.view.update_in(it.cx, |this, window, cx| { let ends = this.close_for_worktree(&["w2".into()], "/w2", &told, true).unwrap().unwrap().ending; this.sync(window, cx); this.flush_documents(false, window, cx); ends });
     it.cx.run_until_parked();
     assert_eq!((waits, it.ended()), (vec!["t4".to_owned(), "t20".into()], vec!["t20".to_owned(), "t4".into()]));
     assert!(it.seen().contains(&"box/w1:t1: box/t1".to_owned()), "it is in its own tab again: {:?}", it.seen());
@@ -199,12 +202,12 @@ fn close_named_wrong(cx: &mut gpui::TestAppContext) {
     if !running_alone("close_named_wrong") { return; }
     let mut it = Closer::new(cx);
     for (name, target) in [("space.close", json!({"id":"w1"})), ("tab.close", json!({"id":"w1:t1"})), ("pane.close", json!({"pane":"w1:p1"})), ("terminal.kill", json!({"terminal":"t1"})), ("worktree.remove", json!({"space":"w1"}))] {
-        for key in ["named", "stays"] { for wrong in [json!("t1"), json!({"t1":true}), json!(["t1", 2])] {
+        for (key, wrong) in [("named", json!("t1")), ("named", json!({"t1":true})), ("named", json!(["t1", 2])), ("plan", json!(7)), ("plan", json!(["1"]))] {
             let mut args = target.clone();
             (args["confirmed"], args[key]) = (true.into(), wrong);
             let answer = it.run(name, args.clone(), false);
             assert!(answer["error"].as_str().is_some_and(|why| why.contains(key)), "{name} {args}: {answer}");
-        } }
+        }
     }
     assert!(it.ended().is_empty());
 }
@@ -437,6 +440,9 @@ fn away_pane(cx: &mut gpui::TestAppContext) {
         let why = this.why_not_move(&pane, Some("zeta")).unwrap();
         assert!(why.contains("box is away"), "{why}");
     });
+    // The command says the same as the drag.
+    let answer = it.run("pane.move", json!({"pane":pane,"to":"zeta/w1:p1"}), false);
+    assert!(answer["error"].as_str().is_some_and(|why| why.contains("box is away")), "{answer}");
     let answer = it.run("pane.rename", json!({"pane":pane,"name":"Orders API"}), false);
     assert!(answer["error"].is_string(), "{answer}");
     assert_eq!(it.look(|this| this.model.tab_of(&pane).unwrap().root.find(&pane).unwrap().title.clone()), None);
@@ -485,4 +491,460 @@ fn whole_by_number(cx: &mut gpui::TestAppContext) {
     it.cx.run_until_parked();
     let space = it.look(|this| this.model.pane_of("box/t9").and_then(|pane| this.model.space_of(&pane)).map(|space| space.id.clone()));
     assert_eq!(space.as_deref(), Some("box/w1"), "{kept}");
+}
+
+/// Another window writes this into the layout of a machine.
+fn theirs(machine: &str, intent: apollo_layout::Intent) {
+    let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
+    let (version, value) = documents.get_mut(&(machine.to_owned(), apollo_layout::DOCUMENT.to_owned())).unwrap();
+    (*version, *value) = (*version + 1, serde_json::json!(apollo_layout::Layout::read(value.clone()).unwrap().apply(&intent).unwrap().layout));
+}
+
+impl Closer<'_> {
+    /// As a script hears it, when it is written.
+    fn script(&mut self, name: &str, args: serde_json::Value) -> serde_json::Value {
+        let (reply, hears) = std::sync::mpsc::channel();
+        let mut reply = Some(reply);
+        let said = self.view.update_in(self.cx, |this, window, cx| this.run_command(name, args, false, &mut reply, window, cx));
+        let waits = reply.is_none();
+        self.cx.run_until_parked();
+        if waits { hears.try_recv().unwrap() } else { said }
+    }
+
+    /// An agent works in it from now on.
+    fn agent(&mut self, address: &str) {
+        self.look(|this| {
+            this.live.insert(address.into(), serde_json::json!({"address":address,"state":"live","labels":{},"pid":77,"foreground":{"pid":77,"argv":["claude"]}}));
+            this.model.agents.insert(address.into(), crate::model::Agent { app: Some("claude-code".into()), word: Some("working".into()), running: true, ..Default::default() });
+        });
+    }
+
+    /// All is written that the windows had to write.
+    fn settle(&mut self) {
+        for _ in 0..3 { self.view.update_in(self.cx, |this, window, cx| this.flush_documents(false, window, cx)); self.cx.run_until_parked(); }
+        self.look(|this| assert!(this.documents.values().all(|slot| slot.shared.is_saved())));
+    }
+
+    /// The titles of all that is open, and the texts of the notices.
+    fn told(&mut self) -> String { self.look(|this| this.overlays.iter().filter_map(|o| Some(o.instance.as_ref()?.props.to_string())).collect::<Vec<_>>().join("\n")) }
+}
+
+#[test]
+fn a_yes_is_for_what_the_question_showed_and_not_for_an_address() {
+    in_own_process("close_by_plan");
+}
+
+#[gpui::test]
+fn close_by_plan(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_by_plan") { return; }
+    let mut it = Closer::new(cx);
+    it.shell("t1");
+    it.run("space.join", json!({"id":"w1","with":"box/w1"}), false);
+    it.run("space.close", json!({"id":"w1","all":true}), true);
+    let question = it.asked().unwrap();
+    it.ended();
+    // An agent starts in the shell that it listed. Nobody was told of that one.
+    it.agent("t1");
+    it.yes(&question);
+    let again = it.asked().expect("it asks again");
+    assert!(again["changed"] == true && again["command"]["args"]["all"] == true && it.ended().is_empty(), "{again}");
+    // Its name, when somebody gives it one, and where it is seen.
+    it.run("terminal.rename", json!({"terminal":"t1","name":"Orders API"}), false);
+    it.look(|this| { let names = this.model.names.entry("t1".into()).or_default(); (names.short, names.given) = ("Orders API".into(), true); });
+    it.yes(&again);
+    let again = it.asked().expect("it has another name");
+    assert_eq!(again["about"]["t1"]["name"], "Orders API");
+    it.run("pane.move", json!({"pane":"w1:p2","to":"zeta/w1:p1"}), false);
+    it.ended();
+    it.yes(&again);
+    let again = it.asked().expect("one of them is seen elsewhere");
+    assert_eq!(again["about"]["t2"]["place"].as_str().map(|place| place.contains("far")), Some(true), "{again}");
+    // An answer that came before, or twice, is for nothing any more.
+    it.yes(&question);
+    assert!(it.asked().is_some_and(|last| last["changed"] == true) && it.ended().is_empty());
+    it.yes(&again);
+    assert_eq!((it.ended(), it.asked()), (vec!["id-box/t1".to_owned(), "t1".into(), "t2".into(), "t3".into()], None));
+}
+
+#[test]
+fn agents_that_are_kept_are_found_when_the_close_is_written() {
+    in_own_process("keep_at_the_write");
+}
+
+#[gpui::test]
+fn keep_at_the_write(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("keep_at_the_write") { return; }
+    let mut it = Closer::new(cx);
+    it.shell("t2");
+    let keep = json!({"id":"w1:t1","keep_agents":true});
+    // Something else is still to be written. Before that is done an agent starts in the shell.
+    it.view.update_in(it.cx, |this, window, cx| {
+        this.shared_too(None, apollo_layout::Intent::Rename { what: apollo_layout::What::Tab("w1:t2".into()), name: Some("other".into()) });
+        this.run_as("tab.close", keep.clone(), true, window, cx);
+        assert!(this.model.tab("w1:t1").is_some(), "it waits");
+    });
+    it.agent("t2");
+    it.cx.run_until_parked();
+    let again = it.asked();
+    assert!(it.ended().is_empty(), "no agent ends: {again:?}");
+    if let Some(again) = again { assert_eq!(again["command"]["args"]["keep_agents"], true); it.yes(&again); }
+    assert!(it.look(|this| this.model.tab("w1:t1").is_none() && this.detached("t1").is_some() && this.detached("t2").is_some()));
+    assert!(it.ended().is_empty());
+}
+
+#[test]
+fn a_close_that_keeps_agents_asks_again_as_such_when_another_window_was_faster() {
+    in_own_process("keep_overtaken");
+}
+
+#[gpui::test]
+fn keep_overtaken(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("keep_overtaken") { return; }
+    let mut it = Closer::new(cx);
+    it.shell("t2");
+    let adopt = |terminal: &str| apollo_layout::Intent::Adopt { terminal: terminal.into(), content: Box::new(apollo_layout::Pane::new(terminal.into())), to: apollo_layout::Spot::Beside { pane: "w1:p2".into(), split: apollo_layout::Split::Right, ratio: 0.5, before: false } };
+    it.agent("t30");
+    it.settle();
+    theirs("", adopt("t30"));
+    ANSWERS.lock().unwrap().push("conflict");
+    it.run("tab.close", json!({"id":"w1:t1","keep_agents":true}), true);
+    // A new agent came into it. It is kept, as the others are.
+    if let Some(again) = it.asked() {
+        assert!(again["command"]["args"]["keep_agents"] == true && !groups_in(&again).iter().any(|(title, all)| title.starts_with("These end") && all.contains(&"t30".to_owned())), "{again}");
+        it.yes(&again);
+    }
+    assert!(!it.ended().contains(&"t30".to_owned()));
+    // A script gets an error, and no dialog opens.
+    it.shell("t31");
+    it.settle();
+    theirs("", apollo_layout::Intent::Adopt { terminal: "t31".into(), content: Box::new(apollo_layout::Pane::new("t31".into())), to: apollo_layout::Spot::NewTab { workspace: "w2".into(), name: None, automatic: false, asked_for: None, at: None } });
+    ANSWERS.lock().unwrap().push("conflict");
+    let answer = it.script("space.close", json!({"id":"w2","confirmed":true,"named":["t4"]}));
+    assert!(answer["error"].as_str().is_some_and(|why| why.contains("another window")), "{answer}");
+    assert!(it.asked().is_none() && it.ended().is_empty());
+    it.settle();
+    // The same as before, in a newer layout: it closes, and it hears that only then.
+    theirs("", apollo_layout::Intent::Rename { what: apollo_layout::What::Tab("w1:t2".into()), name: Some("other".into()) });
+    ANSWERS.lock().unwrap().push("conflict");
+    assert_eq!(it.script("space.close", json!({"id":"w2","confirmed":true})), json!({"ok":true}));
+    assert_eq!(it.ended(), ["t31", "t4"]);
+}
+
+#[test]
+fn a_tab_keeps_its_agents_only_when_nothing_in_it_is_just_starting() {
+    in_own_process("keep_while_starting");
+}
+
+#[gpui::test]
+fn keep_while_starting(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("keep_while_starting") { return; }
+    let mut it = Closer::new(cx);
+    it.shell("t2");
+    it.view.update_in(it.cx, |this, window, cx| {
+        this.run_as("pane.split", json!({"pane":"w1:p2","direction":"right","argv":["claude"]}), false, window, cx);
+        let answer = this.run_as("tab.close", json!({"id":"w1:t1","keep_agents":true}), false, window, cx);
+        assert!(answer["error"].as_str().is_some_and(|why| why.contains("just starting")), "{answer}");
+    });
+    it.cx.run_until_parked();
+    assert!(it.ended().is_empty() && it.look(|this| this.model.tab("w1:t1").is_some()));
+}
+
+#[test]
+fn the_last_tab_names_the_program_of_another_machine_that_is_all_it_shows() {
+    in_own_process("close_last_foreign");
+}
+
+#[gpui::test]
+fn close_last_foreign(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_last_foreign") { return; }
+    let mut it = Closer::new(cx);
+    it.run("pane.move", json!({"pane":"box/w1:p1","to":"w2:p1"}), false);
+    it.run("pane.close", json!({"pane":"w2:p1"}), false);
+    it.ended();
+    it.run("tab.close", json!({"id":"w2:t1"}), true);
+    let question = it.asked().unwrap();
+    assert_eq!(groups_in(&question), lists(&["box/t1"], &[]), "{question}");
+    let answer = it.yes(&question);
+    assert_eq!((answer, it.ended()), (json!({"ok":true}), vec!["id-box/t1".to_owned()]));
+    assert!(!it.told().contains("did not close"), "{}", it.told());
+    // The card of one machine of a joined space says each by its name, too.
+    it.run("space.join", json!({"id":"w1","with":"zeta/w1"}), false);
+    it.run("space.close", json!({"id":"zeta/w1"}), true);
+    assert_eq!(groups_in(&it.asked().unwrap()), lists(&["zeta/t1"], &[]));
+}
+
+#[test]
+fn a_program_of_a_machine_that_nobody_here_knows_is_said_to_run_on() {
+    in_own_process("close_nameless");
+}
+
+#[gpui::test]
+fn close_nameless(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_nameless") { return; }
+    let mut it = Closer::new(cx);
+    it.run("pane.move", json!({"pane":"box/w1:p1","to":"w2:p1"}), false);
+    // With a second tab, the first one closes as a tab and not as its space.
+    it.run("tab.new", json!({"space":"w2","focus":false}), false);
+    let pane = it.look(|this| { let pane = this.model.pane_of("box/t1").unwrap(); this.documents.remove("box"); this.machine_names.remove("id-box"); this.model.machines.retain(|name| name != "box"); this.show_layouts(None); pane });
+    it.ended();
+    for (command, args) in [("pane.close", json!({"pane":pane})), ("tab.close", json!({"id":"w2:t1"})), ("space.close", json!({"id":"w2"}))] {
+        it.run(command, args, true);
+        let question = it.asked().unwrap_or_else(|| panic!("{command} asks"));
+        let on = groups_in(&question).into_iter().find(|(title, _)| title == "These run on").unwrap_or_else(|| panic!("{command}: {question}")).1;
+        assert_eq!((on.len(), question["about"][&on[0]]["name"].as_str()), (1, Some("A program of a machine that is not in your list")), "{command}: {question}");
+    }
+    assert!(it.ended().is_empty());
+}
+
+#[test]
+fn a_join_whose_answer_was_lost_goes_on_only_when_it_still_holds() {
+    in_own_process("join_lost_then_left");
+}
+
+#[gpui::test]
+fn join_lost_then_left(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("join_lost_then_left") { return; }
+    let mut it = Closer::new(cx);
+    // Its write got there, the answer did not, and then somebody took w1 out.
+    ANSWERS.lock().unwrap().push("left");
+    let (reply, hears) = std::sync::mpsc::channel();
+    it.view.update_in(it.cx, |this, window, cx| this.run_command("space.join", json!({"id":"w1","with":"zeta/w1"}), false, &mut Some(reply), window, cx));
+    it.cx.run_until_parked();
+    for _ in 0..3 {
+        it.view.update_in(it.cx, |this, window, cx| { for slot in this.documents.values_mut() { (slot.dirty, slot.connected) = (true, true); } this.flush_documents(false, window, cx); });
+        it.cx.run_until_parked();
+    }
+    let answer = hears.try_recv().unwrap();
+    assert!(answer["error"].as_str().is_some_and(|why| why.starts_with("They are not joined")), "{answer}");
+    assert_eq!(it.look(|this| (group_in(this, "", "w1"), group_in(this, "zeta", "w1"))), (None, None));
+}
+
+#[test]
+fn a_join_that_failed_is_not_done_later() {
+    in_own_process("join_given_up");
+}
+
+#[gpui::test]
+fn join_given_up(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("join_given_up") { return; }
+    let mut it = Closer::new(cx);
+    it.run("space.rename", json!({"id":"box/w1","name":"over there"}), false);
+    let (reply, hears) = std::sync::mpsc::channel();
+    it.view.update_in(it.cx, |this, window, cx| {
+        this.run_command("space.join", json!({"id":"w1","with":"box/w1"}), false, &mut Some(reply), window, cx);
+        // The line to box goes before its turn comes, as it does when a write on it finds nobody.
+        this.documents.get_mut("box").unwrap().connected = false;
+    });
+    it.cx.run_until_parked();
+    it.look(|this| this.documents.get_mut("box").unwrap().shared.give_up("box is away"));
+    it.cx.run_until_parked();
+    let answer = hears.try_recv().unwrap();
+    assert!(answer["error"].as_str().is_some_and(|why| why.contains("box is away")), "{answer}");
+    it.view.update_in(it.cx, |this, window, cx| { set_line(this, "box", true); this.flush_documents(true, window, cx); });
+    it.cx.run_until_parked();
+    assert_eq!(it.look(|this| group_in(this, "box", "w1")), None);
+}
+
+#[test]
+fn a_join_says_which_part_did_not_come_along() {
+    in_own_process("join_in_part");
+    in_own_process("join_without_one_that_left");
+}
+
+#[gpui::test]
+fn join_in_part(cx: &mut gpui::TestAppContext) {
+    if !running_alone("join_in_part") { return; }
+    let answer = join_with_a_third(cx, "invalid_params");
+    assert!(answer["ok"] == true && answer["not_joined"][0]["space"] == "far/w1" && answer["not_joined"][0]["why"].is_string(), "{answer}");
+}
+
+#[gpui::test]
+fn join_without_one_that_left(cx: &mut gpui::TestAppContext) {
+    if !running_alone("join_without_one_that_left") { return; }
+    assert_eq!(join_with_a_third(cx, "conflict"), serde_json::json!({"ok":true}));
+}
+
+/// box and far are one. box is joined with this computer, and far, which comes along, gets this answer. With "conflict" it was taken out.
+fn join_with_a_third(cx: &mut gpui::TestAppContext, why: &'static str) -> serde_json::Value {
+    use serde_json::json;
+    let mut it = Closer::new(cx);
+    it.look(|this| {
+        this.documents.entry("far".into()).or_default().available = true;
+        this.model.add_space("far/w1", "far", "/srv", crate::model::Tab::new("far/w1:t1", "", "far/w1:p1", "far/t1"));
+        this.model.space_mut("far/w1").unwrap().machine = Some("far".into());
+        this.model.machines.push("far".into());
+        this.machine_names.insert("id-far".into(), "far".into());
+    });
+    it.run("space.rename", json!({"id":"far/w1","name":"far"}), false);
+    it.look(|this| { let slot = this.documents.get_mut("far").unwrap(); (slot.seeded, slot.known, slot.connected) = (false, true, true); });
+    assert_eq!(it.script("space.join", json!({"id":"box/w1","with":"far/w1"})), json!({"ok":true}));
+    if why == "conflict" { theirs("id-far", apollo_layout::Intent::Group { workspace: "w1".into(), group: None }); }
+    // Both that were named get there.
+    ANSWERS.lock().unwrap().extend([why, "yes", "yes"]);
+    let (reply, hears) = std::sync::mpsc::channel();
+    it.view.update_in(it.cx, |this, window, cx| this.run_command("space.join", json!({"id":"w1","with":"box/w1"}), false, &mut Some(reply), window, cx));
+    it.cx.run_until_parked();
+    hears.try_recv().unwrap()
+}
+
+#[test]
+fn a_name_for_one_space_is_not_given_to_those_that_it_was_joined_with_meanwhile() {
+    in_own_process("rename_overtaken");
+}
+
+#[gpui::test]
+fn rename_overtaken(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("rename_overtaken") { return; }
+    let mut it = Closer::new(cx);
+    let group = apollo_layout::Group { id: "g-00000000000000aa".into(), name: Some("Market".into()), named_ms: 5, extra: Default::default() };
+    it.run("space.rename", json!({"id":"zeta/w1","name":"far away"}), false);
+    it.settle();
+    for machine in ["", "id-zeta"] { theirs(machine, apollo_layout::Intent::Group { workspace: "w1".into(), group: Some(group.clone()) }); }
+    ANSWERS.lock().unwrap().push("conflict");
+    it.run("space.rename", json!({"id":"w1","name":"Mine"}), true);
+    it.view.update_in(it.cx, |this, window, cx| this.flush_documents(true, window, cx));
+    it.cx.run_until_parked();
+    let names = it.look(|this| ["", "zeta"].map(|machine| this.documents[machine].shared.layout().workspaces.iter().find(|space| space.id == "w1").unwrap().name.clone().unwrap_or_default()));
+    assert_eq!(names, ["Market", "Market"]);
+    assert!(it.told().contains("Not renamed"), "{}", it.told());
+}
+
+#[test]
+fn a_new_part_needs_a_space_that_was_just_read() {
+    in_own_process("new_part_is_fresh");
+}
+
+#[gpui::test]
+fn new_part_is_fresh(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("new_part_is_fresh") { return; }
+    let mut it = Closer::new(cx);
+    it.run("space.join", json!({"id":"w1","with":"box/w1"}), false);
+    // box is away: nobody knows whether its part is still in there.
+    it.look(|this| set_line(this, "box", false));
+    let answer = it.run("tab.new", json!({"space":"box/w1","machine":"zeta","focus":false}), false);
+    assert!(answer["error"].is_string() && it.look(|this| this.documents["zeta"].shared.layout().workspaces.len()) == 1, "{answer}");
+    // A name that only it has, and that is newer, is shown, and is not written.
+    it.look(|this| {
+        let slot = this.documents.get_mut("box").unwrap();
+        let mut group = slot.shared.layout().workspaces[0].group().unwrap();
+        (group.name, group.named_ms) = (Some("Remembered".into()), group.named_ms + 1000);
+        let seen = slot.shared.layout().apply(&apollo_layout::Intent::Group { workspace: "w1".into(), group: Some(group) }).unwrap().layout;
+        slot.seen = Some(seen);
+        this.show_layouts(None);
+        this.show_layouts(Some("box"));
+        this.one_name_for_all_parts();
+        assert_eq!(this.model.space("w1").unwrap().name, "Remembered");
+        assert_eq!(this.fresh_name("w1").as_deref(), Some("storefront"));
+    });
+}
+
+#[test]
+fn a_new_part_waits_for_the_mark_of_its_space_and_stops_when_that_became_another() {
+    in_own_process("new_part_overtaken");
+}
+
+#[gpui::test]
+fn new_part_overtaken(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("new_part_overtaken") { return; }
+    let mut it = Closer::new(cx);
+    let group = apollo_layout::Group { id: "g-00000000000000aa".into(), name: Some("Market".into()), named_ms: 5, extra: Default::default() };
+    theirs("", apollo_layout::Intent::Group { workspace: "w1".into(), group: Some(group) });
+    ANSWERS.lock().unwrap().push("conflict");
+    let answer = it.script("tab.new", json!({"space":"w1","machine":"zeta","focus":false}));
+    assert_eq!(it.look(|this| this.documents["zeta"].shared.layout().workspaces.len()), 1);
+    assert!(it.requests.try_iter().all(|(method, _)| method != "terminal.run"));
+    assert!(answer["error"].as_str().is_some_and(|why| why.contains("meanwhile")), "{answer}");
+    // And without that it starts there, once the mark is written.
+    it.run("tab.new", json!({"space":"w2","machine":"zeta","focus":false}), false);
+    let marks = it.look(|this| (group_in(this, "", "w2").map(|g| g.id), this.documents["zeta"].shared.layout().workspaces[1].group().map(|g| g.id)));
+    assert!(marks.0.is_some() && marks.0 == marks.1, "{marks:?}");
+}
+
+#[test]
+fn a_question_that_only_has_the_word_stays_open_when_a_machine_gets_another_name() {
+    in_own_process("other_dialogs_stay");
+}
+
+#[gpui::test]
+fn other_dialogs_stay(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("other_dialogs_stay") { return; }
+    let mut it = Closer::new(cx);
+    it.view.update_in(it.cx, |this, window, cx| {
+        for (id, props) in [("a", json!({"title":"Rename space","label":"box","value":"box/of things","command":{"name":"space.rename","args":{"id":"w1","name":"box"}}})), ("b", json!({"title":"Close?","command":{"name":"space.close","args":{"id":"box/w1"}}}))] {
+            this.open_overlay(id.into(), json!({"mod":"confirm","kind":"dialog","props":props}), window, cx);
+        }
+        this.close_about(&["box".into(), "name".into(), "args".into()], window, cx);
+        let open: Vec<_> = this.overlays.iter().filter(|o| o.instance.as_ref().is_some_and(|i| i.name == "confirm")).map(|o| o.id.clone()).collect();
+        assert_eq!(open, ["a"]);
+    });
+}
+
+#[test]
+fn a_worktree_closes_only_on_the_machine_that_was_checked() {
+    in_own_process("worktree_bound");
+}
+
+#[gpui::test]
+fn worktree_bound(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("worktree_bound") { return; }
+    let mut it = Closer::new(cx);
+    let told = it.look(|this| this.closing_told(&["box/w1".into()], "id-box//srv").unwrap());
+    // No space there any more, or another worktree: the plan is not for that.
+    for (parts, at) in [(vec![], "id-box//srv"), (vec!["box/w1".to_owned()], "//srv"), (vec!["zeta/w1".to_owned()], "id-box//srv")] {
+        assert!(it.look(|this| this.close_for_worktree(&parts, at, &told, true)).is_err(), "{parts:?} {at}");
+    }
+    // Its machine is gone from the list: a folder of that name here is another one.
+    it.listed(json!([{"id":"id-zeta","name":"zeta","state":"connected"}]));
+    let answer = it.run("worktree.remove", json!({"space":"id-box/w1","folder":"/srv","path":"/srv","confirmed":true,"named":told["named"],"plan":told["plan"]}), true);
+    assert!(answer["error"].is_string(), "{answer}");
+    let answer = it.run("worktree.remove", json!({"space":"box/w1","folder":"/srv","path":"/srv","confirmed":true}), false);
+    assert!(answer["error"].as_str().is_some_and(|why| why.contains("box")), "{answer}");
+    assert!(it.ended().is_empty());
+}
+
+#[test]
+fn a_worktree_that_goes_says_what_runs_on() {
+    in_own_process("worktree_says_what_stays");
+}
+
+#[gpui::test]
+fn worktree_says_what_stays(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("worktree_says_what_stays") { return; }
+    let root = crate::test_tmp().join(format!("apollo-worktree-says-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("shop")).unwrap();
+    #[cfg(not(windows))]
+    let root = root.canonicalize().unwrap();
+    let tree = root.join("one").to_str().unwrap().replace('\\', "/");
+    for args in [&["init", "-q", "--initial-branch=main"][..], &["commit", "-q", "--allow-empty", "-m", "first"], &["worktree", "add", "-q", "-b", "one", &tree]] {
+        let done = std::process::Command::new("git").current_dir(root.join("shop")).args(["-c", "user.name=Test", "-c", "user.email=test@example.com"]).args(args).output().unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+    }
+    let mut it = Closer::new(cx);
+    it.run("pane.move", json!({"pane":"box/w1:p1","to":"w2:p1"}), false);
+    it.settle();
+    it.ended();
+    it.look(|this| { this.cwds.insert("t4".into(), tree.clone()); this.live.remove("t4"); });
+    let (reply, hears) = async_channel::bounded(1);
+    let args = json!({"space":"w2","folder":tree,"path":tree,"confirmed":true});
+    it.view.update_in(it.cx, |this, window, cx| this.handle(super::Request::Ask { name: "worktree.remove".into(), args, reply }, window, cx));
+    for _ in 0..8 { it.cx.run_until_parked(); it.cx.executor().advance_clock(std::time::Duration::from_millis(50)); }
+    let answer = hears.try_recv().unwrap();
+    assert!(answer["error"].is_null() && answer["runs_on"] == json!(["box/t1"]), "{answer}");
+    assert!(!root.join("one").exists() && it.ended() == ["t4"]);
+    std::fs::remove_dir_all(&root).unwrap();
 }

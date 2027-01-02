@@ -98,25 +98,10 @@ impl AppWindow {
         layout.panes().filter(|(_, at, id, pane)| at.id == local(tab, machine) && pane.terminal.is_some() && unseen.contains(*id)).map(|(_, _, id, _)| qualify(id, machine)).collect()
     }
 
-    /// Closes one pane. A program of another machine ends there first. When that is away, it runs on and only its place here goes.
-    /// `named`: what the question to the person said that ends, on all machines.
-    pub(super) fn close_pane(&mut self, pane: &str, named: Option<&HashSet<String>>) {
-        let Some(real) = self.mixed.real.get(pane).cloned() else { return self.share_close_of(pane, What::Pane, named) };
-        if self.is_there(on(&real.pane)) { self.share_close_of(&real.pane, What::Pane, named); }
-        self.hide_view_of(pane, real);
-    }
+    pub(super) fn real_of(&self, pane: &str) -> Option<Real> { self.mixed.real.get(pane).cloned() }
 
     pub(super) fn hide_view_of(&mut self, pane: &str, real: Real) {
         if self.is_there(on(pane)) { self.shared_too(on(pane).map(str::to_owned).as_deref(), Intent::Hide { view: real.view }); }
-    }
-
-    /// Closes a tab with all that a person sees in it, and nothing else: a program that has its real pane there and is seen in
-    /// another tab runs on. `tab`: as it was before the window took it away.
-    pub(super) fn close_tab(&mut self, tab: &model::Tab, named: Option<&HashSet<String>>) {
-        let unseen = self.unseen_in(&tab.id);
-        let alone: Vec<String> = tab.root.panes().iter().map(|pane| pane.id.clone()).filter(|pane| !unseen.is_empty() || self.is_shown_from_elsewhere(pane)).collect();
-        for pane in alone { self.close_pane(&pane, named); }
-        if unseen.is_empty() { self.share_close_of(&tab.id, What::Tab, named); }
     }
 
     /// Where the programs of this part are seen in tabs of other machines.
@@ -180,9 +165,8 @@ impl AppWindow {
     /// A pane goes to a place in the layout of `to`, and its program is seen there from then on.
     pub(super) fn show_pane(&mut self, pane: &str, to: Option<&str>, spot: Spot) -> Result<String, String> {
         let home = self.at_home(pane);
+        if let Some(why) = self.why_not_together([on(&home), to]).or_else(|| self.why_not_together([on(&home), on(pane)])) { return Err(why); }
         let address = self.terminal_at(&home).ok_or("a pane without a program stays on its machine")?;
-        if let Some(why) = self.why_not_together([on(&home), to]) { return Err(why); }
-        if let Some(why) = self.why_not_together([on(&home), on(pane)]) { return Err(why); }
         let random = crate::shared::random();
         let writes = if on(&home) == to {
             // Back to the machine where it runs, to a place of its own there.

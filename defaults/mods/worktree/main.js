@@ -135,7 +135,7 @@ export default class Worktree extends View {
   }
 
   async remove() {
-    const r = await ask("worktree.remove", { ...this.target(this.repo), confirmed: true, force: this.loses, named: this.closes?.named, stays: this.closes?.stays });
+    const r = await ask("worktree.remove", { ...this.target(this.repo), confirmed: true, force: this.loses, plan: this.closes?.plan });
     // It names what it would lose or end when that is not what was shown.
     if (!r.error || !(r.loses || r.closes)) return r.error ?? "";
     this.loses = r.loses ?? this.loses;

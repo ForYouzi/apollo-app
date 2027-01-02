@@ -1,8 +1,10 @@
-//! Closing. What a pane, a tab, a space or a worktree ends and what runs on is worked out in one place, and
-//! the question to a person holds that list. The answer does what the list says, no more and no less: when
-//! anything is different by then, it asks again. Each way to close comes through here.
+//! Closing. What a pane, a tab, a space or a worktree ends and what runs on is worked out in one place. That is
+//! the plan: the question to a person shows it, the answer is held against it, and so is each close again when its
+//! layout is written and another window was faster. When anything is different by then, a person is asked again and
+//! a script gets an error. Each way to close comes through here.
 use super::{shared::on, *};
 use crate::mirror::{local, qualify};
+use crate::shared::Closed;
 use apollo_layout::{Intent, What};
 
 /// What closes. The ids are as the window has them.
@@ -35,21 +37,36 @@ pub(super) struct Closing {
     places: HashMap<String, String>,
 }
 
-/// The lists of a question, or of a script: what may end, and what runs on. With the id of each machine.
-pub(super) struct Agreed {
-    ends: HashSet<String>,
-    /// Only a question has it. A script only says what may end.
-    stays: Option<HashSet<String>>,
+#[derive(Clone, Copy, PartialEq)]
+enum Fate { Ends, Later, Stays }
+
+/// One program in a plan, as the person saw it. The name only when somebody gave it: the others change while it works.
+#[derive(Clone, PartialEq)]
+struct Planned { fate: Fate, kind: Option<String>, pid: Option<u64>, name: Option<String>, place: Option<String> }
+
+/// What a close does, from the question until it is written. All addresses have the id of their machine.
+pub(super) struct Plan {
+    /// The command and its arguments, to ask once more the same way.
+    command: &'static str,
+    args: Value,
+    programs: HashMap<String, Planned>,
+    starts: HashSet<String>,
+    /// Who did it is asked again. Else it is a script, or a dialog of its own.
+    asks: bool,
+    /// Closes on their way to the layouts.
+    left: usize,
+    answer: Value,
+    reply: Option<std::sync::mpsc::Sender<Value>>,
 }
+
+/// What may end now: for a script without a list, all.
+struct Agreed { plan: u64, limit: Option<HashSet<String>> }
 
 impl Closing {
     fn all(&self) -> impl Iterator<Item = &String> { [&self.now, &self.later, &self.starts].into_iter().flatten() }
 
     /// Without those that end with them.
     pub(super) fn own(&self) -> &[String] { &self.now[..self.own] }
-
-    /// All that ends at once.
-    pub(super) fn now(&self) -> &[String] { &self.now }
 
     /// Each program is named, but for the plain case: all of it ends now, on one machine, seen in what closes, with no
     /// helper that is not done, and the person was not asked before.
@@ -79,16 +96,20 @@ impl AppWindow {
             Closes::Pane(pane) => {
                 let program: Vec<_> = self.model.address_of(pane).into_iter().collect();
                 (ends, stays) = program.into_iter().partition(there);
+                stays.extend(self.nameless(|_, _, id| id == local(pane, on(pane)), on(pane)));
                 starts = self.starts_in(&self.at_home(pane), What::Pane);
                 inside.insert(pane.clone());
             }
             Closes::Tab { id, keep } => {
                 let tab = self.model.tab(id).ok_or_else(|| format!("no tab {id:?}"))?;
                 self.can_say_all(|_, tab| tab.id == local(id, on(id)), on(id))?;
+                // Nobody knows yet whether that is an agent.
+                if *keep && !self.starts_in(id, What::Tab).is_empty() { return Err("Nothing was closed: something in it is only just starting, and it can be an agent. Try again in a moment.".into()); }
                 let kept: HashSet<String> = if *keep { self.agent_panes(id).iter().filter_map(|pane| self.model.address_of(pane)).collect() } else { HashSet::new() };
                 (ends, stays) = model::addresses(&tab.root).into_iter().partition(|address| there(address) && !kept.contains(address));
                 // What was moved into another tab stays there.
                 stays.extend(self.unseen_in(id).iter().filter_map(|home| self.terminal_at(home)));
+                stays.extend(self.nameless(|_, tab, _| tab == local(id, on(id)), on(id)));
                 starts = self.starts_in(id, What::Tab);
                 inside.extend(tab.root.panes().iter().map(|pane| pane.id.clone()));
             }
@@ -97,6 +118,7 @@ impl AppWindow {
                     self.can_say_all(|space, _| space.id == local(part, on(part)), on(part))?;
                     let list = if self.is_there(on(part)) { &mut ends } else { &mut stays };
                     list.extend(self.programs_in(part));
+                    stays.extend(self.nameless(|space, _, _| space == local(part, on(part)), on(part)));
                 }
                 let reached: Vec<_> = parts.iter().filter(|part| self.is_there(on(part))).filter_map(|part| self.model.space(part)).collect();
                 // What belongs to another space and is only seen in this one goes back to its own tab.
@@ -143,53 +165,145 @@ impl AppWindow {
         Ok(())
     }
 
+    /// What is shown there of machines that are not in the list: nobody can say more of it than that it runs on.
+    fn nameless(&self, inside: impl Fn(&str, &str, &str) -> bool, machine: Option<&str>) -> Vec<String> {
+        let Some(slot) = self.documents.get(machine.unwrap_or("")) else { return Vec::new() };
+        let here = crate::mirror_sync::computer(&self.core);
+        slot.shared.layout().panes().filter(|(space, tab, id, _)| inside(&space.id, &tab.id, id)).filter_map(|(.., pane)| pane.shows())
+            .filter(|shows| shows.core != here && !self.machine_names.contains_key(&shows.core) && !self.documents.contains_key(&shows.core)).map(|shows| format!("{NAMELESS}{}", shows.view)).collect()
+    }
+
     fn starts_in(&self, id: &str, what: fn(String) -> What) -> Vec<String> {
         let machine = on(id);
         let ops = self.documents.get(machine.unwrap_or("")).map(|slot| slot.shared.starts_in(&what(local(id, machine).to_owned()))).unwrap_or_default();
         ops.into_iter().map(|op| qualify(&op, machine)).collect()
     }
 
-    /// By the ids of the machines, which another one can't get.
-    fn sure_all<'a>(&self, all: impl Iterator<Item = &'a String>) -> HashSet<String> { all.map(|one| self.sure_address(one)).collect() }
-
-    /// What may end by now: nothing that another window adds in between. None: a script that gave no list.
-    fn limit(&self, ends: &Closing, given: &Value, person: bool) -> Option<HashSet<String>> { (person || given["named"].is_array()).then(|| self.sure_all(ends.all())) }
-
-    fn agreed(&self, args: &Value) -> Option<Agreed> {
-        let list = |key: &str| args[key].as_array().map(|all| all.iter().filter_map(|one| Some(self.sure_address(one.as_str()?))).collect::<HashSet<_>>());
-        Some(Agreed { ends: list("named")?, stays: list("stays") })
+    fn planned(&self, ends: &Closing) -> HashMap<String, Planned> {
+        [(Fate::Ends, &ends.now), (Fate::Later, &ends.later), (Fate::Stays, &ends.stays)].into_iter().flat_map(|(fate, all)| all.iter().map(move |address| (fate, address))).map(|(fate, address)| (self.sure_address(address), Planned {
+            fate, kind: self.program(address)["key"].as_str().map(str::to_owned), pid: self.live.get(address).and_then(|r| r["pid"].as_u64()),
+            name: self.model.names.get(address).filter(|names| names.given).map(|names| names.short.clone()), place: ends.places.get(address).cloned(),
+        })).collect()
     }
 
-    /// Whether this is something else than what was agreed.
-    fn is_other(&self, ends: &Closing, agreed: Option<&Agreed>) -> bool {
-        let Some(agreed) = agreed else { return false };
-        let now = self.sure_all(ends.all());
-        !now.is_subset(&agreed.ends) || agreed.stays.as_ref().is_some_and(|stays| now != agreed.ends || self.sure_all(ends.stays.iter()) != *stays)
+    /// Whether this is something else than what the question showed, or than the list of a script allows.
+    fn is_other(&self, ends: &Closing, given: &Value) -> bool {
+        let starts: HashSet<_> = ends.starts.iter().map(|op| self.sure_address(op)).collect();
+        if let Some(plan) = given["plan"].as_str() { return plan.parse().ok().and_then(|plan: u64| self.plans.get(&plan)).is_none_or(|plan| plan.programs != self.planned(ends) || plan.starts != starts); }
+        let Some(named) = given["named"].as_array() else { return false };
+        let named: HashSet<_> = named.iter().filter_map(|one| Some(self.sure_address(one.as_str()?))).collect();
+        ends.all().any(|one| !named.contains(&self.sure_address(one)))
+    }
+
+    fn keep_plan(&mut self, command: &'static str, args: Value, ends: &Closing, asks: bool) -> u64 {
+        self.plans_made += 1;
+        self.forget_old_plans();
+        let (programs, starts) = (self.planned(ends), ends.starts.iter().map(|op| self.sure_address(op)).collect());
+        self.plans.insert(self.plans_made, Plan { command, args, programs, starts, asks, left: 0, answer: json!({ "ok": true }), reply: None });
+        self.plans_made
     }
 
     /// Asks a person before something ends, when there is more to say than what they see (`asks`), or when it is not what
-    /// the question before said. The answer: what may end now, as `limit` has it, or nothing, as it asked.
+    /// the question before said. None: nothing closes now, as it asked, or as a layout has to be written first. `each`:
+    /// with the name of each program also in the plain case.
     #[allow(clippy::too_many_arguments)]
-    fn asks_first(&mut self, title: &str, detail: Option<String>, command: &str, args: Value, given: &Value, ends: &Closing, asks: bool, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<Option<Option<HashSet<String>>>, String> {
-        let changed = self.is_other(ends, self.agreed(given).as_ref());
-        if !person && changed { return Err(format!("{command}: something else would end than what is in named")); }
+    fn agrees(&mut self, title: &str, detail: Option<String>, command: &'static str, args: Value, given: &Value, ends: &Closing, (asks, each): (bool, bool), person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<Option<Agreed>, String> {
+        let changed = self.is_other(ends, given);
+        if let Some(plan) = given["plan"].as_str().and_then(|plan| plan.parse().ok()) { self.plans.remove(&plan); }
+        if !person && changed { return Err(format!("{command}: something else would end now than what was agreed")); }
+        let plan = self.keep_plan(command, args.clone(), ends, person);
         if person && (changed || given["confirmed"] != true && asks) {
-            self.ask_what_ends(title.to_owned(), detail.unwrap_or_else(|| ends.also().unwrap_or_default()), command, args, ends, ends.each(changed), changed, window, cx);
+            self.ask_what_ends(title.to_owned(), detail.unwrap_or_else(|| ends.also().unwrap_or_default()), plan, ends, each || ends.each(changed), changed, window, cx);
             return Ok(None);
         }
-        Ok(Some(self.limit(ends, given, person)))
+        // Behind another write it would be closed by what is known now: it waits, and is looked at again then.
+        let machines: HashSet<String> = ends.now.iter().chain(&ends.stays).chain(Self::arg(&args, "id").or(Self::arg(&args, "pane")).map(str::to_owned).as_ref()).map(|id| on(id).map_or_else(String::new, |machine| self.named(machine).unwrap_or_else(|| machine.to_owned()))).collect();
+        if command != "terminal.kill" && machines.iter().any(|machine| self.is_busy(machine)) {
+            let mut args = args;
+            // The same key once more while the first waits.
+            if person && self.closes_wait.iter().any(|close| close.command == command && (&close.args["id"], &close.args["pane"]) == (&args["id"], &args["pane"])) { self.plans.remove(&plan); return Ok(None); }
+            (args["confirmed"], args["plan"]) = (true.into(), plan.to_string().into());
+            if !given["named"].is_null() { args["named"] = given["named"].clone(); }
+            self.closes_wait.push(WaitingClose { machines, command, args, person, reply: self.close_reply.take() });
+            return Ok(None);
+        }
+        let limit = (person || given["named"].is_array()).then(|| ends.all().map(|one| self.sure_address(one)).collect());
+        Ok(Some(Agreed { plan, limit }))
     }
 
-    /// Somebody put something else there before it was written: it asks again, and closes if nothing is in it any more.
-    pub(super) fn ask_again(&mut self, what: What, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let id = |id: &str| qualify(id, machine);
-        let (command, target, id) = match &what {
-            What::Workspace(space) => ("space.close", "id", id(space)),
-            What::Tab(tab) => ("tab.close", "id", id(tab)),
-            What::Pane(pane) => ("pane.close", "pane", self.seen_at(&id(pane)).unwrap_or_else(|| id(pane))),
+    fn is_busy(&self, machine: &str) -> bool { self.documents.get(machine).is_some_and(|slot| slot.available && (slot.pending.is_some() || !slot.shared.is_saved())) }
+
+    /// Closes that waited until their layouts were written.
+    pub(super) fn close_waiting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now: Vec<_> = { let all = std::mem::take(&mut self.closes_wait); let (now, later) = all.into_iter().partition(|close| !close.machines.iter().any(|machine| self.is_busy(machine))); self.closes_wait = later; now };
+        for WaitingClose { command, args, person, reply, .. } in now {
+            self.close_reply = reply;
+            let before = self.reply.take();
+            // By the names that the machines have now.
+            let mut args = args;
+            let gone = ["id", "pane"].into_iter().any(|key| { let Some(sure) = Self::owned(&args, key) else { return false }; let now = self.named_address(&sure); let gone = now.is_none(); args[key] = now.into(); gone });
+            if gone { self.fail("its machine is gone"); } else { self.dispatch(command, &args, person, window, cx); }
+            let answer = std::mem::replace(&mut self.reply, before);
+            let why = answer.as_ref().and_then(|answer| answer["error"].as_str()).map(str::to_owned);
+            if let Some(reply) = self.close_reply.take() { let _ = reply.send(answer.unwrap_or_else(|| json!({ "ok": true }))); }
+            else if let Some(why) = why.filter(|_| person) { self.command_error(command, &why, window, cx); }
+            self.sync(window, cx);
+        }
+    }
+
+    /// What became of the closes of plans in the layout of a machine.
+    pub(super) fn follow_closes(&mut self, machine: Option<&str>, all: Vec<(u64, What, Closed)>, window: &mut Window, cx: &mut Context<Self>) {
+        for (id, what, closed) in all {
+            let Some(plan) = self.plans.get_mut(&id) else { continue };
+            plan.left = plan.left.saturating_sub(1);
+            match closed {
+                Closed::Written if plan.left > 0 => {}
+                Closed::Written => { let plan = self.plans.remove(&id).unwrap(); if let Some(reply) = plan.reply { let _ = reply.send(plan.answer); } }
+                Closed::Lost => self.end_plan(id, "it was not written, and nothing ended there"),
+                Closed::Overtaken => self.close_again(id, what, machine, window, cx),
+            }
+        }
+    }
+
+    fn end_plan(&mut self, id: u64, why: &str) { if let Some(reply) = self.plans.remove(&id).and_then(|plan| plan.reply) { let _ = reply.send(json!({ "error": format!("it did not close: {why}") })); } }
+
+    /// Questions that nobody answered are forgotten after a while.
+    fn forget_old_plans(&mut self) { let (from, waits) = (self.plans_made.saturating_sub(50), self.closes_wait.iter().filter_map(|close| close.args["plan"].as_str()?.parse().ok()).collect::<HashSet<u64>>()); self.plans.retain(|id, plan| *id > from || plan.left > 0 || waits.contains(id)); }
+
+    /// Another window wrote first. What closes there is worked out again: the same as before closes now, anything else is asked
+    /// again, or is an error for a script.
+    fn close_again(&mut self, id: u64, what: What, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        let there = |id: &str| qualify(id, machine);
+        let keep = self.plans[&id].args["keep_agents"] == true;
+        let (command, key, target) = match &what {
+            What::Workspace(space) => ("space.close", "id", there(space)),
+            What::Tab(tab) => ("tab.close", "id", there(tab)),
+            What::Pane(pane) => ("pane.close", "pane", self.seen_at(&there(pane)).unwrap_or_else(|| there(pane))),
             What::Detached(_) => return,
         };
-        self.dispatch(command, &json!({ target: id, "confirmed": true, "named": [] }), true, window, cx);
+        let closes = match &what { What::Workspace(_) => Closes::Parts(vec![target.clone()]), What::Tab(_) => Closes::Tab { id: target.clone(), keep }, _ => Closes::Pane(target.clone()) };
+        let is_there = match &what { What::Workspace(_) => self.model.space(&target).is_some(), What::Tab(_) => self.model.tab(&target).is_some(), _ => self.model.tab_of(&target).is_some() };
+        // Somebody else closed it, or moved all of it away.
+        if !is_there { return self.end_plan(id, "it is not there any more"); }
+        let same = self.closing(&closes).is_ok_and(|ends| {
+            let plan = &self.plans[&id];
+            let as_planned = |(address, now): (&String, &Planned)| plan.programs.get(address).is_some_and(|was| (was.fate, &was.kind, was.pid, &was.name) == (now.fate, &now.kind, now.pid, &now.name));
+            self.planned(&ends).iter().all(as_planned) && ends.starts.iter().all(|op| plan.starts.contains(&self.sure_address(op)))
+        });
+        if same {
+            let limit: HashSet<String> = { let plan = &self.plans[&id]; plan.programs.iter().filter(|(_, one)| one.fate != Fate::Stays).map(|(address, _)| address.clone()).chain(plan.starts.iter().cloned()).collect() };
+            let of: fn(String) -> What = match &what { What::Workspace(_) => What::Workspace, What::Tab(_) => What::Tab, _ => What::Pane };
+            let home = if matches!(what, What::Pane(_)) { self.at_home(&target) } else { target };
+            self.share_close_of(&home, of, Some(&limit), Some(id));
+            if let Some(why) = self.close_refused.take() { self.end_plan(id, &why); }
+            return;
+        }
+        let asks = self.plans[&id].asks;
+        self.end_plan(id, "another window changed it meanwhile");
+        if !asks { return; }
+        let mut args = json!({ key: target, "confirmed": true, "named": [] });
+        if keep { args["keep_agents"] = true.into(); }
+        self.dispatch(command, &args, true, window, cx);
     }
 
     /// `space.close`: with an id only that part, with `all` every part of it.
@@ -212,37 +326,46 @@ impl AppWindow {
         let mods = tabs.iter().flat_map(|tab| tab.root.panes()).filter(|pane| pane.terminal().is_none()).count();
         let mut detail = format!("{name} \u{2014} {}, {}", many(tabs.len(), "tab"), many(ends.own + mods, "terminal"));
         if let Some(also) = ends.also() { detail += &format!(". {also}"); }
-        let each = whole.len() > 1 || ends.each(self.is_other(&ends, self.agreed(args).as_ref()));
+        let each = whole.len() > 1 || ends.each(self.is_other(&ends, args));
         let title = match machine.as_deref() {
             _ if !each => "Close space?".to_owned(),
             _ if all => format!("Close {name}?"),
             machine => format!("Close {name} on {}?", machine.map_or_else(|| "this computer".to_owned(), machines::label)),
         };
         let question = json!({ "id": self.sure_address(&id), "all": all, "confirmed": true });
-        let Some(limit) = self.asks_first(&title, Some(detail), "space.close", question, args, &ends, true, person, window, cx)? else { return Ok(()) };
-        self.close_parts(&parts, &ends, limit.as_ref(), person);
-        self.closed(&ends, args, person, window, cx)
+        let Some(agreed) = self.agrees(&title, Some(detail), "space.close", question, args, &ends, (true, each), person, window, cx)? else { return Ok(()) };
+        self.close_parts(&parts, &ends, &agreed, person);
+        self.closed(&ends, &agreed, args, person, window, cx)
     }
 
     /// Closes these parts, as far as they can be reached.
-    pub(super) fn close_parts(&mut self, parts: &[String], ends: &Closing, limit: Option<&HashSet<String>>, person: bool) {
+    fn close_parts(&mut self, parts: &[String], ends: &Closing, agreed: &Agreed, person: bool) {
         self.end_when_written(ends.own().to_vec(), person);
-        for part in parts.iter().filter(|part| self.is_there(on(part))).cloned().collect::<Vec<_>>() { self.close_part(&part, limit); }
+        for part in parts.iter().filter(|part| self.is_there(on(part))).cloned().collect::<Vec<_>>() { self.close_part(&part, agreed); }
     }
 
-    /// `worktree.remove`: its spaces close, and nothing that belongs to others. What the question said is in `named` and `stays`.
-    pub(super) fn close_for_worktree(&mut self, parts: &[String], args: &Value, person: bool) -> Result<Vec<String>, String> {
+    /// `worktree.remove`: its spaces close, and nothing that belongs to others. None: a layout has to be written first. What it
+    /// ends, and where it says what became of it.
+    pub(super) fn close_for_worktree(&mut self, parts: &[String], at: &str, args: &Value, person: bool) -> Result<Option<WorktreeClose>, String> {
         let ends = self.closing(&Closes::Parts(parts.to_vec()))?;
-        if self.is_other(&ends, self.agreed(args).as_ref()) { return Err("Nothing was removed: something else would end by now.".into()); }
-        let limit = self.sure_all(ends.all());
-        self.close_parts(parts, &ends, Some(&limit), person);
-        match self.close_refused.take() { Some(why) => Err(why), None => Ok(ends.now().to_vec()) }
+        let is_about = |plan: &str| plan.parse().ok().and_then(|plan: u64| self.plans.get(&plan)).is_some_and(|plan| plan.args["worktree"] == at);
+        if args["plan"].as_str().is_some_and(|plan| !is_about(plan)) || self.is_other(&ends, args) { return Err("Nothing was removed: it is not what was shown any more.".into()); }
+        if parts.iter().any(|part| self.is_busy(on(part).unwrap_or(""))) { return Ok(None); }
+        if let Some(plan) = args["plan"].as_str().and_then(|plan| plan.parse().ok()) { self.plans.remove(&plan); }
+        if parts.is_empty() { return Ok(Some(WorktreeClose::default())); }
+        let plan = self.keep_plan("space.close", json!({ "worktree": at }), &ends, false);
+        let agreed = Agreed { plan, limit: Some(ends.all().map(|one| self.sure_address(one)).collect()) };
+        let (reply, hears) = std::sync::mpsc::channel();
+        self.close_reply = Some(reply);
+        self.close_parts(parts, &ends, &agreed, person);
+        let answer = self.answer_of(&ends);
+        self.start_plan(plan, answer.clone());
+        match self.close_refused.take() { Some(why) => Err(why), None => Ok(Some(WorktreeClose { ending: ends.now, hears: Some(hears), answer })) }
     }
 
-    /// What closing these would do, for a dialog of its own: the lists for the answer, and each program in words.
-    pub(super) fn closing_told(&self, parts: &[String]) -> Result<Value, String> {
+    /// What closing these would do, for a dialog of its own: the plan for the answer, and each program in words.
+    pub(super) fn closing_told(&mut self, parts: &[String], at: &str) -> Result<Value, String> {
         let ends = self.closing(&Closes::Parts(parts.to_vec()))?;
-        let (named, stays) = self.lists(&ends);
         let about = self.about(&ends);
         let says: Vec<String> = groups_of(&ends).iter().map(|group| {
             let names = group["programs"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|address| {
@@ -252,7 +375,9 @@ impl AppWindow {
             let more = if group["tone"] == "blocked" && !ends.starts.is_empty() { vec![format!("{} just starting", ends.starts.len())] } else { vec![] };
             format!("{}: {}", group["title"].as_str().unwrap_or_default(), names.into_iter().chain(more).collect::<Vec<_>>().join(", "))
         }).collect();
-        Ok(json!({ "named": named, "stays": stays, "says": says }))
+        let named: Vec<String> = ends.all().map(|one| self.sure_address(one)).collect();
+        let plan = self.keep_plan("space.close", json!({ "worktree": at }), &ends, false);
+        Ok(json!({ "named": named, "plan": plan.to_string(), "says": says }))
     }
 
     /// `tab.close`.
@@ -279,16 +404,16 @@ impl AppWindow {
             title = "Close space?";
             detail = Some(format!("{name} \u{2014} {} {}, its agents keep running", ends.now.len(), if ends.now.len() == 1 { "pane ends" } else { "panes end" }));
         }
-        let Some(limit) = self.asks_first(title, detail, "tab.close", question, args, &ends, asks, person, window, cx)? else { return Ok(()) };
+        let Some(agreed) = self.agrees(title, detail, "tab.close", question, args, &ends, (asks, last || hosts), person, window, cx)? else { return Ok(()) };
         if keep {
-            self.close_tab_and_keep_agents(id, limit.as_ref(), person);
+            self.close_tab_and_keep_agents(id, &agreed, person);
         } else {
             let tab = self.model.tab(id).cloned();
             self.model.remove_tab(id);
             self.end_when_written(ends.own().to_vec(), person);
-            if let Some(tab) = tab { self.close_tab(&tab, limit.as_ref()); }
+            if let Some(tab) = tab { self.close_tab(&tab, &agreed); }
         }
-        self.closed(&ends, args, person, window, cx)
+        self.closed(&ends, &agreed, args, person, window, cx)
     }
 
     /// `pane.close`, for one that is not alone in its tab.
@@ -296,11 +421,11 @@ impl AppWindow {
         let ends = self.closing(&Closes::Pane(pane.to_owned()))?;
         let asks = ends.undone > 0 || !ends.later.is_empty() || !ends.stays.is_empty();
         let question = json!({ "pane": self.sure_address(pane), "confirmed": true });
-        let Some(limit) = self.asks_first("Close pane?", None, "pane.close", question, args, &ends, asks, person, window, cx)? else { return Ok(()) };
+        let Some(agreed) = self.agrees("Close pane?", None, "pane.close", question, args, &ends, (asks, false), person, window, cx)? else { return Ok(()) };
         self.model.remove_pane(pane);
         self.end_when_written(ends.own().to_vec(), person);
-        self.close_pane(pane, limit.as_ref());
-        self.closed(&ends, args, person, window, cx)
+        self.close_pane(pane, Some(&agreed));
+        self.closed(&ends, &agreed, args, person, window, cx)
     }
 
     /// `terminal.kill`.
@@ -308,25 +433,41 @@ impl AppWindow {
         let ends = self.closing(&Closes::Program(terminal.to_owned()))?;
         let asks = ends.undone > 0 || !ends.later.is_empty();
         let question = json!({ "terminal": self.sure_address(terminal), "confirmed": true });
-        if self.asks_first("End agent?", None, "terminal.kill", question, args, &ends, asks, person, window, cx)?.is_some() { self.kill_tree(terminal, person, cx); }
+        if let Some(agreed) = self.agrees("End agent?", None, "terminal.kill", question, args, &ends, (asks, false), person, window, cx)? {
+            self.plans.remove(&agreed.plan);
+            self.kill_tree(terminal, person, cx);
+        }
         Ok(())
     }
 
-    /// It is done here. A script hears what it could not see, and a person what no question said.
-    fn closed(&mut self, ends: &Closing, given: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        if let Some(why) = self.close_refused.take() { return Err(why); }
-        if person {
-            if !given["stays"].is_array() { self.tell_runs_on(&ends.stays, window, cx); }
-            return Ok(());
-        }
+    /// It is done here, and on its way. A script hears what it could not see, once it is written, and a person what no question said.
+    fn closed(&mut self, ends: &Closing, agreed: &Agreed, given: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        if let Some(why) = self.close_refused.take() { self.plans.remove(&agreed.plan); return Err(why); }
+        let answer = self.answer_of(ends);
+        self.start_plan(agreed.plan, answer.clone());
+        if person { if given["plan"].is_null() { self.tell_runs_on(&ends.stays, window, cx); } } else { self.answer(Ok(answer)); }
+        Ok(())
+    }
+
+    fn answer_of(&self, ends: &Closing) -> Value {
         let elsewhere: Vec<_> = ends.now.iter().filter(|address| ends.places.contains_key(*address)).collect();
         let mut answer = json!({ "ok": true });
         if !elsewhere.is_empty() { answer["ended_elsewhere"] = json!(elsewhere); }
         if !ends.later.is_empty() { answer["ends_later"] = json!(ends.later); }
         if !ends.stays.is_empty() { answer["runs_on"] = json!(ends.stays); }
-        self.answer(Ok(answer));
-        Ok(())
+        answer
     }
+
+    /// Its closes are on their way. Without any it is done.
+    fn start_plan(&mut self, id: u64, answer: Value) {
+        let reply = self.close_reply.take();
+        let Some(plan) = self.plans.get_mut(&id) else { return };
+        (plan.answer, plan.reply) = (answer, reply);
+        if plan.left == 0 { let plan = self.plans.remove(&id).unwrap(); if let Some(reply) = plan.reply { let _ = reply.send(plan.answer); } }
+    }
+
+    /// One more close of this plan waits to be written.
+    pub(super) fn plan_goes(&mut self, id: u64) { if let Some(plan) = self.plans.get_mut(&id) { plan.left += 1; } }
 
     /// What closing took only the place of: its machine is away. For a person who was not asked.
     fn tell_runs_on(&mut self, addresses: &[String], window: &mut Window, cx: &mut Context<Self>) {
@@ -339,24 +480,20 @@ impl AppWindow {
         }
     }
 
-    /// What may end, and what runs on, for the answer to a question.
-    fn lists(&self, ends: &Closing) -> (Vec<String>, Vec<String>) {
-        (ends.all().map(|one| self.sure_address(one)).collect(), ends.stays.iter().map(|one| self.sure_address(one)).collect())
-    }
-
     /// What a question says of each program, as it was when it asked.
     fn about(&self, ends: &Closing) -> Value {
+        let name = |address: &str| if address.starts_with(NAMELESS) { "A program of a machine that is not in your list".to_owned() } else { self.names_of(address).short };
         Value::Object(ends.now.iter().chain(&ends.later).chain(&ends.stays).map(|address| (address.clone(), json!({
-            "name": self.names_of(address).short, "program": self.program(address), "status": self.model.status(address),
-            "machine": on(address).map(machines::label), "away": !self.is_there(on(address)), "place": ends.places.get(address),
+            "name": name(address), "program": self.program(address), "status": self.model.status(address),
+            "machine": if address.starts_with(NAMELESS) { Some("Elsewhere".to_owned()) } else { on(address).map(machines::label) }, "away": !self.is_there(on(address)), "place": ends.places.get(address),
         }))).collect())
     }
 
-    /// The question before something ends. The answer says what it is for. `each`: with the name of each program.
+    /// The question before something ends. The answer says which plan it is for. `each`: with the name of each program.
     #[allow(clippy::too_many_arguments)]
-    fn ask_what_ends(&mut self, title: String, detail: String, command: &str, mut args: Value, ends: &Closing, each: bool, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let (named, stays) = self.lists(ends);
-        (args["named"], args["stays"]) = (json!(named), json!(stays));
+    fn ask_what_ends(&mut self, title: String, detail: String, plan: u64, ends: &Closing, each: bool, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (command, mut args) = (self.plans[&plan].command, self.plans[&plan].args.clone());
+        (args["named"], args["plan"]) = (json!(ends.all().map(|one| self.sure_address(one)).collect::<Vec<_>>()), plan.to_string().into());
         let mut props = json!({ "title": title, "detail": detail, "command": { "name": command, "args": args }, "changed": changed });
         let mut high = 0;
         if each {
@@ -370,12 +507,52 @@ impl AppWindow {
     }
 
     /// The programs of this part end. What it only shows of others is seen in its own tab again, as nothing shows it any more.
-    fn close_part(&mut self, part: &str, limit: Option<&HashSet<String>>) {
+    fn close_part(&mut self, part: &str, agreed: &Agreed) {
         // Once its real pane is gone, nothing here says any more where it was seen.
         let views = self.views_of(part);
-        self.share_close_of(part, What::Workspace, limit);
+        self.share_close_of(part, What::Workspace, agreed.limit.as_ref(), Some(agreed.plan));
         if self.close_refused.is_some() { return; }
         for (pane, real) in views { self.hide_view_of(&pane, real); }
+    }
+
+    /// Closes a tab with all that a person sees in it, and nothing else: a program that has its real pane there and is seen in
+    /// another tab runs on. `tab`: as it was before the window took it away.
+    fn close_tab(&mut self, tab: &model::Tab, agreed: &Agreed) {
+        let unseen = self.unseen_in(&tab.id);
+        let alone: Vec<String> = tab.root.panes().iter().map(|pane| pane.id.clone()).filter(|pane| !unseen.is_empty() || self.is_shown_from_elsewhere(pane)).collect();
+        for pane in alone { self.close_pane(&pane, Some(agreed)); }
+        self.close_rest(&tab.id, &unseen, agreed);
+    }
+
+    /// What is left of a tab, if nothing in it is seen elsewhere. The last pane that went may have taken it along.
+    fn close_rest(&mut self, tab: &str, unseen: &[String], agreed: &Agreed) {
+        let machine = on(tab);
+        let left = self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.shared.layout().workspaces.iter().flat_map(|s| &s.tabs).any(|t| t.id == local(tab, machine)));
+        if left && unseen.is_empty() { self.share_close_of(tab, What::Tab, agreed.limit.as_ref(), Some(agreed.plan)); }
+    }
+
+    /// Closes one pane. A program of another machine ends there first. When that is away, it runs on and only its place here goes.
+    fn close_pane(&mut self, pane: &str, agreed: Option<&Agreed>) {
+        let (limit, plan) = (agreed.and_then(|agreed| agreed.limit.as_ref()), agreed.map(|agreed| agreed.plan));
+        let Some(real) = self.real_of(pane) else { return self.share_close_of(pane, What::Pane, limit, plan) };
+        if self.is_there(on(&real.pane)) { self.share_close_of(&real.pane, What::Pane, limit, plan); }
+        self.hide_view_of(pane, real);
+    }
+
+    /// The tab goes, and what runs in it ends, but for the agents. That is one write: nothing in
+    /// between can end one of them.
+    fn close_tab_and_keep_agents(&mut self, tab: &str, agreed: &Agreed, person: bool) {
+        let (kept, unseen) = (self.agent_panes(tab), self.unseen_in(tab));
+        let agents: Vec<_> = kept.iter().filter_map(|p| self.model.address_of(p)).collect();
+        // By itself closes what a layout of another machine has, and all of them when something else has its place in this tab.
+        let alone: Vec<_> = self.model.tab(tab).into_iter().flat_map(|tab| tab.root.panes()).map(|pane| pane.id.clone())
+            .filter(|pane| !kept.contains(pane) && (!unseen.is_empty() || self.is_shown_from_elsewhere(pane))).collect();
+        let (mut ends, _) = self.model.remove_tab(tab);
+        ends.retain(|t| !agents.contains(t) && self.is_there(on(t)));
+        self.end_when_written(ends, person);
+        for pane in &kept { self.detach(pane); }
+        for pane in &alone { self.close_pane(pane, Some(agreed)); }
+        self.close_rest(tab, &unseen, agreed);
     }
 
     /// The close of a layout, with what may end in it. None: all.
@@ -393,6 +570,16 @@ impl AppWindow {
         Intent::Close { what, layout, named, by: self.writer(), now_ms: self.time(machine) }
     }
 }
+
+/// How a program is called that is shown here and that nobody here can name, before the id of its view.
+const NAMELESS: &str = "?";
+
+/// A close that waits until the layouts of these machines are written.
+pub(super) struct WaitingClose { machines: HashSet<String>, command: &'static str, args: Value, person: bool, reply: Option<std::sync::mpsc::Sender<Value>> }
+
+/// What a worktree's spaces end, and what became of it once it is written.
+#[derive(Default)]
+pub(super) struct WorktreeClose { pub ending: Vec<String>, pub hears: Option<std::sync::mpsc::Receiver<Value>>, pub answer: Value }
 
 /// What a question says of each program.
 pub(super) fn groups_of(ends: &Closing) -> Vec<Value> {

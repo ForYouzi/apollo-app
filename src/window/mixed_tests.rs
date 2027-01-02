@@ -234,7 +234,7 @@ fn close_around_unseen(cx: &mut gpui::TestAppContext) {
     assert_eq!((ended(&requests), seen(cx)), (vec!["t4".to_owned()], ["w1:t1: t1 t2", "zeta/w1:t1: zeta/t1", "box/w1:t1: box/t1 t3"].map(str::to_owned).to_vec()));
 
     // The same when the agents of a tab are kept: t2 is no agent, and is seen in the tab of zeta.
-    view.update_in(cx, |this, _, _| for shell in ["t2", "box/t1"] { this.model.agents.remove(shell); });
+    view.update_in(cx, |this, _, _| for shell in ["t2", "box/t1"] { this.model.agents.remove(shell); this.live.insert(shell.into(), json!({"address":shell,"state":"live","labels":{},"foreground":{"pid":1,"argv":["zsh"]}})); });
     run(cx, "pane.move", json!({"pane":"w1:p2","to":"zeta/w1:p1"}));
     run(cx, "tab.new", json!({"space":"w1","focus":false}));
     requests.try_iter().for_each(drop);
@@ -246,7 +246,7 @@ fn close_around_unseen(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, _, _| {
         this.model.agents.remove("zeta/t1");
         let agent = this.model.address_of(&pane).unwrap();
-        this.live.insert("zeta/t1".into(), json!({"address":"zeta/t1","state":"live","labels":{}}));
+        this.live.insert("zeta/t1".into(), json!({"address":"zeta/t1","state":"live","labels":{},"foreground":{"pid":1,"argv":["zsh"]}}));
         this.live.insert(agent.clone(), json!({"address":agent,"state":"live","labels":{}}));
         this.model.agents.insert(agent, crate::model::Agent { word: Some("working".into()), running: true, ..Default::default() });
     });

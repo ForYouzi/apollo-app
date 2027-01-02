@@ -1,4 +1,5 @@
 /// What `with_spaces` answers to the next layouts, instead of a yes. "lost": they are written all the same.
+/// "left": so too, and then another window takes w1 out of its space.
 static ANSWERS: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
 
 /// Two spaces here and one on `box`: `w1` has a tab with two panes and a tab with one. What core is
@@ -12,13 +13,17 @@ fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::App
     let core = crate::apc::with_test_rpc(move |request| {
         let (method, params) = (request["method"].as_str().unwrap().to_owned(), request["params"].clone());
         let _ = send.send((method.clone(), params.clone()));
-        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && let Some(answer) = ANSWERS.lock().unwrap().pop() {
-            if answer == "lost" {
+        if method == "doc.set" && params["name"] == apollo_layout::DOCUMENT && let Some(answer) = ANSWERS.lock().unwrap().pop() && answer != "yes" {
+            if ["lost", "left"].contains(&answer) {
                 let mut documents = crate::apc::TEST_DOCUMENTS.lock().unwrap();
                 let (version, value) = documents.get_mut(&(String::new(), apollo_layout::DOCUMENT.to_owned())).unwrap();
                 (*version, *value) = (*version + 1, params["value"].clone());
+                if answer == "left" {
+                    let out = apollo_layout::Intent::Group { workspace: "w1".into(), group: None };
+                    (*version, *value) = (*version + 1, json!(apollo_layout::Layout::read(value.clone()).unwrap().apply(&out).unwrap().layout));
+                }
             }
-            return Some(Err(json!({"message":answer,"data":{"kind": if answer == "lost" { "unavailable" } else { answer }}})));
+            return Some(Err(json!({"message":answer,"data":{"kind": if ["lost", "left"].contains(&answer) { "unavailable" } else { answer }}})));
         }
         Some(Ok(match method.as_str() {
             "terminal.run" => { started += 1; json!({"address":crate::mirror::qualify(&format!("t{started}"), params["on"].as_str())}) }
