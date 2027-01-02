@@ -130,7 +130,11 @@ impl AppWindow {
         let machine = on(id).map(str::to_owned);
         let what = what(local(id, machine.as_deref()).to_owned());
         // A popup or helper of one window of Apollo TUI only loses its pane.
-        for pane in self.private_panes(machine.as_deref(), &what) { self.shared_too(machine.as_deref(), Intent::Release { pane }); }
+        let private = self.private_panes(machine.as_deref(), &what);
+        let alone = !private.is_empty();
+        for pane in private { self.shared_too(machine.as_deref(), Intent::Release { pane }); }
+        // That was all of it.
+        if alone && self.documents.get(machine.as_deref().unwrap_or("")).is_some_and(|slot| !slot.shared.is_in_it(&what)) { return; }
         let close = self.close_intent(machine.as_deref(), what, limit);
         let close = self.require_document(machine.as_deref()).and_then(|()| {
             let slot = self.documents.get_mut(machine.as_deref().unwrap_or("")).ok_or("its machine is gone")?;

@@ -154,6 +154,8 @@ impl Shared {
         Some(self.sent.iter().any(|sent| sent.number >= number))
     }
 
+    pub fn is_in_it(&self, what: &What) -> bool { has(&self.now, what).is_some() }
+
     /// What ends with the closes of these plans.
     pub fn ends_of(&self, plans: &HashSet<u64>) -> Vec<String> {
         self.waiting.iter().filter(|act| act.plan.is_some_and(|plan| plans.contains(&plan))).flat_map(|act| act.ends.clone()).collect()

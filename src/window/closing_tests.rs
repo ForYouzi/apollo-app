@@ -1115,3 +1115,21 @@ fn worktree_dialog_place(cx: &mut gpui::TestAppContext) {
     it.look(|this| { this.machine_names.insert("id-new".into(), gone.into()); this.live.insert(format!("{gone}/t1"), json!({"state":"live"})); });
     assert!(it.run("agent.focus", json!({"terminal":format!("{gone}/t1")}), true)["error"].as_str().is_some_and(|why| why.contains("gone")));
 }
+
+#[test]
+fn a_helper_of_apollo_tui_loses_only_its_place_and_that_is_no_failure() {
+    in_own_process("close_private");
+}
+
+#[gpui::test]
+fn close_private(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_private") { return; }
+    let mut it = Closer::new(cx);
+    it.look(|this| for t in ["t2", "t3"] { this.live.get_mut(t).unwrap()["labels"] = json!({"tui.popup":"1"}); });
+    for (name, args) in [("pane.close", json!({"pane":"w1:p2"})), ("tab.close", json!({"id":"w1:t2"}))] {
+        let answer = it.script(name, args);
+        assert!(answer["error"].is_null(), "{name}: {answer}");
+    }
+    assert_eq!((it.ended(), it.seen()[0].as_str()), (vec![], "w1:t1: t1"));
+}
