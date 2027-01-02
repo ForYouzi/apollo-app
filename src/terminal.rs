@@ -108,7 +108,15 @@ impl LinkCache {
     }
 }
 
-type Early = Box<dyn FnOnce(&mut TerminalView, &mut Context<TerminalView>)>;
+/// Something that waits for the first picture.
+struct Early {
+    at: Instant,
+    /// The process that it is for, as far as that was known.
+    program: Option<u64>,
+    /// The line that is typed is over with it.
+    ends_line: bool,
+    act: Box<dyn FnOnce(&mut TerminalView, &mut Context<TerminalView>)>,
+}
 
 pub enum TerminalEvent {
     Peek(String),
@@ -123,6 +131,9 @@ pub enum TerminalEvent {
     ContextMenu(Point<Pixels>),
     /// Something the person asked for failed: an error toast.
     Notice { title: String, body: String },
+    /// What was typed while the line was away, or before the terminal was there, is dropped.
+    /// When its last key came, and whether the line was over with it: the window drops the rest.
+    NotSent { last: Instant, is_over: bool, told: bool },
 }
 
 /// Rows of scrollback history as Ghostty's scrollbar reports them. `from_bottom`
@@ -215,7 +226,16 @@ pub struct TerminalView {
     typing: RefCell<Typing>,
     /// What the person typed and pasted before the first picture: only from then on it is known how
     /// the program takes it. None once that came.
-    early: Option<Vec<(Instant, Early)>>,
+    early: Option<Vec<Early>>,
+    /// It could not be attached yet: without a word of who was there, it can be another program by now.
+    not_reached: bool,
+    /// Who was there when it was first attached: until the first picture all that is typed is for this one.
+    first: Option<u64>,
+    /// The process there, by core's last list.
+    program: Option<u64>,
+    /// It is only remembered from the last start, and takes nothing until its machine was read. Some(true): the
+    /// person was told.
+    unread: Option<bool>,
     /// By this core counts what is typed here, also when the view comes back.
     input_id: String,
     /// Asks which program is there, after the line to its machine is back.
@@ -495,6 +515,10 @@ impl TerminalView {
             lost: false,
             typing: RefCell::default(),
             early: Some(Vec::new()),
+            not_reached: false,
+            first: None,
+            program: None,
+            unread: None,
             input_id: format!("{:016x}", std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), ())),
             program_check: None,
             selecting: false,
@@ -709,6 +733,11 @@ impl TerminalView {
                     g.core.focus(attached.channel, true);
                 }
                 drop(g);
+                // What was typed before anybody knew who is there is for this one, and not for the next.
+                if let Some(program) = attached.terminal["pid"].as_u64().filter(|_| self.first.is_none()) {
+                    self.first = Some(program);
+                    if !self.not_reached { for one in self.early.iter_mut().flatten() { one.program.get_or_insert(program); } }
+                }
                 self.send_kept(&attached.terminal, attached.received, cx);
                 if !attached.snapshots { self.do_early(cx); }
                 if let Some(t) = attached.terminal.get("title").and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
@@ -720,11 +749,13 @@ impl TerminalView {
             // Gone for good (removed, finished, unknown) versus a connection problem.
             Err(e) if crate::apc::error_kind(&e) == Some("unavailable") || format!("{e:#}").contains("lost the core") || format!("{e:#}").contains(crate::apc::NO_ANSWER) => {
                 self.lost = true;
+                self.not_reached = true;
                 None
             }
             // It ended between being listed and being attached: its pane goes,
             // like one whose program exits while shown.
             Err(e) if crate::apc::error_kind(&e) == Some("finished") => {
+                self.drop_early(cx);
                 self.ended = Some("finished".into());
                 cx.emit(TerminalEvent::Ended);
                 None
@@ -732,6 +763,7 @@ impl TerminalView {
             Err(e) => {
                 // A failed lookup or reconnect is not evidence the program exited.
                 self.ended = Some(format!("{e:#}"));
+                self.not_reached = true;
                 None
             }
         }
@@ -752,6 +784,10 @@ impl TerminalView {
             cx.emit(TerminalEvent::TitleChanged);
         }
     }
+
+    /// Whether the person typed into it, also when that still waits.
+    #[cfg(test)]
+    pub(crate) fn test_was_typed(&self) -> bool { self.typed_at.get().is_some() || self.early.as_ref().is_some_and(|early| !early.is_empty()) }
 
     #[cfg(test)]
     pub(crate) fn test_vt<R>(&self, look: impl FnOnce(&mut Vt) -> R) -> R { look(&mut self.grid.borrow_mut().vt) }
@@ -910,7 +946,8 @@ impl TerminalView {
             Ok(kept) => self.type_in(&kept),
             Err(why) => {
                 crate::logs::error!("what was typed into {} while apollo-core was away is dropped: {why}", crate::logs::terminal(&self.address));
-                cx.emit(TerminalEvent::Notice { title: "Not sent".into(), body: "What you typed while the line was away did not reach the program. Type it again.".into() });
+                let last = self.typing.borrow().dropping();
+                cx.emit(TerminalEvent::NotSent { last: last.unwrap_or_else(Instant::now), is_over: last.is_none(), told: false });
             }
         }
     }
@@ -1124,6 +1161,7 @@ impl TerminalView {
     }
 
     fn send(&self, bytes: &[u8]) {
+        if self.unread.is_some() { return; }
         self.typed_at.set(Some(Instant::now()));
         self.type_in(bytes);
     }
@@ -1146,28 +1184,65 @@ impl TerminalView {
     /// Whether what the person does waits for the first picture.
     fn waits(&self) -> bool { self.early.is_some() && self.ended.is_none() }
 
-    fn later(&mut self, act: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
-        self.early.get_or_insert_default().push((Instant::now(), Box::new(act)));
+    fn later(&mut self, ends_line: bool, act: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        self.early.get_or_insert_default().push(Early { at: Instant::now(), program: self.first.or(self.program), ends_line, act: Box::new(act) });
+    }
+
+    /// What the window knows of it. `unread`: only from the last start.
+    pub fn listed(&mut self, program: Option<u64>, unread: bool) {
+        self.program = program;
+        if unread != self.unread.is_some() { self.unread = unread.then_some(false); }
+    }
+
+    /// Typed into one that takes nothing yet. That is said once, and the rest of a line doesn't come later.
+    fn refuses(&mut self, ends_line: bool, cx: &mut Context<Self>) -> bool {
+        let Some(told) = self.unread else { return false };
+        self.unread = Some(true);
+        self.typing.get_mut().drop_line(Instant::now(), ends_line);
+        // The window drops the rest of each such line, whatever has the keyboard by then.
+        cx.emit(TerminalEvent::NotSent { last: Instant::now(), is_over: ends_line, told });
+        true
     }
 
     /// The first picture is there.
     fn do_early(&mut self, cx: &mut Context<Self>) {
         let early = self.early.take().unwrap_or_default();
-        if early.first().is_some_and(|(at, _)| at.elapsed() > crate::typing::LONGEST) {
-            return crate::logs::error!("what was typed into {} before it was there is dropped: that took too long", crate::logs::terminal(&self.address));
-        }
-        for (_, act) in early { act(self, cx); }
+        let Some(first) = early.first() else { return };
+        let typing = self.typing.get_mut();
+        let same = early.iter().all(|one| one.program.map_or(!self.not_reached, |program| typing.is_for(program)));
+        let why = if !same { "its program can be another one now" } else if first.at.elapsed() > crate::typing::LONGEST { "that took too long" } else {
+            for one in early { (one.act)(self, cx); }
+            return;
+        };
+        self.early_dropped(&early, why, cx);
+    }
+
+    fn early_dropped(&mut self, early: &[Early], why: &str, cx: &mut Context<Self>) {
+        let Some(last) = early.last() else { return };
+        self.typing.get_mut().drop_line(last.at, last.ends_line);
+        crate::logs::error!("what was typed into {} before it was there is dropped: {why}", crate::logs::terminal(&self.address));
+        cx.emit(TerminalEvent::NotSent { last: last.at, is_over: last.ends_line, told: false });
+    }
+
+    /// The window let a key through: nothing of a dropped line comes any more.
+    pub fn line_begins(&mut self) { self.typing.get_mut().drop_line(Instant::now(), true); }
+
+    /// It never comes.
+    fn drop_early(&mut self, cx: &mut Context<Self>) {
+        if let Some(early) = self.early.as_mut().map(std::mem::take) { self.early_dropped(&early, "it is not there", cx); }
     }
 
     /// Whether what is typed goes to the program, now or when it is back.
     fn takes_typing(&self) -> bool {
-        self.is_attached() || self.typing.borrow().keeps(Instant::now())
+        self.unread.is_none() && (self.is_attached() || self.typing.borrow().keeps(Instant::now()))
     }
 
-    fn type_text(&mut self, text: &str) {
+    fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let ends_line = crate::typing::ends_line(text.as_bytes());
+        if self.refuses(ends_line, cx) { return; }
         if self.waits() {
             let text = text.to_owned();
-            return self.later(move |this, _| this.send(text.as_bytes()));
+            return self.later(ends_line, move |this, _| this.send(text.as_bytes()));
         }
         self.send(text.as_bytes());
     }
@@ -1315,7 +1390,9 @@ impl TerminalView {
     }
 
     fn paste_item(&mut self, item: ClipboardItem, cx: &mut Context<Self>) {
-        if self.waits() { return self.later(|this, cx| this.paste_item(item, cx)); }
+        let ends_line = item.text().is_some_and(|text| crate::typing::ends_line(text.as_bytes()));
+        if self.refuses(ends_line, cx) { return; }
+        if self.waits() { return self.later(ends_line, |this, cx| this.paste_item(item, cx)); }
         if let Some(paths) = copied_files(&item) {
             self.dropped(paths, cx);
         } else if let Some(text) = item.text() {
@@ -1346,6 +1423,7 @@ impl TerminalView {
 
     /// Ctrl+V: a remote image, clipboard text on Windows, or the key itself.
     pub fn paste_image(&mut self, cx: &mut Context<Self>) {
+        if self.refuses(false, cx) { return; }
         if self.send_image(cx) {
             return;
         }
@@ -1566,7 +1644,7 @@ impl TerminalView {
         Ok(())
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.find_field_focused(window, cx) && ev.keystroke.key == "escape" {
             self.close_search(window, cx);
             cx.stop_propagation();
@@ -1577,9 +1655,11 @@ impl TerminalView {
             // leak its keystrokes into the shell running in this terminal.
             return;
         }
-        if self.waits() && !ev.keystroke.modifiers.platform {
+        if (self.unread.is_some() || self.waits()) && !ev.keystroke.modifiers.platform {
+            let ends_line = key_bytes_with_alt_override(self.grid.borrow_mut().modes(), ev, false).is_some_and(|bytes| crate::typing::ends_line(&bytes));
+            if self.refuses(ends_line, cx) { return cx.stop_propagation(); }
             let ev = ev.clone();
-            self.later(move |this, cx| { this.send_key_event(&ev, false, cx); });
+            self.later(ends_line, move |this, cx| { this.send_key_event(&ev, false, cx); });
             return cx.stop_propagation();
         }
         if self.send_key_event(ev, false, cx) {
@@ -3793,7 +3873,7 @@ impl EntityInputHandler for TerminalView {
         // be a way around that (see `key_down`); with the terminal focused,
         // input methods type into the program as usual.
         if !self.find_field_focused(window, cx) {
-            self.type_text(text);
+            self.type_text(text, cx);
         }
         cx.notify();
     }
@@ -3939,7 +4019,7 @@ impl Render for TerminalView {
                 // `send:<text>` bindings from keys.json type into this terminal.
                 match a.id().strip_prefix("send:") {
                     Some(_) if this.find_field_focused(window, cx) => cx.stop_propagation(),
-                    Some(text) => this.type_text(text),
+                    Some(text) => this.type_text(text, cx),
                     None => cx.propagate(),
                 }
             }))
@@ -4581,8 +4661,8 @@ mod tests {
         use gpui::*;
         let view = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "box/t1".into(), (40, 5), cx));
         let told = cx.new(|cx| {
-            cx.subscribe(&view, |told: &mut Vec<String>, _, event: &super::TerminalEvent, _| if let super::TerminalEvent::Notice { title, .. } = event { told.push(title.clone()); }).detach();
-            Vec::new()
+            cx.subscribe(&view, |told: &mut usize, _, event: &super::TerminalEvent, _| if matches!(event, super::TerminalEvent::NotSent { told: false, .. }) { *told += 1; }).detach();
+            0
         });
         for (typed, notices) in [("", 0), ("make release", 1)] {
             view.update(cx, |view, cx| {
@@ -4592,8 +4672,111 @@ mod tests {
                 view.send_kept(&json!({"pid":8}), Some(0), cx); // Another program.
             });
             cx.run_until_parked();
-            assert_eq!(told.read_with(cx, |told, _| told.len()), notices, "{typed:?}");
+            assert_eq!(told.read_with(cx, |told, _| *told), notices, "{typed:?}");
         }
+    }
+
+    /// What is typed before the first picture goes to the program that the person saw in the list, all of it, or nowhere.
+    #[gpui::test]
+    fn what_was_typed_before_it_was_there_goes_to_its_program_or_is_told(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        let old = crate::typing::LONGEST + Duration::from_secs(1);
+        for (case, listed, program, not_reached, ago, typed, goes, notices) in [
+            ("just started", None, 7, false, Duration::ZERO, "ab", "abc\rd", 0),
+            ("as listed", Some(7), 7, true, Duration::ZERO, "ab", "abc\rd", 0),
+            ("another program", Some(7), 8, false, Duration::ZERO, "ab", "d", 1),
+            ("nobody knows who was there", None, 7, true, Duration::ZERO, "ab", "d", 1),
+            ("too long", Some(7), 7, false, old, "ab", "d", 1),
+            ("a whole line, too long", Some(7), 7, false, old, "a\r", "c\rd", 1),
+            ("nothing was typed", None, 8, true, old, "", "c\rd", 0),
+        ] {
+            let (sent, frames) = std::sync::mpsc::channel();
+            let core = crate::apc::with_test_frames(move |frame| drop(sent.send(frame)), |_| None);
+            let view = cx.new(|cx| TerminalView::attach_with_mode(core, "box/t1".into(), (40, 5), true, cx));
+            let told = cx.new(|cx| {
+                cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if matches!(event, TerminalEvent::NotSent { told: false, .. }) { *told += 1; }).detach();
+                0
+            });
+            view.update(cx, |view, cx| {
+                view.listed(listed, false);
+                if not_reached { view.attached(Err(crate::apc::RpcError(json!({"message":"no line","data":{"kind":"unavailable"}})).into()), (40, 5), cx); }
+                let press = |view: &mut TerminalView, text: &str, cx: &mut Context<TerminalView>| for key in text.chars() { view.type_text(&key.to_string(), cx); };
+                press(view, typed, cx);
+                // The first one a while ago: somebody went on typing.
+                if let Some(first) = view.early.as_mut().unwrap().first_mut() { first.at = Instant::now().checked_sub(ago).unwrap(); }
+                let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(0), channel: 7, stream: async_channel::unbounded().1, terminal: json!({"pid": program}), size_control: true, snapshots: false };
+                view.attached(Ok(attached), (40, 5), cx);
+                press(view, "c\rd", cx);
+                view.grid.borrow().core.send(7, 99, &[]);
+            });
+            cx.run_until_parked();
+            let mut seen = String::new();
+            loop {
+                let frame: Vec<u8> = frames.recv_timeout(Duration::from_secs(5)).unwrap();
+                if frame[..4] != [7, 0, 0, 0] { continue; }
+                match frame[4] { crate::apc::DATA => seen.push_str(std::str::from_utf8(&frame[9..]).unwrap()), 99 => break, _ => {} }
+            }
+            assert_eq!((seen.as_str(), told.read_with(cx, |told, _| *told)), (goes, notices), "{case}");
+        }
+    }
+
+    /// Typed before the first picture, for the program that was there first. One that never comes is told, too.
+    #[gpui::test]
+    fn what_waits_for_the_first_picture_is_for_the_first_program_there(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        for (case, before, programs, told) in [("the same one", true, vec![7, 7], 0), ("another one after the line was lost", true, vec![7, 8], 1), ("it ended", true, vec![], 1),
+            ("typed when the first one was there", false, vec![7, 8], 1), ("so, and it is the same", false, vec![7, 7], 0)] {
+            let core = crate::apc::with_test_frames(|_| {}, |_| None);
+            let view = cx.new(|cx| TerminalView::attach_with_mode(core, "box/t1".into(), (40, 5), true, cx));
+            let notices = cx.new(|cx| {
+                cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if let TerminalEvent::NotSent { is_over, told: false, .. } = event { assert!(!is_over); *told += 1; }).detach();
+                0
+            });
+            view.update(cx, |view, cx| {
+                if before { view.type_text("r", cx); }
+                for (i, program) in programs.iter().enumerate() {
+                    let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(0), channel: 7, stream: async_channel::unbounded().1, terminal: json!({"pid": program}), size_control: true, snapshots: i == 0 };
+                    view.attached(Ok(attached), (40, 5), cx);
+                    if i == 0 && !before { view.type_text("r", cx); }
+                }
+                if programs.is_empty() { view.attached(Err(crate::apc::RpcError(json!({"message":"gone","data":{"kind":"finished"}})).into()), (40, 5), cx); }
+            });
+            cx.run_until_parked();
+            assert_eq!(notices.read_with(cx, |told, _| *told), told, "{case}");
+        }
+    }
+
+    #[gpui::test]
+    fn one_that_is_only_remembered_takes_no_typing_until_its_machine_was_read(cx: &mut gpui::TestAppContext) {
+        use super::*;
+        let (view, cx) = cx.add_window_view(|_, cx| TerminalView::attach_with_mode(crate::apc::offline(), "box/t1".into(), (40, 5), true, cx));
+        let told = cx.new(|cx| {
+            cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if matches!(event, TerminalEvent::NotSent { told: false, .. }) { *told += 1; }).detach();
+            0
+        });
+        // The window hears of each, as it drops the rest of a line.
+        let lines = cx.new(|cx| {
+            cx.subscribe(&view, |lines: &mut Vec<bool>, _, event: &TerminalEvent, _| if let TerminalEvent::NotSent { is_over, .. } = event { lines.push(*is_over); }).detach();
+            Vec::new()
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.listed(None, true);
+            for key in ["l", "s", "enter", "m"] { view.key_down(&KeyDownEvent { keystroke: Keystroke::parse(key).unwrap(), is_held: false, prefer_character_input: false }, window, cx); }
+            view.type_text("x", cx);
+            view.paste_item(ClipboardItem::new_string("pasted".into()), cx);
+            view.paste_image(cx);
+            assert!(view.send_key("a", cx).is_err() && view.paste_text("a").is_err());
+            assert!(!view.test_was_typed(), "nothing waits for it");
+            view.listed(None, true);
+        });
+        cx.run_until_parked();
+        assert_eq!(told.read_with(cx, |told, _| *told), 1, "said once");
+        lines.read_with(cx, |lines, _| assert_eq!(lines[..4], [false, false, true, false], "{lines:?}"));
+        view.update_in(cx, |view, _, cx| {
+            view.listed(Some(7), false);
+            view.type_text("x", cx);
+            assert!(view.test_was_typed());
+        });
     }
 
     #[gpui::test]

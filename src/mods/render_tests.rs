@@ -1082,8 +1082,16 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     let gone = tree(cx, 56, "unreachable", "working", "");
     for text in ["devbox \u{b7} away 2m", "Was working \u{b7} 2m ago"] { assert!(gone.contains(text), "{text}: {gone}"); }
     // A theme's color can have an alpha of its own.
-    let faint = part(cx, "machines", 268, "unreachable", "blocked", "", &|v| v.get_mut("theme").unwrap()["blocked"] = json!("#ff990080"));
-    assert!(faint.contains("#ff9900cc") && !faint.contains("#ff990080cc"), "the one you are in, stronger: {faint}");
+    let pale = |v: &mut BTreeMap<String, Value>| { let theme = v.get_mut("theme").unwrap(); (theme["blocked"], theme["accent"]) = (json!("#ff990080"), json!("#00aaff")); };
+    let faint = part(cx, "machines", 268, "unreachable", "blocked", "", &|v| { pale(v); let spaces = v.get_mut("spaces").unwrap(); (spaces[0]["active"], spaces[1]["active"]) = (json!(true), json!(false)); });
+    assert!(faint.contains(".border_color[Str(\"#ff990055\")]") && !faint.contains("#ff99008055"), "{faint}");
+    // The one you are in has the frame that says so, away or not. Inside it says that it is away.
+    for (px, more) in [(268, ""), (56, ""), (268, "this.spaces.machines[0].why = 'a different core answers there (\"new\")';")] {
+        let front = part(cx, "machines", px, "unreachable", "blocked", more, &pale);
+        let at = front.find("Str(\"machine-devbox\")").unwrap();
+        let frame = &front[front[..at].rfind(".border_color").unwrap()..at];
+        assert!(frame.contains("#00aaff") && !front.contains("#ff990055") && front[at..].contains(if more.is_empty() { "away" } else { "rebuilt" }) && front[at..].contains("#ff990080"), "{px} {more}: {front}");
+    }
     // A layout of the person's own keeps its two lists, and they claim nothing either.
     for px in [268, 56] {
         let list = part(cx, "agents", px, "unreachable", "working", "", &|_| {});
@@ -1734,14 +1742,12 @@ fn the_question_before_a_close_names_what_ends_and_what_runs_on(cx: &mut TestApp
     let mut p = props();
     for (key, value) in [("title", json!("Close Shop?")), ("command", json!({"name": "space.close", "args": {"id": "s1"}})), ("changed", json!(true)), ("starts", json!(1)),
         ("groups", json!([{"title":"These end now","tone":"blocked","programs":["t1"]}, {"title":"These run on","tone":"foreground","programs":["devbox/t1"]}, {"title":"More","tone":"foreground","programs":many}]))] { p[key] = value; }
-    let mut values = fixture(true, p, updates("current", "current"));
+    // As it was when it asked: an address can be another one's by now.
     let program = json!({"key":"pi","name":"Pi","icon":null,"tint":true,"agent":true});
-    let agent = |address: &str, name: &str| json!({"address":address,"status":"blocked","program":program,"names":{"short":name}});
-    values.insert("agents".into(), json!([agent("t1", "Fix the login"), agent("devbox/t1", "Orders API")]));
-    values.insert("terminals".into(), json!([]));
-    values.insert("machines".into(), json!([{"name":null,"connected":true},{"name":"devbox","connected":false}]));
+    p["about"] = json!({"t1":{"name":"Fix the login","status":"blocked","program":program,"machine":null,"away":false,"place":"Docs"},"devbox/t1":{"name":"Orders API","status":"blocked","program":program,"machine":"devbox","away":true,"place":null}});
+    let values = fixture(true, p, updates("current", "current"));
     let tree = describe_with_values(cx, &staged, "mods/confirm", values, None).unwrap();
-    for text in ["Close Shop?", "Something changed meanwhile. Please look again.", "Close Shop", "These end now", "Fix the login", "Needs you", "This computer", "and 1 that is only just starting", "These run on", "Orders API", "Needed you", "devbox", "t10", "t19"] {
+    for text in ["Close Shop?", "Something changed meanwhile. Please look again.", "Close Shop", "These end now", "Fix the login", "in Docs", "Needs you", "This computer", "and 1 that is only just starting", "These run on", "Orders API", "Needed you", "devbox", "t10", "t19"] {
         assert!(tree.contains(&format!("text \"{text}\"")), "{text}: {tree}");
     }
 }

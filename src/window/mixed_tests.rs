@@ -153,19 +153,17 @@ fn close_mixed(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     assert_eq!(seen(cx), ["w1:t2: t3 t1 box/t1", "w2:t1: t4", "zeta/w1:t1: zeta/t1 t2"]);
 
-    // What runs on this computer closes, also t2, which is seen in a tab of zeta. The tab here stays with what box runs.
-    let ends = view.update_in(cx, |this, _, _| this.closing_of(&["w1".into()], false).stays.len());
-    assert_eq!(ends, 0);
+    // What runs on this computer closes, also t2, which is seen in a tab of zeta. What box runs is seen there again.
+    let ends = view.update_in(cx, |this, _, _| this.closing(&super::closing::Closes::Parts(vec!["w1".into()])).unwrap().stays);
+    assert_eq!(ends, ["box/t1"]);
     run(cx, "space.close", json!({"id":"w1","confirmed":true}));
     assert_eq!(ended(&requests), ["t1", "t2", "t3"]);
-    assert_eq!(seen(cx), ["w1:t2: box/t1", "w2:t1: t4", "zeta/w1:t1: zeta/t1"]);
+    assert_eq!(seen(cx), ["w2:t1: t4", "zeta/w1:t1: zeta/t1", "box/w1:t1: box/t1"]);
     // Its place there goes with it, and not only when somebody tidies.
     let showing = |cx: &mut gpui::VisualTestContext, machine: &str| view.update_in(cx, |this, _, _| panes_of(this, machine)).iter().filter(|pane| pane.ends_with("shows")).count();
-    assert_eq!((showing(cx, ""), showing(cx, "zeta")), (1, 0));
-    // Then what runs on box: the tab that showed it goes, too.
+    assert_eq!((showing(cx, ""), showing(cx, "zeta")), (0, 0));
     run(cx, "space.close", json!({"id":"box/w1","confirmed":true}));
     assert_eq!((ended(&requests), seen(cx)), (vec!["box/t1".to_owned()], vec!["w2:t1: t4".to_owned(), "zeta/w1:t1: zeta/t1".to_owned()]));
-    assert_eq!(showing(cx, ""), 0);
 }
 
 #[test]
@@ -236,7 +234,7 @@ fn close_around_unseen(cx: &mut gpui::TestAppContext) {
     assert_eq!((ended(&requests), seen(cx)), (vec!["t4".to_owned()], ["w1:t1: t1 t2", "zeta/w1:t1: zeta/t1", "box/w1:t1: box/t1 t3"].map(str::to_owned).to_vec()));
 
     // The same when the agents of a tab are kept: t2 is no agent, and is seen in the tab of zeta.
-    view.update_in(cx, |this, _, _| for shell in ["t2", "box/t1"] { this.model.agents.remove(shell); });
+    view.update_in(cx, |this, _, _| for shell in ["t2", "box/t1"] { this.model.agents.remove(shell); this.live.insert(shell.into(), json!({"address":shell,"state":"live","labels":{},"foreground":{"pid":1,"argv":["zsh"]}})); });
     run(cx, "pane.move", json!({"pane":"w1:p2","to":"zeta/w1:p1"}));
     run(cx, "tab.new", json!({"space":"w1","focus":false}));
     requests.try_iter().for_each(drop);
@@ -248,7 +246,7 @@ fn close_around_unseen(cx: &mut gpui::TestAppContext) {
     view.update_in(cx, |this, _, _| {
         this.model.agents.remove("zeta/t1");
         let agent = this.model.address_of(&pane).unwrap();
-        this.live.insert("zeta/t1".into(), json!({"address":"zeta/t1","state":"live","labels":{}}));
+        this.live.insert("zeta/t1".into(), json!({"address":"zeta/t1","state":"live","labels":{},"foreground":{"pid":1,"argv":["zsh"]}}));
         this.live.insert(agent.clone(), json!({"address":agent,"state":"live","labels":{}}));
         this.model.agents.insert(agent, crate::model::Agent { word: Some("working".into()), running: true, ..Default::default() });
     });
@@ -327,6 +325,13 @@ fn alone_elsewhere(cx: &mut gpui::TestAppContext) {
         answer
     };
     let seen = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| tabs_seen(this));
+    // A space whose programs are all seen elsewhere is no entry, and the others keep the place that space.move takes.
+    let places = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, cx| { this.publish(cx); crate::mods::published("spaces").as_array().unwrap().iter().map(|s| format!("{} {}", s["index"], s["id"].as_str().unwrap())).collect::<Vec<_>>() });
+    let pane = run(cx, "pane.move", json!({"pane":"zeta/w1:p1","to":"w2:p1"}))["pane"].clone();
+    assert_eq!(places(cx), ["1 w1", "2 w2", "4 box/w1"]);
+    run(cx, "pane.move", json!({"pane":pane,"to":"tab"}));
+    assert_eq!(places(cx), ["1 w1", "2 w2", "3 zeta/w1", "4 box/w1"]);
+
     let pane = run(cx, "pane.move", json!({"pane":"box/w1:p1","to":"w2:p1"}))["pane"].clone();
     run(cx, "pane.close", json!({"pane":"w2:p1"}));
     requests.try_iter().for_each(drop);

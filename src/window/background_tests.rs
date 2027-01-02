@@ -38,7 +38,7 @@ fn close_and_keep(cx: &mut gpui::TestAppContext) {
     assert!(run(cx, "tab.close", json!({"id":"t","keep_agents":"yes"}))["error"].as_str().unwrap().contains("true or false"));
     requests.try_iter().count();
     // t1 has an agent of its own (t3), and a shell beside it (t2).
-    assert_eq!(run(cx, "tab.close", json!({"id":"t","keep_agents":true})), json!({"ok":true}));
+    assert_eq!(run(cx, "tab.close", json!({"id":"t","keep_agents":true})), json!({"ok":true,"runs_on":["t1","t3"]}));
     let told: Vec<_> = requests.try_iter().collect();
     assert_eq!(ended(&told), ["t2"], "the shell ends, and no agent");
     // One write has all of it: nothing that dies in between ends an agent, or leaves the shell.
@@ -52,7 +52,11 @@ fn close_and_keep(cx: &mut gpui::TestAppContext) {
     let back = |a: &str| (a.to_owned(), true, "local".to_owned());
     assert_eq!(listed(cx, &view), [("t9".into(), false, "local".into()), back("t1"), back("t3")], "with the one that it started");
     // The last tab takes its space along. Only agents were in it: nothing ends, so nobody is asked.
-    assert_eq!(run(cx, "tab.close", json!({"keep_agents":true})), json!({"ok":true}));
+    // It was written behind what the window still had to write, and a script hears then what runs on.
+    let (told, hears) = std::sync::mpsc::channel();
+    let said = view.update_in(cx, |this, window, cx| this.run_command("tab.close", json!({"keep_agents":true}), false, &mut Some(told), window, cx));
+    cx.run_until_parked();
+    assert_eq!((said, hears.try_recv().unwrap()), (json!({"ok":true}), json!({"ok":true,"runs_on":["t9"]})));
     assert_eq!(ended(&requests.try_iter().collect::<Vec<_>>()), [""; 0]);
     view.update_in(cx, |this, _, _| assert!(this.model.spaces.is_empty() && detached(this) == [("t1", "s"), ("t9", "s")]));
     // Its space is gone. No other one is there: it gets a new one.
@@ -71,8 +75,9 @@ fn close_and_keep(cx: &mut gpui::TestAppContext) {
         assert!(asked["detail"].as_str().unwrap().ends_with("1 pane ends, its agents keep running"), "{asked}");
         assert_eq!(asked["command"]["name"], "tab.close");
         this.run("tab.close", asked["command"]["args"].clone(), window, cx);
-        assert!(this.model.spaces.is_empty() && detached(this).len() == 2);
     });
+    cx.run_until_parked();
+    view.update_in(cx, |this, _, _| assert!(this.model.spaces.is_empty() && detached(this).len() == 2));
 }
 
 #[test]
@@ -345,7 +350,8 @@ fn close_and_keep_more(cx: &mut gpui::TestAppContext) {
             this.terminals_listed(json!({"terminals":live}), window, cx);
             // The second one has only a shell.
             let args = json!({"id": if stopped { "t" } else { "u" }, "keep_agents": true, "confirmed": true});
-            assert_eq!(this.run_as("tab.close", args, false, window, cx), json!({"ok":true}));
+            let answer = this.run_as("tab.close", args, false, window, cx);
+            assert_eq!((&answer["ok"], answer["runs_on"].is_array()), (&json!(true), stopped), "{answer}");
         });
         cx.run_until_parked();
         let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();

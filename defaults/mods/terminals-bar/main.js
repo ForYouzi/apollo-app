@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, theme, home, layout, openOverlay, settings, window as win } from "apollo";
+import { spaces, panes, machines, machineLabel, run, theme, home, layout, openOverlay, settings, window as win } from "apollo";
 
 const C = {
   tray: "#1d1f22",
@@ -27,6 +27,10 @@ function lead(all, id) {
   const mine = all.filter((p) => p.tab === id);
   return mine.find((p) => p.focused) ?? mine.find((p) => p.program?.agent) ?? mine[0];
 }
+
+// The other machines that something in a tab runs on, as its panes show it now: the tab has one sign for them, crossed out while one is away.
+const isAway = (machine) => machines().some((m) => m.name === machine && !m.connected);
+const machinesIn = (id, all) => [...new Set(all.filter((p) => p.tab === id).map((p) => p.shown || p.terminal || p.pane || "").filter((of) => of.includes("/")).map((of) => of.split("/")[0]))];
 
 // The program's tile from the app's table: its color, its glyph (or logo) on it.
 function tile(t, p) {
@@ -106,19 +110,35 @@ export default class TerminalsBar extends View {
 
   rest(id, on, cx) {
     this.resting?.cancel();
-    this.resting = on && this.pressed && this.pressed !== id ? cx.timer.after(500, () => { this.resting = null; if (this.pressed) run("tab.drag", { id: this.pressed, to: id }); }) : null;
+    this.resting = on && this.pressed && this.pressed !== id ? cx.timer.after(300, () => { this.resting = null; if (this.pressed) run("tab.drag", { id: this.pressed, to: id }); }) : null;
+  }
+
+  // The app drags a pane. It only has to hear which tab the pointer is over, or that it is beside them.
+  over(id, on) {
+    if (panes().some(p => p.dragged)) run("pane.drag", on ? { over: id } : { over: id, leave: true });
+  }
+
+  // From the + to the free part, and back, it stays beside the tabs.
+  free(part, on) {
+    // The end of a hover can be left out, after a key for one. So each start is told, and nothing is kept for the next drag.
+    this.beside ??= new Set();
+    if (!panes().some(p => p.dragged)) { this.beside.clear(); return; }
+    if (on) this.beside.add(part); else this.beside.delete(part);
+    if (on || !this.beside.size) this.over("new", on);
   }
 
   render() {
     const t = theme();
     const space = spaces().find((p) => p.active);
     if (!space) return div();
-    const all = panes();
+    const all = panes(), dragged = all.some((p) => p.dragged), mark = (s) => s.bg(`${t.accent}2e`);
+    if (!dragged) this.beside?.clear();
     const w = win() ?? {};
 
     const tab = (c) => {
       const p = lead(all, c.id);
       const where = folder(p?.cwd);
+      const far = machinesIn(c.id, all), lost = far.some(isAway);
       return own(h_flex())
         .id(`tm-${c.id}`)
         .flex_shrink(1)
@@ -134,13 +154,16 @@ export default class TerminalsBar extends View {
         .cursor_pointer()
         .text_size("normal")
         .when(c.active, (el) => el.bg(C.tab).border_color(C.tabEdge))
-        .when(!c.active, (el) => el.border_color("#00000000").hover((s) => s.bg(C.hover)))
+        .when(!c.active, (el) => el.border_color("#00000000"))
+        .when(!c.active || dragged, (el) => el.hover((s) => dragged ? mark(s) : s.bg(C.hover)))
         .on_click(() => run("tab.select", { id: c.id }))
         .on_mouse_down("left", () => this.press(c.id))
-        .on_hover((on, cx) => this.rest(c.id, on, cx))
+        .on_hover((on, cx) => { this.rest(c.id, on, cx); this.over(c.id, on); })
         .on_mouse_down("right", () =>
           openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }),
         )
+        .when(far.length > 0, (el) => el.child(div().id(`tm-far-${c.id}`).flex_none().when(!dragged, (el) => el.tooltip(far.map((m) => `${machineLabel(m)}${isAway(m) ? " (away)" : ""}`).join(", ")))
+          .child(svg(`mods/workspace-chrome/${lost ? "server-off" : "server"}.svg`).size(14).text_color(lost ? t.blocked : C.dim))))
         .child(tile(t, p))
         .child(
           h_flex()
@@ -191,9 +214,9 @@ export default class TerminalsBar extends View {
           // A space on several machines has a part on each, with the same mark.
           .children((space.group ? spaces().filter((s) => s.group === space.group) : [space]).flatMap((part) => part.tabs.map((c) => tab({ ...c, part, active: c.active && part.id === space.id })))),
       )
-      .child(div().flex_1())
+      .child(div().id("tm-free").flex_1().h_full().on_hover((on) => this.free("free", on)).when(dragged, (el) => el.hover(mark)))
       .child(iconButton("tm-keys", "command", () => run("app.palette")))
-      .child(iconButton("tm-new", "plus", () => run("tab.new", { space: space.id })))
+      .child(iconButton("tm-new", "plus", () => run("tab.new", { space: space.id })).on_hover((on) => this.free("new", on)))
       .when(Boolean(w.buttons), (el) =>
         el.child(
           h_flex()

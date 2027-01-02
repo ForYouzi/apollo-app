@@ -3,7 +3,7 @@
 use super::*;
 use crate::brand::NAME;
 use crate::mirror::local;
-use apollo_layout::{Group, Intent, Source, What};
+use apollo_layout::{Group, Intent, Source};
 
 impl AppWindow {
     /// The layouts in the order that every client has: this computer, then the machines as core lists them.
@@ -14,9 +14,17 @@ impl AppWindow {
         let cores: Vec<String> = names.iter().map(|name| if name.is_empty() { crate::mirror_sync::computer(&self.core).to_owned() } else { self.sure(name) }).collect();
         let sources: Vec<Source> = names.iter().zip(&cores).map(|(name, core)| {
             let slot = &self.documents[name];
-            Source { core, layout: slot.seen.as_ref().unwrap_or(slot.shared.layout()), fresh: slot.available, now_ms: slot.clock.now_ms() }
+            Source { core, layout: slot.seen.as_ref().unwrap_or(slot.shared.layout()), fresh: slot.available && slot.seen.is_none(), now_ms: slot.clock.now_ms() }
         }).collect();
         then(&names, &sources)
+    }
+
+    /// Only those that were just read: what is written comes from these alone.
+    fn with_fresh<T>(&self, then: impl FnOnce(&[String], &[Source]) -> T) -> T {
+        self.with_sources(|names, from| {
+            let (names, from): (Vec<_>, Vec<_>) = names.iter().cloned().zip(from.iter().copied()).filter(|(_, source)| source.fresh).unzip();
+            then(&names, &from)
+        })
     }
 
     /// Each to the layout that it is for.
@@ -27,9 +35,9 @@ impl AppWindow {
     /// A part that was away, or that an older client renamed, gets the name that counts.
     pub(super) fn agree_on_names(&mut self) {
         let now_ms = self.time(None);
-        // Also by the time of a name that was seen on one that is away: the last one that a person gave counts. Only what was
-        // just read is written, and only there does a name without a time count, which an older client gives.
-        let writes = self.with_sources(|names, from| named(names, apollo_layout::late_names(from, now_ms)));
+        // Only of what was just read: a time that was saved or is old decides nothing. A newer name on a machine that is
+        // away counts when that is back and says it.
+        let writes = self.with_fresh(|names, from| named(names, apollo_layout::late_names(from, now_ms)));
         self.share_all(writes);
     }
 
@@ -49,23 +57,122 @@ impl AppWindow {
             return self.share_name(id, apollo_layout::What::Workspace, name);
         };
         let now_ms = self.time(None);
-        let writes = self.with_sources(|names, from| named(names, apollo_layout::rename(from, &group, (!name.is_empty()).then_some(name), now_ms)));
+        let writes = self.with_fresh(|names, from| named(names, apollo_layout::rename(from, &group, (!name.is_empty()).then_some(name), now_ms)));
         self.share_all(writes);
     }
 
-    /// `space.join`: two spaces on different machines become one.
-    pub(super) fn join_spaces(&mut self, args: &Value) -> Result<Value, String> {
+    /// `space.join`: two spaces on different machines become one. Each of both is written by itself, first the one whose mark
+    /// stays: when another window took one out or joined it with something else meanwhile, the rest is not done.
+    pub(super) fn join_spaces(&mut self, args: &Value, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
+        let (steps, holds) = match self.join_steps(args) { Ok(steps) => steps, Err(why) => return json!({ "error": why }) };
+        let reply = reply.take();
+        cx.spawn_in(window, async move |this, cx| {
+            let (mut done, mut out, mut written_at) = (Ok(()), Vec::new(), holds);
+            for step in steps {
+                let named = step.named;
+                let at = Joins { machine: step.machine.clone(), workspace: step.workspace.clone(), group: step.group.clone() };
+                let had = step.had.clone();
+                let (told, written) = async_channel::bounded(1);
+                let begun = this.update_in(cx, |this, window, cx| { let begun = this.join_step(step, told); this.sync(window, cx); begun }).unwrap_or_else(|_| Err("the window closed".into()));
+                let result = match begun { Ok(()) => written.recv().await.unwrap_or_else(|_| Err(crate::shared::NotWritten::Never("the window closed".into()))).map_err(|why| why.to_string()), Err(why) => Err(why) };
+                // What did not get there is not written later either.
+                let result = result.map_err(|why| {
+                    let sent = this.update(cx, |this, _| this.forget_mark(&at)).unwrap_or_default();
+                    if sent { format!("{why}. It was sent, so it is not known whether {} has it: look there when it is back", if at.machine.is_empty() { "this computer".to_owned() } else { this.update(cx, |this, _| this.named(&at.machine)).ok().flatten().map_or_else(|| "that machine".to_owned(), |name| machines::label(&name)) }) } else { why }
+                });
+                let (is_in, left) = this.update(cx, |this, _| (this.has_mark(&at), this.named(&at.machine).or(at.machine.is_empty().then(String::new)).is_some_and(|name| this.is_there((!name.is_empty()).then_some(name.as_str())) && this.mark_in(&name, &at.workspace) != had))).unwrap_or_default();
+                match result {
+                    Ok(()) if is_in => if named { written_at.push(at); },
+                    // The two that were named decide.
+                    result if named => { done = Err(result.err().unwrap_or_else(|| "another window changed it meanwhile".into())); break; }
+                    // Another part that was taken out meanwhile stays out.
+                    _ if left => {}
+                    Ok(()) => out.push((at, "another window changed it".to_owned())),
+                    Err(why) => out.push((at, why)),
+                }
+                // Each answer can also say that somebody wrote after it.
+                if !this.update(cx, |this, _| written_at.iter().all(|at| this.has_mark(at))).unwrap_or_default() { done = Err("another window changed it meanwhile".into()); break; }
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                let out: Vec<_> = out.iter().map(|(at, why)| json!({ "space": this.named_address(&crate::mirror::qualify(&at.workspace, (!at.machine.is_empty()).then_some(at.machine.as_str()))), "why": why })).collect();
+                let mut answer = done.map_or_else(|why| json!({ "error": format!("They are not joined: {why}.") }), |()| json!({ "ok": true }));
+                if answer["error"].is_null() && !out.is_empty() { answer["not_joined"] = out.into(); }
+                match (reply, answer["error"].as_str(), answer["not_joined"].as_array()) {
+                    (Some(reply), ..) => { let _ = reply.send(answer); }
+                    (None, Some(why), _) => this.command_error("space.join", why, window, cx),
+                    (None, None, Some(out)) => {
+                        let parts: Vec<_> = out.iter().map(|one| format!("{}: {}", one["space"].as_str().and_then(shared::on).map_or_else(|| "This computer".to_owned(), machines::label), one["why"].as_str().unwrap_or_default())).collect();
+                        this.layout_notice("Joined, but not all of it", &format!("{}.", parts.join(". ")), window, cx);
+                    }
+                    _ => {}
+                }
+            });
+        }).detach();
+        json!({ "ok": true })
+    }
+
+    /// One part gets the mark, if it still has the one that it had when the person asked.
+    fn join_step(&mut self, step: JoinStep, told: crate::shared::Tell) -> Result<(), String> {
+        let machine = if step.machine.is_empty() { String::new() } else { self.named(&step.machine).ok_or("its machine is gone")? };
+        let on = (!machine.is_empty()).then_some(machine.as_str());
+        if self.mark_in(&machine, &step.workspace) != step.had { return Err("another window changed it meanwhile".into()); }
+        self.share_and_tell(on, Intent::Group { workspace: step.workspace, group: Some(step.group) }, Some(told)).map(drop)
+    }
+
+    /// Whether that space has this mark now.
+    pub(super) fn has_mark(&self, at: &Joins) -> bool {
+        let machine = if at.machine.is_empty() { Some(String::new()) } else { self.named(&at.machine) };
+        machine.is_some_and(|machine| self.mark_in(&machine, &at.workspace).as_ref() == Some(&at.group.id))
+    }
+
+    /// A mark that did not get there is given up. Whether it was sent, so that nobody knows.
+    fn forget_mark(&mut self, at: &Joins) -> bool {
+        let machine = if at.machine.is_empty() { Some(String::new()) } else { self.named(&at.machine) };
+        let Some(slot) = machine.as_ref().and_then(|machine| self.documents.get_mut(machine)) else { return false };
+        let sent = slot.shared.forget_mark(&at.workspace, &at.group.id).unwrap_or(false);
+        self.show_layouts(machine.as_deref().filter(|machine| !machine.is_empty()));
+        sent
+    }
+
+    /// A new part whose space gets its mark only now: when that is written.
+    pub(super) fn part_waits(&mut self, launch: &TerminalLaunch) -> Option<(Joins, async_channel::Receiver<crate::shared::Written>)> {
+        let LaunchTarget::Space { group: Some(joins), .. } = &launch.target else { return None };
+        let joins = Joins::clone(joins);
+        let machine = self.named(&joins.machine).filter(|_| !joins.machine.is_empty());
+        if self.documents.get(machine.as_deref().unwrap_or(""))?.shared.is_saved() { return None; }
+        let (told, marked) = async_channel::bounded(1);
+        let intent = Intent::Mark { workspace: joins.workspace.clone(), group: joins.group.clone() };
+        // What it says is heard there.
+        let _ = self.share_and_tell(machine.as_deref(), intent, Some(told));
+        Some((joins, marked))
+    }
+
+    /// What was just read says how a space is called, or its folder and programs do. One that is away can have another name by now.
+    pub(super) fn fresh_name(&self, id: &str) -> Option<String> {
+        let mut space = self.model.space(id)?.clone();
+        if let Some(group) = &space.group {
+            space.name = self.with_fresh(|_, from| apollo_layout::joined(from).into_iter().find(|one| one.group.as_ref() == Some(group)).and_then(|one| one.name)).unwrap_or_default();
+        }
+        Some(self.model.space_name(&space, &home()))
+    }
+
+    pub(super) fn mark_in(&self, machine: &str, workspace: &str) -> Option<String> {
+        self.documents.get(machine)?.shared.layout().workspaces.iter().find(|space| space.id == workspace)?.group().map(|group| group.id)
+    }
+
+    fn join_steps(&self, args: &Value) -> Result<(Vec<JoinStep>, Vec<Joins>), String> {
         let one = Self::owned(args, "id").or_else(|| self.model.active_space().map(|space| space.id.clone())).ok_or("no space to join")?;
         let other = Self::arg(args, "with").ok_or("space.join needs with: the id of a space on another machine")?.to_owned();
         for id in [&one, &other] {
             let space = self.model.space(id).ok_or_else(|| format!("no space {id:?}"))?;
             self.can_be_a_part(space.machine.as_deref())?;
-            self.require_document(space.machine.as_deref())?;
+            // All parts of both get the mark and the name.
+            for part in self.model.parts(id) { self.require_document(part.machine.as_deref())?; }
         }
         // Nobody named it: it keeps the name that it shows.
-        let name = self.model.space(&one).map(|space| self.model.space_name(space, &home()));
+        let name = self.fresh_name(&one);
         let (now_ms, random) = (self.time(None), crate::shared::random());
-        let writes = self.with_sources(|names, from| {
+        let writes = self.with_fresh(|names, from| {
             let at = |id: &str| names.iter().position(|name| *name == shared::on(id).unwrap_or_default());
             let (first, second) = at(&one).zip(at(&other)).ok_or("That machine is not in the list.")?;
             let (one, other) = ((first, local(&one, shared::on(&one))), (second, local(&other, shared::on(&other))));
@@ -74,8 +181,21 @@ impl AppWindow {
                 why => why.to_string(),
             })
         })?;
-        self.share_all(writes);
-        Ok(json!({ "ok": true }))
+        let mut steps: Vec<_> = writes.into_iter().filter_map(|(machine, intent)| {
+            let Intent::Group { workspace, group: Some(group) } = intent else { return None };
+            let named = [&one, &other].into_iter().any(|id| (shared::on(id).unwrap_or_default(), local(id, shared::on(id))) == (machine.as_str(), workspace.as_str()));
+            let had = self.mark_in(&machine, &workspace);
+            let stays = had.as_ref() == Some(&group.id);
+            Some(((!named, !stays), JoinStep { machine: if machine.is_empty() { machine } else { self.sure(&machine) }, workspace, group, had, named }))
+        }).collect();
+        steps.sort_by_key(|(order, _)| *order);
+        let steps: Vec<_> = steps.into_iter().map(|(_, step)| step).collect();
+        // One that has the mark and the name already is not written, and has to keep them.
+        let group = steps.first().map(|step| step.group.clone());
+        let holds = [&one, &other].into_iter().map(|id| (shared::on(id).map(|machine| self.sure(machine)).unwrap_or_default(), local(id, shared::on(id)).to_owned()))
+            .filter(|(machine, workspace)| !steps.iter().any(|step| (&step.machine, &step.workspace) == (machine, workspace)))
+            .filter_map(|(machine, workspace)| Some(Joins { machine, workspace, group: group.clone()? })).collect();
+        Ok((steps, holds))
     }
 
     /// Not on a device of an Apollo Network.
@@ -122,7 +242,9 @@ impl AppWindow {
         let group = self.mark(&space, true)?;
         let folder = folder.map(|folder| Self::from_home(folder.trim(), on.as_deref()));
         let mut launch = self.prepare_space(group.name.as_deref().unwrap_or_default(), folder, Some(name), argv, task, on, focus, window);
-        if let LaunchTarget::Space { group: of, .. } = &mut launch.target { *of = Some(Box::new(group)); }
+        if let LaunchTarget::Space { group: of, .. } = &mut launch.target {
+            *of = Some(Box::new(Joins { machine: from.as_deref().map(|machine| self.sure(machine)).unwrap_or_default(), workspace: local(&space, from.as_deref()).to_owned(), group }));
+        }
         Ok(launch)
     }
 
@@ -131,11 +253,14 @@ impl AppWindow {
     pub(super) fn mark(&mut self, id: &str, named: bool) -> Result<Group, String> {
         let space = self.model.space(id).ok_or_else(|| format!("no space {id:?}"))?;
         self.can_be_a_part(space.machine.as_deref())?;
+        // Of one that is away nobody knows whether it is still in there.
+        self.require_document(space.machine.as_deref())?;
+        if self.documents.get(space.machine.as_deref().unwrap_or("")).is_some_and(|slot| slot.seen.is_some()) { return Err("its machine was not read yet: try again in a moment".into()); }
         let workspace = local(id, space.machine.as_deref()).to_owned();
         let there = self.documents.get(space.machine.as_deref().unwrap_or("")).and_then(|slot| slot.shared.layout().workspaces.iter().find(|one| one.id == workspace));
         let has = there.ok_or_else(|| format!("the layout has no space {id:?}"))?.group();
         if let Some(group) = has.clone().filter(|group| !named || group.name.is_some()) { return Ok(group); }
-        let (machine, name) = (space.machine.clone(), self.model.space_name(space, &home()));
+        let (machine, name) = (space.machine.clone(), self.fresh_name(id).unwrap_or_default());
         let group = Group { id: format!("g-{:016x}", crate::shared::random()), name: named.then_some(name), named_ms: self.time(machine.as_deref()), extra: Default::default() };
         if let Some(has) = has {
             let group = Group { id: has.id, ..group };
@@ -147,189 +272,12 @@ impl AppWindow {
     }
 }
 
-/// What ends when spaces close. Each is an address, with its machine.
-#[derive(Default)]
-pub(super) struct Closing {
-    now: Vec<String>,
-    /// Programs on a machine that is away: helpers of what ends now. Core ends them when it is back.
-    later: Vec<String>,
-    /// What closing can't reach.
-    pub(super) stays: Vec<String>,
-    /// Programs that are only just being started, by what the layout calls that.
-    starts: Vec<String>,
-    /// How many of the helpers that end are not done.
-    undone: usize,
-}
+/// A space and the mark that it has to have for a new part of it. The machine by its id.
+#[derive(Clone)]
+pub(super) struct Joins { machine: String, workspace: String, pub(super) group: Group }
 
-impl Closing {
-    fn all(&self) -> impl Iterator<Item = &String> { [&self.now, &self.later, &self.starts].into_iter().flatten() }
-
-    fn is_more_than(&self, named: Option<&HashSet<String>>) -> bool { named.is_some_and(|named| self.all().any(|one| !named.contains(one))) }
-
-    /// Each program is named, but for the plain case: all of it ends now, on one machine, with no helper that is not done,
-    /// and the person was not asked before.
-    fn each(&self, changed: bool) -> bool {
-        let machines: HashSet<_> = self.now.iter().map(|t| shared::on(t)).collect();
-        changed || self.undone > 0 || machines.len() > 1 || !self.later.is_empty() || !self.stays.is_empty()
-    }
-
-    /// Says that helpers that are not done end with these. None: there are none.
-    fn also(&self) -> Option<String> {
-        match self.undone {
-            0 => None,
-            1 => Some("1 agent started here is not done and ends too.".into()),
-            n => Some(format!("{n} agents started here are not done and end too.")),
-        }
-    }
-}
-
-impl AppWindow {
-    pub(super) fn is_there(&self, machine: Option<&str>) -> bool { self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.available) }
-
-    /// What ends with these, each with its helpers. A helper on a machine that is away doesn't end now.
-    pub(super) fn what_ends(&self, ends: Vec<String>, stays: Vec<String>, starts: Vec<String>) -> Closing {
-        let own = ends.len();
-        let mut ends = self.kill_targets(ends);
-        ends[own..].sort();
-        let undone = ends[own..].iter().filter(|t| matches!(self.model.status(t), Some("working" | "blocked"))).count();
-        let (helpers, later): (Vec<_>, _) = ends.split_off(own).into_iter().partition(|t| self.is_there(shared::on(t)));
-        ends.extend(helpers);
-        Closing { now: ends, later, stays: self.kill_targets(stays), starts, undone }
-    }
-
-    /// What closing a tab, a pane or one program does now: these are the programs in it.
-    pub(super) fn closing_programs(&self, programs: Vec<String>, tab: Option<&str>) -> Closing {
-        let (ends, stays) = programs.into_iter().partition(|t| self.is_there(shared::on(t)));
-        self.what_ends(ends, stays, tab.map(|tab| self.starts_in(tab, What::Tab)).unwrap_or_default())
-    }
-
-    fn starts_in(&self, id: &str, what: fn(String) -> What) -> Vec<String> {
-        let machine = shared::on(id);
-        let ops = self.documents.get(machine.unwrap_or("")).map(|slot| slot.shared.starts_in(&what(local(id, machine).to_owned()))).unwrap_or_default();
-        ops.into_iter().map(|op| crate::mirror::qualify(&op, machine)).collect()
-    }
-
-    /// What closing these parts does now.
-    pub(super) fn closing_of(&self, parts: &[String], all: bool) -> Closing {
-        let (here, away): (Vec<_>, Vec<_>) = parts.iter().filter_map(|id| self.model.space(id)).partition(|space| self.is_there(space.machine.as_deref()));
-        // By where they run, not by where they are seen. All of a space is also what its tabs show of other machines.
-        let inside = |spaces: &[&model::Space]| spaces.iter().flat_map(|space| self.programs_in(&space.id)).collect::<Vec<_>>();
-        let (mut ends, mut stays) = (inside(&here), inside(&away));
-        for (_, address) in here.iter().filter(|_| all).flat_map(|space| self.from_elsewhere_in(&space.tabs)) {
-            let list = if self.is_there(shared::on(&address)) { &mut ends } else { &mut stays };
-            if !list.contains(&address) { list.push(address); }
-        }
-        self.what_ends(ends, stays, here.iter().flat_map(|space| self.starts_in(&space.id, What::Workspace)).collect())
-    }
-
-    /// Asks a person before a tab, a pane or a program ends with helpers that are not done, or with something that
-    /// the question before (`named`) didn't name. Whether it asks: then nothing ends now.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn asks_first(&mut self, title: &str, command: &str, mut args: Value, given: &Value, ends: &Closing, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<bool, String> {
-        let changed = ends.is_more_than(agreed(given).as_ref());
-        if !person { return if changed { Err(format!("{command}: something would end that is not in named")) } else { Ok(false) }; }
-        if !changed && (given["confirmed"] == true || ends.undone == 0) { return Ok(false); }
-        args["confirmed"] = true.into();
-        self.ask_what_ends(title.to_owned(), ends.also().unwrap_or_default(), command, args, ends, ends.each(changed), changed, window, cx);
-        Ok(true)
-    }
-
-    /// Somebody put something else there before it was written: it asks again, and closes if nothing is in it any more.
-    pub(super) fn ask_again(&mut self, what: What, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        let id = |id: &str| crate::mirror::qualify(id, machine);
-        let (command, target, id) = match &what {
-            What::Workspace(space) => ("space.close", "id", id(space)),
-            What::Tab(tab) => ("tab.close", "id", id(tab)),
-            What::Pane(pane) => ("pane.close", "pane", self.seen_at(&id(pane)).unwrap_or_else(|| id(pane))),
-            What::Detached(_) => return,
-        };
-        self.dispatch(command, &json!({ target: id, "confirmed": true, "named": [] }), true, window, cx);
-    }
-
-    /// `space.close`: with an id only that part, with `all` every part of it. What a person was asked about
-    /// is in `named`: when something else would end by now, it asks again.
-    pub(super) fn close_space(&mut self, args: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        let (id, given) = (Self::owned(args, "id"), args["id"].is_null());
-        let id = id.or_else(|| self.model.active_space().map(|space| space.id.clone())).ok_or("no space to close")?;
-        let space = self.model.space(&id).ok_or_else(|| format!("no space {id:?}"))?.clone();
-        let whole: Vec<String> = self.model.parts(&id).iter().map(|part| part.id.clone()).collect();
-        // A key or the palette means the space as it stands there. One on a single machine is all of it.
-        let all = args["all"].as_bool().unwrap_or(person && given) || whole.len() == 1;
-        let parts = if all { whole.clone() } else { vec![id.clone()] };
-        let reached: Vec<String> = parts.iter().filter(|id| self.is_there(shared::on(id))).cloned().collect();
-        // It says why it can't.
-        if reached.is_empty() { self.require_document(space.machine.as_deref())?; }
-        let (ends, named) = (self.closing_of(&parts, all), agreed(args));
-        let changed = ends.is_more_than(named.as_ref());
-        if args["confirmed"] != true || changed {
-            if !person { return Err("space.close ends its terminals: pass confirmed: true".into()); }
-            self.ask_to_close(&id, all, &parts, whole.len() > 1, &ends, changed, window, cx);
-            return Ok(());
-        }
-        for part in &reached {
-            let mut addresses = self.programs_in(part);
-            if all { addresses.extend(self.model.space(part).map(|space| self.from_elsewhere_in(&space.tabs)).unwrap_or_default().into_iter().map(|(_, address)| address).filter(|address| self.is_there(shared::on(address)))); }
-            self.end_when_written(addresses, person);
-            self.close_part(part, all.then_some(&reached), named.as_ref());
-        }
-        Ok(())
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn ask_to_close(&mut self, id: &str, all: bool, parts: &[String], joined: bool, ends: &Closing, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(space) = self.model.space(id) else { return };
-        let name = self.model.space_name(space, &home());
-        let tabs: Vec<_> = parts.iter().filter_map(|id| self.model.space(id)).flat_map(|space| &space.tabs).collect();
-        // What runs here and is seen in a tab elsewhere counts, and not the other way round when only this part closes.
-        let seen: Vec<_> = tabs.iter().flat_map(|tab| model::addresses(&tab.root)).collect();
-        let panes = tabs.iter().flat_map(|tab| tab.root.panes()).filter(|pane| all || !self.is_shown_from_elsewhere(&pane.id)).count()
-            + parts.iter().flat_map(|part| self.programs_in(part)).filter(|address| !seen.contains(address)).count();
-        let many = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
-        let mut detail = format!("{name} \u{2014} {}, {}", many(tabs.len(), "tab"), many(panes, "terminal"));
-        if let Some(also) = ends.also() { detail += &format!(". {also}"); }
-        let each = joined || ends.each(changed);
-        let title = match space.machine.as_deref() {
-            _ if !each => "Close space?".to_owned(),
-            _ if all => format!("Close {name}?"),
-            machine => format!("Close {name} on {}?", machine.map_or_else(|| "this computer".to_owned(), machines::label)),
-        };
-        self.ask_what_ends(title, detail, "space.close", json!({ "id": id, "all": all, "confirmed": true }), ends, each, changed, window, cx);
-    }
-
-    /// The question before something ends. The answer says what it is for. `each`: with the name of each program.
-    #[allow(clippy::too_many_arguments)]
-    fn ask_what_ends(&mut self, title: String, detail: String, command: &str, mut args: Value, ends: &Closing, each: bool, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        args["named"] = json!(ends.all().collect::<Vec<_>>());
-        let mut props = json!({ "title": title, "detail": detail, "command": { "name": command, "args": args }, "changed": changed });
-        let mut high = 0;
-        if each {
-            let groups = groups_of(ends);
-            high = 124 + groups.iter().map(|group| 36 + 26 * group["programs"].as_array().map_or(0, Vec::len)).sum::<usize>() + if ends.starts.is_empty() { 0 } else { 26 } + if changed { 32 } else { 0 };
-            (props["groups"], props["starts"]) = (json!(groups), ends.starts.len().into());
-        }
-        let mut spec = json!({ "mod": "confirm", "kind": "dialog", "width": if high > 0 { 520 } else { 380 }, "props": props });
-        if high > 0 { spec["height"] = high.min(640).into(); }
-        self.open_overlay(mods::new_overlay_id(), spec, window, cx);
-    }
-}
-
-/// What a question says of each program.
-pub(super) fn groups_of(ends: &Closing) -> Vec<Value> {
-    let mut away: Vec<_> = ends.later.iter().filter_map(|t| shared::on(t)).map(machines::label).collect();
-    away.sort();
-    away.dedup();
-    let group = |any: bool, title: String, tone: &str, all: &[String]| any.then(|| json!({ "title": title, "tone": tone, "programs": all }));
-    [
-        group(!ends.now.is_empty() || !ends.starts.is_empty(), "These end now".into(), "blocked", &ends.now),
-        group(!ends.later.is_empty(), format!("These end when {} is back: their starter closes", away.join(" and ")), "working", &ends.later),
-        group(!ends.stays.is_empty(), "These run on".into(), "foreground", &ends.stays),
-    ].into_iter().flatten().collect()
-}
-
-/// What the question to the person named, if it was one.
-pub(super) fn agreed(args: &Value) -> Option<HashSet<String>> {
-    args["named"].as_array().map(|all| all.iter().filter_map(|one| one.as_str().map(str::to_owned)).collect())
-}
+/// What a join writes for one part. The machine by its id, and the mark that the part had.
+struct JoinStep { machine: String, workspace: String, group: Group, had: Option<String>, named: bool }
 
 /// By the names of the machines.
 fn named(names: &[String], writes: Vec<(usize, Intent)>) -> Vec<(String, Intent)> {

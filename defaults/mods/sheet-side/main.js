@@ -205,7 +205,7 @@ export default class SheetSide extends View {
   // Where the active pane runs: a tab can show programs of other machines. undefined: nothing is in front.
   machineInFront(sp) {
     const pane = panes().find(p => p.focused), space = sp.find(s => s.active);
-    return pane?.terminal ? machineOf({ address: pane.terminal }) : space ? space.machine ?? null : undefined;
+    return pane?.terminal ? machineOf({ address: pane.shown ?? pane.terminal }) : space ? space.machine ?? null : undefined;
   }
 
   stripButtons(t) {

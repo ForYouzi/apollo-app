@@ -80,7 +80,7 @@ export function playSound(sound: string): null;
  *   new and open without a branch or path, and remove without confirmed, open their dialog; ask() gives what the others found or made.
  * Tabs: tab.new {name?, space?, machine?, folder?, argv?, task?, focus?, env?} (argv: an agent, task: its first message)
  *   or {name?, space?, mod, props?, focus?} (a tab whose only pane is a mod),
- *   tab.close {id?, confirmed?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.merge {id?, to, place?, focus?} (the whole tab beside a pane or a tab), tab.drag {id, to?} (a tab bar, on mouse down; to: the tab the pointer rests on), tab.select {index | id},
+ *   tab.close {id?, confirmed?, keep_agents?} (keep_agents: true: its agents run on in the background), tab.rename {id?, name}, tab.move {id?, index | by} (by: -1 left, 1 right, wrapping), tab.merge {id?, to, place?, focus?} (the whole tab beside a pane or a tab), pane.drag {over, leave?} (a tab bar, while a pane is dragged: over a tab, or "new"), tab.drag {id, to?} (a tab bar, on mouse down; to: the tab the pointer rests on), tab.select {index | id},
  *   tab.next, tab.prev.
  * New spaces and tabs take focus by default. Boolean focus: false keeps the shown
  * space, selected tab and keyboard focus; background tabs are appended in creation order.
@@ -168,6 +168,8 @@ export interface TabInfo {
 
 export interface SpaceInfo {
   id: string;
+  /** Its place among all spaces, from 1, as space.move takes it. One whose programs are all seen in tabs of other
+   *  spaces is not listed and has a place, too, so a number can be missing. space.select counts otherwise: whole spaces. */
   index: number;
   /** Its name, or where its first terminal is now (repo, else folder, "~" at home)
    *  when nobody named it. */
@@ -329,6 +331,9 @@ export interface PaneInfo {
   /** Its folder and its number in the space, "storefront #1"; for a mod pane, the space and that number.
    *  The number stays until the pane closes. */
   default_name: string;
+  /** What terminal.show put in the place of its own terminal, or null. `shown ?? terminal` is what a person sees
+   *  there, and where that runs. */
+  shown?: string | null;
   /** The agent this pane shows now (its own terminal's, or a swapped-in one's), or null. */
   agent_terminal?: string | null;
   /** The name someone gave that agent (`agent.rename`), or null. */
@@ -349,6 +354,8 @@ export interface PaneInfo {
   veil?: number;
   /** The app's top-center grip can rearrange this pane. False when zoomed or alone. */
   movable: boolean;
+  /** A person drags it now. A tab bar says with `pane.drag` which tab the pointer is over, and marks that. */
+  dragged?: boolean;
   /** History scroll for a terminal pane's attached view; null for mod panes / alt-screen. Live. */
   scroll?: PaneScroll | null;
   /** Solid program background as #rrggbb under an opted-in header, including

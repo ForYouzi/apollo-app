@@ -65,10 +65,10 @@ export default class Pane extends View {
     // What the header says fades with the pane. What its agent needs doesn't.
     const rest = 1 - (p.veil ?? 0);
     const pic = icon(p.program, 14, t.foreground);
-    // On another machine: which one, and the space. Red while it is away.
-    const machine = p.terminal?.includes("/") ? p.terminal.split("/")[0] : null;
-    const away = Boolean(machine) && machines().some(m => m.name === machine && !m.connected);
-    const st = away ? null : p.status; // Away, nothing says how it is now.
+    // What it shows now is on another machine: which one, and the space. Red while it is away.
+    const on = id => id?.includes("/") ? id.split("/")[0] : null, isAway = name => Boolean(name) && machines().some(m => m.name === name && !m.connected);
+    const machine = on(p.shown ?? p.terminal), away = isAway(machine);
+    const st = away || isAway(on(p.terminal)) ? null : p.status; // Away, nothing says how it is now. The status is that of its own terminal.
     const place = machine && spaces().find(s => s.tabs?.some(tab => tab.id === p.tab))?.name;
     const step = () => div().flex_none().opacity(rest).text_color(t.dim).child("›");
     return h_flex()

@@ -98,6 +98,8 @@ impl AppWindow {
         let known: std::collections::BTreeSet<String> = self.documents.keys().filter(|name| !name.is_empty()).cloned().chain(self.machines_off.keys().cloned()).collect();
         if !args["machine"].is_null() && !args["machine"].is_string() { return Err("machine is a name, in quotes".into()); }
         if let Some(asked) = Self::arg(args, "machine").filter(|m| !m.trim().is_empty()) {
+            // A notice keeps its id.
+            if let Some(name) = self.machine_names.get(asked).filter(|name| known.contains(*name)) { return Ok(name.clone()); }
             return known.get(asked).or_else(|| known.get(&plain(asked))).cloned().ok_or_else(|| format!("no machine {asked:?}; known: {}", known.iter().cloned().collect::<Vec<_>>().join(", ")));
         }
         if let Some(shown) = self.model.active_space().and_then(|s| s.machine.clone()).filter(|m| known.contains(m)) { return Ok(shown); }
@@ -182,7 +184,7 @@ impl AppWindow {
                     if !person { return json!({ "error": "machine.remove forgets how to reach it: pass confirmed: true" }); }
                     // A member of the person's network is let in by an invite alone.
                     let detail = if mods::machine_record(&machine)["network"] == true { "This device will need a new invite to rejoin." } else { "Its terminals keep running there. Add it again to see them." };
-                    self.confirm(&format!("Remove {}?", label(&machine)), detail, "machine.remove", json!({ "machine": machine, "confirmed": true }), window, cx);
+                    self.confirm(&format!("Remove {}?", label(&machine)), detail, "machine.remove", json!({ "machine": self.sure(&machine), "confirmed": true }), window, cx);
                     return json!({ "ok": true });
                 }
                 self.machine_job(name, machine, reply, { let machine = target.clone(); move |core| call(core, "machine.rm", json!({ "machine": machine })) }, move |_, result, _, _| {

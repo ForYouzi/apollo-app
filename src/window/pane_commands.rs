@@ -58,9 +58,12 @@ impl AppWindow {
             return self.step_pane(&pane, side);
         }
         let focus = Self::focus(args);
-        let axis = match args.get("place").filter(|p| !p.is_null()) {
-            None => Axis::Row,
-            Some(place) => match place.as_str() { Some("right") => Axis::Row, Some("down") => Axis::Column, _ => return Err(format!("pane.move place is \"right\" or \"down\", not {place}")) },
+        let (axis, before) = match args.get("place").filter(|p| !p.is_null()).map_or(Some("right"), Value::as_str) {
+            Some("left") => (Axis::Row, true),
+            Some("right") => (Axis::Row, false),
+            Some("up") => (Axis::Column, true),
+            Some("down") => (Axis::Column, false),
+            _ => return Err(format!("pane.move place is \"left\", \"right\", \"up\" or \"down\", not {}", args["place"])),
         };
         let (space, tab) = match (self.model.space_of(&pane), self.model.tab_of(&pane)) {
             (Some(space), Some(tab)) if tab.root.find(&pane).is_some_and(Node::is_pane) => (space, tab),
@@ -82,7 +85,11 @@ impl AppWindow {
                 Some(there) if there.id == to => (to != space.id || !alone).then(|| new_tab(to)),
                 Some(_) => {
                     let beside = self.model.tab(to).map_or_else(|| Some(to.to_owned()).filter(|to| *to != pane), |t| t.focused_pane().filter(|_| t.id != tab.id));
-                    beside.map(|beside| Self::beside(&beside, axis, 0.5))
+                    beside.map(|beside| {
+                        let mut spot = Self::beside(&beside, axis, 0.5);
+                        if let Spot::Beside { before: first, .. } = &mut spot { *first = before; }
+                        spot
+                    })
                 }
             },
         };
@@ -251,15 +258,17 @@ impl AppWindow {
     pub(super) fn alert_soon(&mut self, terminal: String, alert: model::Alert, window: &mut Window, cx: &mut Context<Self>) {
         self.alerts_seen += 1;
         let number = self.alerts_seen;
-        self.alerts_soon.insert(terminal.clone(), (number, alert));
+        let sure = self.sure_address(&terminal);
+        self.alerts_soon.insert(sure.clone(), (number, alert));
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(ALERT_WAIT).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 // A newer one of this terminal took its place.
-                if this.alerts_soon.get(&terminal).is_none_or(|(n, _)| *n != number) { return; }
-                this.alerts_soon.remove(&terminal);
+                if this.alerts_soon.get(&sure).is_none_or(|(n, _)| *n != number) { return; }
+                this.alerts_soon.remove(&sure);
+                let Some(terminal) = this.named_address(&sure) else { return };
                 let word = this.model.agents.get(&terminal).and_then(|a| a.word.clone());
-                let looking = this.window_active && this.visible_addresses().contains(&terminal);
+                let looking = this.window_active && !this.is_peeking() && this.visible_addresses().contains(&terminal);
                 let waits = match (alert, word.as_deref()) {
                     (model::Alert::Blocked, Some("blocked" | "error")) => true,
                     (model::Alert::Done, Some("working" | "blocked" | "error")) | (model::Alert::Blocked, _) => false,
@@ -272,14 +281,16 @@ impl AppWindow {
 
     /// `agent.alert`: to the agent that rang last and still waits, as a click on its message goes.
     pub(super) fn go_to_alert(&mut self, person: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.alerted.retain(|a| self.live.contains_key(a) && matches!(self.model.status(a), Some("blocked" | "done")));
+        let mut alerted = std::mem::take(&mut self.alerted);
+        alerted.retain(|a| self.named_address(a).is_some_and(|a| self.live.contains_key(&a) && matches!(self.model.status(&a), Some("blocked" | "done"))));
+        self.alerted = alerted;
         let shown = self.shown_agent().filter(|_| self.shows_agent()).or_else(|| self.model.address_of(&self.model.focused_pane()?));
         // One that is in front already waits for an answer, not for this.
-        let Some(terminal) = self.alerted.iter().rev().find(|a| Some(*a) != shown.as_ref()).cloned() else {
+        let Some((sure, terminal)) = self.alerted.iter().rev().filter_map(|a| Some((a.clone(), self.named_address(a)?))).find(|(_, a)| Some(a) != shown.as_ref()) else {
             if !person { self.fail("no agent needs you"); }
             return;
         };
-        let about = |action: &Value| action["args"]["terminal"] == terminal.as_str();
+        let about = |action: &Value| action["args"]["terminal"] == sure.as_str();
         let messages: Vec<String> = self.overlays.iter().filter(|o| o.kind == OverlayKind::Toast && o.instance.as_ref().is_some_and(|i| about(&i.props["action"]))).map(|o| o.id.clone())
             .chain(self.notification_actions.iter().filter(|(_, action)| about(action)).map(|(id, _)| id.clone())).collect();
         for id in messages { self.close_overlay(&id, window, cx); }

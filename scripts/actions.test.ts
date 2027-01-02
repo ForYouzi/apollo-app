@@ -153,6 +153,16 @@ test("what the menus do is in the palette", () => {
   world.spaces.splice(1, 1, space);
 });
 
+test("a pane that is alone in its tab has a way to a tab of its own only when it runs on another machine", () => {
+  const titles = (more: object[]) => { world.panes.push(...more as any[]); const found = items({ tab: "move", target: { pane: "p9" } }).map(([title]: any) => title); world.panes.splice(-more.length); return found; };
+  const here = { pane: "p9", tab: "b3", terminal: "t9" }, there = { ...here, terminal: "devbox/t9" }, of = { ...here, tab: "devbox/d1", terminal: "devbox/t9" };
+  (world.spaces.at(-1) as any).tabs = [{ id: "devbox/d1" }];
+  expect([here, there, of, { ...of, terminal: "t9" }, { ...here, terminal: null }].map((pane) => titles([pane]).includes("To a new tab"))).toEqual([false, true, false, true, false]);
+  expect(titles([there])).toEqual(["To a new tab", "To another tab…"]);
+  expect(titles([here, { ...here, pane: "p8" }])).toContain("To a new tab");
+  (world.spaces.at(-1) as any).tabs = [];
+});
+
 test("what a key does is in the palette, with that key", async () => {
   for (const [file, platform] of [["defaults/keys.json", "linux"], ["defaults/keys.macos.json", "macos"]]) {
     world.platform = platform;

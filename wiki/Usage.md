@@ -17,17 +17,17 @@ Agents come back in the same conversation: see [Back in the conversation](#back-
 
 If the folder of an agent is gone when it should come back, its pane waits and keeps the conversation. A notification says which folder is missing. The agent starts by itself when the folder is there again. To start it in another folder, click the notification, or choose **Start in another folder…** in the command palette. An agent may find a conversation only in the folder it belongs to.
 
-Programs go on while apollo-core restarts, or while the line to another machine is away. What you type or paste meanwhile goes to the same program when it is back, all of it and in order. After 10 seconds, with more than 64 KB, or when another program runs there, all of it is dropped, so that half a line never runs. `app.log` says so. With an apollo-core older than 0.1.0 on another machine, nothing you type meanwhile is kept.
+Programs go on while apollo-core restarts, or while the line to another machine is away. What you type or paste meanwhile goes to the same program when it is back, all of it and in order. After 10 seconds, with more than 64 KB, or when another program runs there, all of it is dropped, so that half a line never runs. A notice names the pane, and a click on it goes there. With an apollo-core older than 0.1.0 on another machine, nothing you type meanwhile is kept.
 
 In the default layout, a line marks the tab you are in. A spinner shows that an agent works in a tab, and a dot that it needs you or is done. The `#2` after a name is the number for the key that goes there. On Windows, a shield marks tabs that run as administrator. Double-click a tab to rename it. Double-click a pane's header to rename its agent, or the pane when no agent runs there. F2 always renames the pane. Right-click a space for **New tab**, **Move up**, **Move down** and more.
 
-Move a pane to another tab, a new tab or another space with **Move pane to…** in the command palette. Its program runs on, and always on the machine where it was started.
+Drag a pane by its header onto a tab: the tab opens, and you choose the place as in the same tab. Let go over the tab itself and the pane goes to the right of the active one there; over **+** or the free part of the bar it gets a tab of its own. Esc puts everything back. Any other key ends the drag too, and goes nowhere. The drag also ends when a machine it is about gets another name or goes. **Move pane to…** in the command palette does the same, and also moves a pane to another space. Its program runs on, and always on the machine where it was started.
 
 Arrange the panes of a tab with the mouse or the keyboard:
 
 - **One step.** **Move pane left**, **right**, **up** and **down** move the pane you are in past or into what is beside it, or out of its row or column. Two panes side by side can so stand one above the other. The keys are Cmd+Alt+Shift and an arrow on macOS, and Alt+Shift+H, J, K or L elsewhere. A `keys.json` that you changed keeps what it has. **Swap pane with…** lets two panes trade places.
 - **Drag a pane** by its header. Near a side of another pane it goes beside that one, and in the middle the two trade places. At the edge of the tab it goes beside all others. Esc stops it.
-- **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for half a second first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab.
+- **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for a moment first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab.
 - **Take a pane out again** with **Move pane to a new tab**.
 
 ### A space on several machines
@@ -39,7 +39,7 @@ A space can have agents and terminals on this computer and on other machines. Ea
 - **Take a machine out** in the same menu. What ran there is then a space of its own.
 - **A machine sign** at the left of a tab says that something in it runs on another machine. The header of a pane names the machine. While a machine is away, its sign is red and crossed out.
 - **One tab can show programs of several machines.** Drag a tab of another machine into it, or use **Move tab into…** and **Move pane to…**. Each program runs on where it is. A split beside one starts on that one's machine. **Move pane to a new tab** gives it back a tab of its own. Close it there and it ends; while its machine is away, only its pane goes and the program runs on.
-- **Close the space**, or only what runs on one machine. Apollo first says what ends now, what ends when a machine is back, and what runs on. If something else is there by the time you answer, it asks again. What runs on a machine that is away is not closed, also not later.
+- **Close the space**, or only what runs on one machine. Apollo first says what ends now, what ends when a machine is back, and what runs on. It names the place of a program that you see in another tab. A program of another space that is only shown here goes back to its own tab. If anything is different by the time you answer, it asks again. What runs on a machine that is away is not closed, also not later.
 
 Devices of your Apollo Network keep their spaces for themselves. Programs never move to another machine: only where you see them changes.
 
@@ -124,7 +124,7 @@ A conversation that is open in two terminals comes back in the newer one; the ot
 
 ### Agents in the background
 
-An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. When agents that it started end too and still work or wait for you, Apollo asks first and names everything that ends, also an agent on a machine that is away, which ends when that machine is back. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
+An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. When agents that it started end too and still work or wait for you, Apollo asks first and names everything that ends, also an agent on a machine that is away, which ends when that machine is back. For one agent, right-click its card and choose **Keep in the background**. It asks too when something in the tab runs on, as its machine is away or you moved it to another tab. The last tab takes its space along. Apollo asks first when something in it ends. While a program in the tab is only just starting, Apollo does not close it this way: try again in a moment.
 
 These agents are in the group **Background** at the end of the list, with those that they started below them. A pinned one stays under **Pinned**. An agent that a script or Apollo TUI left without a pane is there, too. They count and alert like every other agent, and the keys, the picker (**Go to space or tab…**) and the command palette reach them.
 
@@ -151,7 +151,7 @@ apollo-app do worktree.remove --branch fix-login --confirmed true
 
 `worktree.new` starts a new branch at the current commit, or at `--from`. Without `--branch` it picks a name such as `worktree/calm-river-3f2a`. `--path` picks the folder and `--name` the space's name.
 
-Removing a worktree closes its space and keeps its branch. Files that Git ignores go with it. When uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost, the dialog says so first. The command refuses then, until you pass `--force true`.
+Removing a worktree closes its space and keeps its branch. Files that Git ignores go with it. When uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost, the dialog says so first. It also names the programs that end. The command refuses then, until you pass `--force true`.
 
 ## Files and changes
 
@@ -297,7 +297,7 @@ Spaces on that machine run their terminals there, not on your computer.
 
 Each machine you add gets its own box in the sidebar, with its spaces and agents. Click a box's name to close or open it; a closed one still marks an agent that needs you. The header of a remote pane starts with the machine and the space.
 
-When a machine cannot be reached, its box says **away** and for how long. What runs there is dimmed and says what it was doing, such as **Was working**. A note over its terminals says that Apollo keeps trying, or what you have to do.
+When a machine cannot be reached, its box says **away** and for how long. What runs there is dimmed and says what it was doing, such as **Was working**. A note over its terminals says that Apollo keeps trying, or what you have to do. When Apollo has not reached the machine since it started, its terminals take nothing you type until then.
 
 Each machine keeps its spaces, tabs and splits in its core. Connected screens share that structure and the live terminals, but keep their own focus and zoom.
 Remote work keeps running when your local window closes or your laptop sleeps, as long as the remote machine and core stay up.

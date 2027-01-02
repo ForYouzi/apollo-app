@@ -34,7 +34,7 @@ struct Piece {
     typed: bool,
 }
 
-fn ends_line(bytes: &[u8]) -> bool {
+pub fn ends_line(bytes: &[u8]) -> bool {
     matches!(bytes.last(), Some(b'\r' | b'\n')) || bytes == b"\x1b[13u" || clears_line(bytes)
 }
 
@@ -79,6 +79,15 @@ impl Typing {
 
     pub fn is_away(&self) -> bool { self.away }
 
+    /// Whether the terminal was attached with this process.
+    pub fn is_for(&self, program: u64) -> bool { self.program == Some(program) }
+
+    /// When the last key of a line came whose rest is dropped. None: it is over.
+    pub fn dropping(&self) -> Option<Instant> { self.dropping }
+
+    /// What was typed up to now never gets there: the rest of its line doesn't either, unless it is over.
+    pub fn drop_line(&mut self, last: Instant, is_over: bool) { self.dropping = (!is_over).then_some(last); }
+
     /// Whether what is typed now can still go to the program later.
     pub fn keeps(&self, now: Instant) -> bool {
         self.away && self.received.is_some() && !self.too_much && !self.too_long(now)
@@ -113,7 +122,7 @@ impl Typing {
             else if too_much { "it is too much" }
             else if too_long { "that took too long" }
             else { return Ok(rest.into_iter().flat_map(|piece| piece.bytes).collect()) };
-        self.dropping = (!ends_line(&last.bytes)).then_some(last.at);
+        self.drop_line(last.at, ends_line(&last.bytes));
         Err(why)
     }
 }

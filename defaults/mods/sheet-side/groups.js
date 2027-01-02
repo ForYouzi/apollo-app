@@ -21,7 +21,7 @@ export function spaceBoxes(list, t, collapsed, sp, ms, colors, box) {
   for (const [first, parts] of groups) {
     const key = keyOf(first.w), front = parts.find(part => part.w.active) ?? first, status = box.status(parts.map(part => part.w.id));
     const on = parts.some(part => part.w.active), fill = markFill(t, colors[first.w.id]), folded = folds.has(key);
-    const head = collapsed ? list.tile({ ...first, w: { ...first.w, active: on, status } }, t, fill, parts.every(part => list.stateOf(part.w.machine ?? null, ms).away), front.w) : list.spaceHead(first, t, { fill, fromIndex, sp, on, folded, front, status,
+    const head = collapsed ? list.tile({ ...first, whole: true, w: { ...first.w, active: on, status } }, t, fill, parts.every(part => list.stateOf(part.w.machine ?? null, ms).away), front.w) : list.spaceHead(first, t, { fill, fromIndex, sp, on, folded, front, status,
       fold: cx => { list.foldSpace(key, !folded, new Set(all.keys())); cx.notify(); } });
     const inside = folded && !collapsed ? [] : parts.flatMap((part, i) => {
       const m = part.w.machine ?? null, now = list.stateOf(m, ms), cards = agents(part.w.id);

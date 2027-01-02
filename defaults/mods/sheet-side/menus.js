@@ -136,9 +136,11 @@ export class SidebarMenu {
 
   spaceItems() {
     const { space: id } = this.options;
-    const all = spaces(), at = all.findIndex(s => s.id === id), space = all[at];
-    // A space moves among those of its own machine.
-    const [up, down] = [-1, 1].map(step => space && all[at + step] && (all[at + step].machine ?? null) === (space.machine ?? null));
+    const all = spaces(), space = all.find(s => s.id === id), key = s => s.group ?? s.id;
+    // It stands where its first part does. That one moves among those of its machine, past the next one that a person sees.
+    // In a list without boxes (`apart`) each part stands for itself.
+    const first = s => this.options.apart ? s : all.find(part => key(part) === key(s)), seen = all.filter(s => first(s) === s), moved = space && first(space);
+    const [up, down] = [-1, 1].map(step => moved && seen[seen.indexOf(moved) + step]).map(s => s && (s.machine ?? null) === (moved.machine ?? null) ? s : null);
     const act = (label, icon, name, args) => ({ label, icon, action: () => {
       closeOverlay(props().overlay);
       run(name, args);
@@ -154,7 +156,7 @@ export class SidebarMenu {
         props: { space: id, action } });
     } });
     // One on several machines: by space the menu is about all of it, by machine about what runs there.
-    const key = s => s.group ?? s.id, parts = all.filter(s => space && key(s) === key(space)), whole = parts.length > 1 && shared("sidebar.group") === "space";
+    const parts = all.filter(s => space && key(s) === key(space)), whole = parts.length > 1 && shared("sidebar.group") === "space";
     const where = m => m ? machineLabel(m) : "this computer", taken = new Set(parts.map(s => s.machine ?? null));
     const closed = m => Boolean(m) && Boolean(machineRecords()?.find(k => k.name === m)?.network || machines().some(k => k.name === m && !k.connected));
     const joins = space && ![...taken].some(closed) && all.some(s => key(s) !== key(space) && !all.some(other => key(other) === key(s) && (taken.has(other.machine ?? null) || closed(other.machine))));
@@ -162,8 +164,8 @@ export class SidebarMenu {
       command("Rename", "square-pen", "space.rename"),
       ...(space?.named ? [act("Use folder name", "folder", "space.rename", { id, name: "" })] : []),
       act("New tab", "plus", "tab.new", { space: id }),
-      ...(up ? [act("Move up", "chevron-up", "space.move", { id, index: at })] : []),
-      ...(down ? [act("Move down", "chevron-down", "space.move", { id, index: at + 2 })] : []),
+      ...(up ? [act("Move up", "chevron-up", "space.move", { id: moved.id, index: up.index })] : []),
+      ...(down ? [act("Move down", "chevron-down", "space.move", { id: moved.id, index: down.index })] : []),
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },

@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "apollo";
+import { spaces, panes, machines, machineLabel, run, openOverlay, theme, window, shared, layout, settings } from "apollo";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -26,6 +26,10 @@ function findPage(node) {
 const partsOf = space => space?.group ? spaces().filter(s => s.group === space.group) : space ? [space] : [];
 const tabsOf = space => partsOf(space).flatMap(part => part.tabs.map(tab => ({ ...tab, part, active: tab.active && part.id === space.id })));
 
+// The other machines that something in a tab runs on, as its panes show it now: the tab has one sign for them, crossed out while one is away.
+const isAway = (machine) => machines().some((m) => m.name === machine && !m.connected);
+const machinesIn = (id, all) => [...new Set(all.filter((p) => p.tab === id).map((p) => p.shown || p.terminal || p.pane || "").filter((of) => of.includes("/")).map((of) => of.split("/")[0]))];
+
 export default class Tabs extends View {
   init() {
     this.pressed = null;
@@ -47,7 +51,21 @@ export default class Tabs extends View {
     this.resting?.cancel();
     this.resting = null;
     if (on && this.pressed !== null && this.pressed !== id)
-      this.resting = cx.timer.after(500, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
+      this.resting = cx.timer.after(300, () => { this.resting = null; if (this.pressed !== null) run("tab.drag", { id: this.pressed, to: id }); });
+  }
+
+  // The app drags a pane. It only has to hear which tab the pointer is over, or that it is beside them.
+  over(id, on) {
+    if (panes().some(p => p.dragged)) run("pane.drag", on ? { over: id } : { over: id, leave: true });
+  }
+
+  // From the + to the free part, and back, it stays beside the tabs.
+  free(part, on) {
+    // The end of a hover can be left out, after a key for one. So each start is told, and nothing is kept for the next drag.
+    this.beside ??= new Set();
+    if (!panes().some(p => p.dragged)) { this.beside.clear(); return; }
+    if (on) this.beside.add(part); else this.beside.delete(part);
+    if (on || !this.beside.size) this.over("new", on);
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -112,6 +130,8 @@ export default class Tabs extends View {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
+    const dragged = panes().some(p => p.dragged);
+    if (!dragged) this.beside?.clear();
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
@@ -119,20 +139,22 @@ export default class Tabs extends View {
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
       const program = lead?.program;
       const name = c.title;
+      const far = machinesIn(c.id, panes()), lost = far.some(isAway);
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size("normal")
         // A rename or status dot on this or an earlier tab can push the active one out.
         .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
-        .hover(s => s.bg(t.hover))
+        .hover(s => s.bg(dragged ? `${t.accent}2e` : t.hover))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); if (e.click_count === 2) { this.let_go(); run("tab.rename", { id: c.id }); return; } this.pressed = c.id; run("tab.drag", { id: c.id }); })
-        .on_hover((on, cx) => this.rest(c.id, on, cx))
+        .on_hover((on, cx) => { this.rest(c.id, on, cx); this.over(c.id, on); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.let_go();
           if (from !== null && from !== c.id && shown.some(tab => tab.id === from)) { if (c.part.tabs.some(x => x.id === from)) run("tab.move", { id: from, index: c.part.tabs.findIndex(x => x.id === c.id) + 1 }); }
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }); })
-        .when(panes().some(p => p.tab === c.id && (p.terminal || p.pane || "").includes("/")), el => el.child(svg("mods/workspace-chrome/server.svg").size(13).flex_none().text_color(t.dim)))
+        .when(far.length > 0, el => el.child(div().id(`tab-far-${c.id}`).flex_none().when(!dragged, el => el.tooltip(far.map(m => `${machineLabel(m)}${isAway(m) ? " (away)" : ""}`).join(", ")))
+          .child(svg(`mods/workspace-chrome/${lost ? "server-off" : "server"}.svg`).size(13).text_color(lost ? t.blocked : t.dim))))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
@@ -167,8 +189,9 @@ export default class Tabs extends View {
       .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
-        .children(shown.map(item)))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
+        .children(shown.map(item))
+        .child(div().id("tab-free").flex_1().h_full().on_hover(on => this.free("free", on)).when(dragged, el => el.hover(s => s.bg(`${t.accent}2e`)))))
+      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })).on_hover(on => this.free("new", on)))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))

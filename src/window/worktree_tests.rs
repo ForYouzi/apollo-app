@@ -35,7 +35,7 @@ fn worktree_commands(cx: &mut gpui::TestAppContext) {
                 no[key] = json!(false);
                 let mut answers = [args, no].map(|args| {
                     let said = this.run_as(command.name, args.clone(), true, window, cx);
-                    let dialogs: Vec<_> = this.overlays.iter().map(|o| { let mut props = this.copies[&o.slot].inst.props.clone(); props["overlay"].take(); props }).collect();
+                    let dialogs: Vec<_> = this.overlays.iter().map(|o| { let mut props = this.copies[&o.slot].inst.props.clone(); props["overlay"].take(); props["command"]["args"]["plan"].take(); props }).collect();
                     assert!(said["error"].is_string() || dialogs.len() == 1, "{} {args}: {said} {dialogs:?}", command.name);
                     if !dialogs.is_empty() { this.run("overlay.close", json!({}), window, cx); }
                     assert!(this.model.tab("a").is_some());

@@ -106,6 +106,7 @@ const BY_STATE = new Set([
 ]);
 // These are left out, and why.
 const LEFT_OUT = {
+  "pane.drag": "what a tab bar says while a pane is dragged",
   "tab.drag": "what a tab bar says while the pointer has a tab",
   "space.select": "Go to space or tab… lists them by name",
   "tab.select": "Go to space or tab… lists them by name",
@@ -252,11 +253,14 @@ function hereEntries(terminal) {
     if (on && page === "changes") for (const [title, command] of [["Find in Git changes…", "find"], ["Next changed file", "next"], ["Previous changed file", "previous"],
       ["Git changes: actions for this line…", "menu"], ["Git changes: wrap lines on or off", "wrap"], ["Git changes: side by side on or off", "split"]]) add("Window", title, `changes.${command}`, {}, "diff review search comment ask open copy undo viewed");
   }
-  const all = spaces(), at = all.findIndex((s) => s.active), space = all[at];
+  const all = spaces(), space = all.find((s) => s.active);
   if (space) {
-    const mine = (s) => s && (s.machine ?? null) === (space.machine ?? null);
-    if (mine(all[at - 1])) add("Space", "Move space up", "space.move", { id: space.id, index: at }, "order");
-    if (mine(all[at + 1])) add("Space", "Move space down", "space.move", { id: space.id, index: at + 2 }, "order");
+    // It stands where its first part does. That one moves among those of its machine, past the next one that a person sees.
+    const first = (s) => all.find((part) => (part.group ?? part.id) === (s.group ?? s.id)), seen = all.filter((s) => first(s) === s), moved = first(space);
+    for (const [side, step] of [["up", -1], ["down", 1]]) {
+      const next = seen[seen.indexOf(moved) + step];
+      if (next && (next.machine ?? null) === (moved.machine ?? null)) add("Space", `Move space ${side}`, "space.move", { id: moved.id, index: next.index }, "order");
+    }
     if (space.named) add("Space", "Use folder name for space", "space.rename", { id: space.id, name: "" }, "automatic");
     for (const color of COLORS) add("Space", `Space color: ${color}`, "space.color", { id: space.id, color });
     for (const action of ["new", "open", "remove"]) add("Space", `${action[0].toUpperCase()}${action.slice(1)} worktree…`, `worktree.${action}`, { space: space.id }, "git branch checkout",

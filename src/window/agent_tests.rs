@@ -854,10 +854,10 @@ fn front_when_opened(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
     if !running_alone("front_when_opened") { return; }
     // As the palette does it, when it opens.
-    let list = r#"import { View, div } from "gpui-kit"; import { focused, setShared } from "apollo";
-        export default class extends View { init() { const { pane, terminal, shown } = focused(); setShared("probe", { pane, terminal, shown }); } render() { return div(); } }"#;
+    let list = r#"import { View, div } from "gpui-kit"; import { focused, panes, setShared } from "apollo";
+        export default class extends View { init() { const { pane, terminal, shown } = focused(); setShared("probe", { pane, terminal, shown, panes: panes().map((p) => p.shown) }); } render() { return div(); } }"#;
     let (view, cx, _requests) = with_a_child(cx, "list", list, json!({"id":"test","type":"column","children":[{"id":"main","type":"block","content":{"tab":"active"}}]}));
-    for (name, args, told) in [("agent.focus", json!({"terminal":"t3"}), json!({"pane":null,"terminal":"t3","shown":null})), ("terminal.show", json!({"terminal":"t3","pane":"p"}), json!({"pane":"p","terminal":"t1","shown":"t3"}))] {
+    for (name, args, told) in [("agent.focus", json!({"terminal":"t3"}), json!({"pane":null,"terminal":"t3","shown":null,"panes":[null, null, null]})), ("terminal.show", json!({"terminal":"t3","pane":"p"}), json!({"pane":"p","terminal":"t1","shown":"t3","panes":["t3", null, null]}))] {
         view.update_in(cx, |this, window, cx| this.run(name, args, window, cx));
         cx.run_until_parked();
         view.update_in(cx, |this, window, cx| this.open_overlay("palette".into(), json!({"mod":"list","kind":"dialog"}), window, cx));

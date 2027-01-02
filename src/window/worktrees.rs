@@ -1,6 +1,8 @@
 //! `worktree.*`: Git worktrees and the spaces that show them. A key, a menu's dialog and a script do
 //! the same; Git's part is in worktree.rs.
 use super::*;
+use super::closing::WorktreeClose;
+use crate::mirror::qualify;
 use crate::worktree::{self, Agreed, Checkout, New, Place, Repo};
 
 /// How long a space's programs get to end before their folder goes.
@@ -38,7 +40,9 @@ impl AppWindow {
             None if folder.is_some() => None,
             None => self.model.active_space(),
         }.filter(|s| given.is_none_or(|machine| s.machine.as_deref() == machine));
-        let machine = given.map_or_else(|| space.and_then(|s| s.machine.clone()), |m| m.map(str::to_owned));
+        // A space that is not there any more still says which machine is meant.
+        let machine = given.map_or_else(|| space.map_or_else(|| named.and_then(shared::on).map(str::to_owned), |s| s.machine.clone()), |m| m.map(str::to_owned));
+        if space.is_none() && let Some(gone) = machine.as_deref().filter(|machine| named.and_then(shared::on) == Some(*machine) && !self.documents.contains_key(*machine)) { return Err(no_machine(gone)); }
         Ok((machine, folder.or_else(|| space.and_then(|s| self.space_folder(s)))))
     }
 
@@ -54,7 +58,9 @@ impl AppWindow {
             let action = &name["worktree.".len()..];
             let size = if action == "open" { (560, 480) } else { (440, 260) };
             let space = Self::owned(&args, "space").or_else(|| self.model.active.clone().filter(|_| args["folder"].is_null()));
-            let mut props = json!({ "space": space, "folder": args["folder"], "machine": args["machine"], "action": action });
+            // A space that is gone still says its machine, and one of a machine that is gone is nowhere.
+            let machine = match self.worktree_place(&args) { Ok((machine, _)) => machine.map_or_else(|| args["machine"].clone(), Value::from), Err(why) => return no(why) };
+            let mut props = json!({ "space": space, "folder": args["folder"], "machine": machine, "action": action });
             // The one it names, not the one that is shown.
             if action == "remove" { for key in ["path", "branch"] { props[key] = args[key].clone(); } }
             self.open_overlay(mods::new_overlay_id(), json!({ "mod": "worktree", "kind": "dialog", "width": size.0, "height": size.1, "props": props }), window, cx);
@@ -204,7 +210,9 @@ async fn open(this: &This, args: Value, machine: Option<String>, folder: Option<
 async fn remove(this: &This, args: Value, machine: Option<String>, folder: Option<String>, person: bool, cx: &mut AsyncWindowContext) -> Done {
     let agreed = Agreed::read(&args["force"]).map_err(no)?;
     let asked = args.clone();
-    let (repo, all, losses) = there(machine.clone(), folder, cx, move |place, home, folder| {
+    // Git is asked on the machine that was meant, also when another one gets its name meanwhile.
+    let core = this.update(cx, |this, _| machine.as_deref().map(|machine| this.sure(machine))).map_err(closed)?;
+    let (repo, all, losses) = there(core.clone(), folder, cx, move |place, home, folder| {
         let repo = named(place, home, folder, &asked)?;
         let all = place.removable(&repo)?;
         let losses = place.losses(&repo)?;
@@ -217,36 +225,68 @@ async fn remove(this: &This, args: Value, machine: Option<String>, folder: Optio
         why["loses"] = json!(losses);
         why
     };
-    if args["check"] == true { return Ok(answer); }
+    let spaces = {
+        let (top, all, core, own) = (repo.top.clone(), all.clone(), core.clone(), AppWindow::owned(&args, "space").map(|id| this.update(cx, |this, _| this.sure_address(&id)).unwrap_or(id)));
+        move |this: &AppWindow| -> Result<Vec<String>, String> {
+            let machine = core.as_deref().map(|core| this.named(core).ok_or_else(|| no_machine(machine.as_deref().unwrap_or(core)))).transpose()?;
+            let spaces = this.spaces_in(&top, &all, machine.as_deref());
+            Ok(own.as_ref().and_then(|own| this.named_address(own)).filter(|id| spaces.contains(id)).map_or(spaces, |own| vec![own]))
+        }
+    };
+    // What a check showed is about this one only.
+    let at = qualify(&repo.top, core.as_deref());
+    if args["check"] == true {
+        let mut answer = answer;
+        // What its space ends, and what runs on.
+        let closes = this.update(cx, |this, _| this.closing_told(&spaces(this)?, &at)).map_err(closed)?;
+        match closes { Ok(closes) => answer["closes"] = closes, Err(why) => answer["closes"] = json!({ "named": [], "says": [why] }) }
+        return Ok(answer);
+    }
     if !agreed.allows(&losses) { return Err(refuse(&losses)); }
     // With a path or branch alone, a space only says which repository. Else it is the one that was confirmed.
     let confirmed = AppWindow::arg(&args, "space").filter(|_| !args["folder"].is_null() || args["path"].is_null() && args["branch"].is_null());
-    let (ending, closed_space) = this.update_in(cx, |this, window, cx| {
-        let mut spaces = this.spaces_in(&repo.top, &all, machine.as_deref());
-        if let Some(own) = AppWindow::arg(&args, "space").filter(|id| spaces.iter().any(|s| s == id)) { spaces = vec![own.to_owned()]; }
-        if spaces.is_empty() { return Ok((Vec::new(), None)); }
-        if confirmed.is_some_and(|id| spaces[0] != id) { return Err(format!("Nothing was removed: {} is in this worktree now. Ask again for that one.", spaces.join(", "))); }
-        this.require_document(machine.as_deref())?;
-        if args["confirmed"] != true { return Err(format!("Its space {} would close, and its terminals end: pass confirmed: true.", spaces.join(", "))); }
-        let terminals = spaces.iter().flat_map(|id| this.programs_in(id)).collect();
-        let ending = this.kill_targets(terminals);
-        let first = spaces.first().cloned();
-        for id in spaces { this.run_as("space.close", json!({ "id": id, "confirmed": true }), person, window, cx); }
-        Ok((ending, first))
-    }).map_err(closed)?.map_err(no)?;
-    // Its programs may still write.
+    let confirmed = this.update(cx, |this, _| confirmed.map(|id| this.sure_address(id))).map_err(closed)?;
     let mut waited = Duration::ZERO;
-    while this.update(cx, |this, _| ending.iter().any(|t| this.live.get(t).is_some_and(|r| r["state"] == "live"))).map_err(closed)? {
+    let step = Duration::from_millis(50);
+    let mut close = |this: &mut AppWindow, window: &mut Window, cx: &mut Context<AppWindow>| -> Result<Option<(WorktreeClose, Option<String>)>, Value> {
+        let spaces = spaces(this).map_err(no)?;
+        let first = spaces.first().cloned();
+        if let Some(first) = &first {
+            if confirmed.as_ref().is_some_and(|id| this.sure_address(first) != *id) { return Err(no(format!("Nothing was removed: {} is in this worktree now. Ask again for that one.", spaces.join(", ")))); }
+            this.require_document(shared::on(first)).map_err(no)?;
+            if args["confirmed"] != true { return Err(no(format!("Its space {} would close, and its terminals end: pass confirmed: true.", spaces.join(", ")))); }
+        }
+        // With what it would do now, for a dialog that asks again.
+        let Some(closes) = this.close_for_worktree(&spaces, &at, &args, person).map_err(|why| json!({ "error": why, "closes": this.closing_told(&spaces, &at).unwrap_or_default() }))? else { return Ok(None) };
+        this.sync(window, cx);
+        Ok(Some((closes, first)))
+    };
+    let (closes, closed_space) = loop {
+        if let Some(done) = this.update_in(cx, &mut close).map_err(closed)?? { break done; }
+        if waited >= ENDS { return Err(no("Nothing was removed: the layout of its machine could not be written yet. Try again.")); }
+        cx.background_executor().timer(step).await;
+        waited += step;
+    };
+    // Its programs may still write.
+    let ending: Vec<String> = this.update(cx, |this, _| closes.ending.iter().map(|t| this.sure_address(t)).collect()).map_err(closed)?;
+    let mut written = closes.hears.is_none();
+    while !written || this.update(cx, |this, _| ending.iter().any(|t| this.named_address(t).is_some_and(|t| this.live.get(&t).is_some_and(|r| r["state"] == "live")))).map_err(closed)? {
+        if !written && let Some(said) = closes.hears.as_ref().and_then(|hears| hears.try_recv().ok()) {
+            if let Some(why) = said["error"].as_str() { return Err(no(format!("Nothing was removed: {why}"))); }
+            written = true;
+            continue;
+        }
         if waited >= ENDS { return Err(no(format!("The space's terminals haven't stopped yet. {}", if person { "Press Enter to check again." } else { "Run it again." }))); }
-        let step = Duration::from_millis(50);
         cx.background_executor().timer(step).await;
         waited += step;
     }
     let forced = !args["force"].is_null() && args["force"] != false;
-    let done = there(machine.clone(), None, cx, { let top = repo.top.clone(); move |place, _, _| place.remove(&place.need(&top)?, &agreed) }).await?;
+    let done = there(core.clone(), None, cx, { let top = repo.top.clone(); move |place, _, _| place.remove(&place.need(&top)?, &agreed) }).await?;
     match done {
         Ok(()) => {
-            let _ = this.update(cx, |this, _| this.tell_worktree("removed", machine.as_deref(), &answer, json!({ "forced": forced, "workspace_id": closed_space })));
+            let _ = this.update(cx, |this, _| this.tell_worktree("removed", core.as_deref().and_then(|core| this.named(core)).as_deref(), &answer, json!({ "forced": forced, "workspace_id": closed_space })));
+            let mut answer = answer;
+            for key in ["ended_elsewhere", "ends_later", "runs_on"] { if let Some(all) = closes.answer.get(key) { answer[key] = all.clone(); } }
             Ok(answer)
         }
         Err(losses) => Err(refuse(&losses)),

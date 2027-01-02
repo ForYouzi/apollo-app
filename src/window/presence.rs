@@ -88,6 +88,8 @@ fn there(ms: u64, ahead_ms: i64) -> u64 { ms.saturating_add_signed(ahead_ms) }
 impl AppWindow {
     /// Writes what this window shows, at once when that changed, else now and then.
     pub(super) fn tell_presence(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A tab that a drag only passes is not what the person works in.
+        if self.is_peeking() { return; }
         // A stand-in without an id is no core.
         if self.draining || !self.core.hello["core"]["id"].is_string() { return; }
         let mut shows = if window.is_visible() { self.visible_addresses() } else { Vec::new() };

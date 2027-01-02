@@ -32,8 +32,10 @@ pub struct Shared {
     /// The last change when the line was lost with a close in it.
     lost: Option<u64>,
     unclosed: bool,
-    /// What a person agreed to close, and where something else is by now.
-    changed: Option<What>,
+    /// A name that was not given, as the space is one with others by now.
+    unnamed: bool,
+    /// What became of the closes that belong to a plan.
+    closed: Vec<(u64, What, Closed)>,
 }
 
 /// A layout with all up to this act, made from this version.
@@ -45,6 +47,16 @@ struct Sent {
     mark: String,
 }
 
+/// What became of a close.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Closed {
+    Written,
+    /// The line was lost before.
+    Lost,
+    /// Somebody else wrote first, and it was taken back.
+    Overtaken,
+}
+
 struct Act {
     number: u64,
     intent: Intent,
@@ -54,6 +66,14 @@ struct Act {
     ends: Vec<String>,
     /// Who waits until it is written.
     told: Option<Tell>,
+    /// The mark that its space had, for one that changes it or its name.
+    group: Option<String>,
+    /// The plan that a close belongs to. Such a one is never done again by itself.
+    plan: Option<u64>,
+}
+
+impl Act {
+    fn close(&self) -> Option<(u64, What)> { if let (Some(plan), Intent::Close { what, .. }) = (self.plan, &self.intent) { Some((plan, what.clone())) } else { None } }
 }
 
 /// What follows a write.
@@ -110,21 +130,48 @@ impl Shared {
     /// A close waits to hear what became of it: the next layout says so, also one of the same version.
     pub fn has_lost(&self) -> bool { self.lost.is_some() }
 
-    /// The line was lost with a write on it. A close in it is not written once more.
-    pub fn lost(&mut self) { if let Some(number) = self.sent.last().map(|sent| sent.number) { self.lose(number); } }
-
-    /// The line was lost, with or without a write on it.
-    pub fn line_lost(&mut self) { self.lose(self.last); }
-
-    fn lose(&mut self, last: u64) {
-        if self.waiting.iter().any(|act| act.number <= last && matches!(act.intent, Intent::Close { .. })) { self.lost = self.lost.max(Some(last)); }
+    /// The line was lost, with or without a write on it. No close that waits is written any more, also one that was not sent.
+    pub fn line_lost(&mut self) {
+        if self.waiting.iter().any(|act| matches!(act.intent, Intent::Close { .. })) { self.lost = Some(self.last); }
     }
 
     /// Whether a close came to nothing since this was asked.
     pub fn take_unclosed(&mut self) -> bool { std::mem::take(&mut self.unclosed) }
 
-    /// What did not close, as more would have ended than the person was told.
-    pub fn take_changed(&mut self) -> Option<What> { self.changed.take().filter(|what| has(&self.now, what).is_some()) }
+    /// The same for a name of a space.
+    pub fn take_unnamed(&mut self) -> bool { std::mem::take(&mut self.unnamed) }
+
+    /// A mark that waits is not written any more. Whether it can be in the core all the same, as it was sent. None: it does
+    /// not wait.
+    pub fn forget_mark(&mut self, space: &str, mark: &str) -> Option<bool> {
+        let at = self.waiting.iter().position(|act| matches!(&act.intent, Intent::Group { workspace, group: Some(group) } if workspace == space && group.id == mark))?;
+        let number = self.waiting.remove(at).number;
+        let mut now = self.saved.clone();
+        for act in &mut self.waiting {
+            if let Ok(done) = now.apply(&act.intent) { (now, act.ends) = (done.layout, done.kill); }
+        }
+        self.now = now;
+        Some(self.sent.iter().any(|sent| sent.number >= number))
+    }
+
+    pub fn is_in_it(&self, what: &What) -> bool { has(&self.now, what).is_some() }
+
+    /// What ends with the closes of these plans.
+    pub fn ends_of(&self, plans: &HashSet<u64>) -> Vec<String> {
+        self.waiting.iter().filter(|act| act.plan.is_some_and(|plan| plans.contains(&plan))).flat_map(|act| act.ends.clone()).collect()
+    }
+
+    /// What became of closes since this was asked.
+    pub fn take_closed(&mut self) -> Vec<(u64, What, Closed)> { std::mem::take(&mut self.closed) }
+
+    /// A close for a plan, which hears of it with `take_closed`. False: there is nothing to write.
+    pub fn close(&mut self, intent: Intent, plan: Option<u64>) -> Result<bool, Refused> {
+        let last = self.last;
+        self.act_and_tell(intent, None)?;
+        if self.last == last { return Ok(false); }
+        if let Some(act) = self.waiting.last_mut() { act.plan = plan; }
+        Ok(true)
+    }
 
     /// What is being started in something, and would end with it: by the key in `pending`.
     pub fn starts_in(&self, what: &What) -> Vec<String> {
@@ -135,7 +182,7 @@ impl Shared {
     /// Does it here at once. It is written with the next `write`; `told` hears then, or that it can't be.
     pub fn act_and_tell(&mut self, intent: Intent, told: Option<Tell>) -> Result<Made, Refused> {
         let done = self.now.apply(&intent)?;
-        let about = about(&intent, &self.saved, &self.now);
+        let (about, group) = (about(&intent, &self.saved, &self.now), group_at(&intent, &self.now));
         let changed = done.layout != self.now || !done.kill.is_empty();
         self.now = done.layout;
         if !changed && told.is_none() { return Ok(done.made); }
@@ -146,13 +193,14 @@ impl Shared {
             self.waiting.pop();
         }
         self.last += 1;
-        self.waiting.push(Act { number: self.last, intent, about, ends: done.kill, told });
+        self.waiting.push(Act { number: self.last, intent, about, ends: done.kill, told, group, plan: None });
         Ok(done.made)
     }
 
-    /// What to write now, if anything is new and no write is under way.
+    /// What to write now, if anything is new and no write is under way. Nothing while a lost close waits for what the
+    /// core has: that is read first.
     pub fn write(&mut self) -> Option<(Layout, u64)> {
-        if self.writes { return None; }
+        if self.writes || self.lost.is_some() { return None; }
         let act = if self.alone { self.waiting.first() } else { self.waiting.last() }?;
         let number = act.number;
         let alone = self.alone.then(|| self.saved.apply(&act.intent).ok()).flatten().map(|done| done.layout);
@@ -182,6 +230,7 @@ impl Shared {
         let done = self.waiting.iter().take_while(|act| act.number <= sent).count();
         let mut follows = Follows { ends: Vec::new(), labels: label_changes(&self.saved, &layout) };
         for act in self.waiting.drain(..done) {
+            if let Some((plan, what)) = act.close() { self.closed.push((plan, what, Closed::Written)); }
             follows.ends.extend(act.ends);
             if let Some(told) = act.told { let _ = told.try_send(Ok(())); }
         }
@@ -218,7 +267,9 @@ impl Shared {
             return None;
         }
         self.alone = false;
-        let told = self.waiting.remove(0).told;
+        let act = self.waiting.remove(0);
+        self.closed.extend(act.close().map(|(plan, what)| (plan, what, Closed::Lost)));
+        let told = act.told;
         self.read(self.saved.clone(), self.version);
         Some(told.is_none_or(|told| told.try_send(Err(NotWritten::Never(why.to_owned()))).is_err()))
     }
@@ -240,6 +291,7 @@ impl Shared {
         let lost = self.lost.take();
         for act in self.waiting.extract_if(.., |act| lost.is_some_and(|last| act.number <= last) && matches!(act.intent, Intent::Close { .. })) {
             self.unclosed = true;
+            if let Some((plan, what)) = act.close() { self.closed.push((plan, what, Closed::Lost)); }
             if let Some(told) = act.told { let _ = told.try_send(Err(NotWritten::Never("the line was lost before it was written".into()))); }
         }
         // One that was made from this version can still arrive.
@@ -247,14 +299,15 @@ impl Shared {
         for act in self.waiting.extract_if(.., |act| arrived.is_some_and(|last| act.number <= last) && harms_twice(&act.intent)) {
             if let Some(told) = act.told { let _ = told.try_send(Ok(())); }
         }
-        self.waiting.retain_mut(|act| match again(&act.intent, &act.about, &self.now).and_then(|intent| Ok((self.now.apply(&intent)?, intent))) {
+        for act in self.waiting.extract_if(.., |act| act.plan.is_some()) { self.closed.extend(act.close().map(|(plan, what)| (plan, what, Closed::Overtaken))); }
+        self.waiting.retain_mut(|act| match again(&act.intent, &act.about, act.group.as_deref(), &self.now).and_then(|intent| Ok((self.now.apply(&intent)?, intent))) {
             Ok((done, intent)) => {
                 self.now = done.layout;
                 (act.intent, act.ends) = (intent, done.kill);
                 true
             }
             Err(why) => {
-                if let Intent::Close { what, named: Some(_), .. } = &act.intent { self.changed = Some(what.clone()); }
+                self.unnamed |= matches!((&act.intent, &why), (Intent::Rename { what: What::Workspace(_), .. }, Refused::Changed));
                 if let Some(told) = &act.told { let _ = told.try_send(Err(NotWritten::Never(why.to_string()))); }
                 false
             }
@@ -430,7 +483,8 @@ fn things(layout: &Layout, kind: Thing) -> Vec<(&str, HashSet<String>)> {
     let shown = |pane: &Pane| pane.terminal.clone().unwrap_or_else(|| format!("{NO_TERMINAL}{}", json!(pane.app)));
     let of = |tab: &apollo_layout::Tab| tab.panes.values().map(shown).collect::<Vec<_>>();
     let coming = |here: &dyn Fn(&Spot) -> bool| layout.pending.iter().filter(|(_, p)| !p.closed && p.to.as_ref().is_some_and(here)).map(|(op, _)| format!("{NO_TERMINAL}{op}")).collect::<Vec<_>>();
-    let at = |to: &Spot, tab: &apollo_layout::Tab| matches!(to, Spot::Beside { pane, .. } | Spot::Again { pane } if tab.panes.contains_key(pane));
+    // The pane can have another id by now.
+    let at = |to: &Spot, tab: &apollo_layout::Tab| matches!(to, Spot::Beside { pane, .. } | Spot::Again { pane } if tab.panes.contains_key(layout.resolve(pane)));
     let spaces = layout.workspaces.iter();
     match kind {
         Thing::Space => spaces.map(|s| {
@@ -439,7 +493,7 @@ fn things(layout: &Layout, kind: Thing) -> Vec<(&str, HashSet<String>)> {
         }).collect(),
         Thing::Tab => spaces.flat_map(|s| &s.tabs).map(|t| (t.id.as_str(), of(t).into_iter().chain(coming(&|to| at(to, t))).collect())).collect(),
         Thing::Pane => layout.panes().map(|(_, _, id, pane)| {
-            (id, std::iter::once(shown(pane)).chain(coming(&|to| matches!(to, Spot::Again { pane } if pane == id))).collect())
+            (id, std::iter::once(shown(pane)).chain(coming(&|to| matches!(to, Spot::Again { pane } if layout.resolve(pane) == id))).collect())
         }).collect(),
     }
 }
@@ -463,7 +517,8 @@ fn about(intent: &Intent, saved: &Layout, now: &Layout) -> Vec<Option<HashSet<St
 
 /// The intent for a newer layout: about where the same terminals are now. What ends or moves something
 /// counts only when nobody else's are there too, and a close when nothing at all is new there.
-fn again(intent: &Intent, about: &[Option<HashSet<String>>], now: &Layout) -> Result<Intent, Refused> {
+/// A mark, or a name with it, only when nobody gave that space another mark, or took it out.
+fn again(intent: &Intent, about: &[Option<HashSet<String>>], group: Option<&str>, now: &Layout) -> Result<Intent, Refused> {
     let mut intent = intent.clone();
     let closes = matches!(intent, Intent::Close { .. });
     let is_terminal = |what: &String| !what.starts_with(NO_TERMINAL);
@@ -476,7 +531,24 @@ fn again(intent: &Intent, about: &[Option<HashSet<String>>], now: &Layout) -> Re
         let Some((at, _)) = there.iter().find(|(_, has)| has.iter().any(|what| is_terminal(what) && had.contains(what))) else { return Err(Refused::NotFound(id.clone())) };
         *id = (*at).to_owned();
     }
+    if let Intent::Group { group: new, .. } = &intent {
+        let (is, new) = (group_at(&intent, now), new.as_ref().map(|group| group.id.as_str()));
+        if is.as_deref() != group && is.as_deref() != new { return Err(Refused::Changed); }
+    }
+    if let Intent::Mark { group: new, .. } = &intent && let Some(was) = group {
+        // It was taken out of that space, and this does not put it back.
+        let is = group_at(&intent, now);
+        if is.as_deref().is_none_or(|is| is != was && is != new.id) { return Err(Refused::Changed); }
+    }
+    // Of a space that is one with others by now, the name is not this one's alone.
+    if matches!(intent, Intent::Rename { what: What::Workspace(_), .. }) && group_at(&intent, now).as_deref() != group { return Err(Refused::Changed); }
     Ok(intent)
+}
+
+/// The mark of the space that this is about.
+fn group_at(intent: &Intent, layout: &Layout) -> Option<String> {
+    let (Intent::Group { workspace, .. } | Intent::Mark { workspace, .. } | Intent::Rename { what: What::Workspace(workspace), .. }) = intent else { return None };
+    Some(layout.workspaces.iter().find(|space| space.id == *workspace)?.group()?.id)
 }
 
 /// Tests that put a model together by hand get the layout that shows it.
@@ -1146,7 +1218,7 @@ mod tests {
             day.shared.act(close()).unwrap();
             let sent = if waits { None } else { day.shared.write() };
             // Either the core says that it can't be reached, or the next answer does.
-            if waits { day.shared.not_written(); day.shared.give_up("away"); } else { day.shared.lost(); }
+            if waits { day.shared.not_written(); day.shared.give_up("away"); } else { day.shared.line_lost(); }
             assert!(day.shared.has_lost(), "{case}");
             let (now, at) = if arrives { (sent.unwrap().0, version + 2) } else { (saved, version + 1) };
             let found = day.shared.found(&now, at);
@@ -1157,6 +1229,50 @@ mod tests {
             // What ends nothing is still written.
             let next = day.shared.write().map(|(layout, _)| (layout.closing.is_empty(), layout.workspaces[0].name.clone()));
             assert_eq!(next, waits.then(|| (true, Some("Shop".into()))), "{case}");
+        }
+    }
+
+    /// A close that stood behind another write when the line went: what the core has is read before anything is written.
+    #[test]
+    fn a_close_that_was_not_sent_is_dropped_with_the_line_too() {
+        for (case, answer) in [("its reply is lost", false), ("its reply comes late, after the line was back", true)] {
+            let mut day = Day::new();
+            day.start(space("storefront"));
+            day.start(Spot::NewTab { workspace: "w1".into(), name: None, automatic: false, asked_for: None, at: None });
+            let (saved, version) = day.shared.write().unwrap();
+            day.shared.written(saved, version + 1);
+            day.shared.act(Intent::Rename { what: What::Workspace("w1".into()), name: Some("Shop".into()) }).unwrap();
+            let (renamed, _) = day.shared.write().unwrap();
+            day.shared.act(Intent::Close { what: What::Tab("w1:t2".into()), layout: None, named: None, by: me(), now_ms: 2 }).unwrap();
+            day.shared.line_lost();
+            if answer {
+                day.shared.written(renamed.clone(), version + 2);
+                assert_eq!(day.shared.write(), None, "{case}: read first");
+                assert!(!day.shared.read(renamed, version + 2) || day.shared.layout().terminals().contains("t2"));
+            } else if day.shared.found(&renamed, version + 2).is_none() { day.shared.read(renamed, version + 2); }
+            assert!(day.shared.take_unclosed() && day.shared.is_saved() && day.shared.layout().terminals().contains("t2"), "{case}");
+        }
+    }
+
+    /// A name for a joined space that waits while somebody takes that part out, or joins it with another one.
+    #[test]
+    fn a_name_for_a_mark_is_written_only_while_the_space_has_that_mark() {
+        let mark = |id: &str, name: &str, named_ms: u64| Some(apollo_layout::Group { id: id.into(), name: Some(name.into()), named_ms, extra: Default::default() });
+        let (one, other) = ("g-0000000000000001", "g-0000000000000002");
+        let set = |group: Option<apollo_layout::Group>| Intent::Group { workspace: "w1".into(), group };
+        for (theirs, mine, is) in [
+            (set(None), set(mark(one, "Market", 9)), None), (set(mark(other, "Docs", 5)), set(mark(one, "Market", 9)), Some((other, "Docs"))),
+            (set(mark(other, "Docs", 5)), set(None), Some((other, "Docs"))), (set(mark(one, "Store", 5)), set(mark(one, "Market", 9)), Some((one, "Market"))),
+        ] {
+            let mut day = Day::new();
+            day.start(space("storefront"));
+            day.shared.act(set(mark(one, "Shop", 1))).unwrap();
+            let (saved, version) = day.shared.write().unwrap();
+            day.shared.written(saved.clone(), version + 1);
+            day.shared.act(mine).unwrap();
+            day.shared.write().unwrap();
+            day.shared.read(saved.apply(&theirs).unwrap().layout, version + 2);
+            assert_eq!(day.shared.layout().workspaces[0].group().map(|group| (group.id, group.name.unwrap())), is.map(|(id, name)| (id.to_owned(), name.to_owned())));
         }
     }
 

@@ -34,7 +34,7 @@ Make a space: its name (default: none, so it's called after where its first term
 
 ## `space.close`
 
-Close a space and end its terminals (asks first unless confirmed). Of a space on several machines only the part with this id closes, or all of it with all true; a part whose machine is away runs on. named: the terminals that may end; with any other one there, nothing does and it asks again.
+Close a space and end its terminals (asks first unless confirmed). Of a space on several machines only the part with this id closes, or all of it with all true; a part whose machine is away runs on. What belongs to another space and is only shown in it goes back to its own tab. named: the terminals that may end; with any other one there, nothing does and it asks again. plan comes from a question to a person, and stands for what that showed: when anything of it changed, it asks again. A script hears when it is written, with what it can't see: ended_elsewhere, ends_later and runs_on.
 
 | Argument | Required |
 |---|---|
@@ -42,6 +42,7 @@ Close a space and end its terminals (asks first unless confirmed). Of a space on
 | `all` | no |
 | `confirmed` | no |
 | `named` | no |
+| `plan` | no |
 
 ## `space.rename`
 
@@ -63,7 +64,7 @@ Give a space a color (default: the shown one): cyan, yellow, blue, magenta, gree
 
 ## `space.join`
 
-Make two spaces on different machines one (id, default: the active one, and with; a person is asked without it). It keeps the name and place of the first one. Its tabs are then together in one tab bar, and its programs stay where they are. Refused when both are on the same machine.
+Make two spaces on different machines one (id, default: the active one, and with; a person is asked without it). It keeps the name and place of the first one. Its tabs are then together in one tab bar, and its programs stay where they are. Refused when both are on the same machine. The answer names in not_joined the parts on other machines that did not come along, each with why.
 
 | Argument | Required |
 |---|---|
@@ -130,7 +131,7 @@ Show the space of a git worktree, by its branch or path, or make a space in it w
 
 ## `worktree.remove`
 
-Remove a git worktree, by its space, path or branch, and close its space. Its branch stays; files that git ignores go with it. A key asks first. For a script it refuses, and says why, when the worktree is locked, when a space would close and its terminals end without confirmed true, and when uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost without force true. check true removes nothing and says what would be lost.
+Remove a git worktree, by its space, path or branch, and close its space. Its branch stays; files that git ignores go with it. A key asks first. For a script it refuses, and says why, when the worktree is locked, when a space would close and its terminals end without confirmed true, and when uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost without force true. check true removes nothing and says what would be lost, and in closes what ends and what runs on, with the plan for the yes. named: as in space.close.
 
 | Argument | Required |
 |---|---|
@@ -142,6 +143,8 @@ Remove a git worktree, by its space, path or branch, and close its space. Its br
 | `confirmed` | no |
 | `force` | no |
 | `check` | no |
+| `named` | no |
+| `plan` | no |
 
 ## `tab.new`
 
@@ -162,7 +165,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end its terminals. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
+Close a tab and end the programs that are seen in it, also those of other machines. One of it that was moved to another tab runs on there. A person is asked first while agents that it started are working or blocked, when something in it runs on, and before the last tab of a space, unless confirmed. The question names what ends and what runs on. named: as in space.close. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
@@ -170,6 +173,7 @@ Close a tab and end its terminals. A person is asked first while agents that it 
 | `confirmed` | no |
 | `keep_agents` | no |
 | `named` | no |
+| `plan` | no |
 
 ## `tab.rename`
 
@@ -227,7 +231,7 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 
 ## `pane.move`
 
-Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. "left", "right", "up" or "down" is one step to that side in its tab: past or into what is beside it, or out of its row or column; at the edge it stays. place: "right" (default) or "down" of the pane it goes beside. In a tab of another machine the program is only seen there, and runs on where it is; "tab" gives it back a tab on its own machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
+Move a pane (default: the focused one); its program runs on. to is "tab" (a new tab in its space), "space" (a new space), the id of a space (a new tab there), of a tab (beside its focused pane) or of a pane (beside that one); a person is asked without it. "left", "right", "up" or "down" is one step to that side in its tab: past or into what is beside it, or out of its row or column; at the edge it stays. place is its side of the pane it goes beside: "right" (default), "left", "up" or "down". In a tab of another machine the program is only seen there, and runs on where it is; "tab" gives it back a tab on its own machine. In another space it gets a new id, which is in the answer. It is shown there unless focus is false.
 
 | Argument | Required |
 |---|---|
@@ -236,15 +240,25 @@ Move a pane (default: the focused one); its program runs on. to is "tab" (a new 
 | `place` | no |
 | `focus` | no |
 
+## `pane.drag`
+
+For a tab bar, while one of panes() is dragged: the pointer is over this tab (its id), or over the free part beside the tabs ("new"). leave true: it left that again. A tab comes to the front after 300 ms, with all its panes, and the drag goes on there. Let go on a tab, the pane goes right of the active one there; on "new" it gets a tab of its own. Without a drag nothing happens.
+
+| Argument | Required |
+|---|---|
+| `over` | yes |
+| `leave` | no |
+
 ## `pane.close`
 
-Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
+Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, and when its machine is away and it runs on, unless confirmed. The question names what ends. named: as in space.close. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
 | `pane` | no |
 | `confirmed` | no |
 | `named` | no |
+| `plan` | no |
 
 ## `terminal.open`
 
@@ -326,6 +340,7 @@ End a terminal and its sub-agents. A person is asked first while agents that it 
 | `terminal` | yes |
 | `confirmed` | no |
 | `named` | no |
+| `plan` | no |
 
 ## `space.select`
 

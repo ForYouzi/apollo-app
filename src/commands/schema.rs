@@ -9,9 +9,10 @@ fn arg(command: &str, name: &str) -> Option<Value> {
     let words = |list: &[&str]| json!({ "type": "string", "enum": list });
     let cell = || json!({ "type": "object", "properties": { "row": { "type": "integer", "minimum": 0 }, "col": { "type": "integer", "minimum": 0 } }, "required": ["row", "col"] });
     Some(match (command, name) {
-        ("pane.move", "place") => words(&["right", "down"]),
         ("pane.move", "to") => json!({ "type": "string", "description": "tab, space, left, right, up, down, or the id of a space, tab or pane." }),
-        ("tab.merge", "place") => words(&["left", "right", "up", "down"]),
+        ("tab.merge" | "pane.move", "place") => words(&["left", "right", "up", "down"]),
+        ("pane.drag", "over") => json!({ "type": "string", "description": "The id of a tab, or new." }),
+        ("pane.drag", "leave") => json!({ "type": "boolean" }),
         ("tab.drag", "to") => json!({ "type": "string", "description": "The id of a tab." }),
         ("tab.merge", "to") => json!({ "type": "string", "description": "The id of a tab or pane." }),
         ("app.notify", "level") => words(&["info", "success", "warning", "error"]),
@@ -44,7 +45,7 @@ fn arg(command: &str, name: &str) -> Option<Value> {
         (_, "props") => json!({ "description": "Any JSON: the mod says what it takes." }),
         (_, "layout") => json!({ "type": "object", "description": "A layout tree, as in layouts/<name>.json." }),
         (_, "name" | "folder" | "tab" | "task" | "machine" | "id" | "space" | "pane" | "terminal" | "target" | "kind" | "mod" | "as" | "line" | "branch" | "from" | "path"
-            | "stack" | "child" | "section" | "keys" | "color" | "title" | "body") => json!({ "type": "string" }),
+            | "plan" | "stack" | "child" | "section" | "keys" | "color" | "title" | "body") => json!({ "type": "string" }),
         _ => return None,
     })
 }
@@ -122,7 +123,8 @@ fn answer(command: &str) -> Value {
         ]),
         "worktree.new" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch", text()), ("space?", text()), ("tab?", text()), ("terminal?", text())])] }),
         "worktree.open" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch~", text()), ("space", text()), ("tab?", text()), ("terminal?", text())])] }),
-        "worktree.remove" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch~", text()), ("loses", json!({ "type": "object" }))])] }),
+        "worktree.remove" => json!({ "anyOf": [done(), object(&[("path", text()), ("branch~", text()), ("loses", json!({ "type": "object" })), ("closes?", object(&[("named", list(text())), ("plan", text()), ("says", list(text()))]))])] }),
+        "space.close" | "tab.close" | "pane.close" => object(&[("ok", json!({ "const": true })), ("ended_elsewhere?", list(text())), ("ends_later?", list(text())), ("runs_on?", list(text()))]),
         "agent.interrupt" => core("terminal.interrupt"),
         "terminal.start_again" => core("terminal.recover"),
         "machine.remove" => core("machine.rm"),
@@ -219,7 +221,7 @@ mod tests {
         let document = document();
         let args = &document["commands"]["shell.run"]["args"];
         assert_eq!(args["properties"]["place"], json!({ "type": ["string", "null"], "enum": ["popup", "tab", "right", "down", "background", null] }));
-        assert_eq!(document["commands"]["pane.close"]["args"]["properties"], json!({ "pane": { "type": ["string", "null"] }, "confirmed": { "type": ["boolean", "null"] }, "named": { "type": ["array", "null"], "items": { "type": "string" } } }));
+        assert_eq!(document["commands"]["pane.close"]["args"]["properties"], json!({ "pane": { "type": ["string", "null"] }, "confirmed": { "type": ["boolean", "null"] }, "named": { "type": ["array", "null"], "items": { "type": "string" } }, "plan": { "type": ["string", "null"] } }));
         assert_eq!(misfit(args, &json!({ "line": "lazygit", "place": "popup", "width": null })), None);
         for wrong in [json!({}), json!({ "line": 3 }), json!({ "line": "x", "place": "left" }), json!({ "line": "x", "typo": 1 })] {
             assert!(misfit(args, &wrong).is_some(), "{wrong}");

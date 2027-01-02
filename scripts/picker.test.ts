@@ -428,6 +428,10 @@ test("picker has a row for each agent in the background, as no tab leads to it",
   commands.length = 0;
   view.input.handlers.submit({}, cx);
   expect(commands).toEqual([["agent.focus", { terminal: "t5" }]]);
+  // One whose starter closed is in the space of that one, and no tab leads to it either. Those with a pane have their tab.
+  testAgents.push(back("t8", { title: "Load test", background: false, starter_closed: true, space_name: "Studio" }), back("t10", { title: "Load test of its own", background: false, starter: "t8", space_name: "Studio" }), { tab: "a", pane: "p2", address: "t9", starter_closed: true, title: "Load test too", program: claude });
+  search(view, "load");
+  expect(rows()).toEqual(["Background", ["Load test", "Studio", "t8"], ["Load test of its own", "Studio", "t10"]]);
   // A pane can't be moved to one.
   view.move = "p1";
   for (const text of ["", "flaky"]) { search(view, text); expect(view.rows().filter((r: any) => r.kind === "agent" || r.label)).toEqual([]); }
@@ -691,6 +695,17 @@ test("asked where a pane goes, it lists the other tabs, a new tab in each space 
   expect(to(0)).toEqual([["pane.move", { pane: "w1:p2", to: "w1:t2" }]]);
   expect(to(3)).toEqual([["pane.move", { pane: "w1:p2", to: "w2" }]]);
   expect(to(4)).toEqual([["pane.move", { pane: "w1:p2", to: "space" }]]);
+  // Two that would read the same say their machine, and only those.
+  boxIsThere = true;
+  const labels = () => testSpaces.map(({ id }) => find(view.render(), `pk-new-${id}`).nodes.at(-1) as any);
+  expect(labels()).toEqual(["new tab in storefront", "new tab in docs", "new tab in there"]);
+  Object.assign(testSpaces[0], { group: "g-1" }); Object.assign(testSpaces[2], { group: "g-1", name: "storefront" });
+  expect(labels()).toEqual(["new tab in storefront on this computer", "new tab in docs", "new tab in storefront on box"]);
+  Object.assign(testSpaces[0], { group: null }); Object.assign(testSpaces[2], { group: null, name: "there" });
+  testSpaces[1].name = "storefront";
+  expect(labels()).toEqual(["new tab in storefront", "new tab in storefront", "new tab in there"]);
+  testSpaces[1].name = "docs";
+  boxIsThere = false;
   view.filter = "docs";
   expect(said()).toEqual([["ctx", "w2:t1"], ["new", "w2"], ["space", null]]);
   expect(view.render()).toBeDefined();

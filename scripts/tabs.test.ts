@@ -130,6 +130,25 @@ test("a tab bar has the tabs of all parts of a space, each with its machine's pl
   }
 });
 
+test("each bar has the sign of another machine at a tab, for what its panes show now, and crossed out while that is away", async () => {
+  for (const mod of ["tabs", "sheet-tabs", "terminals-bar"]) {
+    const file = await readFile(new URL(`../defaults/mods/${mod}/main.js`, import.meta.url), "utf8"), id = mod === "terminals-bar" ? "tm-far-" : "tab-far-";
+    let connected = true, panes: object[] = joinedPanes;
+    const more: Record<string, unknown> = { ...values, svg: (path: string) => { const el: any = element(); el.calls.path = [path]; return el; }, v_flex: element, spaces: () => joined, panes: () => panes, home: () => "/home/me", win: () => ({}),
+      machines: () => [{ name: null, connected: true }, { name: "devbox", connected }, { name: "trainer", connected: true }], SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "",
+      PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null };
+    const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace(/export default class \w+/, "return class Bar"))(...Object.values(more));
+    const view = new Bar(), cx = { notify() {}, timer: { after: () => ({ cancel() {} }) } };
+    view.init?.(null, cx);
+    const signs = () => { const root = view.render(cx); return ["t1", "devbox/t1", "devbox/t2"].map((tab) => { const sign = root.findById(id + tab); return sign ? [sign.calls.tooltip[0], sign.nodes[0].calls.path[0].split("/").at(-1)] : null; }); };
+    expect([mod, signs()]).toEqual([mod, [null, ["devbox", "server.svg"], ["devbox", "server.svg"]]]);
+    // A helper of trainer in the pane of an agent here, and one of here in a pane of devbox.
+    panes = [{ ...joinedPanes[0], shown: "trainer/t9" }, { ...joinedPanes[1], shown: "t9" }, { ...joinedPanes[2], shown: null }];
+    connected = false;
+    expect([mod, signs()]).toEqual([mod, [["trainer", "server.svg"], null, ["devbox (away)", "server-off.svg"]]]);
+  }
+});
+
 test("a tab has one sign when something in it runs on another machine, and a line stands between two", async () => {
   const file = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
   let connected = true;
@@ -163,6 +182,9 @@ test("a tab that shows a program of a machine that is away is as the others in i
   expect(works()).toBe(0); // The one there needs the person.
   connected = false;
   expect(works()).toBe(1); // Nobody knows what that one does now. The one here works.
+  // Also while something of here is shown in the place of that one.
+  Object.assign(open[1], { shown: "t9" });
+  expect(works()).toBe(1);
   // The same in the list of tabs that are scrolled out of view, and for a tab there that only shows one of here.
   view.menu = { ids: ["t1"], at: 0, focus: null, scroll: {} };
   expect(works()).toBe(1);
@@ -179,7 +201,8 @@ test("the + menu starts a tab of this space on another machine", async () => {
     knownAgents: async ({ on }: any) => { asked.push(on); return [{ key: "claude", name: "Claude Code", installed: true, run: [on ? "there" : "here"] }]; }, machineRecords: () => [{ name: "phone", network: true }],
     machines: () => [{ name: null, connected: true }, { name: "trainer", connected: true }, { name: "devbox", connected: true }, { name: "asleep", connected: false }, { name: "phone", connected: true }] };
   const Menu = new Function(...Object.keys(more), menuSource.replace(/^import .*;\n/gm, "").replace("export default class NewMenu", "return class NewMenu"))(...Object.values(more));
-  const menu = new Menu(), tasks: Promise<void>[] = [], cx: any = { notify() {}, focus_handle: () => ({ focus() {} }), spawn: (run: any) => tasks.push(run(cx)) };
+  let menu = new Menu();
+  const tasks: Promise<void>[] = [], cx: any = { notify() {}, focus_handle: () => ({ focus() {} }), spawn: (run: any) => tasks.push(run(cx)) };
   menu.init({}, cx);
   await Promise.all(tasks);
   const places = () => all(menu.render(), (el) => String(el.calls.id?.[0]).startsWith("on-")).map((el) => el.calls.id[0]);
@@ -193,6 +216,49 @@ test("the + menu starts a tab of this space on another machine", async () => {
   click("claude");
   expect(ran).toEqual([["tab.new", { space: "s1" }], ["tab.new", { space: "s1", machine: "trainer" }], ["tab.new", { space: "s1", machine: "trainer", argv: ["there"] }]]);
   expect(asked).toEqual([undefined, "trainer"]);
+  // In front is the part on a machine that is away now, and there is no other machine: this computer is one.
+  const names = Object.keys(more), Away = (spaces: object[], others: object[]) => new Function(...names, menuSource.replace(/^import .*;\n/gm, "").replace("export default class NewMenu", "return class NewMenu"))(...Object.values({ ...more, spaces: () => spaces, machines: () => [{ name: null, connected: true }, ...others] }));
+  const there = joined.map((space) => ({ ...space, active: space.id === "devbox/s7" })), devbox = { name: "devbox", connected: false };
+  const open = (spaces: object[]) => { menu = new (Away(spaces, [devbox]))(); menu.init({}, cx); return places(); };
+  expect(open(joined)).toEqual([]); // Here is where it starts.
+  expect(open(there)).toEqual(["on-local"]);
+  ran.length = 0;
+  click("on-local");
+  click("terminal");
+  expect(ran).toEqual([["tab.new", { space: "devbox/s7", machine: "" }]]);
+  // One of a network keeps its tabs on that device.
+  expect(open([{ id: "phone/s1", name: "Notes", machine: "phone", active: true, tabs: [] }])).toEqual([]);
+});
+
+test("while a pane is dragged, each bar says which tab the pointer is over, and where a new one goes", async () => {
+  for (const [mod, id, free] of [["tabs", "tab-", ["tab-new", "tab-free"]], ["sheet-tabs", "tab-", ["tab-free"]], ["terminals-bar", "tm-", ["tm-new", "tm-free"]]] as const) {
+    const ran: unknown[] = [], file = await readFile(new URL(`../defaults/mods/${mod}/main.js`, import.meta.url), "utf8");
+    let dragged = false;
+    const more: Record<string, unknown> = { ...values, v_flex: element, panes: () => [{ pane: "p1", tab: "t1", terminal: "t1", dragged }], run: (...command: unknown[]) => { ran.push(command); }, home: () => "/home/me", win: () => ({}), appHome: () => "",
+      SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "", PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null };
+    const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace(/export default class \w+/, "return class Bar"))(...Object.values(more));
+    const view = new Bar(), cx = { notify() {}, stop_propagation() {}, timer: { after: () => ({ cancel() {} }) } };
+    view.init?.(null, cx);
+    const hover = (what: string, on: boolean) => { for (const [key, args] of (view.render(cx) as Element).findById(what)!.all) if (key === "on_hover") (args[0] as any)(on, cx); return ran.splice(0); };
+    hover(`${id}t2`, true); hover(`${id}t2`, false);
+    expect([mod, hover(`${id}t2`, true)]).toEqual([mod, []]);
+    hover(`${id}t2`, false);
+    dragged = true;
+    expect([mod, hover(`${id}t2`, true), hover(`${id}t2`, false)]).toEqual([mod, [["pane.drag", { over: "t2" }]], [["pane.drag", { over: "t2", leave: true }]]]);
+    // A hover that never ended, as after a key, is no news that the next one starts. Before a drag, and since the last one.
+    dragged = false;
+    expect(hover(free[0], true)).toEqual([]);
+    for (let n = 0; n < 2; n++) {
+      dragged = true;
+      expect([mod, n, hover(free[0], true)]).toEqual([mod, n, [["pane.drag", { over: "new" }]]]);
+      dragged = false;
+      view.render(cx);
+    }
+    dragged = true;
+    // From the + to the free part beside it the pointer stays where a new tab goes.
+    const first = hover(free[0], true), rest = free[1] ? [...hover(free[1], true), ...hover(free[0], false)] : [];
+    expect([mod, first, rest, hover(free.at(-1)!, false)]).toEqual([mod, [["pane.drag", { over: "new" }]], free[1] ? [["pane.drag", { over: "new" }]] : [], [["pane.drag", { over: "new", leave: true }]]]);
+  }
 });
 
 test("the tab bar of the terminal desk drags tabs, too", async () => {

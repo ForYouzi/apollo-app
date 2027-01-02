@@ -439,6 +439,7 @@ fn on_devbox(look: &mut Look) {
 
     // The project here and the one there are one space, and an agent of each is in one tab.
     look.run("space.join", json!({ "id": "w1", "with": "devbox/w1" }));
+    look.wait();
     look.run("sidebar.group", json!({ "by": "space" }));
     look.run("pane.move", json!({ "pane": "devbox/w1:p3", "to": "w1:p1" }));
     look.wait();
