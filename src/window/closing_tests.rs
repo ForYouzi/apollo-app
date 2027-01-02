@@ -997,6 +997,21 @@ fn keep_asks_the_owner(cx: &mut gpui::TestAppContext) {
     assert!(it.ended().is_empty());
     assert!(answer["runs_on"].as_array().is_some_and(|all| all.contains(&json!("box/t1"))), "{answer}");
     assert!(it.seen().contains(&"box/w1:t1: box/t1".to_owned()), "{:?}", it.seen());
+    RECORDS.lock().unwrap().clear();
+    // Another window gives it a name meanwhile. It is not asked about by itself, where no agent would be kept.
+    it.run("tab.new", json!({"space":"w2","focus":false}), false);
+    it.shell("box/t1");
+    it.run("pane.move", json!({"pane":"box/w1:p1","to":"w2:p1"}), false);
+    it.settle();
+    ANSWERS.lock().unwrap().extend(["conflict", "conflict"]);
+    it.view.update_in(it.cx, |this, window, cx| {
+        this.run_as("tab.close", json!({"id":"w2:t1","keep_agents":true}), true, window, cx);
+        this.live.get_mut("box/t1").unwrap()["agent_name"] = json!("Build");
+    });
+    it.cx.run_until_parked();
+    it.settle();
+    assert!(it.ended().is_empty() && it.asked().is_none(), "{:?}", it.seen());
+    assert!(it.told().contains("Build runs on"), "{}", it.told());
     // The same for one of this computer, in a tab of its own layout.
     it.shell("t3");
     it.run("pane.split", json!({"pane":"w1:p3","direction":"right"}), false);

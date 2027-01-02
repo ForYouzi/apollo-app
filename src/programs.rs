@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 const BUILT_IN: &str = include_str!("../defaults/programs.json");
 include!(concat!(env!("OUT_DIR"), "/default_icons.rs"));
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Clone)]
 struct Table {
     #[serde(default)]
     shells: Vec<String>,
@@ -237,6 +237,22 @@ pub fn load() -> Result<(), String> {
     };
     TABLE.with(|t| *t.borrow_mut() = table);
     result
+}
+
+/// What the window has read, for work on another thread: each thread has a table of its own, which knows nothing of
+/// the person's.
+pub struct Rules(Table);
+
+pub fn rules() -> Rules { TABLE.with(|t| Rules(t.borrow().clone())) }
+
+impl Rules {
+    /// Does this with them.
+    pub fn with<T>(self, work: impl FnOnce() -> T) -> T {
+        let before = TABLE.with(|t| t.replace(self.0));
+        let done = work();
+        TABLE.with(|t| t.replace(before));
+        done
+    }
 }
 
 /// How a terminal shows: from the agent's own report (`app`), else the
@@ -497,6 +513,22 @@ mod tests {
     fn key(app: Option<&str>, argv: &[&str]) -> String {
         let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
         resolve(&t(), app, &argv)["key"].as_str().unwrap().to_owned()
+    }
+
+    /// A close that keeps agents asks on a thread of its own what is one.
+    #[test]
+    fn another_thread_knows_an_agent_of_the_persons_own_by_the_rules_of_the_window() {
+        let record = serde_json::json!({"state":"live","foreground":{"pid":5,"argv":["my-own-agent"]}});
+        let mut table = t();
+        table.programs.insert("my-own-agent".into(), serde_json::from_value(serde_json::json!({"name":"Mine","run":["my-own-agent"]})).unwrap());
+        table.programs.get_mut("my-own-agent").unwrap().own = true;
+        let window = Rules(table).with(rules);
+        let (here, there) = (record.clone(), record);
+        assert!(std::thread::spawn(move || crate::window::is_surely_no_agent(&here)).join().unwrap());
+        assert!(std::thread::spawn(move || {
+            let asked = window.with(|| crate::window::is_surely_no_agent(&there));
+            !asked && crate::window::is_surely_no_agent(&there)
+        }).join().unwrap(), "and only there");
     }
 
     #[test]

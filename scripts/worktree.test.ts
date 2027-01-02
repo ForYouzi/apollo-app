@@ -52,6 +52,8 @@ function dialog(props: any, answers: Record<string, any>, spaces: any[] = [{ id:
   };
 }
 
+// What a check says of its space: nothing ends.
+const closes = { named: [], says: [], plan: "1" }, yes = { confirmed: true, plan: "1", named: [] };
 const repo = (more = {}) => ({ repo: "shop", main: "/home/me/shop", folder: "/home/me/shop", linked: false, home: "/home/me", directory: "/home/me/.apollo/worktrees", worktrees: [], ...more });
 const tree = repo({ folder: "/home/me/trees/topic", linked: true });
 
@@ -151,14 +153,14 @@ test("remove shows what would be lost, and agrees to that alone", async () => {
   const target = { folder: tree.folder, path: tree.folder, space: "s", machine: "" };
   const loses = { uncommitted: true, commits: false, submodules: [] }, more = { uncommitted: true, commits: true, submodules: ["part"] };
   let now: any = { error: "it is still there", loses: more };
-  const d = dialog({ space: "s", action: "remove" }, { "worktree.list": tree, "worktree.remove": (args: any) => args.check ? { path: tree.folder, loses } : now });
+  const d = dialog({ space: "s", action: "remove" }, { "worktree.list": tree, "worktree.remove": (args: any) => args.check ? { path: tree.folder, loses, closes } : now });
   await d.ready();
   expect(d.asked[1]).toEqual(["worktree.remove", { ...target, check: true }]);
   expect(d.text()).toContain("It has uncommitted changes: they will be lost.");
   expect(d.text()).not.toContain("on no branch");
   // Something came since: it is shown, and asked for once more.
   await d.enter();
-  expect(d.asked[2]).toEqual(["worktree.remove", { ...target, confirmed: true, force: loses }]);
+  expect(d.asked[2]).toEqual(["worktree.remove", { ...target, ...yes, force: loses }]);
   expect(d.text()).toContain("It changed since this opened.");
   expect(d.text()).toContain("It has commits that are on no branch: they will be lost.");
   expect(d.text()).toContain("Submodule part has commits that aren't pushed anywhere: they will be lost.");
@@ -174,7 +176,7 @@ test("remove is about the worktree that was asked for, and only a key removes it
   const spaces = [{ id: "s", name: "Shop", machine: null }, { id: "b", name: "Bees", machine: "box" }];
   for (const [named, space] of [[{ branch: "b" }, "b"], [{ path: "/srv/trees/b/" }, "b"], [{ branch: "b" }, null]] as const) {
     const d = dialog({ space: "s", action: "remove", machine: "box", ...named }, {
-      "worktree.remove": { path: other.path, branch: "b", loses },
+      "worktree.remove": { path: other.path, branch: "b", loses, closes },
       "worktree.list": (args: any) => args.folder === other.path ? repo({ folder: other.path, linked: true, worktrees: [{ ...other, space }] }) : tree,
     }, spaces);
     await d.ready();
@@ -188,7 +190,7 @@ test("remove is about the worktree that was asked for, and only a key removes it
     expect(d.text()).toContain("It has uncommitted changes");
     await d.enter();
     // With no space there now, one that comes meanwhile is not closed.
-    expect(d.asked[2]).toEqual(["worktree.remove", { folder: other.path, path: other.path, space: space ?? "", machine: "box", confirmed: true, force: loses }]);
+    expect(d.asked[2]).toEqual(["worktree.remove", { folder: other.path, path: other.path, space: space ?? "", machine: "box", ...yes, force: loses }]);
     expect(d.closed).toEqual(["dialog"]);
   }
   for (const branch of ["gone", ""]) {
@@ -216,13 +218,13 @@ test("a space that was named with the folder is the one that closes, or nothing 
   const says = "Nothing was removed: b is in this worktree now. Ask again for that one.";
   for (const [space, now] of [["s", "b"], ["gone", "b"], ["s", null]] as const) for (const named of [{ path: other.path }, { branch: "b" }]) {
     const d = dialog({ space, folder: "/srv/trees/b", action: "remove", ...named }, {
-      "worktree.remove": (args: any) => args.check ? { path: other.path, branch: "b", loses } : now && args.space !== now ? { error: says } : { path: other.path },
+      "worktree.remove": (args: any) => args.check ? { path: other.path, branch: "b", loses, closes } : now && args.space !== now ? { error: says } : { path: other.path },
       "worktree.list": repo({ folder: other.path, linked: true, worktrees: [{ ...other, space: now }] }),
     }, spaces);
     await d.ready();
     expect(d.text()).toContain(space === "s" ? "Remove worktree Shop?" : "Remove worktree ?");
     await d.enter();
-    expect(d.asked[2]).toEqual(["worktree.remove", { folder: other.path, path: other.path, space, machine: "", confirmed: true, force: loses }]);
+    expect(d.asked[2]).toEqual(["worktree.remove", { folder: other.path, path: other.path, space, machine: "", ...yes, force: loses }]);
     if (now) expect(d.text()).toContain(says);
     expect(d.closed).toEqual(now ? [] : ["dialog"]);
   }
@@ -243,5 +245,21 @@ test("remove agrees to nothing while it can't say what ends", async () => {
   expect(d.text()).toContain("These end now: Claude");
   await d.enter();
   expect(d.asked.at(-1)![1]).toMatchObject({ confirmed: true, plan: "3", named: ["t1"] });
+  expect(d.closed).toEqual(["dialog"]);
+});
+
+test("remove shows what ends after a check that failed, before it takes a yes", async () => {
+  let check: any = { error: "This worktree is locked" };
+  const d = dialog({ space: "s", action: "remove" }, { "worktree.list": tree, "worktree.remove": (args: any) => args.check ? check : { path: tree.folder } });
+  await d.ready();
+  await d.enter();
+  expect(d.text()).toContain("This worktree is locked");
+  // Somebody unlocked it. An agent runs there, and nobody was told.
+  check = { path: tree.folder, loses: {}, closes: { named: ["t1"], plan: "7", says: ["These end now: Claude"] } };
+  await d.enter();
+  expect(d.asked.some(([, args]) => args.confirmed)).toBe(false);
+  expect(d.text()).toContain("These end now: Claude");
+  await d.enter();
+  expect(d.asked.at(-1)![1]).toMatchObject({ confirmed: true, plan: "7", named: ["t1"] });
   expect(d.closed).toEqual(["dialog"]);
 });

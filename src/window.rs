@@ -2576,11 +2576,12 @@ impl AppWindow {
             let before = (write.is_some() && machine.is_empty() && crate::hooks::is_on()).then(|| slot.shared.changes());
             let leaving = write.as_ref().map(|(layout, _)| slot.shared.leaving(layout, slot.clock.now_ms())).unwrap_or_default();
             let shells = if write.is_some() { slot.shared.ends_of(&keeping) } else { Vec::new() };
+            let rules = crate::programs::rules();
             let work = crate::mirror_sync::Work { machine: sure, write, leaving, shells, before, clock: slot.clock.clone() };
             let core = self.core.clone();
             // Quit can block the foreground before the continuation gets a turn.
             let job = cx.background_executor().spawn(async move {
-                let (_, outcome) = crate::mirror_sync::round(&core, work);
+                let (_, outcome) = rules.with(|| crate::mirror_sync::round(&core, work));
                 let _ = tx.send(outcome);
             });
             cx.spawn_in(window, async move |this, cx| {

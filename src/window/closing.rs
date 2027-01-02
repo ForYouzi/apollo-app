@@ -311,18 +311,19 @@ impl AppWindow {
             if self.plans[&id].asks { self.layout_notice("Not closed", &format!("The part on {} was taken out of the space, or joined with another one, meanwhile. Nothing ended there.", machine.map_or_else(|| "this computer".to_owned(), machines::label)), window, cx); }
             return self.end_plan(id, "it is in another space now");
         }
-        // One pane of a tab whose agents are kept: an agent in it runs on, in its own tab.
-        if keep && matches!(what, What::Pane(_)) && let Some(address) = self.terminal_at(&self.at_home(&target)).filter(|address| self.can_be_kept(address)) {
-            if self.plans[&id].asks { self.layout_notice(&format!("{} runs on", self.names_of(&address).short), "An agent can be in it by now, so it was kept. It has a tab of its own.", window, cx); }
-            let plan = self.plans.get_mut(&id).unwrap();
-            match plan.answer["runs_on"].as_array_mut() { Some(all) => all.push(address.into()), None => plan.answer["runs_on"] = json!([address]) }
-            return self.plan_is_done(id);
-        }
         let same = self.closing(&closes).is_ok_and(|ends| {
             let plan = &self.plans[&id];
             let as_planned = |(address, now): (&String, &Planned)| plan.programs.get(address).is_some_and(|was| (was.fate, &was.kind, was.pid, &was.name) == (now.fate, &now.kind, now.pid, &now.name));
             self.planned(&ends).iter().all(as_planned) && ends.starts.iter().all(|op| plan.starts.contains(&self.sure_address(op)))
         });
+        // One pane of a tab whose agents are kept: an agent in it runs on, in its own tab, and so does one that is not as it
+        // was. It is not asked about by itself, as a close of a pane keeps nothing.
+        if keep && matches!(what, What::Pane(_)) && let Some(address) = self.terminal_at(&self.at_home(&target)).filter(|address| !same || self.can_be_kept(address)) {
+            if self.plans[&id].asks { self.layout_notice(&format!("{} runs on", self.names_of(&address).short), "It is not as it was, or an agent can be in it by now, so it was kept. It has a tab of its own.", window, cx); }
+            let plan = self.plans.get_mut(&id).unwrap();
+            match plan.answer["runs_on"].as_array_mut() { Some(all) => all.push(address.into()), None => plan.answer["runs_on"] = json!([address]) }
+            return self.plan_is_done(id);
+        }
         if same {
             let limit: HashSet<String> = { let plan = &self.plans[&id]; plan.programs.iter().filter(|(_, one)| one.fate != Fate::Stays).map(|(address, _)| address.clone()).chain(plan.starts.iter().cloned()).collect() };
             let of: fn(String) -> What = match &what { What::Workspace(_) => What::Workspace, What::Tab(_) => What::Tab, _ => What::Pane };

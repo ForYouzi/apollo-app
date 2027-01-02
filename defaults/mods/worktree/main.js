@@ -135,8 +135,8 @@ export default class Worktree extends View {
   }
 
   async remove() {
-    // What it ends could not be said yet: that is looked up again, and nobody agreed to it.
-    if (this.closes && !this.closes.plan) {
+    // Nobody was shown what it ends, as that could not be said or the check failed: it is looked up again first.
+    if (!this.closes?.plan) {
       const check = await ask("worktree.remove", { ...this.target(this.repo), check: true });
       if (check.error) return check.error;
       this.loses = check.loses ?? {};
