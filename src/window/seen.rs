@@ -1,7 +1,10 @@
 //! What was seen last of each other machine. It is kept with the window, so that after a start one that is
-//! away still shows its spaces, and what runs there. Only to look at: nothing of it goes to a core.
+//! away still shows its spaces, and what runs there. Only to look at: nothing of it goes to a core. And
+//! only what is drawn is kept: the command of a program can hold a password, and so can any field that
+//! this app doesn't know.
 use super::*;
-use crate::mirror::{local, qualify};
+use crate::{layout::Size, mirror::{local, qualify}};
+use apollo_layout::{Extra, Group, Layout, Pane, Shown, Shows, Space, Tab, Tree};
 use serde::{Deserialize, Serialize};
 
 /// `seen.json` is another one: the mods that the person has seen.
@@ -22,7 +25,68 @@ struct SeenAgent { app: Option<String>, word: Option<String> }
 
 pub(super) type AllSeen = std::collections::BTreeMap<String, Seen>;
 
-pub(super) fn load() -> AllSeen { std::fs::read_to_string(file(FILE)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default() }
+/// Written again at once: an earlier build kept more in it. One that can't be read goes.
+pub(super) fn load() -> AllSeen {
+    let path = file(FILE);
+    let Ok(bytes) = std::fs::read(&path) else { return AllSeen::default() };
+    let Ok(mut all) = serde_json::from_slice::<AllSeen>(&bytes) else {
+        remove(&path);
+        return AllSeen::default();
+    };
+    for seen in all.values_mut() { seen.layout = Layout::read(seen.layout.take()).map_or(Value::Null, |layout| json!(shown_only(&layout))); }
+    if !write(&all) { remove(&path); }
+    all
+}
+
+fn remove(path: &std::path::Path) { if let Err(e) = std::fs::remove_file(path) { logs::error!("cannot remove {FILE}: {}", logs::why(&e)); } }
+
+fn write(all: &AllSeen) -> bool {
+    let path = file(FILE);
+    let result = crate::persist::write_private(&path, serde_json::to_string(all).unwrap_or_default() + "\n");
+    logs::written(&path, &result);
+    result.is_ok()
+}
+
+/// What the window draws of a layout. Each field is named here: one that isn't is not kept.
+fn shown_only(layout: &Layout) -> Layout {
+    Layout { workspaces: layout.workspaces.iter().map(space).collect(), ..Layout::default() }
+}
+
+fn space(from: &Space) -> Space {
+    let group = from.group().map_or(Value::Null, |group| json!(Group { extra: Extra::new(), ..group }));
+    Space { name: from.name.clone(), group, tabs: from.tabs.iter().map(tab).collect(), ..Space::new(from.id.clone(), from.cwd.clone()) }
+}
+
+fn tab(from: &Tab) -> Tab {
+    Tab {
+        id: from.id.clone(), name: from.name.clone(), automatic: from.automatic, asked_for: None, root: from.root.clone(),
+        layout: tree(&from.layout), panes: from.panes.iter().map(|(id, one)| (id.clone(), pane(one))).collect(), extra: Extra::new(),
+    }
+}
+
+fn tree(from: &Tree) -> Tree {
+    match from {
+        Tree::Pane { pane, extra } => Tree::Pane { pane: pane.clone(), extra: sizes(extra) },
+        Tree::Split { split, ratio, first, second, extra } => Tree::Split { split: *split, ratio: *ratio, first: Box::new(tree(first)), second: Box::new(tree(second)), extra: sizes(extra) },
+    }
+}
+
+/// Of the look that this app gave a part: how large it is, and whether its panes lie on each other.
+fn sizes(extra: &Extra) -> Extra {
+    let (Some(look), mut kept) = (extra.get("app"), serde_json::Map::new()) else { return Extra::new() };
+    if let Ok(size) = Size::deserialize(&look["size"]) { kept.insert("size".into(), json!(size)); }
+    if look["gap"].is_number() { kept.insert("gap".into(), look["gap"].clone()); }
+    if look["type"] == "stack" { kept.insert("type".into(), "stack".into()); }
+    if kept.is_empty() { Extra::new() } else { Extra::from_iter([("app".to_owned(), Value::Object(kept))]) }
+}
+
+/// The panel of a mod without what it was opened with.
+fn pane(from: &Pane) -> Pane {
+    let app = from.shows().map(|shows| json!({ "shows": Shows { extra: Extra::new(), ..shows } }))
+        .or_else(|| Some(json!({ "mod": from.app.as_ref()?["mod"].as_str()? })));
+    let shown = from.shown().map(|shown| ("shown".to_owned(), json!(Shown { extra: Extra::new(), ..shown })));
+    Pane { terminal: from.terminal.clone(), app, number: from.number, label: from.label.clone(), extra: shown.into_iter().collect(), ..Pane::default() }
+}
 
 impl AppWindow {
     /// As it is now, by the id of each machine. One that is away stays as it was.
@@ -36,13 +100,13 @@ impl AppWindow {
             let there: Vec<_> = slot.shared.layout().terminals().into_iter().map(|t| qualify(t, on)).collect();
             let id = |address: &String| local(address, on).to_owned();
             let seen = Seen {
-                layout: json!(slot.shared.layout()),
+                layout: json!(shown_only(slot.shared.layout())),
                 names: there.iter().filter_map(|t| Some((id(t), self.model.names.get(t)?.clone()))).collect(),
                 agents: there.iter().filter(|t| self.model.status(t).is_some()).filter_map(|t| Some((id(t), self.model.agents.get(t).map(|a| SeenAgent { app: a.app.clone(), word: a.word.clone() })?))).collect(),
             };
             self.seen_last.insert(self.sure(machine), seen);
         }
-        if self.seen_last != before { let _ = write_atomic(&file(FILE), &(serde_json::to_string(&self.seen_last).unwrap_or_default() + "\n")); }
+        if self.seen_last != before { write(&self.seen_last); }
     }
 
     /// A machine that was not read since the start shows what was there last.
@@ -51,7 +115,7 @@ impl AppWindow {
         // Connected, it says itself in a moment.
         if slot.connected { return false; }
         let Some(seen) = self.seen_last.get(&self.sure(machine)).cloned() else { return false };
-        let Ok(layout) = apollo_layout::Layout::read(seen.layout) else { return false };
+        let Ok(layout) = Layout::read(seen.layout) else { return false };
         let on = Some(machine);
         self.documents.get_mut(machine).unwrap().seen = Some(layout);
         self.show_layouts(on);

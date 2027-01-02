@@ -14,7 +14,7 @@ impl AppWindow {
         let cores: Vec<String> = names.iter().map(|name| if name.is_empty() { crate::mirror_sync::computer(&self.core).to_owned() } else { self.sure(name) }).collect();
         let sources: Vec<Source> = names.iter().zip(&cores).map(|(name, core)| {
             let slot = &self.documents[name];
-            Source { core, layout: slot.seen.as_ref().unwrap_or(slot.shared.layout()), fresh: slot.available, now_ms: slot.clock.now_ms() }
+            Source { core, layout: slot.seen.as_ref().unwrap_or(slot.shared.layout()), fresh: slot.available && slot.seen.is_none(), now_ms: slot.clock.now_ms() }
         }).collect();
         then(&names, &sources)
     }
@@ -29,7 +29,13 @@ impl AppWindow {
         let now_ms = self.time(None);
         // Also by the time of a name that was seen on one that is away: the last one that a person gave counts. Only what was
         // just read is written, and only there does a name without a time count, which an older client gives.
-        let writes = self.with_sources(|names, from| named(names, apollo_layout::late_names(from, now_ms)));
+        // A name that only the file from before the start has is written when its machine is back and says it itself.
+        let writes = self.with_sources(|names, from| {
+            let read: Vec<(Group, Option<&String>)> = names.iter().zip(from).filter(|(name, _)| self.documents[*name].seen.is_none())
+                .flat_map(|(_, source)| &source.layout.workspaces).filter_map(|space| Some((space.group()?, space.name.as_ref()))).collect();
+            let is_read = |intent: &Intent| matches!(intent, Intent::Group { group: Some(new), .. } if read.iter().any(|(group, name)| group.id == new.id && (group.name == new.name || *name == new.name.as_ref())));
+            named(names, apollo_layout::late_names(from, now_ms).into_iter().filter(|(_, intent)| is_read(intent)).collect())
+        });
         self.share_all(writes);
     }
 

@@ -21,7 +21,12 @@ pub(crate) fn resolve_target(path: &Path) -> std::io::Result<PathBuf> {
     Err(std::io::Error::other("Too many symlinks"))
 }
 
-pub fn write_atomic(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
+pub fn write_atomic(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> { write(path, body, false) }
+
+/// Nobody but the person can read it (0600), also when it was there before with other permissions.
+pub fn write_private(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> { write(path, body, true) }
+
+fn write(path: &Path, body: impl AsRef<[u8]>, private: bool) -> std::io::Result<()> {
     let target = resolve_target(path)?;
     let path = target.as_path();
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -29,10 +34,16 @@ pub fn write_atomic(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> 
     name.push(format!(".tmp.{}.{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let tmp = std::path::PathBuf::from(name);
     let result = (|| {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Windows: the folder is the person's own there.
+        #[cfg(unix)]
+        if private { std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600); }
+        let mut file = options.open(&tmp)?;
         // The replacement keeps the file's permissions: settings.json may be
         // private (0600), and a fresh file would take the umask's (0644).
         match std::fs::metadata(path) {
+            Ok(_) if private => {}
             Ok(existing) => file.set_permissions(existing.permissions())?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
@@ -101,6 +112,14 @@ mod tests {
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         write_atomic(&link, "linked").unwrap();
         assert_eq!(mode(&file), 0o600);
+        // A private one is closed to others from its first byte, whatever it was before.
+        for before in [Some(0o644), None] {
+            let private = root.join("private.json");
+            let _ = std::fs::remove_file(&private);
+            if let Some(before) = before { std::fs::write(&private, "old").unwrap(); std::fs::set_permissions(&private, std::fs::Permissions::from_mode(before)).unwrap(); }
+            write_private(&private, "kept").unwrap();
+            assert_eq!((mode(&private), &*std::fs::read_to_string(&private).unwrap()), (0o600, "kept"));
+        }
         // A new file takes the process's default, as before.
         let new = root.join("new.json");
         write_atomic(&new, "new").unwrap();
