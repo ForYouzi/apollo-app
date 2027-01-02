@@ -3,13 +3,17 @@
 //! focus, never into the program that was in front before. What the pane does not take before its
 //! first picture waits there (terminal.rs).
 use super::*;
-use crate::typing::LONGEST;
+use crate::typing::{LONGEST, Typing, ends_line};
 use gpui::{Keystroke, KeystrokeEvent};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Instant};
 
 #[derive(Default)]
 pub(super) struct EarlyKeys {
     keys: VecDeque<Keystroke>,
+    /// When the last of them came.
+    last: Option<Instant>,
+    /// Drops the rest of a line that began in `keys` and was dropped there.
+    rest: Typing,
     /// Spaces, tabs and splits on their way that take the focus.
     starts: usize,
     /// One of `keys` goes now.
@@ -28,7 +32,8 @@ impl AppWindow {
         let coming = self.pane_is_coming();
         if !coming { self.early.given_up = false; }
         let early = &self.early;
-        if early.goes || early.given_up || !coming && early.keys.is_empty() { return false; }
+        let waits = !early.given_up && (coming || !early.keys.is_empty());
+        if early.goes || !waits && !early.rest.is_dropping() { return false; }
         // A dialog, a page or a field has the keyboard.
         let elsewhere = window.focused(cx).is_some_and(|focus| focus != self.focus && !self.terms.values().any(|t| t.focus == focus));
         let key = &event.keystroke;
@@ -37,7 +42,16 @@ impl AppWindow {
         if key.key == "escape" && self.pane_dragged() { return false; }
         // What it does is not for a pane: quit, the window, a dialog.
         if commands_of(event, None, cx).0.first().is_some_and(|name| name.as_deref().is_none_or(is_of_the_app)) { return false; }
+        let now = cx.background_executor().now();
+        if !waits {
+            // A shortcut is no part of the line, except what types.
+            let (commands, more) = commands_of(event, Some("Terminal"), cx);
+            let types = |name: &String| name.starts_with("send:") || matches!(name.as_str(), "terminal.paste" | "terminal.paste_image");
+            if more || commands.iter().flatten().next().is_some_and(|name| !types(name)) { return false; }
+            return !self.early.rest.passes(bytes_of(key), true, now);
+        }
         self.early.keys.push_back(key.clone());
+        self.early.last = Some(now);
         if self.early.keys.len() == 1 {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(LONGEST).await;
@@ -48,12 +62,19 @@ impl AppWindow {
     }
 
     fn drop_early(&mut self, why: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.early.keys).is_empty() { return; }
+        let (keys, last) = (std::mem::take(&mut self.early.keys), self.early.last.take());
+        let (Some(key), Some(last)) = (keys.back(), last) else { return };
+        // The end of a line alone would run as half a command in the pane in front.
+        self.early.rest.drop_line(last, ends_line(bytes_of(key)));
         logs::error!("what was typed before its pane was there is dropped: {why}");
         self.error_notice("What you typed was not sent", "It was for a pane that was not there yet. Type it again.", window, cx);
     }
 
-    pub(super) fn start_begins(&mut self) { self.early.starts += 1; }
+    pub(super) fn start_begins(&mut self) {
+        self.early.starts += 1;
+        // What is typed from now on is for that one.
+        self.early.rest = Typing::default();
+    }
 
     /// `focused`: its pane has the focus now.
     pub(super) fn start_ended(&mut self, focused: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -75,6 +96,15 @@ impl AppWindow {
                 window.dispatch_keystroke(key, cx);
             }
         });
+    }
+}
+
+/// As far as a line goes by it: whether it ends there, or is cleared.
+fn bytes_of(key: &Keystroke) -> &'static [u8] {
+    match (key.key.as_str(), key.modifiers) {
+        ("enter", _) => b"\r",
+        ("c", gpui::Modifiers { control: true, alt: false, shift: false, platform: false, .. }) => b"\x03",
+        _ => b"x",
     }
 }
 

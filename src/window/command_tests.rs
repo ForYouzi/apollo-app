@@ -632,6 +632,59 @@ fn drag_and_early_keys(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn of_a_line_for_a_pane_that_did_not_come_no_part_goes_to_another_one() {
+    in_own_process("rest_of_early_keys");
+}
+
+#[gpui::test]
+fn rest_of_early_keys(cx: &mut gpui::TestAppContext) {
+    use apollo_shell::action::ShellAction;
+    use serde_json::json;
+    if !running_alone("rest_of_early_keys") { return; }
+    // How the line for a pane on its way begins, what is typed after that is dropped, and what of it the pane in front gets.
+    for (why, begins, then, gets) in [
+        ("went elsewhere", vec!["r", "m"], vec!["x", "enter"], false), ("went elsewhere", vec!["r", "m"], vec!["x", "enter", "l"], true),
+        ("went elsewhere", vec!["l", "enter"], vec!["l"], true), ("went elsewhere", vec!["r"], vec!["x", "ctrl-c"], true),
+        ("went elsewhere", vec!["r"], vec!["pause", "x"], true), ("went elsewhere", vec!["r"], vec!["x", "f9", "f6", "x"], false),
+        ("too long", vec!["r"], vec!["x", "enter"], false), ("too long", vec!["r"], vec!["x", "enter", "l"], true),
+        ("another start", vec!["r"], vec!["x"], true),
+    ] {
+        let (view, cx, _requests) = with_machines(cx);
+        cx.update(|window, cx| {
+            window.activate_window();
+            let bind = |keys: &'static str, name: &str, context| gpui::KeyBinding::new(keys, ShellAction::new(name.to_owned()), context);
+            cx.bind_keys([bind("f9", "terminal.paste", Some("Terminal")), bind("f6", "pane.zoom", None)]);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into()));
+        });
+        view.update_in(cx, |this, window, cx| this.run("pane.focus", json!({"pane":"w1:p1"}), window, cx));
+        cx.run_until_parked();
+        let press = |cx: &mut gpui::VisualTestContext, keys: &[&'static str]| for key in keys {
+            if *key == "pause" { cx.executor().advance_clock(std::time::Duration::from_secs(1)); continue; }
+            cx.update(|window, cx| window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx));
+        };
+        view.update_in(cx, |this, _, _| this.start_begins());
+        if why == "too long" {
+            press(cx, &["a"]);
+            cx.executor().advance_clock(std::time::Duration::from_millis(9500));
+        }
+        press(cx, &begins);
+        if why == "too long" { cx.executor().advance_clock(std::time::Duration::from_millis(500)); } else { view.update_in(cx, |this, window, cx| this.start_ended(false, window, cx)); }
+        cx.run_until_parked();
+        // The next pane that the person asks for comes at once: what is typed then is for that one.
+        if why == "another start" { view.update_in(cx, |this, window, cx| { this.start_begins(); this.start_ended(true, window, cx); }); }
+        press(cx, &then);
+        cx.run_until_parked();
+        view.update_in(cx, |this, _, cx| {
+            let typed: Vec<_> = this.terms.values().filter(|t| t.view.read(cx).test_was_typed()).map(|t| t.address.as_str()).collect();
+            assert_eq!(typed, if gets { vec!["t1"] } else { vec![] }, "{why}: {begins:?} {then:?}");
+            assert_eq!(this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast).count(), 1, "{why}: said once");
+            // A shortcut is no part of the line.
+            assert_eq!(this.model.active_tab().unwrap().zoomed.is_some(), then.contains(&"f6"), "{why}");
+        });
+    }
+}
+
+#[test]
 fn a_pane_goes_one_step_to_each_side_and_its_program_runs_on() {
     in_own_process("step_a_pane");
 }
