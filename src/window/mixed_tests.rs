@@ -153,19 +153,17 @@ fn close_mixed(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     assert_eq!(seen(cx), ["w1:t2: t3 t1 box/t1", "w2:t1: t4", "zeta/w1:t1: zeta/t1 t2"]);
 
-    // What runs on this computer closes, also t2, which is seen in a tab of zeta. The tab here stays with what box runs.
-    let ends = view.update_in(cx, |this, _, _| this.closing_of(&["w1".into()], false).stays.len());
-    assert_eq!(ends, 0);
+    // What runs on this computer closes, also t2, which is seen in a tab of zeta. What box runs is seen there again.
+    let ends = view.update_in(cx, |this, _, _| this.closing(&super::closing::Closes::Parts(vec!["w1".into()])).unwrap().stays);
+    assert_eq!(ends, ["box/t1"]);
     run(cx, "space.close", json!({"id":"w1","confirmed":true}));
     assert_eq!(ended(&requests), ["t1", "t2", "t3"]);
-    assert_eq!(seen(cx), ["w1:t2: box/t1", "w2:t1: t4", "zeta/w1:t1: zeta/t1"]);
+    assert_eq!(seen(cx), ["w2:t1: t4", "zeta/w1:t1: zeta/t1", "box/w1:t1: box/t1"]);
     // Its place there goes with it, and not only when somebody tidies.
     let showing = |cx: &mut gpui::VisualTestContext, machine: &str| view.update_in(cx, |this, _, _| panes_of(this, machine)).iter().filter(|pane| pane.ends_with("shows")).count();
-    assert_eq!((showing(cx, ""), showing(cx, "zeta")), (1, 0));
-    // Then what runs on box: the tab that showed it goes, too.
+    assert_eq!((showing(cx, ""), showing(cx, "zeta")), (0, 0));
     run(cx, "space.close", json!({"id":"box/w1","confirmed":true}));
     assert_eq!((ended(&requests), seen(cx)), (vec!["box/t1".to_owned()], vec!["w2:t1: t4".to_owned(), "zeta/w1:t1: zeta/t1".to_owned()]));
-    assert_eq!(showing(cx, ""), 0);
 }
 
 #[test]

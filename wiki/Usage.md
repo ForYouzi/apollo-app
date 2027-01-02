@@ -39,7 +39,7 @@ A space can have agents and terminals on this computer and on other machines. Ea
 - **Take a machine out** in the same menu. What ran there is then a space of its own.
 - **A machine sign** at the left of a tab says that something in it runs on another machine. The header of a pane names the machine. While a machine is away, its sign is red and crossed out.
 - **One tab can show programs of several machines.** Drag a tab of another machine into it, or use **Move tab into…** and **Move pane to…**. Each program runs on where it is. A split beside one starts on that one's machine. **Move pane to a new tab** gives it back a tab of its own. Close it there and it ends; while its machine is away, only its pane goes and the program runs on.
-- **Close the space**, or only what runs on one machine. Apollo first says what ends now, what ends when a machine is back, and what runs on. If something else is there by the time you answer, it asks again. What runs on a machine that is away is not closed, also not later.
+- **Close the space**, or only what runs on one machine. Apollo first says what ends now, what ends when a machine is back, and what runs on. It names the place of a program that you see in another tab. A program of another space that is only shown here goes back to its own tab. If anything is different by the time you answer, it asks again. What runs on a machine that is away is not closed, also not later.
 
 Devices of your Apollo Network keep their spaces for themselves. Programs never move to another machine: only where you see them changes.
 
@@ -124,7 +124,7 @@ A conversation that is open in two terminals comes back in the newer one; the ot
 
 ### Agents in the background
 
-An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. When agents that it started end too and still work or wait for you, Apollo asks first and names everything that ends, also an agent on a machine that is away, which ends when that machine is back. For one agent, right-click its card and choose **Keep in the background**. The last tab takes its space along. Apollo asks first when something in it ends.
+An agent can run on without a tab. Right-click a tab and choose **Close, keep agents**: the tab goes, its agents run on, and everything else in it ends, such as shells and servers. **Close** still ends all of it. When agents that it started end too and still work or wait for you, Apollo asks first and names everything that ends, also an agent on a machine that is away, which ends when that machine is back. For one agent, right-click its card and choose **Keep in the background**. It asks too when something in the tab runs on, as its machine is away or you moved it to another tab. The last tab takes its space along. Apollo asks first when something in it ends.
 
 These agents are in the group **Background** at the end of the list, with those that they started below them. A pinned one stays under **Pinned**. An agent that a script or Apollo TUI left without a pane is there, too. They count and alert like every other agent, and the keys, the picker (**Go to space or tab…**) and the command palette reach them.
 
@@ -151,7 +151,7 @@ apollo-app do worktree.remove --branch fix-login --confirmed true
 
 `worktree.new` starts a new branch at the current commit, or at `--from`. Without `--branch` it picks a name such as `worktree/calm-river-3f2a`. `--path` picks the folder and `--name` the space's name.
 
-Removing a worktree closes its space and keeps its branch. Files that Git ignores go with it. When uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost, the dialog says so first. The command refuses then, until you pass `--force true`.
+Removing a worktree closes its space and keeps its branch. Files that Git ignores go with it. When uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost, the dialog says so first. It also names the programs that end. The command refuses then, until you pass `--force true`.
 
 ## Files and changes
 

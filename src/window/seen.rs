@@ -1,7 +1,7 @@
 //! What was seen last of each other machine. It is kept with the window, so that after a start one that is
 //! away still shows its spaces, and what runs there. Only to look at: nothing of it goes to a core. And
 //! only what is drawn is kept: the command of a program can hold a password, and so can any field that
-//! this app doesn't know.
+//! this app doesn't know, and the title that a program gave itself.
 use super::*;
 use crate::{layout::Size, mirror::{local, qualify}};
 use apollo_layout::{Extra, Group, Layout, Pane, Shown, Shows, Space, Tab, Tree};
@@ -33,7 +33,12 @@ pub(super) fn load() -> AllSeen {
         remove(&path);
         return AllSeen::default();
     };
-    for seen in all.values_mut() { seen.layout = Layout::read(seen.layout.take()).map_or(Value::Null, |layout| json!(shown_only(&layout))); }
+    for seen in all.values_mut() {
+        let agents = std::mem::take(&mut seen.agents);
+        seen.names = std::mem::take(&mut seen.names).into_iter().map(|(id, names)| { let kept = names_kept(&names, agents.get(&id)); (id, kept) }).collect();
+        seen.agents = agents;
+        seen.layout = Layout::read(seen.layout.take()).map_or(Value::Null, |layout| json!(shown_only(&layout)));
+    }
     if !write(&all) { remove(&path); }
     all
 }
@@ -45,6 +50,15 @@ fn write(all: &AllSeen) -> bool {
     let result = crate::persist::write_private(&path, serde_json::to_string(all).unwrap_or_default() + "\n");
     logs::written(&path, &result);
     result.is_ok()
+}
+
+/// Only a name that a person gave. Any other can come from what the program does: then it is called after the agent and its folder.
+fn names_kept(names: &model::Names, agent: Option<&SeenAgent>) -> model::Names {
+    let short = if names.given { names.short.clone() } else {
+        agent.and_then(|agent| agent.app.as_deref()).map(crate::programs::name).or_else(|| Some(names.folder.clone()).filter(|folder| !folder.is_empty())).unwrap_or_else(|| "Terminal".into())
+    };
+    let agent = if names.given { names.agent.clone() } else { names.workspace.as_ref().map_or_else(|| short.clone(), |space| format!("{space} \u{b7} {short}")) };
+    model::Names { agent, short, given: names.given, tab: None, workspace: names.workspace.clone(), folder: names.folder.clone(), cwd: names.cwd.clone() }
 }
 
 /// What the window draws of a layout. Each field is named here: one that isn't is not kept.
@@ -59,7 +73,8 @@ fn space(from: &Space) -> Space {
 
 fn tab(from: &Tab) -> Tab {
     Tab {
-        id: from.id.clone(), name: from.name.clone(), automatic: from.automatic, asked_for: None, root: from.root.clone(),
+        // One that it got by itself is called after its program.
+        id: from.id.clone(), name: from.name.clone().filter(|_| !from.automatic), automatic: false, asked_for: None, root: from.root.clone(),
         layout: tree(&from.layout), panes: from.panes.iter().map(|(id, one)| (id.clone(), pane(one))).collect(), extra: Extra::new(),
     }
 }
@@ -99,10 +114,11 @@ impl AppWindow {
             // Its own programs, wherever they are seen. A tab there can show some of other machines.
             let there: Vec<_> = slot.shared.layout().terminals().into_iter().map(|t| qualify(t, on)).collect();
             let id = |address: &String| local(address, on).to_owned();
+            let agents: std::collections::BTreeMap<_, _> = there.iter().filter(|t| self.model.status(t).is_some()).filter_map(|t| Some((id(t), self.model.agents.get(t).map(|a| SeenAgent { app: a.app.clone(), word: a.word.clone() })?))).collect();
             let seen = Seen {
                 layout: json!(shown_only(slot.shared.layout())),
-                names: there.iter().filter_map(|t| Some((id(t), self.model.names.get(t)?.clone()))).collect(),
-                agents: there.iter().filter(|t| self.model.status(t).is_some()).filter_map(|t| Some((id(t), self.model.agents.get(t).map(|a| SeenAgent { app: a.app.clone(), word: a.word.clone() })?))).collect(),
+                names: there.iter().filter_map(|t| Some((id(t), names_kept(self.model.names.get(t)?, agents.get(&id(t)))))).collect(),
+                agents,
             };
             self.seen_last.insert(self.sure(machine), seen);
         }

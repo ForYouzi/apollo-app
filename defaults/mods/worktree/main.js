@@ -61,7 +61,11 @@ export default class Worktree extends View {
         // The repo is set last: Enter does nothing until the warnings it consents to are known.
         const repo = r.repo === null ? null : { name: r.repo, top: r.folder, linked: r.linked };
         // What stands in the way shows on Enter.
-        if (repo?.linked && remove) this.loses = (found ?? await ask("worktree.remove", { ...this.target(repo), check: true })).loses ?? {};
+        if (repo?.linked && remove) {
+          const check = found ?? await ask("worktree.remove", { ...this.target(repo), check: true });
+          this.loses = check.loses ?? {};
+          this.closes = check.closes;
+        }
         if (repo && this.opening) this.list = r.worktrees;
         this.repo = repo;
         cx.notify();
@@ -131,10 +135,11 @@ export default class Worktree extends View {
   }
 
   async remove() {
-    const r = await ask("worktree.remove", { ...this.target(this.repo), confirmed: true, force: this.loses });
-    // It names what it would lose when that is more than was shown.
-    if (!r.error || !r.loses) return r.error ?? "";
-    this.loses = r.loses;
+    const r = await ask("worktree.remove", { ...this.target(this.repo), confirmed: true, force: this.loses, named: this.closes?.named, stays: this.closes?.stays });
+    // It names what it would lose or end when that is not what was shown.
+    if (!r.error || !(r.loses || r.closes)) return r.error ?? "";
+    this.loses = r.loses ?? this.loses;
+    this.closes = r.closes ?? this.closes;
     return "It changed since this opened. Enter again removes it anyway.";
   }
 
@@ -262,7 +267,8 @@ export default class Worktree extends View {
         ),
       )
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
-      .child(div().flex_1())
+      // Each program that ends, and what runs on.
+      .child(v_flex().id("wt-ends").flex_1().min_h(0).gap(6).overflow_y_scrollbar().text_size("small").text_color(t.foreground).when(remove && !blocked, (el) => el.children((this.closes?.says ?? []).map((line) => div().flex_none().child(line)))))
       .child(
         h_flex()
           .justify_end()

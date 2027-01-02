@@ -60,17 +60,21 @@ fn failure(result: &Value) -> Option<String> {
 
 impl AppWindow {
     /// What was in front, for a program on `machine`: the ids as its own core and layout have them.
-    fn told(&self, folder: &str, machine: Option<&str>) -> Value {
+    pub(super) fn told(&self, folder: &str, machine: Option<&str>) -> Value {
         let pane = self.model.focused_pane();
-        let space = pane.as_deref().and_then(|p| self.model.space_of(p)).or_else(|| self.model.active_space()).map(|s| s.id.clone());
+        // One that is seen in a tab of another machine has its own place on its machine.
+        let (space, tab, home) = match pane.as_deref() {
+            Some(seen) if self.is_shown_from_elsewhere(seen) => {
+                let home = self.at_home(seen);
+                let (space, tab) = self.place_at(&home).unzip();
+                (space, tab, Some(home))
+            }
+            seen => (seen.and_then(|p| self.model.space_of(p)).or_else(|| self.model.active_space()).map(|s| s.id.clone()), seen.and_then(|p| self.model.tab_of(p)).map(|t| t.id.clone()), pane.clone()),
+        };
         let mut env = json!({});
-        for (name, id) in [
-            ("APOLLO_ACTIVE_WORKSPACE_ID", space),
-            ("APOLLO_ACTIVE_TAB_ID", pane.as_deref().and_then(|p| self.model.tab_of(p)).map(|t| t.id.clone())),
-            ("APOLLO_ACTIVE_TERMINAL_ID", pane.as_deref().and_then(|p| self.terminal_in(p))),
-            ("APOLLO_ACTIVE_PANE_ID", pane),
-        ] {
-            if let Some(id) = id { env[name] = local(&id, machine).into(); }
+        for (name, id) in [("APOLLO_ACTIVE_WORKSPACE_ID", space), ("APOLLO_ACTIVE_TAB_ID", tab), ("APOLLO_ACTIVE_TERMINAL_ID", pane.as_deref().and_then(|p| self.terminal_in(p))), ("APOLLO_ACTIVE_PANE_ID", home)] {
+            // An id of another machine would name something else there.
+            if let Some(id) = id.filter(|id| super::shared::on(id) == machine) { env[name] = local(&id, machine).into(); }
         }
         if !folder.is_empty() { env["APOLLO_ACTIVE_PANE_CWD"] = folder.into(); }
         // The shell the app uses here, also when the core was started without one.

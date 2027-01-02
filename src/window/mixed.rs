@@ -106,7 +106,7 @@ impl AppWindow {
         self.hide_view_of(pane, real);
     }
 
-    fn hide_view_of(&mut self, pane: &str, real: Real) {
+    pub(super) fn hide_view_of(&mut self, pane: &str, real: Real) {
         if self.is_there(on(pane)) { self.shared_too(on(pane).map(str::to_owned).as_deref(), Intent::Hide { view: real.view }); }
     }
 
@@ -119,29 +119,12 @@ impl AppWindow {
         if unseen.is_empty() { self.share_close_of(&tab.id, What::Tab, named); }
     }
 
-    /// Closes what runs in a part of a space, wherever it is seen. `all`: the parts that close, when that is all of it, and
-    /// with it what its tabs show of other machines. Without it a tab that shows such a program stays, with that.
-    pub(super) fn close_part(&mut self, part: &str, all: Option<&Vec<String>>, named: Option<&HashSet<String>>) {
-        let machine = on(part).map(str::to_owned);
-        let tabs = self.model.space(part).map(|space| space.tabs.clone()).unwrap_or_default();
-        let others = self.from_elsewhere_in(&tabs);
-        // What is in one of the parts ends with that: then all of it, or nothing when something else is there by now.
-        if let Some(parts) = all { for (pane, _) in &others { if !self.is_home_in(pane, parts) { self.close_pane(pane, named); } } }
-        let seen: Vec<String> = self.documents.get(machine.as_deref().unwrap_or("")).map(|slot| slot.shared.layout().panes().filter(|(space, ..)| space.id == local(part, machine.as_deref())).map(|(_, _, id, _)| qualify(id, machine.as_deref())).collect()).unwrap_or_default();
-        // Once its real pane is gone, nothing here says any more where it was seen.
-        let views: Vec<(String, Real)> = self.mixed.real.iter().filter(|(_, real)| seen.contains(&real.pane)).map(|(pane, real)| (pane.clone(), real.clone())).collect();
-        if all.is_some() || others.is_empty() {
-            self.share_close_of(part, What::Workspace, named);
-        } else {
-            for home in &seen { if self.terminal_at(home).is_some() { self.share_close_of(home, What::Pane, named); } }
-        }
-        for (pane, real) in views { self.hide_view_of(&pane, real); }
-    }
-
-    fn is_home_in(&self, pane: &str, spaces: &[String]) -> bool {
-        let home = self.at_home(pane);
-        let machine = on(&home);
-        self.documents.get(machine.unwrap_or("")).is_some_and(|slot| slot.shared.layout().panes().any(|(space, _, id, _)| id == local(&home, machine) && spaces.contains(&qualify(&space.id, machine))))
+    /// Where the programs of this part are seen in tabs of other machines.
+    pub(super) fn views_of(&self, part: &str) -> Vec<(String, Real)> {
+        let machine = on(part);
+        let Some(slot) = self.documents.get(machine.unwrap_or("")) else { return Vec::new() };
+        let homes: HashSet<String> = slot.shared.layout().panes().filter(|(space, ..)| space.id == local(part, machine)).map(|(_, _, id, _)| qualify(id, machine)).collect();
+        self.mixed.real.iter().filter(|(_, real)| homes.contains(&real.pane)).map(|(pane, real)| (pane.clone(), real.clone())).collect()
     }
 
     /// Whether something of this space is only seen in a tab of another machine. It doesn't close with the last tab here.
@@ -150,13 +133,19 @@ impl AppWindow {
         self.programs_in(&space.id).iter().any(|address| !seen.contains(address) && self.model.pane_of(address).is_some())
     }
 
+    /// The space and the tab where a pane has its real place.
+    pub(super) fn place_at(&self, home: &str) -> Option<(String, String)> {
+        let machine = on(home);
+        self.documents.get(machine.unwrap_or(""))?.shared.layout().panes().find(|(_, _, id, _)| *id == local(home, machine)).map(|(space, tab, ..)| (qualify(&space.id, machine), qualify(&tab.id, machine)))
+    }
+
     /// The folder of the space where a pane has its real place.
     pub(super) fn folder_at(&self, home: &str) -> Option<String> {
         let machine = on(home);
         self.documents.get(machine.unwrap_or(""))?.shared.layout().panes().find(|(_, _, id, _)| *id == local(home, machine)).map(|(space, ..)| space.cwd.clone())
     }
 
-    fn terminal_at(&self, home: &str) -> Option<String> {
+    pub(super) fn terminal_at(&self, home: &str) -> Option<String> {
         let machine = on(home);
         let layout = self.documents.get(machine.unwrap_or(""))?.shared.layout();
         layout.panes().find(|(_, _, id, _)| *id == local(home, machine)).and_then(|(.., pane)| pane.terminal.as_deref().map(|t| qualify(t, machine)))
@@ -183,8 +172,9 @@ impl AppWindow {
         let (here, runs) = (on(pane), on(&home));
         // Within one layout only that is written, wherever its program runs.
         if to == here { return self.is_away(here); }
-        if self.terminal_at(&home).is_none() { return Some("A pane without a program stays on its machine.".into()); }
+        // First whether it can be reached: of one that is away nobody knows what the pane has.
         self.why_not_together([runs, to]).or_else(|| self.why_not_together([runs, here]))
+            .or_else(|| self.terminal_at(&home).is_none().then(|| "A pane without a program stays on its machine.".into()))
     }
 
     /// A pane goes to a place in the layout of `to`, and its program is seen there from then on.
@@ -320,15 +310,6 @@ impl AppWindow {
         let Some(pane) = self.programs_in(space).iter().find_map(|address| self.model.pane_of(address)) else { return false };
         self.show_pane_in_front(&pane);
         true
-    }
-
-    /// A close that could not reach these took only their place away.
-    pub(super) fn tell_runs_on(&mut self, addresses: &[String], window: &mut Window, cx: &mut Context<Self>) {
-        let Some(first) = addresses.first() else { return };
-        let name = self.model.names.get(first).map(|names| names.short.clone()).filter(|name| !name.is_empty()).unwrap_or_else(|| first.clone());
-        let what = match addresses.len() { 1 => format!("{name} runs on"), n => format!("{name} and {} more run on", n - 1) };
-        let machine = on(first).map_or_else(|| "This computer".to_owned(), machines::label);
-        self.layout_notice(&what, &format!("{machine} is away, so nothing could be ended there. It has a tab of its own there when {machine} is back."), window, cx);
     }
 
     /// A layout was read. Once all were, after all of the last time, what both looks found goes.

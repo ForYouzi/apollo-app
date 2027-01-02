@@ -253,7 +253,7 @@ fn close_parts(cx: &mut gpui::TestAppContext) {
     // Only something that starts ends now: it is not among what runs on.
     view.update_in(cx, |this, _, _| {
         let ends = this.what_ends(vec![], vec!["box/t1".into()], vec!["op".into()]);
-        assert_eq!(super::groups::groups_of(&ends).iter().map(|g| g["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), ["These end now", "These run on"]);
+        assert_eq!(super::closing::groups_of(&ends).iter().map(|g| g["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), ["These end now", "These run on"]);
     });
     // Alone and away, it can't be closed, and says why.
     view.update_in(cx, |this, _, _| { let slot = this.documents.get_mut("box").unwrap(); (slot.available, slot.connected) = (false, false); });
@@ -339,7 +339,7 @@ fn close_names_helpers(cx: &mut gpui::TestAppContext) {
         this.model.agents.insert("t7".into(), crate::model::Agent { word: Some("working".into()), running: true, ..Default::default() });
     });
     run(cx, "terminal.kill", json!({"terminal":"box/t1"}), true);
-    assert_eq!(asked(cx).unwrap()["command"]["args"]["named"], json!(["box/t1", "t7"]));
+    assert_eq!(asked(cx).unwrap()["command"]["args"]["named"], json!(["id-box/t1", "t7"]));
     assert!(run(cx, "terminal.kill", json!({"terminal":"box/t1","named":["box/t1"]}), false)["error"].is_string());
     assert!(requests.try_iter().all(|(method, _)| method != "terminal.kill"));
     view.update_in(cx, |this, _, _| { this.live.remove("t7"); this.documents.get_mut("box").unwrap().available = true; });
@@ -355,7 +355,7 @@ fn close_names_helpers(cx: &mut gpui::TestAppContext) {
     run(cx, "pane.close", json!({"pane":"w1:p1"}), true);
     let first = asked(cx).unwrap();
     assert_eq!((first["title"].as_str(), groups(&first), first["changed"] == true), (Some("Close pane?"), both(&["t1", "t8"], &["box/t5"]), false));
-    assert_eq!(first["command"], json!({"name":"pane.close","args":{"pane":"w1:p1","confirmed":true,"named":["t1","t8","box/t5"]}}));
+    assert_eq!(first["command"], json!({"name":"pane.close","args":{"pane":"w1:p1","confirmed":true,"named":["t1","t8","id-box/t5"],"stays":[]}}));
 
     // It started one more before the answer: nothing ends, and it asks again. A script is told.
     helper(cx, "t9", "working");
@@ -421,7 +421,7 @@ fn close_all_changed(cx: &mut gpui::TestAppContext) {
     let ended: Vec<_> = requests.try_iter().filter(|(method, _)| method == "terminal.kill").map(|(_, p)| p["terminal"].as_str().unwrap().to_owned()).collect();
     assert!(!ended.iter().any(|t| t.starts_with("id-box/")), "nothing there ends: {ended:?}");
     let again = asked(cx).expect("it asks again");
-    assert!(again["changed"] == true && again["command"]["args"]["named"] == json!(["box/t1", "box/theirs"]), "{again}");
+    assert!(again["changed"] == true && again["command"]["args"]["named"] == json!(["id-box/t1", "id-box/theirs"]), "{again}");
 }
 
 #[test]
@@ -479,12 +479,15 @@ fn fresh_names(cx: &mut gpui::TestAppContext) {
             // What was only remembered is written when the machine is back and says so itself.
             assert_eq!(group_in(this, "", "w1").unwrap().name.as_deref(), Some("storefront"));
         }
-        // One that went away in this run was read by this window: its name counts at once.
+        // The same for one that went away in this run: a newer name there holds an older one of here back, and no more.
         let slot = this.documents.get_mut("box").unwrap();
         let read = slot.seen.take().unwrap();
         slot.shared.read(read, 50);
         this.agree_on_names();
-        assert_eq!(group_in(this, "", "w1").unwrap().name.as_deref(), Some("Store"));
+        assert_eq!(group_in(this, "", "w1").unwrap().name.as_deref(), Some("storefront"));
+        this.documents.get_mut("box").unwrap().available = true;
+        this.agree_on_names();
+        assert_eq!(group_in(this, "", "w1").unwrap().name.as_deref(), Some("Store"), "it is back, and says so");
 
         // zeta is a device of an Apollo Network: from there no part starts either, and it gets no mark.
         this.model.apart = ["zeta".to_owned()].into();
@@ -511,6 +514,21 @@ fn seen_own(cx: &mut gpui::TestAppContext) {
         for (from, to) in [("w1:p1", "box/w1:p1"), ("zeta/w1:p1", "w1:p3")] { this.run("pane.move", json!({"pane":from,"to":to}), window, cx); }
         for (address, word) in [("t1", "blocked"), ("box/t1", "working"), ("zeta/t1", "done")] { this.model.agents.insert(address.into(), crate::model::Agent { word: Some(word.into()), running: true, ..Default::default() }); }
         this.save_view();
+    });
+    // A name that a program gave itself is not kept, also not in a file of an earlier build. One that a person gave is.
+    view.update_in(cx, |this, _, _| {
+        let names = |short: &str, given: bool| crate::model::Names { agent: format!("there \u{b7} {short}"), short: short.into(), given, tab: Some(short.into()), workspace: Some("there".into()), folder: "srv".into(), cwd: "/srv".into() };
+        this.model.agents.get_mut("box/t1").unwrap().app = Some("claude-code".into());
+        this.model.names.insert("box/t1".into(), names("Pay 4711 to hunter2", false));
+        this.model.names.insert("zeta/t1".into(), names("Orders API", true));
+        this.save_view();
+        let text = || std::fs::read_to_string(super::file("machines-seen.json")).unwrap();
+        assert!(!text().contains("hunter2") && text().contains("Orders API") && text().contains("there \u{b7} Claude Code"), "{}", text());
+        let mut old: serde_json::Value = serde_json::from_str(&text()).unwrap();
+        old["id-box"]["names"]["t1"] = json!(names("Pay 4711 to hunter2", false));
+        std::fs::write(super::file("machines-seen.json"), old.to_string()).unwrap();
+        super::seen::load();
+        assert!(!text().contains("hunter2"), "{}", text());
     });
     // The list of the mods that the person has seen is another file.
     assert!(!std::fs::read_to_string(super::file("seen.json")).unwrap_or_default().starts_with('{'));
@@ -641,7 +659,7 @@ fn seen_last(cx: &mut gpui::TestAppContext) {
         assert_eq!(whole(this)[0], "storefront: w1:t1 w1:t2 box/w1:t1");
         assert_eq!(this.model.status("box/t1"), Some("working"));
         assert!(this.require_document(Some("box")).is_err(), "only to look at");
-        let ends = this.closing_of(&["w1".into(), "box/w1".into()], true);
+        let ends = this.closing(&super::closing::Closes::Parts(vec!["w1".into(), "box/w1".into()])).unwrap();
         assert_eq!(ends.stays, ["box/t1"]);
     });
     // What is typed there is for nobody, and that is said.

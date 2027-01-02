@@ -184,7 +184,7 @@ impl AppWindow {
                     if !person { return json!({ "error": "machine.remove forgets how to reach it: pass confirmed: true" }); }
                     // A member of the person's network is let in by an invite alone.
                     let detail = if mods::machine_record(&machine)["network"] == true { "This device will need a new invite to rejoin." } else { "Its terminals keep running there. Add it again to see them." };
-                    self.confirm(&format!("Remove {}?", label(&machine)), detail, "machine.remove", json!({ "machine": machine, "confirmed": true }), window, cx);
+                    self.confirm(&format!("Remove {}?", label(&machine)), detail, "machine.remove", json!({ "machine": self.sure(&machine), "confirmed": true }), window, cx);
                     return json!({ "ok": true });
                 }
                 self.machine_job(name, machine, reply, { let machine = target.clone(); move |core| call(core, "machine.rm", json!({ "machine": machine })) }, move |_, result, _, _| {

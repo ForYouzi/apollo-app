@@ -908,8 +908,12 @@ The main ones:
   each space's `machine`, null here. Without folder, its terminals start in
   the focused terminal's folder when that terminal is on the same machine,
   else in that machine's home),
-  `space.close {id?, all?, confirmed?, named?}` (of a space on several machines only the part with this `id`, or with
-  `all: true` every part that can be reached; what runs on a machine that is away runs on, also later),
+  `space.close {id?, all?, confirmed?, named?, stays?}` (of a space on several machines only the part with this `id`, or with
+  `all: true` every part that can be reached; what runs on a machine that is away runs on, also later. It ends what
+  belongs to the space, also where that is seen in another tab. What another space has and is only shown in it goes
+  back to its own tab. `named`: an array of the terminals that may end, for all commands that close. With any other
+  one there nothing ends. `stays` comes from the question to a person: what runs on. A script's answer has
+  `ended_elsewhere`, `ends_later` and `runs_on` when there is something that it could not see),
   `space.rename {id?, name}` ("": its automatic name again; all parts get it, one that is away when it is back),
   `space.join {id?, with}`, `space.leave {id?}`,
   `space.color {id?, color}` (cyan, yellow, blue, magenta, green, red or `#rrggbb`),
@@ -918,7 +922,7 @@ The main ones:
 - Git worktrees, each with a space of its own: `worktree.list {space?, folder?, machine?}`,
   `worktree.new {branch?, from?, path?, name?, space?, folder?, machine?, tab?, argv?, task?, focus?}`,
   `worktree.open {branch | path, space?, folder?, machine?, focus?}` and
-  `worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?}`.
+  `worktree.remove {space | path | branch, folder?, machine?, confirmed?, force?, check?, named?, stays?}`.
   The repository is the one a space (default: the shown one) or a folder is in; `apollo-app do` in a
   shell takes the folder it runs in. A space on another machine has its worktrees there: pass its
   `space`, or `machine` and `folder`.
@@ -933,7 +937,7 @@ The main ones:
   refuses and says why when the worktree is locked, when a space would close without
   `confirmed: true`, and when work would be lost without `force: true`: uncommitted changes, commits
   on no branch, a submodule's unpushed commits (`loses` in the answer names them; `check: true`
-  only looks). Read what would be lost before you pass `force`. With both `space` and `folder`, only
+  only looks, and `closes` in its answer says what ends and what runs on). Read what would be lost before you pass `force`. With both `space` and `folder`, only
   that space may close: when another one is in the worktree now, nothing is removed. For keys,
   `worktree.new`, `worktree.open` and `worktree.remove` open their dialogs.
 - Other machines: `machine.add {target?}`, `machine.connect {machine?}`, `machine.disconnect {machine?}`,
@@ -954,8 +958,8 @@ The main ones:
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
-  in beside it like any tab), `tab.close {id?, confirmed?, named?, keep_agents?}` (closing the last tab
-  closes its space, or only its part of a space on several machines, and asks first unless confirmed; `keep_agents: true`: its agents run on in the
+  in beside it like any tab), `tab.close {id?, confirmed?, named?, stays?, keep_agents?}` (ends what is seen in it, also of other machines; closing the last tab
+  closes its space and asks first unless confirmed; `keep_agents: true`: its agents run on in the
   background, and only the rest ends, so it asks only when there is some),
   `tab.rename {id?, name}` ("": called after its first agent again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.merge {id?, to, place?, focus?}` (the whole tab goes into another one, with its splits, and its programs run on.
@@ -978,7 +982,7 @@ The main ones:
   `{"PORT": "3000"}`. The values are texts. The core keeps them for when it starts the program again.
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, ratio?, focus?, env?}` (a new
   terminal, or a mod pane; `ratio` is the part that the split pane keeps, between 0 and 1: 0.7 gives the
-  new one 30%), `pane.close {pane?, confirmed?, named?}`,
+  new one 30%), `pane.close {pane?, confirmed?, named?, stays?}`,
   `pane.move {pane?, to, place?, focus?}` (the pane goes elsewhere and its program runs on. `to` is `"tab"`, a new
   tab in its space; `"space"`, a new space; the id of a space, a new tab there; the id of a tab, beside its focused
   pane; or the id of a pane, beside that one, `place` `"right"` (default), `"left"`, `"up"` or `"down"`. Into a tab of another machine the program doesn't
@@ -1028,7 +1032,7 @@ The main ones:
   failure shows, as one toast with the code and last lines; an hour at most, and it ends with the
   window, with all it started). `APOLLO_ACTIVE_WORKSPACE_ID`, `_TAB_ID`, `_PANE_ID`, `_TERMINAL_ID` and
   `_PANE_CWD` tell the line what was in front, with the ids that machine has),
-  `terminal.kill {terminal, confirmed?, named?}` (ends the sub-agent tree, stopping at children with a
+  `terminal.kill {terminal, confirmed?, named?, stays?}` (ends the sub-agent tree, stopping at children with a
   pane or `apollo.space` label; core still applies parent-lifetime rules),
   `terminal.keep {terminal, place?}` (one in the background goes back to the space it came from), `terminal.park {terminal}`
   (a terminal of Apollo TUI, which has a `tui.` label or was started by one that has,

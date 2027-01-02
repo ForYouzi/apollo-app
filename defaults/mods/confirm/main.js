@@ -1,12 +1,13 @@
 // Asks before something destructive, e.g. "Close space?". Opened as a
 // dialog with props { title, detail, command: { name, args } }. With `groups` ([{ title, tone, programs }], by
-// address) it names what happens to each program instead of `detail`; `starts`: so many more
+// address) it names what happens to each program instead of `detail`; `about`: what each was when it asked
+// ({ name, program, status, machine, away, place }), as an address can be another one's by now. `starts`: so many more
 // are only just starting, and end with the first ones. `changed`: it was asked before, and something else is there by now.
 // The button says what the title asks. Enter confirms (runs the command), Esc cancels.
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, run, props, closeOverlay, machineLabel, machines, terminals, theme } from "apollo";
+import { run, props, closeOverlay, theme } from "apollo";
 
 export default class Confirm extends View {
   init(_props, cx) {
@@ -21,20 +22,20 @@ export default class Confirm extends View {
   }
 
   // What a close does to each program: its name, how it is going and where it runs.
-  programs(t, { groups, starts }) {
-    const known = new Map([...terminals().map((one) => [one.address, one]), ...agents().map((one) => [one.address, one])]);
+  programs(t, { groups, starts, about = {} }) {
     const words = { blocked: "Needs you", working: "Working", done: "Done", idle: "Idle" };
     // What was known of it when its machine went away.
     const was = { blocked: "Needed you", working: "Was working", done: "Was done", idle: "Was idle" };
-    const away = (m) => Boolean(m) && machines().some((k) => k.name === m && !k.connected);
     const line = () => h_flex().h(26).gap(10).items_center().flex_none();
     const row = (address) => {
-      const one = known.get(address), machine = address.includes("/") ? address.split("/")[0] : null, icon = one?.program?.icon;
+      const one = about[address] ?? {}, { machine, away, place } = one, icon = one.program?.icon;
       return line().child(div().size(15).flex_none().when(Boolean(icon), (el) => el.child(one.program.tint ? svg(icon).size(15).text_color(t.foreground) : image(icon).size(15))))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(one?.names?.short ?? address))
-        .when(Boolean(words[one?.status]), (el) => el.child(div().flex_none().text_size("small").text_color(one.status === "idle" || away(machine) ? t.dim : t[one.status]).child((away(machine) ? was : words)[one.status])))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(one.name ?? address))
+        // It is seen in another place than what closes.
+        .when(Boolean(place), (el) => el.child(div().flex_initial().min_w(0).truncate().text_size("small").text_color(t.dim).child(`in ${place}`)))
+        .when(Boolean(words[one.status]), (el) => el.child(div().flex_none().text_size("small").text_color(one.status === "idle" || away ? t.dim : t[one.status]).child((away ? was : words)[one.status])))
         .child(h_flex().w(130).flex_none().gap(5).items_center().text_size("small").text_color(t.muted)
-          .child(svg(`mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`).size(12).flex_none()).child(div().min_w(0).truncate().child(machine ? machineLabel(machine) : "This computer")));
+          .child(svg(`mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`).size(12).flex_none()).child(div().min_w(0).truncate().child(machine ?? "This computer")));
     };
     const rest = (text) => line().pl(25).text_size("small").text_color(t.dim).child(text);
     return groups.map((group, i) => v_flex().flex_none().pb(12).child(div().h(24).text_color(t[group.tone] ?? t.foreground).font_medium().child(group.title))
