@@ -3142,10 +3142,10 @@ impl AppWindow {
         }).unwrap_or_else(|| "Terminal".into())
     }
 
-    /// Its space, and its tab if someone named that. A sub-agent lives where its top agent does. One in
-    /// the background has no tab.
+    /// Its space, and its tab if someone named that. A sub-agent without a pane of its own lives where
+    /// its top agent does. One in the background has no tab.
     fn place_of(&self, addr: &str) -> Option<String> {
-        let root = self.root_agent(addr);
+        let root = if self.model.pane_of(addr).is_some() { addr.to_owned() } else { self.root_agent(addr) };
         if self.is_unplaced(&root) { return Some(self.came_from_name(&root)); }
         let pane = self.model.pane_of(&root)?;
         let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);

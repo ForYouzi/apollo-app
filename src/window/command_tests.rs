@@ -1407,5 +1407,14 @@ fn not_sent(cx: &mut gpui::TestAppContext) {
         this.not_sent("t8", window, cx);
         let note = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();
         assert_eq!(note["action"], json!({"name":"terminal.peek","args":{"terminal":"t8"}}));
+        // It stands where its starter does. One that got a pane stands there, and not with its starter.
+        let home = this.place_of("t1").unwrap();
+        assert!(note["body"].as_str().unwrap().starts_with(&format!("{home}: What you typed")), "{note}");
+        let own = this.place_of("box/t1").unwrap();
+        assert_ne!(own, home);
+        this.live.insert("box/t1".into(), json!({"address":"box/t1","state":"live","parent":"t1","labels":{}}));
+        this.not_sent("box/t1", window, cx);
+        let note = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();
+        assert!(note["body"].as_str().unwrap().starts_with(&format!("{own}: What you typed")), "{note}");
     });
 }
