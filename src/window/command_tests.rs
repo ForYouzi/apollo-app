@@ -91,7 +91,7 @@ fn move_a_pane(cx: &mut gpui::TestAppContext) {
         (json!({"pane":"w9:p1","to":"tab"}), "no pane"),
         (json!({"to":"w9:t1"}), "no tab, space or pane"),
         (json!({"to":7}), "pane.move to"),
-        (json!({"to":"w1:t1","place":"left"}), "place"),
+        (json!({"to":"w1:t1","place":"middle"}), "place"),
         (json!({"to":"tab","focus":"no"}), "true or false"),
         // Nobody is there to ask.
         (json!({}), "pane.move needs to"),
@@ -272,6 +272,18 @@ fn drag_looks(cx: &mut gpui::TestAppContext) {
         it.take("w1:p2");
     }
     assert!(requests.try_iter().all(|(method, params)| method != "doc.set" && !params["labels"]["apollo.seen"].is_string()));
+    // One that is put away stays so, and an agent that needs the person meanwhile brings it back for good.
+    let settled = |it: &mut PaneDragger| view.update_in(it.cx, |this, _, _| this.model.tab("w2:t1").unwrap().settled.is_some());
+    view.update_in(it.cx, |this, _, _| { this.model.settle("w2:t1", 5); });
+    it.rest("w2:t1");
+    let saved = std::fs::read_to_string(super::file("view.json")).unwrap();
+    assert!(saved.contains(r#""active": "w1""#), "no next start shows it: {saved}");
+    it.rest("w1:t1");
+    assert!(settled(&mut it));
+    it.rest("w2:t1");
+    view.update_in(it.cx, |this, window, cx| this.alert("t4", crate::model::Alert::Blocked, false, window, cx));
+    it.rest("w1:t1");
+    assert!(!settled(&mut it));
     // Dropped there, its zoom is over.
     it.rest("w1:t2");
     let at = it.at("w1:p3", 0.5, 0.9);

@@ -1618,6 +1618,8 @@ impl AppWindow {
     }
 
     fn save_view(&mut self) {
+        // A tab that a drag only passes is none that the next start shows.
+        if self.is_peeking() { return; }
         let mut view = crate::mirror::View::capture(&self.model);
         view.before = self.before_end.clone();
         if let Some(saved) = &self.initial_view {
@@ -2151,15 +2153,14 @@ impl AppWindow {
             self.refocus_pane(window, cx);
         }
         self.look_again();
-        // A tab that a drag only passes is not seen by that, and no next start shows it.
-        let peeks = self.is_peeking();
-        if self.window_active && !peeks {
+        // A tab that a drag only passes is not seen by that.
+        if self.window_active && !self.is_peeking() {
             let visible = self.visible_addresses();
             self.model.mark_seen(&visible);
         }
         self.share_seen(cx);
         self.publish_model(cx);
-        if !peeks { self.save(); }
+        self.save();
         // Other windows show it as soon as this one does.
         self.flush_documents(false, window, cx);
         self.tell_presence(window, cx);
@@ -3035,7 +3036,7 @@ impl AppWindow {
         for (addr, rec) in &self.live {
             let word = rec.get("status").and_then(Value::as_str).map(str::to_owned);
             let app = rec.get("report").and_then(|r| r.get("app")).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
-            let looking = visible.contains(addr) && self.window_active;
+            let looking = visible.contains(addr) && self.window_active && !self.is_peeking();
             let prev = self.model.agents.get(addr).and_then(|a| a.word.clone());
             let child = rec.get("parent").and_then(Value::as_str).is_some_and(|p| !p.is_empty());
             // Only ours ring: in a space, in the background, or started by one that is. An agent that

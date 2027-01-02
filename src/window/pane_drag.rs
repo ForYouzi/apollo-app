@@ -37,7 +37,6 @@ struct Peek {
     of: (String, Option<String>),
     tab: String,
     zoomed: Option<String>,
-    settled: Option<u64>,
     history: Vec<String>,
     agent: Option<String>,
 }
@@ -224,11 +223,13 @@ impl AppWindow {
         self.take_peek();
         let front = self.model.active_tab().map(|tab| tab.id.clone());
         if front.as_deref() != Some(tab) && let Some((space, one)) = self.model.spaces.iter().find_map(|space| Some((space, space.tab(tab)?))) {
-            let peek = Peek { space: self.model.active.clone(), of: (space.id.clone(), space.active.clone()), tab: tab.to_owned(), zoomed: one.zoomed.clone(), settled: one.settled, history: self.pane_history.clone(), agent: self.agent.clone() };
+            let peek = Peek { space: self.model.active.clone(), of: (space.id.clone(), space.active.clone()), tab: tab.to_owned(), zoomed: one.zoomed.clone(), history: self.pane_history.clone(), agent: self.agent.clone() };
             let Some(d) = self.pane_drag.as_mut() else { return };
             d.peek = Some(peek);
+            let settled = one.settled;
             self.model.select_tab(tab);
-            if let Some(tab) = self.model.tab_mut(tab) { tab.zoomed = None; }
+            // One that is put away stays that, until an agent in it needs the person.
+            if let Some(tab) = self.model.tab_mut(tab) { (tab.zoomed, tab.settled) = (None, settled); }
         }
         self.sync(window, cx);
         // Its panes are at their places once they are drawn.
@@ -251,7 +252,6 @@ impl AppWindow {
         if let Some(space) = self.model.space_mut(&peek.of.0) && peek.of.1.as_ref().is_none_or(|tab| space.tab(tab).is_some()) { space.active.clone_from(&peek.of.1); }
         if let Some(tab) = self.model.tab_mut(&peek.tab) {
             tab.zoomed = peek.zoomed.clone().filter(|pane| tab.root.find(pane).is_some());
-            tab.settled = peek.settled;
         }
         if peek.space.as_ref().is_none_or(|space| self.model.space(space).is_some()) { self.model.active.clone_from(&peek.space); }
         (self.pane_history, self.agent) = (peek.history, peek.agent);
