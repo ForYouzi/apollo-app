@@ -51,6 +51,11 @@ const repoName = (common) => {
   const own = base(common);
   return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
 };
+// By its place among the whole spaces the app shows the part that was in front last. An id is exactly that part.
+function show(w, whole) {
+  const all = joined(spaces()), key = keyOf(w);
+  run("space.select", whole && all.get(key)?.length > 1 ? { index: [...all.keys()].indexOf(key) + 1 } : { id: w.id });
+}
 const WORST = ["blocked", "done", "working", "idle"];
 // Changes made outside Apollo (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
@@ -579,10 +584,10 @@ export class SpaceList {
     const machineNames = [null, ...remote];
     // A space with parts on several machines stands once, in the box of its first one.
     const guests = guestsOf(sp), all = joined(sp);
-    // It is in front with any of its parts, and a click stays with that one.
+    // It is in front with any of its parts.
     const wholeOf = r => {
       const parts = all.get(keyOf(r.w)), front = parts.find(part => part.active) ?? r.w;
-      return parts.length < 2 ? r : { ...r, front, w: { ...r.w, active: front.active, status: WORST.find(status => parts.some(part => part.status === status && !awayOf(part.machine))) ?? null } };
+      return parts.length < 2 ? r : { ...r, whole: true, w: { ...r.w, active: front.active, status: WORST.find(status => parts.some(part => part.status === status && !awayOf(part.machine))) ?? null } };
     };
     return machineNames.flatMap((m) => {
       const mine = rows.filter((r) => (r.w.machine ?? null) === m && !(box && guests.has(r.w.id))).map(r => box ? wholeOf(r) : r);
@@ -625,15 +630,15 @@ export class SpaceList {
   }
 
   // Folded: the space's letter in its color, with a dot for how its agents are doing.
-  // `to`: where a click goes, `menu`: what its menu is about.
-  tile({ w, tree }, t, fill, off, to = w, menu = to) {
+  // `whole`: it stands for all parts of its space. `menu`: what its menu is about.
+  tile({ w, tree, whole }, t, fill, off, menu = w) {
     const size = tree ? 24 : 30, emoji = EMOJI.exec(w.name)?.[0];
     return h_flex().relative().h(size + 8).flex_none().items_center().justify_center()
       .when(w.active, el => el.child(foldedBar(fill)))
       .child(h_flex().id(`space-${w.id}`).relative().size(size).rounded(8).items_center().justify_center().cursor_pointer()
         .when(w.active, el => el.bg(emoji ? t.selected : fill))
         .hover(s => s.opacity(0.85))
-        .tooltip(w.name).on_click(() => run("space.select", { id: to.id })).on_mouse_down("right", () => this.menu(menu))
+        .tooltip(w.name).on_click(() => show(w, whole)).on_mouse_down("right", () => this.menu(menu))
         .when(!w.active, el => el.child(div().absolute().top(0).left(0).size(size).rounded(8).bg(emoji ? t.raised : fill).opacity(emoji ? 1 : 0.22)))
         .child(emoji ? div().text_size(size / 2).child(emoji) : letterMark(w.name, w.active ? fill : null, size, size / 2, fill))
         .children([off ? null : badge(t, w.status)].filter(Boolean)))
@@ -656,7 +661,7 @@ export class SpaceList {
   }
 
   // Pressed and let go in place, it goes there. Dragged, it changes the order of the spaces of its machine.
-  dragged(el, w, sp, to = w) {
+  dragged(el, w, sp, whole) {
     return el
       .on_mouse_down("left", () => {
         this.pressed = w.id;
@@ -677,9 +682,9 @@ export class SpaceList {
         this.pressed = null;
         this.over = null;
         if (from !== null && over === w.id && from !== w.id) {
-          const index = spaces().findIndex(s => s.id === w.id);
-          if (index !== -1) run("space.move", { id: from, index: index + 1 });
-        } else if (from === w.id) run("space.select", { id: to.id });
+          const index = spaces().find(s => s.id === w.id)?.index;
+          if (index) run("space.move", { id: from, index });
+        } else if (from === w.id) show(w, whole);
         cx.notify();
       });
   }
@@ -690,7 +695,7 @@ export class SpaceList {
       .when(fromIndex < i, line => line.bottom(0)).when(fromIndex > i, line => line.top(0)) : null;
   }
 
-  // The first line of a space's box. `front`: the part that a click goes to.
+  // The first line of a space's box. `front`: the part in front, or the first one.
   spaceHead({ w, i, tree }, t, { fill, fromIndex, sp, on, folded, front, status, fold }) {
     const button = (id, icon, label, action) => h_flex().id(id).size(22).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
       .hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_mouse_up("left", (_e, cx) => cx.stop_propagation())
@@ -708,7 +713,7 @@ export class SpaceList {
   }
 
   // A card like an agent's, with a bar in the space's color. A worktree's is set in under its checkout.
-  row({ w, i, g, tree, cwd, front }, t, fill, fromIndex, sp) {
+  row({ w, i, g, tree, cwd, whole }, t, fill, fromIndex, sp) {
     const on = w.active;
     const letters = lettersOn();
     const emoji = letters && EMOJI.exec(w.name)?.[0];
@@ -728,7 +733,7 @@ export class SpaceList {
       .child(bar(fill, on))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .children([this.landing(t, w, i, fromIndex)].filter(Boolean))
-      .when(true, el => this.dragged(el, w, sp, front))
+      .when(true, el => this.dragged(el, w, sp, whole))
       .on_mouse_down("right", () => this.menu(w))
       .tooltip([w.name, g?.top ?? cwd, [g?.branch, ...this.counts(g)].filter(Boolean).join(" ")].filter(Boolean).join(" \u00b7 "))
       .child(
