@@ -92,3 +92,15 @@ test("a move passes the next space that a person sees", () => {
   expect(list.menu("space-devbox/b")).toEqual([["Move up", "space.move", { id: "devbox/b", index: 3 }], ["Move down", "space.move", { id: "devbox/b", index: 5 }]]);
   expect(list.menu("space-devbox/a")).toEqual([["Move down", "space.move", { id: "devbox/a", index: 4 }]]);
 });
+
+test("a folded machine keeps nothing from being looked up while the boxes are spaces", () => {
+  const key = JSON.stringify(["devbox", "/api"]);
+  const due = (by: "space" | "machine", part?: string) => {
+    const { view, state } = sidebar(by, { part }), list = view.spaces;
+    view.render({ notify() {} });
+    list.folded = new Set(["devbox"]);
+    list.git = Object.fromEntries(state.spaces.map((s: any) => [JSON.stringify([s.machine ?? null, s.folder]), { repo: s.id }]));
+    return list.due(Date.now(), state.spaces, [], []).has(key);
+  };
+  expect([due("space"), due("machine"), due("space", "spaces")]).toEqual([true, false, false]);
+});

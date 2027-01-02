@@ -247,7 +247,7 @@ export class SpaceList {
     const active = window()?.active;
     for (const [key, machine] of placeByKey) {
       if (returned.has(machine)) due.add(key);
-      if (active && (this.git[key] || this.unsure.has(key)) && !this.folded.has(machine)
+      if (active && (this.git[key] || this.unsure.has(key)) && (this.by === "space" || !this.folded.has(machine))
         && now - (this.checked[key] ?? 0) > FALLBACK) due.add(key);
     }
     return due;
