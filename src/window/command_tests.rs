@@ -220,6 +220,9 @@ fn drag_looks(cx: &mut gpui::TestAppContext) {
     let (view, cx, requests) = with_machines(cx);
     with_bar(&view, cx);
     let mut it = PaneDragger { view: &view, cx, _of: Default::default() };
+    // Somebody is at the window: what shows is seen.
+    it.cx.update(|window, _| window.activate_window());
+    it.paint();
     // w1:t2 has two panes and is zoomed, and an agent in it is done since.
     it.run("pane.move", json!({"pane":"zeta/w1:p1","to":"w1:p3","focus":false}));
     view.update_in(it.cx, |this, window, cx| {
@@ -229,7 +232,6 @@ fn drag_looks(cx: &mut gpui::TestAppContext) {
     let zoomed = view.update_in(it.cx, |this, _, _| {
         this.model.tab_mut("w1:t2").unwrap().zoomed = Some("w1:p3".into());
         assert!(!this.model.agents["t3"].seen);
-        this.window_active = true;
         (this.model.active_tab().unwrap().id.clone(), this.model.focused_pane(), this.pane_history.clone())
     });
     it.paint();
@@ -271,7 +273,9 @@ fn drag_looks(cx: &mut gpui::TestAppContext) {
         assert!(view.update_in(it.cx, |this, _, _| this.pane_drag.is_none()), "{end}");
         it.take("w1:p2");
     }
-    assert!(requests.try_iter().all(|(method, params)| method != "doc.set" && !params["labels"]["apollo.seen"].is_string()));
+    // Only the two that were in front all the time are seen.
+    let told: Vec<_> = requests.try_iter().filter(|(method, params)| method == "doc.set" || params["labels"]["apollo.seen"].is_string()).map(|(method, params)| (method, params["terminal"].clone())).collect();
+    assert!(told.iter().all(|(method, terminal)| method == "terminal.label" && (terminal == "t1" || terminal == "t2")), "{told:?}");
     // One that is put away stays so, and an agent that needs the person meanwhile brings it back for good.
     let settled = |it: &mut PaneDragger| view.update_in(it.cx, |this, _, _| this.model.tab("w2:t1").unwrap().settled.is_some());
     view.update_in(it.cx, |this, _, _| { this.model.settle("w2:t1", 5); });
@@ -281,9 +285,10 @@ fn drag_looks(cx: &mut gpui::TestAppContext) {
     it.rest("w1:t1");
     assert!(settled(&mut it));
     it.rest("w2:t1");
-    view.update_in(it.cx, |this, window, cx| this.alert("t4", crate::model::Alert::Blocked, false, window, cx));
+    view.update_in(it.cx, |this, window, cx| { this.alert("t4", crate::model::Alert::Blocked, false, window, cx); this.alerted.clear(); });
     // One that gets done meanwhile is still news afterwards.
     view.update_in(it.cx, |this, window, cx| {
+        assert!(this.window_active && this.visible_addresses().contains(&"t4".to_owned()));
         let list: Vec<_> = ["t1", "t2", "t3", "t4", "box/t1", "zeta/t1"].map(|t| json!({"address":t,"state":"live","title":t,"labels":{},"turn":if t == "t3" { 7 } else { 1 },"cwd":"/x","status":{"state":if matches!(t, "t3" | "t4") { "done" } else { "working" },"app":"claude-code"},"foreground":{"argv":["claude"],"cwd":"/x"}})).into();
         this.terminals_listed(json!({"terminals":list}), window, cx);
         assert!(this.alerts_soon.contains_key("t4"));

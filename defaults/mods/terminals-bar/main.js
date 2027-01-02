@@ -116,11 +116,11 @@ export default class TerminalsBar extends View {
 
   // From the + to the free part, and back, it stays beside the tabs.
   free(part, on) {
-    // A hover can begin twice and end once: each part counts once, and only in a drag.
-    if (!this.beside || !panes().some(p => p.dragged)) this.beside = new Set();
-    const was = this.beside.size;
+    // The end of a hover can be left out, after a key for one. So each start is told, and nothing is kept for the next drag.
+    this.beside ??= new Set();
+    if (!panes().some(p => p.dragged)) { this.beside.clear(); return; }
     if (on) this.beside.add(part); else this.beside.delete(part);
-    if (Boolean(was) !== Boolean(this.beside.size)) this.over("new", on);
+    if (on || !this.beside.size) this.over("new", on);
   }
 
   render() {
@@ -128,6 +128,7 @@ export default class TerminalsBar extends View {
     const space = spaces().find((p) => p.active);
     if (!space) return div();
     const all = panes(), dragged = all.some((p) => p.dragged), mark = (s) => s.bg(`${t.accent}2e`);
+    if (!dragged) this.beside?.clear();
     const w = win() ?? {};
 
     const tab = (c) => {

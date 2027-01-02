@@ -57,11 +57,11 @@ export default class Tabs extends View {
 
   // From the + to the free part, and back, it stays beside the tabs.
   free(part, on) {
-    // A hover can begin twice and end once: each part counts once, and only in a drag.
-    if (!this.beside || !panes().some(p => p.dragged)) this.beside = new Set();
-    const was = this.beside.size;
+    // The end of a hover can be left out, after a key for one. So each start is told, and nothing is kept for the next drag.
+    this.beside ??= new Set();
+    if (!panes().some(p => p.dragged)) { this.beside.clear(); return; }
     if (on) this.beside.add(part); else this.beside.delete(part);
-    if (Boolean(was) !== Boolean(this.beside.size)) this.over("new", on);
+    if (on || !this.beside.size) this.over("new", on);
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -127,6 +127,7 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const dragged = panes().some(p => p.dragged);
+    if (!dragged) this.beside?.clear();
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
