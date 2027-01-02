@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, theme, home, layout, openOverlay, settings, window as win } from "apollo";
+import { spaces, panes, machines, machineLabel, run, theme, home, layout, openOverlay, settings, window as win } from "apollo";
 
 const C = {
   tray: "#1d1f22",
@@ -27,6 +27,10 @@ function lead(all, id) {
   const mine = all.filter((p) => p.tab === id);
   return mine.find((p) => p.focused) ?? mine.find((p) => p.program?.agent) ?? mine[0];
 }
+
+// The other machines that something in a tab runs on, as its panes show it now: the tab has one sign for them, crossed out while one is away.
+const isAway = (machine) => machines().some((m) => m.name === machine && !m.connected);
+const machinesIn = (id, all) => [...new Set(all.filter((p) => p.tab === id).map((p) => p.shown || p.terminal || p.pane || "").filter((of) => of.includes("/")).map((of) => of.split("/")[0]))];
 
 // The program's tile from the app's table: its color, its glyph (or logo) on it.
 function tile(t, p) {
@@ -134,6 +138,7 @@ export default class TerminalsBar extends View {
     const tab = (c) => {
       const p = lead(all, c.id);
       const where = folder(p?.cwd);
+      const far = machinesIn(c.id, all), lost = far.some(isAway);
       return own(h_flex())
         .id(`tm-${c.id}`)
         .flex_shrink(1)
@@ -157,6 +162,8 @@ export default class TerminalsBar extends View {
         .on_mouse_down("right", () =>
           openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: c.part.id } } }),
         )
+        .when(far.length > 0, (el) => el.child(div().id(`tm-far-${c.id}`).flex_none().when(!dragged, (el) => el.tooltip(far.map((m) => `${machineLabel(m)}${isAway(m) ? " (away)" : ""}`).join(", ")))
+          .child(svg(`mods/workspace-chrome/${lost ? "server-off" : "server"}.svg`).size(14).text_color(lost ? t.blocked : C.dim))))
         .child(tile(t, p))
         .child(
           h_flex()

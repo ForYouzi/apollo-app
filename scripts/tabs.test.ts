@@ -130,6 +130,25 @@ test("a tab bar has the tabs of all parts of a space, each with its machine's pl
   }
 });
 
+test("each bar has the sign of another machine at a tab, for what its panes show now, and crossed out while that is away", async () => {
+  for (const mod of ["tabs", "sheet-tabs", "terminals-bar"]) {
+    const file = await readFile(new URL(`../defaults/mods/${mod}/main.js`, import.meta.url), "utf8"), id = mod === "terminals-bar" ? "tm-far-" : "tab-far-";
+    let connected = true, panes: object[] = joinedPanes;
+    const more: Record<string, unknown> = { ...values, svg: (path: string) => { const el: any = element(); el.calls.path = [path]; return el; }, v_flex: element, spaces: () => joined, panes: () => panes, home: () => "/home/me", win: () => ({}),
+      machines: () => [{ name: null, connected: true }, { name: "devbox", connected }, { name: "trainer", connected: true }], SIDEBAR: { id: "sidebar" }, findNode: () => null, sidebarMode: () => "rail", buttonFits: () => true, buttonLabel: () => "",
+      PathBuilder: { fill: element }, Background: { linear_gradient() {} }, checking: () => true, props: () => null };
+    const Bar = new Function(...Object.keys(more), file.replace(/^import .*;\n/gm, "").replace(/export default class \w+/, "return class Bar"))(...Object.values(more));
+    const view = new Bar(), cx = { notify() {}, timer: { after: () => ({ cancel() {} }) } };
+    view.init?.(null, cx);
+    const signs = () => { const root = view.render(cx); return ["t1", "devbox/t1", "devbox/t2"].map((tab) => { const sign = root.findById(id + tab); return sign ? [sign.calls.tooltip[0], sign.nodes[0].calls.path[0].split("/").at(-1)] : null; }); };
+    expect([mod, signs()]).toEqual([mod, [null, ["devbox", "server.svg"], ["devbox", "server.svg"]]]);
+    // A helper of trainer in the pane of an agent here, and one of here in a pane of devbox.
+    panes = [{ ...joinedPanes[0], shown: "trainer/t9" }, { ...joinedPanes[1], shown: "t9" }, { ...joinedPanes[2], shown: null }];
+    connected = false;
+    expect([mod, signs()]).toEqual([mod, [["trainer", "server.svg"], null, ["devbox (away)", "server-off.svg"]]]);
+  }
+});
+
 test("a tab has one sign when something in it runs on another machine, and a line stands between two", async () => {
   const file = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
   let connected = true;
