@@ -1082,8 +1082,16 @@ fn each_machine_has_a_box_with_its_spaces_and_agents(cx: &mut TestAppContext) {
     let gone = tree(cx, 56, "unreachable", "working", "");
     for text in ["devbox \u{b7} away 2m", "Was working \u{b7} 2m ago"] { assert!(gone.contains(text), "{text}: {gone}"); }
     // A theme's color can have an alpha of its own.
-    let faint = part(cx, "machines", 268, "unreachable", "blocked", "", &|v| v.get_mut("theme").unwrap()["blocked"] = json!("#ff990080"));
-    assert!(faint.contains("#ff9900cc") && !faint.contains("#ff990080cc"), "the one you are in, stronger: {faint}");
+    let pale = |v: &mut BTreeMap<String, Value>| { let theme = v.get_mut("theme").unwrap(); (theme["blocked"], theme["accent"]) = (json!("#ff990080"), json!("#00aaff")); };
+    let faint = part(cx, "machines", 268, "unreachable", "blocked", "", &|v| { pale(v); let spaces = v.get_mut("spaces").unwrap(); (spaces[0]["active"], spaces[1]["active"]) = (json!(true), json!(false)); });
+    assert!(faint.contains(".border_color[Str(\"#ff990055\")]") && !faint.contains("#ff99008055"), "{faint}");
+    // The one you are in has the frame that says so, away or not. Inside it says that it is away.
+    for (px, more) in [(268, ""), (56, ""), (268, "this.spaces.machines[0].why = 'a different core answers there (\"new\")';")] {
+        let front = part(cx, "machines", px, "unreachable", "blocked", more, &pale);
+        let at = front.find("Str(\"machine-devbox\")").unwrap();
+        let frame = &front[front[..at].rfind(".border_color").unwrap()..at];
+        assert!(frame.contains("#00aaff") && !front.contains("#ff990055") && front[at..].contains(if more.is_empty() { "away" } else { "rebuilt" }) && front[at..].contains("#ff990080"), "{px} {more}: {front}");
+    }
     // A layout of the person's own keeps its two lists, and they claim nothing either.
     for px in [268, 56] {
         let list = part(cx, "agents", px, "unreachable", "working", "", &|_| {});

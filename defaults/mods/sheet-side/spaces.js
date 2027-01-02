@@ -472,9 +472,9 @@ export class SpaceList {
 
   // One box around a machine's rows. Each row draws its own piece of the frame, so that the list still
   // scrolls by rows.
-  // `on`: what is in front is in it.
+  // `on`: what is in front is in it. That shows also while its machine is away, which its head says.
   frame(t, rows, away, collapsed, on = false) {
-    const edge = away ? tint(t.blocked, on ? "cc" : "55") ?? t.blocked : on ? t.accent : t.border;
+    const edge = on ? t.accent : away ? tint(t.blocked, "55") ?? t.blocked : t.border;
     return rows.map((row, i) => v_flex().flex_none().px(collapsed ? 0 : 5).border_l(1).border_r(1).border_color(edge)
       .when(i === 0, el => el.pt(4).border_t(1).rounded_t(11))
       .when(i === rows.length - 1, el => el.pb(3).mb(8).border_b(1).rounded_b(11)).child(row));
@@ -565,7 +565,7 @@ export class SpaceList {
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = (r, off) => {
       const fill = markFill(t, colors[r.w.id]);
-      return collapsed ? this.tile(r, t, fill, off, r.front, r.w) : this.row(r, t, fill, fromIndex, sp).when(Boolean(off), el => el.opacity(0.5));
+      return collapsed ? this.tile(r, t, fill, off) : this.row(r, t, fill, fromIndex, sp).when(Boolean(off), el => el.opacity(0.5));
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -603,7 +603,7 @@ export class SpaceList {
         this.tall += 28 - mine.length * one;
         const why = box ? this.failure(t, now, m) : [];
         before += why.length;
-        return box ? this.frame(t, [head, ...why], away ?? repair) : [head];
+        return box ? this.frame(t, [head, ...why], away ?? repair, collapsed, m === box.front) : [head];
       }
       const guidance = this.guidance(t, now, collapsed);
       if (box) {
@@ -703,7 +703,7 @@ export class SpaceList {
     return h_flex().id(`space-${w.id}`).relative().h(28).flex_none().pl(tree ? 14 : 8).pr(2).gap(8).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
       .when(this.pressed === w.id && this.over !== w.id, el => el.opacity(0.5))
       .children([this.landing(t, w, i, fromIndex)].filter(Boolean))
-      .when(true, el => this.dragged(el, w, sp, front.w))
+      .when(true, el => this.dragged(el, w, sp, true))
       .on_mouse_down("right", () => this.menu(front.w)).tooltip(w.name)
       .child(div().w(3).h(14).rounded(2).flex_none().bg(fill).opacity(on ? 1 : 0.7))
       .child(div().flex_1().min_w(0).truncate().font_medium().text_color(t.foreground).child(w.name))
