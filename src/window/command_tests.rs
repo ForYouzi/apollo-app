@@ -1401,12 +1401,22 @@ fn not_sent(cx: &mut gpui::TestAppContext) {
             assert_eq!(this.model.focused_pane().as_deref(), Some(pane));
         });
     }
-    // One that only is looked at, without a pane, opens over the tab.
+    // Its pane is gone by the click, and it runs on: it opens over the tab.
+    view.update_in(cx, |this, window, cx| {
+        this.live.insert("t2".into(), json!({"address":"t2","state":"live","labels":{}}));
+        this.not_sent("t2", window, cx);
+        let action = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props["action"].clone();
+        this.model.remove_pane("w1:p2");
+        let answer = this.run_as(action["name"].as_str().unwrap(), action["args"].clone(), true, window, cx);
+        assert!(answer["error"].is_null(), "{answer}");
+        assert!(this.overlays.iter().any(|o| o.id == super::PEEK));
+        this.close_overlay(super::PEEK, window, cx);
+    });
+    // One that only is looked at, without a pane, has no place of its own.
     view.update_in(cx, |this, window, cx| {
         this.live.insert("t8".into(), json!({"address":"t8","state":"live","parent":"t1","labels":{}}));
         this.not_sent("t8", window, cx);
         let note = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();
-        assert_eq!(note["action"], json!({"name":"terminal.peek","args":{"terminal":"t8"}}));
         // It stands where its starter does. One that got a pane stands there, and not with its starter.
         let home = this.place_of("t1").unwrap();
         assert!(note["body"].as_str().unwrap().starts_with(&format!("{home}: What you typed")), "{note}");

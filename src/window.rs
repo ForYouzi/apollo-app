@@ -5454,12 +5454,11 @@ impl AppWindow {
 
     /// Says which pane didn't get what was typed, and a click goes there. What it was stays out of it.
     fn not_sent(&mut self, addr: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let to = if self.model.pane_of(addr).is_some() { "pane.focus" } else { "terminal.peek" };
         let place = self.place_of(addr).map_or(String::new(), |place| format!("{place}: "));
         let spec = json!({ "kind": "toast", "notification": {
             "title": format!("Not sent to {}", self.names_of(addr).short),
             "body": format!("{place}What you typed while the line was away did not get there. Type it again."),
-            "level": "error", "action": { "name": to, "args": { "terminal": addr } },
+            "level": "error", "action": { "name": "agent.focus", "args": { "terminal": addr } },
         } });
         self.open_overlay(mods::new_overlay_id(), spec, window, cx);
     }
