@@ -168,6 +168,8 @@ export interface TabInfo {
 
 export interface SpaceInfo {
   id: string;
+  /** Its place among all spaces, from 1, as space.move takes it. One whose programs are all seen in tabs of other
+   *  spaces is not listed and has a place, too, so a number can be missing. space.select counts otherwise: whole spaces. */
   index: number;
   /** Its name, or where its first terminal is now (repo, else folder, "~" at home)
    *  when nobody named it. */

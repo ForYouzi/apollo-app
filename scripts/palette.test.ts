@@ -400,6 +400,18 @@ test("the palette does what the right-click menus do, for what is shown", () => 
   app = {};
 });
 
+test("the palette moves a space past the next one that a person sees", () => {
+  const moves = (active: string) => {
+    app = { spaces: [{ id: "a" }, { id: "b", group: "g-1" }, { id: "devbox/c", machine: "devbox" }, { id: "devbox/d", machine: "devbox", group: "g-1" }, { id: "devbox/e", machine: "devbox" }].map((s, i) => ({ ...s, index: i + 1, active: s.id === active })) };
+    return entries().filter((e: any) => e.name === "space.move").map((e: any) => [e.title, e.args]);
+  };
+  expect(moves("devbox/c")).toEqual([["Move space down", { id: "devbox/c", index: 5 }]]);
+  expect(moves("devbox/e")).toEqual([["Move space up", { id: "devbox/e", index: 3 }]]);
+  // It stands where its first part does, also while another one is in front.
+  for (const part of ["b", "devbox/d"]) expect(moves(part)).toEqual([["Move space up", { id: "b", index: 1 }]]);
+  app = {};
+});
+
 // The rows of a list that is drawn, by what each says it is, and the one that is chosen.
 const all = (root: any, prefix: string): any[] => !root?.nodes ? [] : [...(String(root.calls.id?.[0] ?? "").startsWith(prefix) ? [root] : []), ...root.nodes.flatMap((child: any) => all(child, prefix))];
 const chosen = (root: any, prefix: string) => all(root, prefix).filter((row) => row.calls.bg?.[0] === "chosen").map((row) => String(row.calls.id[0]).slice(prefix.length));

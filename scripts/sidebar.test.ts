@@ -74,3 +74,21 @@ test("a click on a space as a whole lets the app show the part that was in front
   const list = sidebar("machine", { part: "spaces" });
   for (const id of ["s1", "devbox/b"]) expect(list.click(`space-${id}`)).toEqual([["space.select", { id }]]);
 });
+
+test("a move passes the next space that a person sees", () => {
+  for (const by of ["space", "machine"] as const) {
+    const side = sidebar(by);
+    expect([by, side.menu("space-devbox/a")]).toEqual([by, [["Move down", "space.move", { id: "devbox/a", index: 5 }]]]);
+    expect([by, side.menu("space-devbox/c")]).toEqual([by, [["Move up", "space.move", { id: "devbox/c", index: 3 }]]]);
+    // A space stands where its first part does, also with another one in front.
+    for (const space of side.state.spaces) space.active = space.id === "devbox/b";
+    expect([by, side.menu("space-s1")]).toEqual([by, [["Move up", "space.move", { id: "s1", index: 1 }]]]);
+    // One whose programs are all seen in other tabs is not listed, and has its place in the layout.
+    side.state.spaces.at(-1).index = 6;
+    expect([by, side.menu("space-devbox/a"), side.drag("space-devbox/a", "space-devbox/c")]).toEqual([by, [["Move down", "space.move", { id: "devbox/a", index: 6 }]], [["space.move", { id: "devbox/a", index: 6 }]]]);
+  }
+  // In a list without boxes each part has a card.
+  const list = sidebar("space", { part: "spaces" });
+  expect(list.menu("space-devbox/b")).toEqual([["Move up", "space.move", { id: "devbox/b", index: 3 }], ["Move down", "space.move", { id: "devbox/b", index: 5 }]]);
+  expect(list.menu("space-devbox/a")).toEqual([["Move down", "space.move", { id: "devbox/a", index: 4 }]]);
+});

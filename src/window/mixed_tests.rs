@@ -327,6 +327,13 @@ fn alone_elsewhere(cx: &mut gpui::TestAppContext) {
         answer
     };
     let seen = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, _| tabs_seen(this));
+    // A space whose programs are all seen elsewhere is no entry, and the others keep the place that space.move takes.
+    let places = |cx: &mut gpui::VisualTestContext| view.update_in(cx, |this, _, cx| { this.publish(cx); crate::mods::published("spaces").as_array().unwrap().iter().map(|s| format!("{} {}", s["index"], s["id"].as_str().unwrap())).collect::<Vec<_>>() });
+    let pane = run(cx, "pane.move", json!({"pane":"zeta/w1:p1","to":"w2:p1"}))["pane"].clone();
+    assert_eq!(places(cx), ["1 w1", "2 w2", "4 box/w1"]);
+    run(cx, "pane.move", json!({"pane":pane,"to":"tab"}));
+    assert_eq!(places(cx), ["1 w1", "2 w2", "3 zeta/w1", "4 box/w1"]);
+
     let pane = run(cx, "pane.move", json!({"pane":"box/w1:p1","to":"w2:p1"}))["pane"].clone();
     run(cx, "pane.close", json!({"pane":"w2:p1"}));
     requests.try_iter().for_each(drop);

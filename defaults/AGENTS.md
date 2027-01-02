@@ -113,7 +113,8 @@ document yourself; there is no `spaces.json`. The last change wins; structural
 commands fail while that machine's layout is unavailable. An id is `w1` for a space,
 `w1:t2` for a tab and `w1:p3` for a pane, and none is used twice.
 Mod pane props are stored as given, never machine-qualified. Space order is local
-machine first, then the machines as `apc machine ls` has them; `space.move` stays inside its machine's block.
+machine first, then the machines as `apc machine ls` has them; `space.move` stays inside its machine's block
+and takes the `index` of the space whose place it gets, as `spaces()` has it.
 In the expanded Spaces sidebar, drag a space to reorder it within its machine;
 the highlighted line shows where it will land.
 

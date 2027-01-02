@@ -2431,9 +2431,10 @@ impl AppWindow {
         let spaces: Vec<Value> = m
             .spaces
             .iter()
-            // One whose programs are all seen in other tabs is no entry, unless another part of it is there.
-            .filter(|p| !p.elsewhere || m.parts(&p.id).iter().any(|part| !part.elsewhere))
             .enumerate()
+            // One whose programs are all seen in other tabs is no entry, unless another part of it is there. It keeps its
+            // place: space.move counts it.
+            .filter(|(_, p)| !p.elsewhere || m.parts(&p.id).iter().any(|part| !part.elsewhere))
             .map(|(i, p)| {
                 // The branch of the terminal the space shows first.
                 let first = p.active_tab().and_then(|c| c.focused_pane()).and_then(|pane| m.address_of(&pane));

@@ -407,7 +407,7 @@ export class SpaceList {
   }
 
   menu(w) {
-    openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 420, props: { menu: "space", space: w.id } });
+    openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 420, props: { menu: "space", space: w.id, apart: !this.by } });
   }
 
   orderingDue(now, ms) {
@@ -752,6 +752,7 @@ export class SpaceList {
 
   rows(t, collapsed, sp, box) {
     this.followMachines();
+    this.by = box?.by; // What the boxes are, if there are any.
     const ms = machines();
     const colors = { ...(shared("space.colors") ?? {}) };
     let changed = false;
