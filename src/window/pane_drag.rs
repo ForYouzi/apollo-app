@@ -246,6 +246,26 @@ impl AppWindow {
     /// Whether the tab in front is only looked at.
     pub(super) fn is_peeking(&self) -> bool { self.pane_drag.as_ref().is_some_and(|d| d.peek.is_some()) }
 
+    /// The machines that a drag is about: of what is in the hand, and its programs, where it began, what is looked at
+    /// and where it would go. Their names are in all it holds.
+    fn drag_machines(&self) -> HashSet<String> {
+        let Some(d) = self.pane_drag.as_ref().filter(|d| !d.over) else { return HashSet::new() };
+        let place = match &d.target { Some(Place::Pane(id, _) | Place::Tab(id)) => Some(id.clone()), _ => None };
+        let (id, programs) = match &d.what {
+            Dragged::Grip(pane) | Dragged::Header(pane, _) => (pane, self.model.address_of(pane).into_iter().collect()),
+            Dragged::Tab(tab) => (tab, self.model.tab(tab).map(|tab| model::addresses(&tab.root)).unwrap_or_default()),
+        };
+        [Some(id.clone()), d.tab.clone(), d.bar.clone(), d.peek.as_ref().map(|peek| peek.tab.clone()), place].into_iter().flatten()
+            .chain(programs).filter_map(|id| Some(shared::on(&id)?.to_owned())).collect()
+    }
+
+    /// Ends a drag as Escape does when a machine of it isn't this one any more: what it holds could be another
+    /// pane then. Before the new names count, as all goes back by the old ones.
+    pub(super) fn drag_meets_names(&mut self, names: &HashMap<String, String>, is_there: impl Fn(&str) -> bool, window: &mut Window, cx: &mut Context<Self>) {
+        let same = |name: &String| is_there(name) && self.machine_names.iter().find(|(_, one)| *one == name).is_none_or(|(id, _)| names.get(id) == Some(name));
+        if !self.drag_machines().iter().all(same) { self.stop_pane_drag(window, cx); }
+    }
+
     /// The model as it was before a tab was only looked at. What is gone meanwhile stays gone.
     pub(super) fn take_peek(&mut self) {
         let Some(peek) = self.pane_drag.as_mut().and_then(|d| d.peek.take()) else { return };

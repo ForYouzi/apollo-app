@@ -442,6 +442,61 @@ fn drag_meets_others(cx: &mut gpui::TestAppContext) {
 }
 
 #[test]
+fn a_drag_ends_when_a_machine_of_it_gets_another_name_or_goes() {
+    in_own_process("drag_meets_names");
+}
+
+#[gpui::test]
+fn drag_meets_names(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("drag_meets_names") { return; }
+    let (up, same) = ("connected", [("id-zeta", "zeta", "connected"), ("id-box", "box", "connected")]);
+    // What is in the hand, where it is, and what the machines are then. The tab on box that is looked at, the
+    // program of box that is seen here, a pane that only is over a tab of box, and a tab of box.
+    for (what, then) in [
+        ("looks at", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]), ("looks at", vec![("id-zeta", "zeta", up), ("id-box", "den", up)]), ("looks at", vec![("id-zeta", "zeta", up)]),
+        ("seen here", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]), ("seen here", vec![("id-zeta", "zeta", up), ("id-box", "box", "disconnected")]),
+        ("over", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]), ("tab", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]),
+    ] {
+        let (view, cx, requests) = with_machines(cx);
+        with_bar(&view, cx);
+        let mut it = PaneDragger { view: &view, cx, _of: Default::default() };
+        let list = |it: &mut PaneDragger, all: &[(&str, &str, &str)]| {
+            view.update_in(it.cx, |this, window, cx| {
+                let all: Vec<_> = all.iter().map(|(id, name, state)| json!({"id":id,"name":name,"state":state})).collect();
+                if this.documents_updated(Some(json!({"machines":all})), vec![], window, cx) { this.sync(window, cx); }
+                for slot in this.documents.values_mut() { slot.available = true; }
+            });
+            it.paint();
+        };
+        list(&mut it, &same);
+        if what == "seen here" { it.run("pane.move", json!({"pane":"box/w1:p1","to":"w1:p3","focus":false})); }
+        let seen = view.update_in(it.cx, |this, _, _| this.model.pane_of("box/t1").unwrap());
+        it.run("pane.focus", json!({"pane": if what == "seen here" { seen.as_str() } else { "w1:p1" }}));
+        let (front, box_tab) = (it.front(), "box/w1:t1");
+        match what {
+            "looks at" => { it.take("w1:p2"); it.rest(box_tab); let at = it.at(box_tab, 0.5, 0.5); it.to(at); }
+            "seen here" => { it.take(&seen); it.over("w2:t1", false); }
+            "over" => { it.take("w1:p2"); it.over(box_tab, false); }
+            _ => { view.update_in(it.cx, |this, _, cx| this.tab_press(box_tab, cx).unwrap()); let at = it.at("w1:t1", 0.5, 0.5); it.to(at); }
+        }
+        assert!(it.has_place(), "{what}");
+        // Nothing of that changes yet.
+        list(&mut it, &same);
+        assert!(it.has_place() && view.update_in(it.cx, |this, _, _| this.pane_dragged()), "{what}");
+        let at = it.cx.update(|window, _| window.mouse_position());
+        requests.try_iter().for_each(drop);
+        list(&mut it, &then);
+        assert!(!view.update_in(it.cx, |this, _, _| this.pane_dragged()), "{what} {then:?}");
+        let before = (it.front(), it.tabs());
+        assert_eq!(front, before.0, "{what} {then:?}");
+        it.up(at);
+        assert_eq!((it.front(), it.tabs()), before, "{what} {then:?}");
+        assert!(requests.try_iter().all(|(method, _)| method != "doc.set"), "{what} {then:?}: nothing is moved");
+    }
+}
+
+#[test]
 fn a_pane_goes_one_step_to_each_side_and_its_program_runs_on() {
     in_own_process("step_a_pane");
 }

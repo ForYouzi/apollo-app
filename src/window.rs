@@ -2777,6 +2777,7 @@ impl AppWindow {
             machines::tell(kept());
             let states = kept().filter(|m| m["state"] != "disconnected").filter_map(|m| Some((m["name"].as_str()?, m["state"].as_str()?))).collect::<HashMap<_, _>>();
             let names = kept().filter_map(|m| Some((m["id"].as_str()?.to_owned(), m["name"].as_str()?.to_owned()))).collect::<HashMap<_, _>>();
+            self.drag_meets_names(&names, |name| states.contains_key(name), window, cx);
             // Only the last listing counts: a name can go to another machine in between.
             let before = std::mem::replace(&mut self.machine_names, names.clone());
             // Names can be passed on, even swapped: first every old one is given up, then the new ones are taken.
