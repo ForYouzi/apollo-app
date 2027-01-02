@@ -1059,7 +1059,7 @@ impl AppWindow {
                     let (sub, result) = cx.background_executor().spawn(async move {
                         let sub = local_core.subscribe().ok();
                         let result = crate::mirror_sync::round(&local_core, crate::mirror_sync::Work {
-                            machine: String::new(), write: None, leaving: Vec::new(), before: None, clock,
+                            machine: String::new(), write: None, leaving: Vec::new(), shells: Vec::new(), before: None, clock,
                         });
                         (sub, result)
                     }).await;
@@ -2074,9 +2074,9 @@ impl AppWindow {
                     this.open_menu("pane", json!({ "pane": block.trim_end_matches(SWAP), "terminal": addr }), Some(*at), window, cx)
                 }
                 TerminalEvent::Notice { title, body } => this.error_notice(title, body, window, cx),
-                TerminalEvent::NotSent { last, is_over } => {
+                TerminalEvent::NotSent { last, is_over, told } => {
                     this.line_dropped(*last, *is_over);
-                    this.not_sent(&addr, window, cx);
+                    if !told { this.not_sent(&addr, window, cx); }
                 }
             });
             let focus = view.read(cx).focus_handle().clone();
@@ -2558,6 +2558,7 @@ impl AppWindow {
         // A stand-in core of a test sends no events.
         if self.draining || !self.documents_watching && !cfg!(test) { return; }
         let generation = self.core_generation;
+        let keeping = self.plans_that_keep();
         for machine in self.documents.keys().cloned().collect::<Vec<_>>() {
             let (may_write, sure) = (self.may_write(&machine, window, cx), self.sure(&machine));
             let slot = self.documents.get_mut(&machine).unwrap();
@@ -2574,7 +2575,8 @@ impl AppWindow {
             if write.is_none() { slot.dirty = false; } else { slot.wrote = Some(Instant::now()); }
             let before = (write.is_some() && machine.is_empty() && crate::hooks::is_on()).then(|| slot.shared.changes());
             let leaving = write.as_ref().map(|(layout, _)| slot.shared.leaving(layout, slot.clock.now_ms())).unwrap_or_default();
-            let work = crate::mirror_sync::Work { machine: sure, write, leaving, before, clock: slot.clock.clone() };
+            let shells = if write.is_some() { slot.shared.ends_of(&keeping) } else { Vec::new() };
+            let work = crate::mirror_sync::Work { machine: sure, write, leaving, shells, before, clock: slot.clock.clone() };
             let core = self.core.clone();
             // Quit can block the foreground before the continuation gets a turn.
             let job = cx.background_executor().spawn(async move {
@@ -2665,6 +2667,7 @@ impl AppWindow {
                         }
                     }
                 }
+                let keeping = self.plans_that_keep();
                 let slot = self.documents.get_mut(&machine).unwrap();
                 if slot.shared.is_saved() { break; }
                 if !slot.available || Instant::now() >= deadline {
@@ -2674,7 +2677,8 @@ impl AppWindow {
                 let before = (machine.is_empty() && crate::hooks::is_on()).then(|| slot.shared.changes());
                 let write = slot.shared.write();
                 let leaving = write.as_ref().map(|(layout, _)| slot.shared.leaving(layout, slot.clock.now_ms())).unwrap_or_default();
-                let work = crate::mirror_sync::Work { machine: sure.clone(), write, leaving, before, clock: slot.clock.clone() };
+                let shells = if write.is_some() { slot.shared.ends_of(&keeping) } else { Vec::new() };
+                let work = crate::mirror_sync::Work { machine: sure.clone(), write, leaving, shells, before, clock: slot.clock.clone() };
                 let (_, result) = crate::mirror_sync::round_timeout(&self.core, work, deadline.saturating_duration_since(Instant::now()));
                 self.documents_updated(None, vec![(machine.clone(), result)], window, cx);
             }
@@ -2734,6 +2738,14 @@ impl AppWindow {
                     None
                 }
                 Outcome::Conflict(layout, version) => Some((layout, version)),
+                // What its machine said counts until the next word of it: they are kept.
+                Outcome::Agents(records, layout, version) => {
+                    for terminal in records {
+                        let address = crate::mirror::qualify(&terminal, on);
+                        self.live.entry(address.clone()).or_insert_with(|| json!({ "address": address, "state": "live" }))["maybe_agent"] = true.into();
+                    }
+                    Some((layout, version))
+                }
                 Outcome::Lost(layout, version) => {
                     slot.shared.line_lost();
                     Some((layout, version))
@@ -4339,7 +4351,7 @@ impl AppWindow {
             args[key] = self.named_address(sure).into();
         }
         // No machine that is called like one that is gone.
-        if let Some(gone) = ["id", "pane", "space", "terminal"].into_iter().filter_map(|key| shared::on(Self::arg(&args, key)?)).find(|machine| agent_names::is_core_id(machine) && !self.machine_names.values().any(|name| name == machine) && !self.machine_names.contains_key(*machine)) {
+        if let Some(gone) = ["id", "pane", "space", "terminal"].into_iter().filter_map(|key| shared::on(Self::arg(&args, key)?)).find(|machine| agent_names::is_core_id(machine) && !self.machine_names.contains_key(*machine)) {
             return json!({ "error": format!("the machine of it is gone ({gone})") });
         }
         if args["plan"].is_string() && let Some(gone) = ["id", "pane", "space", "terminal"].into_iter().filter_map(|key| shared::on(Self::arg(&args, key)?)).find(|machine| !self.documents.contains_key(*machine)) {
@@ -7562,6 +7574,13 @@ fn adoptable(record: &Value, space: &str, tab: Option<&str>, machine: Option<&st
 /// A known agent runs in a terminal: its foreground process (never its launch
 /// argv, which still names an agent after it exits) is one. The lists only hold
 /// terminals in panes, so parked helpers never show.
+/// Whether nobody can lose an agent when this one ends: nothing runs there, or what is in front is known and is none.
+pub(crate) fn is_surely_no_agent(record: &Value) -> bool {
+    let reports = record["status"].as_str().or_else(|| record["status"]["state"].as_str()).is_some();
+    record["state"] != "live" || record["maybe_agent"] != true && record["suspended"] != true && !reports && !runs_agent(record)
+        && record["foreground"]["argv"].as_array().is_some_and(|argv| !argv.is_empty())
+}
+
 fn runs_agent(record: &Value) -> bool { record.as_object().is_some_and(agent_names::runs_known) }
 
 /// The agent after (or before) the one shown: from its own place when it's in

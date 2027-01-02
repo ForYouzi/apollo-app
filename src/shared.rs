@@ -154,6 +154,11 @@ impl Shared {
         Some(self.sent.iter().any(|sent| sent.number >= number))
     }
 
+    /// What ends with the closes of these plans.
+    pub fn ends_of(&self, plans: &HashSet<u64>) -> Vec<String> {
+        self.waiting.iter().filter(|act| act.plan.is_some_and(|plan| plans.contains(&plan))).flat_map(|act| act.ends.clone()).collect()
+    }
+
     /// What became of closes since this was asked.
     pub fn take_closed(&mut self) -> Vec<(u64, What, Closed)> { std::mem::take(&mut self.closed) }
 
@@ -528,6 +533,11 @@ fn again(intent: &Intent, about: &[Option<HashSet<String>>], group: Option<&str>
         let (is, new) = (group_at(&intent, now), new.as_ref().map(|group| group.id.as_str()));
         if is.as_deref() != group && is.as_deref() != new { return Err(Refused::Changed); }
     }
+    if let Intent::Mark { group: new, .. } = &intent && let Some(was) = group {
+        // It was taken out of that space, and this does not put it back.
+        let is = group_at(&intent, now);
+        if is.as_deref().is_none_or(|is| is != was && is != new.id) { return Err(Refused::Changed); }
+    }
     // Of a space that is one with others by now, the name is not this one's alone.
     if matches!(intent, Intent::Rename { what: What::Workspace(_), .. }) && group_at(&intent, now).as_deref() != group { return Err(Refused::Changed); }
     Ok(intent)
@@ -535,7 +545,7 @@ fn again(intent: &Intent, about: &[Option<HashSet<String>>], group: Option<&str>
 
 /// The mark of the space that this is about.
 fn group_at(intent: &Intent, layout: &Layout) -> Option<String> {
-    let (Intent::Group { workspace, .. } | Intent::Rename { what: What::Workspace(workspace), .. }) = intent else { return None };
+    let (Intent::Group { workspace, .. } | Intent::Mark { workspace, .. } | Intent::Rename { what: What::Workspace(workspace), .. }) = intent else { return None };
     Some(layout.workspaces.iter().find(|space| space.id == *workspace)?.group()?.id)
 }
 

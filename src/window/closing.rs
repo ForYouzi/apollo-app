@@ -35,12 +35,15 @@ pub(super) struct Closing {
     undone: usize,
     /// Where the person sees those that are not seen in what closes.
     places: HashMap<String, String>,
+    /// The parts of spaces that close.
+    parts: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Fate { Ends, Later, Stays }
 
 /// One program in a plan, as the person saw it. The name only when somebody gave it: the others change while it works.
+/// `kind`: that of an agent. Another command in the same shell is no other program.
 #[derive(Clone, PartialEq)]
 struct Planned { fate: Fate, kind: Option<String>, pid: Option<u64>, name: Option<String>, place: Option<String> }
 
@@ -51,10 +54,14 @@ pub(super) struct Plan {
     args: Value,
     programs: HashMap<String, Planned>,
     starts: HashSet<String>,
+    /// Each part that closes, with the mark of the space that it is in.
+    parts: HashMap<String, Option<String>>,
     /// Who did it is asked again. Else it is a script, or a dialog of its own.
     asks: bool,
     /// Closes on their way to the layouts.
     left: usize,
+    /// Why a part of it did not close.
+    failed: Option<String>,
     answer: Value,
     reply: Option<std::sync::mpsc::Sender<Value>>,
 }
@@ -135,6 +142,7 @@ impl AppWindow {
         let mut found = self.what_ends(ends, stays, starts);
         if matches!(what, Closes::Program(_)) { return Ok(found); }
         let places = found.now.iter().chain(&found.later).chain(&found.stays).filter(|address| self.model.pane_of(address).is_some_and(|pane| !inside.contains(&pane)));
+        if let Closes::Parts(parts) = what { found.parts.clone_from(parts); }
         found.places = places.filter_map(|address| Some((address.clone(), self.place_of(address)?))).collect();
         Ok(found)
     }
@@ -149,7 +157,7 @@ impl AppWindow {
         ends.extend(helpers);
         let mut stays = self.kill_targets(stays);
         stays.retain(|t| !ends.contains(t) && !later.contains(t));
-        Closing { now: ends, own, later, stays, starts, undone, places: HashMap::new() }
+        Closing { now: ends, own, later, stays, starts, undone, places: HashMap::new(), parts: Vec::new() }
     }
 
     /// What a tab shows of a machine that was never read has no name here, so nobody can say what would happen to it.
@@ -181,15 +189,21 @@ impl AppWindow {
 
     fn planned(&self, ends: &Closing) -> HashMap<String, Planned> {
         [(Fate::Ends, &ends.now), (Fate::Later, &ends.later), (Fate::Stays, &ends.stays)].into_iter().flat_map(|(fate, all)| all.iter().map(move |address| (fate, address))).map(|(fate, address)| (self.sure_address(address), Planned {
-            fate, kind: self.program(address)["key"].as_str().map(str::to_owned), pid: self.live.get(address).and_then(|r| r["pid"].as_u64()),
-            name: self.model.names.get(address).filter(|names| names.given).map(|names| names.short.clone()), place: ends.places.get(address).cloned(),
+            fate, kind: self.agent_kind(address), pid: self.live.get(address).and_then(|r| r["pid"].as_u64()),
+            name: Some(self.names_of(address)).filter(|names| names.given).map(|names| names.short), place: ends.places.get(address).cloned(),
         })).collect()
     }
 
-    /// Whether this is something else than what the question showed, or than the list of a script allows.
+    /// Each part with the mark that it has now.
+    fn marks_of(&self, parts: &[String]) -> HashMap<String, Option<String>> {
+        parts.iter().map(|part| (self.sure_address(part), self.mark_in(on(part).unwrap_or(""), local(part, on(part))))).collect()
+    }
+
+    /// Whether this is something else than what the question showed, or more than the list of a script allows.
     fn is_other(&self, ends: &Closing, given: &Value) -> bool {
         let starts: HashSet<_> = ends.starts.iter().map(|op| self.sure_address(op)).collect();
-        if let Some(plan) = given["plan"].as_str() { return plan.parse().ok().and_then(|plan: u64| self.plans.get(&plan)).is_none_or(|plan| plan.programs != self.planned(ends) || plan.starts != starts); }
+        let fits = |plan: &Plan| plan.programs == self.planned(ends) && plan.starts == starts && plan.parts == self.marks_of(&ends.parts);
+        if let Some(plan) = given["plan"].as_str() && !plan.parse().ok().and_then(|plan: u64| self.plans.get(&plan)).is_some_and(fits) { return true; }
         let Some(named) = given["named"].as_array() else { return false };
         let named: HashSet<_> = named.iter().filter_map(|one| Some(self.sure_address(one.as_str()?))).collect();
         ends.all().any(|one| !named.contains(&self.sure_address(one)))
@@ -199,7 +213,8 @@ impl AppWindow {
         self.plans_made += 1;
         self.forget_old_plans();
         let (programs, starts) = (self.planned(ends), ends.starts.iter().map(|op| self.sure_address(op)).collect());
-        self.plans.insert(self.plans_made, Plan { command, args, programs, starts, asks, left: 0, answer: json!({ "ok": true }), reply: None });
+        let parts = self.marks_of(&ends.parts);
+        self.plans.insert(self.plans_made, Plan { command, args, programs, starts, parts, asks, left: 0, failed: None, answer: json!({ "ok": true }), reply: None });
         self.plans_made
     }
 
@@ -257,20 +272,26 @@ impl AppWindow {
             let Some(plan) = self.plans.get_mut(&id) else { continue };
             plan.left = plan.left.saturating_sub(1);
             match closed {
-                Closed::Written if plan.left > 0 => {}
-                Closed::Written => { let plan = self.plans.remove(&id).unwrap(); if let Some(reply) = plan.reply { let _ = reply.send(plan.answer); } }
+                Closed::Written => self.plan_is_done(id),
                 Closed::Lost => self.end_plan(id, "it was not written, and nothing ended there"),
                 Closed::Overtaken => self.close_again(id, what, machine, window, cx),
             }
         }
     }
 
-    fn end_plan(&mut self, id: u64, why: &str) { if let Some(reply) = self.plans.remove(&id).and_then(|plan| plan.reply) { let _ = reply.send(json!({ "error": format!("it did not close: {why}") })); } }
+    /// One close of it came to nothing. What closes on other machines goes on.
+    fn end_plan(&mut self, id: u64, why: &str) {
+        if let Some(plan) = self.plans.get_mut(&id) { plan.failed.get_or_insert_with(|| format!("it did not close: {why}")); }
+        self.plan_is_done(id);
+    }
 
     /// Questions that nobody answered are forgotten after a while.
     fn forget_old_plans(&mut self) { let (from, waits) = (self.plans_made.saturating_sub(50), self.closes_wait.iter().filter_map(|close| close.args["plan"].as_str()?.parse().ok()).collect::<HashSet<u64>>()); self.plans.retain(|id, plan| *id > from || plan.left > 0 || waits.contains(id)); }
 
-    /// Another window wrote first. What closes there is worked out again: the same as before closes now, anything else is asked
+    /// Those whose closes end no agent.
+    pub(super) fn plans_that_keep(&self) -> HashSet<u64> { self.plans.iter().filter(|(_, plan)| plan.args["keep_agents"] == true).map(|(id, _)| *id).collect() }
+
+    /// Another window wrote first, or an agent can be there by now. What closes there is worked out again: the same as before closes now, anything else is asked
     /// again, or is an error for a script.
     fn close_again(&mut self, id: u64, what: What, machine: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let there = |id: &str| qualify(id, machine);
@@ -285,6 +306,18 @@ impl AppWindow {
         let is_there = match &what { What::Workspace(_) => self.model.space(&target).is_some(), What::Tab(_) => self.model.tab(&target).is_some(), _ => self.model.tab_of(&target).is_some() };
         // Somebody else closed it, or moved all of it away.
         if !is_there { return self.end_plan(id, "it is not there any more"); }
+        // By itself it is a space of its own now, and nobody asked to close that one.
+        if let What::Workspace(space) = &what && self.plans[&id].parts.get(&self.sure_address(&target)) != Some(&self.mark_in(machine.unwrap_or(""), space)) {
+            if self.plans[&id].asks { self.layout_notice("Not closed", &format!("The part on {} was taken out of the space, or joined with another one, meanwhile. Nothing ended there.", machine.map_or_else(|| "this computer".to_owned(), machines::label)), window, cx); }
+            return self.end_plan(id, "it is in another space now");
+        }
+        // One pane of a tab whose agents are kept: an agent in it runs on, in its own tab.
+        if keep && matches!(what, What::Pane(_)) && let Some(address) = self.terminal_at(&self.at_home(&target)).filter(|address| self.can_be_kept(address)) {
+            if self.plans[&id].asks { self.layout_notice(&format!("{} runs on", self.names_of(&address).short), "An agent can be in it by now, so it was kept. It has a tab of its own.", window, cx); }
+            let plan = self.plans.get_mut(&id).unwrap();
+            match plan.answer["runs_on"].as_array_mut() { Some(all) => all.push(address.into()), None => plan.answer["runs_on"] = json!([address]) }
+            return self.plan_is_done(id);
+        }
         let same = self.closing(&closes).is_ok_and(|ends| {
             let plan = &self.plans[&id];
             let as_planned = |(address, now): (&String, &Planned)| plan.programs.get(address).is_some_and(|was| (was.fate, &was.kind, was.pid, &was.name) == (now.fate, &now.kind, now.pid, &now.name));
@@ -442,7 +475,7 @@ impl AppWindow {
 
     /// It is done here, and on its way. A script hears what it could not see, once it is written, and a person what no question said.
     fn closed(&mut self, ends: &Closing, agreed: &Agreed, given: &Value, person: bool, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        if let Some(why) = self.close_refused.take() { self.plans.remove(&agreed.plan); return Err(why); }
+        if let Some(why) = self.close_refused.take() { self.end_plan(agreed.plan, &why); return Err(why); }
         let answer = self.answer_of(ends);
         self.start_plan(agreed.plan, answer.clone());
         if person { if given["plan"].is_null() { self.tell_runs_on(&ends.stays, window, cx); } } else { self.answer(Ok(answer)); }
@@ -463,7 +496,14 @@ impl AppWindow {
         let reply = self.close_reply.take();
         let Some(plan) = self.plans.get_mut(&id) else { return };
         (plan.answer, plan.reply) = (answer, reply);
-        if plan.left == 0 { let plan = self.plans.remove(&id).unwrap(); if let Some(reply) = plan.reply { let _ = reply.send(plan.answer); } }
+        self.plan_is_done(id);
+    }
+
+    /// All closes of it are written, or none is left.
+    fn plan_is_done(&mut self, id: u64) {
+        if self.plans.get(&id).is_none_or(|plan| plan.left > 0) { return; }
+        let plan = self.plans.remove(&id).unwrap();
+        if let Some(reply) = plan.reply { let _ = reply.send(plan.failed.map_or(plan.answer, |why| json!({ "error": why }))); }
     }
 
     /// One more close of this plan waits to be written.

@@ -133,7 +133,7 @@ pub enum TerminalEvent {
     Notice { title: String, body: String },
     /// What was typed while the line was away, or before the terminal was there, is dropped.
     /// When its last key came, and whether the line was over with it: the window drops the rest.
-    NotSent { last: Instant, is_over: bool },
+    NotSent { last: Instant, is_over: bool, told: bool },
 }
 
 /// Rows of scrollback history as Ghostty's scrollbar reports them. `from_bottom`
@@ -229,6 +229,8 @@ pub struct TerminalView {
     early: Option<Vec<Early>>,
     /// It could not be attached yet: without a word of who was there, it can be another program by now.
     not_reached: bool,
+    /// Who was there when it was first attached: until the first picture all that is typed is for this one.
+    first: Option<u64>,
     /// The process there, by core's last list.
     program: Option<u64>,
     /// It is only remembered from the last start, and takes nothing until its machine was read. Some(true): the
@@ -514,6 +516,7 @@ impl TerminalView {
             typing: RefCell::default(),
             early: Some(Vec::new()),
             not_reached: false,
+            first: None,
             program: None,
             unread: None,
             input_id: format!("{:016x}", std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), ())),
@@ -731,8 +734,9 @@ impl TerminalView {
                 }
                 drop(g);
                 // What was typed before anybody knew who is there is for this one, and not for the next.
-                if let Some(program) = attached.terminal["pid"].as_u64().filter(|_| !self.not_reached) {
-                    for one in self.early.iter_mut().flatten() { one.program.get_or_insert(program); }
+                if let Some(program) = attached.terminal["pid"].as_u64().filter(|_| self.first.is_none()) {
+                    self.first = Some(program);
+                    if !self.not_reached { for one in self.early.iter_mut().flatten() { one.program.get_or_insert(program); } }
                 }
                 self.send_kept(&attached.terminal, attached.received, cx);
                 if !attached.snapshots { self.do_early(cx); }
@@ -943,7 +947,7 @@ impl TerminalView {
             Err(why) => {
                 crate::logs::error!("what was typed into {} while apollo-core was away is dropped: {why}", crate::logs::terminal(&self.address));
                 let last = self.typing.borrow().dropping();
-                cx.emit(TerminalEvent::NotSent { last: last.unwrap_or_else(Instant::now), is_over: last.is_none() });
+                cx.emit(TerminalEvent::NotSent { last: last.unwrap_or_else(Instant::now), is_over: last.is_none(), told: false });
             }
         }
     }
@@ -1181,7 +1185,7 @@ impl TerminalView {
     fn waits(&self) -> bool { self.early.is_some() && self.ended.is_none() }
 
     fn later(&mut self, ends_line: bool, act: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
-        self.early.get_or_insert_default().push(Early { at: Instant::now(), program: self.program, ends_line, act: Box::new(act) });
+        self.early.get_or_insert_default().push(Early { at: Instant::now(), program: self.first.or(self.program), ends_line, act: Box::new(act) });
     }
 
     /// What the window knows of it. `unread`: only from the last start.
@@ -1195,7 +1199,8 @@ impl TerminalView {
         let Some(told) = self.unread else { return false };
         self.unread = Some(true);
         self.typing.get_mut().drop_line(Instant::now(), ends_line);
-        if !told { cx.emit(TerminalEvent::NotSent { last: Instant::now(), is_over: ends_line }); }
+        // The window drops the rest of each such line, whatever has the keyboard by then.
+        cx.emit(TerminalEvent::NotSent { last: Instant::now(), is_over: ends_line, told });
         true
     }
 
@@ -1216,7 +1221,7 @@ impl TerminalView {
         let Some(last) = early.last() else { return };
         self.typing.get_mut().drop_line(last.at, last.ends_line);
         crate::logs::error!("what was typed into {} before it was there is dropped: {why}", crate::logs::terminal(&self.address));
-        cx.emit(TerminalEvent::NotSent { last: last.at, is_over: last.ends_line });
+        cx.emit(TerminalEvent::NotSent { last: last.at, is_over: last.ends_line, told: false });
     }
 
     /// The window let a key through: nothing of a dropped line comes any more.
@@ -4656,7 +4661,7 @@ mod tests {
         use gpui::*;
         let view = cx.new(|cx| super::TerminalView::attach(crate::apc::offline(), "box/t1".into(), (40, 5), cx));
         let told = cx.new(|cx| {
-            cx.subscribe(&view, |told: &mut usize, _, event: &super::TerminalEvent, _| if matches!(event, super::TerminalEvent::NotSent { .. }) { *told += 1; }).detach();
+            cx.subscribe(&view, |told: &mut usize, _, event: &super::TerminalEvent, _| if matches!(event, super::TerminalEvent::NotSent { told: false, .. }) { *told += 1; }).detach();
             0
         });
         for (typed, notices) in [("", 0), ("make release", 1)] {
@@ -4689,7 +4694,7 @@ mod tests {
             let core = crate::apc::with_test_frames(move |frame| drop(sent.send(frame)), |_| None);
             let view = cx.new(|cx| TerminalView::attach_with_mode(core, "box/t1".into(), (40, 5), true, cx));
             let told = cx.new(|cx| {
-                cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if matches!(event, TerminalEvent::NotSent { .. }) { *told += 1; }).detach();
+                cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if matches!(event, TerminalEvent::NotSent { told: false, .. }) { *told += 1; }).detach();
                 0
             });
             view.update(cx, |view, cx| {
@@ -4719,18 +4724,20 @@ mod tests {
     #[gpui::test]
     fn what_waits_for_the_first_picture_is_for_the_first_program_there(cx: &mut gpui::TestAppContext) {
         use super::*;
-        for (case, programs, told) in [("the same one", vec![7, 7], 0), ("another one after the line was lost", vec![7, 8], 1), ("it ended", vec![], 1)] {
+        for (case, before, programs, told) in [("the same one", true, vec![7, 7], 0), ("another one after the line was lost", true, vec![7, 8], 1), ("it ended", true, vec![], 1),
+            ("typed when the first one was there", false, vec![7, 8], 1), ("so, and it is the same", false, vec![7, 7], 0)] {
             let core = crate::apc::with_test_frames(|_| {}, |_| None);
             let view = cx.new(|cx| TerminalView::attach_with_mode(core, "box/t1".into(), (40, 5), true, cx));
             let notices = cx.new(|cx| {
-                cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if let TerminalEvent::NotSent { is_over, .. } = event { assert!(!is_over); *told += 1; }).detach();
+                cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if let TerminalEvent::NotSent { is_over, told: false, .. } = event { assert!(!is_over); *told += 1; }).detach();
                 0
             });
             view.update(cx, |view, cx| {
-                view.type_text("r", cx);
+                if before { view.type_text("r", cx); }
                 for (i, program) in programs.iter().enumerate() {
                     let attached = crate::apc::Attached { unclaimed: Default::default(), received: Some(0), channel: 7, stream: async_channel::unbounded().1, terminal: json!({"pid": program}), size_control: true, snapshots: i == 0 };
                     view.attached(Ok(attached), (40, 5), cx);
+                    if i == 0 && !before { view.type_text("r", cx); }
                 }
                 if programs.is_empty() { view.attached(Err(crate::apc::RpcError(json!({"message":"gone","data":{"kind":"finished"}})).into()), (40, 5), cx); }
             });
@@ -4744,8 +4751,13 @@ mod tests {
         use super::*;
         let (view, cx) = cx.add_window_view(|_, cx| TerminalView::attach_with_mode(crate::apc::offline(), "box/t1".into(), (40, 5), true, cx));
         let told = cx.new(|cx| {
-            cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if matches!(event, TerminalEvent::NotSent { .. }) { *told += 1; }).detach();
+            cx.subscribe(&view, |told: &mut usize, _, event: &TerminalEvent, _| if matches!(event, TerminalEvent::NotSent { told: false, .. }) { *told += 1; }).detach();
             0
+        });
+        // The window hears of each, as it drops the rest of a line.
+        let lines = cx.new(|cx| {
+            cx.subscribe(&view, |lines: &mut Vec<bool>, _, event: &TerminalEvent, _| if let TerminalEvent::NotSent { is_over, .. } = event { lines.push(*is_over); }).detach();
+            Vec::new()
         });
         view.update_in(cx, |view, window, cx| {
             view.listed(None, true);
@@ -4759,6 +4771,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(told.read_with(cx, |told, _| *told), 1, "said once");
+        lines.read_with(cx, |lines, _| assert_eq!(lines[..4], [false, false, true, false], "{lines:?}"));
         view.update_in(cx, |view, _, cx| {
             view.listed(Some(7), false);
             view.type_text("x", cx);

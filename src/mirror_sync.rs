@@ -146,6 +146,8 @@ pub struct Work {
     /// Labels that go before `write`: with one, a program without a place would get its old one again,
     /// when the window dies before core heard the rest. Without the write, a repair gives them again.
     pub leaving: Vec<(String, Labels)>,
+    /// Terminals that end with `write`, and that must be no agents: their machine is asked right before.
+    pub shells: Vec<String>,
     /// The layout that `write` changes, when hooks of mods hear of that.
     pub before: Option<hooks::Before>,
     pub clock: Clock,
@@ -156,6 +158,8 @@ pub enum Outcome {
     Written(Layout, u64),
     /// Somebody wrote since, or the answer was lost: this is there now.
     Conflict(Layout, u64),
+    /// Not written: one of `Work::shells` can be an agent by now. Those, and what the core has.
+    Agents(Vec<String>, Layout, u64),
     /// The line was lost with the write on it. This is what the core has now, with it or without.
     Lost(Layout, u64),
     /// The core never takes this layout.
@@ -195,6 +199,18 @@ pub fn round_timeout(core: &Core, work: Work, timeout: Duration) -> (String, Out
     let deadline = Instant::now() + timeout;
     let result = match work.write {
         Some((layout, version)) => {
+            let mut agents = Vec::new();
+            for terminal in work.shells {
+                match core.call_timeout("terminal.get", json!({"terminal":crate::mirror::qualify(&terminal, on(&work.machine))}), deadline.saturating_duration_since(Instant::now())) {
+                    Ok(record) => if !crate::window::is_surely_no_agent(&record) { agents.push(terminal); },
+                    Err(e) if apc::error_kind(&e) == Some("not_found") => {}
+                    Err(e) => return (work.machine, rpc_error(e)),
+                }
+            }
+            if !agents.is_empty() {
+                let now = read(core, &work.machine, &work.clock, deadline.saturating_duration_since(Instant::now()));
+                return (work.machine, now.map_or_else(|e| e, |(layout, version)| Outcome::Agents(agents, layout, version)));
+            }
             // Without this it isn't written now. A core that takes no such labels has none to take away.
             if let Err(e) = label(core, &work.machine, work.leaving) && apc::error_kind(&e) != Some("invalid_params") {
                 return (work.machine, rpc_error(e));
@@ -618,7 +634,7 @@ mod tests {
                 "doc.set" => Err(json!({ "message": "no", "data": { "kind": kind } })),
                 _ => Ok(json!({ "version": 4, "value": layout() })),
             }));
-            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), leaving: Vec::new(), before: None, clock: Clock::default() }).1 {
+            let told = match round(&core, Work { machine: String::new(), write: Some((Layout::default(), 3)), leaving: Vec::new(), shells: Vec::new(), before: None, clock: Clock::default() }).1 {
                 Outcome::Conflict(there, 4) if there == layout() => "there",
                 Outcome::Lost(there, 4) if there == layout() => "there, and the line was lost",
                 Outcome::Refused(_) => "never",
@@ -940,7 +956,7 @@ mod tests {
                         _ => json!({}),
                     }))
                 });
-                round(&core, Work { machine: machine.into(), write, leaving, before: None, clock: Clock::default() });
+                round(&core, Work { machine: machine.into(), write, leaving, shells: Vec::new(), before: None, clock: Clock::default() });
                 // Another window finds what this one left.
                 state.lock().unwrap().3 = 100;
                 repair(&core, machine, &Clock::default(), &HashSet::new(), true).unwrap();
@@ -960,9 +976,27 @@ mod tests {
                     Some(Err(json!({ "code": -32000, "message": "no", "data": { "kind": kind } })))
                 });
                 let leaving = vec![("t9".to_owned(), [("apollo.pane", None)].into())];
-                let outcome = round(&core, Work { machine: machine.into(), write: Some((layout(), 1)), leaving, before: None, clock: Clock::default() }).1;
+                let outcome = round(&core, Work { machine: machine.into(), write: Some((layout(), 1)), leaving, shells: Vec::new(), before: None, clock: Clock::default() }).1;
                 assert!(if kind == "unavailable" { matches!(outcome, Outcome::Unavailable(_)) } else { matches!(outcome, Outcome::Written(_, 2)) });
                 assert_eq!(*asked.lock().unwrap(), if kind == "unavailable" { vec!["terminal.label"] } else { vec!["terminal.label", "doc.set"] });
+            }
+            // One that has to be no agent is asked of its machine right before. Gone, or a shell: it is written.
+            for (record, written) in [(json!({"state":"live","foreground":{"argv":["zsh"]}}), true), (json!({"state":"live","foreground":{"argv":["claude"]}}), false), (json!({"state":"live"}), false),
+                (json!({"state":"live","suspended":true,"foreground":{"argv":["zsh"]}}), false), (json!({"state":"live","status":{"state":"idle","app":"mine"},"foreground":{"argv":["zsh"]}}), false), (json!({"state":"finished"}), true), (Value::Null, true)] {
+                let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let (hears, says) = (asked.clone(), record.clone());
+                let core = apc::with_test_rpc(move |request| {
+                    hears.lock().unwrap().push((request["method"].as_str().unwrap().to_owned(), request["params"]["terminal"].clone()));
+                    Some(match request["method"].as_str().unwrap() {
+                        "terminal.get" if says.is_null() => Err(json!({ "code": -32000, "message": "no", "data": { "kind": "not_found" } })),
+                        "terminal.get" => Ok(says.clone()),
+                        "doc.get" => Ok(json!({ "version": 1, "value": layout() })),
+                        _ => Ok(json!({ "version": 2 })),
+                    })
+                });
+                let outcome = round(&core, Work { machine: machine.into(), write: Some((layout(), 1)), leaving: Vec::new(), shells: vec!["t1".into()], before: None, clock: Clock::default() }).1;
+                assert!(if written { matches!(outcome, Outcome::Written(_, 2)) } else { matches!(&outcome, Outcome::Agents(agents, _, 1) if agents == &["t1"]) }, "{record}");
+                assert_eq!(*asked.lock().unwrap(), [("terminal.get".to_owned(), json!(at("t1"))), (if written { "doc.set" } else { "doc.get" }.to_owned(), Value::Null)], "{record}");
             }
             // A repair gave t9 its labels by the layout that it had read, and meanwhile t9 lost its place.
             let state = std::sync::Arc::new(std::sync::Mutex::new((json!(adopted), Vec::new())));

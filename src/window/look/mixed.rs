@@ -78,20 +78,20 @@ fn a_space_and_a_tab_have_programs_of_two_machines_on_a_real_core() {
     let beside = look.edit(|this, _, _| model::addresses(&this.model.tab_of(&to).unwrap().root).into_iter().find(|t| *t != here && *t != there).unwrap());
     assert!(beside.starts_with("box/"), "{beside}");
 
-    // Only what runs on this computer closes. What runs there stays in the tab, and the repair of both finds nothing to do.
+    // Back in a tab of its own, on its machine.
+    let pane = look.edit(|this, _, _| this.model.pane_of(&beside)).unwrap();
+    look.run("pane.move", json!({ "pane": pane, "to": "tab" }));
+    look.until_seen("the way home", |this| this.model.pane_of(&beside).is_some_and(|home| home.starts_with("box/")));
+
+    // Only what runs on this computer closes. What was only shown in it is in its own tab again, and the repair of both finds
+    // nothing to do.
     look.run("space.close", json!({ "id": one, "confirmed": true }));
     look.until_seen("its end", |this| this.model.pane_of(&here).is_none());
     look.wait();
     assert!(!is_live(&core, &here) && is_live(&core, &there) && is_live(&core, &beside) && is_live(&core, &late));
     assert_eq!(pid(&core, &there), before[1]);
-    look.edit(|this, _, _| assert_eq!(this.model.tab_of(&this.model.pane_of(&there).unwrap()).map(|tab| model::addresses(&tab.root).len()), Some(2)));
-    // And back in a tab of its own, on its machine.
-    let pane = look.edit(|this, _, _| this.model.pane_of(&there)).unwrap();
-    look.run("pane.move", json!({ "pane": pane, "to": "tab" }));
-    look.wait();
     let home = look.edit(|this, _, _| this.model.pane_of(&there)).unwrap();
     assert!(home.starts_with("box/"), "{home}");
-    assert_eq!(pid(&core, &there), before[1]);
 }
 
 /// For a script that plays a person on cores of its own: with `APOLLO_ACCEPT`, each line on stdin is a command,

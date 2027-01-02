@@ -156,7 +156,7 @@ impl AppWindow {
         Some(self.model.space_name(&space, &home()))
     }
 
-    fn mark_in(&self, machine: &str, workspace: &str) -> Option<String> {
+    pub(super) fn mark_in(&self, machine: &str, workspace: &str) -> Option<String> {
         self.documents.get(machine)?.shared.layout().workspaces.iter().find(|space| space.id == workspace)?.group().map(|group| group.id)
     }
 

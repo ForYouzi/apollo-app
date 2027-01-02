@@ -58,7 +58,9 @@ impl AppWindow {
             let action = &name["worktree.".len()..];
             let size = if action == "open" { (560, 480) } else { (440, 260) };
             let space = Self::owned(&args, "space").or_else(|| self.model.active.clone().filter(|_| args["folder"].is_null()));
-            let mut props = json!({ "space": space, "folder": args["folder"], "machine": args["machine"], "action": action });
+            // A space that is gone still says its machine, and one of a machine that is gone is nowhere.
+            let machine = match self.worktree_place(&args) { Ok((machine, _)) => machine.map_or_else(|| args["machine"].clone(), Value::from), Err(why) => return no(why) };
+            let mut props = json!({ "space": space, "folder": args["folder"], "machine": machine, "action": action });
             // The one it names, not the one that is shown.
             if action == "remove" { for key in ["path", "branch"] { props[key] = args[key].clone(); } }
             self.open_overlay(mods::new_overlay_id(), json!({ "mod": "worktree", "kind": "dialog", "width": size.0, "height": size.1, "props": props }), window, cx);

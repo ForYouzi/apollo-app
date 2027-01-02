@@ -126,10 +126,15 @@ impl AppWindow {
     /// that isn't known yet, or where nobody says what is in front, can be an agent. And a shell with an agent that it started, which would end with it.
     pub(super) fn agent_panes(&self, tab: &str) -> Vec<String> {
         let panes = self.model.tab(tab).map(|t| t.root.terminals()).unwrap_or_default();
-        let is_agent = |t: &str| self.live.get(t).is_none_or(|r| r["suspended"] == true || r["state"] == "live" && r["foreground"]["argv"].as_array().is_none_or(Vec::is_empty) || runs_agent(r)) || self.model.status(t).is_some();
-        let starts_one = |t: &str| self.kill_targets(vec![t.to_owned()]).iter().skip(1).any(|t| self.model.status(t).is_some());
-        panes.into_iter().filter(|p| p.terminal().is_some_and(|t| is_agent(t) || starts_one(t)) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
+        panes.into_iter().filter(|p| p.terminal().is_some_and(|t| self.can_be_kept(t)) && !p.terminal().is_some_and(|t| crate::apc::of_apollo_tui(t, &self.live)))
             .map(|p| p.id.clone()).collect()
+    }
+
+    /// Whether a close that keeps agents keeps this one.
+    pub(super) fn can_be_kept(&self, terminal: &str) -> bool {
+        let is_agent = |t: &str| self.live.get(t).is_none_or(|r| !is_surely_no_agent(r)) || self.model.status(t).is_some();
+        let starts_one = |t: &str| self.kill_targets(vec![t.to_owned()]).iter().skip(1).any(|t| self.model.status(t).is_some());
+        is_agent(terminal) || starts_one(terminal)
     }
 
     /// Where one in the background goes when it gets a tab again: back into its space, else into the one

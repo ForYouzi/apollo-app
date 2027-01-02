@@ -864,7 +864,7 @@ fn new_part_overtaken(cx: &mut gpui::TestAppContext) {
     let answer = it.script("tab.new", json!({"space":"w1","machine":"zeta","focus":false}));
     assert_eq!(it.look(|this| this.documents["zeta"].shared.layout().workspaces.len()), 1);
     assert!(it.requests.try_iter().all(|(method, _)| method != "terminal.run"));
-    assert!(answer["error"].as_str().is_some_and(|why| why.contains("meanwhile")), "{answer}");
+    assert!(answer["error"].as_str().is_some_and(|why| why.starts_with("cannot start")), "{answer}");
     // And without that it starts there, once the mark is written.
     it.run("tab.new", json!({"space":"w2","machine":"zeta","focus":false}), false);
     let marks = it.look(|this| (group_in(this, "", "w2").map(|g| g.id), this.documents["zeta"].shared.layout().workspaces[1].group().map(|g| g.id)));
@@ -947,4 +947,156 @@ fn worktree_says_what_stays(cx: &mut gpui::TestAppContext) {
     assert!(answer["error"].is_null() && answer["runs_on"] == json!(["box/t1"]), "{answer}");
     assert!(!root.join("one").exists() && it.ended() == ["t4"]);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_question_compares_the_name_that_it_shows_and_the_kind_of_agent() {
+    in_own_process("close_same_identity");
+}
+
+#[gpui::test]
+fn close_same_identity(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_same_identity") { return; }
+    let mut it = Closer::new(cx);
+    it.agent("t4");
+    for (what, other) in [("its name", json!({"agent_name":"Orders API"})), ("its kind", json!({"report":{"app":"mine"},"status":"working"})), ("another kind", json!({"report":{"app":"yours"},"status":"working"}))] {
+        it.run("space.close", json!({"id":"w2"}), true);
+        let question = it.asked().unwrap();
+        it.look(|this| for (key, value) in other.as_object().unwrap() { this.live.get_mut("t4").unwrap()[key] = value.clone(); });
+        it.yes(&question);
+        assert!(it.asked().is_some_and(|again| again["changed"] == true) && it.ended().is_empty(), "{what}");
+    }
+    // Another command in a shell is no other program.
+    it.shell("t4");
+    it.run("space.close", json!({"id":"w2"}), true);
+    let question = it.asked().unwrap();
+    it.look(|this| this.live.get_mut("t4").unwrap()["foreground"]["argv"] = json!(["vim"]));
+    it.yes(&question);
+    assert_eq!((it.asked(), it.ended()), (None, vec!["t4".to_owned()]));
+}
+
+#[test]
+fn a_shell_on_another_machine_is_asked_for_agents_when_the_close_is_written() {
+    in_own_process("keep_asks_the_owner");
+}
+
+#[gpui::test]
+fn keep_asks_the_owner(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("keep_asks_the_owner") { return; }
+    let mut it = Closer::new(cx);
+    it.shell("box/t1");
+    it.run("pane.move", json!({"pane":"box/w1:p1","to":"w1:p1"}), false);
+    it.settle();
+    it.ended();
+    // This window still has it as a shell. Its machine knows better.
+    RECORDS.lock().unwrap().push(("id-box/t1", "claude"));
+    let answer = it.script("tab.close", json!({"id":"w1:t1","keep_agents":true}));
+    it.settle();
+    assert!(it.ended().is_empty());
+    assert!(answer["runs_on"].as_array().is_some_and(|all| all.contains(&json!("box/t1"))), "{answer}");
+    assert!(it.seen().contains(&"box/w1:t1: box/t1".to_owned()), "{:?}", it.seen());
+    // The same for one of this computer, in a tab of its own layout.
+    it.shell("t3");
+    it.run("pane.split", json!({"pane":"w1:p3","direction":"right"}), false);
+    it.settle();
+    RECORDS.lock().unwrap().push(("t3", "claude"));
+    it.agent("t20");
+    it.run("tab.close", json!({"id":"w1:t2","keep_agents":true,"confirmed":true}), true);
+    if let Some(again) = it.asked() { it.yes(&again); }
+    it.settle();
+    assert!(it.ended().is_empty() && it.look(|this| this.detached("t3").is_some()));
+}
+
+#[test]
+fn a_close_of_a_whole_space_leaves_a_part_that_was_taken_out_meanwhile() {
+    in_own_process("close_all_but_left");
+}
+
+#[gpui::test]
+fn close_all_but_left(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("close_all_but_left") { return; }
+    let mut it = Closer::new(cx);
+    it.run("space.join", json!({"id":"w1","with":"box/w1"}), false);
+    it.run("space.close", json!({"id":"w1","all":true}), true);
+    let question = it.asked().unwrap();
+    it.settle();
+    it.ended();
+    theirs("id-box", apollo_layout::Intent::Group { workspace: "w1".into(), group: None });
+    // Both are overtaken. That of this computer is as it was, and closes.
+    ANSWERS.lock().unwrap().extend(["conflict", "conflict"]);
+    it.yes(&question);
+    it.settle();
+    assert_eq!(it.ended(), ["t1", "t2", "t3"]);
+    assert!(it.look(|this| this.model.space("box/w1").is_some()) && it.asked().is_none() && it.told().contains("Not closed"));
+}
+
+#[test]
+fn a_plan_never_ends_more_than_the_list_beside_it() {
+    in_own_process("plan_and_list");
+}
+
+#[gpui::test]
+fn plan_and_list(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("plan_and_list") { return; }
+    let mut it = Closer::new(cx);
+    let told = it.look(|this| this.closing_told(&["w2".into()], "//docs").unwrap());
+    let none = json!({"plan":told["plan"],"named":[]});
+    assert!(it.look(|this| this.close_for_worktree(&["w2".into()], "//docs", &none, false)).is_err());
+    it.run("space.close", json!({"id":"w2"}), true);
+    let mut args = it.asked().unwrap()["command"]["args"].clone();
+    args["named"] = json!([]);
+    assert!(it.run("space.close", args, false)["error"].is_string() && it.ended().is_empty());
+}
+
+#[test]
+fn a_space_that_was_taken_out_gets_its_mark_back_from_no_start() {
+    in_own_process("new_part_after_leaving");
+}
+
+#[gpui::test]
+fn new_part_after_leaving(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("new_part_after_leaving") { return; }
+    let mut it = Closer::new(cx);
+    it.run("space.join", json!({"id":"w1","with":"box/w1"}), false);
+    it.settle();
+    theirs("", apollo_layout::Intent::Group { workspace: "w1".into(), group: None });
+    ANSWERS.lock().unwrap().push("conflict");
+    let (reply, hears) = std::sync::mpsc::channel();
+    it.view.update_in(it.cx, |this, window, cx| {
+        // Something else is still to be written here.
+        this.shared_too(None, apollo_layout::Intent::Rename { what: apollo_layout::What::Tab("w1:t2".into()), name: Some("other".into()) });
+        this.run_command("tab.new", json!({"space":"w1","machine":"zeta","focus":false}), false, &mut Some(reply), window, cx);
+    });
+    it.cx.run_until_parked();
+    let answer = hears.try_recv().unwrap();
+    assert!(answer["error"].is_string(), "{answer}");
+    assert_eq!(it.look(|this| (group_in(this, "", "w1"), this.documents["zeta"].shared.layout().workspaces.len())), (None, 1));
+}
+
+#[test]
+fn the_dialog_of_a_worktree_knows_the_machine_of_a_space_that_is_gone() {
+    in_own_process("worktree_dialog_place");
+}
+
+#[gpui::test]
+fn worktree_dialog_place(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("worktree_dialog_place") { return; }
+    let mut it = Closer::new(cx);
+    let args = json!({"space":"box/gone","folder":"/srv"});
+    it.run("worktree.remove", args.clone(), true);
+    let machine = it.look(|this| this.overlays.iter().find_map(|o| o.instance.as_ref().filter(|i| i.name == "worktree")).unwrap().props["machine"].clone());
+    assert_eq!(machine, "box");
+    it.run("overlay.close", json!({}), true);
+    it.listed(json!([{"id":"id-zeta","name":"zeta","state":"connected"}]));
+    assert!(it.run("worktree.remove", args, true)["error"].as_str().is_some_and(|why| why.contains("box")));
+    // An id is looked up as one, also when a machine is called like that.
+    let gone = "0123456789abcdef0123456789abcdef";
+    it.look(|this| { this.machine_names.insert("id-new".into(), gone.into()); this.live.insert(format!("{gone}/t1"), json!({"state":"live"})); });
+    assert!(it.run("agent.focus", json!({"terminal":format!("{gone}/t1")}), true)["error"].as_str().is_some_and(|why| why.contains("gone")));
 }

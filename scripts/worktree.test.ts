@@ -227,3 +227,21 @@ test("a space that was named with the folder is the one that closes, or nothing 
     expect(d.closed).toEqual(now ? [] : ["dialog"]);
   }
 });
+
+test("remove agrees to nothing while it can't say what ends", async () => {
+  const says = ["Nothing was closed: it shows a program of devbox, which could not be read yet."], loses = { uncommitted: false, commits: false, submodules: [] };
+  let closes: any = { named: [], says };
+  const d = dialog({ space: "s", action: "remove" }, { "worktree.list": tree, "worktree.remove": (args: any) => args.check ? { path: tree.folder, loses, closes } : { path: tree.folder } });
+  await d.ready();
+  expect(d.text()).toContain(says[0]);
+  await d.enter();
+  expect([d.asked.some(([, args]) => args.confirmed), d.closed]).toEqual([false, []]);
+  // Its machine was read: first what ends is shown.
+  closes = { named: ["t1"], plan: "3", says: ["These end now: Claude"] };
+  await d.enter();
+  expect(d.asked.some(([, args]) => args.confirmed)).toBe(false);
+  expect(d.text()).toContain("These end now: Claude");
+  await d.enter();
+  expect(d.asked.at(-1)![1]).toMatchObject({ confirmed: true, plan: "3", named: ["t1"] });
+  expect(d.closed).toEqual(["dialog"]);
+});

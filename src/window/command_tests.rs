@@ -1,5 +1,7 @@
+/// What runs in front of these terminals, as their machine says it when it is asked.
 /// What `with_spaces` answers to the next layouts, instead of a yes. "lost": they are written all the same.
 /// "left": so too, and then another window takes w1 out of its space.
+static RECORDS: std::sync::Mutex<Vec<(&str, &str)>> = std::sync::Mutex::new(Vec::new());
 static ANSWERS: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
 
 /// Two spaces here and one on `box`: `w1` has a tab with two panes and a tab with one. What core is
@@ -27,6 +29,10 @@ fn with_spaces<'a>(cx: &'a mut gpui::TestAppContext) -> (gpui::Entity<super::App
         }
         Some(Ok(match method.as_str() {
             "terminal.run" => { started += 1; json!({"address":crate::mirror::qualify(&format!("t{started}"), params["on"].as_str())}) }
+            "terminal.get" => {
+                let front = RECORDS.lock().unwrap().iter().find(|(terminal, _)| params["terminal"] == *terminal).map(|(_, front)| *front);
+                front.map_or_else(|| json!({}), |front| json!({"state":"live","foreground":{"pid":5,"argv":[front]}}))
+            }
             "terminal.clear" => json!({"cleared": params["terminal"] != "t2"}),
             _ => json!({}),
         }))
@@ -756,14 +762,34 @@ fn keys_of_one_start(cx: &mut gpui::TestAppContext) {
     it.cx.run_until_parked();
     assert_eq!((typed(&mut it), notes(&mut it)), (vec!["t1".to_owned()], 0));
 
+    // One that was started before a newer one gets no more keys, when that is there first. Nor one that the person left.
+    it.run("pane.focus", json!({"pane":"w1:p3"}));
+    view.update_in(it.cx, |this, window, cx| { this.start_begins("popup", window, cx); this.start_begins("tab", window, cx); this.start_ended("tab", None, window, cx); });
+    press(&mut it, "k");
+    it.cx.run_until_parked();
+    assert_eq!(typed(&mut it), ["t1", "t3"]);
+    view.update_in(it.cx, |this, window, cx| { this.start_ended("popup", None, window, cx); this.start_begins("slow", window, cx); });
+    it.run("pane.focus", json!({"pane":"box/w1:p1"}));
+    press(&mut it, "k");
+    it.cx.run_until_parked();
+    assert_eq!((typed(&mut it), notes(&mut it)), (["box/t1", "t1", "t3"].map(str::to_owned).to_vec(), 0));
+    view.update_in(it.cx, |this, window, cx| this.start_ended("slow", None, window, cx));
+
     // A line that one pane did not take is over for all, until the person goes somewhere.
     it.run("pane.focus", json!({"pane":"w1:p2"}));
-    let drop = |it: &mut PaneDragger| view.update_in(it.cx, |this, _, cx| { let last = cx.background_executor().now(); let term = this.terms["w1:p2"].view.clone(); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent { last, is_over: false })); });
+    let drop = |it: &mut PaneDragger| view.update_in(it.cx, |this, _, cx| { let last = cx.background_executor().now(); let term = this.terms["w1:p2"].view.clone(); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent { last, is_over: false, told: false })); });
     drop(&mut it);
     view.update_in(it.cx, |this, window, cx| { this.model.remove_pane("w1:p2"); this.model.focus_pane("w2:p1"); this.sync(window, cx); });
     for key in ["x", "enter"] { press(&mut it, key); }
     it.cx.run_until_parked();
     assert!(!typed(&mut it).contains(&"t4".to_owned()), "{:?}", typed(&mut it));
+    // The next one that is refused is told nobody, and its rest is for nobody either.
+    let again = |it: &mut PaneDragger| view.update_in(it.cx, |this, _, cx| { let last = cx.background_executor().now(); let term = this.terms["w2:p1"].view.clone(); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent { last, is_over: false, told: true })); });
+    notes(&mut it);
+    again(&mut it);
+    for key in ["y", "enter"] { press(&mut it, key); }
+    it.cx.run_until_parked();
+    assert_eq!((typed(&mut it).contains(&"t4".to_owned()), notes(&mut it)), (false, 0));
     press(&mut it, "l");
     it.cx.run_until_parked();
     assert!(typed(&mut it).contains(&"t4".to_owned()));
@@ -1718,7 +1744,7 @@ fn not_sent(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     for (address, pane, name) in [("t2", "w1:p2", "Cart tests"), ("box/t1", "box/w1:p1", "Orders API")] {
         // From the terminal itself, which is in another tab than the one in front.
-        view.update_in(cx, |this, _, cx| { let term = this.terms[pane].view.clone(); assert_eq!(this.terms[pane].address, address); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent { last: std::time::Instant::now(), is_over: true })); });
+        view.update_in(cx, |this, _, cx| { let term = this.terms[pane].view.clone(); assert_eq!(this.terms[pane].address, address); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent { last: std::time::Instant::now(), is_over: true, told: false })); });
         cx.run_until_parked();
         view.update_in(cx, |this, window, cx| {
             let note = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();

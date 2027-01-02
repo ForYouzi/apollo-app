@@ -29,11 +29,13 @@ struct Start {
     comes: bool,
     /// It takes too long: keys do what they always do.
     given_up: bool,
+    /// Where the person was when it began. Who goes elsewhere types there: only the newest choice gets keys.
+    from: u64,
 }
 
 const OPENS: &str = "";
 
-impl Start { fn new(op: &str) -> Self { Self { op: op.to_owned(), keys: VecDeque::new(), last: None, comes: false, given_up: false } } }
+impl Start { fn new(op: &str, from: u64) -> Self { Self { op: op.to_owned(), keys: VecDeque::new(), last: None, comes: false, given_up: false, from } } }
 
 impl AppWindow {
     fn window_opens(&self) -> bool { !self.core.gone() && self.documents.get("").is_none_or(|slot| !slot.known && !slot.available && slot.error.is_none()) }
@@ -58,8 +60,11 @@ impl AppWindow {
         if window.focused(cx).is_some_and(|focus| focus != self.focus && !self.terms.values().any(|t| t.focus == focus)) { return false; }
         // What it does is not for a pane: quit, the window, a dialog.
         if commands_of(event, None, cx).0.first().is_some_and(|name| name.as_deref().is_none_or(is_of_the_app)) { return false; }
-        if self.early.starts.is_empty() && self.window_opens() { self.early.starts.push(Start::new(OPENS)); }
-        let Some(start) = self.early.starts.last_mut().filter(|start| !start.given_up) else {
+        if self.early.starts.is_empty() && self.window_opens() { self.early.starts.push(Start::new(OPENS, 0)); }
+        // The rest of a line that was dropped is for nobody, also not for what starts.
+        if types && self.early.rest.dropping().is_some() && !self.early.rest.passes(bytes_of(key), true, now) { return true; }
+        let at = self.navigation_revision;
+        let Some(start) = self.early.starts.last_mut().filter(|start| !start.given_up && (start.op == OPENS || start.from == at)) else {
             // To another pane, where a line begins.
             if command.is_some_and(|name| goes_to_pane(name.split(':').next().unwrap_or_default(), &Value::Null)) { self.line_begins(); }
             if !types { return false; }
@@ -102,7 +107,10 @@ impl AppWindow {
 
     /// `op`: what this start is called.
     pub(super) fn start_begins(&mut self, op: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut start = Start::new(op);
+        self.track_launch_view();
+        let mut start = Start::new(op, self.navigation_revision);
+        // One before it gets no more keys, also when this one is over first.
+        for older in &mut self.early.starts { older.given_up = true; }
         // One of the keys that go now asked for it: what came after that is for this one.
         if self.early.goes && let Some(goes) = self.early.starts.iter_mut().find(|start| start.comes) {
             (start.keys, start.last) = (std::mem::take(&mut goes.keys), goes.last);
@@ -118,7 +126,10 @@ impl AppWindow {
         let has_keyboard = terminal.is_some_and(|terminal| self.terms.values().any(|t| t.address == terminal && t.view.read(cx).owns_keyboard_focus(window, cx)));
         if has_keyboard { return self.play(op, window, cx); }
         let start = self.early.starts.remove(at);
+        // A line that was typed before a newer choice is over.
+        let rest = (at < self.early.starts.len()).then(|| std::mem::take(&mut self.early.rest));
         self.drop_keys(&start.keys, start.last, "it did not start, or the person went elsewhere", window, cx);
+        if let Some(rest) = rest { self.early.rest = rest; }
     }
 
     /// The window has its spaces.
