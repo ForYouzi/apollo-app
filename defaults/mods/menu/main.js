@@ -64,9 +64,11 @@ function items(p, git) {
     case "move": {
       const { pane } = tg, of = panes().find((p) => p.pane === pane), alone = panes().filter((p) => p.tab === of?.tab).length < 2;
       if (!of) return [];
+      // One that runs on another machine than its tab goes back to that, also when nothing else is in the tab.
+      const on = of.terminal?.includes("/") ? of.terminal.split("/")[0] : null, away = Boolean(of.terminal) && on !== (spaces().find((s) => s.tabs.some((c) => c.id === of.tab))?.machine ?? null);
       return [
         ...(alone ? [] : ["Left", "Right", "Up", "Down"].map((side) => [side, "pane.move", { to: side.toLowerCase(), pane }])),
-        ...(alone ? [] : [["To a new tab", "pane.move", { to: "tab", pane }]]),
+        ...(alone && !away ? [] : [["To a new tab", "pane.move", { to: "tab", pane }]]),
         ["To another tab…", "pane.move", { pane }],
       ];
     }
