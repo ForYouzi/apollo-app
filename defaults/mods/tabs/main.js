@@ -56,10 +56,12 @@ export default class Tabs extends View {
   }
 
   // From the + to the free part, and back, it stays beside the tabs.
-  free(on) {
-    const was = this.beside ?? 0;
-    this.beside = Math.max(0, was + (on ? 1 : -1));
-    if (Boolean(was) !== Boolean(this.beside)) this.over("new", on);
+  free(part, on) {
+    // A hover can begin twice and end once: each part counts once, and only in a drag.
+    if (!this.beside || !panes().some(p => p.dragged)) this.beside = new Set();
+    const was = this.beside.size;
+    if (on) this.beside.add(part); else this.beside.delete(part);
+    if (Boolean(was) !== Boolean(this.beside.size)) this.over("new", on);
   }
 
   // One tab per wheel notch. A touchpad or smooth-scrolling mouse sends many
@@ -181,8 +183,8 @@ export default class Tabs extends View {
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item))
-        .child(div().id("tab-free").flex_1().h_full().on_hover(on => this.free(on)).when(dragged, el => el.hover(s => s.bg(`${t.accent}2e`)))))
-      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })).on_hover(on => this.free(on)))
+        .child(div().id("tab-free").flex_1().h_full().on_hover(on => this.free("free", on)).when(dragged, el => el.hover(s => s.bg(`${t.accent}2e`)))))
+      .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })).on_hover(on => this.free("new", on)))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))

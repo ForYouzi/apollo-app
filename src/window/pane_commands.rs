@@ -266,7 +266,7 @@ impl AppWindow {
                 if this.alerts_soon.get(&terminal).is_none_or(|(n, _)| *n != number) { return; }
                 this.alerts_soon.remove(&terminal);
                 let word = this.model.agents.get(&terminal).and_then(|a| a.word.clone());
-                let looking = this.window_active && this.visible_addresses().contains(&terminal);
+                let looking = this.window_active && !this.is_peeking() && this.visible_addresses().contains(&terminal);
                 let waits = match (alert, word.as_deref()) {
                     (model::Alert::Blocked, Some("blocked" | "error")) => true,
                     (model::Alert::Done, Some("working" | "blocked" | "error")) | (model::Alert::Blocked, _) => false,

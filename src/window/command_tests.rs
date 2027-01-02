@@ -282,8 +282,16 @@ fn drag_looks(cx: &mut gpui::TestAppContext) {
     assert!(settled(&mut it));
     it.rest("w2:t1");
     view.update_in(it.cx, |this, window, cx| this.alert("t4", crate::model::Alert::Blocked, false, window, cx));
+    // One that gets done meanwhile is still news afterwards.
+    view.update_in(it.cx, |this, window, cx| {
+        let list: Vec<_> = ["t1", "t2", "t3", "t4", "box/t1", "zeta/t1"].map(|t| json!({"address":t,"state":"live","title":t,"labels":{},"turn":if t == "t3" { 7 } else { 1 },"cwd":"/x","status":{"state":if matches!(t, "t3" | "t4") { "done" } else { "working" },"app":"claude-code"},"foreground":{"argv":["claude"],"cwd":"/x"}})).into();
+        this.terminals_listed(json!({"terminals":list}), window, cx);
+        assert!(this.alerts_soon.contains_key("t4"));
+    });
+    it.wait(1100);
     it.rest("w1:t1");
     assert!(!settled(&mut it));
+    view.update_in(it.cx, |this, _, _| assert!(!this.model.agents["t4"].seen && this.alerted.iter().any(|a| a == "t4"), "{:?}", this.alerted));
     // Dropped there, its zoom is over.
     it.rest("w1:t2");
     let at = it.at("w1:p3", 0.5, 0.9);

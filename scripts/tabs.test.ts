@@ -210,6 +210,10 @@ test("while a pane is dragged, each bar says which tab the pointer is over, and 
     hover(`${id}t2`, false);
     dragged = true;
     expect([mod, hover(`${id}t2`, true), hover(`${id}t2`, false)]).toEqual([mod, [["pane.drag", { over: "t2" }]], [["pane.drag", { over: "t2", leave: true }]]]);
+    // Before the drag a hover that began twice, as after a key, ended once.
+    dragged = false;
+    for (const on of [true, true, false]) expect(hover(free[0], on)).toEqual([]);
+    dragged = true;
     // From the + to the free part beside it the pointer stays where a new tab goes.
     const first = hover(free[0], true), rest = free[1] ? [...hover(free[1], true), ...hover(free[0], false)] : [];
     expect([mod, first, rest, hover(free.at(-1)!, false)]).toEqual([mod, [["pane.drag", { over: "new" }]], [], [["pane.drag", { over: "new", leave: true }]]]);

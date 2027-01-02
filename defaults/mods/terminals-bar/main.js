@@ -115,10 +115,12 @@ export default class TerminalsBar extends View {
   }
 
   // From the + to the free part, and back, it stays beside the tabs.
-  free(on) {
-    const was = this.beside ?? 0;
-    this.beside = Math.max(0, was + (on ? 1 : -1));
-    if (Boolean(was) !== Boolean(this.beside)) this.over("new", on);
+  free(part, on) {
+    // A hover can begin twice and end once: each part counts once, and only in a drag.
+    if (!this.beside || !panes().some(p => p.dragged)) this.beside = new Set();
+    const was = this.beside.size;
+    if (on) this.beside.add(part); else this.beside.delete(part);
+    if (Boolean(was) !== Boolean(this.beside.size)) this.over("new", on);
   }
 
   render() {
@@ -204,9 +206,9 @@ export default class TerminalsBar extends View {
           // A space on several machines has a part on each, with the same mark.
           .children((space.group ? spaces().filter((s) => s.group === space.group) : [space]).flatMap((part) => part.tabs.map((c) => tab({ ...c, part, active: c.active && part.id === space.id })))),
       )
-      .child(div().id("tm-free").flex_1().h_full().on_hover((on) => this.free(on)).when(dragged, (el) => el.hover(mark)))
+      .child(div().id("tm-free").flex_1().h_full().on_hover((on) => this.free("free", on)).when(dragged, (el) => el.hover(mark)))
       .child(iconButton("tm-keys", "command", () => run("app.palette")))
-      .child(iconButton("tm-new", "plus", () => run("tab.new", { space: space.id })).on_hover((on) => this.free(on)))
+      .child(iconButton("tm-new", "plus", () => run("tab.new", { space: space.id })).on_hover((on) => this.free("new", on)))
       .when(Boolean(w.buttons), (el) =>
         el.child(
           h_flex()

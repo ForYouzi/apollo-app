@@ -27,7 +27,7 @@ Arrange the panes of a tab with the mouse or the keyboard:
 
 - **One step.** **Move pane left**, **right**, **up** and **down** move the pane you are in past or into what is beside it, or out of its row or column. Two panes side by side can so stand one above the other. The keys are Cmd+Alt+Shift and an arrow on macOS, and Alt+Shift+H, J, K or L elsewhere. A `keys.json` that you changed keeps what it has. **Swap pane with…** lets two panes trade places.
 - **Drag a pane** by its header. Near a side of another pane it goes beside that one, and in the middle the two trade places. At the edge of the tab it goes beside all others. Esc stops it.
-- **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for half a second first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab.
+- **Move a whole tab into another one.** Drag it out of the tab bar over a pane: it goes to the side you are nearest to. To reach another tab, rest on it for a moment first. Or choose **Move tab into…** in the menu of the tab or in the command palette. All its panes come along, and their programs run on. A space closes with its last tab.
 - **Take a pane out again** with **Move pane to a new tab**.
 
 ### A space on several machines
