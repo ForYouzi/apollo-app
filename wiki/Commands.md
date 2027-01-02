@@ -34,7 +34,7 @@ Make a space: its name (default: none, so it's called after where its first term
 
 ## `space.close`
 
-Close a space and end its terminals (asks first unless confirmed). Of a space on several machines only the part with this id closes, or all of it with all true; a part whose machine is away runs on. What belongs to another space and is only shown in it goes back to its own tab. named: the terminals that may end; with any other one there, nothing does and it asks again. stays: what a question said runs on; when that changed, it asks again, too. For a script the answer says what it can't see: ended_elsewhere, ends_later and runs_on.
+Close a space and end its terminals (asks first unless confirmed). Of a space on several machines only the part with this id closes, or all of it with all true; a part whose machine is away runs on. What belongs to another space and is only shown in it goes back to its own tab. named: the terminals that may end; with any other one there, nothing does and it asks again. plan comes from a question to a person, and stands for what that showed: when anything of it changed, it asks again. A script hears when it is written, with what it can't see: ended_elsewhere, ends_later and runs_on.
 
 | Argument | Required |
 |---|---|
@@ -42,7 +42,7 @@ Close a space and end its terminals (asks first unless confirmed). Of a space on
 | `all` | no |
 | `confirmed` | no |
 | `named` | no |
-| `stays` | no |
+| `plan` | no |
 
 ## `space.rename`
 
@@ -64,7 +64,7 @@ Give a space a color (default: the shown one): cyan, yellow, blue, magenta, gree
 
 ## `space.join`
 
-Make two spaces on different machines one (id, default: the active one, and with; a person is asked without it). It keeps the name and place of the first one. Its tabs are then together in one tab bar, and its programs stay where they are. Refused when both are on the same machine.
+Make two spaces on different machines one (id, default: the active one, and with; a person is asked without it). It keeps the name and place of the first one. Its tabs are then together in one tab bar, and its programs stay where they are. Refused when both are on the same machine. The answer names in not_joined the parts on other machines that did not come along, each with why.
 
 | Argument | Required |
 |---|---|
@@ -131,7 +131,7 @@ Show the space of a git worktree, by its branch or path, or make a space in it w
 
 ## `worktree.remove`
 
-Remove a git worktree, by its space, path or branch, and close its space. Its branch stays; files that git ignores go with it. A key asks first. For a script it refuses, and says why, when the worktree is locked, when a space would close and its terminals end without confirmed true, and when uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost without force true. check true removes nothing and says what would be lost, and in closes what ends and what runs on. named and stays: as in space.close.
+Remove a git worktree, by its space, path or branch, and close its space. Its branch stays; files that git ignores go with it. A key asks first. For a script it refuses, and says why, when the worktree is locked, when a space would close and its terminals end without confirmed true, and when uncommitted changes, commits on no branch or a submodule's unpushed commits would be lost without force true. check true removes nothing and says what would be lost, and in closes what ends and what runs on, with the plan for the yes. named: as in space.close.
 
 | Argument | Required |
 |---|---|
@@ -144,7 +144,7 @@ Remove a git worktree, by its space, path or branch, and close its space. Its br
 | `force` | no |
 | `check` | no |
 | `named` | no |
-| `stays` | no |
+| `plan` | no |
 
 ## `tab.new`
 
@@ -165,7 +165,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end the programs that are seen in it, also those of other machines. One of it that was moved to another tab runs on there. A person is asked first while agents that it started are working or blocked, when something in it runs on, and before the last tab of a space, unless confirmed. The question names what ends and what runs on. named and stays: as in space.close. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
+Close a tab and end the programs that are seen in it, also those of other machines. One of it that was moved to another tab runs on there. A person is asked first while agents that it started are working or blocked, when something in it runs on, and before the last tab of a space, unless confirmed. The question names what ends and what runs on. named: as in space.close. With keep_agents true, its agents run on in the background, and only the rest ends. Without an id, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
@@ -173,7 +173,7 @@ Close a tab and end the programs that are seen in it, also those of other machin
 | `confirmed` | no |
 | `keep_agents` | no |
 | `named` | no |
-| `stays` | no |
+| `plan` | no |
 
 ## `tab.rename`
 
@@ -251,14 +251,14 @@ For a tab bar, while one of panes() is dragged: the pointer is over this tab (it
 
 ## `pane.close`
 
-Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, and when its machine is away and it runs on, unless confirmed. The question names what ends. named and stays: as in space.close. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
+Close a pane and end its terminal. A person is asked first while agents that it started are working or blocked, and when its machine is away and it runs on, unless confirmed. The question names what ends. named: as in space.close. Without a pane, the view of a sub-agent that is in front closes, and nothing ends.
 
 | Argument | Required |
 |---|---|
 | `pane` | no |
 | `confirmed` | no |
 | `named` | no |
-| `stays` | no |
+| `plan` | no |
 
 ## `terminal.open`
 
@@ -333,14 +333,14 @@ Pin an agent to the top of the agent lists (pinned true) or unpin it (false). Pi
 
 ## `terminal.kill`
 
-End a terminal and its sub-agents. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named and stays: as in space.close. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.
+End a terminal and its sub-agents. A person is asked first while agents that it started are working or blocked, unless confirmed. The question names what ends. named: as in space.close. Spare branches whose first sub-agent has a pane or an apollo.space label. Core still applies parent-lifetime rules.
 
 | Argument | Required |
 |---|---|
 | `terminal` | yes |
 | `confirmed` | no |
 | `named` | no |
-| `stays` | no |
+| `plan` | no |
 
 ## `space.select`
 
