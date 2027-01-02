@@ -82,8 +82,8 @@ impl Typing {
     /// Whether the terminal was attached with this process.
     pub fn is_for(&self, program: u64) -> bool { self.program == Some(program) }
 
-    /// Whether the rest of a line is dropped, as far as nobody paused.
-    pub fn is_dropping(&self) -> bool { self.dropping.is_some() }
+    /// When the last key of a line came whose rest is dropped. None: it is over.
+    pub fn dropping(&self) -> Option<Instant> { self.dropping }
 
     /// What was typed up to now never gets there: the rest of its line doesn't either, unless it is over.
     pub fn drop_line(&mut self, last: Instant, is_over: bool) { self.dropping = (!is_over).then_some(last); }

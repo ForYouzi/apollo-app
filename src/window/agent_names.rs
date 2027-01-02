@@ -86,6 +86,9 @@ pub(super) struct Child { pub(super) address: String, pub(super) starter: String
 /// When what was in front went by itself, and what is in front since then.
 pub(super) struct LeftView { at: Instant, pane: Option<String>, front: Option<ShownView> }
 
+/// The form that the id of a core has. A machine can be called like one that is gone.
+pub(super) fn is_core_id(machine: &str) -> bool { machine.len() == 32 && machine.bytes().all(|b| b.is_ascii_hexdigit()) }
+
 impl AppWindow {
     /// The agent a command is about: the one it names, else the one shown.
     pub(super) fn agent_arg(&self, args: &Value, window: &Window, cx: &App) -> Option<String> {

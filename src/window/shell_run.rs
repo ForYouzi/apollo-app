@@ -150,11 +150,12 @@ impl AppWindow {
         let (core, display) = (self.core.clone(), crate::terminal::initial_display(window));
         // Nobody brings back what was only over the tab, and no other window lists it: its label says so,
         // and whose it is. When this window dies, the next one ends it.
-        let labels = json!({ "apollo.by": "app", "apollo.op": self.model.fresh_id("op"), (crate::mirror_sync::POPUP): json!(self.writer()).to_string() });
+        let op = self.model.fresh_id("op");
+        let labels = json!({ "apollo.by": "app", "apollo.op": op, (crate::mirror_sync::POPUP): json!(self.writer()).to_string() });
         let (tx, rx) = async_channel::bounded(1);
         self.popup = Popup::Starting(rx.clone());
         let for_person = reply.is_none();
-        if for_person { self.start_begins(); }
+        if for_person { self.start_begins(&op, window, cx); }
         let (called, machine) = (machine.clone().unwrap_or_default(), machine.map(|machine| self.sure(&machine)));
         // A thread of its own: a window that closes waits for it.
         std::thread::spawn(move || {
@@ -198,7 +199,7 @@ impl AppWindow {
                     json!({ "error": e })
                 }
             };
-            if for_person { this.start_ended(answer.get("error").is_none(), window, cx); }
+            if for_person { this.start_ended(&op, answer["terminal"].as_str(), window, cx); }
             answer });
             if let (Some(reply), Ok(answer)) = (reply, answer) { let _ = reply.send(answer); }
         }).detach();

@@ -456,7 +456,7 @@ fn drag_meets_names(cx: &mut gpui::TestAppContext) {
     for (what, then) in [
         ("looks at", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]), ("looks at", vec![("id-zeta", "zeta", up), ("id-box", "den", up)]), ("looks at", vec![("id-zeta", "zeta", up)]),
         ("seen here", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]), ("seen here", vec![("id-zeta", "zeta", up), ("id-box", "box", "disconnected")]),
-        ("over", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]), ("tab", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]),
+        ("onto", vec![("id-zeta", "zeta", up)]), ("over", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]), ("tab", vec![("id-zeta", "box", up), ("id-box", "zeta", up)]),
     ] {
         let (view, cx, requests) = with_machines(cx);
         with_bar(&view, cx);
@@ -470,7 +470,7 @@ fn drag_meets_names(cx: &mut gpui::TestAppContext) {
             it.paint();
         };
         list(&mut it, &same);
-        if what == "seen here" { it.run("pane.move", json!({"pane":"box/w1:p1","to":"w1:p3","focus":false})); }
+        if matches!(what, "seen here" | "onto") { it.run("pane.move", json!({"pane":"box/w1:p1","to":"w1:p3","focus":false})); }
         let seen = view.update_in(it.cx, |this, _, _| this.model.pane_of("box/t1").unwrap());
         it.run("pane.focus", json!({"pane": if what == "seen here" { seen.as_str() } else { "w1:p1" }}));
         let (front, box_tab) = (it.front(), "box/w1:t1");
@@ -478,6 +478,7 @@ fn drag_meets_names(cx: &mut gpui::TestAppContext) {
             "looks at" => { it.take("w1:p2"); it.rest(box_tab); let at = it.at(box_tab, 0.5, 0.5); it.to(at); }
             "seen here" => { it.take(&seen); it.over("w2:t1", false); }
             "over" => { it.take("w1:p2"); it.over(box_tab, false); }
+            "onto" => { it.take("w1:p2"); it.rest("w1:t2"); let at = it.at(&seen, 0.5, 0.2); it.to(at); }
             _ => { view.update_in(it.cx, |this, _, cx| this.tab_press(box_tab, cx).unwrap()); let at = it.at("w1:t1", 0.5, 0.5); it.to(at); }
         }
         assert!(it.has_place(), "{what}");
@@ -488,6 +489,8 @@ fn drag_meets_names(cx: &mut gpui::TestAppContext) {
         requests.try_iter().for_each(drop);
         list(&mut it, &then);
         assert!(!view.update_in(it.cx, |this, _, _| this.pane_dragged()), "{what} {then:?}");
+        let said = view.update_in(it.cx, |this, _, _| this.overlays.iter().filter(|o| o.instance.as_ref().is_some_and(|of| of.props["title"] == "Nothing was moved")).count());
+        assert_eq!(said, 1, "{what} {then:?}: it says so");
         let before = (it.front(), it.tabs());
         assert_eq!(front, before.0, "{what} {then:?}");
         it.up(at);
@@ -537,8 +540,9 @@ fn drag_keys(cx: &mut gpui::TestAppContext) {
         it.paint();
         view.update_in(it.cx, |this, window, cx| {
             assert!(!this.pane_dragged() && !this.is_peeking(), "{key} ends the drag");
-            // What is for the app alone happens all the same.
-            assert_eq!(this.overlays.iter().filter(|o| o.kind.modal_keys()).count(), usize::from(key == "f12"), "{key}");
+            // Also one that is for the app alone. It is said.
+            assert_eq!(this.overlays.iter().filter(|o| o.kind.modal_keys()).count(), 0, "{key}");
+            assert_eq!(this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast).count(), 1, "{key}");
             for id in this.overlays.iter().map(|o| o.id.clone()).collect::<Vec<_>>() { this.close_overlay(&id, window, cx); }
             assert!(this.model.tabs().all(|tab| tab.zoomed.is_none()), "{key}");
         });
@@ -554,16 +558,27 @@ fn drag_keys(cx: &mut gpui::TestAppContext) {
     view.update_in(it.cx, |this, window, cx| this.run_action("tab.close", window, cx));
     it.up(BAR);
     assert_eq!((it.front().as_str(), it.tabs()), ("w1:t1", tabs.clone()));
-    // What is typed goes to the one that has the keyboard, and the drag goes on.
+    // What is typed goes nowhere either, with the rest of its line. The next line is for the pane that has the keyboard again.
+    for (keys, gets) in [("l s enter", vec![]), ("l enter s", vec!["t1".to_owned()])] {
+        it.take("w1:p2");
+        it.rest("w2:t1");
+        it.cx.simulate_keystrokes(keys);
+        it.paint();
+        assert_eq!((it.front().as_str(), has_keyboard(&mut it).as_deref(), typed(&mut it)), ("w1:t1", Some("t1"), gets), "{keys}");
+        it.up(BAR);
+    }
+    // What a script types into what is in front finds nobody, also when that shows a child for now.
+    view.update_in(it.cx, |this, _, _| { this.live.insert("t9".into(), json!({"address":"t9","state":"live","parent":"t1","labels":{}})); });
+    it.run("terminal.show", json!({"pane":"w1:p1","terminal":"t9"}));
     it.take("w1:p2");
     it.rest("w2:t1");
-    it.cx.simulate_keystrokes("l s enter");
-    it.paint();
-    assert_eq!((it.front().as_str(), typed(&mut it)), ("w2:t1", vec!["t1".to_owned()]));
+    for (name, args) in [("terminal.paste", json!({})), ("terminal.send_key", json!({"keys":"x"}))] {
+        let answer = view.update_in(it.cx, |this, window, cx| this.run_as(name, args, false, window, cx));
+        assert!(answer["error"].is_string(), "{name}: {answer}");
+    }
     it.cx.simulate_keystrokes("escape");
-    it.paint();
-    assert_eq!((it.front().as_str(), has_keyboard(&mut it).as_deref()), ("w1:t1", Some("t1")));
     it.up(BAR);
+    it.run("terminal.show", json!({"pane":"w1:p1"}));
     // A drop is a choice: what was dropped has the keyboard.
     it.take("w1:p2");
     it.rest("w2:t1");
@@ -596,10 +611,10 @@ fn drag_and_early_keys(cx: &mut gpui::TestAppContext) {
         it.cx.update(|window, cx| {
             view.update(cx, |this, cx| {
                 this.run("tab.new", json!({"space":"w1"}), window, cx);
-                this.tab_press("w1:t1", cx).unwrap();
             });
             for key in ["l", "s"] { window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx); }
             view.update(cx, |this, cx| {
+                this.tab_press("w1:t1", cx).unwrap();
                 let revision = this.navigation_revision;
                 this.tab_rest("w1:t1", "w2:t1", window, cx);
                 assert!(this.is_peeking());
@@ -624,7 +639,7 @@ fn drag_and_early_keys(cx: &mut gpui::TestAppContext) {
             assert_eq!(notes.len(), 1, "said once: {notes:?}");
             assert!(notes[0]["title"].as_str().unwrap().contains("not sent") && notes[0]["level"] == "error", "{notes:?}");
         } else {
-            assert_eq!((now, front.as_str()), (vec![address.to_owned()], address), "{end}");
+            assert_eq!((now, front.as_str()), (vec![address.to_owned()], address), "{end} {:?}", notes(&mut it));
             assert!(notes(&mut it).is_empty(), "{end}");
         }
         it.up(BAR);
@@ -662,16 +677,16 @@ fn rest_of_early_keys(cx: &mut gpui::TestAppContext) {
             if *key == "pause" { cx.executor().advance_clock(std::time::Duration::from_secs(1)); continue; }
             cx.update(|window, cx| window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx));
         };
-        view.update_in(cx, |this, _, _| this.start_begins());
+        view.update_in(cx, |this, window, cx| this.start_begins("one", window, cx));
         if why == "too long" {
             press(cx, &["a"]);
             cx.executor().advance_clock(std::time::Duration::from_millis(9500));
         }
         press(cx, &begins);
-        if why == "too long" { cx.executor().advance_clock(std::time::Duration::from_millis(500)); } else { view.update_in(cx, |this, window, cx| this.start_ended(false, window, cx)); }
+        if why == "too long" { cx.executor().advance_clock(std::time::Duration::from_millis(500)); } else { view.update_in(cx, |this, window, cx| this.start_ended("one", None, window, cx)); }
         cx.run_until_parked();
         // The next pane that the person asks for comes at once: what is typed then is for that one.
-        if why == "another start" { view.update_in(cx, |this, window, cx| { this.start_begins(); this.start_ended(true, window, cx); }); }
+        if why == "another start" { view.update_in(cx, |this, window, cx| { this.start_begins("other", window, cx); this.start_ended("other", Some("t1"), window, cx); }); }
         press(cx, &then);
         cx.run_until_parked();
         view.update_in(cx, |this, _, cx| {
@@ -682,6 +697,71 @@ fn rest_of_early_keys(cx: &mut gpui::TestAppContext) {
             assert_eq!(this.model.active_tab().unwrap().zoomed.is_some(), then.contains(&"f6"), "{why}");
         });
     }
+}
+
+#[test]
+fn keys_for_a_start_go_to_its_terminal_alone_and_none_during_a_drag() {
+    in_own_process("keys_of_one_start");
+}
+
+#[gpui::test]
+fn keys_of_one_start(cx: &mut gpui::TestAppContext) {
+    use apollo_shell::action::ShellAction;
+    use serde_json::json;
+    if !running_alone("keys_of_one_start") { return; }
+    let (view, cx, requests) = with_machines(cx);
+    with_bar(&view, cx);
+    cx.update(|window, cx| { window.activate_window(); cx.bind_keys([gpui::KeyBinding::new("f5", ShellAction::new("tab.close".to_owned()), None)]); });
+    let mut it = PaneDragger { view: &view, cx, _of: Default::default() };
+    it.paint();
+    let typed = |it: &mut PaneDragger| view.update_in(it.cx, |this, _, cx| { let mut all: Vec<_> = this.terms.values().filter(|t| t.view.read(cx).test_was_typed()).map(|t| t.address.clone()).collect(); all.sort(); all });
+    let press = |it: &mut PaneDragger, key: &'static str| { let key = gpui::Keystroke::parse(key).unwrap(); it.cx.update(|window, cx| window.dispatch_keystroke(key, cx)); };
+    let notes = |it: &mut PaneDragger| view.update_in(it.cx, |this, window, cx| {
+        let all: Vec<_> = this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast).map(|o| o.id.clone()).collect();
+        for id in &all { this.close_overlay(id, window, cx); }
+        all.len()
+    });
+    // A tab is on its way, another one is looked at, and a key would close what is in front.
+    it.run("pane.focus", json!({"pane":"w1:p1"}));
+    it.cx.update(|window, cx| {
+        view.update(cx, |this, cx| {
+            this.run("tab.new", json!({"space":"w1"}), window, cx);
+            this.tab_press("w1:t1", cx).unwrap();
+            this.tab_rest("w1:t1", "w2:t1", window, cx);
+            assert!(this.is_peeking());
+        });
+        window.dispatch_keystroke(gpui::Keystroke::parse("f5").unwrap(), cx);
+    });
+    it.paint();
+    it.up(BAR);
+    assert!(requests.try_iter().all(|(method, _)| method != "terminal.kill"));
+    assert!(view.update_in(it.cx, |this, _, _| this.model.pane_of("t20")).is_some());
+    assert_eq!(notes(&mut it), 1);
+
+    // Two starts: each gets what was typed for it, and the first is no longer in front.
+    it.run("pane.focus", json!({"pane":"w1:p1"}));
+    view.update_in(it.cx, |this, window, cx| this.start_begins("first", window, cx));
+    press(&mut it, "a");
+    view.update_in(it.cx, |this, window, cx| this.start_begins("second", window, cx));
+    press(&mut it, "b");
+    view.update_in(it.cx, |this, window, cx| this.start_ended("first", Some("t3"), window, cx));
+    it.cx.run_until_parked();
+    assert_eq!((typed(&mut it), notes(&mut it)), (vec![], 1), "t3 has no keyboard");
+    view.update_in(it.cx, |this, window, cx| this.start_ended("second", Some("t1"), window, cx));
+    it.cx.run_until_parked();
+    assert_eq!((typed(&mut it), notes(&mut it)), (vec!["t1".to_owned()], 0));
+
+    // A line that one pane did not take is over for all, until the person goes somewhere.
+    it.run("pane.focus", json!({"pane":"w1:p2"}));
+    let drop = |it: &mut PaneDragger| view.update_in(it.cx, |this, _, cx| { let last = cx.background_executor().now(); let term = this.terms["w1:p2"].view.clone(); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent { last, is_over: false })); });
+    drop(&mut it);
+    view.update_in(it.cx, |this, window, cx| { this.model.remove_pane("w1:p2"); this.model.focus_pane("w2:p1"); this.sync(window, cx); });
+    for key in ["x", "enter"] { press(&mut it, key); }
+    it.cx.run_until_parked();
+    assert!(!typed(&mut it).contains(&"t4".to_owned()), "{:?}", typed(&mut it));
+    press(&mut it, "l");
+    it.cx.run_until_parked();
+    assert!(typed(&mut it).contains(&"t4".to_owned()));
 }
 
 #[test]
@@ -1633,7 +1713,7 @@ fn not_sent(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     for (address, pane, name) in [("t2", "w1:p2", "Cart tests"), ("box/t1", "box/w1:p1", "Orders API")] {
         // From the terminal itself, which is in another tab than the one in front.
-        view.update_in(cx, |this, _, cx| { let term = this.terms[pane].view.clone(); assert_eq!(this.terms[pane].address, address); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent)); });
+        view.update_in(cx, |this, _, cx| { let term = this.terms[pane].view.clone(); assert_eq!(this.terms[pane].address, address); term.update(cx, |_, cx| cx.emit(crate::terminal::TerminalEvent::NotSent { last: std::time::Instant::now(), is_over: true })); });
         cx.run_until_parked();
         view.update_in(cx, |this, window, cx| {
             let note = this.overlays.iter().rev().find(|o| o.kind == super::OverlayKind::Toast).unwrap().instance.as_ref().unwrap().props.clone();

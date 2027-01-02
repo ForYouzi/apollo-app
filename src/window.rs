@@ -931,7 +931,7 @@ impl AppWindow {
             move |event, window, cx| {
                 let waits = this_window.update(cx, |this, cx| {
                     this.bar_view = None;
-                    this.key_waits(event, window, cx) || this.key_at_peek(event, window, cx)
+                    this.key_waits(event, window, cx)
                 });
                 if waits.unwrap_or(false) { cx.stop_propagation(); }
             }
@@ -2068,7 +2068,10 @@ impl AppWindow {
                     this.open_menu("pane", json!({ "pane": block.trim_end_matches(SWAP), "terminal": addr }), Some(*at), window, cx)
                 }
                 TerminalEvent::Notice { title, body } => this.error_notice(title, body, window, cx),
-                TerminalEvent::NotSent => this.not_sent(&addr, window, cx),
+                TerminalEvent::NotSent { last, is_over } => {
+                    this.line_dropped(*last, *is_over);
+                    this.not_sent(&addr, window, cx);
+                }
             });
             let focus = view.read(cx).focus_handle().clone();
             if let Some(previous) = self.terms.insert(id, Term { view, address, focus, _sub: sub }) {
@@ -2278,6 +2281,8 @@ impl AppWindow {
 
     /// Peeks, floats and swapped-in views own keyboard focus without changing the model pane.
     fn focused_terminal(&self, window: &Window, cx: &App) -> Option<&Term> {
+        // What is in front is only looked at, and what had the keyboard is not drawn.
+        if self.is_peeking() { return None; }
         self.terms.values().find(|t| t.view.read(cx).owns_keyboard_focus(window, cx))
             .or_else(|| self.terms.get(&self.overlays.iter().find(|o| o.id == PEEK)?.layout.as_ref()?.terminals().first()?.id))
             .or_else(|| self.focused_pane.as_deref().and_then(|p| self.pane_term(p)))
@@ -2767,7 +2772,7 @@ impl AppWindow {
             read.push(machine.clone());
             slot.blocked = false;
             if slot.connected { slot.error = None; slot.notified_error = None; }
-            if machine.is_empty() { self.type_early(window, cx); }
+            if machine.is_empty() { self.window_opened(window, cx); }
             let Some(slot) = self.documents.get_mut(&machine) else { continue };
             let Some((layout, version)) = show else { continue };
             let follows = slot.shared.found(&layout, version);
@@ -3612,12 +3617,12 @@ impl AppWindow {
         let revision = self.navigation_revision;
         // A script's start leaves the keys of the person alone.
         let for_person = launch.focus && reply.is_none();
-        if for_person { self.start_begins(); }
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
         // The place of the pane is written before a program starts: whatever happens to this window
         // then, the program gets it. It starts once, after that.
         let op = self.model.fresh_id("op");
+        if for_person { self.start_begins(&op, window, cx); }
         let (told, written) = async_channel::bounded(1);
         // Its machine can be gone, or called something else, whenever an answer comes.
         let sure = launch.machine.as_deref().map(|machine| self.sure(machine));
@@ -3648,7 +3653,7 @@ impl AppWindow {
                     this.start_failed(&op);
                 }
                 this.start_is_over(&op);
-                let mut focused = false;
+                let (mut focused, mut came, start) = (false, None, op.clone());
                 let result = result.map_err(|e| e.why).and_then(|(address, cwd)| {
                     let size = launch.size;
                     this.track_launch_view();
@@ -3662,6 +3667,7 @@ impl AppWindow {
                             this.flush_documents(false, window, cx);
                             let fresh = this.model.pane_of(&address).map(|pane| FreshLaunch { pane, address: &address, size });
                             this.sync_with_launch(fresh, window, cx);
+                            came = Some(address);
                             Ok(value)
                         }
                         // It ends when that is written.
@@ -3672,7 +3678,7 @@ impl AppWindow {
                     }
                 });
                 this.flush_documents(false, window, cx);
-                if for_person { this.start_ended(focused && result.is_ok(), window, cx); }
+                if for_person { this.start_ended(&start, came.as_deref().filter(|_| focused), window, cx); }
                 if let Err(error) = &result {
                     if reply.is_none() && !this.draining {
                         this.command_error(&name, error, window, cx);
@@ -4213,11 +4219,8 @@ impl AppWindow {
     }
 
     fn run_key(&mut self, name: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
-        // What is in front is only looked at, and nobody means that one.
-        if self.is_peeking() {
-            self.stop_pane_drag(window, cx);
-            if !early_keys::is_of_the_app(name) { return; }
-        }
+        // From the menu bar, whose keys don't come through the window. What is in front is only looked at.
+        if self.is_peeking() { return self.key_ends_drag(window, cx); }
         // Close the dialog holding the keyboard, not the terminal behind it.
         let front = if closes_shown(name, &args) { self.shown_overlays().rev().find(|o| o.kind.modal_keys()).map(|o| o.id.clone()) } else { None };
         if let Some(front) = front {
@@ -4310,6 +4313,10 @@ impl AppWindow {
         for key in ["id", "pane", "space", "terminal"] {
             let Some(sure) = Self::arg(&args, key).filter(|id| shared::on(id).is_some_and(|machine| self.machine_names.contains_key(machine))) else { continue };
             args[key] = self.named_address(sure).into();
+        }
+        // No machine that is called like one that is gone.
+        if let Some(gone) = ["id", "pane", "space", "terminal"].into_iter().filter_map(|key| shared::on(Self::arg(&args, key)?)).find(|machine| agent_names::is_core_id(machine) && !self.machine_names.values().any(|name| name == machine) && !self.machine_names.contains_key(*machine)) {
+            return json!({ "error": format!("the machine of it is gone ({gone})") });
         }
         if args["stays"].is_array() && let Some(gone) = ["id", "pane", "terminal"].into_iter().filter_map(|key| shared::on(Self::arg(&args, key)?)).find(|machine| !self.documents.contains_key(*machine)) {
             return json!({ "error": format!("nothing was closed: {} is not in the list of machines any more", machines::label(self.machine_names.get(gone).map_or("that machine", String::as_str))) });
@@ -4948,14 +4955,16 @@ impl AppWindow {
                 return;
             }
             "terminal.copy" | "terminal.paste" | "terminal.paste_image" => {
-                if let Some(t) = self.focused_terminal(window, cx) {
-                    t.view.update(cx, |v, cx| match name {
-                        "terminal.paste" => v.paste(cx),
-                        "terminal.paste_image" => v.paste_image(cx),
-                        // A command, not a key: copy and leave the selection.
-                        _ => { let _ = v.copy(cx); }
-                    });
-                }
+                let Some(t) = self.focused_terminal(window, cx) else {
+                    if self.is_peeking() { self.fail("no focused terminal while a tab is only looked at"); }
+                    return;
+                };
+                t.view.update(cx, |v, cx| match name {
+                    "terminal.paste" => v.paste(cx),
+                    "terminal.paste_image" => v.paste_image(cx),
+                    // A command, not a key: copy and leave the selection.
+                    _ => { let _ = v.copy(cx); }
+                });
                 return;
             }
             "terminal.select_all" => {
@@ -7715,6 +7724,7 @@ impl Render for AppWindow {
             }))
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                 this.forget_pane_drag(window, cx);
+                this.line_begins();
                 (this.pointer, this.bar_view) = (ev.position, None);
             }))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {

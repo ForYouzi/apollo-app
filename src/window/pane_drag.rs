@@ -252,38 +252,32 @@ impl AppWindow {
     /// and where it would go. Their names are in all it holds.
     fn drag_machines(&self) -> HashSet<String> {
         let Some(d) = self.pane_drag.as_ref().filter(|d| !d.over) else { return HashSet::new() };
-        let place = match &d.target { Some(Place::Pane(id, _) | Place::Tab(id)) => Some(id.clone()), _ => None };
+        let (place, there) = match &d.target {
+            Some(Place::Pane(id, _)) => (Some(id.clone()), self.model.address_of(id).into_iter().collect()),
+            Some(Place::Tab(id)) => (Some(id.clone()), self.model.tab(id).map(|tab| model::addresses(&tab.root)).unwrap_or_default()),
+            _ => (None, Vec::new()),
+        };
         let (id, programs) = match &d.what {
             Dragged::Grip(pane) | Dragged::Header(pane, _) => (pane, self.model.address_of(pane).into_iter().collect()),
             Dragged::Tab(tab) => (tab, self.model.tab(tab).map(|tab| model::addresses(&tab.root)).unwrap_or_default()),
         };
         [Some(id.clone()), d.tab.clone(), d.bar.clone(), d.peek.as_ref().map(|peek| peek.tab.clone()), place].into_iter().flatten()
-            .chain(programs).filter_map(|id| Some(shared::on(&id)?.to_owned())).collect()
+            .chain(programs).chain(there).filter_map(|id| Some(shared::on(&id)?.to_owned())).collect()
     }
 
     /// Ends a drag as Escape does when a machine of it isn't this one any more: what it holds could be another
     /// pane then. Before the new names count, as all goes back by the old ones.
     pub(super) fn drag_meets_names(&mut self, names: &HashMap<String, String>, is_there: impl Fn(&str) -> bool, window: &mut Window, cx: &mut Context<Self>) {
         let same = |name: &String| is_there(name) && self.machine_names.iter().find(|(_, one)| *one == name).is_none_or(|(id, _)| names.get(id) == Some(name));
-        if !self.drag_machines().iter().all(same) { self.stop_pane_drag(window, cx); }
+        if self.drag_machines().iter().all(same) { return; }
+        self.stop_pane_drag(window, cx);
+        self.layout_notice("Nothing was moved", "A machine of it is gone, or has another name now.", window, cx);
     }
 
-    /// A key while a tab is only looked at. What is typed goes to the terminal that had the keyboard before, which isn't
-    /// drawn now. A shortcut ends the drag, and only one of the app itself is carried out, as `run_key` does it.
-    pub(super) fn key_at_peek(&mut self, event: &gpui::KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // A field that is still drawn kept the keyboard.
-        if !self.is_peeking() || !self.focus.is_focused(window) || event.keystroke.key == "escape" || event.keystroke.is_modifier_key() { return false; }
-        let (commands, more) = early_keys::commands_of(event, Some("Terminal"), cx);
-        let command = commands.into_iter().flatten().next();
-        if command.is_some() || more {
-            self.stop_pane_drag(window, cx);
-            return !command.is_some_and(|name| early_keys::is_of_the_app(&name));
-        }
-        let holder = self.pane_drag.as_ref().and_then(|d| d.focus.as_ref());
-        let Some(view) = self.terms.values().find(|t| Some(&t.focus) == holder).map(|t| t.view.clone()) else { return false };
-        let key = KeyDownEvent { keystroke: event.keystroke.clone(), is_held: false, prefer_character_input: false };
-        view.update(cx, |view, cx| view.key_down(&key, window, cx));
-        true
+    /// A key during a drag goes nowhere: what is in front may only be looked at.
+    pub(super) fn key_ends_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_pane_drag(window, cx);
+        self.layout_notice("Nothing was moved", "A key ended the drag, and went nowhere. Press it again.", window, cx);
     }
 
     /// The model as it was before a tab was only looked at. What is gone meanwhile stays gone.
