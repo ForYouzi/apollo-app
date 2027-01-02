@@ -461,8 +461,9 @@ fn fresh_names(cx: &mut gpui::TestAppContext) {
     use serde_json::json;
     if !running_alone("fresh_names") { return; }
     let (view, cx, _requests) = with_machines(cx);
+    view.update_in(cx, |this, window, cx| this.run("space.join", json!({"id":"w1","with":"box/w1"}), window, cx));
+    cx.run_until_parked();
     view.update_in(cx, |this, window, cx| {
-        this.run("space.join", json!({"id":"w1","with":"box/w1"}), window, cx);
         // Away. What was kept of it has a newer name that a person gave, and one that an older client gave, without a time.
         let was = group_in(this, "box", "w1").unwrap();
         let kept = |this: &super::AppWindow, name: &str, named_ms: u64| this.documents["box"].shared.layout().apply(&apollo_layout::Intent::Group { workspace: "w1".into(), group: Some(apollo_layout::Group { name: Some(name.into()), named_ms, ..was.clone() }) }).unwrap().layout;
@@ -479,7 +480,7 @@ fn fresh_names(cx: &mut gpui::TestAppContext) {
             // What was only remembered is written when the machine is back and says so itself.
             assert_eq!(group_in(this, "", "w1").unwrap().name.as_deref(), Some("storefront"));
         }
-        // The same for one that went away in this run: a newer name there holds an older one of here back, and no more.
+        // The same for one that went away in this run.
         let slot = this.documents.get_mut("box").unwrap();
         let read = slot.seen.take().unwrap();
         slot.shared.read(read, 50);

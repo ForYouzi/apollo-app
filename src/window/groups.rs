@@ -35,14 +35,9 @@ impl AppWindow {
     /// A part that was away, or that an older client renamed, gets the name that counts.
     pub(super) fn agree_on_names(&mut self) {
         let now_ms = self.time(None);
-        // A newer name on a machine that is away holds the others back: nothing older is written over it. It is written
-        // itself when its machine is back and says it, with its time.
-        let writes = self.with_sources(|names, from| {
-            let read: Vec<(Group, Option<&String>)> = from.iter().filter(|source| source.fresh).flat_map(|source| &source.layout.workspaces).filter_map(|space| Some((space.group()?, space.name.as_ref()))).collect();
-            let is_read = |intent: &Intent| matches!(intent, Intent::Group { group: Some(new), .. } if read.iter().any(|(group, name)| group.id == new.id
-                && ((&group.name, group.named_ms) == (&new.name, new.named_ms) || *name == new.name.as_ref() && new.named_ms == now_ms.max(group.named_ms + 1))));
-            named(names, apollo_layout::late_names(from, now_ms).into_iter().filter(|(_, intent)| is_read(intent)).collect())
-        });
+        // Only of what was just read: a time that was saved or is old decides nothing. A newer name on a machine that is
+        // away counts when that is back and says it.
+        let writes = self.with_fresh(|names, from| named(names, apollo_layout::late_names(from, now_ms)));
         self.share_all(writes);
     }
 
@@ -66,8 +61,43 @@ impl AppWindow {
         self.share_all(writes);
     }
 
-    /// `space.join`: two spaces on different machines become one.
-    pub(super) fn join_spaces(&mut self, args: &Value) -> Result<Value, String> {
+    /// `space.join`: two spaces on different machines become one. Each of both is written by itself, first the one whose mark
+    /// stays: when another window took one out or joined it with something else meanwhile, the rest is not done.
+    pub(super) fn join_spaces(&mut self, args: &Value, reply: &mut Option<std::sync::mpsc::Sender<Value>>, window: &mut Window, cx: &mut Context<Self>) -> Value {
+        let steps = match self.join_steps(args) { Ok(steps) => steps, Err(why) => return json!({ "error": why }) };
+        let reply = reply.take();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut done = Ok(());
+            for (i, step) in steps.into_iter().enumerate() {
+                let (told, written) = async_channel::bounded(1);
+                let begun = this.update_in(cx, |this, window, cx| { let begun = this.join_step(step, told); this.sync(window, cx); begun }).unwrap_or_else(|_| Err("the window closed".into()));
+                let result = match begun { Ok(()) => written.recv().await.unwrap_or_else(|_| Err(crate::shared::NotWritten::Never("the window closed".into()))).map_err(|why| why.to_string()), Err(why) => Err(why) };
+                // The two that were named decide. Another part that is not in it any more stays out.
+                if i < 2 && let Err(why) = result { done = Err(why); break; }
+            }
+            let answer = done.map_or_else(|why| json!({ "error": format!("They are not joined: {why}.") }), |()| json!({ "ok": true }));
+            match (reply, answer["error"].as_str()) {
+                (Some(reply), _) => { let _ = reply.send(answer); }
+                (None, Some(why)) => { let _ = this.update_in(cx, |this, window, cx| this.command_error("space.join", why, window, cx)); }
+                _ => {}
+            }
+        }).detach();
+        json!({ "ok": true })
+    }
+
+    /// One part gets the mark, if it still has the one that it had when the person asked.
+    fn join_step(&mut self, step: JoinStep, told: crate::shared::Tell) -> Result<(), String> {
+        let machine = if step.machine.is_empty() { String::new() } else { self.named(&step.machine).ok_or("its machine is gone")? };
+        let on = (!machine.is_empty()).then_some(machine.as_str());
+        if self.mark_in(&machine, &step.workspace) != step.had { return Err("another window changed it meanwhile".into()); }
+        self.share_and_tell(on, Intent::Group { workspace: step.workspace, group: Some(step.group) }, Some(told)).map(drop)
+    }
+
+    fn mark_in(&self, machine: &str, workspace: &str) -> Option<String> {
+        self.documents.get(machine)?.shared.layout().workspaces.iter().find(|space| space.id == workspace)?.group().map(|group| group.id)
+    }
+
+    fn join_steps(&self, args: &Value) -> Result<Vec<JoinStep>, String> {
         let one = Self::owned(args, "id").or_else(|| self.model.active_space().map(|space| space.id.clone())).ok_or("no space to join")?;
         let other = Self::arg(args, "with").ok_or("space.join needs with: the id of a space on another machine")?.to_owned();
         for id in [&one, &other] {
@@ -88,8 +118,15 @@ impl AppWindow {
                 why => why.to_string(),
             })
         })?;
-        self.share_all(writes);
-        Ok(json!({ "ok": true }))
+        let mut steps: Vec<_> = writes.into_iter().filter_map(|(machine, intent)| {
+            let Intent::Group { workspace, group: Some(group) } = intent else { return None };
+            let named = [&one, &other].into_iter().any(|id| (shared::on(id).unwrap_or_default(), local(id, shared::on(id))) == (machine.as_str(), workspace.as_str()));
+            let had = self.mark_in(&machine, &workspace);
+            let stays = had.as_ref() == Some(&group.id);
+            Some(((!named, !stays), JoinStep { machine: if machine.is_empty() { machine } else { self.sure(&machine) }, workspace, group, had }))
+        }).collect();
+        steps.sort_by_key(|(order, _)| *order);
+        Ok(steps.into_iter().map(|(_, step)| step).collect())
     }
 
     /// Not on a device of an Apollo Network.
@@ -160,6 +197,9 @@ impl AppWindow {
             .group.ok_or_else(|| format!("a newer {NAME} wrote this space: update this one"))
     }
 }
+
+/// What a join writes for one part. The machine by its id, and the mark that the part had.
+struct JoinStep { machine: String, workspace: String, group: Group, had: Option<String> }
 
 /// By the names of the machines.
 fn named(names: &[String], writes: Vec<(usize, Intent)>) -> Vec<(String, Intent)> {

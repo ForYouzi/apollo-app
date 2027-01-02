@@ -375,6 +375,46 @@ fn join_fresh(cx: &mut gpui::TestAppContext) {
     let answer = it.run("space.join", json!({"id":"w1","with":"zeta/w1"}), false);
     assert!(answer["error"].is_string(), "a part of it is away: {answer}");
     assert_eq!(it.look(|this| group_in(this, "zeta", "w1")), None);
+
+    // An older client renames the part here: that counts for all parts that are there, whatever time was saved.
+    it.look(|this| set_line(this, "box", true));
+    it.look(|this| this.documents.get_mut("box").unwrap().seen = None);
+    it.run("space.join", json!({"id":"w1","with":"zeta/w1"}), false);
+    it.look(|this| {
+        let was = group_in(this, "", "w1").unwrap();
+        let newer = apollo_layout::Group { name: Some("Market".into()), named_ms: was.named_ms + 500_000, ..was };
+        let layout = this.documents["box"].shared.layout().apply(&apollo_layout::Intent::Group { workspace: "w1".into(), group: Some(newer) }).unwrap().layout;
+        let slot = this.documents.get_mut("box").unwrap();
+        (slot.available, slot.connected, slot.known, slot.seen) = (false, false, false, Some(layout));
+        this.share(None, apollo_layout::Intent::Rename { what: apollo_layout::What::Workspace("w1".into()), name: Some("Store".into()) }).unwrap();
+        this.agree_on_names();
+        for machine in ["", "zeta"] { assert_eq!(group_in(this, machine, "w1").unwrap().name.as_deref(), Some("Store"), "{machine}"); }
+    });
+}
+
+#[test]
+fn a_join_that_another_window_overtook_goes_no_further() {
+    in_own_process("join_overtaken");
+}
+
+#[gpui::test]
+fn join_overtaken(cx: &mut gpui::TestAppContext) {
+    use serde_json::json;
+    if !running_alone("join_overtaken") { return; }
+    let mut it = Closer::new(cx);
+    // w1 and the part on box are one. Another window takes w1 out while it is joined with zeta.
+    it.run("space.join", json!({"id":"w1","with":"box/w1"}), false);
+    let key = (String::new(), apollo_layout::DOCUMENT.to_owned());
+    let (version, value) = crate::apc::TEST_DOCUMENTS.lock().unwrap()[&key].clone();
+    let theirs = apollo_layout::Layout::read(value).unwrap().apply(&apollo_layout::Intent::Group { workspace: "w1".into(), group: None }).unwrap().layout;
+    crate::apc::TEST_DOCUMENTS.lock().unwrap().insert(key, (version + 1, json!(theirs)));
+    ANSWERS.lock().unwrap().push("conflict");
+    let (reply, hears) = std::sync::mpsc::channel();
+    it.view.update_in(it.cx, |this, window, cx| this.run_command("space.join", json!({"id":"w1","with":"zeta/w1"}), false, &mut Some(reply), window, cx));
+    it.cx.run_until_parked();
+    let answer = hears.try_recv().unwrap();
+    assert!(answer["error"].as_str().is_some_and(|why| why.starts_with("They are not joined")), "{answer}");
+    assert_eq!(it.look(|this| (group_in(this, "", "w1"), group_in(this, "zeta", "w1"))), (None, None));
 }
 
 #[test]

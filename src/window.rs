@@ -4375,6 +4375,7 @@ impl AppWindow {
             let id = Self::owned(&args, "id").or_else(|| self.model.active_space().map(|space| space.id.clone()));
             return self.ask_in_picker(json!({ "join": id }), window, cx);
         }
+        if name == "space.join" { return self.join_spaces(&args, reply, window, cx); }
         // The first time on a machine: which folder there is this space's?
         if person && name == "tab.new" && args["folder"].is_null() && args["mod"].is_null()
             && let Some(machine) = Self::arg(&args, "machine") && let Some(title) = self.first_time_on(machine, Self::arg(&args, "space"))
@@ -4597,10 +4598,6 @@ impl AppWindow {
                 // All its parts are one space.
                 for part in self.model.parts(&id) { colors[&part.id] = json!(color); }
                 mods::set_shared("space.colors".into(), colors);
-            }
-            "space.join" => {
-                let r = self.join_spaces(a);
-                self.answer(r);
             }
             "space.leave" => {
                 let r = self.leave_space(a);
